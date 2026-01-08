@@ -3029,14 +3029,6 @@ export function useChatDialogController({
       return normalizedExamplePhrases;
     }
     const filtered = filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
-    // Debug: Log filtering results
-    console.log('[ChatDialogController] Example phrase filtering:', {
-      filter: examplePhraseTagFilter,
-      totalPhrases: normalizedExamplePhrases.length,
-      phrasesWithTags: normalizedExamplePhrases.filter(p => p.tags && p.tags.length > 0).length,
-      filteredCount: filtered.length,
-      sampleTags: normalizedExamplePhrases.slice(0, 3).map(p => ({ phrase: p.phrase.slice(0, 50), tags: p.tags })),
-    });
     return filtered;
   }, [normalizedExamplePhrases, examplePhraseTagFilter]);
 

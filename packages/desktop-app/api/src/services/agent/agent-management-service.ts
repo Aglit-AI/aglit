@@ -1918,6 +1918,9 @@ export class AgentManagementService {
       'model',
       'startDirectory',
       'toolTimeoutSeconds',
+      'examplePhrases',
+      'introductionPhrases',
+      'toolIdToAgentSpecificToolContext',
     ];
 
     // Only root-agent has update restrictions - all other agents are fully modifiable
@@ -5817,10 +5820,22 @@ export class AgentManagementService {
         ? { ...(agent as any), scenarios: ROOT_AGENT_SCENARIOS }
         : agent;
 
-    if (!this.agentScenarioService || !withDefaultRootScenarios?.id) {
+    if (!withDefaultRootScenarios?.id) {
       return withDefaultRootScenarios;
     }
-    const persisted = await this.agentScenarioService.list(withDefaultRootScenarios.id);
+
+    let scenarioService = this.agentScenarioService;
+    if (!scenarioService) {
+      try {
+        scenarioService = container.resolve(AgentScenarioService);
+        this.agentScenarioService = scenarioService;
+      } catch (error) {
+        console.warn('[AgentManagement] Failed to resolve AgentScenarioService:', error);
+        return withDefaultRootScenarios;
+      }
+    }
+
+    const persisted = await scenarioService.list(withDefaultRootScenarios.id);
     const mergedScenarios = this.mergeScenarioLists(
       (withDefaultRootScenarios as any).scenarios ?? [],
       persisted

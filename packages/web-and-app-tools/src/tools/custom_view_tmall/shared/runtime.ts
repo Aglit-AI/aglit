@@ -35,12 +35,12 @@ export const resolveAgentId = (): string => {
   return process.env.AGLIT_AGENT_ID || process.env.AGENT_ID || 'root-agent';
 };
 
-export const resolveSessionId = (fallbackPrefix: string): string => {
+export const resolveSessionId = (_fallbackPrefix: string): string => {
   const fromEnv = process.env.AGLIT_SESSION_ID || process.env.SESSION_ID || process.env.SESSION;
   if (fromEnv && fromEnv.trim()) {
     return fromEnv.trim();
   }
-  return `${fallbackPrefix}-${Date.now().toString(36)}`;
+  return 'hidden';
 };
 
 const resolveApiKey = (): string | undefined => {

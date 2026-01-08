@@ -96,6 +96,10 @@ import { ApprovalsTool } from './tools/approvals-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
+// Debug tools
+import { ExecuteAppJsTool } from './tools/execute-app-js-tool';
+import { ViewAppLogsTool } from './tools/view-app-logs-tool';
+import { EmulateVoiceInputTool } from './tools/emulate-voice-input-tool';
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
@@ -149,6 +153,11 @@ export class SystemToolsProvider {
   private terminalProfileTool: TerminalProfileTool;
   private desktopAppProfileTool: DesktopAppProfileTool;
   private desktopSessionTool: DesktopSessionTool;
+
+  // Debug tools (for self-testing and debugging)
+  private executeAppJsTool: ExecuteAppJsTool;
+  private viewAppLogsTool: ViewAppLogsTool;
+  private emulateVoiceInputTool: EmulateVoiceInputTool;
 
   // ToolsProviderService for list_tools
   private toolsProviderService?: ToolsProviderService;
@@ -218,6 +227,11 @@ export class SystemToolsProvider {
       this.desktopService,
       this.windowRecordingService
     );
+
+    // Debug tools (for self-testing and debugging the app)
+    this.executeAppJsTool = new ExecuteAppJsTool();
+    this.viewAppLogsTool = new ViewAppLogsTool();
+    this.emulateVoiceInputTool = new EmulateVoiceInputTool();
   }
 
   /**
@@ -265,6 +279,13 @@ export class SystemToolsProvider {
     // Remote tool (only for remote MCP access - web/mobile clients)
     const remoteTool = this.schemaTool('p1_remote');
 
+    // Debug tools (for self-testing and debugging the app)
+    const debugTools = [
+      { ...this.toProviderTool(this.executeAppJsTool), categories: ['System', 'Debug'] },
+      { ...this.toProviderTool(this.viewAppLogsTool), categories: ['System', 'Debug'] },
+      { ...this.toProviderTool(this.emulateVoiceInputTool), categories: ['System', 'Debug', 'Voice'] },
+    ];
+
     const tools: ProviderTool[] = [
       // System runtime tools first
       ...systemRuntimeTools,
@@ -276,6 +297,8 @@ export class SystemToolsProvider {
       ...consolidatedBuilderTools,
       // Entity memory tools
       ...memoryTools,
+      // Debug tools
+      ...debugTools,
     ];
 
     return tools.map(tool => {
@@ -510,6 +533,19 @@ export class SystemToolsProvider {
 
       case 'p1_system_tool_approval':
         return this.handleToolApproval(args, context);
+
+      // ────────────────────────────────────────────
+      // DEBUG TOOLS
+      // For self-testing and debugging the app
+      // ────────────────────────────────────────────
+      case 'p1_system_execute_app_js':
+        return this.executeAppJsTool.execute(args, context);
+
+      case 'p1_system_view_app_logs':
+        return this.viewAppLogsTool.execute(args, context);
+
+      case 'p1_system_emulate_voice_input':
+        return this.emulateVoiceInputTool.execute(args, context);
 
       default:
         throw new Error(`Unknown system tool: ${toolName}`);

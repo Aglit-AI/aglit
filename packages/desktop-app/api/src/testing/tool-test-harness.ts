@@ -503,11 +503,10 @@ export class TestHarness {
     agentId: string,
     options?: ExecuteToolOptions
   ): Promise<ToolExecutionResult> {
-    // Use a per-invocation sessionId unless explicitly provided. Hidden sessions break
-    // multi-step flows (e.g., Codex chat) because no session files get written.
-    const sessionId =
-      options?.sessionId ??
-      `test-${toolName}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    // Use 'hidden' session ID by default to prevent test tool calls from cluttering
+    // the recent conversations list. Tests that need persistent sessions should
+    // explicitly provide a sessionId.
+    const sessionId = options?.sessionId ?? 'hidden';
     const timeout = options?.timeout ?? 60000;
 
     let timeoutId: NodeJS.Timeout | undefined;

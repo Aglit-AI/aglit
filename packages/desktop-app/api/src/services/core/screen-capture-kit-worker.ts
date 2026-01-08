@@ -136,14 +136,60 @@ export class ScreenCaptureKitWorker {
 
   async warm(): Promise<void> {
     await this.ensureProcess();
-    // Also pre-cache SCShareableContent by listing windows
-    // This makes subsequent listWindows calls much faster
+    // The Swift helper now does synchronous warmup (SCShareableContent.current) before
+    // accepting commands, so we just need to verify the helper is responsive.
+    // Use a longer timeout (30s) since the helper may still be completing warmup.
     try {
-      await this.listWindows({ includeOffScreen: false });
+      await this.listWindowsWithTimeout({ includeOffScreen: false, timeoutMs: 30000 });
     } catch (error) {
       // Ignore errors during warm-up, the helper will retry on next request
-      console.warn('[ScreenCaptureKitWorker] Failed to pre-cache windows during warm:', error);
+      console.warn('[ScreenCaptureKitWorker] Failed to verify helper is ready during warm:', error);
     }
+  }
+
+  private async listWindowsWithTimeout(options: {
+    includeOffScreen?: boolean;
+    timeoutMs: number;
+  }): Promise<SCKListWindowsResult> {
+    if (process.platform !== 'darwin') {
+      throw new Error('ScreenCaptureKit is only available on macOS');
+    }
+
+    await this.ensureProcess();
+
+    const requestId = randomUUID();
+    const payload = JSON.stringify({
+      type: 'list_windows',
+      requestId,
+      includeOffScreen: options.includeOffScreen ?? false,
+    });
+
+    return new Promise<SCKListWindowsResult>((resolve, reject) => {
+      const child = this.child;
+      if (!child || !child.stdin || child.killed) {
+        reject(new Error('Screen capture helper unavailable'));
+        return;
+      }
+
+      const timer = setTimeout(() => {
+        this.rejectPendingRequest(
+          requestId,
+          new Error('Screen capture helper timed out before responding')
+        );
+      }, options.timeoutMs);
+      timer.unref?.();
+
+      this.pendingRequests.set(requestId, { kind: 'list_windows', resolve, reject, timer });
+
+      try {
+        child.stdin.write(`${payload}\n`);
+      } catch (error) {
+        this.rejectPendingRequest(
+          requestId,
+          error instanceof Error ? error : new Error(String(error))
+        );
+      }
+    });
   }
 
   async capture(request: ScreenCaptureKitCaptureRequest): Promise<ScreenCaptureKitCaptureResult> {

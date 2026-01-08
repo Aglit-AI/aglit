@@ -238,15 +238,38 @@ export class ChatHistoryTool extends BaseTool {
   }
 
   private async listSessions(args: Record<string, any>): Promise<CallToolResult> {
-    const limit =
+    const requestedLimit =
       typeof args.limit === 'number' && Number.isFinite(args.limit)
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 250)
         : 50;
     const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
 
+    // Filter function to exclude empty sessions with placeholder titles
+    const shouldIncludeSession = (summary: {
+      id: string;
+      title: string;
+      messageCount: number;
+      toolExecutionCount: number;
+      status: string;
+      hasPendingApproval?: boolean;
+    }): boolean => {
+      const idSuffix = summary.id.split('-').pop();
+      const placeholderTitle =
+        idSuffix && summary.title.trim() === `Session ${idSuffix}` && summary.title.length > 8;
+      const isEmpty = summary.messageCount === 0 && summary.toolExecutionCount === 0;
+      const isCompleted = summary.status === 'completed';
+      const hasPendingApproval = summary.hasPendingApproval === true;
+
+      return !(placeholderTitle && isEmpty && isCompleted && !hasPendingApproval);
+    };
+
+    // Oversample to account for filtering - fetch up to 5x the requested limit
+    // to ensure we have enough results after filtering empty sessions
+    const oversampleLimit = Math.min(requestedLimit * 5, 500);
+
     const query = {
       agentId,
-      limit,
+      limit: oversampleLimit,
       sortBy: 'lastActivity',
       sortOrder: 'desc',
       includeMessages: false,
@@ -273,23 +296,24 @@ export class ChatHistoryTool extends BaseTool {
       normalizeSummary(summary as ConversationSummary, activeSessionMap.get(summary.id))
     );
 
-    const filteredSummaries = summaries.filter(summary => {
-      const idSuffix = summary.id.split('-').pop();
-      const placeholderTitle =
-        idSuffix && summary.title.trim() === `Session ${idSuffix}` && summary.title.length > 8;
-      const isEmpty = summary.messageCount === 0 && summary.toolExecutionCount === 0;
-      const isCompleted = summary.status === 'completed';
-      const hasPendingApproval = summary.hasPendingApproval === true;
+    // Filter and limit to requested amount
+    const filteredSummaries = summaries.filter(shouldIncludeSession).slice(0, requestedLimit);
 
-      return !(placeholderTitle && isEmpty && isCompleted && !hasPendingApproval);
-    });
+    // Calculate accurate total count by checking if we found enough valid sessions
+    // If we got fewer filtered results than requested and fewer than we fetched,
+    // we've exhausted the available sessions
+    const fetchedValidCount = summaries.filter(shouldIncludeSession).length;
+    const hasMore = fetchedValidCount > requestedLimit || result.conversations.length === oversampleLimit;
+    const estimatedTotal = hasMore
+      ? Math.max(result.totalCount, filteredSummaries.length + 1)
+      : filteredSummaries.length;
 
     return this.createSuccessResult(
       {
         success: true,
         action: 'list',
         summaries: filteredSummaries,
-        totalCount: result.totalCount,
+        totalCount: estimatedTotal,
         lastScanTime: toIsoString(result.lastScanTime),
       },
       'system',

@@ -190,93 +190,178 @@ export const createIpcFetch = (options?: IpcClientOptions): FetchLike => {
   };
 };
 
+class PersistentIpcConnection {
+  private socket: net.Socket | null = null;
+  private pendingResponses = new Map<
+    string,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
+  >();
+  private buffer = '';
+  private readyPromise: Promise<void> | null = null;
+  private readyResolve?: () => void;
+  private readyReject?: (error: Error) => void;
+  private config: LocalSdkIpcConfig;
+
+  constructor(private configPath: string) {
+    this.config = loadConfig(configPath);
+  }
+
+  private ensureConfig() {
+    const latest = loadConfig(this.configPath);
+    if (!this.config || latest.endpoint !== this.config.endpoint || latest.token !== this.config.token) {
+      this.config = latest;
+      this.restart();
+    }
+  }
+
+  private restart() {
+    if (this.socket) {
+      this.socket.destroy();
+      this.socket = null;
+    }
+    if (this.readyReject) {
+      this.readyReject(new Error('Local SDK IPC connection reset'));
+    }
+    this.readyPromise = null;
+    this.readyResolve = undefined;
+    this.readyReject = undefined;
+  }
+
+  private ensureConnected() {
+    if (this.readyPromise) {
+      return this.readyPromise;
+    }
+    this.ensureConfig();
+    if (!this.socket) {
+      this.socket = net.createConnection(this.config.endpoint);
+      this.socket.setEncoding('utf8');
+      this.socket.on('connect', () => this.sendHandshake());
+      this.socket.on('data', chunk => this.handleData(chunk));
+      this.socket.on('error', error => this.handleError(error));
+      this.socket.on('close', () => this.handleClose());
+    }
+    this.readyPromise = new Promise((resolve, reject) => {
+      this.readyResolve = resolve;
+      this.readyReject = reject;
+    });
+    return this.readyPromise;
+  }
+
+  private sendHandshake() {
+    if (!this.socket) return;
+    this.socket.write(`${JSON.stringify({ type: HANDSHAKE_TYPE, token: this.config.token })}\n`);
+  }
+
+  private handleData(chunk: string | Buffer) {
+    const data = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    this.buffer += data;
+    const lines = this.buffer.split('\n');
+    this.buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let parsed: IpcResponse;
+      try {
+        parsed = JSON.parse(line);
+      } catch (error) {
+        this.handleError(error as Error);
+        continue;
+      }
+      if (parsed.type === HANDSHAKE_TYPE) {
+        if (parsed.ok === true) {
+          this.readyResolve?.();
+        } else {
+          this.readyReject?.(new Error(parsed.error || 'Local SDK IPC handshake rejected'));
+          this.restart();
+        }
+        continue;
+      }
+
+      const requestId = typeof parsed.id === 'string' ? parsed.id : String(parsed.id ?? '');
+      if (!requestId) {
+        continue;
+      }
+
+      const pending = this.pendingResponses.get(requestId);
+      if (!pending) {
+        continue;
+      }
+
+      clearTimeout(pending.timer);
+      this.pendingResponses.delete(requestId);
+
+      if (parsed.ok === false) {
+        pending.reject(new Error(parsed.error || 'Local SDK IPC error'));
+        continue;
+      }
+
+      pending.resolve(parsed.result);
+    }
+  }
+
+  private handleError(error: Error) {
+    this.cleanup(error);
+  }
+
+  private handleClose() {
+    this.cleanup(new Error('Local SDK IPC connection closed'));
+  }
+
+  private cleanup(error: Error) {
+    if (this.socket) {
+      this.socket.destroy();
+      this.socket = null;
+    }
+    this.readyPromise = null;
+    this.readyResolve = undefined;
+    this.readyReject = undefined;
+    for (const pending of this.pendingResponses.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pendingResponses.clear();
+  }
+
+  async send(payload: IpcEnvelope, timeoutMs: number): Promise<unknown> {
+    await this.ensureConnected();
+    if (!this.socket) {
+      throw new Error('Local SDK IPC connection is not available');
+    }
+
+    return new Promise((resolve, reject) => {
+      const envelopeId = payload.id;
+      const timer = setTimeout(() => {
+        this.pendingResponses.delete(envelopeId);
+        reject(new Error(`Local SDK IPC timeout after ${timeoutMs}ms`));
+      }, timeoutMs);
+
+      this.pendingResponses.set(envelopeId, { resolve, reject, timer });
+      this.socket!.write(`${JSON.stringify(payload)}\n`);
+    });
+  }
+}
+
+const connectionPool = new Map<string, PersistentIpcConnection>();
+
+const getConnection = (configPath: string) => {
+  if (!connectionPool.has(configPath)) {
+    connectionPool.set(configPath, new PersistentIpcConnection(configPath));
+  }
+  return connectionPool.get(configPath)!;
+};
+
 export async function callLocalSdkIpc(
   request: IpcEnvelope['request'],
   options?: IpcClientOptions
 ): Promise<unknown> {
-  const config = loadConfig(options?.configPath);
+  const configPath = resolveConfigPath(options?.configPath);
+  const connection = getConnection(configPath);
   const requestId =
     typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : crypto.randomBytes(16).toString('hex');
-  const payload: IpcEnvelope = {
-    id: requestId,
-    request,
-  };
+  const payload: IpcEnvelope = { id: requestId, request };
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-
-  return new Promise((resolve, reject) => {
-    const socket = net.createConnection(config.endpoint);
-    let buffer = '';
-    let settled = false;
-
-    const finish = (error?: Error, result?: unknown) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      if (error) {
-        reject(error);
-      } else {
-        resolve(result);
-      }
-    };
-
-    const timer = setTimeout(() => {
-      finish(new Error(`Local SDK IPC timeout after ${timeoutMs}ms`));
-    }, timeoutMs);
-
-    const handleMessage = (message: IpcResponse) => {
-      if (message.type === HANDSHAKE_TYPE) {
-        if (message.ok !== true) {
-          finish(new Error('Local SDK IPC handshake rejected'));
-        }
-        return;
-      }
-
-      if (message.id !== requestId) {
-        return;
-      }
-
-      if (message.ok === false) {
-        const errorText = message.error || 'Local SDK IPC error';
-        finish(new Error(errorText));
-        return;
-      }
-
-      finish(undefined, message.result);
-    };
-
-    socket.on('data', chunk => {
-      buffer += chunk.toString('utf8');
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      for (const line of lines) {
-        if (!line.trim()) {
-          continue;
-        }
-        try {
-          handleMessage(JSON.parse(line));
-        } catch (error) {
-          finish(error as Error);
-        }
-      }
-    });
-
-    socket.on('error', error => {
-      clearTimeout(timer);
-      finish(error);
-    });
-
-    socket.on('connect', () => {
-      clearTimeout(timer);
-      socket.write(`${JSON.stringify({ type: HANDSHAKE_TYPE, token: config.token })}\n`);
-      socket.write(`${JSON.stringify(payload)}\n`);
-    });
-
-    socket.on('close', () => {
-      clearTimeout(timer);
-    });
-  });
+  return connection.send(payload, timeoutMs);
 }
 
 export function createLocalClient(options?: IpcClientOptions) {

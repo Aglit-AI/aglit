@@ -263,14 +263,11 @@ interface VoiceChatContainerProps {
     name?: string;
     picture?: string | null;
     introductionPhrases?: string[];
-    examplePhrases?: Array<string | { phrase: string; tags?: string[] }>;
     providerSettings?: {
       avatarModel?: string | null;
       avatarScene?: string | null;
     };
   } | null;
-  /** Optional filtered example phrases (overrides agent.examplePhrases if provided) */
-  filteredExamplePhrases?: string[];
 }
 
 export const VoiceChatContainer = memo(function VoiceChatContainer({
@@ -278,7 +275,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   voiceSessionId,
   agentId,
   agentConfigOverride = null,
-  filteredExamplePhrases,
 }: VoiceChatContainerProps) {
   // ============================================================================
   // READ STATE FROM STORES
@@ -317,21 +313,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     () => agent?.introductionPhrases ?? [],
     [agent?.introductionPhrases]
   );
-  const suggestedFollowUps = useMemo(() => {
-    // Use filtered example phrases if provided (already filtered by ChatDialog controller)
-    if (filteredExamplePhrases && filteredExamplePhrases.length > 0) {
-      return filteredExamplePhrases;
-    }
-    // Fall back to agent's example phrases
-    if (!agent?.examplePhrases) return [];
-    return (agent.examplePhrases as Array<string | { phrase?: string; text?: string }>)
-      .map(phrase => {
-        if (typeof phrase === 'string') return phrase;
-        // Support both .phrase (API format) and .text (legacy format)
-        return (phrase as any)?.phrase ?? (phrase as any)?.text ?? '';
-      })
-      .filter((value): value is string => typeof value === 'string' && value.length > 0);
-  }, [filteredExamplePhrases, agent?.examplePhrases]);
+  // Voice mode doesn't show example phrases - they're only shown in chat mode
+  // This is intentionally empty to match desktop app behavior
+  const suggestedFollowUps: string[] = [];
 
   // Read session data from sessionConversationStore
   const getConversation = useSessionConversationStore(state => state.getConversation);

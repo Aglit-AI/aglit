@@ -14,6 +14,7 @@ module.exports = {
   testTimeout: 120000,
   maxWorkers: process.env.CI ? 1 : '50%',
   forceExit: true,
+  moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   // Look for modules in both root and desktop-app node_modules
   modulePaths: [
     '<rootDir>/node_modules',

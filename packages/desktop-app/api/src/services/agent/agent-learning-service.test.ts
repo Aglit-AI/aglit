@@ -54,7 +54,8 @@ const createService = (params: {
   };
 
   const localToolsProvider = {
-    getCustomTool: async () => ({
+    findCustomTool: async () => ({
+      id: 'custom_test_tool',
       tool: {
         body: {
           filePath: 'main.sh',

@@ -153,6 +153,16 @@ interface TextChatTimelineProps {
   // Optional session override (for cases where session is managed by parent)
   sessionProp?: SessionConversation | null;
 
+  // Optional agent override (for remote chat where agent is not in store)
+  agentOverride?: {
+    name?: string;
+    shortDescription?: string;
+    examplePhrases?: Array<string | { phrase: string; tags?: string[] }>;
+  } | null;
+
+  // Optional filtered example phrases (overrides agent.examplePhrases if provided)
+  filteredExamplePhrases?: string[];
+
   // Formatting utility
   formatTimestamp: (date: Date) => string;
 
@@ -564,6 +574,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   sessionId,
   agentId,
   sessionProp,
+  agentOverride = null,
+  filteredExamplePhrases,
   formatTimestamp,
 
   // Action callbacks
@@ -617,9 +629,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   // ============================================================================
   // Store reads - agent data
+  // Falls back to agentOverride for remote chat where agent is not in store
   // ============================================================================
   const agents = useAgentStore(state => state.agents);
-  const agent = useMemo(() => agents.find(a => a.id === agentId) ?? null, [agents, agentId]);
+  const agentFromStore = useMemo(() => agents.find(a => a.id === agentId) ?? null, [agents, agentId]);
+  const agent = agentOverride ?? agentFromStore;
 
   const agentName = useMemo(() => {
     if (agent?.name) return agent.name;
@@ -628,11 +642,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [agent?.name, session.agentName]);
 
   const examplePhrases = useMemo(() => {
+    // Use filtered example phrases if provided (already filtered by ChatDialog controller)
+    if (filteredExamplePhrases && filteredExamplePhrases.length > 0) {
+      return filteredExamplePhrases;
+    }
+    // Fall back to agent's example phrases
     if (!agent?.examplePhrases) return [];
-    return agent.examplePhrases
+    return (agent.examplePhrases as Array<string | { phrase: string }>)
       .map(ep => (typeof ep === 'string' ? ep : ep.phrase))
       .filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
-  }, [agent?.examplePhrases]);
+  }, [filteredExamplePhrases, agent?.examplePhrases]);
 
   // ============================================================================
   // Store reads - session streaming state

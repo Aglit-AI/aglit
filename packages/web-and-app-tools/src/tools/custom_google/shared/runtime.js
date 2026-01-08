@@ -60,7 +60,7 @@ const resolveSessionId = (fallbackPrefix) => {
     if (fromEnv && fromEnv.trim()) {
         return fromEnv.trim();
     }
-    return `${fallbackPrefix}-${Date.now().toString(36)}`;
+    return 'hidden';
 };
 exports.resolveSessionId = resolveSessionId;
 const resolveApiKey = () => {

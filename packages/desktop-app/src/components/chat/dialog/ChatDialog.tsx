@@ -2975,7 +2975,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     voiceSessionId={voiceSessionId}
                     agentId={agentId}
                     agentConfigOverride={agent}
-                    filteredExamplePhrases={examplePhrases}
                   />
                 </div>
                 {!windowed && !isPublicLayout ? (
@@ -2987,6 +2986,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       sessionId={sessionIdForStreams ?? sessionForTimeline.id}
                       agentId={agentId}
                       sessionProp={sessionForTimeline}
+                      agentOverride={agent}
+                      filteredExamplePhrases={examplePhrases}
                       formatTimestamp={formatTimestamp}
                       onApproveTool={toolId => handleApproveTool(toolId)}
                       onRejectTool={toolId => handleRejectTool(toolId).then(() => undefined)}
@@ -3022,9 +3023,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   agentId={agentId}
                   // Optional session override for managed session state
                   sessionProp={sessionForTimeline}
+                  // Agent override for remote chat where agent is not in store
+                  agentOverride={agent}
+                  filteredExamplePhrases={examplePhrases}
                   // Formatting utility
                   formatTimestamp={formatTimestamp}
-                  // Timeline building config
                   // Action callbacks (require parent context)
                   onApproveTool={toolId => handleApproveTool(toolId)}
                   onRejectTool={toolId => handleRejectTool(toolId).then(() => undefined)}

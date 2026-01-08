@@ -451,13 +451,16 @@ final class ScreenCaptureHelper {
     private var appIconCache: [String: String] = [:] // bundleId -> base64 PNG icon
 
     /// Get shareable content with caching to avoid repeated slow enumeration
+    /// Uses excludingDesktopWindows for faster enumeration by skipping desktop wallpaper windows
     private func getShareableContent() async throws -> SCShareableContent {
         if let cached = cachedContent,
            let cacheTime = contentCacheTime,
            Date().timeIntervalSince(cacheTime) < contentCacheTTL {
             return cached
         }
-        let content = try await SCShareableContent.current
+        // Use excludingDesktopWindows(true) for faster enumeration - skips desktop wallpaper windows
+        // onScreenWindowsOnly: false to include minimized windows we may need to capture
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         cachedContent = content
         contentCacheTime = Date()
         return content
@@ -527,7 +530,8 @@ final class ScreenCaptureHelper {
                 try? await Task.sleep(nanoseconds: UInt64(backgroundRefreshInterval * 1_000_000_000))
                 if Task.isCancelled { break }
                 do {
-                    let content = try await SCShareableContent.current
+                    // Use same optimized query as getShareableContent()
+                    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
                     cachedContent = content
                     contentCacheTime = Date()
                 } catch {
@@ -905,8 +909,13 @@ struct ScreenCaptureHelperMain {
             _ = NSApplication.shared
             NSApp?.setActivationPolicy(.prohibited)
             let helper = ScreenCaptureHelper()
-            // Pre-warm content cache in background to speed up first capture
-            Task { await helper.warmup() }
+            // Pre-warm content cache SYNCHRONOUSLY before accepting commands
+            // This ensures SCShareableContent.current completes before Node sends requests,
+            // preventing the first capture from timing out due to slow enumeration
+            let warmupStart = CFAbsoluteTimeGetCurrent()
+            await helper.warmup()
+            let warmupDuration = CFAbsoluteTimeGetCurrent() - warmupStart
+            FileHandle.standardError.write("[ScreenCaptureHelper] Warmup completed in \(String(format: "%.2f", warmupDuration))s\n".data(using: .utf8)!)
             await helper.run()
         } else {
             let errorMessage = "ScreenCaptureKit requires macOS 13 or newer."

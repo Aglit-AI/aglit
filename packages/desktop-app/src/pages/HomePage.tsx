@@ -465,12 +465,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             ? null
             : sessionExampleTagFilter;
 
-      console.log('[HomePage] handleLaunchAgent examplePhraseTagFilter:', {
-        options,
-        nextExampleTagFilter,
-        agentId,
-        isRootAgent: agentId === AGLIT_ASSISTANT_ID,
-      });
       setSessionExampleTagFilter(nextExampleTagFilter ?? null);
 
       try {

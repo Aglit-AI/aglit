@@ -19,6 +19,7 @@ import { openNativeTerminalWindow } from '../utils/open-native-terminal';
 import { PathManager } from '../utils/path-manager';
 
 import { normalizeProviderInput } from '@aglit-ai/types';
+import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
 import {
@@ -1197,6 +1198,27 @@ export function createSystemRouter(
       } catch (error) {
         console.error('Failed to update mock settings:', error);
         res.status(500).json({ success: false, error: 'Failed to update mock settings' });
+      }
+    },
+  });
+
+  baseRouter.registerRoute({
+    path: '/agent-learning/process',
+    method: 'POST',
+    handler: async (_req, res) => {
+      if (process.env.NODE_ENV === 'production') {
+        return res.status(404).json({ success: false, error: 'Not available' });
+      }
+
+      try {
+        const agentLearningService = container.resolve(AgentLearningService);
+        await agentLearningService.processPendingSessions();
+        return res.json({ success: true });
+      } catch (error) {
+        console.error('Failed to process agent learning queue:', error);
+        return res
+          .status(500)
+          .json({ success: false, error: 'Failed to process agent learning queue' });
       }
     },
   });

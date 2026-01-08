@@ -10,7 +10,7 @@ import type {
   ProviderModelSettings,
   SessionSecuritySnapshot,
 } from '@aglit-ai/types';
-import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, ROOT_AGENT_ID } from '@aglit-ai/types';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
@@ -1356,7 +1356,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (!hidden && typeof query === 'string' && toolsProviderService) {
         const resolution = await toolsProviderService.resolveCustomToolSampleUtterance?.({
           utterance: query,
-          toolIds: agentConfig?.toolIds,
+          toolIds: agentId === ROOT_AGENT_ID ? undefined : agentConfig?.toolIds,
           toolContexts: agentConfig?.toolIdToAgentSpecificToolContext,
         });
         const matches: ProviderTool[] = Array.isArray(resolution?.matches)
