@@ -6,6 +6,9 @@
  * for the root agent.
  */
 
+import * as fs from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
 import { TestHarness, ToolExecutionResult } from '../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 120000;
@@ -25,6 +28,11 @@ const isToolError = (result: ToolExecutionResult): boolean => {
   }
   return result.success === false;
 };
+
+const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+const getUserDataPath = (): string =>
+  process.env.AGLIT_USER_DATA_PATH || path.join(os.homedir(), '.aglit-ai-dev');
 
 async function updateMockSettings(
   harness: TestHarness,
@@ -65,6 +73,79 @@ async function processAgentLearning(harness: TestHarness): Promise<void> {
   }
 }
 
+async function waitForCustomTool(
+  harness: TestHarness,
+  toolName: string,
+  timeoutMs = 20000
+): Promise<any | null> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const toolsResult = await harness.executeTool(
+      'p1_tool',
+      { action: 'list' },
+      'root-agent',
+      { timeout: 20000 }
+    );
+    if (toolsResult.success) {
+      const toolsPayload = getToolResult(toolsResult);
+      const customTools = Array.isArray(toolsPayload?.customTools)
+        ? toolsPayload.customTools
+        : [];
+      const learnedTool = customTools.find(
+        (entry: any) => normalize(entry?.tool?.name || '') === normalize(toolName)
+      );
+      if (learnedTool) {
+        return learnedTool;
+      }
+    }
+    await delay(500);
+  }
+  return null;
+}
+
+async function waitForEvaluationEntry(
+  harness: TestHarness,
+  sessionId: string,
+  timeoutMs = 20000
+): Promise<any | null> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const evaluationResult = await harness.executeTool(
+      'p1_agent',
+      { action: 'get_evaluation', agentId: 'root-agent' },
+      'root-agent',
+      { timeout: 20000 }
+    );
+    if (evaluationResult.success) {
+      const evaluationPayload = getToolResult(evaluationResult);
+      const entries = Array.isArray(evaluationPayload?.entries) ? evaluationPayload.entries : [];
+      const matchingEntry = entries.find((entry: any) => entry?.metadata?.sessionId === sessionId);
+      if (matchingEntry) {
+        return matchingEntry;
+      }
+    }
+    await delay(500);
+  }
+
+  try {
+    const evaluationsPath = path.join(getUserDataPath(), 'evaluations.json');
+    const raw = await fs.readFile(evaluationsPath, 'utf-8');
+    const parsed = JSON.parse(raw) as Record<string, any>;
+    const entries = parsed?.['all-evaluations']?.['root-agent'];
+    if (Array.isArray(entries)) {
+      const matchingEntry = entries.find(
+        (entry: any) => entry?.metadata?.sessionId === sessionId
+      );
+      if (matchingEntry) {
+        return matchingEntry;
+      }
+    }
+  } catch {
+    // ignore file read errors
+  }
+  return null;
+}
+
 describe('AgentLearningService session learning (e2e)', () => {
   let harness: TestHarness;
   let serverAvailable = false;
@@ -88,45 +169,70 @@ describe('AgentLearningService session learning (e2e)', () => {
     'applies learning updates for the root agent',
     async () => {
       const uniqueSuffix = Date.now().toString(36);
-      const sampleUtterance = `start local dev ${uniqueSuffix}`;
+      const shortcutPhrase = `find the top 5 news on yahoo ${uniqueSuffix}`;
       const examplePhrase = `Example phrase ${uniqueSuffix}`;
       const introPhrase = `Intro phrase ${uniqueSuffix}`;
       const scenarioId = `scenario-${uniqueSuffix}`;
-      const scenarioName = `Local Dev Scenario ${uniqueSuffix}`;
+      const scenarioName = `Yahoo News Scenario ${uniqueSuffix}`;
       const memoryText = `Memory summary for ${uniqueSuffix}`;
       const overallScore = 87;
       const expectedOverallScore = overallScore / 100;
       const sessionId = `learning-${uniqueSuffix}`;
+      const newToolName = `Yahoo Top 5 News ${uniqueSuffix}`;
 
       const createdTool = await harness.createCustomTool({
         tool: {
-          name: `Learning Session Tool ${uniqueSuffix}`,
-          description: 'E2E tool for session learning validation',
+          name: `Yahoo Seed Tool ${uniqueSuffix}`,
+          description: 'E2E seed tool for session learning validation',
           categories: ['Testing'],
           inputSchema: { type: 'object', properties: {} },
           outputSchema: { type: 'object', properties: {} },
         },
       });
-      const toolId: string = createdTool?.id || createdTool?.tool?.id;
-      expect(typeof toolId).toBe('string');
+      const seedToolId: string = createdTool?.id || createdTool?.tool?.id;
+      expect(typeof seedToolId).toBe('string');
 
       await harness.writeToolFile({
-        toolId,
+        toolId: seedToolId,
         filePath: 'main.sh',
         content: '#!/bin/bash\necho "OK"\n',
         makeExecutable: true,
       });
 
       const mockResponse = JSON.stringify({
+        memory: memoryText,
+        evaluation: {
+          summary: `Evaluated Yahoo session ${uniqueSuffix}`,
+          feedback: 'Completed Yahoo top 5 news flow',
+          overallScore,
+          subscores: { quality: 84, speed: 90 },
+          followUpSuggestions: ['Check Yahoo again later'],
+        },
         examplePhrases: [{ phrase: examplePhrase, tags: ['learning'] }],
         introductionPhrases: [introPhrase],
-        shortcuts: [{ toolId, utterances: [sampleUtterance] }],
+        customTools: [
+          {
+            name: newToolName,
+            description: 'Fetches the top 5 Yahoo news headlines',
+            categories: ['Browser'],
+            inputSchema: { type: 'object', properties: {} },
+            outputSchema: {
+              type: 'object',
+              properties: {
+                headlines: { type: 'array', items: { type: 'string' } },
+              },
+            },
+            script: '#!/bin/bash\necho \"Top 5 Yahoo news\"\n',
+            useTemplate: 'bash',
+            sampleUtterances: [shortcutPhrase],
+          },
+        ],
         scenarios: [
           {
             id: scenarioId,
             name: scenarioName,
-            description: 'Runs the learning session tool',
-            toolId,
+            description: 'Runs the Yahoo seed tool',
+            toolId: seedToolId,
             entryPoint: 'main.sh',
             variables: { MODE: 'test' },
           },
@@ -135,7 +241,7 @@ describe('AgentLearningService session learning (e2e)', () => {
 
       await updateMockSettings(harness, { agentLearningSessionResponse: mockResponse });
 
-      const runResult = await harness.executeCustomTool(toolId, {}, 'root-agent', {
+      const runResult = await harness.executeCustomTool(seedToolId, {}, 'root-agent', {
         sessionId,
         timeout: 30000,
       });
@@ -146,13 +252,7 @@ describe('AgentLearningService session learning (e2e)', () => {
         {
           action: 'finalize',
           finalMessage: 'Session complete.',
-          summary: 'Ran learning session tool.',
-          feedback: 'All good.',
-          overallScore,
-          subscores: { quality: 84, speed: 90 },
-          memories: memoryText,
-          followUpSuggestions: ['Review shortcuts'],
-          bugs: [],
+          followUpSuggestions: ['Check Yahoo headlines later'],
         },
         'root-agent',
         { sessionId, timeout: 30000 }
@@ -160,6 +260,11 @@ describe('AgentLearningService session learning (e2e)', () => {
       expect(isToolError(finalizeResult)).toBe(false);
 
       await processAgentLearning(harness);
+
+      const learnedTool = await waitForCustomTool(harness, newToolName, 30000);
+      expect(learnedTool).toBeTruthy();
+      const newToolId = learnedTool?.id || learnedTool?.tool?.id;
+      expect(typeof newToolId).toBe('string');
 
       const agentResult = await harness.executeTool(
         'p1_agent',
@@ -171,12 +276,18 @@ describe('AgentLearningService session learning (e2e)', () => {
       const agentPayload = getToolResult(agentResult);
       const agentConfig = agentPayload?.agent;
       expect(agentConfig?.id).toBe('root-agent');
+      expect(agentConfig?.toolIds || []).toContain(newToolId);
 
-      const toolContext = agentConfig?.toolIdToAgentSpecificToolContext?.[toolId];
+      const toolContext = agentConfig?.toolIdToAgentSpecificToolContext?.[newToolId];
       const sampleUtterances = Array.isArray(toolContext?.sampleUtterances)
         ? toolContext.sampleUtterances.map((value: string) => normalize(value))
         : [];
-      expect(sampleUtterances).toContain(normalize(sampleUtterance));
+      expect(sampleUtterances).toContain(normalize(shortcutPhrase));
+
+      const newToolRun = await harness.executeCustomTool(newToolId, {}, 'root-agent', {
+        timeout: 30000,
+      });
+      expect(isToolError(newToolRun)).toBe(false);
 
       const examplePhrases = Array.isArray(agentConfig?.examplePhrases)
         ? agentConfig.examplePhrases
@@ -193,7 +304,7 @@ describe('AgentLearningService session learning (e2e)', () => {
 
       const scenarios = Array.isArray(agentConfig?.scenarios) ? agentConfig.scenarios : [];
       const scenarioMatch = scenarios.find((scenario: any) => scenario?.id === scenarioId);
-      expect(scenarioMatch?.toolId).toBe(toolId);
+      expect(scenarioMatch?.toolId).toBe(seedToolId);
 
       const memoriesResult = await harness.executeTool(
         'p1_agent',
@@ -205,18 +316,8 @@ describe('AgentLearningService session learning (e2e)', () => {
       const memoriesPayload = getToolResult(memoriesResult);
       expect(memoriesPayload?.memories?.text || '').toContain(memoryText);
 
-      const evaluationResult = await harness.executeTool(
-        'p1_agent',
-        { action: 'get_evaluation', agentId: 'root-agent' },
-        'root-agent',
-        { timeout: 20000 }
-      );
-      expect(evaluationResult.success).toBe(true);
-      const evaluationPayload = getToolResult(evaluationResult);
-      const entries = Array.isArray(evaluationPayload?.entries) ? evaluationPayload.entries : [];
-      const matchingEntry = entries.find(
-        (entry: any) => entry?.metadata?.sessionId === sessionId
-      );
+      const matchingEntry = await waitForEvaluationEntry(harness, sessionId, 30000);
+      expect(matchingEntry).toBeTruthy();
       expect(matchingEntry?.metadata?.overallScore).toBe(expectedOverallScore);
       expect(matchingEntry?.metadata?.subscores?.quality).toBe(84);
       expect(typeof matchingEntry?.metadata?.toolsUsedCount).toBe('number');

@@ -11,7 +11,13 @@ import {
   buildToolId,
   parseToolId,
 } from './tool-provider-types';
-import { normalizeSampleUtterance } from './sample-utterance-utils';
+import {
+  getSampleUtteranceTokenDelta,
+  normalizeSampleUtterance,
+  normalizeSampleUtterances,
+  scoreSampleUtteranceSimilarity,
+  stripSampleUtteranceFillers,
+} from './sample-utterance-utils';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
@@ -31,6 +37,12 @@ interface ProviderEntry {
 export interface SampleUtteranceResolution {
   normalized: string | null;
   matches: ProviderTool[];
+  matchType?: 'exact' | 'fuzzy';
+  candidates?: Array<{
+    tool: ProviderTool;
+    score: number;
+    matchType: 'exact' | 'fuzzy';
+  }>;
 }
 
 @singleton()
@@ -488,6 +500,7 @@ export class ToolsProviderService {
     toolContexts?: Partial<Record<string, AgentToolContext>>;
   }): Promise<SampleUtteranceResolution> {
     const normalized = normalizeSampleUtterance(params.utterance);
+    const stripped = stripSampleUtteranceFillers(params.utterance);
     if (!normalized) {
       return { normalized: null, matches: [] };
     }
@@ -499,7 +512,12 @@ export class ToolsProviderService {
     const toolContexts = params.toolContexts ?? {};
 
     const allTools = await this.getAllProviderTools();
-    const matches: ProviderTool[] = [];
+    const exactMatches: ProviderTool[] = [];
+    const fuzzyCandidates: Array<{ tool: ProviderTool; score: number; matchType: 'fuzzy' }> = [];
+
+    const MIN_FUZZY_SCORE = 0.92;
+    const MAX_TOKEN_DELTA = 1;
+    const COLLISION_SCORE_DELTA = 0.02;
 
     for (const tool of allTools) {
       if (tool.providerType !== 'local') {
@@ -513,19 +531,78 @@ export class ToolsProviderService {
         continue;
       }
       const context = toolContexts[toolId] || toolContexts[tool.name || ''];
-      const samples = Array.isArray(context?.sampleUtterances)
+      const contextSamples = Array.isArray(context?.sampleUtterances)
         ? context.sampleUtterances
         : [];
+      const toolSamples = Array.isArray(tool.sampleUtterances) ? tool.sampleUtterances : [];
+      const samples = contextSamples.length > 0 ? contextSamples : toolSamples;
       if (samples.length === 0) {
         continue;
       }
-      const hasMatch = samples.some(sample => normalizeSampleUtterance(sample) === normalized);
-      if (hasMatch) {
-        matches.push(tool);
+
+      const normalizedSamples = normalizeSampleUtterances(samples);
+      let exactMatch = false;
+      let bestScore = 0;
+
+      normalizedSamples.forEach(sample => {
+        const normalizedSample = normalizeSampleUtterance(sample);
+        if (!normalizedSample) {
+          return;
+        }
+        if (normalizedSample === normalized || (stripped && normalizedSample === stripped)) {
+          exactMatch = true;
+          return;
+        }
+
+        const tokenDelta = getSampleUtteranceTokenDelta(stripped || normalized, normalizedSample);
+        if (Math.abs(tokenDelta) > MAX_TOKEN_DELTA) {
+          return;
+        }
+        const score = scoreSampleUtteranceSimilarity(stripped || normalized, normalizedSample);
+        if (score > bestScore) {
+          bestScore = score;
+        }
+      });
+
+      if (exactMatch) {
+        exactMatches.push(tool);
+        continue;
+      }
+
+      if (bestScore >= MIN_FUZZY_SCORE) {
+        fuzzyCandidates.push({ tool, score: bestScore, matchType: 'fuzzy' });
       }
     }
 
-    return { normalized, matches };
+    if (exactMatches.length > 0) {
+      return {
+        normalized: stripped || normalized,
+        matches: exactMatches,
+        matchType: 'exact',
+        candidates: exactMatches.map(tool => ({
+          tool,
+          score: 1,
+          matchType: 'exact',
+        })),
+      };
+    }
+
+    if (fuzzyCandidates.length === 0) {
+      return { normalized: stripped || normalized, matches: [] };
+    }
+
+    fuzzyCandidates.sort((a, b) => b.score - a.score);
+    const topScore = fuzzyCandidates[0].score;
+    const topCandidates = fuzzyCandidates.filter(
+      candidate => topScore - candidate.score <= COLLISION_SCORE_DELTA
+    );
+
+    return {
+      normalized: stripped || normalized,
+      matches: topCandidates.map(candidate => candidate.tool),
+      matchType: 'fuzzy',
+      candidates: topCandidates,
+    };
   }
 
   async refreshToolCache(): Promise<void> {

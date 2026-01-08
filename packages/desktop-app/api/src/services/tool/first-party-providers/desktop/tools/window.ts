@@ -6,14 +6,23 @@ import { DesktopService } from '../../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES } from '../constants';
+import { DesktopClickTool } from './click';
 import { DesktopCloseTool } from './close';
+import { DragTool } from './drag';
+import { DesktopFocusWindowTool } from './focus-window';
+import { GetCursorPositionTool } from './get-cursor-position';
 import { DesktopMenuStructureTool } from './get-menu-structure';
 import { GetDisplaysTool } from './get-displays';
+import { ListOpenApplicationsTool } from './list-open-applications';
+import { MoveCursorTool } from './move-cursor';
+import { DesktopOpenApplicationTool } from './open-application';
 import { DesktopScreenshotTool } from './screenshot';
+import { DesktopScrollTool } from './scroll';
 import { DesktopSelectMenuItemTool } from './select-menu-item';
 import { DesktopSetBoundsTool } from './set-window-bounds';
 import { StartRecordingTool } from './start-recording';
 import { StopRecordingTool } from './stop-recording';
+import { DesktopTypeTool } from './type';
 import { DesktopViewTool } from './view-application';
 
 /**
@@ -133,7 +142,18 @@ type DesktopWindowAction =
   | 'start_recording'
   | 'stop_recording'
   | 'start_live_stream'
-  | 'stop_live_stream';
+  | 'stop_live_stream'
+  // Input actions (merged from p1_desktop_input)
+  | 'click'
+  | 'type'
+  | 'scroll'
+  | 'drag'
+  | 'move_cursor'
+  | 'get_cursor_position'
+  // App actions (merged from p1_desktop_app)
+  | 'open'
+  | 'focus'
+  | 'list_apps';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
@@ -190,6 +210,17 @@ export class DesktopWindowTool extends BaseDesktopTool {
   private readonly getDisplaysTool: GetDisplaysTool;
   private readonly startRecordingTool: StartRecordingTool;
   private readonly stopRecordingTool: StopRecordingTool;
+  // Input tools (merged from p1_desktop_input)
+  private readonly clickTool: DesktopClickTool;
+  private readonly typeTool: DesktopTypeTool;
+  private readonly scrollTool: DesktopScrollTool;
+  private readonly dragTool: DragTool;
+  private readonly moveCursorTool: MoveCursorTool;
+  private readonly cursorPositionTool: GetCursorPositionTool;
+  // App tools (merged from p1_desktop_app)
+  private readonly openTool: DesktopOpenApplicationTool;
+  private readonly focusTool: DesktopFocusWindowTool;
+  private readonly listAppsTool: ListOpenApplicationsTool;
 
   constructor(desktopService: DesktopService) {
     super(desktopService);
@@ -202,6 +233,17 @@ export class DesktopWindowTool extends BaseDesktopTool {
     this.getDisplaysTool = new GetDisplaysTool(desktopService);
     this.startRecordingTool = new StartRecordingTool(desktopService);
     this.stopRecordingTool = new StopRecordingTool(desktopService);
+    // Input tools
+    this.clickTool = new DesktopClickTool(desktopService);
+    this.typeTool = new DesktopTypeTool(desktopService);
+    this.scrollTool = new DesktopScrollTool(desktopService);
+    this.dragTool = new DragTool(desktopService);
+    this.moveCursorTool = new MoveCursorTool(desktopService);
+    this.cursorPositionTool = new GetCursorPositionTool(desktopService);
+    // App tools
+    this.openTool = new DesktopOpenApplicationTool(desktopService);
+    this.focusTool = new DesktopFocusWindowTool(desktopService);
+    this.listAppsTool = new ListOpenApplicationsTool(desktopService);
   }
 
   get id(): string {
@@ -217,7 +259,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Manage desktop windows. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, start_recording, stop_recording, start_live_stream, stop_live_stream.';
+    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, start_recording, stop_recording, start_live_stream, stop_live_stream, click, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps.';
   }
 
   get categories(): string[] {
@@ -509,6 +551,44 @@ export class DesktopWindowTool extends BaseDesktopTool {
           windowId: windowId ?? undefined,
           displayId: isDesktop ? displayId : undefined,
         });
+      }
+
+      // Input actions (merged from p1_desktop_input)
+      case 'click': {
+        return this.clickTool.execute({ ...args, action: undefined }, context);
+      }
+
+      case 'type': {
+        return this.typeTool.execute({ ...args, action: undefined }, context);
+      }
+
+      case 'scroll': {
+        return this.scrollTool.execute({ ...args, action: undefined }, context);
+      }
+
+      case 'drag': {
+        return this.dragTool.execute({ ...args, action: undefined });
+      }
+
+      case 'move_cursor': {
+        return this.moveCursorTool.execute({ ...args, action: undefined });
+      }
+
+      case 'get_cursor_position': {
+        return this.cursorPositionTool.execute(args);
+      }
+
+      // App actions (merged from p1_desktop_app)
+      case 'open': {
+        return this.openTool.execute({ ...args, action: undefined }, context);
+      }
+
+      case 'focus': {
+        return this.focusTool.execute({ ...args, action: undefined }, context);
+      }
+
+      case 'list_apps': {
+        return this.listAppsTool.execute({}, context);
       }
 
       default:

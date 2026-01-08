@@ -82,6 +82,7 @@ const createService = (params: {
     localToolsProvider as any,
     storageManager as any,
     undefined,
+    undefined,
     systemSettingsService as any
   );
 };

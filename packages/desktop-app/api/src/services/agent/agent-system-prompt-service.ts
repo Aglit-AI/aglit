@@ -228,18 +228,18 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
 
   lines.push('');
   lines.push(
-    'Variable Substitution: When speaking to the user via p1_avatar, use JavaScript-like template syntax:'
+    'Variable Substitution: When speaking to the user via p1_avatar, use namespaced template syntax:'
   );
-  lines.push('  ${name} - Full name');
-  lines.push('  ${firstName} - First name');
-  lines.push('  ${lastName} - Last name');
-  lines.push('  ${email} - Email');
-  lines.push('  ${timezone} - Timezone');
-  lines.push('  ${locale} - Locale');
+  lines.push('  ${knowledge:name} - Full name');
+  lines.push('  ${knowledge:firstName} - First name');
+  lines.push('  ${knowledge:lastName} - Last name');
+  lines.push('  ${knowledge:email} - Email');
+  lines.push('  ${knowledge:timezone} - Timezone');
+  lines.push('  ${knowledge:locale} - Locale');
   lines.push(
-    'Fallback syntax: ${firstName || \'friend\'} - Uses "friend" if firstName is not available'
+    'Fallback syntax: ${knowledge:firstName || \'friend\'} - Uses "friend" if firstName is not available'
   );
-  lines.push('Example: "Hello ${firstName || \'there\'}, how can I help you today?"');
+  lines.push('Example: "Hello ${knowledge:firstName || \'there\'}, how can I help you today?"');
 
   return lines.join('\n');
 }
@@ -472,9 +472,9 @@ export function buildSystemPromptWithAssets(
   // ].join('\n');
   const agentModeGuidance =
     autoApproveTools === true
-      ? 'AGENT MODE: Enabled (tools auto-approve). For anything requiring explicit user approval/input (passwords, sending emails, mutating state), call p1_system manual_intervention to block until the user chooses an action.'
+      ? 'AGENT MODE: Enabled (tools auto-approve). For anything requiring explicit user approval/input (passwords, sending emails, mutating state), or when presenting options and waiting for the user to choose (e.g., "Which video?", "Pick one of these..."), call p1_system manual_intervention to block until the user chooses an action. This keeps the mic active in voice mode so the user can respond immediately without a wake word.'
       : autoApproveTools === false
-        ? 'AGENT MODE: Disabled (tools require approval). Still use p1_system manual_intervention whenever explicit human input/approval is needed (passwords, risky/stateful changes).'
+        ? 'AGENT MODE: Disabled (tools require approval). Still use p1_system manual_intervention whenever explicit human input/approval is needed (passwords, risky/stateful changes), or when presenting options and waiting for the user to select one. This keeps the mic active in voice mode.'
         : null;
   const sessionCompletionGuidance = [
     'Session Completion (CRITICAL):',

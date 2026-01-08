@@ -57,6 +57,14 @@ const normalizeSampleUtterances = (values: string[]): string[] => {
   return normalized;
 };
 
+const normalizeSpokenOverview = (value: string): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+};
+
 export function ToolsTab({
   item,
   allTools,
@@ -258,7 +266,7 @@ export function ToolsTab({
 
       <DetailSectionCard
         title="Tool Shortcuts"
-        description="Exact phrases that instantly trigger a selected custom tool for this agent."
+        description="Exact phrases that instantly trigger a selected custom tool, with an optional spoken overview."
       >
         {isSystemAgent ? (
           <div className="text-sm text-slate-400">Shortcuts are disabled for system agents.</div>
@@ -278,6 +286,10 @@ export function ToolsTab({
                 ? context.sampleUtterances
                 : [];
               const helpText = 'Matches are case-insensitive and require an exact phrase match.';
+              const spokenOverview =
+                typeof context.spokenOverview === 'string' ? context.spokenOverview : '';
+              const spokenHelpText =
+                'Optional. If speech is enabled, the agent will say this before running the shortcut.';
 
               return (
                 <div
@@ -310,6 +322,22 @@ export function ToolsTab({
                       helpText={helpText}
                       variant="preview"
                     />
+                  </div>
+                  <div className="mt-4">
+                    <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
+                      Spoken overview (optional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={spokenOverview}
+                      onChange={event => {
+                        const normalized = normalizeSpokenOverview(event.target.value);
+                        onToolContextChange(tool.id, { spokenOverview: normalized });
+                      }}
+                      placeholder="e.g. Starting local dev now."
+                      className="mt-1 w-full rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    />
+                    <p className="mt-1 text-xs text-slate-400">{spokenHelpText}</p>
                   </div>
                 </div>
               );

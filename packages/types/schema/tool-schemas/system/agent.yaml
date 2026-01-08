@@ -981,6 +981,9 @@ p1_agent:
             items:
               type: string
             description: Exact phrases that should instantly trigger this tool for the agent
+          spokenOverview:
+            type: string
+            description: Spoken summary to announce before running the shortcut
           toolMetadata:
             $ref: '#/$defs/AgentTool'
             description: Tool metadata with schemas (from tools array, indexed by ID)

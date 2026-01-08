@@ -122,7 +122,7 @@ export async function runWebsiteTool(config: WebsiteToolConfig): Promise<void> {
     await sleep(input.waitMs);
   }
 
-  let pageInfo: unknown = null;
+  let pageInfo: { title?: string; [key: string]: unknown } | null = null;
   if (!input.skipInspect) {
     const inspectResponse = await runTool({
       toolName: 'p1_browser',

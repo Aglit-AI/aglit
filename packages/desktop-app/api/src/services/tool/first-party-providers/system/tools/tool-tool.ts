@@ -37,7 +37,7 @@ import { OAuthManager } from '../../../auth/oauth-manager';
 import { ToolMetricsService } from '../../../tool-metrics-service';
 import { ToolsProviderService } from '../../../tools-provider-service';
 import { LocalToolsProviderService } from '../../../local-tools-provider-service';
-import { ToolExecutionContext } from '../../../tool-provider-types';
+import { ToolExecutionContext, buildToolId, normalizeToolName } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 type ToolAction =
@@ -1688,19 +1688,14 @@ const termResult = await invokeTool('p1_terminal_session', {
     sessionId: string | undefined,
     existingToolIds: Set<string>
   ): string {
-    const sanitizedName =
-      name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '') || 'tool';
-
-    const namespace = sanitizedName ? `${sanitizedName}-` : '';
     const searchRoot = sessionId ? path.join(toolsRoot, sanitizeSessionId(sessionId)) : toolsRoot;
     fs.mkdirSync(searchRoot, { recursive: true });
 
     let candidate = '';
     do {
-      candidate = `${namespace}${randomUUID()}`;
+      const suffix = randomUUID().replace(/-/g, '').slice(0, 10);
+      const normalizedName = normalizeToolName(`${name}_${suffix}`);
+      candidate = buildToolId('custom', normalizedName);
     } while (existingToolIds.has(candidate) || fs.existsSync(path.join(searchRoot, candidate)));
 
     return candidate;

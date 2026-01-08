@@ -22,6 +22,87 @@ export interface APIRequest<TBody = unknown> {
   headers?: Record<string, string>;
   rawResponse?: boolean;
   isFormData?: boolean; // Flag to indicate FormData body
+  skipCache?: boolean; // Skip cache for this request
+}
+
+// Simple in-memory cache for IPC responses (replaces HTTP caching)
+interface CacheEntry {
+  data: unknown;
+  expiresAt: number;
+}
+
+class IpcCache {
+  private cache = new Map<string, CacheEntry>();
+  private readonly defaultTtlMs = 5000; // 5 second default TTL
+
+  // Cacheable GET endpoints with their TTLs (in ms)
+  private readonly cacheablePaths: Record<string, number> = {
+    '/agents': 10000, // Agent list - 10s
+    '/tools': 30000, // Tool definitions - 30s
+    '/providers': 10000, // Provider list - 10s
+    '/providers/settings': 5000, // Provider settings - 5s
+  };
+
+  private getCacheKey(method: string, path: string): string | null {
+    if (method !== 'GET') return null;
+    // Only cache specific paths
+    for (const cachePath of Object.keys(this.cacheablePaths)) {
+      if (path === cachePath || path.startsWith(cachePath + '/')) {
+        return `${method}:${path}`;
+      }
+    }
+    return null;
+  }
+
+  private getTtl(path: string): number {
+    for (const [cachePath, ttl] of Object.entries(this.cacheablePaths)) {
+      if (path === cachePath || path.startsWith(cachePath + '/')) {
+        return ttl;
+      }
+    }
+    return this.defaultTtlMs;
+  }
+
+  get(method: string, path: string): unknown | null {
+    const key = this.getCacheKey(method, path);
+    if (!key) return null;
+
+    const entry = this.cache.get(key);
+    if (!entry) return null;
+
+    if (Date.now() > entry.expiresAt) {
+      this.cache.delete(key);
+      return null;
+    }
+
+    return entry.data;
+  }
+
+  set(method: string, path: string, data: unknown): void {
+    const key = this.getCacheKey(method, path);
+    if (!key) return;
+
+    const ttl = this.getTtl(path);
+    this.cache.set(key, {
+      data,
+      expiresAt: Date.now() + ttl,
+    });
+  }
+
+  // Invalidate cache for a path (call after mutations)
+  invalidate(path: string): void {
+    const prefix = path.split('/').slice(0, 2).join('/'); // e.g., '/agents/123' -> '/agents'
+    for (const key of this.cache.keys()) {
+      if (key.includes(prefix)) {
+        this.cache.delete(key);
+      }
+    }
+  }
+
+  // Invalidate all cache entries
+  invalidateAll(): void {
+    this.cache.clear();
+  }
 }
 
 /**
@@ -29,6 +110,8 @@ export interface APIRequest<TBody = unknown> {
  * based on the environment, without the calling code needing to know.
  */
 class ApiClient {
+  private ipcCache: IpcCache = new IpcCache();
+
   private isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null;
   }
@@ -82,6 +165,19 @@ class ApiClient {
         throw new Error('Electron IPC not available');
       }
 
+      // Check cache for GET requests (replaces HTTP caching)
+      if (!request.skipCache && request.method === 'GET') {
+        const cached = this.ipcCache.get(request.method, request.path);
+        if (cached !== null) {
+          return cached as T;
+        }
+      }
+
+      // Invalidate cache for mutations
+      if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS') {
+        this.ipcCache.invalidate(request.path);
+      }
+
       try {
         let ipcRequest: APIRequest<unknown> = request as APIRequest<unknown>;
 
@@ -94,16 +190,19 @@ class ApiClient {
             | { type: 'string'; data: string }
           > = {};
 
-          // Extract files and convert to base64
+          // Extract files and convert to base64 using efficient chunked approach
           for (const [key, value] of formData.entries()) {
             if (value instanceof Blob) {
               const arrayBuffer = await value.arrayBuffer();
-              const base64 = btoa(
-                new Uint8Array(arrayBuffer).reduce(
-                  (data, byte) => data + String.fromCharCode(byte),
-                  ''
-                )
-              );
+              const bytes = new Uint8Array(arrayBuffer);
+              // Process in 32KB chunks to avoid stack overflow and O(n²) string concat
+              const chunkSize = 32768;
+              const chunks: string[] = [];
+              for (let i = 0; i < bytes.length; i += chunkSize) {
+                const chunk = bytes.subarray(i, i + chunkSize);
+                chunks.push(String.fromCharCode.apply(null, chunk as unknown as number[]));
+              }
+              const base64 = btoa(chunks.join(''));
               entries[key] = {
                 type: 'file',
                 data: base64,
@@ -122,6 +221,10 @@ class ApiClient {
         }
 
         const result = await electronAPI.invoke('api', ipcRequest);
+        // Cache successful GET responses
+        if (request.method === 'GET' && !request.skipCache) {
+          this.ipcCache.set(request.method, request.path, result);
+        }
         return result as T;
       } catch (ipcError) {
         const isOptionalFeature = this.isOptionalFeature(request.path);
@@ -381,6 +484,18 @@ class ApiClient {
       return path;
     }
     return this.getApiUrl(path);
+  }
+
+  /**
+   * Invalidate cached responses for a specific path prefix.
+   * Call this when you know external changes occurred (e.g., agent updated via another window).
+   */
+  invalidateCache(path?: string): void {
+    if (path) {
+      this.ipcCache.invalidate(path);
+    } else {
+      this.ipcCache.invalidateAll();
+    }
   }
 }
 

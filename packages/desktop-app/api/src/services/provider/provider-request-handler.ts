@@ -1362,12 +1362,26 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const matches: ProviderTool[] = Array.isArray(resolution?.matches)
           ? resolution.matches
           : [];
+        const matchType = resolution?.matchType;
         if (matches.length === 1) {
           const shortcutTool = matches[0];
           const toolId = shortcutTool.id || shortcutTool.name;
           const toolLabel = shortcutTool.displayName || shortcutTool.name || toolId;
+          const reasonLabel = matchType === 'fuzzy' ? 'Sample utterance (fuzzy)' : 'Sample utterance';
+          const toolContexts = agentConfig?.toolIdToAgentSpecificToolContext || {};
+          const shortcutContext =
+            toolContexts[toolId] ||
+            toolContexts[shortcutTool.name || ''] ||
+            toolContexts[shortcutTool.id || ''];
+          const spokenOverview =
+            typeof shortcutContext?.spokenOverview === 'string'
+              ? shortcutContext.spokenOverview.trim()
+              : '';
+          const canSpeak =
+            spokenOverview &&
+            (agentId === ROOT_AGENT_ID || agentConfig?.toolIds?.includes('p1_avatar'));
           verboseLog(
-            `⚡ [ProviderInvocationRouter] Sample utterance matched "${query.trim()}" -> ${toolLabel} (${toolId})`
+            `⚡ [ProviderInvocationRouter] ${reasonLabel} matched "${query.trim()}" -> ${toolLabel} (${toolId})`
           );
 
           registerProviderInvocation(
@@ -1385,11 +1399,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           );
 
           try {
+            if (canSpeak) {
+              const overviewResult = await executeToolViaEndpoint({
+                agentId,
+                toolName: 'p1_avatar',
+                sessionId: actualSessionId,
+                args: { action: 'speak', text: spokenOverview },
+                toolReason: 'Shortcut overview',
+              });
+              if (overviewResult.error) {
+                console.warn(
+                  `⚠️ [ProviderInvocationRouter] Shortcut overview failed: ${overviewResult.error}`
+                );
+              }
+            }
             const execution = await executeToolViaEndpoint({
               agentId,
               toolName: toolId,
               sessionId: actualSessionId,
-              toolReason: `Sample utterance: "${query.trim()}"`,
+              toolReason: `${reasonLabel}: "${query.trim()}"`,
             });
 
             const executionFailed = Boolean(execution.error || execution.result?.isError);
@@ -1416,7 +1444,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             return `${toolLabel} (${toolId})`;
           });
           sampleUtteranceCollisionHint =
-            `System: The user's message exactly matches multiple shortcut intents: ${labels.join(
+            `System: The user's message matches multiple shortcut intents${matchType === 'fuzzy' ? ' (fuzzy)' : ''}: ${labels.join(
               ', '
             )}. ` +
             'Do not auto-run a shortcut. Resolve via normal tool selection or ask for clarification, and suggest revising the shortcut phrase to be unique.';

@@ -142,9 +142,12 @@ export function startLocalSdkServer(): net.Server | null {
 
   server.on('connection', socket => {
     socket.setEncoding('utf8');
-    let buffer = '';
+    // Use array for O(n) buffer building instead of O(n²) string concatenation
+    const chunks: string[] = [];
     let authenticated = false;
-    let queue = Promise.resolve();
+    // Handshake must complete before processing requests, but after that requests run concurrently
+    let handshakeComplete = false;
+    const pendingBeforeHandshake: string[] = [];
 
     const handleLine = async (line: string) => {
       if (!line.trim()) {
@@ -167,7 +170,13 @@ export function startLocalSdkServer(): net.Server | null {
           return;
         }
         authenticated = true;
+        handshakeComplete = true;
         sendPayload(socket, { type: HANDSHAKE_TYPE, ok: true, version: IPC_VERSION });
+        // Process any requests that arrived during handshake - concurrently
+        for (const pendingLine of pendingBeforeHandshake) {
+          handleLine(pendingLine); // Fire and forget - concurrent execution
+        }
+        pendingBeforeHandshake.length = 0;
         return;
       }
 
@@ -196,12 +205,29 @@ export function startLocalSdkServer(): net.Server | null {
       }
     };
 
-    socket.on('data', chunk => {
-      buffer += chunk;
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
+    socket.on('data', (chunk: string) => {
+      chunks.push(chunk);
+      // Only split when we have a newline
+      const combined = chunks.join('');
+      const lines = combined.split('\n');
+      // Keep incomplete line for next chunk
+      const incomplete = lines.pop() ?? '';
+      chunks.length = 0;
+      if (incomplete) {
+        chunks.push(incomplete);
+      }
       for (const line of lines) {
-        queue = queue.then(() => handleLine(line));
+        if (!handshakeComplete) {
+          // Queue requests until handshake completes (handshake itself is first)
+          if (!authenticated) {
+            handleLine(line); // This is the handshake request
+          } else {
+            pendingBeforeHandshake.push(line);
+          }
+        } else {
+          // After handshake, process requests concurrently - fire and forget
+          handleLine(line);
+        }
       }
     });
 

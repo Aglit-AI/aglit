@@ -1450,8 +1450,8 @@ JSON.stringify(result);
   }
 
   /**
-   * Type text into a background application by PID using CGEventPostToPid.
-   * Does NOT bring the application to the foreground.
+   * Type text using CGEventPost to HID event tap.
+   * Posts globally to the system event queue.
    */
   async typeToProcess(
     pid: number,
@@ -1494,6 +1494,9 @@ JSON.stringify(result);
       }
       const pressEnter = ${options?.pressEnter ? 'true' : 'false'};
 
+      // Create an event source for all events
+      const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
+
       function typeChar(char) {
         // Handle special characters
         if (char === '\\n' || char === '\\r') {
@@ -1501,37 +1504,47 @@ JSON.stringify(result);
           return;
         }
 
-        // Create key event and set Unicode string
-        const keyDown = $.CGEventCreateKeyboardEvent(null, 0, true);
-        const keyUp = $.CGEventCreateKeyboardEvent(null, 0, false);
+        // Create key event and set Unicode string using NSString bridge
+        const keyDown = $.CGEventCreateKeyboardEvent(eventSource, 0, true);
+        const keyUp = $.CGEventCreateKeyboardEvent(eventSource, 0, false);
 
         if (!keyDown || !keyUp) {
           throw new Error('Failed to create key event');
         }
 
-        // Convert character to UTF-16 for CGEventKeyboardSetUnicodeString
-        const charCode = char.charCodeAt(0);
-        const buffer = $.NSMutableData.dataWithLength(2);
-        buffer.mutableBytes[0] = charCode & 0xFF;
-        buffer.mutableBytes[1] = (charCode >> 8) & 0xFF;
+        // Convert JS string to NSString, get UTF-16 character
+        const nsStr = $(char);
+        const charCode = nsStr.characterAtIndex(0);
 
-        $.CGEventKeyboardSetUnicodeString(keyDown, 1, buffer.bytes);
-        $.CGEventKeyboardSetUnicodeString(keyUp, 1, buffer.bytes);
+        // Create NSData with UTF-16 encoding of the character
+        const utf16Data = nsStr.dataUsingEncoding($.NSUTF16LittleEndianStringEncoding);
+        if (utf16Data && utf16Data.length >= 2) {
+          $.CGEventKeyboardSetUnicodeString(keyDown, 1, utf16Data.bytes);
+          $.CGEventKeyboardSetUnicodeString(keyUp, 1, utf16Data.bytes);
+        }
 
-        $.CGEventPostToPid(pid, keyDown);
-        $.CGEventPostToPid(pid, keyUp);
+        // Post to HID event tap (global) - CGEventPostToPid is not available
+        $.CGEventPost($.kCGHIDEventTap, keyDown);
+        $.CGEventPost($.kCGHIDEventTap, keyUp);
+
+        // Release events
+        $.CFRelease(keyDown);
+        $.CFRelease(keyUp);
       }
 
       function sendKeyCode(keyCode, shift) {
-        const keyDown = $.CGEventCreateKeyboardEvent(null, keyCode, true);
-        const keyUp = $.CGEventCreateKeyboardEvent(null, keyCode, false);
+        const keyDown = $.CGEventCreateKeyboardEvent(eventSource, keyCode, true);
+        const keyUp = $.CGEventCreateKeyboardEvent(eventSource, keyCode, false);
 
         if (shift) {
           $.CGEventSetFlags(keyDown, $.kCGEventFlagMaskShift);
         }
 
-        $.CGEventPostToPid(pid, keyDown);
-        $.CGEventPostToPid(pid, keyUp);
+        $.CGEventPost($.kCGHIDEventTap, keyDown);
+        $.CGEventPost($.kCGHIDEventTap, keyUp);
+
+        $.CFRelease(keyDown);
+        $.CFRelease(keyUp);
       }
 
       try {
@@ -1542,6 +1555,10 @@ JSON.stringify(result);
 
         if (pressEnter) {
           sendKeyCode(36, false);
+        }
+
+        if (eventSource) {
+          $.CFRelease(eventSource);
         }
 
         writeResult({ success: true });
@@ -1570,8 +1587,8 @@ JSON.stringify(result);
   }
 
   /**
-   * Click at coordinates in a background application by PID using CGEventPostToPid.
-   * Does NOT bring the application to the foreground.
+   * Click at coordinates using CGEventPost to HID event tap.
+   * Posts globally to the system event queue.
    */
   async clickInProcess(
     pid: number,
@@ -1607,14 +1624,15 @@ JSON.stringify(result);
       }
 
       try {
+        const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
         const point = $.CGPointMake(x, y);
         const mouseButton = isRight ? $.kCGMouseButtonRight : $.kCGMouseButtonLeft;
         const downType = isRight ? $.kCGEventRightMouseDown : $.kCGEventLeftMouseDown;
         const upType = isRight ? $.kCGEventRightMouseUp : $.kCGEventLeftMouseUp;
 
         for (let i = 0; i < clickCount; i++) {
-          const mouseDown = $.CGEventCreateMouseEvent(null, downType, point, mouseButton);
-          const mouseUp = $.CGEventCreateMouseEvent(null, upType, point, mouseButton);
+          const mouseDown = $.CGEventCreateMouseEvent(eventSource, downType, point, mouseButton);
+          const mouseUp = $.CGEventCreateMouseEvent(eventSource, upType, point, mouseButton);
 
           if (!mouseDown || !mouseUp) {
             throw new Error('Failed to create mouse event');
@@ -1623,13 +1641,22 @@ JSON.stringify(result);
           $.CGEventSetIntegerValueField(mouseDown, $.kCGMouseEventClickState, i + 1);
           $.CGEventSetIntegerValueField(mouseUp, $.kCGMouseEventClickState, i + 1);
 
-          $.CGEventPostToPid(pid, mouseDown);
+          // Post to HID event tap (global) - CGEventPostToPid is not available
+          $.CGEventPost($.kCGHIDEventTap, mouseDown);
           sleepSeconds(0.03); // 30ms between down and up
-          $.CGEventPostToPid(pid, mouseUp);
+          $.CGEventPost($.kCGHIDEventTap, mouseUp);
+
+          // Release events
+          $.CFRelease(mouseDown);
+          $.CFRelease(mouseUp);
 
           if (i < clickCount - 1) {
             sleepSeconds(0.05); // 50ms between clicks
           }
+        }
+
+        if (eventSource) {
+          $.CFRelease(eventSource);
         }
 
         writeResult({ success: true });
@@ -1658,8 +1685,8 @@ JSON.stringify(result);
   }
 
   /**
-   * Scroll within a background application by PID using CGEventPostToPid.
-   * Does NOT bring the application to the foreground.
+   * Scroll using CGEventPost to HID event tap.
+   * Posts globally to the system event queue.
    */
   async scrollInProcess(
     pid: number,
@@ -1705,9 +1732,10 @@ JSON.stringify(result);
       const horizontal = ${horizontal};
 
       try {
+        const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
         const wheelCount = horizontal === 0 ? 1 : 2;
         const event = $.CGEventCreateScrollWheelEvent(
-          null,
+          eventSource,
           $.kCGScrollEventUnitPixel,
           wheelCount,
           vertical,
@@ -1719,7 +1747,15 @@ JSON.stringify(result);
           throw new Error('Failed to create scroll event');
         }
 
-        $.CGEventPostToPid(pid, event);
+        // Post to HID event tap (global) - CGEventPostToPid is not available
+        $.CGEventPost($.kCGHIDEventTap, event);
+
+        // Release resources
+        $.CFRelease(event);
+        if (eventSource) {
+          $.CFRelease(eventSource);
+        }
+
         writeResult({ success: true });
       } catch (e) {
         writeResult({ success: false, error: String(e) });
@@ -1746,8 +1782,8 @@ JSON.stringify(result);
   }
 
   /**
-   * Send a key press to a background application by PID using CGEventPostToPid.
-   * Does NOT bring the application to the foreground.
+   * Send a key press using CGEventPost to HID event tap.
+   * Posts globally to the system event queue.
    */
   async sendKeyToProcess(
     pid: number,
@@ -1779,8 +1815,9 @@ JSON.stringify(result);
       const flagsMask = ${flagsMask};
 
       try {
-        const keyDown = $.CGEventCreateKeyboardEvent(null, keyCode, true);
-        const keyUp = $.CGEventCreateKeyboardEvent(null, keyCode, false);
+        const eventSource = $.CGEventSourceCreate($.kCGEventSourceStateCombinedSessionState);
+        const keyDown = $.CGEventCreateKeyboardEvent(eventSource, keyCode, true);
+        const keyUp = $.CGEventCreateKeyboardEvent(eventSource, keyCode, false);
 
         if (!keyDown || !keyUp) {
           throw new Error('Failed to create key event');
@@ -1790,8 +1827,16 @@ JSON.stringify(result);
           $.CGEventSetFlags(keyDown, flagsMask);
         }
 
-        $.CGEventPostToPid(pid, keyDown);
-        $.CGEventPostToPid(pid, keyUp);
+        // Post to HID event tap (global) - CGEventPostToPid is not available
+        $.CGEventPost($.kCGHIDEventTap, keyDown);
+        $.CGEventPost($.kCGHIDEventTap, keyUp);
+
+        // Release resources
+        $.CFRelease(keyDown);
+        $.CFRelease(keyUp);
+        if (eventSource) {
+          $.CFRelease(eventSource);
+        }
 
         writeResult({ success: true });
       } catch (e) {

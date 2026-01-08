@@ -6,7 +6,11 @@ import {
   AgentExamplePhrase,
   AgentScenario,
   CallToolResult,
+  isValidToolId,
+  ToolId,
   normalizeExamplePhraseList,
+  sanitizeBugReports,
+  SessionBugReport,
 } from '@aglit-ai/types';
 import { inject, singleton, delay } from 'tsyringe';
 
@@ -17,11 +21,14 @@ import { normalizeSampleUtterances } from '../tool/sample-utterance-utils';
 import { resolveToolDirectory } from '../tool/shared/tool-filesystem';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
+import type { CustomToolApiModel } from '../tool/local-tools-provider-service';
+import { BaseRouter } from '../../utils/base-router';
 import { AgentManagementService } from './agent-management-service';
 import { AgentScenarioService } from './agent-scenario-service';
 import { readAgentMemories, writeAgentMemories } from './agent-memory-storage';
 import { writeSuggestedPhrases } from './agent-suggested-phrases-storage';
 import { SystemSettingsService } from '../system-settings-service';
+import { EvaluationStorageService } from './evaluation-storage-service';
 
 const LEARNING_DB_NAME = 'agent-learning';
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
@@ -30,6 +37,7 @@ const MAX_EXAMPLE_PHRASES = 3;
 const MAX_INTRO_PHRASES = 2;
 const MAX_SHORTCUTS_PER_TOOL = 4;
 const MAX_SCENARIOS = 2;
+const MAX_CUSTOM_TOOLS = 2;
 const MAX_CONTEXT_MESSAGES = 24;
 const MAX_TOOL_SUMMARY = 16;
 
@@ -40,7 +48,11 @@ interface PendingLearningSession {
   summary?: string;
   finalMessage?: string;
   feedback?: string;
+  overallScore?: number;
+  subscores?: Record<string, unknown>;
   memories?: string;
+  followUpSuggestions?: string[];
+  bugs?: SessionBugReport[];
   suggestedExamplePhrases?: Array<{ phrase: string; tags?: string[] }>;
   suggestedIntroductionPhrase?: string;
 }
@@ -55,6 +67,29 @@ interface AgentLearningQueue {
 interface ShortcutSuggestion {
   toolId: string;
   utterances: string[];
+  spokenOverview?: string;
+}
+
+interface LearningEvaluationOutput {
+  summary?: string;
+  feedback?: string;
+  overallScore?: number;
+  subscores?: Record<string, number>;
+  followUpSuggestions?: string[];
+  bugs?: SessionBugReport[];
+}
+
+interface LearningToolProposal {
+  name?: string;
+  description?: string;
+  categories?: string[];
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  script?: string;
+  useTemplate?: 'typescript' | 'bash';
+  sampleUtterances?: string[];
+  appId?: string;
+  website?: string;
 }
 
 interface LearningOutput {
@@ -63,6 +98,8 @@ interface LearningOutput {
   introductionPhrases?: string[];
   shortcuts?: ShortcutSuggestion[];
   scenarios?: AgentScenario[];
+  evaluation?: LearningEvaluationOutput;
+  customTools?: LearningToolProposal[];
 }
 
 interface ToolFailureRecord {
@@ -84,6 +121,7 @@ export class AgentLearningService {
   private queueCache = new Map<string, AgentLearningQueue>();
   private toolFixInFlight = new Set<string>();
   private toolFixLastAttempt = new Map<string, number>();
+  private immediateProcessingScheduled = false;
 
   constructor(
     @inject(delay(() => AgentManagementService)) private agentService: AgentManagementService,
@@ -93,6 +131,8 @@ export class AgentLearningService {
     private localToolsProvider: LocalToolsProviderService,
     @inject('StorageManager') private storageManager: FileStorageManager,
     @inject(delay(() => AgentScenarioService)) private scenarioService?: AgentScenarioService,
+    @inject(delay(() => EvaluationStorageService))
+    private evaluationService?: EvaluationStorageService,
     @inject(delay(() => SystemSettingsService))
     private systemSettingsService?: SystemSettingsService
   ) {}
@@ -121,6 +161,119 @@ export class AgentLearningService {
     this.intervalHandle = null;
   }
 
+  private scheduleImmediateProcessing(): void {
+    if (this.immediateProcessingScheduled) {
+      return;
+    }
+    this.immediateProcessingScheduled = true;
+    setTimeout(() => {
+      this.immediateProcessingScheduled = false;
+      void this.processPendingSessions();
+    }, 0);
+  }
+
+  private getToolBuilderAgent(agentConfig: AgentConfig): AgentConfig {
+    const toolBuilderId = `agent-learning-tool-builder-${agentConfig.id}`;
+    return this.agentService.registerEphemeralAgent(
+      {
+        id: toolBuilderId,
+        name: 'Agent Learning Tool Builder',
+        hidden: true,
+        toolIds: ['p1_tool'],
+        toolIdToAgentSpecificToolContext: {
+          p1_tool: {
+            requires_approval: false,
+          },
+        },
+        systemPrompt:
+          'You are a hidden tool builder. Only create or update tools. Do not run tools or tests.',
+        providerSettings: agentConfig.providerSettings,
+      },
+      { ttlMs: 5 * 60 * 1000 }
+    );
+  }
+
+  private async executeToolAsAgent(params: {
+    agentId: string;
+    toolName: string;
+    args: Record<string, unknown>;
+    sessionId?: string;
+    toolReason?: string;
+  }): Promise<CallToolResult> {
+    const { agentId, toolName, args, toolReason } = params;
+    const sessionId = params.sessionId ?? 'hidden';
+    const requestBody = {
+      jsonrpc: '2.0',
+      id: `agent-learning-tool-${Date.now()}`,
+      params: {
+        name: toolName,
+        arguments: {
+          ...args,
+          ...(toolReason ? { x_aglit_tool_reason: toolReason } : {}),
+        },
+        context: { sessionId, agentId },
+      },
+      context: { sessionId, agentId },
+      _meta: {
+        sessionId,
+        conversationSessionId: sessionId,
+        source: 'system',
+      },
+    };
+
+    try {
+      const ipcResult = await BaseRouter.handleApiRequest(
+        {
+          method: 'POST',
+          path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+          body: requestBody,
+        },
+        { isIpc: true, allowError: true }
+      );
+
+      if (ipcResult.statusCode >= 400) {
+        const errorBody = ipcResult.body ?? {};
+        const errorMessage =
+          typeof errorBody?.error?.message === 'string'
+            ? errorBody.error.message
+            : typeof errorBody?.error === 'string'
+              ? errorBody.error
+              : typeof errorBody?.message === 'string'
+                ? errorBody.message
+                : `Tool execution failed: HTTP ${ipcResult.statusCode}`;
+        return {
+          content: [{ type: 'text', text: errorMessage }],
+          isError: true,
+          _meta: { toolName, error: errorMessage },
+        };
+      }
+
+      const parsed = ipcResult.body ?? {};
+      if (parsed?.error) {
+        const errorMessage =
+          typeof parsed.error?.message === 'string'
+            ? parsed.error.message
+            : typeof parsed.error === 'string'
+              ? parsed.error
+              : 'Tool execution failed';
+        return {
+          content: [{ type: 'text', text: errorMessage }],
+          isError: true,
+          _meta: { toolName, error: errorMessage },
+        };
+      }
+
+      return parsed?.result ?? parsed;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Tool execution failed';
+      return {
+        content: [{ type: 'text', text: message }],
+        isError: true,
+        _meta: { toolName, error: message },
+      };
+    }
+  }
+
   async recordFinalizedSession(entry: PendingLearningSessionInput): Promise<void> {
     const agentConfig = await this.safeGetAgent(entry.agentId);
     if (!agentConfig || agentConfig.memoryEnabled === false) {
@@ -138,6 +291,7 @@ export class AgentLearningService {
     };
 
     await this.saveQueue(entry.agentId, queue);
+    this.scheduleImmediateProcessing();
   }
 
   async processPendingSessions(): Promise<void> {
@@ -330,6 +484,8 @@ export class AgentLearningService {
 
     const updates: Record<string, unknown> = {};
 
+    const customToolUpdates = await this.applyCustomToolUpdates(agentConfig, output.customTools);
+
     const updatedExamplePhrases = this.mergeExamplePhrases(
       agentConfig.examplePhrases,
       output.examplePhrases
@@ -340,10 +496,15 @@ export class AgentLearningService {
       output.introductionPhrases
     );
 
+    const shortcutSuggestions = [
+      ...(output.shortcuts || []),
+      ...(customToolUpdates.shortcuts || []),
+    ];
+
     const toolContextUpdates = this.mergeShortcutContexts(
       agentConfig,
-      output.shortcuts,
-      customToolsUsed.map(tool => tool.id)
+      shortcutSuggestions,
+      [...customToolsUsed.map(tool => tool.id), ...customToolUpdates.createdToolIds]
     );
 
     const scenarioUpdates = await this.applyScenarioUpdates(
@@ -354,7 +515,8 @@ export class AgentLearningService {
     const needsAgentUpdate =
       updatedExamplePhrases.changed ||
       updatedIntroductionPhrases.changed ||
-      toolContextUpdates.changed;
+      toolContextUpdates.changed ||
+      customToolUpdates.changed;
 
     if (needsAgentUpdate) {
       const updatePayload: Partial<AgentConfig> = {};
@@ -370,6 +532,10 @@ export class AgentLearningService {
         updatePayload.toolIdToAgentSpecificToolContext = toolContextUpdates.value;
         updates.shortcuts = toolContextUpdates.count;
       }
+      if (customToolUpdates.changed) {
+        updatePayload.toolIds = customToolUpdates.toolIds;
+        updates.customTools = customToolUpdates.created;
+      }
 
       try {
         await this.agentService.updateAgent(agentConfig.id, updatePayload);
@@ -380,6 +546,17 @@ export class AgentLearningService {
 
     if (scenarioUpdates > 0) {
       updates.scenarios = scenarioUpdates;
+    }
+
+    const evaluationStored = await this.applyEvaluationUpdates(
+      agentConfig,
+      entry,
+      output.evaluation,
+      conversation,
+      customToolsUsed
+    );
+    if (evaluationStored) {
+      updates.evaluation = true;
     }
 
     const suggested = this.buildSuggestedPhrasesPayload(output, entry);
@@ -406,6 +583,234 @@ export class AgentLearningService {
     }
 
     return { applied: Object.keys(updates).length > 0, updates };
+  }
+
+  private async applyCustomToolUpdates(
+    agentConfig: AgentConfig,
+    proposals?: LearningToolProposal[]
+  ): Promise<{
+    toolIds: ToolId[];
+    createdToolIds: ToolId[];
+    shortcuts: ShortcutSuggestion[];
+    created: number;
+    changed: boolean;
+  }> {
+    const existingToolIds = Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds : [];
+    if (!proposals || proposals.length === 0) {
+      return {
+        toolIds: existingToolIds,
+        createdToolIds: [],
+        shortcuts: [],
+        created: 0,
+        changed: false,
+      };
+    }
+
+    let existingTools: CustomToolApiModel[] = [];
+    try {
+      existingTools = await this.localToolsProvider.getCustomTools();
+    } catch {
+      existingTools = [];
+    }
+    const existingNameSet = new Set(
+      existingTools
+        .map(tool => (tool?.tool?.name || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    const toolBuilderAgent = this.getToolBuilderAgent(agentConfig);
+    const updatedToolIds = new Set<ToolId>(existingToolIds);
+    const shortcuts: ShortcutSuggestion[] = [];
+    const createdToolIds: ToolId[] = [];
+    let created = 0;
+
+    for (const proposal of proposals.slice(0, MAX_CUSTOM_TOOLS)) {
+      const name = typeof proposal.name === 'string' ? proposal.name.trim() : '';
+      const description = typeof proposal.description === 'string' ? proposal.description.trim() : '';
+      const categories = Array.isArray(proposal.categories)
+        ? proposal.categories.filter(value => typeof value === 'string' && value.trim().length > 0)
+        : [];
+      const inputSchema =
+        proposal.inputSchema && typeof proposal.inputSchema === 'object'
+          ? (proposal.inputSchema as Record<string, unknown>)
+          : null;
+      const outputSchema =
+        proposal.outputSchema && typeof proposal.outputSchema === 'object'
+          ? (proposal.outputSchema as Record<string, unknown>)
+          : null;
+
+      if (!name || !description || categories.length === 0 || !inputSchema || !outputSchema) {
+        continue;
+      }
+
+      const normalizedName = name.toLowerCase();
+      if (existingNameSet.has(normalizedName)) {
+        continue;
+      }
+
+      const sampleUtterances = normalizeSampleUtterances(proposal.sampleUtterances);
+      const createArgs: Record<string, unknown> = {
+        action: 'create',
+        name,
+        description,
+        categories,
+        inputSchema,
+        outputSchema,
+        useTemplate: proposal.useTemplate === 'typescript' ? 'typescript' : 'bash',
+        x_aglit_tool_reason: 'Agent learning: create reusable custom tool',
+      };
+
+      if (typeof proposal.script === 'string' && proposal.script.trim()) {
+        createArgs.script = proposal.script.trim();
+      }
+      if (sampleUtterances.length > 0) {
+        createArgs.sampleUtterances = sampleUtterances;
+      }
+      if (typeof proposal.appId === 'string' && proposal.appId.trim()) {
+        createArgs.appId = proposal.appId.trim();
+      }
+      if (typeof proposal.website === 'string' && proposal.website.trim()) {
+        createArgs.website = proposal.website.trim();
+      }
+
+      try {
+        const result = await this.executeToolAsAgent({
+          agentId: toolBuilderAgent.id,
+          toolName: 'p1_tool',
+          args: createArgs,
+          sessionId: '',
+        });
+        const metaResult = (result as any)?._meta?.result as Record<string, unknown> | undefined;
+        let toolId = typeof metaResult?.toolId === 'string' ? metaResult.toolId : '';
+
+        if (!toolId) {
+          await this.toolsProvider.refreshToolCache();
+          const refreshed = await this.localToolsProvider.getCustomTools();
+          const matched = refreshed.find(
+            tool => tool?.tool?.name?.trim().toLowerCase() === normalizedName
+          );
+          toolId = typeof matched?.id === 'string' ? matched.id : '';
+        }
+
+        if (!toolId || !isValidToolId(toolId)) {
+          continue;
+        }
+
+        updatedToolIds.add(toolId);
+        createdToolIds.push(toolId);
+        created += 1;
+        existingNameSet.add(normalizedName);
+
+        if (sampleUtterances.length > 0) {
+          shortcuts.push({ toolId, utterances: sampleUtterances });
+        }
+
+      } catch (error) {
+        console.warn('⚠️ [AgentLearning] Failed to create custom tool:', error);
+      }
+    }
+
+    return {
+      toolIds: Array.from(updatedToolIds),
+      createdToolIds,
+      shortcuts,
+      created,
+      changed: created > 0,
+    };
+  }
+
+  private async applyEvaluationUpdates(
+    agentConfig: AgentConfig,
+    entry: PendingLearningSession,
+    evaluation: LearningEvaluationOutput | undefined,
+    conversation: any,
+    customToolsUsed: Array<{ id: string; name: string; description?: string }>
+  ): Promise<boolean> {
+    if (!this.evaluationService) {
+      return false;
+    }
+
+    const evaluationSummary =
+      (typeof evaluation?.summary === 'string' ? evaluation.summary.trim() : '') ||
+      (typeof entry.summary === 'string' ? entry.summary.trim() : '') ||
+      '';
+    const evaluationFeedback =
+      (typeof evaluation?.feedback === 'string' ? evaluation.feedback.trim() : '') ||
+      (typeof entry.feedback === 'string' ? entry.feedback.trim() : '') ||
+      evaluationSummary ||
+      (typeof entry.finalMessage === 'string' ? entry.finalMessage.trim() : '');
+
+    if (!evaluationFeedback) {
+      return false;
+    }
+
+    const normalizedScore = this.normalizeOverallScore(
+      evaluation?.overallScore ?? entry.overallScore
+    );
+
+    const subscores =
+      evaluation?.subscores && typeof evaluation.subscores === 'object'
+        ? evaluation.subscores
+        : entry.subscores && typeof entry.subscores === 'object'
+          ? entry.subscores
+          : undefined;
+
+    const followUpSuggestions = this.sanitizeFollowUpSuggestions(
+      evaluation?.followUpSuggestions ?? entry.followUpSuggestions
+    );
+
+    const bugNormalization = sanitizeBugReports(evaluation?.bugs ?? entry.bugs, {
+      required: false,
+    });
+    const bugs = bugNormalization.error ? undefined : bugNormalization.bugs;
+
+    const toolsUsedCount = Array.isArray(conversation?.toolExecutions)
+      ? conversation.toolExecutions.length
+      : customToolsUsed.length;
+    const startedAt = conversation?.startTime ? new Date(conversation.startTime).getTime() : null;
+    const endedAt = conversation?.lastActivity
+      ? new Date(conversation.lastActivity).getTime()
+      : null;
+    const sessionDurationSeconds =
+      typeof startedAt === 'number' && typeof endedAt === 'number' && endedAt >= startedAt
+        ? Math.round((endedAt - startedAt) / 1000)
+        : undefined;
+
+    const providerSettings = conversation?.sessionContext?.providerSettings;
+    const metadata: Record<string, any> = {
+      summary: evaluationSummary || undefined,
+      agentId: agentConfig.id,
+      sessionId: entry.sessionId,
+      provider: providerSettings?.chatProvider,
+      model: providerSettings?.chatModel,
+      toolsUsedCount,
+      bugs,
+    };
+
+    if (normalizedScore !== undefined) {
+      metadata.overallScore = normalizedScore;
+    }
+    if (subscores) {
+      metadata.subscores = subscores;
+    }
+    if (followUpSuggestions.length > 0) {
+      metadata.followUpSuggestions = followUpSuggestions;
+    }
+    if (typeof sessionDurationSeconds === 'number') {
+      metadata.sessionDurationSeconds = sessionDurationSeconds;
+    }
+
+    try {
+      await this.evaluationService.submitEvaluation(
+        agentConfig.id,
+        evaluationFeedback,
+        metadata
+      );
+      return true;
+    } catch (error) {
+      console.warn('⚠️ [AgentLearning] Failed to submit evaluation:', error);
+      return false;
+    }
   }
 
   private buildLearningPrompt(params: {
@@ -449,9 +854,29 @@ export class AgentLearningService {
       'Output schema:',
       '{',
       '  "memory": string | undefined,',
+      '  "evaluation": {',
+      '    "summary"?: string,',
+      '    "feedback"?: string,',
+      '    "overallScore"?: number,',
+      '    "subscores"?: Record<string, number>,',
+      '    "followUpSuggestions"?: string[],',
+      '    "bugs"?: [{ "name": string, "description": string, "date": string, "stacktrace": string }]',
+      '  } | undefined,',
+      '  "customTools": [{',
+      '    "name": string,',
+      '    "description": string,',
+      '    "categories": string[],',
+      '    "inputSchema": object,',
+      '    "outputSchema": object,',
+      '    "script"?: string,',
+      '    "useTemplate"?: "bash" | "typescript",',
+      '    "sampleUtterances"?: string[],',
+      '    "appId"?: string,',
+      '    "website"?: string',
+      '  }] | undefined,',
       '  "examplePhrases": [{ "phrase": string, "tags"?: string[] }] | undefined,',
       '  "introductionPhrases": string[] | undefined,',
-      '  "shortcuts": [{ "toolId": string, "utterances": string[] }] | undefined,',
+      '  "shortcuts": [{ "toolId": string, "utterances": string[], "spokenOverview"?: string }] | undefined,',
       '  "scenarios": [{ "id": string, "name": string, "description"?: string, "toolId"?: string, "entryPoint"?: string, "variables"?: Record<string,string> }] | undefined',
       '}',
       '',
@@ -464,8 +889,10 @@ export class AgentLearningService {
       customToolsUsed.length > 0
         ? `Available custom tools for shortcuts/scenarios:\n${toolCatalog}`
         : 'Available custom tools for shortcuts/scenarios: none',
-      `Constraints: examplePhrases <= ${MAX_EXAMPLE_PHRASES}, introductionPhrases <= ${MAX_INTRO_PHRASES}, shortcuts per tool <= ${MAX_SHORTCUTS_PER_TOOL}, scenarios <= ${MAX_SCENARIOS}.`,
-      'Only propose shortcuts/scenarios for tools listed above.',
+      `Constraints: examplePhrases <= ${MAX_EXAMPLE_PHRASES}, introductionPhrases <= ${MAX_INTRO_PHRASES}, shortcuts per tool <= ${MAX_SHORTCUTS_PER_TOOL}, scenarios <= ${MAX_SCENARIOS}, customTools <= ${MAX_CUSTOM_TOOLS}.`,
+      'Only propose shortcuts/scenarios for tools listed above or newly proposed tools.',
+      'Only propose a new custom tool when the session reveals a repeatable workflow.',
+      'Do not include testArgs or attempt to execute tools.',
     ]
       .filter(Boolean)
       .join('\n');
@@ -609,6 +1036,49 @@ export class AgentLearningService {
     };
   }
 
+  private normalizeOverallScore(score: unknown): number | undefined {
+    if (score === undefined || score === null || score === '') {
+      return undefined;
+    }
+
+    let normalized = Number(score);
+    if (!Number.isFinite(normalized)) {
+      return undefined;
+    }
+
+    if (normalized > 1) {
+      normalized = normalized / 100;
+    }
+
+    return Math.max(0, Math.min(1, normalized));
+  }
+
+  private sanitizeFollowUpSuggestions(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+
+    value.forEach(entry => {
+      if (typeof entry !== 'string') {
+        return;
+      }
+      const trimmed = entry.trim();
+      if (!trimmed) {
+        return;
+      }
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      normalized.push(trimmed);
+    });
+
+    return normalized.slice(0, 3);
+  }
+
   private mergeExamplePhrases(
     existing: AgentExamplePhrase[] | undefined,
     incoming?: Array<{ phrase: string; tags?: string[] }>
@@ -675,15 +1145,21 @@ export class AgentLearningService {
       if (normalizedUtterances.length === 0) {
         return;
       }
+      const spokenOverview =
+        typeof shortcut.spokenOverview === 'string' ? shortcut.spokenOverview.trim() : '';
       const existingContext = contexts[shortcut.toolId] || {};
       const combined = normalizeSampleUtterances([
         ...(existingContext.sampleUtterances || []),
         ...normalizedUtterances,
       ]);
-      contexts[shortcut.toolId] = {
+      const nextContext = {
         ...existingContext,
         sampleUtterances: combined,
       };
+      if (spokenOverview) {
+        nextContext.spokenOverview = spokenOverview;
+      }
+      contexts[shortcut.toolId] = nextContext;
       updatedCount += combined.length;
     });
 

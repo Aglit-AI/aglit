@@ -2,7 +2,7 @@
  * E2E tests for Memory Services (app and website memories)
  *
  * Verifies that:
- * 1. Memories can be created via the finalize tool (appSpecificMemories / websiteSpecificMemories)
+ * 1. Memories can be created via the memory tool (p1_memory)
  * 2. Navigate tool returns website memories for the domain
  * 3. View-application tool returns app memories for the app
  *
@@ -42,12 +42,7 @@ function parseToolResult(result: ToolExecutionResult): any {
 }
 
 // Tools needed for memory testing
-const MEMORY_TEST_TOOL_IDS = [
-  'p1_system',
-  'p1_browser',
-  'p1_desktop',
-  'p1_desktop',
-] as const;
+const MEMORY_TEST_TOOL_IDS = ['p1_memory', 'p1_browser', 'p1_desktop'] as const;
 
 describe('Memory Services E2E Tests', () => {
   let harness: TestHarness;
@@ -95,28 +90,23 @@ describe('Memory Services E2E Tests', () => {
           return;
         }
 
-        // Step 1: Create a memory for the test URL via finalize tool
-        console.log(`   📝 Creating website memory for ${TEST_URL_KEY} via finalize tool...`);
-        const finalizeResult = await harness.executeCustomTool(
-          'p1_system',
+        // Step 1: Create a memory for the test URL via p1_memory
+        console.log(`   📝 Creating website memory for ${TEST_URL_KEY} via p1_memory...`);
+        const createResult = await harness.executeTool(
+          'p1_memory',
           {
-            action: 'finalize_message',
-            summary: 'Creating website memory for testing',
-            memories: 'Test memory', // Required field when memoryEnabled
-            bugs: [],
-            websiteSpecificMemories: [
-              {
-                urlKey: TEST_URL_KEY,
-                memories: [{ content: TEST_MEMORY_CONTENT }],
-              },
-            ],
+            action: 'create',
+            type: 'website',
+            agentId: testAgentId,
+            entityId: TEST_URL_KEY,
+            content: TEST_MEMORY_CONTENT,
           },
           testAgentId,
           { timeout: 30000 }
         );
 
-        expect(finalizeResult.success).toBe(true);
-        console.log('   ✅ Finalize tool executed successfully');
+        expect(createResult.success).toBe(true);
+        console.log('   ✅ Website memory created successfully');
 
         // Step 2: Navigate to the URL and check for memories in response
         console.log(`   🌐 Navigating to ${TEST_URL}...`);
@@ -169,28 +159,23 @@ describe('Memory Services E2E Tests', () => {
           return;
         }
 
-        // Step 1: Create a memory for the test app via finalize tool
-        console.log(`   📝 Creating app memory for ${TEST_APP_ID} via finalize tool...`);
-        const finalizeResult = await harness.executeCustomTool(
-          'p1_system',
+        // Step 1: Create a memory for the test app via p1_memory
+        console.log(`   📝 Creating app memory for ${TEST_APP_ID} via p1_memory...`);
+        const createResult = await harness.executeTool(
+          'p1_memory',
           {
-            action: 'finalize_message',
-            summary: 'Creating app memory for testing',
-            memories: 'Test memory', // Required field when memoryEnabled
-            bugs: [],
-            appSpecificMemories: [
-              {
-                appId: TEST_APP_ID,
-                memories: [{ content: TEST_MEMORY_CONTENT }],
-              },
-            ],
+            action: 'create',
+            type: 'app',
+            agentId: testAgentId,
+            entityId: TEST_APP_ID,
+            content: TEST_MEMORY_CONTENT,
           },
           testAgentId,
           { timeout: 30000 }
         );
 
-        expect(finalizeResult.success).toBe(true);
-        console.log('   ✅ Finalize tool executed successfully');
+        expect(createResult.success).toBe(true);
+        console.log('   ✅ App memory created successfully');
 
         // Step 2: View the application and check for memories in response
         console.log(`   🖥️ Viewing application ${TEST_APP_ID}...`);
@@ -228,7 +213,7 @@ describe('Memory Services E2E Tests', () => {
     );
   });
 
-  describe('Multiple Memories via Finalize', () => {
+  describe('Multiple Memories via Memory Tool', () => {
     const TEST_APP_ID = 'com.apple.calculator';
     const TEST_URL_KEY = 'example-multi-test.com/page';
 
@@ -240,40 +225,44 @@ describe('Memory Services E2E Tests', () => {
           return;
         }
 
-        // Create multiple memories in one finalize call
-        console.log('   📝 Creating multiple memories via single finalize call...');
-        const finalizeResult = await harness.executeCustomTool(
-          'p1_system',
-          {
-            action: 'finalize_message',
-            summary: 'Test multiple memories',
-            memories: 'Test memory for multiple memory test', // Required field when memoryEnabled
-            bugs: [],
-            appSpecificMemories: [
-              {
-                appId: TEST_APP_ID,
-                memories: [
-                  { content: 'Calculator has basic mode' },
-                  { content: 'Calculator has scientific mode' },
-                ],
-              },
-            ],
-            websiteSpecificMemories: [
-              {
-                urlKey: TEST_URL_KEY,
-                memories: [
-                  { content: 'Example URL memory 1' },
-                  { content: 'Example URL memory 2' },
-                ],
-              },
-            ],
-          },
-          testAgentId,
-          { timeout: 30000 }
-        );
+        // Create multiple memories via p1_memory
+        console.log('   📝 Creating multiple memories via p1_memory...');
+        const appMemories = ['Calculator has basic mode', 'Calculator has scientific mode'];
+        const websiteMemories = ['Example URL memory 1', 'Example URL memory 2'];
 
-        expect(finalizeResult.success).toBe(true);
-        console.log('   ✅ Finalize with multiple memories succeeded');
+        for (const content of appMemories) {
+          const createResult = await harness.executeTool(
+            'p1_memory',
+            {
+              action: 'create',
+              type: 'app',
+              agentId: testAgentId,
+              entityId: TEST_APP_ID,
+              content,
+            },
+            testAgentId,
+            { timeout: 30000 }
+          );
+          expect(createResult.success).toBe(true);
+        }
+
+        for (const content of websiteMemories) {
+          const createResult = await harness.executeTool(
+            'p1_memory',
+            {
+              action: 'create',
+              type: 'website',
+              agentId: testAgentId,
+              entityId: TEST_URL_KEY,
+              content,
+            },
+            testAgentId,
+            { timeout: 30000 }
+          );
+          expect(createResult.success).toBe(true);
+        }
+
+        console.log('   ✅ Multiple memories created successfully');
 
         // Verify by viewing the Calculator app
         console.log(`   🖥️ Viewing ${TEST_APP_ID} to verify memories...`);

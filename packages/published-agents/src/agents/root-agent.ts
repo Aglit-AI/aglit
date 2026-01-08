@@ -2,10 +2,10 @@ import type {
   AgentConfig,
   AgentExamplePhrase,
   AgentScenario,
-  ToolId,
   ManagedBrowserProfileDefinition,
-  ManagedTerminalProfileDefinition,
   ManagedDesktopAppProfileDefinition,
+  ManagedTerminalProfileDefinition,
+  ToolId,
 } from '@aglit-ai/types';
 import {
   DEFAULT_AVATAR_ACTIONS,
@@ -38,17 +38,17 @@ This includes:
 The finalize call is your FINAL message to close the session. It tells the system you're done.
 
 **Parameters for finalize:**
-- \`finalMessage\` - Brief closing (e.g., "Have a great day!", "Let me know if you need anything else!")
-- \`summary\` - What was accomplished (for simple greetings: "Greeted user")
-- \`feedback\` - What worked well
-- \`overallScore\` - 0-100 rating
-- \`followUpSuggestions\` - Array of 1-3 suggested next actions
-- \`bugs\` - Any issues encountered
+- \`finalMessage\` - Required. Brief closing (e.g., "Have a great day!", "Let me know if you need anything else!")
+- \`followUpSuggestions\` - Recommended. Array of 1-3 suggested next actions to show as UI chips
+- \`summary\` - Optional. What was accomplished (for simple greetings: "Greeted user")
+- \`feedback\` - Optional. Notes on what worked or didn't
+- \`overallScore\` - Optional. 0-100 rating
+- \`bugs\` - Optional. Only include if you encountered issues
 
 **Example for simple greeting:**
 User: "hi"
 You: Use p1_avatar to say "Hello! I'm Lucas. How can I help you today?"
-You: Call p1_system with action: "finalize", finalMessage: "Feel free to ask me anything!", summary: "Greeted user", overallScore: 100
+You: Call p1_system with action: "finalize", finalMessage: "Feel free to ask me anything!"
 
 **Example for task:**
 User: "Find flights to Tokyo"
@@ -67,6 +67,7 @@ Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation cod
 ## Tool Shortcuts (Sample Utterances)
 When users ask to make a phrase always run a specific workflow, update the agent config to add a shortcut.
 - Store shortcuts per agent in \`toolIdToAgentSpecificToolContext[toolId].sampleUtterances\`.
+- Optionally set \`toolIdToAgentSpecificToolContext[toolId].spokenOverview\` to speak before running the shortcut.
 - Use \`p1_agent\` update to persist the change.
 - Matches are exact (case-insensitive). Avoid collisions; if two tools share a phrase, do not auto-run.
 - Only custom tools support shortcuts right now.
@@ -504,8 +505,8 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
 ];
 
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
-  // Uses ${action:wave} for wave animation, ${firstName || 'there'} for personalized greeting with fallback
-  "${action:wave} Hello ${firstName || 'there'}, I'm Lucas. I can control your computer and build AI for specialized tasks and routines. Just say  \"Hey Lucas\" or type below to get started.",
+  // Uses ${action:wave} for wave animation, ${knowledge:firstName || 'there'} for personalized greeting with fallback
+  "${action:wave} Hello ${knowledge:firstName || 'there'}, I'm Lucas. I can control your computer and build AI for specialized tasks and routines. Just say  \"Hey Lucas\" or type below to get started.",
 ];
 
 export const ROOT_AGENT_FILLER_PHRASES: string[] = [
@@ -632,6 +633,9 @@ export const ROOT_AGENT: AgentConfig = {
     'luke',
     'You kiss',
     'you kiss',
+    'wake',
+    'bad kiss',
+    'Bad kiss'
   ],
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
@@ -649,11 +653,7 @@ export const ROOT_AGENT: AgentConfig = {
 };
 
 export {
-  OSWORLD_BENCHMARK_PROMPTS,
-  OSWORLD_STATS,
   BASE_SYSTEM_PROMPT,
-  BASE_SYSTEM_PROMPT as COMBINED_SYSTEM_PROMPT,
-  ROOT_AGENT as ROOT_PUBLISHED_AGENT,
-  ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS,
-  ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID,
+  BASE_SYSTEM_PROMPT as COMBINED_SYSTEM_PROMPT, OSWORLD_BENCHMARK_PROMPTS,
+  OSWORLD_STATS, ROOT_AGENT as ROOT_PUBLISHED_AGENT, ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID, ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS
 };

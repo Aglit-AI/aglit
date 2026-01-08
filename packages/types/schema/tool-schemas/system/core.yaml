@@ -15,7 +15,7 @@ p1_system:
     Core session and system utilities. Actions:
     - wait: Pause execution for a specified duration
     - finalize: Finalize the session with summary and feedback
-    - manual_intervention: Request manual user input/approval (keeps mic active in voice mode)
+    - manual_intervention: Block and wait for user input, choice, or approval (keeps mic active in voice mode so user can respond without wake word). Use this when presenting options (e.g., "Which video?") or needing explicit user decision.
     - approve: Approve a pending tool execution
     - reject: Reject a pending tool execution
     - stop_session: Stop a running chat session
@@ -42,7 +42,7 @@ p1_system:
             maximum: 30
       - type: object
         additionalProperties: false
-        required: [action, finalMessage, summary, feedback, overallScore, followUpSuggestions]
+        required: [action, finalMessage]
         properties:
           action:
             type: string
@@ -51,6 +51,7 @@ p1_system:
               Finalize the session. IMPORTANT: You MUST complete ALL todos before calling finalize.
               A message cannot be finished until every todo item is marked as completed.
               Check your todo list and ensure nothing is pending or in_progress before finalizing.
+              Include followUpSuggestions when possible so the UI can show next-step chips.
           finalMessage:
             type: string
             description: Final message to display
@@ -67,7 +68,7 @@ p1_system:
             type: array
             items:
               type: string
-            description: List of follow-up questions
+            description: Optional follow-up phrases to display as next-step chips in the UI
           bugs:
             type: array
             description: Bug reports array
@@ -181,7 +182,11 @@ p1_system:
             type: string
             description: |
               Short description of the manual step needed (also set as x_aglit_tool_reason).
-              Use this when explicit human input or approval is required and agent mode must be bypassed.
+              Use this when:
+              - Presenting options and waiting for user to choose (e.g., "Which video would you like?")
+              - Explicit human input or approval is required (passwords, confirmations)
+              - Agent mode must be bypassed for risky/stateful changes
+              In voice mode, this keeps the mic active so the user can respond immediately without a wake word.
           details:
             type: string
             description: Additional context for the manual step

@@ -1920,6 +1920,7 @@ export class AgentManagementService {
       'toolTimeoutSeconds',
       'examplePhrases',
       'introductionPhrases',
+      'toolIds',
       'toolIdToAgentSpecificToolContext',
     ];
 

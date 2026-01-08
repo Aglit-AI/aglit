@@ -197,7 +197,7 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Settings button for public chat variant (non-public shows it next to agent name) */}
+          {/* Settings button - always first in public chat variant */}
           {showSettingsButton && isPublicChat ? (
             <button
               type="button"
@@ -210,6 +210,7 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
               <Settings className="h-3.5 w-3.5" />
             </button>
           ) : null}
+          {/* Voice controls - only shown when voice mode handlers are provided */}
           {(onVoiceVolumeChange || onMicClick) ? (
             <div className="flex items-center gap-1">
               {onVoiceVolumeChange ? (
@@ -345,7 +346,8 @@ export function ChatDialogHeader({
   }, [allowSessionActions, loadPublishAgent]);
 
   const handleOpenSettings = useCallback(() => {
-    if (!sessionId || !allowSessionActions) return;
+    if (!sessionId) return; // No-op if session not yet created
+    if (!allowSessionActions) return;
     openSettings(sessionId);
   }, [allowSessionActions, openSettings, sessionId]);
 
@@ -363,7 +365,7 @@ export function ChatDialogHeader({
         variant={variant}
         onBack={onBack ?? undefined}
         chatTitle={chatTitle}
-        onOpenSettings={allowSessionActions && sessionId ? handleOpenSettings : undefined}
+        onOpenSettings={allowSessionActions ? handleOpenSettings : undefined}
         onExpand={onExpand}
         isMicMuted={isMicMuted}
         onMicClick={onMicClick}

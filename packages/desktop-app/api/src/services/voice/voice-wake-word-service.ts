@@ -276,6 +276,66 @@ class VoiceWakeWordService {
   }
 
   /**
+   * Strip the wake word prefix from transcription text for UI display.
+   * Removes the wake word and any common prefixes like "hey", "hi", "hello", etc.
+   * along with trailing punctuation/whitespace after the wake word.
+   *
+   * Examples:
+   * - "Lucas, turn on the lights" → "turn on the lights"
+   * - "Hey Lucas what time is it" → "what time is it"
+   * - "Lucas" → ""
+   */
+  stripWakeWordPrefix(text: string, wakeWords: string[], agentName?: string): string {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      return '';
+    }
+
+    // Get the canonical wake word to match against
+    const canonicalWord = this.getCanonicalWakeWord(wakeWords, agentName);
+    if (!canonicalWord) {
+      return trimmed;
+    }
+
+    // Also check for fuzzy patterns if this is a Lucas-like wake word
+    const wordsToStrip: string[] = [canonicalWord.toLowerCase()];
+    if (canonicalWord.toLowerCase().includes('lucas')) {
+      for (const pattern of LUCAS_FUZZY_PATTERNS) {
+        wordsToStrip.push(pattern.toLowerCase());
+      }
+    }
+
+    // Also add all configured wake words
+    for (const word of wakeWords) {
+      const normalized = word.trim().toLowerCase();
+      if (normalized && !wordsToStrip.includes(normalized)) {
+        wordsToStrip.push(normalized);
+      }
+    }
+
+    // Sort by length descending to match longest first
+    wordsToStrip.sort((a, b) => b.length - a.length);
+
+    // Build a regex pattern that matches:
+    // - Optional prefix: "hey", "hi", "hello", "okay", "ok", "yo"
+    // - The wake word
+    // - Trailing punctuation and whitespace
+    for (const wakeWord of wordsToStrip) {
+      const escapedWakeWord = wakeWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const prefixPattern = new RegExp(
+        `^(?:\\s*(?:hey|hi|hello|okay|ok|yo)\\s+)?${escapedWakeWord}\\b[\\s,!.?]*`,
+        'i'
+      );
+      const result = trimmed.replace(prefixPattern, '').trim();
+      if (result !== trimmed) {
+        return result;
+      }
+    }
+
+    return trimmed;
+  }
+
+  /**
    * Check for barge-in keywords (stop commands or wake words).
    */
   checkForBargeIn(wakeWords: string[], text: string): BargeInDetectionResult {

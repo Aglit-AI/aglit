@@ -1,4 +1,0 @@
-export { createDesktopClient, type DesktopClient, type FetchLike } from './desktop-client';
-export { executeTool, type ExecuteToolInput } from './tools-execute';
-export { createChat, type CreateChatInput, type CreateChatAttachment } from './create-chat';
-export { DESKTOP_API_OPENAPI_PATH, TOOLS_API_OPENAPI_PATH } from './openapi-paths';

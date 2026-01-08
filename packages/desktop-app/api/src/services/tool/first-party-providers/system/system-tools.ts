@@ -34,21 +34,16 @@ import {
   toSessionPausedAction,
 } from '../../../agent/paused-tool-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
-import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
+import { readAgentMemories } from '../../../agent/agent-memory-storage';
 import { AgentLearningService } from '../../../agent/agent-learning-service';
 import * as appMemoryService from '../../../memory/app-memory-service';
 import * as websiteMemoryService from '../../../memory/website-memory-service';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
-import { EvaluationStorageService } from '../../../agent/evaluation-storage-service';
 import { ChatHistoryService } from '../../../chat/chat-history-service';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import {
   ChatOrchestratorService,
   emitEventToSession,
-  getThinkingChainCount,
-  getLastUserMessageTime,
-  getSessionStartTime,
-  getToolsUsedCount,
   killProcessBySessionId,
   sendDesktopSessionCompletedNotification,
   setSessionPendingApproval,
@@ -164,7 +159,6 @@ export class SystemToolsProvider {
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
-    @inject('EvaluationStorageService') private evaluationService: EvaluationStorageService,
     @inject('SessionManager') private sessionManager: SessionManager,
     @inject(ChatOrchestratorService) private sessionOrchestrator: ChatOrchestratorService,
     @inject(RemoteMcpSessionService) private remoteMcpSessionService: RemoteMcpSessionService,
@@ -1038,18 +1032,14 @@ export class SystemToolsProvider {
         summary,
         overallScore,
         subscores,
-        memories: memoryInput,
-        appSpecificMemories,
-        websiteSpecificMemories,
         followUpSuggestions: camelFollowUpInput,
         follow_up_suggestions: legacyFollowUpInput,
         bugs: bugsInput,
         suggestedExamplePhrases: suggestedExamplePhrasesInput,
         suggestedIntroductionPhrase: suggestedIntroductionPhraseInput,
       } = args;
-      const trimmedMemoryInput = typeof memoryInput === 'string' ? memoryInput.trim() : '';
       const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
-      const bugNormalization = sanitizeBugReports(bugsInput);
+      const bugNormalization = sanitizeBugReports(bugsInput, { required: false });
       if (bugNormalization.error) {
         return {
           content: [
@@ -1061,7 +1051,7 @@ export class SystemToolsProvider {
           isError: true,
         };
       }
-      const bugs: SessionBugReport[] = bugNormalization.bugs ?? [];
+      const bugs: SessionBugReport[] | undefined = bugNormalization.bugs;
       // subscores is optional - use directly if provided as object, otherwise empty
       const resolvedSubscores =
         subscores && typeof subscores === 'object' && !Array.isArray(subscores)
@@ -1104,19 +1094,6 @@ export class SystemToolsProvider {
         };
       }
 
-      if (!summary && !feedback) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Summary is required when finalizing the task.',
-            },
-          ],
-          isError: true,
-        };
-      }
-
-      const normalizedScore = this.normalizeOverallScore(overallScore);
       const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
 
       // Emit session_finalized event with the final message and follow-up suggestions
@@ -1184,18 +1161,6 @@ export class SystemToolsProvider {
 
       const targetAgentId = (context?.agentId || 'unknown').toString();
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
-      const memorySettingEnabled = targetAgent?.memoryEnabled !== false;
-      if (memorySettingEnabled && trimmedMemoryInput.length === 0) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'Memories are enabled for this agent, so the `memories` field is required when using finalize_message. Provide a concise rewrite (<=5KB) before finalizing.',
-            },
-          ],
-          isError: true,
-        };
-      }
 
       // Send push notification for session completion with the final message
       if (context?.sessionId && targetAgentId !== 'unknown') {
@@ -1327,139 +1292,15 @@ export class SystemToolsProvider {
         agentId: targetAgentId,
         summary,
         hasFeedback: !!feedback,
-        overallScore: normalizedScore,
+        hasOverallScore: typeof overallScore === 'number',
         hasSubscores: resolvedSubscores !== null,
-        memoryRewrite: Boolean(trimmedMemoryInput),
-        memoryEnabled: memorySettingEnabled,
         followUpSuggestionCount: followUpSuggestions.length,
-        bugCount: bugs.length,
+        bugCount: Array.isArray(bugs) ? bugs.length : 0,
       });
-
-      // Gather session metrics
-      const thinkingChainCount = context?.sessionId ? getThinkingChainCount(context.sessionId) : 0;
-      const toolsUsedCount = context?.sessionId ? getToolsUsedCount(context.sessionId) : 0;
-      const sessionStartTime = context?.sessionId ? getSessionStartTime(context.sessionId) : null;
-      const lastUserMessageAt = context?.sessionId
-        ? getLastUserMessageTime(context.sessionId)
-        : null;
-      const durationAnchor =
-        typeof lastUserMessageAt === 'number' ? lastUserMessageAt : sessionStartTime;
-      const sessionDurationSeconds =
-        typeof durationAnchor === 'number'
-          ? Math.round((Date.now() - durationAnchor) / 1000)
-          : undefined;
-
-      const enrichedMetadata: Record<string, any> = {
-        summary,
-        agentId: context?.agentId,
-        sessionId: context?.sessionId,
-        provider: context?.provider,
-        model: context?.model,
-        thinkingChainCount,
-        toolsUsedCount,
-        bugs,
-      };
-
-      if (typeof sessionDurationSeconds === 'number') {
-        enrichedMetadata.sessionDurationSeconds = sessionDurationSeconds;
-      }
-
-      if (normalizedScore !== undefined) {
-        enrichedMetadata.overallScore = normalizedScore;
-      }
-
-      if (resolvedSubscores) {
-        enrichedMetadata.subscores = resolvedSubscores;
-      }
-
-      if (followUpSuggestions.length > 0) {
-        enrichedMetadata.followUpSuggestions = followUpSuggestions;
-      }
-
-      const evaluationEntry = await this.evaluationService.submitEvaluation(
-        targetAgentId,
-        feedback || summary || 'No evaluation provided',
-        enrichedMetadata
-      );
-
-      let memoriesStored = false;
-      let memoryNote: string | null = null;
-
-      if (trimmedMemoryInput.length > 0) {
-        if (!memorySettingEnabled) {
-          memoryNote = 'Memory updates are disabled for this agent.';
-        } else if (targetAgentId === 'unknown') {
-          memoryNote = 'Unable to determine agent context to store memories.';
-        } else {
-          try {
-            await writeAgentMemories(targetAgentId, trimmedMemoryInput);
-            memoriesStored = true;
-          } catch (error) {
-            const errorMessage =
-              error instanceof Error ? error.message : String(error ?? 'unknown error');
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: `Failed to store memory: ${errorMessage}`,
-                },
-              ],
-              isError: true,
-            };
-          }
-        }
-      }
-
-      // Process app-specific memories (agent-scoped)
-      let appMemoriesProcessed = 0;
-      console.log(
-        `🧠 [SystemTools] Entity memories received - agent: ${targetAgentId}, apps: ${Array.isArray(appSpecificMemories) ? appSpecificMemories.length : 'none'}, websites: ${Array.isArray(websiteSpecificMemories) ? websiteSpecificMemories.length : 'none'}, memoryEnabled: ${memorySettingEnabled}`
-      );
-      if (Array.isArray(appSpecificMemories) && memorySettingEnabled) {
-        try {
-          console.log(
-            `🧠 [SystemTools] Processing ${appSpecificMemories.length} app memory updates for agent ${targetAgentId}:`,
-            JSON.stringify(appSpecificMemories, null, 2)
-          );
-          await appMemoryService.applyAppMemoryUpdates(targetAgentId, appSpecificMemories);
-          appMemoriesProcessed = appSpecificMemories.length;
-          console.log(
-            `✅ [SystemTools] Successfully processed ${appMemoriesProcessed} app memory updates for agent ${targetAgentId}`
-          );
-        } catch (error) {
-          console.warn('⚠️ [SystemTools] Failed to apply app-specific memories:', error);
-        }
-      }
-
-      // Process website-specific memories (agent-scoped)
-      let websiteMemoriesProcessed = 0;
-      if (Array.isArray(websiteSpecificMemories) && memorySettingEnabled) {
-        try {
-          console.log(
-            `🧠 [SystemTools] Processing ${websiteSpecificMemories.length} website memory updates for agent ${targetAgentId}:`,
-            JSON.stringify(websiteSpecificMemories, null, 2)
-          );
-          await websiteMemoryService.applyWebsiteMemoryUpdates(
-            targetAgentId,
-            websiteSpecificMemories
-          );
-          websiteMemoriesProcessed = websiteSpecificMemories.length;
-          console.log(
-            `✅ [SystemTools] Successfully processed ${websiteMemoriesProcessed} website memory updates for agent ${targetAgentId}`
-          );
-        } catch (error) {
-          console.warn('⚠️ [SystemTools] Failed to apply website-specific memories:', error);
-        }
-      }
 
       // Queue agent learning updates (shortcuts, phrases, scenarios) for async processing
       let suggestedPhrasesUpdated = false;
-      if (
-        memorySettingEnabled &&
-        targetAgentId !== 'unknown' &&
-        context?.sessionId &&
-        this.agentLearningService
-      ) {
+      if (targetAgentId !== 'unknown' && context?.sessionId && this.agentLearningService) {
         try {
           await this.agentLearningService.recordFinalizedSession({
             agentId: targetAgentId,
@@ -1467,7 +1308,11 @@ export class SystemToolsProvider {
             summary: typeof summary === 'string' ? summary : undefined,
             finalMessage: typeof finalMessage === 'string' ? finalMessage.trim() : undefined,
             feedback: typeof feedback === 'string' ? feedback : undefined,
-            memories: trimmedMemoryInput || undefined,
+            overallScore: overallScore ?? undefined,
+            subscores: resolvedSubscores ?? undefined,
+            followUpSuggestions:
+              followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+            bugs,
             suggestedExamplePhrases: Array.isArray(suggestedExamplePhrasesInput)
               ? suggestedExamplePhrasesInput
               : undefined,
@@ -1489,24 +1334,6 @@ export class SystemToolsProvider {
         _meta: {
           toolName: 'finalize_message',
           finalMessage: finalMessage.trim(),
-          feedback: {
-            status: 'success',
-            type: 'feedback',
-            id: evaluationEntry.id,
-            summary,
-            feedback,
-            overallScore: normalizedScore,
-            subscores: resolvedSubscores ?? undefined,
-            agentId: context?.agentId,
-            sessionId: context?.sessionId,
-            timestamp: evaluationEntry.createdAt,
-            followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-            bugs,
-          },
-          memoriesStored,
-          memoryNote,
-          appMemoriesProcessed,
-          websiteMemoriesProcessed,
           suggestedPhrasesUpdated,
           followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
           bugs,
@@ -1531,23 +1358,6 @@ export class SystemToolsProvider {
     }
 
     return { ...(value as Record<string, any>) };
-  }
-
-  private normalizeOverallScore(score: unknown): number | undefined {
-    if (score === undefined || score === null || score === '') {
-      return undefined;
-    }
-
-    let normalized = Number(score);
-    if (!Number.isFinite(normalized)) {
-      return undefined;
-    }
-
-    if (normalized > 1) {
-      normalized = normalized / 100;
-    }
-
-    return Math.max(0, Math.min(1, normalized));
   }
 
   private sanitizeFollowUpSuggestions(value: unknown): string[] {

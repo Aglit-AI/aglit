@@ -88,7 +88,6 @@ import {
 } from './voice-stt-service';
 import { voiceWakeWordService } from './voice-wake-word-service';
 import type { ToolStartEventPayload, P1SystemInput, P1AvatarInput, SystemFinalizeArguments } from '@aglit-ai/types';
-import { PathManager } from '../../utils/path-manager';
 
 // Voice logging - enabled for debugging
 // Set AGLIT_VOICE_DEBUG=0 to disable verbose file logging
@@ -422,50 +421,6 @@ class VoiceWebSocketService {
     } catch (error) {
       voiceLog('⚠️ [VoiceWS] Voice intent classifier not available yet:', error);
       return null;
-    }
-  }
-
-  /**
-   * Persist a session-level source marker so chat history can classify
-   * voice-initiated sessions without relying on UI heuristics.
-   */
-  private ensureSessionSource(agentId: string | undefined, sessionId: string | undefined): void {
-    if (!agentId || !sessionId) {
-      return;
-    }
-
-    try {
-      const sessionConfigPath = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        agentId,
-        'sessions',
-        sessionId,
-        'session-config.json'
-      );
-
-      let existing: Record<string, unknown> = {};
-      if (fs.existsSync(sessionConfigPath)) {
-        const raw = fs.readFileSync(sessionConfigPath, 'utf-8');
-        if (raw && raw.trim().length > 0) {
-          try {
-            existing = JSON.parse(raw) as Record<string, unknown>;
-          } catch {
-            // ignore parse errors, we'll overwrite below
-          }
-        }
-      } else {
-        fs.mkdirSync(path.dirname(sessionConfigPath), { recursive: true });
-      }
-
-      if (existing.source === 'voice') {
-        return;
-      }
-
-      const updated = { ...existing, source: 'voice' };
-      fs.writeFileSync(sessionConfigPath, JSON.stringify(updated, null, 2), 'utf-8');
-    } catch (error) {
-      voiceLog('⚠️ [VoiceWS] Failed to persist session source', error);
     }
   }
 
@@ -2750,7 +2705,6 @@ class VoiceWebSocketService {
     session.activeStreamId = streamId;
     session.streamSubscriber = subscriber;
 
-    this.ensureSessionSource(agentId, chatSessionId);
     voiceLog(`⏱️ [VoiceWS] Calling invokeSession... (+${Date.now() - invocationStartTime}ms)`);
     const invokeStart = Date.now();
     const invocationPromise = invokeSession({
@@ -3377,13 +3331,23 @@ class VoiceWebSocketService {
       `👂 [WakeWord] Processing: "${normalizedText.slice(0, 50)}..." serverLoop=${session.config.serverLoop}`
     );
 
-    // Send transcription to client (same as regular transcription)
-    this.sendJson(session.ws, {
-      type: 'transcription',
-      text: normalizedText,
-      timestamp: Date.now(),
-      fromWakeWord: true, // Flag to indicate this came from wake word detection
-    });
+    // Strip wake word from display text - UI should only show the command, not the wake word
+    const displayText = voiceWakeWordService.stripWakeWordPrefix(
+      normalizedText,
+      session.wakeWords,
+      session.config.agentName
+    );
+
+    // Send transcription to client for UI display (stripped of wake word)
+    // Only send if there's actual content after stripping (not just "Lucas" with no command)
+    if (displayText.length > 0) {
+      this.sendJson(session.ws, {
+        type: 'transcription',
+        text: displayText,
+        timestamp: Date.now(),
+        fromWakeWord: true, // Flag to indicate this came from wake word detection
+      });
+    }
 
     // Replay request handling - do not invoke LLM, just replay last audio/transcription
     if (isReplayRequest(normalizedText)) {

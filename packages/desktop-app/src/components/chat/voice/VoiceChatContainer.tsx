@@ -1011,10 +1011,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [isLoaded, phase]);
 
   // Default intro phrase used when agent has no configured intro phrases
-  // Uses ${action:X} for animations, ${varName || 'fallback'} for variable substitution
+  // Uses ${action:X} for animations, ${knowledge:varName || 'fallback'} for variable substitution
   // eslint-disable-next-line no-template-curly-in-string
   const DEFAULT_INTRO_PHRASE =
-    "${action:wave} Hello ${firstName || 'there'}, I'm ready to help you today.";
+    "${action:wave} Hello ${knowledge:firstName || 'there'}, I'm ready to help you today.";
 
   // Trigger intro phrase when avatar loads for a new session
   // Uses module-level Map to track across HMR and component remounts

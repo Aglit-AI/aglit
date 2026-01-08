@@ -3886,6 +3886,9 @@ components:
           items:
             type: string
           description: Exact phrases that should instantly trigger this tool for the agent.
+        spokenOverview:
+          type: string
+          description: Spoken summary to announce before running the shortcut.
 
     CreateAgentRequest:
       type: object

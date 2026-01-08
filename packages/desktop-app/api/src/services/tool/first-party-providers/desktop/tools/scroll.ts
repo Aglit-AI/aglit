@@ -152,7 +152,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
         if (result.success) {
           method = 'background_process';
           inputMode = 'background';
-          console.log('✅ [DesktopScroll] Background scroll performed via CGEventPostToPid');
+          console.log('✅ [DesktopScroll] Background scroll performed via CGEventPost');
         } else {
           console.warn(
             `⚠️  [DesktopScroll] Background scroll failed (${result.error || 'unknown error'}). Fallback to global event.`

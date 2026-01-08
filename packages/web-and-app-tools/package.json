@@ -12,7 +12,7 @@
     "generate:action-types": "node --experimental-strip-types scripts/generate-action-tool-types.ts"
   },
   "dependencies": {
-    "@aglit-ai/sdk": "workspace:*",
+    "@aglit-ai/sdk-typescript": "workspace:*",
     "@aglit-ai/types": "workspace:*"
   },
   "devDependencies": {

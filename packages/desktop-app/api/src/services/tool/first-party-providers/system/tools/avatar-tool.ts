@@ -90,8 +90,6 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
  * Supported syntax:
  * - ${knowledge:variableName} - Namespace syntax for knowledge variables
  * - ${knowledge:variableName || 'fallback'} - With fallback value
- * - ${variableName} - Simple variable syntax
- * - ${variableName || 'fallback'} - Simple with fallback
  *
  * Supported variables:
  * - name - Full name
@@ -121,25 +119,6 @@ async function substituteVariables(text: string): Promise<string> {
       const value = vars[varName as keyof UserInfoVariables];
       if (value) {
         // Keep the leading comma/space if present, add the value
-        const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
-        return prefix + value;
-      }
-      // Use fallback if provided, otherwise remove
-      if (fallback) {
-        const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
-        return prefix + fallback;
-      }
-      return '';
-    }
-  );
-
-  // Replace simple syntax with optional fallback: ${variableName || 'fallback'}
-  // Pattern: ${varName} or ${varName || 'fallback'} or ${varName || "fallback"}
-  result = result.replace(
-    /,?\s*\$\{(\w+)(?:\s*\|\|\s*['"]([^'"]+)['"])?\}/g,
-    (match, varName, fallback) => {
-      const value = vars[varName as keyof UserInfoVariables];
-      if (value) {
         const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
         return prefix + value;
       }

@@ -393,6 +393,8 @@ export function ToolConfigureDialog({
       sampleUtterances: Array.isArray(toolContext.sampleUtterances)
         ? [...toolContext.sampleUtterances]
         : [],
+      spokenOverview:
+        typeof toolContext.spokenOverview === 'string' ? toolContext.spokenOverview : '',
     });
 
     setToolDescriptionOverride(existingToolDesc);
@@ -1217,6 +1219,16 @@ export function ToolConfigureDialog({
       nextContext.sampleUtterances = normalizedSampleUtterances;
     } else {
       delete nextContext.sampleUtterances;
+    }
+
+    const normalizedSpokenOverview =
+      typeof localToolContext.spokenOverview === 'string'
+        ? localToolContext.spokenOverview.trim()
+        : '';
+    if (normalizedSpokenOverview) {
+      nextContext.spokenOverview = normalizedSpokenOverview;
+    } else {
+      delete nextContext.spokenOverview;
     }
 
     const currentAutoExecute = localToolContext.autoExecute;

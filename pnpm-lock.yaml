@@ -794,9 +794,9 @@ importers:
 
   packages/web-and-app-tools:
     dependencies:
-      '@aglit-ai/sdk':
+      '@aglit-ai/sdk-typescript':
         specifier: workspace:*
-        version: link:../sdk
+        version: link:../sdk/typescript
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types
