@@ -1163,6 +1163,23 @@ class VoiceWebSocketService {
         this.sendJson(session.ws, { type: 'tts_stop_ack' });
         break;
 
+      case 'text_message': {
+        const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+        if (!text) {
+          this.sendJson(session.ws, { type: 'error', message: 'text_message requires text' });
+          return;
+        }
+        // Mirror wake word flow to bypass gating for explicit user text.
+        this.sendJson(session.ws, {
+          type: 'wake_word_detected',
+          wakeWord: msg.wakeWord,
+          text,
+          timestamp: Date.now(),
+        });
+        await this.processWakeWordUtterance(session, text);
+        break;
+      }
+
       default:
         console.warn(`⚠️ [VoiceWS] Unknown message type: ${msg.type}`);
     }
@@ -3269,6 +3286,7 @@ class VoiceWebSocketService {
     this.sendJson(session.ws, {
       type: 'wake_word_detected',
       wakeWord: matchedWord,
+      text: fullText,
       timestamp: Date.now(),
     });
 

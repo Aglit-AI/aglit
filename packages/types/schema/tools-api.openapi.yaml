@@ -584,6 +584,12 @@ components:
         description:
           type: string
           description: Brief description of tool behavior
+        appId:
+          type: string
+          description: Optional app bundle ID this tool targets
+        website:
+          type: string
+          description: Optional website domain this tool targets
         categories:
           type: array
           items:
@@ -645,6 +651,12 @@ components:
             description:
               type: string
               description: Detailed explanation of tool behavior
+            appId:
+              type: string
+              description: Optional app bundle ID this tool targets
+            website:
+              type: string
+              description: Optional website domain this tool targets
             categories:
               type: array
               items:
@@ -697,6 +709,12 @@ components:
               type: string
             description:
               type: string
+            appId:
+              type: string
+              description: Optional app bundle ID this tool targets
+            website:
+              type: string
+              description: Optional website domain this tool targets
             categories:
               type: array
               items:

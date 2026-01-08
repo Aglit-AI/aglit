@@ -203,7 +203,17 @@ export class ToolTool extends BaseAgentBuilderTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const { name, description, categories, inputSchema, outputSchema, script, useTemplate } = args;
+    const {
+      name,
+      description,
+      categories,
+      inputSchema,
+      outputSchema,
+      script,
+      useTemplate,
+      appId,
+      website,
+    } = args;
     const template = (useTemplate as 'typescript' | 'bash') || 'typescript';
 
     if (!name || !description) {
@@ -240,6 +250,8 @@ export class ToolTool extends BaseAgentBuilderTool {
       categories,
       inputSchema,
       outputSchema,
+      appId: typeof appId === 'string' ? appId : undefined,
+      website: typeof website === 'string' ? website : undefined,
       script: typeof script === 'string' ? script : undefined,
       useTemplate: template,
       sessionId: context?.sessionId,
@@ -340,6 +352,8 @@ export class ToolTool extends BaseAgentBuilderTool {
               {
                 name: cleanUpdates.name,
                 description: cleanUpdates.description,
+                appId: cleanUpdates.appId,
+                website: cleanUpdates.website,
                 categories: cleanUpdates.categories,
                 inputSchema: cleanUpdates.inputSchema,
                 outputSchema: cleanUpdates.outputSchema,
@@ -942,6 +956,8 @@ export class ToolTool extends BaseAgentBuilderTool {
     categories: string[];
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
+    appId?: string;
+    website?: string;
     script?: string;
     useTemplate: 'typescript' | 'bash';
     sessionId?: string;
@@ -1047,6 +1063,8 @@ exit 1
     const metadata: Record<string, unknown> = {
       name: params.name,
       description: params.description,
+      ...(params.appId ? { appId: params.appId } : {}),
+      ...(params.website ? { website: params.website } : {}),
       categories: params.categories,
       sessionId,
       storagePath: `${sessionId}/${toolId}`,

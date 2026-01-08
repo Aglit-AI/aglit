@@ -36,6 +36,8 @@ type StoredToolDefinition = {
   name: string;
   normalizedName?: string;
   description: string;
+  appId?: string;
+  website?: string;
   categories: string[];
   sampleUtterances?: string[];
   inputSchema: ExtendedJSONSchema;
@@ -473,6 +475,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       sampleUtterances: Array.isArray(record.tool.sampleUtterances)
         ? record.tool.sampleUtterances
         : undefined,
+      appId: typeof record.tool.appId === 'string' ? record.tool.appId : undefined,
+      website: typeof record.tool.website === 'string' ? record.tool.website : undefined,
       inputSchema: ensureObjectSchema(record.tool.inputSchema),
       outputSchema: record.tool.outputSchema
         ? ensureObjectSchema(record.tool.outputSchema)
@@ -1091,6 +1095,20 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         ? incomingTool.desktopAppleBundleId.trim()
         : existing?.tool.desktopAppleBundleId || '';
 
+    const appId =
+      typeof incomingTool.appId === 'string'
+        ? incomingTool.appId.trim()
+        : typeof existing?.tool.appId === 'string'
+          ? existing.tool.appId
+          : '';
+
+    const website =
+      typeof incomingTool.website === 'string'
+        ? incomingTool.website.trim()
+        : typeof existing?.tool.website === 'string'
+          ? existing.tool.website
+          : '';
+
     const existingSecurity =
       existing?.tool?.security && typeof existing.tool.security === 'object'
         ? (existing.tool.security as { browserProfileId?: string; terminalProfileId?: string })
@@ -1171,6 +1189,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       type,
       // Preserve desktopAppleBundleId
       ...(desktopAppleBundleId ? { desktopAppleBundleId } : {}),
+      ...(appId ? { appId } : {}),
+      ...(website ? { website } : {}),
     };
 
     const hasIncomingSampleUtterances = Object.prototype.hasOwnProperty.call(

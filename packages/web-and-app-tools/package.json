@@ -1,0 +1,20 @@
+{
+  "name": "@aglit-ai/web-and-app-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "generate:tools": "node --experimental-strip-types scripts/generate-tools.ts"
+  },
+  "dependencies": {
+    "@aglit-ai/sdk": "workspace:*",
+    "@aglit-ai/types": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  }
+}

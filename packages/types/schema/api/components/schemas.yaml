@@ -1380,6 +1380,12 @@ components:
           type: string
         description:
           type: string
+        appId:
+          type: string
+          description: Optional app bundle ID this tool targets
+        website:
+          type: string
+          description: Optional website domain this tool targets
         type:
           type: string
         providerId:
@@ -1486,6 +1492,10 @@ components:
         displayName:
           type: string
         description:
+          type: string
+        appId:
+          type: string
+        website:
           type: string
         inputSchema:
           type: object

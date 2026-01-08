@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
-import { chatAPI } from '@/api/chat-api';
+import { typedApi } from '@/api/desktop-api';
 import { useAudioRecorder, type VoiceEvent } from '@/hooks/useAudioRecorder';
 import { useToast } from '@/hooks/useToast';
 import { useAgentStore, type Agent } from '@/stores/agentStore';
@@ -8,7 +8,6 @@ import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useVoiceSessionStore } from '@/stores/voiceSessionStore';
 
 const LISTENER_SESSION_ID = 'wake-word-summon-listener';
-const SUMMON_GREETING = 'Hey, I heard you call my name. How can I help?';
 const SUMMON_COOLDOWN_MS = 8000;
 
 const LUCAS_FUZZY_PATTERNS = new Set([
@@ -37,6 +36,29 @@ type WakeWordAgent = {
 };
 
 const normalizeWakeWord = (value: string): string => value.trim().toLowerCase();
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const stripWakeWordPrefix = (fullText: string, wakeWord?: string): string => {
+  const trimmed = fullText.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (!wakeWord) {
+    return trimmed;
+  }
+  const cleanedWakeWord = wakeWord.replace(/[^\w\s]/g, '').trim();
+  if (!cleanedWakeWord) {
+    return trimmed;
+  }
+  const escapedWakeWord = escapeRegExp(cleanedWakeWord);
+  const prefixPattern = new RegExp(
+    `^(?:\\s*(?:hey|hi|hello|okay|ok|yo)\\s+)?${escapedWakeWord}\\b[\\s,!.?]*`,
+    'i'
+  );
+  return trimmed.replace(prefixPattern, '').trim();
+};
 
 const getAgentWakeWords = (agent: Agent): string[] => {
   const configured = Array.isArray(agent.wakeWords) ? agent.wakeWords : [];
@@ -130,7 +152,7 @@ export function WakeWordSummonListener() {
   const lastErrorRef = useRef<string | null>(null);
 
   const handleWakeWordDetected = useCallback(
-    async (wakeWord: string | undefined) => {
+    async (wakeWord: string | undefined, fullText?: string) => {
       if (!wakeWordSummonEnabled || !isDesktop || isOverlayWindow) {
         return;
       }
@@ -147,6 +169,9 @@ export function WakeWordSummonListener() {
         return;
       }
 
+      const summonMessage =
+        typeof fullText === 'string' ? stripWakeWordPrefix(fullText, wakeWord) : '';
+
       pendingAgentsRef.current.add(target.id);
       try {
         if (debugEnabled) {
@@ -154,6 +179,7 @@ export function WakeWordSummonListener() {
             wakeWord,
             agentId: target.id,
             agentName: target.name,
+            hasMessage: Boolean(summonMessage),
           });
         }
 
@@ -171,16 +197,16 @@ export function WakeWordSummonListener() {
         }
         lastSummonRef.current[target.id] = now;
 
-        const init = await chatAPI.initSession({ agentId: target.id });
+        const init = await typedApi.post(
+          '/agents/{agentId}/sessions/init',
+          {},
+          { params: { agentId: target.id } }
+        );
         if (!init?.success || !init.sessionId) {
           console.warn('[WakeWordSummon] Failed to init session:', init);
           showErrorToast('Wake word summon failed to start a session.');
           return;
         }
-
-        useVoiceSessionStore
-          .getState()
-          .setSummonGreeting(init.sessionId, SUMMON_GREETING);
 
         const avatarMode = (window as any).electronAPI?.avatarMode;
         if (avatarMode?.enable) {
@@ -190,6 +216,10 @@ export function WakeWordSummonListener() {
           if (result?.success !== true) {
             console.warn('[WakeWordSummon] Failed to open overlay:', result);
             showErrorToast('Wake word summon failed to open the voice window.');
+          } else if (summonMessage) {
+            useVoiceSessionStore
+              .getState()
+              .queueWakeWordMessage(init.sessionId, summonMessage);
           }
         } else {
           showErrorToast('Wake word summon unavailable: missing desktop overlay API.');
@@ -221,7 +251,7 @@ export function WakeWordSummonListener() {
     disabled: !wakeWordSummonEnabled || !isDesktop || isOverlayWindow,
     onEvent: (event: VoiceEvent) => {
       if (event.type === 'wake_word_detected') {
-        void handleWakeWordDetected(event.wakeWord);
+        void handleWakeWordDetected(event.wakeWord, event.text);
       }
     },
   });

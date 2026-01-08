@@ -115,6 +115,7 @@ export interface VoiceSessionState {
   // Wake word
   isWakeWordListening: boolean;
   summonGreeting: string | null;
+  pendingWakeWordMessage: string | null;
 
   // Approval state (for avatar approval dialog)
   pendingApproval: SessionPausedAction | null;
@@ -168,6 +169,8 @@ interface VoiceSessionActions {
   setWakeWordListening: (sessionId: string, listening: boolean) => void;
   setSummonGreeting: (sessionId: string, greeting: string | null) => void;
   clearSummonGreeting: (sessionId: string) => void;
+  queueWakeWordMessage: (sessionId: string, message: string) => void;
+  clearWakeWordMessage: (sessionId: string) => void;
 
   // Approval
   setPendingApproval: (sessionId: string, approval: SessionPausedAction | null) => void;
@@ -219,6 +222,7 @@ const DEFAULT_SESSION_STATE: VoiceSessionState = {
   voiceError: null,
   isWakeWordListening: false,
   summonGreeting: null,
+  pendingWakeWordMessage: null,
   pendingApproval: null,
   isApproving: false,
   isRejecting: false,
@@ -439,6 +443,18 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
       }));
     },
 
+    queueWakeWordMessage: (sessionId, message) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            pendingWakeWordMessage: message,
+          },
+        },
+      }));
+    },
+
     clearSummonGreeting: sessionId => {
       set(store => ({
         sessions: {
@@ -446,6 +462,18 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             summonGreeting: null,
+          },
+        },
+      }));
+    },
+
+    clearWakeWordMessage: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            pendingWakeWordMessage: null,
           },
         },
       }));

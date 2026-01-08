@@ -24,6 +24,8 @@ export interface MCPTool {
   requiredScopes?: string[];
   inputSchema?: ExtendedJSONSchema | null;
   outputSchema?: ExtendedJSONSchema | null;
+  appId?: string;
+  website?: string;
   appIcon?: string;
   icon?: string;
   security?: Record<string, unknown>;

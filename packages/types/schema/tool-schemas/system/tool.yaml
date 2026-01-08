@@ -87,6 +87,12 @@ p1_tool:
             type: string
           description:
             type: string
+          appId:
+            type: string
+            description: Optional app bundle ID this tool targets
+          website:
+            type: string
+            description: Optional website domain this tool targets
           categories:
             type: array
             items:
@@ -119,6 +125,12 @@ p1_tool:
           description:
             type: string
             description: Tool description (required for create)
+          appId:
+            type: string
+            description: Optional app bundle ID this tool targets
+          website:
+            type: string
+            description: Optional website domain this tool targets
           categories:
             type: array
             items:
@@ -160,6 +172,12 @@ p1_tool:
           description:
             type: string
             description: Tool description
+          appId:
+            type: string
+            description: Optional app bundle ID this tool targets
+          website:
+            type: string
+            description: Optional website domain this tool targets
           categories:
             type: array
             items:
@@ -374,6 +392,10 @@ p1_tool:
             type: array
             items:
               type: string
+          appId:
+            type: string
+          website:
+            type: string
           inputSchema:
             type: object
             additionalProperties: true
@@ -415,6 +437,10 @@ p1_tool:
             type: array
             items:
               type: string
+          appId:
+            type: string
+          website:
+            type: string
           inputSchema:
             type: object
             additionalProperties: true
@@ -464,6 +490,10 @@ p1_tool:
             type: array
             items:
               type: string
+          appId:
+            type: string
+          website:
+            type: string
           type:
             type: string
 
