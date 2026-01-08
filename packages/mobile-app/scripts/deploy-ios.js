@@ -6,7 +6,10 @@
  */
 
 const { execSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
+const os = require('os');
 const path = require('path');
 
 // Load environment variables from env files
@@ -37,6 +40,137 @@ const INFO_PLIST_PATH = path.join(__dirname, '..', 'ios', 'AglitAI', 'Info.plist
 const PBXPROJ_PATH = path.join(__dirname, '..', 'ios', 'AglitAI.xcodeproj', 'project.pbxproj');
 const WORKSPACE = 'AglitAI.xcworkspace';
 const SCHEME = 'AglitAI';
+
+const HANDSHAKE_TYPE = 'handshake';
+const DEFAULT_IPC_TIMEOUT_MS = 60000;
+
+function resolveUserDataPath() {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    if (override.startsWith('~/')) return path.join(os.homedir(), override.slice(2));
+    if (override.startsWith('~')) return path.join(os.homedir(), override.slice(1));
+    return override;
+  }
+  return path.join(os.homedir(), '.aglit-ai');
+}
+
+function resolveIpcConfigPath() {
+  const override = process.env.AGLIT_SDK_IPC_CONFIG_PATH;
+  if (override && override.trim()) {
+    return path.resolve(override.trim());
+  }
+  const ipcDir =
+    (process.env.AGLIT_SDK_IPC_DIR && process.env.AGLIT_SDK_IPC_DIR.trim()) ||
+    path.join(resolveUserDataPath(), 'ipc');
+  return path.join(ipcDir, 'sdk-ipc.json');
+}
+
+function loadIpcConfig() {
+  const configPath = resolveIpcConfigPath();
+  if (!fs.existsSync(configPath)) {
+    throw new Error(
+      `Local SDK IPC config not found at ${configPath}. Is the desktop app running?`
+    );
+  }
+  const raw = fs.readFileSync(configPath, 'utf8');
+  const parsed = JSON.parse(raw);
+  if (!parsed?.endpoint || !parsed?.token) {
+    throw new Error('Local SDK IPC config is missing endpoint or token.');
+  }
+  return parsed;
+}
+
+function callIpc(request, timeoutMs = DEFAULT_IPC_TIMEOUT_MS) {
+  const config = loadIpcConfig();
+  const requestId =
+    typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : crypto.randomBytes(16).toString('hex');
+  const payload = { id: requestId, request };
+
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(config.endpoint);
+    let buffer = '';
+    let settled = false;
+
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error) {
+        reject(error);
+      } else {
+        resolve(result);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      finish(new Error(`Local SDK IPC timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    const handleMessage = message => {
+      if (message.type === HANDSHAKE_TYPE) {
+        if (message.ok !== true) {
+          finish(new Error('Local SDK IPC handshake rejected'));
+        }
+        return;
+      }
+
+      if (message.id !== requestId) {
+        return;
+      }
+
+      if (message.ok === false) {
+        finish(new Error(message.error || 'Local SDK IPC error'));
+        return;
+      }
+
+      finish(undefined, message.result);
+    };
+
+    socket.on('data', chunk => {
+      buffer += chunk.toString('utf8');
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) {
+          continue;
+        }
+        try {
+          handleMessage(JSON.parse(line));
+        } catch (error) {
+          finish(error);
+        }
+      }
+    });
+
+    socket.on('error', error => {
+      clearTimeout(timer);
+      finish(error);
+    });
+
+    socket.on('connect', () => {
+      clearTimeout(timer);
+      socket.write(`${JSON.stringify({ type: HANDSHAKE_TYPE, token: config.token })}\n`);
+      socket.write(`${JSON.stringify(payload)}\n`);
+    });
+
+    socket.on('close', () => {
+      clearTimeout(timer);
+    });
+  });
+}
+
+function executeToolIpc(agentId, requestBody, timeoutMs) {
+  return callIpc(
+    {
+      method: 'POST',
+      path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+      body: requestBody,
+    },
+    timeoutMs
+  );
+}
 
 function log(message) {
   console.log(`📱 [iOS Deploy] ${message}`);
@@ -366,26 +500,16 @@ async function maybeTriggerAgenticAppStoreSubmit(params) {
 
   log(`Starting agentic App Store submission chat via ${baseUrl} (executor=${executorAgentId})...`);
 
-  const response = await fetch(
-    `${baseUrl}/agents/${encodeURIComponent(executorAgentId)}/tools/execute`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(requestBody),
-    }
-  );
-
-  const text = await response.text();
   let parsed;
   try {
-    parsed = text ? JSON.parse(text) : null;
-  } catch {
-    parsed = { raw: text };
+    parsed = await executeToolIpc(executorAgentId, requestBody, 60000);
+  } catch (ipcError) {
+    error(`Agentic submit failed: ${ipcError.message || ipcError}`);
+    return null;
   }
 
-  if (!response.ok) {
-    error(`Agentic submit failed: HTTP ${response.status} ${response.statusText}`);
-    error(typeof parsed === 'string' ? parsed : JSON.stringify(parsed, null, 2));
+  if (parsed?.error) {
+    error(`Agentic submit failed: ${parsed.error.message || JSON.stringify(parsed.error)}`);
     return null;
   }
 
@@ -453,25 +577,17 @@ async function waitForAgenticSubmissionConfirmation(params) {
       context: { sessionId: `deploy-ios-poll-${createdSessionId}`, agentId: executorAgentId },
     };
 
-    const response = await fetch(
-      `${baseUrl}/agents/${encodeURIComponent(executorAgentId)}/tools/execute`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(requestBody),
-      }
-    );
-
-    const text = await response.text();
     let parsed;
     try {
-      parsed = text ? JSON.parse(text) : null;
-    } catch {
-      parsed = { raw: text };
+      parsed = await executeToolIpc(executorAgentId, requestBody, 60000);
+    } catch (ipcError) {
+      throw new Error(`Polling view_chat failed: ${ipcError.message || ipcError}`);
     }
 
-    if (!response.ok) {
-      throw new Error(`Polling view_chat failed: HTTP ${response.status} ${response.statusText}`);
+    if (parsed?.error) {
+      throw new Error(
+        `Polling view_chat failed: ${parsed.error.message || JSON.stringify(parsed.error)}`
+      );
     }
 
     return parsed?.result ?? null;

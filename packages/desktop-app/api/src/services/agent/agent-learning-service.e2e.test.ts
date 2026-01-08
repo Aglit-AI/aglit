@@ -5,7 +5,7 @@
  * Verifies that a failing custom tool triggers auto-fix when configured.
  */
 
-import { TestHarness } from '../../testing/tool-test-harness';
+import { TestHarness, ToolExecutionResult } from '../../testing/tool-test-harness';
 
 const TEST_TIMEOUT_MS = 60000;
 const FIX_WAIT_MS = 20000;
@@ -80,6 +80,18 @@ async function waitForToolFix(
   return null;
 }
 
+// Tool errors are sanitized to isError=false; use _meta to detect failures.
+const isToolError = (result: ToolExecutionResult): boolean => {
+  const meta = result.rawResult?._meta as { exitCode?: number; agentToolError?: boolean } | undefined;
+  if (meta?.agentToolError === true) {
+    return true;
+  }
+  if (typeof meta?.exitCode === 'number') {
+    return meta.exitCode !== 0;
+  }
+  return result.success === false;
+};
+
 describe('AgentLearningService auto-fix (e2e)', () => {
   let harness: TestHarness;
   let serverAvailable = false;
@@ -136,7 +148,7 @@ describe('AgentLearningService auto-fix (e2e)', () => {
         const firstRun = await harness.executeCustomTool(toolId, {}, agent.id, {
           timeout: 20000,
         });
-        expect(firstRun.success).toBe(false);
+        expect(isToolError(firstRun)).toBe(true);
 
         const fixedContent = await waitForToolFix(harness, toolId, 'main.sh', expectedContent);
         expect(fixedContent).not.toBeNull();
@@ -144,7 +156,7 @@ describe('AgentLearningService auto-fix (e2e)', () => {
         const secondRun = await harness.executeCustomTool(toolId, {}, agent.id, {
           timeout: 20000,
         });
-        expect(secondRun.success).toBe(true);
+        expect(isToolError(secondRun)).toBe(false);
       } finally {
         await updateMockSettings(harness, { agentLearningToolFixResponse: '' });
       }

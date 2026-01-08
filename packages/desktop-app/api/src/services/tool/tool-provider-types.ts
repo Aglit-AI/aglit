@@ -280,6 +280,15 @@ export const parseToolId = (
       toolName,
       originalId: 'custom',
     };
+  } else if (toolId.startsWith('local_')) {
+    // Legacy/local custom tool IDs: local_<tool_id>
+    const toolName = toolId.substring(6);
+    return {
+      prefix: 'custom',
+      providerId: 'custom',
+      toolName,
+      originalId: 'custom',
+    };
   } else if (toolId.startsWith('mcp_')) {
     // Format: mcp_<provider>_<tool_name>
     const parts = toolId.substring(4).split('_');

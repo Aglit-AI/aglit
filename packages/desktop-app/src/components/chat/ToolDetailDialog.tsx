@@ -56,24 +56,36 @@ type TabType = 'request' | 'response';
 const EMPTY_STREAMS: LiveStream[] = [];
 
 /**
- * Generate a curl command that represents the tool invocation
+ * Generate a help text that demonstrates how to invoke tools via IPC
  */
 function generateCurlCommand(toolName: string, args: Record<string, any>): string {
-  const jsonBody = JSON.stringify(
-    {
-      toolName,
-      parameters: args,
+  const argsJson = JSON.stringify(args, null, 2);
+return `Use the local SDK (IPC) to execute this tool instead of raw HTTP.
+AGLIT_SDK_IPC_CONFIG_PATH=\${AGLIT_SDK_IPC_CONFIG_PATH:-"\${HOME}/.aglit-ai/ipc/sdk-ipc.json"}
+node - <<'NODE'
+const { executeTool } = require('@aglit-ai/sdk');
+
+(async () => {
+  const toolName = '${toolName}';
+  const requestId = 'docs-' + toolName + '-' + Date.now();
+  const response = await executeTool({
+    agentId: process.env.AGLIT_AGENT_ID || 'root-agent',
+    request: {
+      jsonrpc: '2.0',
+      id: requestId,
+      params: {
+        name: toolName,
+        arguments: ${argsJson.replace(/[\\`$]/g, '\\$&')},
+      },
+      context: {
+        agentId: process.env.AGLIT_AGENT_ID || 'root-agent',
+        sessionId: 'docs-session',
+      },
     },
-    null,
-    2
-  );
-
-  // Escape single quotes in the JSON for shell safety
-  const escapedJson = jsonBody.replace(/'/g, "'\\''");
-
-  return `curl -X POST 'http://localhost:49117/api/mcp/tools/execute' \\
-  -H 'Content-Type: application/json' \\
-  -d '${escapedJson}'`;
+  });
+  console.log(JSON.stringify(response, null, 2));
+})();
+NODE`;
 }
 
 /**

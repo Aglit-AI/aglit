@@ -2968,15 +2968,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             {isVoiceMode ? (
               <>
                 <div
-                  className={`flex ${windowed ? 'flex-1' : 'flex-none'} w-full ${windowed ? '' : 'min-h-[320px] max-h-[420px]'}`}
+                  className={`flex ${windowed || isPublicLayout ? 'flex-1' : 'flex-none'} w-full ${windowed || isPublicLayout ? '' : 'min-h-[320px] max-h-[420px]'}`}
                 >
                   <VoiceChatContainer
                     sessionId={sessionIdForStreams ?? sessionId ?? ''}
                     voiceSessionId={voiceSessionId}
                     agentId={agentId}
+                    agentConfigOverride={agent}
+                    filteredExamplePhrases={examplePhrases}
                   />
                 </div>
-                {!windowed ? (
+                {!windowed && !isPublicLayout ? (
                   <div
                     ref={timelineContainerRef}
                     className="flex flex-1 min-h-0 w-full overflow-hidden"

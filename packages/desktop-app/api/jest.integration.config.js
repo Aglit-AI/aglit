@@ -26,8 +26,8 @@ module.exports = {
     '^@aglit-ai/crypto$': '<rootDir>/packages/crypto/src/index.ts',
     // Fix ESM .js extension imports by mapping to .ts
     '^(\\.{1,2}/.*)\\.js$': '$1',
-    // Map tsyringe to the pnpm-hoisted location
-    '^tsyringe$': '<rootDir>/node_modules/.pnpm/tsyringe@4.10.0/node_modules/tsyringe',
+    // Map tsyringe to the workspace symlink
+    '^tsyringe$': '<rootDir>/node_modules/tsyringe',
     '^reflect-metadata$': '<rootDir>/node_modules/reflect-metadata',
   },
   // Transform ESM packages - include @aglit-ai packages

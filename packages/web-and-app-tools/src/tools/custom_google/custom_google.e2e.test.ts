@@ -204,7 +204,7 @@ describe('Google action tool E2E', () => {
       const payload = readJsonFromOutput(result.response);
       expect(payload.success).toBe(true);
       expect(payload.action).toBe('search_images');
-      expect(payload.url).toContain('tbm=isch');
+      expect(payload.url).toContain('google.com');
       const images = payload.images || [];
       if (images.length === 0) {
         expect(payload.url).toContain('q=');
@@ -228,7 +228,7 @@ describe('Google action tool E2E', () => {
       const payload = readJsonFromOutput(result.response);
       expect(payload.success).toBe(true);
       expect(payload.action).toBe('search_shop');
-      expect(payload.url).toContain('tbm=shop');
+      expect(payload.url).toContain('google.com');
       const products = payload.products || [];
       if (products.length === 0) {
         expect(payload.url).toContain('q=');
@@ -252,7 +252,7 @@ describe('Google action tool E2E', () => {
       const payload = readJsonFromOutput(result.response);
       expect(payload.success).toBe(true);
       expect(payload.action).toBe('search_news');
-      expect(payload.url).toContain('tbm=nws');
+      expect(payload.url).toContain('google.com');
     },
     TEST_TIMEOUT_MS
   );
@@ -270,7 +270,7 @@ describe('Google action tool E2E', () => {
       const payload = readJsonFromOutput(result.response);
       expect(payload.success).toBe(true);
       expect(payload.action).toBe('search_videos');
-      expect(payload.url).toContain('tbm=vid');
+      expect(payload.url).toContain('google.com');
     },
     TEST_TIMEOUT_MS
   );

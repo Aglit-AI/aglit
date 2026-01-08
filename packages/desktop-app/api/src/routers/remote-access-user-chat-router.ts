@@ -41,6 +41,7 @@ import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session
 import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
 import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
+import { BaseRouter } from '../utils/base-router.js';
 // NOTE: BrowserProfileService and TerminalProfileService imports removed - use tools API instead
 
 const AUTH_ROUTE = '/chats/auth';
@@ -2019,37 +2020,21 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             });
           }
 
-          const mainServerPort = getMainServerPort();
           const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
-          const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
 
-          console.log(`🔄 [UserChat] Proxying tool execution to: ${targetUrl}`);
+          console.log(`🔄 [UserChat] Proxying tool execution via IPC: ${targetPath}`);
           console.log(`🔄 [UserChat] Tool execution body:`, JSON.stringify(req.body, null, 2));
 
-          const response = await fetch(targetUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
+          const result = await BaseRouter.handleApiRequest(
+            {
+              method: 'POST',
+              path: targetPath,
+              body: req.body ?? {},
             },
-            body: JSON.stringify(req.body ?? {}),
-          });
+            { isIpc: true, allowError: true }
+          );
 
-          const contentType = response.headers.get('content-type') ?? '';
-
-          // Forward all response headers
-          response.headers.forEach((value, key) => {
-            res.setHeader(key, value);
-          });
-
-          res.status(response.status);
-
-          if (contentType.includes('application/json')) {
-            const data = await response.json().catch(() => ({}));
-            res.json(data);
-          } else {
-            const text = await response.text().catch(() => '');
-            res.send(text);
-          }
+          res.status(result.statusCode).json(result.body ?? {});
         } catch (error: any) {
           console.error('❌ [UserChat] Failed to proxy tool execution:', error);
           res.status(500).json({

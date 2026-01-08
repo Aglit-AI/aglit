@@ -21,7 +21,8 @@ export interface AgentRouterDependencies {
 }
 
 export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRouterConfig) {
-  const baseRouter = new BaseRouter(config);
+  const ipcRouter = new BaseRouter({ ...config, mode: 'ipc' });
+  const restRouter = new BaseRouter({ ...config, mode: 'rest' });
 
   // Initialize services - use provided services or resolve from container
   const agentManagementService =
@@ -218,7 +219,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // NOTE: All agent management is now via p1_system_agent tool.
   // Tool approval is now via p1_system tool (approve/reject actions).
   // Only tool execution and session init routes remain here.
-  baseRouter.registerRoutes([
+  ipcRouter.registerRoutes([
     // Tool execution endpoints
     { path: '/:agentId/tools/execute', method: 'POST', handler: executeToolHandler },
     {
@@ -231,5 +232,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     { path: '/:agentId/sessions/init', method: 'POST', handler: initializeSessionHandler },
   ]);
 
-  return baseRouter.getRouter();
+  restRouter.registerRoutes([
+    // Session initialization (HTTP-only)
+    { path: '/:agentId/sessions/init', method: 'POST', handler: initializeSessionHandler },
+  ]);
+
+  return restRouter.getRouter();
 }

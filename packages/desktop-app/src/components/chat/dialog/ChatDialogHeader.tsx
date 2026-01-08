@@ -160,7 +160,8 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
                     {agentDisplayName}
                   </span>
                 )}
-                {showSettingsButton ? (
+                {/* Settings button for non-public chat variants (public chat shows it on the right) */}
+                {showSettingsButton && !isPublicChat ? (
                   <button
                     type="button"
                     onClick={onOpenSettings}
@@ -196,6 +197,19 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Settings button for public chat variant (non-public shows it next to agent name) */}
+          {showSettingsButton && isPublicChat ? (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+              title={settingsLabel}
+              aria-label={settingsLabel}
+              style={noDrag}
+            >
+              <Settings className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
           {(onVoiceVolumeChange || onMicClick) ? (
             <div className="flex items-center gap-1">
               {onVoiceVolumeChange ? (
@@ -301,6 +315,8 @@ export function ChatDialogHeader({
   isMicMuted = false,
   onMicClick,
   isMicActive,
+  voiceVolume,
+  onVoiceVolumeChange,
   onAgentClick,
   loadPublishAgent,
   docsBaseUrl,
@@ -352,6 +368,8 @@ export function ChatDialogHeader({
         isMicMuted={isMicMuted}
         onMicClick={onMicClick}
         isMicActive={isMicActive}
+        voiceVolume={voiceVolume}
+        onVoiceVolumeChange={onVoiceVolumeChange}
       />
 
       <ChatPublishDialog

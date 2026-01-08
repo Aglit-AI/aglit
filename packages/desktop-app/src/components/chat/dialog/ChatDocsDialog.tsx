@@ -78,7 +78,9 @@ export const ChatDocsDialog = memo(function ChatDocsDialog({
                     resized.
                   </li>
                   <li>
-                    Both endpoints live under `POST /agents/root-agent/tools/execute` on localhost.
+                    Local tool execution runs through our IPC broker (`@aglit-ai/sdk`). Remote/public
+                    callers still hit `POST /agents/root-agent/tools/execute` on localhost, but only via the
+                    Remote Access proxy that enforces 2FA, signing, and encryption.
                   </li>
                   <li>
                     Publishing a chat exposes a secure domain. Toggle{' '}

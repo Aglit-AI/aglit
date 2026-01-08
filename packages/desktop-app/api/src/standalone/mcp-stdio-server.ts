@@ -17,7 +17,7 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { ALWAYS_ENABLED_TOOL_IDS, P1Agent_GetOutput, AgentToolContext } from '@aglit-ai/types';
-import { createDesktopClient } from '@aglit-ai/sdk';
+import { createIpcFetch } from '@aglit-ai/sdk';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
@@ -34,6 +34,17 @@ const DEFAULT_AGENT_ID = 'executive-assistant';
 const CANDIDATE_PORTS = ['49117', '49217', '49218'];
 let SERVER_PORT = process.env.SERVER_PORT || '49117';
 const portDiscoveryCompleted = false;
+
+const ipcFetch = createIpcFetch();
+
+async function callIpcTool(path: string, body: unknown): Promise<any> {
+  const response = await ipcFetch(`http://ipc${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return await response.json();
+}
 
 /**
  * Discover the actual server port by probing candidate ports.
@@ -359,24 +370,20 @@ async function getAgentConfig() {
     const reqStart = Date.now();
 
     // Always use root-agent for SDK calls - custom agents may not have permission to execute p1_agent tool
-    const client = createDesktopClient({ baseUrl: API_BASE_DISPLAY });
     const sdkAgentId = 'root-agent';
-    const toolResponse = await client.POST('/agents/{agentId}/tools/execute', {
-      params: { path: { agentId: sdkAgentId } },
-      body: {
-        params: {
-          name: 'p1_agent',
-          arguments: {
-            action: 'get',
-            agentId, // Still fetch the config for the target agent
-            x_aglit_tool_reason: 'MCP: Fetching agent name for server initialization',
-          },
+    const toolResponse = await callIpcTool(`/agents/${sdkAgentId}/tools/execute`, {
+      params: {
+        name: 'p1_agent',
+        arguments: {
+          action: 'get',
+          agentId, // Still fetch the config for the target agent
+          x_aglit_tool_reason: 'MCP: Fetching agent name for server initialization',
         },
-        _meta: {
-          sessionId: mcpSessionId,
-          sessionPath: effectiveSessionPath,
-          hiddenFromConversation: true, // Don't log internal MCP initialization calls
-        },
+      },
+      _meta: {
+        sessionId: mcpSessionId,
+        sessionPath: effectiveSessionPath,
+        hiddenFromConversation: true, // Don't log internal MCP initialization calls
       },
     });
 
@@ -385,7 +392,7 @@ async function getAgentConfig() {
 
     // MCP CallToolResult has the typed output in _meta.result, not directly in result
     // result = { content: [...], _meta: { result: { agent: {...} } } }
-    const callToolResult = toolResponse.data?.result as
+    const callToolResult = toolResponse?.result as
       | { _meta?: { result?: unknown } }
       | undefined;
     const toolResult = callToolResult?._meta?.result as P1Agent_GetOutput | undefined;
@@ -471,32 +478,28 @@ function setupMCPHandlers(server: Server) {
       // Create SDK client for type-safe API calls
       // Use API_BASE_URL.toString() to convert URL object to string (remove trailing slash for SDK)
       // Always use root-agent for SDK calls - custom agents may not have permission to execute p1_agent tool
-      const client = createDesktopClient({ baseUrl: API_BASE_DISPLAY });
       const sdkAgentId = 'root-agent';
-      const toolResponse = await client.POST('/agents/{agentId}/tools/execute', {
-        params: { path: { agentId: sdkAgentId } },
-        body: {
-          // MCP-compliant request structure: params.name + params.arguments
-          params: {
-            name: 'p1_agent',
-            arguments: {
-              action: 'get',
-              agentId,
-              x_aglit_tool_reason: 'MCP: Fetching agent config for tool listing',
-            },
+      const toolResponse = await callIpcTool(`/agents/${sdkAgentId}/tools/execute`, {
+        // MCP-compliant request structure: params.name + params.arguments
+        params: {
+          name: 'p1_agent',
+          arguments: {
+            action: 'get',
+            agentId,
+            x_aglit_tool_reason: 'MCP: Fetching agent config for tool listing',
           },
-          _meta: {
-            sessionId: mcpSessionId,
-            sessionPath: effectiveSessionPath,
-            hiddenFromConversation: true, // Don't log internal MCP initialization calls
-          },
+        },
+        _meta: {
+          sessionId: mcpSessionId,
+          sessionPath: effectiveSessionPath,
+          hiddenFromConversation: true, // Don't log internal MCP initialization calls
         },
       });
 
       // Extract agent config from tool result
       // MCP CallToolResult has the typed output in _meta.result, not directly in result
       // result = { content: [...], _meta: { result: { agent: {...} } } }
-      const callToolResult = toolResponse.data?.result as
+      const callToolResult = toolResponse?.result as
         | { _meta?: { result?: unknown } }
         | undefined;
       const toolResult = callToolResult?._meta?.result as P1Agent_GetOutput | undefined;
@@ -678,34 +681,32 @@ function setupMCPHandlers(server: Server) {
 
       // Call the agent tool execution endpoint with version support
       const versionPath = agentVersion ? `/${agentVersion}` : '';
-      const url = resolveTargetUrl(`/agents/${agentId}${versionPath}/tools/execute`).toString();
       const effectiveSessionPath = await ensureSessionPath();
 
-      process.stderr.write(`📡 [MCP Stdio] POST ${url}\n`);
+      process.stderr.write(
+        `📡 [MCP Stdio] POST ipc:/agents/${agentId}${versionPath}/tools/execute\n`
+      );
       process.stderr.write(`🔑 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
       process.stderr.write(`📂 [MCP Stdio] Session path: ${effectiveSessionPath || 'NONE'}\n`);
 
-      const response = await makeHttpRequest(url, {
-        method: 'POST',
-        body: {
-          jsonrpc: '2.0',
-          id: 1,
-          params: {
-            name: toolId,
-            arguments: args,
-          },
-          context: {
-            sessionId: mcpSessionId,
-            agentId: agentId,
-          },
-          _meta: {
-            userId: '3p-integration',
-            sessionId: mcpSessionId,
-            conversationSessionId: mcpSessionId,
-            sessionPath: effectiveSessionPath,
-            conversationSessionPath: effectiveSessionPath,
-            useDesktopApprovals: useDesktopApprovals,
-          },
+      const response = await callIpcTool(`/agents/${agentId}${versionPath}/tools/execute`, {
+        jsonrpc: '2.0',
+        id: 1,
+        params: {
+          name: toolId,
+          arguments: args,
+        },
+        context: {
+          sessionId: mcpSessionId,
+          agentId: agentId,
+        },
+        _meta: {
+          userId: '3p-integration',
+          sessionId: mcpSessionId,
+          conversationSessionId: mcpSessionId,
+          sessionPath: effectiveSessionPath,
+          conversationSessionPath: effectiveSessionPath,
+          useDesktopApprovals: useDesktopApprovals,
         },
       });
 

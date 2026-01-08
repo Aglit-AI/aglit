@@ -1,0 +1,316 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import net from 'net';
+import os from 'os';
+import path from 'path';
+
+import type { paths as DesktopPaths } from '@aglit-ai/types/generated/desktop-api-types';
+
+import { type FetchLike } from './http';
+import { createDesktopClient, type ClientResult } from './desktop-client';
+
+type IpcTransport = 'pipe' | 'unix';
+
+type LocalSdkIpcConfig = {
+  version: number;
+  transport: IpcTransport;
+  endpoint: string;
+  token: string;
+};
+
+type IpcEnvelope = {
+  id: string;
+  request: {
+    method: string;
+    path: string;
+    body?: unknown;
+    params?: Record<string, string>;
+    headers?: Record<string, string>;
+  };
+};
+
+type IpcResponse = {
+  id?: string;
+  ok?: boolean;
+  result?: unknown;
+  error?: string;
+  type?: string;
+};
+
+type LowercaseHttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
+
+type OperationFor<
+  Paths extends Record<string, any>,
+  P extends keyof Paths & string,
+  M extends LowercaseHttpMethod,
+> = M extends keyof Paths[P] ? Paths[P][M] : never;
+
+type PathParamsFor<Op> = Op extends { parameters: { path: infer Params } } ? Params : never;
+type QueryParamsFor<Op> = Op extends { parameters: { query?: infer Params } } ? Params : never;
+type RequestBodyFor<Op> = Op extends { requestBody: { content: { 'application/json': infer Body } } } ? Body : never;
+
+type JsonOkResponseFor<Op> =
+  Op extends { responses: { 200: { content: { 'application/json': infer R } } } }
+    ? R
+    : Op extends { responses: { 201: { content: { 'application/json': infer R } } } }
+      ? R
+      : Op extends { responses: { 202: { content: { 'application/json': infer R } } } }
+        ? R
+        : Op extends { responses: { 204: any } }
+          ? null
+          : unknown;
+
+export type LocalClientRequestOptions<Op> = {
+  params?: {
+    path?: PathParamsFor<Op>;
+    query?: QueryParamsFor<Op>;
+  };
+  body?: RequestBodyFor<Op>;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+};
+
+export type LocalSdkClient = ReturnType<typeof createLocalClient>;
+
+type IpcClientOptions = {
+  configPath?: string;
+  timeoutMs?: number;
+};
+
+const DEFAULT_TIMEOUT_MS = 6000;
+const HANDSHAKE_TYPE = 'handshake';
+
+const resolveUserDataPath = (): string => {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    if (override.startsWith('~/')) {
+      return path.join(os.homedir(), override.slice(2));
+    }
+    if (override.startsWith('~')) {
+      return path.join(os.homedir(), override.slice(1));
+    }
+    return override;
+  }
+  return path.join(os.homedir(), '.aglit-ai');
+};
+
+const resolveConfigPath = (override?: string): string => {
+  if (override && override.trim()) {
+    return path.resolve(override.trim());
+  }
+  const ipcDir =
+    process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(resolveUserDataPath(), 'ipc');
+  return path.join(ipcDir, 'sdk-ipc.json');
+};
+
+const loadConfig = (configPath?: string): LocalSdkIpcConfig => {
+  const resolvedPath = resolveConfigPath(configPath);
+  if (!fs.existsSync(resolvedPath)) {
+    throw new Error(
+      `Local SDK IPC config not found at ${resolvedPath}. Is the desktop app running?`
+    );
+  }
+  const raw = fs.readFileSync(resolvedPath, 'utf8');
+  const parsed = JSON.parse(raw) as LocalSdkIpcConfig;
+  if (!parsed?.endpoint || !parsed?.token) {
+    throw new Error('Local SDK IPC config is missing endpoint or token.');
+  }
+  return parsed;
+};
+
+const buildResponse = (payload: unknown, status = 200): Response => {
+  const body = payload === undefined ? '' : JSON.stringify(payload);
+  return new Response(body, {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+};
+
+const normalizeHeaders = (value?: HeadersInit): Record<string, string> => {
+  if (!value) {
+    return {};
+  }
+  if (Array.isArray(value)) {
+    return value.reduce<Record<string, string>>((acc, [key, val]) => {
+      acc[key.toLowerCase()] = String(val);
+      return acc;
+    }, {});
+  }
+  if (value instanceof Headers) {
+    const record: Record<string, string> = {};
+    value.forEach((val, key) => {
+      record[key.toLowerCase()] = val;
+    });
+    return record;
+  }
+  return Object.keys(value).reduce<Record<string, string>>((acc, key) => {
+    acc[key.toLowerCase()] = String((value as Record<string, string>)[key]);
+    return acc;
+  }, {});
+};
+
+const parseRequestBody = async (
+  body: BodyInit | null | undefined,
+  headers: Record<string, string>
+): Promise<unknown> => {
+  if (body === undefined || body === null) {
+    return undefined;
+  }
+  if (typeof body === 'string') {
+    const contentType = headers['content-type'] ?? '';
+    if (contentType.includes('application/json')) {
+      return JSON.parse(body);
+    }
+    return body;
+  }
+  if (body instanceof Uint8Array) {
+    return Buffer.from(body).toString('base64');
+  }
+  return body;
+};
+
+export const createIpcFetch = (options?: IpcClientOptions): FetchLike => {
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? new URL(input) : new URL(input.toString());
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const headers = normalizeHeaders(init?.headers);
+    const requestBody = await parseRequestBody(init?.body ?? undefined, headers);
+
+    const result = await callLocalSdkIpc(
+      {
+        method,
+        path: `${url.pathname}${url.search}`,
+        body: requestBody,
+        headers,
+      },
+      options
+    );
+
+    return buildResponse(result, 200);
+  };
+};
+
+export async function callLocalSdkIpc(
+  request: IpcEnvelope['request'],
+  options?: IpcClientOptions
+): Promise<unknown> {
+  const config = loadConfig(options?.configPath);
+  const requestId =
+    typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : crypto.randomBytes(16).toString('hex');
+  const payload: IpcEnvelope = {
+    id: requestId,
+    request,
+  };
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(config.endpoint);
+    let buffer = '';
+    let settled = false;
+
+    const finish = (error?: Error, result?: unknown) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error) {
+        reject(error);
+      } else {
+        resolve(result);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      finish(new Error(`Local SDK IPC timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    const handleMessage = (message: IpcResponse) => {
+      if (message.type === HANDSHAKE_TYPE) {
+        if (message.ok !== true) {
+          finish(new Error('Local SDK IPC handshake rejected'));
+        }
+        return;
+      }
+
+      if (message.id !== requestId) {
+        return;
+      }
+
+      if (message.ok === false) {
+        const errorText = message.error || 'Local SDK IPC error';
+        finish(new Error(errorText));
+        return;
+      }
+
+      finish(undefined, message.result);
+    };
+
+    socket.on('data', chunk => {
+      buffer += chunk.toString('utf8');
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) {
+          continue;
+        }
+        try {
+          handleMessage(JSON.parse(line));
+        } catch (error) {
+          finish(error as Error);
+        }
+      }
+    });
+
+    socket.on('error', error => {
+      clearTimeout(timer);
+      finish(error);
+    });
+
+    socket.on('connect', () => {
+      clearTimeout(timer);
+      socket.write(`${JSON.stringify({ type: HANDSHAKE_TYPE, token: config.token })}\n`);
+      socket.write(`${JSON.stringify(payload)}\n`);
+    });
+
+    socket.on('close', () => {
+      clearTimeout(timer);
+    });
+  });
+}
+
+export function createLocalClient(options?: IpcClientOptions) {
+  const fetchImpl = createIpcFetch(options);
+  const baseUrl = 'http://localhost';
+  const desktop = createDesktopClient({ baseUrl, fetch: fetchImpl });
+
+  return {
+    GET: <P extends keyof DesktopPaths & string>(
+      path: P,
+      options?: LocalClientRequestOptions<OperationFor<DesktopPaths, P, 'get'>>
+    ): Promise<ClientResult<JsonOkResponseFor<OperationFor<DesktopPaths, P, 'get'>>>> =>
+      desktop.GET(path, options as any),
+    POST: <P extends keyof DesktopPaths & string>(
+      path: P,
+      options?: LocalClientRequestOptions<OperationFor<DesktopPaths, P, 'post'>>
+    ): Promise<ClientResult<JsonOkResponseFor<OperationFor<DesktopPaths, P, 'post'>>>> =>
+      desktop.POST(path, options as any),
+    PUT: <P extends keyof DesktopPaths & string>(
+      path: P,
+      options?: LocalClientRequestOptions<OperationFor<DesktopPaths, P, 'put'>>
+    ): Promise<ClientResult<JsonOkResponseFor<OperationFor<DesktopPaths, P, 'put'>>>> =>
+      desktop.PUT(path, options as any),
+    PATCH: <P extends keyof DesktopPaths & string>(
+      path: P,
+      options?: LocalClientRequestOptions<OperationFor<DesktopPaths, P, 'patch'>>
+    ): Promise<ClientResult<JsonOkResponseFor<OperationFor<DesktopPaths, P, 'patch'>>>> =>
+      desktop.PATCH(path, options as any),
+    DELETE: <P extends keyof DesktopPaths & string>(
+      path: P,
+      options?: LocalClientRequestOptions<OperationFor<DesktopPaths, P, 'delete'>>
+    ): Promise<ClientResult<JsonOkResponseFor<OperationFor<DesktopPaths, P, 'delete'>>>> =>
+      desktop.DELETE(path, options as any),
+  };
+}
+
+export const resolveLocalSdkConfigPath = resolveConfigPath;

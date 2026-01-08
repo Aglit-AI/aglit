@@ -9,7 +9,10 @@ export type CreateChatAttachment = {
 };
 
 export type CreateChatInput = {
-  baseUrl: string;
+  /**
+   * Deprecated (HTTP transport removed). Retained for backward compatibility.
+   */
+  baseUrl?: string;
   /**
    * Agent that executes the `p1_system_chat` tool (usually `root-agent`).
    */
@@ -25,6 +28,10 @@ export type CreateChatInput = {
   attachments?: CreateChatAttachment[];
   sessionId?: string;
   x_aglit_tool_reason?: string;
+  /**
+   * Deprecated (HTTP transport removed). Retained for backward compatibility.
+   */
+  transport?: 'ipc' | 'http';
 };
 
 export async function createChat(params: CreateChatInput): Promise<{
@@ -36,7 +43,6 @@ export async function createChat(params: CreateChatInput): Promise<{
   const sessionIdForLogs = params.sessionId ?? `sdk-${requestId}`;
 
   const result = await executeTool({
-    baseUrl: params.baseUrl,
     agentId: params.executorAgentId,
     request: {
       jsonrpc: '2.0',

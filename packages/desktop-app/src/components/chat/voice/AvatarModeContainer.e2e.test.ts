@@ -21,6 +21,7 @@ import WebSocket from 'ws';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { createIpcFetch } from '@aglit-ai/sdk';
 
 // Configuration
 const CONFIG = {
@@ -28,6 +29,7 @@ const CONFIG = {
   wsUrl: process.env.AGLIT_WS_URL || 'ws://localhost:49217',
   agentId: 'root-agent',
 };
+const ipcFetch = createIpcFetch();
 
 // Test audio directory
 const VOICE_DEBUG_DIR = path.join(
@@ -363,7 +365,9 @@ async function testTTSSpeak(text: string): Promise<{ audioPath: string | null; e
   log('Triggering TTS...', { text: text.slice(0, 50) + '...' });
 
   try {
-    const response = await fetch(`${CONFIG.baseUrl}/agents/${CONFIG.agentId}/tools/execute`, {
+    const response = await ipcFetch(
+      `http://ipc/agents/${encodeURIComponent(CONFIG.agentId)}/tools/execute`,
+      {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -378,7 +382,8 @@ async function testTTSSpeak(text: string): Promise<{ audioPath: string | null; e
         },
         _meta: { sessionId: 'hidden' },
       }),
-    });
+    }
+    );
 
     const latency = Date.now() - startTime;
 

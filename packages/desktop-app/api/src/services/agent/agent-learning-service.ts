@@ -229,16 +229,15 @@ export class AgentLearningService {
   }
 
   private async attemptToolFix(failure: ToolFailureRecord): Promise<void> {
-    const isCustomTool =
-      failure.toolId.startsWith('custom_') || failure.toolName.startsWith('custom_');
-    if (!isCustomTool) {
+    const customTool =
+      (await this.localToolsProvider.findCustomTool(failure.toolId).catch(() => null)) ??
+      (await this.localToolsProvider.findCustomTool(failure.toolName).catch(() => null));
+    const toolBody = customTool?.tool?.body;
+    if (!customTool) {
       return;
     }
 
-    const customTool = await this.localToolsProvider
-      .getCustomTool(failure.toolId)
-      .catch(() => null);
-    const toolBody = customTool?.tool?.body;
+    const toolId = customTool.id || failure.toolId;
     const entryPoint =
       toolBody &&
       typeof toolBody === 'object' &&
@@ -246,7 +245,7 @@ export class AgentLearningService {
       typeof (toolBody as { filePath?: unknown }).filePath === 'string'
         ? (toolBody as { filePath: string }).filePath
         : 'main.sh';
-    const toolDir = resolveToolDirectory(failure.toolId);
+    const toolDir = resolveToolDirectory(toolId);
     if (!toolDir) {
       return;
     }
@@ -265,7 +264,7 @@ export class AgentLearningService {
     }
 
     const prompt = this.buildToolFixPrompt({
-      toolId: failure.toolId,
+      toolId,
       toolName: failure.toolName,
       toolDisplayName: failure.toolDisplayName,
       toolDescription: failure.toolDescription,
@@ -294,7 +293,7 @@ export class AgentLearningService {
         type: 'agent_learning_updated',
         agentId: failure.agentId,
         sessionId: failure.sessionId,
-        updates: { toolFix: failure.toolId },
+        updates: { toolFix: toolId },
         timestamp: new Date().toISOString(),
       });
     }

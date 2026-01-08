@@ -1,4 +1,5 @@
 import fetch from 'node-fetch';
+import { createIpcFetch } from '@aglit-ai/sdk';
 
 /**
  * Simple API test to check if conversation ends with p1_system_finalize_message tool
@@ -7,6 +8,7 @@ import fetch from 'node-fetch';
 const BASE_URL = 'http://localhost:8081';
 const USER_ID = 'default-user';
 const AGENT_ID = 'default-agent';
+const ipcFetch = createIpcFetch();
 
 // Jest test wrapper for the integration test class
 
@@ -87,13 +89,25 @@ class ConversationCompleteTest {
     for (const tool of pendingTools) {
       console.log(`Executing tool: ${tool.toolName}`);
 
-      await this.apiCall('POST', `/agents/${AGENT_ID}/tools/execute`, {
-        chatId: this.chatId,
-        messageId: lastMessage.id,
-        toolExecutionId: tool.id,
-        toolName: tool.toolName,
-        arguments: tool.arguments || {}
-      });
+      const response = await ipcFetch(
+        `http://ipc/agents/${encodeURIComponent(AGENT_ID)}/tools/execute`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chatId: this.chatId,
+            messageId: lastMessage.id,
+            toolExecutionId: tool.id,
+            toolName: tool.toolName,
+            arguments: tool.arguments || {},
+          }),
+        }
+      );
+
+      const payload = await response.json();
+      if (payload?.error) {
+        throw new Error(payload.error.message || JSON.stringify(payload.error));
+      }
     }
   }
 

@@ -29,7 +29,8 @@ type VisionElement = {
 };
 
 const DEFAULT_LIMIT = 6;
-const DEFAULT_WAIT_MS = 1500;
+const DEFAULT_WAIT_MS = 1200;
+const MAX_DURATION_MS = 15000;
 const BASE_URL = 'https://www.google.com';
 
 const parseString = (value: unknown): string | undefined => {
@@ -86,7 +87,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     page: page && page > 0 ? Math.min(page, 10) : 1,
     waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
     returnView: typeof raw.returnView === 'boolean' ? raw.returnView : false,
-    useDesktop: typeof raw.useDesktop === 'boolean' ? raw.useDesktop : true,
+    useDesktop: typeof raw.useDesktop === 'boolean' ? raw.useDesktop : false,
   };
 };
 
@@ -471,6 +472,8 @@ const outputJson = (payload: GoogleToolOutput) => {
 const main = async () => {
   const input = normalizeInput(resolveToolInput());
   const action = input.action as GoogleAction;
+  const startedAt = Date.now();
+  const isBudgetExceeded = () => Date.now() - startedAt > MAX_DURATION_MS;
 
   if (action !== 'open' && !input.query) {
     throw new Error(`"query" is required for action "${action}".`);
@@ -479,8 +482,11 @@ const main = async () => {
   if (action === 'open') {
     const url = buildHomeUrl(input);
     const nav = await navigateTo(url, input, 'Open Google');
-    await tryDismissConsent(nav.windowId, nav.appId);
-    const view = input.returnView ? await captureView(nav.appId, 'Capture Google view') : {};
+    if (!isBudgetExceeded()) {
+      await tryDismissConsent(nav.windowId, input.useDesktop ? nav.appId : undefined);
+    }
+    const view =
+      input.returnView && !isBudgetExceeded() ? await captureView(nav.appId, 'Capture Google view') : {};
 
     const output: GoogleToolOutput = {
       success: true,
@@ -502,22 +508,123 @@ const main = async () => {
   }
 
   if (action === 'search') {
+    if (!input.useDesktop) {
+      const url = buildSearchUrl(input, input.query as string);
+      const nav = await navigateTo(url, input, 'Open Google search results');
+      if (isBudgetExceeded()) {
+        const output: GoogleToolOutput = {
+          success: true,
+          action,
+          query: input.query,
+          url: nav.url,
+          title: nav.title,
+          windowId: nav.windowId,
+          appId: nav.appId,
+          capturePath: nav.capturePath,
+          screenshotPath: nav.screenshotPath,
+          results: [],
+          automation: {
+            method: 'direct',
+            usedVision: false,
+            usedJsFocus: false,
+            usedJsSubmit: false,
+            notes: 'Time budget exceeded before scraping results.',
+          },
+        };
+        outputJson(output);
+        return;
+      }
+      if (!isBudgetExceeded()) {
+        await tryDismissConsent(nav.windowId, undefined);
+      }
+      if (!isBudgetExceeded()) {
+        await sleep(input.waitMs);
+      }
+      const resultsPayload = !isBudgetExceeded()
+        ? await scrapeResults(action, nav.windowId, input.limit)
+        : { results: [] };
+      const currentUrl = !isBudgetExceeded()
+        ? await runBrowserScript(nav.windowId, 'location.href', 'Read search URL')
+        : undefined;
+      const currentTitle = !isBudgetExceeded()
+        ? await runBrowserScript(nav.windowId, 'document.title', 'Read page title')
+        : undefined;
+      const summaryView =
+        input.returnView && !isBudgetExceeded()
+          ? await captureView(nav.appId, 'Capture Google results view')
+          : undefined;
+
+      const output: GoogleToolOutput = {
+        success: true,
+        action,
+        query: input.query,
+        url: typeof currentUrl === 'string' ? currentUrl : nav.url,
+        title: typeof currentTitle === 'string' ? currentTitle : nav.title,
+        windowId: nav.windowId,
+        appId: nav.appId,
+        capturePath: nav.capturePath,
+        screenshotPath: nav.screenshotPath,
+        results: resultsPayload.results || [],
+        automation: {
+          method: 'direct',
+          usedVision: false,
+          usedJsFocus: false,
+          usedJsSubmit: false,
+          notes: 'Direct navigation to search results.',
+        },
+        view: summaryView
+          ? {
+              indexPath: summaryView.indexPath,
+              indexUri: summaryView.indexUri,
+              windowId: summaryView.windowId,
+            }
+          : undefined,
+      };
+      outputJson(output);
+      return;
+    }
+
     const url = buildHomeUrl(input);
     const nav = await navigateTo(url, input, 'Open Google');
+    if (isBudgetExceeded()) {
+      const output: GoogleToolOutput = {
+        success: true,
+        action,
+        query: input.query,
+        url: nav.url,
+        title: nav.title,
+        windowId: nav.windowId,
+        appId: nav.appId,
+        capturePath: nav.capturePath,
+        screenshotPath: nav.screenshotPath,
+        results: [],
+        automation: {
+          method: 'direct',
+          usedVision: false,
+          usedJsFocus: false,
+          usedJsSubmit: false,
+          notes: 'Time budget exceeded before interactive search.',
+        },
+      };
+      outputJson(output);
+      return;
+    }
     await tryDismissConsent(nav.windowId, nav.appId);
 
-    const fallbackTrace: GoogleAutomationTrace = {
-      method: 'js-submit',
-      usedVision: false,
-      usedJsFocus: false,
-      usedJsSubmit: true,
-    };
-    const { trace, view } = input.useDesktop
-      ? await performInteractiveSearch(nav, input, input.query as string)
-      : { trace: fallbackTrace };
+    const { trace, view } = await performInteractiveSearch(nav, input, input.query as string);
 
-    await sleep(input.waitMs);
-    const { results } = await scrapeResults(action, nav.windowId, input.limit);
+    if (!isBudgetExceeded()) {
+      await sleep(input.waitMs);
+    }
+    const resultsPayload = !isBudgetExceeded()
+      ? await scrapeResults(action, nav.windowId, input.limit)
+      : { results: [] };
+    const currentUrl = !isBudgetExceeded()
+      ? await runBrowserScript(nav.windowId, 'location.href', 'Read search URL')
+      : undefined;
+    const currentTitle = !isBudgetExceeded()
+      ? await runBrowserScript(nav.windowId, 'document.title', 'Read page title')
+      : undefined;
     const summaryView =
       input.returnView || trace.usedVision
         ? view || (await captureView(nav.appId, 'Capture Google results view'))
@@ -527,13 +634,13 @@ const main = async () => {
       success: true,
       action,
       query: input.query,
-      url: nav.url,
-      title: nav.title,
+      url: typeof currentUrl === 'string' ? currentUrl : nav.url,
+      title: typeof currentTitle === 'string' ? currentTitle : nav.title,
       windowId: nav.windowId,
       appId: nav.appId,
       capturePath: nav.capturePath,
       screenshotPath: nav.screenshotPath,
-      results,
+      results: resultsPayload.results || [],
       automation: trace,
       view: summaryView
         ? {
@@ -557,11 +664,15 @@ const main = async () => {
 
   const url = buildSearchUrl(input, input.query as string, tabMap[action]);
   const nav = await navigateTo(url, input, `Open Google ${action.replace('search_', '')} search`);
-  await tryDismissConsent(nav.windowId, nav.appId);
-  await sleep(input.waitMs);
+  const overBudget = isBudgetExceeded();
+  if (!overBudget) {
+    await tryDismissConsent(nav.windowId, nav.appId);
+    await sleep(input.waitMs);
+  }
 
-  const scraped = await scrapeResults(action, nav.windowId, input.limit);
-  const view = input.returnView ? await captureView(nav.appId, 'Capture Google view') : undefined;
+  const scraped = overBudget ? {} : await scrapeResults(action, nav.windowId, input.limit);
+  const view =
+    !overBudget && input.returnView ? await captureView(nav.appId, 'Capture Google view') : undefined;
 
   const output: GoogleToolOutput = {
     success: true,

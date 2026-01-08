@@ -4,6 +4,10 @@
 // Import reflect-metadata for tsyringe (used in ImageAnalysisTool and other DI-based tools)
 require('reflect-metadata');
 
+if (!process.env.AGLIT_USER_DATA_PATH && process.env.NODE_ENV !== 'production') {
+  process.env.AGLIT_USER_DATA_PATH = require('path').join(require('os').homedir(), '.aglit-ai-dev');
+}
+
 // Mock crypto.randomUUID if needed
 if (!global.crypto) {
   global.crypto = {

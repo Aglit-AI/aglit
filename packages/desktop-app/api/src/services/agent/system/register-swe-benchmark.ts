@@ -6,9 +6,10 @@
  * Prerequisites: Desktop app must be running (pnpm run dev)
  */
 
+import { createIpcFetch } from '@aglit-ai/sdk';
 import { SWE_BENCHMARK_PROMPTS, SWE_STATS } from './swe-benchmark-prompts';
 
-const API_URL = process.env.AGLIT_API_URL || 'http://localhost:49217';
+const ipcFetch = createIpcFetch();
 
 async function registerSWEBenchmark() {
   console.log('Registering SWE Benchmark prompt set...');
@@ -38,7 +39,7 @@ async function registerSWEBenchmark() {
   };
 
   try {
-    const response = await fetch(`${API_URL}/agents/root-agent/tools/execute`, {
+    const response = await ipcFetch('http://ipc/agents/root-agent/tools/execute', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

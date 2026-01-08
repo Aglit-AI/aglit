@@ -18,8 +18,8 @@
  *   const result2 = await harness.executeToolUntyped('custom_tool', { foo: 'bar' }, agent.id);
  */
 
+import { createIpcFetch } from '@aglit-ai/sdk';
 import type { TypedToolId, ToolInput } from '@aglit-ai/types';
-
 export interface ToolExecutionResult {
   success: boolean;
   response: string;
@@ -106,6 +106,7 @@ export interface DeleteChatResponse {
 
 export class TestHarness {
   private serverUrl: string;
+  private readonly ipcFetch = createIpcFetch();
   private createdAgents: string[] = [];
   private createdCustomTools: Array<{ toolId: string; version?: number }> = [];
 
@@ -380,8 +381,8 @@ export class TestHarness {
     manualActionId?: string;
   }): Promise<any> {
     // Use p1_system tool with approve action
-    const response = await fetch(
-      `${this.serverUrl}/agents/${encodeURIComponent(params.agentId)}/tools/execute`,
+    const response = await this.ipcFetch(
+      `http://ipc/agents/${encodeURIComponent(params.agentId)}/tools/execute`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -509,33 +510,38 @@ export class TestHarness {
       `test-${toolName}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const timeout = options?.timeout ?? 60000;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
+    let timeoutId: NodeJS.Timeout | undefined;
 
     try {
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error(`Tool execution timed out after ${timeout}ms`));
+        }, timeout);
+      });
+
       // Cast to Record to allow adding reason property (not in schema types)
       const argsWithReason = {
         ...(args as Record<string, unknown>),
         x_aglit_tool_reason: `Test: ${toolName}`,
       };
-      const response = await fetch(`${this.serverUrl}/agents/${agentId}/tools/execute`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          params: {
-            name: toolName,
-            arguments: argsWithReason,
-          },
-          _meta: { sessionId },
+
+      const response = await Promise.race([
+        this.ipcFetch(`http://ipc/agents/${encodeURIComponent(agentId)}/tools/execute`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            params: {
+              name: toolName,
+              arguments: argsWithReason,
+            },
+            _meta: { sessionId },
+          }),
         }),
-        signal: controller.signal,
-      });
+        timeoutPromise,
+      ]);
 
-      clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        const text = await response.text();
-        return { success: false, response: '', error: `HTTP ${response.status}: ${text}` };
+      if (timeoutId) {
+        clearTimeout(timeoutId);
       }
 
       const payload = await response.json();
@@ -578,7 +584,9 @@ export class TestHarness {
         sessionId: returnedSessionId,
       };
     } catch (error: any) {
-      clearTimeout(timeoutId);
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
       return { success: false, response: '', error: error.message };
     }
   }

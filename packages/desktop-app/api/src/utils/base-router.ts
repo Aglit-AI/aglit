@@ -247,80 +247,17 @@ export class BaseRouter {
       ipcMain.handle(
         'api',
         async (
-          event,
+          _event,
           request: {
             method: string;
             path: string;
             body?: any;
             params?: Record<string, string>;
+            headers?: Record<string, string>;
           }
         ) => {
           try {
-            // Parse query parameters from path
-            let resolvedPath = request.path;
-            const queryParams: Record<string, any> = {};
-
-            if (resolvedPath.includes('?')) {
-              const [pathPart, queryString] = resolvedPath.split('?');
-              resolvedPath = pathPart;
-
-              // Parse query string
-              const queryPairs = queryString.split('&');
-              for (const pair of queryPairs) {
-                const [key, value] = pair.split('=');
-                queryParams[decodeURIComponent(key)] = decodeURIComponent(value);
-              }
-            }
-
-            // Substitute parameters in path
-            if (request.params) {
-              for (const [key, value] of Object.entries(request.params)) {
-                resolvedPath = resolvedPath.replace(`:${key}`, value);
-              }
-            }
-
-            // Find matching route and extract parameters from global registry
-            // Use the resolved path to find the route pattern and extract parameters
-            const routeMatch = registry.getRouteWithParams(request.method, resolvedPath);
-
-            if (!routeMatch) {
-              console.error(
-                `❌ [IPC] No route found for ${request.method} ${request.path}. Available routes:`,
-                registry.listRouteKeys()
-              );
-              throw new Error(`No route found for ${request.method} ${request.path}`);
-            }
-
-            const { route, params } = routeMatch;
-
-            if (route.vmProxy === true && !route.streaming) {
-              const proxied = await BaseRouter.proxyIpcToVmIfNeeded(
-                request,
-                resolvedPath,
-                queryParams
-              );
-              if (proxied.handled) {
-                return proxied.result;
-              }
-            }
-
-            // Create mock request/response with extracted parameters and query params
-            const mockReq = BaseRouter.createStaticMockRequest(
-              { ...request, params },
-              resolvedPath,
-              queryParams
-            );
-            const mockRes = BaseRouter.createStaticMockResponse(event, route.streaming || false);
-
-            // Execute handler
-            await route.handler(mockReq, mockRes as any);
-
-            if (route.streaming) {
-              return { success: true, streaming: true };
-            } else {
-              const result = (mockRes as any).getResult();
-              return result;
-            }
+            return await BaseRouter.handleApiRequest(request, { isIpc: true });
           } catch (error) {
             console.error(
               `❌ [IPC] Global IPC handler failed for ${request.method} ${request.path}:`,
@@ -331,6 +268,92 @@ export class BaseRouter {
         }
       );
     }
+  }
+
+  static async handleApiRequest(
+    request: {
+      method: string;
+      path: string;
+      body?: any;
+      params?: Record<string, string>;
+      headers?: Record<string, string>;
+    },
+    options?: { isIpc?: boolean; allowError?: boolean }
+  ): Promise<any> {
+    const registry = RouteRegistry.getInstance();
+
+    // Parse query parameters from path
+    let resolvedPath = request.path;
+    const queryParams: Record<string, any> = {};
+
+    if (resolvedPath.includes('?')) {
+      const [pathPart, queryString] = resolvedPath.split('?');
+      resolvedPath = pathPart;
+
+      // Parse query string
+      const queryPairs = queryString.split('&');
+      for (const pair of queryPairs) {
+        const [key, value] = pair.split('=');
+        queryParams[decodeURIComponent(key)] = decodeURIComponent(value);
+      }
+    }
+
+    // Substitute parameters in path
+    if (request.params) {
+      for (const [key, value] of Object.entries(request.params)) {
+        resolvedPath = resolvedPath.replace(`:${key}`, value);
+      }
+    }
+
+    // Find matching route and extract parameters from global registry
+    // Use the resolved path to find the route pattern and extract parameters
+    const routeMatch = registry.getRouteWithParams(request.method, resolvedPath);
+
+    if (!routeMatch) {
+      console.error(
+        `❌ [IPC] No route found for ${request.method} ${request.path}. Available routes:`,
+        registry.listRouteKeys()
+      );
+      throw new Error(`No route found for ${request.method} ${request.path}`);
+    }
+
+    const { route, params } = routeMatch;
+    const enrichedRequest = options?.isIpc ? { ...request, isIpc: true } : request;
+
+    if (route.vmProxy === true && !route.streaming) {
+      const proxied = await BaseRouter.proxyIpcToVmIfNeeded(
+        enrichedRequest,
+        resolvedPath,
+        queryParams
+      );
+      if (proxied.handled) {
+        return proxied.result;
+      }
+    }
+
+    // Create mock request/response with extracted parameters and query params
+    const mockReq = BaseRouter.createStaticMockRequest(
+      { ...enrichedRequest, params },
+      resolvedPath,
+      queryParams
+    );
+    const mockRes = BaseRouter.createStaticMockResponse(undefined, route.streaming || false);
+
+    // Execute handler
+    await route.handler(mockReq, mockRes as any);
+
+    if (route.streaming) {
+      return { success: true, streaming: true };
+    }
+
+    const result = mockRes as any;
+    if (options?.allowError) {
+      return {
+        statusCode: typeof result.getStatusCode === 'function' ? result.getStatusCode() : 200,
+        body: typeof result.getRawResult === 'function' ? result.getRawResult() : undefined,
+      };
+    }
+    return result.getResult();
   }
 
   /**
@@ -372,14 +395,18 @@ export class BaseRouter {
       body = formData;
     }
 
+    const headers =
+      request.headers && typeof request.headers === 'object' ? { ...request.headers } : {};
+
     return {
       params,
       body,
       query: queryParams,
-      headers: {},
+      headers,
       method: request.method,
       path: resolvedPath,
       file, // Add file property for multer
+      ...(request.isIpc === true ? { isIpc: true } : {}),
     } as Request;
   }
 
@@ -466,6 +493,8 @@ export class BaseRouter {
         }
         return result;
       },
+      getStatusCode: () => statusCode,
+      getRawResult: () => result,
       get headersSent() {
         return headersSent;
       },

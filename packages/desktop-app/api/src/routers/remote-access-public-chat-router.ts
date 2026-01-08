@@ -22,6 +22,7 @@ import { getDatadogMetricsClient } from '../services/core/datadog-metrics.js';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
 import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
+import { BaseRouter } from '../utils/base-router.js';
 
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
@@ -1209,36 +1210,19 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           }
         }
 
-        const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
         const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
-        const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+        console.log(`🔄 [PublicChat] Proxying tool execution via IPC: ${targetPath}`);
 
-        console.log(`🔄 [PublicChat] Proxying tool execution to: ${targetUrl}`);
-
-        const response = await fetch(targetUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
+        const result = await BaseRouter.handleApiRequest(
+          {
+            method: 'POST',
+            path: targetPath,
+            body: req.body ?? {},
           },
-          body: JSON.stringify(req.body ?? {}),
-        });
+          { isIpc: true, allowError: true }
+        );
 
-        const contentType = response.headers.get('content-type') ?? '';
-
-        // Forward all response headers
-        response.headers.forEach((value, key) => {
-          res.setHeader(key, value);
-        });
-
-        res.status(response.status);
-
-        if (contentType.includes('application/json')) {
-          const data = await response.json().catch(() => ({}));
-          res.json(data);
-        } else {
-          const text = await response.text().catch(() => '');
-          res.send(text);
-        }
+        res.status(result.statusCode).json(result.body ?? {});
       } catch (error: any) {
         console.error('❌ [PublicChat] Failed to proxy tool execution:', error);
         res.status(500).json({

@@ -15,6 +15,10 @@ import * as url from 'url';
 import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service.js';
+import {
+  startLocalSdkServer,
+  stopLocalSdkServer,
+} from '../api/src/services/sdk/local-sdk-server';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 import { setupSessionOverlayHandlers } from './session-overlay';
 export const logger = log;
@@ -108,6 +112,7 @@ const SELF_AUTOMATION_DEFAULT_PORT = 45315;
 const SELF_AUTOMATION_PORT_MIN = 42001;
 const SELF_AUTOMATION_PORT_MAX = 62000;
 let selfAutomationProxyServer: http.Server | null = null;
+let localSdkServer: net.Server | null = null;
 const resolveLogRetentionDays = (): number => {
   const rawValue = (
     process.env.AGLIT_LOG_RETENTION_DAYS ??
@@ -2518,6 +2523,8 @@ async function initializeServices() {
             error instanceof Error ? error.message : error
           );
         }
+
+        stopLocalSdkServer(localSdkServer);
       });
 
       // Task router removed - functionality consolidated into p1_system_task tool
@@ -3022,6 +3029,12 @@ async function initializeServices() {
       // Register global IPC handler for all routers
       BaseRouter.registerGlobalIPCHandler();
 
+      try {
+        localSdkServer = startLocalSdkServer();
+      } catch (error) {
+        console.warn('⚠️ [LocalSDK] Failed to start local SDK IPC server:', error);
+      }
+
       // Add installation info endpoint directly
       expressApp.get('/installation-info', (req: any, res: any) => {
         try {
@@ -3100,7 +3113,7 @@ async function initializeServices() {
 
       // Start the Express server
       let port = Number.parseInt(process.env.SERVER_PORT || `${DEFAULT_SERVER_PORT}`, 10);
-      const host = process.env.SERVER_HOST || '0.0.0.0'; // Bind to all interfaces for MCP server compatibility
+      const host = process.env.SERVER_HOST || '127.0.0.1'; // Default to loopback; override via SERVER_HOST if needed
 
       if (isDev) {
         const explicitPort = process.env.SERVER_PORT;
@@ -4626,6 +4639,7 @@ if (isElectronContext) {
         httpServer.close();
         httpServer = null;
       }
+      stopLocalSdkServer(localSdkServer);
       if (expressApp) {
         expressApp = null;
       }

@@ -1,7 +1,7 @@
-import * as http from 'http';
 import { CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
+import { BaseRouter } from '../../../../../utils/base-router';
 
 interface ToolCall {
   toolName: string;
@@ -57,64 +57,47 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     sessionId: string,
     toolReason?: string
   ): Promise<any> {
-    return new Promise((resolve, reject) => {
-      const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-      const requestBody = JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        params: {
-          name: toolName,
-          arguments: {
-            ...toolArgs,
-            ...(toolReason ? { x_aglit_tool_reason: toolReason } : {}),
-          },
+    const requestBody = {
+      jsonrpc: '2.0',
+      id: 1,
+      params: {
+        name: toolName,
+        arguments: {
+          ...toolArgs,
+          ...(toolReason ? { x_aglit_tool_reason: toolReason } : {}),
         },
-        context: {
-          sessionId,
-          agentId,
-        },
-        _meta: {
-          sessionId,
-          conversationSessionId: sessionId,
-        },
-      });
+      },
+      context: {
+        sessionId,
+        agentId,
+      },
+      _meta: {
+        sessionId,
+        conversationSessionId: sessionId,
+      },
+    };
 
-      const options: http.RequestOptions = {
-        hostname: 'localhost',
-        port: parseInt(serverPort, 10),
-        path: `/agents/${agentId}/tools/execute`,
+    return BaseRouter.handleApiRequest(
+      {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(requestBody),
-        },
-      };
-
-      const req = http.request(options, res => {
-        let data = '';
-        res.on('data', chunk => {
-          data += chunk;
-        });
-        res.on('end', () => {
-          try {
-            const parsed = JSON.parse(data);
-            if (parsed.error) {
-              reject(new Error(parsed.error.message || 'Tool execution failed'));
-            } else {
-              resolve(parsed.result || parsed);
-            }
-          } catch {
-            reject(new Error(`Failed to parse response: ${data}`));
-          }
-        });
-      });
-
-      req.on('error', error => {
-        reject(error);
-      });
-
-      req.write(requestBody);
-      req.end();
+        path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+        body: requestBody,
+      },
+      { isIpc: true, allowError: true }
+    ).then((result: any) => {
+      if (result.statusCode >= 400) {
+        const errorMessage =
+          typeof result.body?.error?.message === 'string'
+            ? result.body.error.message
+            : typeof result.body?.error === 'string'
+              ? result.body.error
+              : `Tool execution failed: HTTP ${result.statusCode}`;
+        throw new Error(errorMessage);
+      }
+      if (result.body?.error) {
+        throw new Error(result.body.error.message || 'Tool execution failed');
+      }
+      return result.body?.result || result.body;
     });
   }
 

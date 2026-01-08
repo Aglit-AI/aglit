@@ -1,5 +1,6 @@
 import type {
   AgentExamplePhrase,
+  ChatUIMode,
   Provider,
   ProviderModelSettings,
   SessionConversation,
@@ -10,7 +11,8 @@ import type { ApiAgent } from '../../../types/api';
 
 export const ROOT_AGENT_ID = 'root-agent';
 
-export type ChatUIMode = 'text' | 'voice';
+// Re-export ChatUIMode from @aglit-ai/types for backwards compatibility
+export type { ChatUIMode } from '@aglit-ai/types';
 
 /** @deprecated Use ChatUIMode instead */
 export type ChatDialogMode = ChatUIMode;

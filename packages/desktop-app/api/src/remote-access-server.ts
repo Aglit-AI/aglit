@@ -57,6 +57,7 @@ import {
 } from './utils/chat-api-route-validator.js';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
+import { BaseRouter } from './utils/base-router.js';
 
 let cachedChatHistoryService: ChatHistoryService | null = null;
 let sessionsServiceResolutionLogged = false;
@@ -2286,19 +2287,25 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     };
 
     try {
-      const url = `${getMainServerUrl()}/agents/${encodeURIComponent(agentId)}/tools/execute`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-          ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
+      const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
+      const result = await BaseRouter.handleApiRequest(
+        {
+          method: 'POST',
+          path: targetPath,
+          body: {
+            params: {
+              name: toolBody.toolName,
+              arguments: {
+                ...toolBody.args,
+                x_aglit_tool_reason: toolBody.x_aglit_tool_reason,
+              },
+            },
+          },
         },
-        body: JSON.stringify(toolBody),
-      });
+        { isIpc: true, allowError: true }
+      );
 
-      const data = await response.json();
-      res.status(response.status).json(data);
+      res.status(result.statusCode).json(result.body ?? {});
     } catch (error) {
       console.error(`❌ [RemoteAccess] Tool ${action} error:`, error);
       res.status(500).json({

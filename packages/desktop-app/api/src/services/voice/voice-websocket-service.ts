@@ -2587,6 +2587,18 @@ class VoiceWebSocketService {
       return;
     }
 
+    const existing = getActiveProviderInvocations().find(
+      entry => entry.sessionId === chatSessionId && entry.status === 'active'
+    );
+    if (existing) {
+      this.sendJson(session.ws, {
+        type: 'warning',
+        message: 'Session already active; skipping server-side voice invocation.',
+        timestamp: Date.now(),
+      });
+      return;
+    }
+
     // Immediately send a filler phrase to reduce perceived latency
     // The filler is both shown in dialog (llm_chunk) and spoken (TTS)
     const fillerPhrases = await this.getFillerPhrases(agentId);
@@ -2609,18 +2621,6 @@ class VoiceWebSocketService {
 
     // Session is created lazily by invokeSession when the first message is sent
     // No explicit session creation needed - the session ID is just an identifier
-
-    const existing = getActiveProviderInvocations().find(
-      entry => entry.sessionId === chatSessionId && entry.status === 'active'
-    );
-    if (existing) {
-      this.sendJson(session.ws, {
-        type: 'warning',
-        message: 'Session already active; skipping server-side voice invocation.',
-        timestamp: Date.now(),
-      });
-      return;
-    }
 
     this.clearProviderSubscription(session);
 
@@ -3396,6 +3396,23 @@ class VoiceWebSocketService {
       try {
         const agentId = session.config.agentId || 'root-agent';
         const chatSessionId = session.config.sessionId;
+
+        const existing = getActiveProviderInvocations().find(
+          entry => entry.sessionId === chatSessionId && entry.status === 'active'
+        );
+        if (existing) {
+          this.sendJson(session.ws, {
+            type: 'warning',
+            message: 'Session already active; skipping wake-word invocation.',
+            timestamp: Date.now(),
+          });
+          this.sendJson(session.ws, {
+            type: 'wake_word_listening',
+            active: true,
+            wakeWords: session.wakeWords,
+          });
+          return;
+        }
 
         // Check for pending approvals before invoking
         // If there's a pending approval, notify the user instead of trying to invoke

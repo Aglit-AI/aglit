@@ -258,12 +258,27 @@ interface VoiceChatContainerProps {
   voiceSessionId?: string;
   /** Agent ID for tool execution - also used to read agent data from store */
   agentId?: string;
+  /** Optional agent config override (for remote chat where agent is not in store) */
+  agentConfigOverride?: {
+    name?: string;
+    picture?: string | null;
+    introductionPhrases?: string[];
+    examplePhrases?: Array<string | { phrase: string; tags?: string[] }>;
+    providerSettings?: {
+      avatarModel?: string | null;
+      avatarScene?: string | null;
+    };
+  } | null;
+  /** Optional filtered example phrases (overrides agent.examplePhrases if provided) */
+  filteredExamplePhrases?: string[];
 }
 
 export const VoiceChatContainer = memo(function VoiceChatContainer({
   sessionId,
   voiceSessionId,
   agentId,
+  agentConfigOverride = null,
+  filteredExamplePhrases,
 }: VoiceChatContainerProps) {
   // ============================================================================
   // READ STATE FROM STORES
@@ -289,11 +304,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const agentName = storeState.agentName ?? 'Assistant';
 
   // Read agent data from agentStore (for avatar settings, intro phrases, follow-ups)
+  // Falls back to agentConfigOverride for remote chat where agent is not in store
   const agents = useAgentStore(state => state.agents);
-  const agent = useMemo(
+  const agentFromStore = useMemo(
     () => (agentId ? agents.find(a => a.id === agentId) : undefined),
     [agents, agentId]
   );
+  const agent = agentConfigOverride ?? agentFromStore;
   const avatarModelOverride = agent?.providerSettings?.avatarModel ?? null;
   const avatarSceneOverride = agent?.providerSettings?.avatarScene ?? null;
   const introductionPhrases = useMemo(
@@ -301,11 +318,20 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     [agent?.introductionPhrases]
   );
   const suggestedFollowUps = useMemo(() => {
+    // Use filtered example phrases if provided (already filtered by ChatDialog controller)
+    if (filteredExamplePhrases && filteredExamplePhrases.length > 0) {
+      return filteredExamplePhrases;
+    }
+    // Fall back to agent's example phrases
     if (!agent?.examplePhrases) return [];
-    return agent.examplePhrases
-      .map(phrase => (typeof phrase === 'string' ? phrase : ((phrase as any)?.text ?? '')))
+    return (agent.examplePhrases as Array<string | { phrase?: string; text?: string }>)
+      .map(phrase => {
+        if (typeof phrase === 'string') return phrase;
+        // Support both .phrase (API format) and .text (legacy format)
+        return (phrase as any)?.phrase ?? (phrase as any)?.text ?? '';
+      })
       .filter((value): value is string => typeof value === 'string' && value.length > 0);
-  }, [agent?.examplePhrases]);
+  }, [filteredExamplePhrases, agent?.examplePhrases]);
 
   // Read session data from sessionConversationStore
   const getConversation = useSessionConversationStore(state => state.getConversation);

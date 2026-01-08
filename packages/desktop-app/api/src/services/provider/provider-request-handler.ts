@@ -17,6 +17,7 @@ import type { StreamStateRepository } from '../live-stream/stream-state-reposito
 import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/base-adapter';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
+import { BaseRouter } from '../../utils/base-router';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
@@ -237,14 +238,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     args?: Record<string, any>;
     toolReason?: string;
   }): Promise<{ result?: CallToolResult; error?: string }> => {
-    const fetchImpl: ((input: string, init?: any) => Promise<any>) | undefined = (globalThis as any)
-      ?.fetch;
-    if (!fetchImpl) {
-      return { error: 'Fetch API unavailable for tool shortcut execution' };
-    }
-
     const { agentId, toolName, sessionId, args = {}, toolReason } = options;
-    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
     const requestBody = {
       jsonrpc: '2.0',
       id: `sample-utterance-${Date.now()}`,
@@ -265,21 +259,29 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     };
 
     try {
-      const response = await fetchImpl(
-        `http://localhost:${serverPort}/agents/${encodeURIComponent(agentId)}/tools/execute`,
+      const ipcResult = await BaseRouter.handleApiRequest(
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody),
-        }
+          path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+          body: requestBody,
+        },
+        { isIpc: true, allowError: true }
       );
 
-      const text = await response.text();
-      if (!response.ok) {
-        return { error: `Tool shortcut failed: HTTP ${response.status}` };
+      if (ipcResult.statusCode >= 400) {
+        const errorBody = ipcResult.body ?? {};
+        const errorMessage =
+          typeof errorBody?.error?.message === 'string'
+            ? errorBody.error.message
+            : typeof errorBody?.error === 'string'
+              ? errorBody.error
+              : typeof errorBody?.message === 'string'
+                ? errorBody.message
+                : `Tool shortcut failed: HTTP ${ipcResult.statusCode}`;
+        return { error: errorMessage };
       }
 
-      const parsed = JSON.parse(text);
+      const parsed = ipcResult.body ?? {};
       if (parsed?.error) {
         return { error: parsed.error.message || 'Tool shortcut failed' };
       }

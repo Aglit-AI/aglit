@@ -4,7 +4,7 @@ JavaScript client package generated from the Aglit AI OpenAPI specs.
 
 - Generated code is under `generated/` (desktop + tools APIs).
 - Publish target: npm.
-- Requires the Aglit AI desktop app/API running locally (set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL`).
+- Requires the Aglit AI desktop app running locally (uses IPC; no HTTP server needed for tool execution).
 
 Notes:
 - Code is generated via `pnpm --filter @aglit-ai/sdk run generate:languages -- --langs javascript --run`.
@@ -17,13 +17,12 @@ npm install @aglit-ai/sdk-javascript
 # or: pnpm add @aglit-ai/sdk-javascript
 ```
 
-### Example: create chat (root agent)
+### Example: create chat (root agent, IPC)
 
 ```js
-import { Configuration, ChatsApi } from './generated/desktop/index.js';
+import { ChatsApi, createIpcApiClient } from './generated/desktop/index.js';
 
-const SERVER_PORT = process.env.SERVER_PORT || '49217';
-const api = new ChatsApi(new Configuration({ basePath: `http://127.0.0.1:${SERVER_PORT}` }));
+const api = new ChatsApi(createIpcApiClient());
 
 async function main() {
   const res = await api.createChat({

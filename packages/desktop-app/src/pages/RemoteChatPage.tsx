@@ -2,8 +2,9 @@ import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import type { LiveStream, VisualFrame } from '@aglit-ai/types';
+import type { ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
+  normalizeChatModeParam,
   Provider,
   REMOTE_ACCESS_ERRORS,
   REMOTE_ACCESS_PREFIXES,
@@ -15,7 +16,6 @@ import analyticsService from '../analytics';
 import { getChatAPI } from '../api/chat-api';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
-import type { ChatUIMode } from '../components/chat/dialog/types';
 import {
   clearPublicChatAuthSessionId,
   clearRemoteSessionToken,
@@ -1680,9 +1680,11 @@ export function RemoteChatPage() {
     pendingScenarioIdRef.current = normalizedScenario;
     const modeParam = params.get('mode');
     // Track if an explicit mode param was provided - if so, respect it over config default
-    if (modeParam === 'voice' || modeParam === 'text') {
+    // Use shared normalizeChatModeParam to handle 'speak' -> 'voice' and 'chat' -> 'text'
+    const normalizedMode = normalizeChatModeParam(modeParam);
+    if (normalizedMode) {
       hasExplicitModeParamRef.current = true;
-      setChatModeParam(modeParam);
+      setChatModeParam(normalizedMode);
     }
     const exampleFilters = params.getAll('examplePhraseFilter');
     console.log('[RemoteChatPage] Parsing URL params:', {

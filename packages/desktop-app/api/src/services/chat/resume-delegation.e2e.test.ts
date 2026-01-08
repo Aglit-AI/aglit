@@ -1,4 +1,5 @@
 import fetch from 'node-fetch';
+import { createIpcFetch } from '@aglit-ai/sdk';
 
 /**
  * Comprehensive API test for resume delegation workflow
@@ -9,6 +10,7 @@ import fetch from 'node-fetch';
 const BASE_URL = 'http://localhost:8081';
 const USER_ID = 'default-user';
 const AGENT_ID = 'default-agent';
+const ipcFetch = createIpcFetch();
 
 interface ApiResponse<T = any> {
   success?: boolean;
@@ -153,13 +155,24 @@ class ResumeApiTest {
       this.log(`🔧 Executing tool: ${execution.toolName} with args: ${JSON.stringify(execution.arguments).substring(0, 100)}...`);
 
       try {
-        const toolResponse = await this.apiCall('POST', `/agents/${AGENT_ID}/tools/execute`, {
-          chatId: this.chatId,
-          messageId: latestMessage.id,
-          toolExecutionId: execution.id,
-          toolName: execution.toolName,
-          arguments: execution.arguments
-        });
+        const response = await ipcFetch(
+          `http://ipc/agents/${encodeURIComponent(AGENT_ID)}/tools/execute`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chatId: this.chatId,
+              messageId: latestMessage.id,
+              toolExecutionId: execution.id,
+              toolName: execution.toolName,
+              arguments: execution.arguments,
+            }),
+          }
+        );
+        const toolResponse = await response.json();
+        if (toolResponse?.error) {
+          throw new Error(toolResponse.error.message || JSON.stringify(toolResponse.error));
+        }
 
         this.log(`✅ Tool ${execution.toolName} executed successfully`);
         this.toolExecutions.push(execution);

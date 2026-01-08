@@ -68,48 +68,65 @@ const desktop = createDesktopClient({ baseUrl });
 const tasks = await desktop.GET('/tasks');
 console.log(tasks.data?.tasks?.length);
 
-// Execute terminal tools (open + type) — x_aglit_tool_reason is required
-const sessionId = `sdk-${Date.now()}`;
-const opened = await executeTool({
-  baseUrl,
+// Execute tools via IPC (requires x_aglit_tool_reason)
+const response = await executeTool({
   agentId,
   request: {
     jsonrpc: '2.0',
-    id: 'open-terminal',
+    id: 'sdk-run-terminal',
     params: {
       name: 'p1_terminal_session',
       arguments: {
         action: 'open',
-        x_aglit_tool_reason: 'SDK example: open terminal',
-        x_aglit_tool_reason: 'SDK example: open terminal',
+        x_aglit_tool_reason: 'SDK example: open terminal via IPC',
       },
     },
-    context: { sessionId, agentId },
-  },
-});
-
-const windowId = opened.data?.result?.windowId;
-await executeTool({
-  baseUrl,
-  agentId,
-  request: {
-    jsonrpc: '2.0',
-    id: 'type-echo',
-    params: {
-      name: 'p1_terminal_session',
-      arguments: {
-        action: 'type',
-        windowId,
-        text: 'echo hello-from-sdk',
-        submit_command: true,
-        x_aglit_tool_reason: 'SDK example: run echo',
-        x_aglit_tool_reason: 'SDK example: run echo',
-      },
+    context: {
+      sessionId: `sdk-terminal-${Date.now()}`,
+      agentId,
     },
-    context: { sessionId, agentId },
   },
 });
+console.log('tool response', response.data?.result);
 ```
+
+## IPC tool execution
+
+Local tool execution runs over the IPC broker so there is no unauthenticated HTTP surface on loopback.
+If you store the IPC configuration somewhere custom, set `AGLIT_SDK_IPC_CONFIG_PATH` accordingly (default:
+`~/.aglit-ai/ipc/sdk-ipc.json`).
+
+```bash
+AGLIT_SDK_IPC_CONFIG_PATH=${AGLIT_SDK_IPC_CONFIG_PATH:-"${HOME}/.aglit-ai/ipc/sdk-ipc.json"}
+node - <<'NODE'
+const { executeTool } = require('@aglit-ai/sdk');
+
+(async () => {
+  const response = await executeTool({
+    agentId: 'root-agent',
+    request: {
+      jsonrpc: '2.0',
+      id: 'sdk-ipc-example',
+      params: {
+        name: 'p1_system_todo',
+        arguments: {
+          action: 'list',
+          x_aglit_tool_reason: 'SDK IPC example: list todos',
+        },
+      },
+      context: {
+        agentId: 'root-agent',
+        sessionId: 'sdk-ipc-session',
+      },
+    },
+  });
+  console.log(JSON.stringify(response, null, 2));
+})();
+NODE
+```
+
+Always include `x_aglit_tool_reason` and pass structured arguments rather than raw shell strings. The IPC broker
+also enforces the same tool policies you see in the UI, including approval flows and logging.
 
 ## Prefer SDK examples for automation
 

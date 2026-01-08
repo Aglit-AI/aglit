@@ -1024,12 +1024,11 @@ set -euo pipefail
 # ${params.description}
 #
 # Environment variables available:
-#   AGLIT_AGENT_ID    - Agent ID for API calls
-#   AGLIT_SESSION_ID  - Session ID for tracking
-#   AGLIT_SERVER_PORT - Server port (default 49117)
-#   AGLIT_API_URL     - Full API URL
-#   AGLIT_TOOL_ID     - This tool's ID
-#   AGLIT_TOOL_DIR    - This tool's directory
+#   AGLIT_SDK_IPC_CONFIG_PATH - Optional IPC config path override
+#   AGLIT_AGENT_ID            - Agent ID for API calls
+#   AGLIT_SESSION_ID          - Session ID for tracking
+#   AGLIT_TOOL_ID             - This tool's ID
+#   AGLIT_TOOL_DIR            - This tool's directory
 
 # TODO: implement your tool logic here
 echo "Tool not yet implemented"
@@ -1128,7 +1127,7 @@ exit 1
         watch: 'tsc --watch',
       },
       dependencies: {
-        '@aglit-ai/sdk-typescript': '^0.1.3',
+        '@aglit-ai/sdk-typescript': '^0.1.6',
       },
       devDependencies: {
         typescript: '^5.3.0',
@@ -1189,22 +1188,22 @@ exit 1
  * After editing, run: npm install && npm run build
  *
  * Environment variables (set by Aglit):
- *   AGLIT_API_URL      - Full API base URL (e.g., http://localhost:49117)
- *   AGLIT_AGENT_ID     - Agent executing the tool
- *   AGLIT_SESSION_ID   - Current session identifier
- *   AGLIT_TOOL_ID      - This tool's ID
- *   AGLIT_TOOL_DIR     - Path to this tool's directory
+ *   AGLIT_SDK_IPC_CONFIG_PATH - Optional IPC config path override
+ *   AGLIT_AGENT_ID            - Agent executing the tool
+ *   AGLIT_SESSION_ID          - Current session identifier
+ *   AGLIT_TOOL_ID             - This tool's ID
+ *   AGLIT_TOOL_DIR            - Path to this tool's directory
  */
 
 // Aglit SDK - for invoking other tools
-import { ExecutionApi, Configuration } from '@aglit-ai/sdk-typescript/generated/tools';
+import { ExecutionApi, createIpcConfiguration } from '@aglit-ai/sdk-typescript/generated/tools';
 
 // ============================================================================
 // Configuration
 // ============================================================================
 
 const config = {
-  apiUrl: process.env.AGLIT_API_URL || \`http://localhost:\${process.env.AGLIT_SERVER_PORT || '49117'}\`,
+  ipcConfigPath: process.env.AGLIT_SDK_IPC_CONFIG_PATH,
   agentId: process.env.AGLIT_AGENT_ID || 'root-agent',
   sessionId: process.env.AGLIT_SESSION_ID,
   toolId: process.env.AGLIT_TOOL_ID,
@@ -1212,7 +1211,9 @@ const config = {
 };
 
 // Initialize the SDK
-const api = new ExecutionApi(new Configuration({ basePath: config.apiUrl }));
+const api = new ExecutionApi(
+  createIpcConfiguration(config.ipcConfigPath ? { configPath: config.ipcConfigPath } : undefined)
+);
 
 // ============================================================================
 // Tool invocation helper
@@ -1378,13 +1379,50 @@ main();
  * This is the pre-compiled version. Edit src/index.ts and run 'npm run build' to recompile.
  */
 
-const http = require('http');
-const https = require('https');
+const crypto = require('crypto');
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+
+const HANDSHAKE_TYPE = 'handshake';
+const DEFAULT_TIMEOUT_MS = 6000;
 
 // Configuration helpers
-function getApiUrl() {
-  return process.env.AGLIT_API_URL || \`http://localhost:\${process.env.AGLIT_SERVER_PORT || '49117'}\`;
+function resolveUserDataPath() {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    if (override.startsWith('~/')) return path.join(os.homedir(), override.slice(2));
+    if (override.startsWith('~')) return path.join(os.homedir(), override.slice(1));
+    return override;
+  }
+  return path.join(os.homedir(), '.aglit-ai');
 }
+
+function resolveIpcConfigPath() {
+  const override = process.env.AGLIT_SDK_IPC_CONFIG_PATH;
+  if (override && override.trim()) {
+    return path.resolve(override.trim());
+  }
+  const ipcDir =
+    (process.env.AGLIT_SDK_IPC_DIR && process.env.AGLIT_SDK_IPC_DIR.trim()) ||
+    path.join(resolveUserDataPath(), 'ipc');
+  return path.join(ipcDir, 'sdk-ipc.json');
+}
+
+function loadIpcConfig() {
+  const configPath = resolveIpcConfigPath();
+  if (!fs.existsSync(configPath)) {
+    throw new Error(\`Local SDK IPC config not found at \${configPath}. Is the desktop app running?\`);
+  }
+  const raw = fs.readFileSync(configPath, 'utf8');
+  const parsed = JSON.parse(raw);
+  if (!parsed?.endpoint || !parsed?.token) {
+    throw new Error('Local SDK IPC config is missing endpoint or token.');
+  }
+  return parsed;
+}
+
 function getAgentId() { return process.env.AGLIT_AGENT_ID || 'root-agent'; }
 function getSessionId() { return process.env.AGLIT_SESSION_ID; }
 function getToolId() { return process.env.AGLIT_TOOL_ID; }
@@ -1392,7 +1430,6 @@ function getToolDir() { return process.env.AGLIT_TOOL_DIR; }
 
 // Tool invocation helper
 async function invokeTool(toolName, args, reason) {
-  const apiUrl = getApiUrl();
   const agentId = getAgentId();
   const sessionId = getSessionId();
 
@@ -1405,7 +1442,11 @@ async function invokeTool(toolName, args, reason) {
   };
 
   try {
-    const response = await httpPost(\`\${apiUrl}/agents/\${agentId}/tools/execute\`, request);
+    const response = await callIpc({
+      method: 'POST',
+      path: \`/agents/\${encodeURIComponent(agentId)}/tools/execute\`,
+      body: request,
+    });
     if (response.error) return { success: false, error: response.error.message };
     return { success: true, data: response.result };
   } catch (error) {
@@ -1413,29 +1454,83 @@ async function invokeTool(toolName, args, reason) {
   }
 }
 
-function httpPost(url, body) {
-  return new Promise((resolve, reject) => {
-    const urlObj = new URL(url);
-    const transport = urlObj.protocol === 'https:' ? https : http;
-    const postData = JSON.stringify(body);
+function callIpc(request) {
+  const config = loadIpcConfig();
+  const requestId = typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : crypto.randomBytes(16).toString('hex');
+  const payload = { id: requestId, request };
 
-    const req = transport.request({
-      hostname: urlObj.hostname,
-      port: urlObj.port || (urlObj.protocol === 'https:' ? 443 : 80),
-      path: urlObj.pathname,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(postData) },
-    }, (res) => {
-      let data = '';
-      res.on('data', (chunk) => { data += chunk; });
-      res.on('end', () => {
-        try { resolve(JSON.parse(data)); }
-        catch { reject(new Error('Failed to parse response')); }
-      });
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(config.endpoint);
+    let buffer = '';
+    let settled = false;
+
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error) {
+        reject(error);
+      } else {
+        resolve(result);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      finish(new Error(\`Local SDK IPC timeout after \${DEFAULT_TIMEOUT_MS}ms\`));
+    }, DEFAULT_TIMEOUT_MS);
+
+    const handleMessage = (message) => {
+      if (message.type === HANDSHAKE_TYPE) {
+        if (message.ok !== true) {
+          finish(new Error('Local SDK IPC handshake rejected'));
+        }
+        return;
+      }
+
+      if (message.id !== requestId) {
+        return;
+      }
+
+      if (message.ok === false) {
+        finish(new Error(message.error || 'Local SDK IPC error'));
+        return;
+      }
+
+      finish(undefined, message.result);
+    };
+
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      const lines = buffer.split('\\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) {
+          continue;
+        }
+        try {
+          handleMessage(JSON.parse(line));
+        } catch (error) {
+          finish(error);
+        }
+      }
     });
-    req.on('error', reject);
-    req.write(postData);
-    req.end();
+
+    socket.on('error', (error) => {
+      clearTimeout(timer);
+      finish(error);
+    });
+
+    socket.on('connect', () => {
+      clearTimeout(timer);
+      socket.write(\`\${JSON.stringify({ type: HANDSHAKE_TYPE, token: config.token })}\\n\`);
+      socket.write(\`\${JSON.stringify(payload)}\\n\`);
+    });
+
+    socket.on('close', () => {
+      clearTimeout(timer);
+    });
   });
 }
 
@@ -1541,13 +1636,13 @@ npm run build    # Recompile TypeScript
 
 ## Invoking Other Tools
 
-The template uses the Aglit SDK (\`@aglit-ai/sdk-typescript\`) for invoking other tools:
+The template uses the Aglit SDK (\`@aglit-ai/sdk-typescript\`) for invoking other tools via IPC:
 
 \`\`\`typescript
-import { ExecutionApi, Configuration } from '@aglit-ai/sdk-typescript/generated/tools';
+import { ExecutionApi, createIpcConfiguration } from '@aglit-ai/sdk-typescript/generated/tools';
 
 // Initialize the SDK
-const api = new ExecutionApi(new Configuration({ basePath: config.apiUrl }));
+const api = new ExecutionApi(createIpcConfiguration());
 
 // Use the invokeTool helper
 const result = await invokeTool('p1_browser_session', {
@@ -1579,7 +1674,7 @@ const termResult = await invokeTool('p1_terminal_session', {
 
 | Variable | Description |
 |----------|-------------|
-| \`AGLIT_API_URL\` | API base URL |
+| \`AGLIT_SDK_IPC_CONFIG_PATH\` | Optional IPC config path override |
 | \`AGLIT_AGENT_ID\` | Agent executing the tool |
 | \`AGLIT_SESSION_ID\` | Session identifier |
 | \`AGLIT_TOOL_ID\` | This tool's ID |

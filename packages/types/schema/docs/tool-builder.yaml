@@ -33,10 +33,11 @@ tools:
     - **File management** – the UI writes files through `/system/write-tool-file` and reads through
       `/system/read-tool-file`. Keep every file inside the tool directory; the backend rejects writes
       that try to escape that sandbox.
-    - **Execution API** – tools run through the same JSON-RPC endpoint that agents use:
-      `POST http://127.0.0.1:${SERVER_PORT}/agents/<agent-id>/tools/execute`. Use `SERVER_PORT`
-      (defaults to `49117` prod; dev builds use `49217`—set `SERVER_PORT` or `PORT` accordingly; default
-      is sourced from the OpenAPI servers entry) so commands keep working in dev and production.
+    - **Execution API** – tools still execute via the MCP JSON-RPC format, but local calls happen
+      through the IPC broker (`@aglit-ai/sdk` or another generated client) so there is never an
+      unauthenticated HTTP endpoint exposed on loopback. Remote routes such as
+      `/agents/{agentId}/tools/execute` remain available behind the Remote Access proxies with 2FA,
+      signing, and encryption.
     - **Invoking other tools** – custom tools can invoke any other tool (browser, terminal, desktop
       app, etc.) via the execute API. Environment variables are automatically available in `main.sh`:
       - `AGLIT_AGENT_ID` – current agent ID
@@ -216,28 +217,42 @@ tools:
         - name: ""
           language: bash
           code: |
-            curl -sS -X POST "${API}/agents/root-agent/tools/execute" \
-              -H "Content-Type: application/json" \
-              -d '{
-                "jsonrpc": "2.0",
-                "id": "docs-demo-run",
-                "params": {
-                  "name": "'"${TOOL_ID}"'",
-                  "arguments": {
-                    "message": "Hello docs!",
-                    "x_aglit_tool_reason": "Docs demo invocation"
-                  }
+            AGLIT_SDK_IPC_CONFIG_PATH=${AGLIT_SDK_IPC_CONFIG_PATH:-"${HOME}/.aglit-ai/ipc/sdk-ipc.json"}
+            node - <<'NODE'
+            const { executeTool } = require('@aglit-ai/sdk');
+
+            (async () => {
+              const request = {
+                jsonrpc: '2.0',
+                id: 'docs-demo-run',
+                params: {
+                  name: process.env.TOOL_ID || 'p1_system_todo',
+                  arguments: {
+                    message: 'Hello docs!',
+                    x_aglit_tool_reason: 'Docs demo invocation',
+                  },
                 },
-                "context": {
-                  "sessionId": "docs-demo-session",
-                  "agentId": "root-agent"
+                context: {
+                  sessionId: 'docs-demo-session',
+                  agentId: 'root-agent',
                 },
-                "_meta": {
-                  "sessionId": "docs-demo-session",
-                  "conversationSessionId": "docs-demo-session",
-                  "stream": false
-                }
-              }'
+                _meta: {
+                  sessionId: 'docs-demo-session',
+                  conversationSessionId: 'docs-demo-session',
+                  stream: false,
+                },
+              };
+
+              const response = await executeTool({
+                agentId: 'root-agent',
+                request,
+              });
+              console.log(JSON.stringify(response, null, 2));
+            })().catch(error => {
+              console.error(error);
+              process.exit(1);
+            });
+            NODE
 
     - name: Delete Tool
       examples:

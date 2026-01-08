@@ -39,9 +39,12 @@ import {
   AgentScenario,
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
+  type ChatModeParam,
+  type ChatUIMode,
   ConversationSearchResult,
   type CreateUserWithOAuthRequest,
   HOME_PAGE_COPY,
+  isValidChatModeParam,
   type Provider,
   type ProviderModelInfo,
   type RootAgentContextId,
@@ -631,7 +634,7 @@ type ActiveChatTarget = {
   sessionId?: string;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
-  mode?: 'text' | 'voice' | 'chat' | 'speak' | null;
+  mode?: ChatModeParam | null;
   scenarioId?: string | null;
 };
 
@@ -877,7 +880,7 @@ type ChatPathOptions = {
   sessionId?: string | null;
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
-  mode?: 'text' | 'voice' | 'chat' | 'speak' | null;
+  mode?: ChatModeParam | null;
   scenarioId?: string | null;
 };
 
@@ -896,7 +899,7 @@ const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) 
   if (typeof context === 'string' && context.trim().length > 0) {
     params.set('context', context.trim());
   }
-  if (mode === 'speak' || mode === 'chat' || mode === 'voice' || mode === 'text') {
+  if (isValidChatModeParam(mode)) {
     params.set('mode', mode);
   }
   if (typeof scenarioId === 'string' && scenarioId.trim()) {
@@ -1197,7 +1200,7 @@ export default function App(): React.JSX.Element {
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
   const [scenarioPickerTarget, setScenarioPickerTarget] = useState<{
     agent: AgentSummary;
-    mode: 'chat' | 'speak';
+    mode: ChatModeParam;
   } | null>(null);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [showStopAllConfirm, setShowStopAllConfirm] = useState(false);
@@ -5772,7 +5775,7 @@ true;
   const isOnLastChatPage = reachedLastLoadedChatPage && !hasMoreChatsAvailable;
 
   const openAgentChat = useCallback(
-    (agent: AgentSummary, mode: 'chat' | 'speak' = 'chat', scenarioId?: string | null) => {
+    (agent: AgentSummary, mode: ChatModeParam = 'chat', scenarioId?: string | null) => {
       console.log('[openAgentChat] opening agent:', agent.id, agent.name, 'scenario:', scenarioId);
       // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
       const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
@@ -5788,7 +5791,7 @@ true;
   );
 
   const openRootAgentChat = useCallback(
-    (mode: 'text' | 'voice' = 'text') => {
+    (mode: ChatUIMode = 'text') => {
       console.log('[openRootAgentChat] opening root agent with hero filter');
       queueActiveChat({
         agentId: ROOT_AGENT_ID,

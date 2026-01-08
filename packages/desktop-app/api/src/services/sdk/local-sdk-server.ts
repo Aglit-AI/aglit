@@ -1,0 +1,242 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import net from 'net';
+import path from 'path';
+
+import { BaseRouter } from '../../utils/base-router';
+import { PathManager } from '../../utils/path-manager';
+
+type IpcTransport = 'pipe' | 'unix';
+
+type LocalSdkIpcConfig = {
+  version: number;
+  transport: IpcTransport;
+  endpoint: string;
+  token: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type IpcRequest = {
+  id: string;
+  request: {
+    method: string;
+    path: string;
+    body?: unknown;
+    params?: Record<string, string>;
+    headers?: Record<string, string>;
+  };
+};
+
+const IPC_VERSION = 1;
+const IPC_DIR_NAME = 'ipc';
+const IPC_CONFIG_NAME = 'sdk-ipc.json';
+const HANDSHAKE_TYPE = 'handshake';
+
+const resolveIpcDir = (): string =>
+  process.env.AGLIT_SDK_IPC_DIR?.trim() ||
+  path.join(PathManager.getUserDataPath(), IPC_DIR_NAME);
+
+const resolveConfigPath = (): string => {
+  const override = process.env.AGLIT_SDK_IPC_CONFIG_PATH?.trim();
+  if (override) {
+    return path.resolve(override);
+  }
+  return path.join(resolveIpcDir(), IPC_CONFIG_NAME);
+};
+
+const ensureIpcDir = (dirPath: string): void => {
+  try {
+    fs.mkdirSync(dirPath, { recursive: true });
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to create IPC directory:', error);
+  }
+};
+
+const resolvePipeName = (seed: string): string => {
+  const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 12);
+  return `\\\\.\\pipe\\aglit-ai-sdk-${hash}`;
+};
+
+const resolveEndpoint = (ipcDir: string): { transport: IpcTransport; endpoint: string } => {
+  if (process.platform === 'win32') {
+    return { transport: 'pipe', endpoint: resolvePipeName(ipcDir) };
+  }
+  return { transport: 'unix', endpoint: path.join(ipcDir, 'sdk.sock') };
+};
+
+const loadConfig = (configPath: string): LocalSdkIpcConfig | null => {
+  try {
+    if (!fs.existsSync(configPath)) {
+      return null;
+    }
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw) as LocalSdkIpcConfig;
+    if (!parsed?.token || !parsed.endpoint) {
+      return null;
+    }
+    return parsed;
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to read IPC config:', error);
+    return null;
+  }
+};
+
+const writeConfig = (configPath: string, config: LocalSdkIpcConfig): void => {
+  try {
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to write IPC config:', error);
+  }
+};
+
+const loadOrCreateConfig = (): LocalSdkIpcConfig => {
+  const ipcDir = resolveIpcDir();
+  ensureIpcDir(ipcDir);
+  const configPath = resolveConfigPath();
+  const existing = loadConfig(configPath);
+  if (existing) {
+    return existing;
+  }
+
+  const now = new Date().toISOString();
+  const { transport, endpoint } = resolveEndpoint(ipcDir);
+  const config: LocalSdkIpcConfig = {
+    version: IPC_VERSION,
+    transport,
+    endpoint,
+    token: crypto.randomBytes(32).toString('hex'),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  writeConfig(configPath, config);
+  return config;
+};
+
+const writeSocketPermissions = (endpoint: string): void => {
+  if (process.platform === 'win32') {
+    return;
+  }
+  try {
+    fs.chmodSync(endpoint, 0o600);
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to chmod IPC socket:', error);
+  }
+};
+
+const sendPayload = (socket: net.Socket, payload: Record<string, unknown>): void => {
+  socket.write(`${JSON.stringify(payload)}\n`);
+};
+
+export function startLocalSdkServer(): net.Server | null {
+  if (process.env.AGLIT_DISABLE_LOCAL_SDK_IPC === '1') {
+    return null;
+  }
+
+  const config = loadOrCreateConfig();
+  const server = net.createServer();
+
+  server.on('connection', socket => {
+    socket.setEncoding('utf8');
+    let buffer = '';
+    let authenticated = false;
+    let queue = Promise.resolve();
+
+    const handleLine = async (line: string) => {
+      if (!line.trim()) {
+        return;
+      }
+      let message: any;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        sendPayload(socket, { ok: false, error: 'invalid_json' });
+        socket.destroy();
+        return;
+      }
+
+      if (!authenticated) {
+        const token = typeof message?.token === 'string' ? message.token : '';
+        if (message?.type !== HANDSHAKE_TYPE || token !== config.token) {
+          sendPayload(socket, { type: HANDSHAKE_TYPE, ok: false, error: 'unauthorized' });
+          socket.destroy();
+          return;
+        }
+        authenticated = true;
+        sendPayload(socket, { type: HANDSHAKE_TYPE, ok: true, version: IPC_VERSION });
+        return;
+      }
+
+      const requestId = message?.id;
+      const request = message?.request;
+      if (typeof requestId !== 'string' || !request || typeof request !== 'object') {
+        sendPayload(socket, { ok: false, error: 'invalid_request' });
+        return;
+      }
+
+      try {
+        const result = await BaseRouter.handleApiRequest(
+          {
+            method: request.method,
+            path: request.path,
+            body: request.body,
+            params: request.params,
+            headers: request.headers,
+          },
+          { isIpc: true }
+        );
+        sendPayload(socket, { id: requestId, ok: true, result });
+      } catch (error) {
+        const messageText = error instanceof Error ? error.message : String(error);
+        sendPayload(socket, { id: requestId, ok: false, error: messageText });
+      }
+    };
+
+    socket.on('data', chunk => {
+      buffer += chunk;
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        queue = queue.then(() => handleLine(line));
+      }
+    });
+
+    socket.on('error', error => {
+      console.warn('⚠️ [LocalSDK] IPC socket error:', error);
+    });
+  });
+
+  server.on('error', error => {
+    console.error('❌ [LocalSDK] IPC server error:', error);
+  });
+
+  try {
+    if (config.transport === 'unix' && fs.existsSync(config.endpoint)) {
+      fs.unlinkSync(config.endpoint);
+    }
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to clear stale IPC socket:', error);
+  }
+
+  server.listen(config.endpoint, () => {
+    writeSocketPermissions(config.endpoint);
+    console.log(`🔐 [LocalSDK] IPC server listening on ${config.endpoint}`);
+  });
+
+  return server;
+}
+
+export function stopLocalSdkServer(server: net.Server | null): void {
+  if (!server) {
+    return;
+  }
+  try {
+    server.close();
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to close IPC server:', error);
+  }
+}

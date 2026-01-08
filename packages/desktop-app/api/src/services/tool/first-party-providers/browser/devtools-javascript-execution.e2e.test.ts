@@ -26,11 +26,13 @@
 
 import { exec } from 'child_process';
 import { promisify } from 'util';
+import { createIpcFetch } from '@aglit-ai/sdk';
 
 const execAsync = promisify(exec);
 
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
+const ipcFetch = createIpcFetch();
 
 // Allow filtering by browser via environment variable
 const TARGET_BROWSER = process.env.BROWSER?.toLowerCase();
@@ -180,7 +182,7 @@ async function executeToolAPI(
   const runSessionId = sessionId ?? `test-session-${Date.now()}`;
 
   try {
-    const response = await fetch(`${SERVER_URL}/agents/${agentId}/tools/execute`, {
+    const response = await ipcFetch(`http://ipc/agents/${agentId}/tools/execute`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

@@ -87,7 +87,7 @@ export function WindowedChatApp() {
       if (state.examplePhraseTagFilter !== undefined) {
         setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       }
-      console.log('[WindowedChat] Initialized:', state);
+      console.log('[WindowedChat] Initialized:', state, 'examplePhraseTagFilter:', state.examplePhraseTagFilter);
     });
 
     // Get initial state immediately

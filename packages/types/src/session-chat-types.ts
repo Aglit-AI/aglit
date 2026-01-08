@@ -41,6 +41,51 @@ export function isHiddenAgentId(agentId: string | null | undefined): boolean {
 }
 
 // ============================================================================
+// Chat UI Mode Types
+// ============================================================================
+
+/**
+ * Chat UI mode - the actual mode used by the UI.
+ * 'text' = text chat mode
+ * 'voice' = voice mode with avatar
+ */
+export type ChatUIMode = 'text' | 'voice';
+
+/**
+ * Chat mode parameter - used for URL parameters and API calls.
+ * Includes legacy values for backwards compatibility.
+ * 'text' | 'chat' = text chat mode (chat is legacy)
+ * 'voice' | 'speak' = voice mode with avatar (speak is legacy)
+ */
+export type ChatModeParam = 'text' | 'voice' | 'chat' | 'speak';
+
+/**
+ * All valid chat mode values (union of UI mode and legacy params).
+ */
+export const CHAT_MODE_PARAM_VALUES = ['text', 'voice', 'chat', 'speak'] as const;
+
+/**
+ * Normalize a chat mode parameter to the canonical ChatUIMode.
+ * 'speak' -> 'voice', 'chat' -> 'text'
+ */
+export function normalizeChatModeParam(mode: ChatModeParam | string | null | undefined): ChatUIMode | null {
+  if (mode === 'voice' || mode === 'speak') {
+    return 'voice';
+  }
+  if (mode === 'text' || mode === 'chat') {
+    return 'text';
+  }
+  return null;
+}
+
+/**
+ * Check if a value is a valid chat mode parameter.
+ */
+export function isValidChatModeParam(value: unknown): value is ChatModeParam {
+  return typeof value === 'string' && CHAT_MODE_PARAM_VALUES.includes(value as ChatModeParam);
+}
+
+// ============================================================================
 // Session Types
 // ============================================================================
 

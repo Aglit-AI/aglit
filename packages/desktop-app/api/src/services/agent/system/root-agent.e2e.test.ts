@@ -6,9 +6,11 @@
  */
 
 import { ROOT_AGENT_EXAMPLE_PHRASES, ROOT_AGENT_ID } from '../root-agent';
+import { createIpcFetch } from '@aglit-ai/sdk';
 
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
+const ipcFetch = createIpcFetch();
 
 interface ExecuteToolOptions {
   sessionId?: string;
@@ -87,7 +89,7 @@ async function executeToolAPI(
   const sessionId = options?.sessionId ?? `hero-session-${Date.now()}`;
 
   try {
-    const response = await fetch(`${SERVER_URL}/agents/${agentId}/tools/execute`, {
+    const response = await ipcFetch(`http://ipc/agents/${encodeURIComponent(agentId)}/tools/execute`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

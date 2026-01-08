@@ -2,6 +2,7 @@ import { execFileSync } from 'child_process';
 
 import fetch from 'node-fetch';
 import { test, expect } from '@playwright/test';
+import { createIpcFetch } from '@aglit-ai/sdk';
 
 import {
   callTool,
@@ -15,6 +16,7 @@ import {
 
 const TEXTEDIT_BUNDLE_ID = 'com.apple.TextEdit';
 const TEXTEDIT_APP_NAME = 'TextEdit';
+const ipcFetch = createIpcFetch();
 
 test.describe('Desktop click-drag functionality', () => {
   test.skip(process.platform !== 'darwin', 'Desktop click-drag is only supported on macOS.');
@@ -234,7 +236,9 @@ test.describe('Desktop click-drag functionality', () => {
 
       // Try to click with only dragToX (should fail validation)
       console.log('Testing validation: dragToX without dragToY...');
-      const response = await fetch(`${baseUrl}/agents/${testAgentId}/tools/execute`, {
+      const response = await ipcFetch(
+        `http://ipc/agents/${encodeURIComponent(testAgentId)}/tools/execute`,
+        {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -257,7 +261,8 @@ test.describe('Desktop click-drag functionality', () => {
             agentVersion: 'latest',
           },
         }),
-      });
+      }
+      );
 
       const payload = await response.json();
       // Should return error about missing dragToY

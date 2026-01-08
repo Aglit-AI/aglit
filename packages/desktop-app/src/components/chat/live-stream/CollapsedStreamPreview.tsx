@@ -28,6 +28,16 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     useCallback((state) => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
   );
 
+  // Debug: Log when liveEntry updates
+  const visualFrameCount = liveEntry?.frames?.filter(f => f.type === 'visual')?.length ?? 0;
+  console.log('[CollapsedStreamPreview] render:', {
+    sessionId,
+    streamId,
+    hasEntry: !!liveEntry,
+    visualFrameCount,
+    lastFrameTimestamp: liveEntry?.frames?.[liveEntry.frames.length - 1]?.timestamp,
+  });
+
   if (!liveEntry) return null;
 
   const { appName, windowName } = liveEntry;

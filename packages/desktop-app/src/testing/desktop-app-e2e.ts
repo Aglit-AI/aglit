@@ -10,6 +10,7 @@ import {
   expect,
   _electron as electron,
 } from '@playwright/test';
+import { createIpcFetch } from '@aglit-ai/sdk';
 
 const resolveRepoRoot = (): string => {
   const visited: string[] = [];
@@ -37,6 +38,7 @@ const resolveRepoRoot = (): string => {
 };
 
 export const AGENT_ID = 'software-engineer-agent';
+const ipcFetch = createIpcFetch();
 
 export const delay = (ms: number) =>
   new Promise(resolve => setTimeout(resolve, ms));
@@ -231,7 +233,6 @@ export const waitForAgentList = async (baseUrl: string, agentId: string) => {
 };
 
 export const callTool = async ({
-  baseUrl,
   agentId,
   sessionId,
   toolName,
@@ -239,7 +240,6 @@ export const callTool = async ({
   meta,
   context,
 }: {
-  baseUrl: string;
   agentId: string;
   sessionId: string;
   toolName: string;
@@ -247,7 +247,7 @@ export const callTool = async ({
   meta?: Record<string, unknown>;
   context?: Record<string, unknown>;
 }) => {
-  const response = await fetch(`${baseUrl}/agents/${agentId}/tools/execute`, {
+  const response = await ipcFetch(`http://ipc/agents/${encodeURIComponent(agentId)}/tools/execute`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

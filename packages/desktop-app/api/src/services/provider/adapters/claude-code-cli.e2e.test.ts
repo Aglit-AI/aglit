@@ -2,6 +2,7 @@ import fetch from 'node-fetch';
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
+import { createIpcFetch } from '@aglit-ai/sdk';
 
 /**
  * E2E test for Claude Code CLI integration
@@ -13,6 +14,7 @@ const AGENT_ID = 'source-verifier-agent';
 const TEST_PAGE_PORT = 9876; // Fixed port to match Claude CLI expectation
 // Use 'hidden' to prevent tests from appearing in recent conversations
 const TEST_SESSION_ID = 'hidden';
+const ipcFetch = createIpcFetch();
 
 describe('Claude Code CLI Integration', () => {
   let testServer: http.Server;
@@ -34,8 +36,6 @@ describe('Claude Code CLI Integration', () => {
 
   // Utility function for agent tool calls with timeout, progress tracking, and better error reporting
   const callAgentTool = async (toolName: string, parameters: any, timeoutMs: number = 60000): Promise<any> => {
-    const url = `${BASE_URL}/agents/${AGENT_ID}/tools/execute`;
-
     console.log(`🔧 Calling tool "${toolName}" with timeout ${timeoutMs}ms`);
     console.log(`📝 Parameters:`, JSON.stringify(parameters, null, 2));
 
@@ -49,144 +49,42 @@ describe('Claude Code CLI Integration', () => {
       console.log('✅ Test server verified accessible');
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => {
-      console.log(`⏰ Timeout reached (${timeoutMs}ms), aborting request to ${toolName}`);
-      controller.abort();
-    }, timeoutMs);
-
     try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'text/event-stream' // Support streaming responses
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          params: {
-            name: toolName,
-            arguments: parameters,
-            progressToken: 'claude-cli-test-progress' // Enable progress streaming
-          },
-          _meta: {
-            userId: '3p-integration', // Default user for testing
-            stream: true, // Enable SSE streaming for progress updates
-            sessionId: TEST_SESSION_ID
-          }
-        })
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => {
+          reject(new Error(`Tool execution timeout after ${timeoutMs}ms`));
+        }, timeoutMs);
       });
 
-      clearTimeout(timeoutId);
+      const response = await Promise.race([
+        ipcFetch(`http://ipc/agents/${encodeURIComponent(AGENT_ID)}/tools/execute`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            params: {
+              name: toolName,
+              arguments: parameters,
+            },
+            _meta: {
+              userId: '3p-integration',
+              stream: false,
+              sessionId: TEST_SESSION_ID,
+            },
+          }),
+        }),
+        timeoutPromise,
+      ]);
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.log(`❌ HTTP Error ${response.status}:`, errorText);
-        throw new Error(`HTTP ${response.status}: ${errorText}`);
+      const result = await response.json();
+      if (result?.error) {
+        throw new Error(result.error?.message || JSON.stringify(result.error));
       }
-
-      // Handle streaming responses for progress updates
-      const contentType = response.headers.get('content-type');
-      if (contentType && contentType.includes('text/event-stream')) {
-        console.log('🔄 Streaming response detected, monitoring progress...');
-
-        return new Promise((resolve, reject) => {
-          // Node.js fetch doesn't have getReader() - use text() instead
-          let finalResult: any = null;
-
-          const processStreamData = async () => {
-            try {
-              // Real-time streaming processing for Node.js
-              if (!response.body) {
-                reject(new Error('No response body available for streaming'));
-                return;
-              }
-
-              let buffer = '';
-              const decoder = new TextDecoder();
-
-              // Use node-fetch stream processing
-              for await (const chunk of response.body) {
-                const text = decoder.decode(chunk as BufferSource, { stream: true });
-                buffer += text;
-
-                // Process complete lines
-                const lines = buffer.split('\n');
-                buffer = lines.pop() || ''; // Keep incomplete line in buffer
-
-                for (const line of lines) {
-                  if (line.startsWith('data: ')) {
-                    try {
-                      const data = JSON.parse(line.slice(6));
-
-                      if (data.method === 'notifications/progress') {
-                        console.log(`📊 Progress: ${data.params.message} (${data.params.progress}%)`);
-                        // Removed verbose JSON logging to fix test issues
-                      } else if (data.result) {
-                        finalResult = data;
-                        console.log(`✅ Tool "${toolName}" completed successfully`);
-                        resolve(finalResult);
-                        return;
-                      } else {
-                        console.log(`📨 MCP Message:`, JSON.stringify(data, null, 2));
-                      }
-                    } catch (e) {
-                      // Skip malformed streaming data
-                    }
-                  }
-                }
-              }
-
-              // Process any remaining data in buffer after stream ends
-              if (buffer && buffer.trim()) {
-                const lines = buffer.split('\n');
-                for (const line of lines) {
-                  if (line.startsWith('data: ')) {
-                    try {
-                      const data = JSON.parse(line.slice(6));
-                      if (data.result) {
-                        finalResult = data;
-                        console.log(`✅ Tool "${toolName}" completed successfully (from buffer)`);
-                        break;
-                      }
-                    } catch (e) {
-                      // Skip malformed buffered data
-                    }
-                  }
-                }
-              }
-
-              if (finalResult) {
-                resolve(finalResult);
-              } else {
-                reject(new Error('No final result received from streaming response'));
-              }
-            } catch (error) {
-              reject(error);
-            }
-          };
-
-          processStreamData();
-        });
-      } else {
-        // Non-streaming response
-        console.log(`📡 Non-streaming response detected, content-type: ${contentType}`);
-        const result = await response.json();
-        console.log(`✅ Tool "${toolName}" completed successfully (non-streaming)`);
-        console.log(`📊 Non-streaming result:`, JSON.stringify(result, null, 2));
-        return result;
-      }
-
+      return result;
     } catch (error: any) {
-      clearTimeout(timeoutId);
-
-      if (error.name === 'AbortError') {
-        console.log(`🚫 Tool "${toolName}" was aborted due to timeout (${timeoutMs}ms)`);
-        throw new Error(`Tool execution timeout after ${timeoutMs}ms`);
-      }
-
       console.log(`💥 Tool "${toolName}" failed:`, error.message);
       throw error;
     }
