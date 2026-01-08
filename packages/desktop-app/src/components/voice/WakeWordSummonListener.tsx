@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { typedApi } from '@/api/desktop-api';
 import { useAudioRecorder, type VoiceEvent } from '@/hooks/useAudioRecorder';
+import { streamProviderInvocation } from '@/hooks/useProviderInvocationStream';
 import { useToast } from '@/hooks/useToast';
 import { useAgentStore, type Agent } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
@@ -208,18 +209,37 @@ export function WakeWordSummonListener() {
           return;
         }
 
+        if (summonMessage) {
+          const voiceSessionStore = useVoiceSessionStore.getState();
+          voiceSessionStore.queueWakeWordMessage(init.sessionId, summonMessage);
+          voiceSessionStore.setWakeWordMessageDispatched(init.sessionId, true);
+          void streamProviderInvocation({
+            agentId: target.id,
+            body: {
+              query: summonMessage,
+              sessionId: init.sessionId,
+              enableBrowserStream: true,
+              enableDesktopStream: true,
+              enableBrowserStreaming: true,
+              enableDesktopStreaming: true,
+              voiceMode: true,
+            },
+            onEvent: () => undefined,
+          });
+        }
+
         const avatarMode = (window as any).electronAPI?.avatarMode;
         if (avatarMode?.enable) {
           const result = await avatarMode.enable(target.id, init.sessionId, 'voice', {
             agentName: target.name ?? undefined,
           });
           if (result?.success !== true) {
-            console.warn('[WakeWordSummon] Failed to open overlay:', result);
+            const errorMessage =
+              typeof result?.error === 'string' && result.error.trim().length > 0
+                ? result.error
+                : 'Unknown error';
+            console.warn('[WakeWordSummon] Failed to open overlay:', errorMessage, result);
             showErrorToast('Wake word summon failed to open the voice window.');
-          } else if (summonMessage) {
-            useVoiceSessionStore
-              .getState()
-              .queueWakeWordMessage(init.sessionId, summonMessage);
           }
         } else {
           showErrorToast('Wake word summon unavailable: missing desktop overlay API.');
@@ -252,6 +272,8 @@ export function WakeWordSummonListener() {
     onEvent: (event: VoiceEvent) => {
       if (event.type === 'wake_word_detected') {
         void handleWakeWordDetected(event.wakeWord, event.text);
+      } else if (event.type === 'wake_word_listening' && debugEnabled) {
+        console.log('[WakeWordSummon] Listening for wake words:', event.wakeWords);
       }
     },
   });

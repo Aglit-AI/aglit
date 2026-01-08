@@ -419,6 +419,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Wake word state from store
   const effectiveIsWakeWordListening = storeState.isWakeWordListening;
   const summonGreeting = storeState.summonGreeting ?? null;
+  const pendingWakeWordMessage = storeState.pendingWakeWordMessage ?? null;
+  const wakeWordMessageDispatched = storeState.wakeWordMessageDispatched;
   const clearSummonGreeting = useVoiceSessionStore(state => state.clearSummonGreeting);
 
   // UI configuration from store (set by ChatDialog)
@@ -1011,6 +1013,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   useEffect(() => {
     const mountId = mountIdRef.current;
     const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId, mountId) : false;
+    const skipIntro = Boolean(pendingWakeWordMessage || wakeWordMessageDispatched);
     console.log(
       `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} phrases=${introductionPhrases.length} agentId=${agentId} mountId=${mountId} hasInitialContent=${!!initialDialogContent}`
     );
@@ -1021,7 +1024,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       !agentId ||
       !isLoaded ||
       hasExistingMessages ||
-      initialDialogContent // Skip greeting if we have restored content from previous session
+      initialDialogContent || // Skip greeting if we have restored content from previous session
+      skipIntro
     ) {
       return;
     }
@@ -1117,6 +1121,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     updateDialogText,
     scheduleAnimationDeduped,
     summonGreeting,
+    pendingWakeWordMessage,
+    wakeWordMessageDispatched,
     clearSummonGreeting,
   ]);
 

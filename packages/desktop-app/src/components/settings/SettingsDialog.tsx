@@ -794,7 +794,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
             {/* Preferences Tab */}
             {settingsTab === 'preferences' && (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-2 gap-4">
                 {/* Language Card */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">

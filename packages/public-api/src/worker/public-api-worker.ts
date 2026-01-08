@@ -16,8 +16,10 @@ import storeApp from './agent-store-worker';
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
 import { applyRemoteChatRoutes, type RemoteChatVariables } from './remote-chat-proxy-worker';
+import type { DatadogMetricsEnv } from '../core/datadog-metrics';
+import { createRequestObservabilityMiddleware } from './middleware/request-observability';
 
-interface Env {
+interface Env extends DatadogMetricsEnv {
   USER_REGISTRY: KVNamespace;
   SUBDOMAIN_REGISTRY: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
@@ -116,6 +118,14 @@ app.use('*', async (c, next) => {
     c.res.headers.set('Vary', 'Origin');
   }
 });
+
+app.use(
+  '*',
+  createRequestObservabilityMiddleware({
+    source: 'public-api-worker',
+    logPrefix: '[PublicAPI]',
+  })
+);
 
 app.use('*', async (c, next) => {
   await next();

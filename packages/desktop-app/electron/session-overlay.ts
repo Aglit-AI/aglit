@@ -521,68 +521,6 @@ export async function enableSessionOverlay(
       } else {
         await avatarWindow.loadFile(htmlPath);
       }
-
-      // Wait for the page to fully load before sending init
-      await new Promise<void>((resolve, reject) => {
-        const webContents = avatarWindow.webContents;
-        if (!webContents) {
-          reject(new Error('Session overlay webContents unavailable'));
-          return;
-        }
-        if (webContents.isDestroyed()) {
-          reject(new Error('Session overlay webContents destroyed'));
-          return;
-        }
-
-        let settled = false;
-        let timeoutId: NodeJS.Timeout | null = null;
-
-        const handleFinish = () => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          resolve();
-        };
-
-        const handleFail = (_event: Electron.Event, errorCode: number, errorDesc: string) => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          reject(new Error(`Session overlay failed to load (${errorCode}): ${errorDesc}`));
-        };
-
-        const handleDestroyed = () => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          reject(new Error('Session overlay destroyed before load'));
-        };
-
-        const cleanup = () => {
-          if (timeoutId) {
-            clearTimeout(timeoutId);
-          }
-          webContents.removeListener('did-finish-load', handleFinish);
-          webContents.removeListener('did-fail-load', handleFail);
-          webContents.removeListener('destroyed', handleDestroyed);
-        };
-
-        timeoutId = setTimeout(() => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          reject(new Error('Session overlay load timed out'));
-        }, 15000);
-
-        if (webContents.isLoading()) {
-          webContents.once('did-finish-load', handleFinish);
-          webContents.once('did-fail-load', handleFail);
-          webContents.once('destroyed', handleDestroyed);
-        } else {
-          cleanup();
-          resolve();
-        }
-      });
     }
 
     // Send initial state to the overlay immediately (no delay needed)

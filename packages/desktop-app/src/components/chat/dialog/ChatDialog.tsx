@@ -2035,10 +2035,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Handle wake word summon message trigger from WakeWordSummonListener
   useEffect(() => {
     const pendingMessage = voiceSessionState.pendingWakeWordMessage;
+    const wasDispatched = voiceSessionState.wakeWordMessageDispatched;
     if (!voiceSessionId || !pendingMessage) return;
     const trimmed = pendingMessage.trim();
     if (!trimmed) {
       clearWakeWordMessage(voiceSessionId);
+      return;
+    }
+    if (wasDispatched) {
+      clearWakeWordMessage(voiceSessionId);
+      if (isVoiceMode) {
+        if (lastUserMessageTimerRef.current) {
+          clearTimeout(lastUserMessageTimerRef.current);
+        }
+        setLastUserMessage(trimmed);
+        lastUserMessageTimerRef.current = setTimeout(() => {
+          setLastUserMessage(null);
+        }, 5000);
+      }
       return;
     }
     if (voiceServerLoopEnabled && !isWebSocketConnected) {
@@ -2065,6 +2079,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     voiceSessionId,
     voiceSessionState.pendingWakeWordMessage,
+    voiceSessionState.wakeWordMessageDispatched,
     clearWakeWordMessage,
     isVoiceMode,
     isWebSocketConnected,

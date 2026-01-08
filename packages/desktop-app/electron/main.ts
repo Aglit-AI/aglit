@@ -3395,6 +3395,7 @@ async function initializeServices() {
                 streamId?: string;
                 suppressUserMessageLog?: boolean;
                 reconnect?: boolean;
+                voiceMode?: boolean;
               }
             ) => {
               const {
@@ -3405,6 +3406,7 @@ async function initializeServices() {
                 streamId,
                 suppressUserMessageLog,
                 reconnect,
+                voiceMode,
               } = args || {};
 
               // If reconnect is true with sessionId, skip query validation
@@ -3533,6 +3535,10 @@ async function initializeServices() {
 
               if (attachments && attachments.length > 0) {
                 requestBody.attachments = attachments;
+              }
+
+              if (typeof voiceMode === 'boolean') {
+                requestBody.voiceMode = voiceMode;
               }
 
               const req: any = Object.assign(requestEmitter, {
@@ -3943,6 +3949,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       experimentalFeatures: false,
       webviewTag: false, // Disable unless specifically needed
       nativeWindowOpen: false, // Prevent new window creation
+      // Keep wake word listener responsive while the app is minimized.
+      backgroundThrottling: false,
       // Accept first mouse click when window is inactive (macOS)
       // Allows clicking from overlay to main window in one click
       acceptFirstMouse: true,

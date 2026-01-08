@@ -29,6 +29,7 @@ interface ProviderInvocationStreamOptions {
     enableDesktopStream?: boolean;
     enableBrowserStreaming?: boolean;
     enableDesktopStreaming?: boolean;
+    voiceMode?: boolean;
     reconnect?: boolean;
   };
   onEvent: (event: any) => void;

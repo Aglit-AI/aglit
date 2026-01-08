@@ -126,6 +126,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       sessionId?: string;
       streamId: string;
       model?: string;
+      voiceMode?: boolean;
     }) => ipcRenderer.invoke('provider-invocations:stream', args),
     onExecuteOneShotStream: (streamId: string, callback: (data: any) => void) => {
       const listener = (_event: any, payload: any) => callback(payload);

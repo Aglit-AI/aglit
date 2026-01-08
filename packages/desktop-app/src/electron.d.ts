@@ -48,6 +48,7 @@ interface ElectronAPI {
       streamId: string;
       model?: string;
       suppressUserMessageLog?: boolean;
+      voiceMode?: boolean;
     }) => Promise<{ success: boolean; streamId: string }>;
     onExecuteOneShotStream: (streamId: string, callback: (data: any) => void) => () => void;
     removeExecuteOneShotListeners: (streamId: string) => void;

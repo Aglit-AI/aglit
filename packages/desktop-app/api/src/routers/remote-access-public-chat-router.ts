@@ -18,6 +18,7 @@ import {
   isEncryptedPayload,
   type EncryptedPayloadEnvelope,
 } from '../services/remote/session-crypto.js';
+import { getDatadogMetricsClient } from '../services/core/datadog-metrics.js';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
 import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
@@ -295,6 +296,29 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
     return { staticRouter, apiRouter };
   }
 
+  const datadogClient = getDatadogMetricsClient();
+  const parseMetricLabel = (label: string): { method: string | null; route: string | null } => {
+    const [method, ...rest] = label.split(' ');
+    const route = rest.join(' ').trim();
+    return {
+      method: method || null,
+      route: route || null,
+    };
+  };
+  const getStatusClass = (status: number): string => `${Math.floor(status / 100)}xx`;
+  const buildMetricTags = (params: {
+    method: string;
+    route: string;
+    status: number;
+    source: string;
+  }): string[] => [
+    `method:${params.method}`,
+    `route:${params.route}`,
+    `status:${params.status}`,
+    `status_class:${getStatusClass(params.status)}`,
+    `source:${params.source}`,
+  ];
+
   const withMetrics =
     (
       label: string,
@@ -302,9 +326,48 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
     ) =>
     async (req: RemoteAccessRequest, res: Response) => {
       const start = Date.now();
+      let status = 200;
       try {
         await handler(req, res);
+        status = res.statusCode || status;
+      } catch (error) {
+        status = res.statusCode || 500;
+        throw error;
       } finally {
+        if (datadogClient.enabled) {
+          const parsed = parseMetricLabel(label);
+          const method = parsed.method || req.method;
+          const route = parsed.route || req.path || label;
+          const tags = buildMetricTags({
+            method,
+            route,
+            status,
+            source: 'desktop-app',
+          });
+          const metrics = [
+            {
+              metric: 'aglit.public_api.request.count',
+              type: 'count' as const,
+              value: 1,
+              tags,
+            },
+            {
+              metric: 'aglit.public_api.request.latency_ms',
+              type: 'distribution' as const,
+              value: Date.now() - start,
+              tags,
+            },
+          ];
+          if (status >= 400) {
+            metrics.push({
+              metric: 'aglit.public_api.request.error',
+              type: 'count' as const,
+              value: 1,
+              tags,
+            });
+          }
+          void datadogClient.send(metrics);
+        }
         console.log(
           `📡 [PublicChat] ${label} responded in ${Date.now() - start}ms (path=${req.path})`
         );

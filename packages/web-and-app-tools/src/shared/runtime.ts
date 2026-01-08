@@ -1,7 +1,44 @@
-import { executeTool } from '@aglit-ai/sdk';
+import path from 'node:path';
 
 const DEFAULT_DEV_PORT = '49217';
 const DEFAULT_PROD_PORT = '49117';
+
+type ExecuteToolFn = (params: {
+  baseUrl: string;
+  agentId: string;
+  headers?: Record<string, string>;
+  request: unknown;
+}) => Promise<unknown>;
+
+let cachedExecuteTool: ExecuteToolFn | null = null;
+
+const resolveExecuteTool = (): ExecuteToolFn => {
+  if (cachedExecuteTool) {
+    return cachedExecuteTool;
+  }
+
+  const candidates = [
+    '@aglit-ai/sdk',
+    path.join(__dirname, 'sdk', 'tools-execute.js'),
+  ];
+  let lastError: unknown;
+
+  for (const candidate of candidates) {
+    try {
+      const mod = require(candidate) as { executeTool?: ExecuteToolFn };
+      if (typeof mod.executeTool === 'function') {
+        cachedExecuteTool = mod.executeTool;
+        return cachedExecuteTool;
+      }
+      lastError = new Error(`executeTool export missing in ${candidate}`);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  const message = lastError instanceof Error ? lastError.message : String(lastError);
+  throw new Error(`Failed to load Aglit SDK for tool execution: ${message}`);
+};
 
 export type ToolRunRequest = {
   toolName: string;
@@ -64,6 +101,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     throw new Error('No API base URL available for tool execution.');
   }
 
+  const executeTool = resolveExecuteTool();
   const toolArgs: Record<string, unknown> = {
     ...request.args,
     x_aglit_tool_reason: request.reason,

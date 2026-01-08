@@ -1,0 +1,128 @@
+export type DatadogMetricType = 'count' | 'gauge' | 'rate' | 'distribution';
+
+export interface DatadogMetricInput {
+  metric: string;
+  type: DatadogMetricType;
+  value: number;
+  tags?: string[];
+}
+
+export interface DatadogMetricsEnv {
+  AGLIT_DATADOG_API_KEY?: string;
+  DATADOG_API_KEY?: string;
+  DD_API_KEY?: string;
+  AGLIT_DATADOG_SITE?: string;
+  DATADOG_SITE?: string;
+  AGLIT_DATADOG_SERVICE?: string;
+  DATADOG_SERVICE?: string;
+  AGLIT_DATADOG_ENV?: string;
+  DATADOG_ENV?: string;
+  ENVIRONMENT?: string;
+  AGLIT_DATADOG_METRICS_ENABLED?: string;
+  DATADOG_METRICS_ENABLED?: string;
+}
+
+interface DatadogConfig {
+  apiKey: string;
+  site: string;
+  service: string;
+  env?: string;
+}
+
+const DEFAULT_SITE = 'datadoghq.com';
+const DEFAULT_SERVICE = 'aglit-public-api';
+
+const normalizeSite = (site: string): string => {
+  const trimmed = site.trim();
+  if (!trimmed) {
+    return DEFAULT_SITE;
+  }
+  const withoutProtocol = trimmed.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  return withoutProtocol.startsWith('api.') ? withoutProtocol : `api.${withoutProtocol}`;
+};
+
+const resolveConfig = (env: DatadogMetricsEnv): DatadogConfig | null => {
+  const enabledRaw = env.AGLIT_DATADOG_METRICS_ENABLED ?? env.DATADOG_METRICS_ENABLED;
+  if (enabledRaw === '0') {
+    return null;
+  }
+  const apiKey = env.AGLIT_DATADOG_API_KEY || env.DATADOG_API_KEY || env.DD_API_KEY;
+  if (!apiKey) {
+    return null;
+  }
+  const site = normalizeSite(env.AGLIT_DATADOG_SITE || env.DATADOG_SITE || DEFAULT_SITE);
+  const service =
+    (env.AGLIT_DATADOG_SERVICE || env.DATADOG_SERVICE || DEFAULT_SERVICE).trim() ||
+    DEFAULT_SERVICE;
+  const envName = (env.AGLIT_DATADOG_ENV || env.DATADOG_ENV || env.ENVIRONMENT || '').trim();
+  return { apiKey, site, service, env: envName || undefined };
+};
+
+const resolveNamespace = (env?: string): string | null => {
+  if (!env) {
+    return null;
+  }
+  const normalized = env.toLowerCase();
+  if (normalized.startsWith('prod')) {
+    return 'prod';
+  }
+  if (
+    normalized.startsWith('dev') ||
+    normalized.startsWith('local') ||
+    normalized.startsWith('test')
+  ) {
+    return 'dev';
+  }
+  if (normalized.startsWith('stag')) {
+    return 'staging';
+  }
+  return normalized.replace(/[^a-z0-9_-]+/g, '-');
+};
+
+const buildBaseTags = (service: string, env?: string): string[] => {
+  const tags = [`service:${service}`];
+  if (env) {
+    tags.push(`env:${env}`);
+  }
+  const namespace = resolveNamespace(env);
+  if (namespace) {
+    tags.push(`namespace:${namespace}`);
+  }
+  return tags;
+};
+
+export const sendDatadogMetrics = async (
+  env: DatadogMetricsEnv,
+  metrics: DatadogMetricInput[]
+): Promise<void> => {
+  if (metrics.length === 0) {
+    return;
+  }
+
+  const config = resolveConfig(env);
+  if (!config) {
+    return;
+  }
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const baseTags = buildBaseTags(config.service, config.env);
+  const series = metrics.map(metric => ({
+    metric: metric.metric,
+    type: metric.type,
+    points: [[timestamp, metric.value]],
+    tags: metric.tags ? baseTags.concat(metric.tags) : baseTags,
+  }));
+
+  try {
+    await fetch(`https://${config.site}/api/v2/series`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'DD-API-KEY': config.apiKey,
+      },
+      body: JSON.stringify({ series }),
+    });
+  } catch (_error) {
+    // Intentionally ignore Datadog errors to avoid impacting requests.
+  }
+};
