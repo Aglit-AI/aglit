@@ -91,6 +91,10 @@ p1_tool:
             type: array
             items:
               type: string
+          sampleUtterances:
+            type: array
+            items:
+              type: string
           inputSchema:
             type: object
           outputSchema:
@@ -121,6 +125,10 @@ p1_tool:
               type: string
             description: Tool categories
             minItems: 1
+          sampleUtterances:
+            type: array
+            items:
+              type: string
           inputSchema:
             type: object
             description: JSON schema for inputs (required for create)
@@ -157,6 +165,10 @@ p1_tool:
             items:
               type: string
             description: Tool categories
+          sampleUtterances:
+            type: array
+            items:
+              type: string
           inputSchema:
             type: object
             description: JSON schema for inputs
@@ -358,6 +370,10 @@ p1_tool:
             type: array
             items:
               type: string
+          sampleUtterances:
+            type: array
+            items:
+              type: string
           inputSchema:
             type: object
             additionalProperties: true
@@ -392,6 +408,10 @@ p1_tool:
           providerName:
             type: string
           categories:
+            type: array
+            items:
+              type: string
+          sampleUtterances:
             type: array
             items:
               type: string
@@ -437,6 +457,10 @@ p1_tool:
             type: object
             additionalProperties: true
           categories:
+            type: array
+            items:
+              type: string
+          sampleUtterances:
             type: array
             items:
               type: string

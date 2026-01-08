@@ -8,6 +8,8 @@ import type {
   ManagedDesktopAppProfileDefinition,
 } from '@aglit-ai/types';
 import {
+  DEFAULT_AVATAR_ACTIONS,
+  DEFAULT_AVATAR_EMOTIONS,
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
@@ -83,8 +85,8 @@ Guidelines:
 Use \`p1_avatar\` to control the VRM avatar's expressions, animations, scene, and speech in real-time.
 
 Registered actions:
-- \`action: "emotion"\` - Express an emotion (neutral, happy, sad, angry, surprised, thinking, confused)
-- \`action: "animation"\` - Play an animation (idle, walk, walking, running, typing, greeting, wave, nod, head_nod_yes, shake_head, shake_head_no, arm_stretching, neck_stretching, thinking, celebrate, listening)
+- \`action: "emotion"\` - Express an emotion (use the emotions listed in the Avatar Emotions & Actions section)
+- \`action: "animation"\` - Play an animation (use the actions listed in the Avatar Emotions & Actions section)
 - \`action: "speak"\` - Speak text with TTS and lip sync (use \`avatarId\` to select a specific avatar's voice; optional \`suggestions\` shows 1-3 follow-up chips)
 - \`action: "look_at"\` - Direct the avatar's gaze to a 3D position
 - \`action: "custom"\` - Set specific VRM blend shapes for fine-grained control
@@ -595,10 +597,13 @@ export const ROOT_AGENT_PROFILES = {
   ),
 };
 
+const buildDefaultAvatarTraits = (traits: readonly string[]) =>
+  traits.map(name => ({ name, enabled: true, source: 'system' as const }));
+
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 58,
+  version: 59,
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
@@ -607,6 +612,8 @@ export const ROOT_AGENT: AgentConfig = {
   examplePhrases: ALL_ROOT_AGENT_EXAMPLE_PHRASES,
   introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
   fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
+  avatarEmotions: buildDefaultAvatarTraits(DEFAULT_AVATAR_EMOTIONS),
+  avatarActions: buildDefaultAvatarTraits(DEFAULT_AVATAR_ACTIONS),
   wakeWords: [
     'Lucas',
     'lucas',

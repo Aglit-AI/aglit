@@ -149,7 +149,7 @@ interface AgentDetailsFormData {
   chatModel: string;
   visionProvider: 'system' | Provider;
   visionModel: string;
-  avatarVrmPath: string;
+  avatarPath: string;
 }
 
 type AvatarTraitSource = 'system' | 'custom';
@@ -741,18 +741,18 @@ export function DetailsTab({
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Avatar VRM File
+              Avatar File
             </label>
             <input
               type="text"
               className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50 font-mono"
-              value={formData.avatarVrmPath || ''}
-              onChange={e => onFormChange('avatarVrmPath', e.target.value)}
-              placeholder="~/.aglit-ai/models/custom-avatar.vrm"
+              value={formData.avatarPath || ''}
+              onChange={e => onFormChange('avatarPath', e.target.value)}
+              placeholder="~/.aglit-ai/models/custom-avatar.model"
               disabled={isSystemAgent}
             />
             <p className="mt-2 text-xs text-slate-400">
-              Optional path to a custom VRM avatar file. Leave empty to use the system default.
+              Optional path to a custom avatar asset. Leave empty to use the system default.
             </p>
           </div>
         </div>

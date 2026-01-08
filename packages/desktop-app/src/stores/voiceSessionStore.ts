@@ -114,6 +114,7 @@ export interface VoiceSessionState {
 
   // Wake word
   isWakeWordListening: boolean;
+  summonGreeting: string | null;
 
   // Approval state (for avatar approval dialog)
   pendingApproval: SessionPausedAction | null;
@@ -165,6 +166,8 @@ interface VoiceSessionActions {
 
   // Wake word
   setWakeWordListening: (sessionId: string, listening: boolean) => void;
+  setSummonGreeting: (sessionId: string, greeting: string | null) => void;
+  clearSummonGreeting: (sessionId: string) => void;
 
   // Approval
   setPendingApproval: (sessionId: string, approval: SessionPausedAction | null) => void;
@@ -215,6 +218,7 @@ const DEFAULT_SESSION_STATE: VoiceSessionState = {
   speakerSegments: [],
   voiceError: null,
   isWakeWordListening: false,
+  summonGreeting: null,
   pendingApproval: null,
   isApproving: false,
   isRejecting: false,
@@ -418,6 +422,30 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             isWakeWordListening: listening,
+          },
+        },
+      }));
+    },
+
+    setSummonGreeting: (sessionId, greeting) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            summonGreeting: greeting,
+          },
+        },
+      }));
+    },
+
+    clearSummonGreeting: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            summonGreeting: null,
           },
         },
       }));

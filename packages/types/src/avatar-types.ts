@@ -33,6 +33,35 @@ export type AvatarAnimation =
   | 'typing'
   | 'running';
 
+export const DEFAULT_AVATAR_EMOTIONS: ReadonlyArray<AvatarEmotion> = [
+  'neutral',
+  'happy',
+  'sad',
+  'angry',
+  'surprised',
+  'thinking',
+  'confused',
+];
+
+export const DEFAULT_AVATAR_ACTIONS: ReadonlyArray<AvatarAnimation> = [
+  'idle',
+  'greeting',
+  'wave',
+  'nod',
+  'head_nod_yes',
+  'shake_head',
+  'shake_head_no',
+  'arm_stretching',
+  'neck_stretching',
+  'thinking',
+  'celebrate',
+  'listening',
+  'typing',
+  'walk',
+  'walking',
+  'running',
+];
+
 export interface BackgroundConfig {
   type: 'color' | 'image';
   color?: string;

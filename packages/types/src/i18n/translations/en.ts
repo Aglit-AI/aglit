@@ -522,6 +522,11 @@ export const en = {
         'Let the agent periodically analyze your activity (voice and screen) to offer help without a wakeword.',
       proactiveAgentModeWarning:
         'Warning: Proactive analysis will use additional screen captures and model tokens while active.',
+      wakeWordSummon: 'Wake Word Summon',
+      wakeWordSummonDescription:
+        'Listen for agent wake words to open a new voice window and start helping immediately.',
+      wakeWordSummonWarning:
+        'Warning: Your microphone stays active while wake word summon is enabled.',
       notifications: 'Notifications',
       privacy: 'Privacy',
       about: 'About',

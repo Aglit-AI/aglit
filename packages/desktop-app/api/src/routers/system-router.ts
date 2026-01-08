@@ -925,6 +925,7 @@ export function createSystemRouter(
         const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
         const agentModeEnabled = await systemSettingsService.isAgentModeEnabled();
         const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
+        const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
         const providerSettings = systemSettings.providerSettings ?? {};
 
         // Get user and return their LLM provider setting and remote access setting
@@ -960,6 +961,7 @@ export function createSystemRouter(
               requireTwoFactor: twoFactorRequired,
               agentModeEnabled,
               proactiveAgentModeEnabled,
+              wakeWordSummonEnabled,
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
@@ -972,6 +974,7 @@ export function createSystemRouter(
               requireTwoFactor: twoFactorRequired,
               agentModeEnabled,
               proactiveAgentModeEnabled,
+              wakeWordSummonEnabled,
             },
           });
         }
@@ -992,6 +995,7 @@ export function createSystemRouter(
           enableAnywhereAccess,
           agentModeEnabled,
           proactiveAgentModeEnabled,
+          wakeWordSummonEnabled,
           providerSettings,
         } = req.body as UpdateUserSettingsRequest;
 
@@ -1063,6 +1067,9 @@ export function createSystemRouter(
         if (typeof proactiveAgentModeEnabled === 'boolean') {
           settingsUpdate.proactiveAgentModeEnabled = proactiveAgentModeEnabled;
         }
+        if (typeof wakeWordSummonEnabled === 'boolean') {
+          settingsUpdate.wakeWordSummonEnabled = wakeWordSummonEnabled;
+        }
         if (Object.keys(settingsUpdate).length > 0) {
           await systemSettingsService.updateSettings(settingsUpdate);
         }
@@ -1094,6 +1101,7 @@ export function createSystemRouter(
             providerSettings: systemSettings.providerSettings ?? {},
             agentModeEnabled: systemSettings.agentModeEnabled ?? false,
             proactiveAgentModeEnabled: systemSettings.proactiveAgentModeEnabled ?? false,
+            wakeWordSummonEnabled: systemSettings.wakeWordSummonEnabled ?? false,
             enableAnywhereAccess: finalRemoteAccessSetting,
             updatedAt: user.updatedAt,
             publicUrl,
@@ -1180,6 +1188,7 @@ export function createSystemRouter(
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
       const agentModeEnabled = await systemSettingsService.isAgentModeEnabled();
       const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
+      const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
 
       res.json({
         success: true,
@@ -1189,6 +1198,7 @@ export function createSystemRouter(
           requireTwoFactor: twoFactorRequired,
           agentModeEnabled,
           proactiveAgentModeEnabled,
+          wakeWordSummonEnabled,
         },
       });
     } catch (error: any) {
@@ -1559,9 +1569,15 @@ export function createSystemRouter(
   // General settings update handler (for agentModeEnabled, providerSettings, etc.)
   const updateSettingsHandler = createTypedHandler<'/system/settings', 'put'>(async (req, res) => {
     try {
-      const { agentModeEnabled, proactiveAgentModeEnabled, providerSettings } = req.body as {
+      const {
+        agentModeEnabled,
+        proactiveAgentModeEnabled,
+        wakeWordSummonEnabled,
+        providerSettings,
+      } = req.body as {
         agentModeEnabled?: boolean;
         proactiveAgentModeEnabled?: boolean;
+        wakeWordSummonEnabled?: boolean;
         providerSettings?: ProviderModelSettings;
       };
       const systemSettingsService = container.resolve(SystemSettingsService);
@@ -1572,6 +1588,9 @@ export function createSystemRouter(
       }
       if (typeof proactiveAgentModeEnabled === 'boolean') {
         updates.proactiveAgentModeEnabled = proactiveAgentModeEnabled;
+      }
+      if (typeof wakeWordSummonEnabled === 'boolean') {
+        updates.wakeWordSummonEnabled = wakeWordSummonEnabled;
       }
       if (providerSettings && typeof providerSettings === 'object') {
         updates.providerSettings = providerSettings;
@@ -1593,6 +1612,7 @@ export function createSystemRouter(
         settings: {
           agentModeEnabled: settings.agentModeEnabled ?? false,
           proactiveAgentModeEnabled: settings.proactiveAgentModeEnabled ?? false,
+          wakeWordSummonEnabled: settings.wakeWordSummonEnabled ?? false,
           providerSettings: settings.providerSettings ?? {},
         },
       });

@@ -12,5 +12,6 @@ export interface UpdateUserSettingsRequest {
   enableAnywhereAccess?: boolean;
   agentModeEnabled?: boolean;
   proactiveAgentModeEnabled?: boolean;
+  wakeWordSummonEnabled?: boolean;
   providerSettings?: NullableProviderModelSettings;
 }

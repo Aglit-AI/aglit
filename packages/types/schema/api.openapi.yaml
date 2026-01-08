@@ -646,6 +646,8 @@ paths:
                         type: boolean
                       proactiveAgentModeEnabled:
                         type: boolean
+                      wakeWordSummonEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -684,6 +686,8 @@ paths:
                       agentModeEnabled:
                         type: boolean
                       proactiveAgentModeEnabled:
+                        type: boolean
+                      wakeWordSummonEnabled:
                         type: boolean
                       updatedAt:
                         type: string
@@ -4463,6 +4467,10 @@ components:
           type: array
           items:
             type: string
+        sampleUtterances:
+          type: array
+          items:
+            type: string
         inputSchema:
           type: object
           additionalProperties: true
@@ -4566,6 +4574,10 @@ components:
           type: object
           additionalProperties: true
         categories:
+          type: array
+          items:
+            type: string
+        sampleUtterances:
           type: array
           items:
             type: string
@@ -5285,6 +5297,8 @@ components:
         agentModeEnabled:
           type: boolean
         proactiveAgentModeEnabled:
+          type: boolean
+        wakeWordSummonEnabled:
           type: boolean
         notifications:
           type: object

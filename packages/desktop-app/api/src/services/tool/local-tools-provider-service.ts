@@ -29,6 +29,7 @@ import {
 } from './tool-provider-types';
 import type { ToolsProviderService } from './tools-provider-service';
 import { PathManager } from '../../utils/path-manager';
+import { normalizeSampleUtterances } from './sample-utterance-utils';
 
 type StoredToolDefinition = {
   id: string;
@@ -36,6 +37,7 @@ type StoredToolDefinition = {
   normalizedName?: string;
   description: string;
   categories: string[];
+  sampleUtterances?: string[];
   inputSchema: ExtendedJSONSchema;
   outputSchema: ExtendedJSONSchema;
   type: 'script' | 'actions';
@@ -468,6 +470,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       description: record.tool.description,
       shortDescription: record.tool.description?.slice(0, 100) || displayName,
       categories,
+      sampleUtterances: Array.isArray(record.tool.sampleUtterances)
+        ? record.tool.sampleUtterances
+        : undefined,
       inputSchema: ensureObjectSchema(record.tool.inputSchema),
       outputSchema: record.tool.outputSchema
         ? ensureObjectSchema(record.tool.outputSchema)
@@ -1167,6 +1172,18 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       // Preserve desktopAppleBundleId
       ...(desktopAppleBundleId ? { desktopAppleBundleId } : {}),
     };
+
+    const hasIncomingSampleUtterances = Object.prototype.hasOwnProperty.call(
+      incomingTool as Record<string, unknown>,
+      'sampleUtterances'
+    );
+    if (hasIncomingSampleUtterances) {
+      tool.sampleUtterances = normalizeSampleUtterances(
+        (incomingTool as Record<string, unknown>).sampleUtterances
+      );
+    } else if (Array.isArray(existing?.tool?.sampleUtterances)) {
+      tool.sampleUtterances = normalizeSampleUtterances(existing.tool.sampleUtterances);
+    }
 
     const security: { browserProfileId?: string; terminalProfileId?: string } = {};
     if (browserProfileId) {

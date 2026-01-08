@@ -269,7 +269,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   // Grace period in ms before barge-in detection is enabled after TTS starts
   const BARGE_IN_GRACE_PERIOD_MS = 300;
   const BARGE_IN_MIN_ENERGY = 0.012;
-  const BARGE_IN_MIN_SUSTAIN_MS = 250;
+  const BARGE_IN_MIN_SUSTAIN_MS = 350;
+  // Keep sending quiet speech during TTS; only drop near-silence.
+  const TTS_SEND_MIN_ENERGY = 0.003;
+  // Post-TTS echo tail filter should not clip speech starts.
+  const POST_TTS_SILENCE_MIN_ENERGY = 0.008;
   // Silence period in ms after TTS ends to filter echo tail
   const POST_TTS_SILENCE_MS = 400;
 
@@ -1004,32 +1008,34 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
         const energy = computePcmEnergy(pcmData);
         const now = Date.now();
+        let shouldSend = true;
 
-        // Filter audio during TTS playback to avoid echo
+        // Filter audio during TTS playback to avoid echo, but keep quiet speech frames.
         if (isTTSPlayingRef.current) {
-          // During TTS playback, filter only very faint echo; let quiet speech through
-          if (energy < BARGE_IN_MIN_ENERGY) {
-            return;
-          }
           const timeSinceTTSStart = now - ttsStartTimeRef.current;
-          if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
-            return;
+          if (timeSinceTTSStart >= BARGE_IN_GRACE_PERIOD_MS && energy >= BARGE_IN_MIN_ENERGY) {
+            maybeTriggerBargeIn(energy, now);
           }
-          maybeTriggerBargeIn(energy, now);
+          if (energy < TTS_SEND_MIN_ENERGY) {
+            shouldSend = false;
+          }
         }
 
         // Filter echo tail after TTS ends - speakers may still be reverberating
         if (ttsEndTimeRef.current > 0) {
           const timeSinceTTSEnd = now - ttsEndTimeRef.current;
           if (timeSinceTTSEnd < POST_TTS_SILENCE_MS) {
-            // During post-TTS silence, use higher threshold to filter echo
-            if (energy < 0.05) {
-              return;
+            if (energy < POST_TTS_SILENCE_MIN_ENERGY) {
+              shouldSend = false;
             }
           } else {
             // Silence period over, clear the end time
             ttsEndTimeRef.current = 0;
           }
+        }
+
+        if (!shouldSend) {
+          return;
         }
 
         // Use wsRef.current to get the latest WS connection
@@ -1202,23 +1208,35 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           workletNode.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
             const pcmData = new Int16Array(e.data);
             const energy = computePcmEnergy(pcmData);
+            const now = Date.now();
+            let shouldSend = true;
 
             if (isTTSPlayingRef.current) {
-              // During TTS playback, filter only faint echo; let quiet speech through
-              if (energy < BARGE_IN_MIN_ENERGY) {
-                return;
-              }
-              // Check if we're still in the grace period after TTS started
-              const now = Date.now();
               const timeSinceTTSStart = now - ttsStartTimeRef.current;
-              if (timeSinceTTSStart < BARGE_IN_GRACE_PERIOD_MS) {
-                // Still in grace period - don't process yet
-                return;
+              if (timeSinceTTSStart >= BARGE_IN_GRACE_PERIOD_MS && energy >= BARGE_IN_MIN_ENERGY) {
+                maybeTriggerBargeIn(energy, now);
               }
-              maybeTriggerBargeIn(energy, now);
+              if (energy < TTS_SEND_MIN_ENERGY) {
+                shouldSend = false;
+              }
               // Don't send client-side interrupt events - let the server validate intent
               // Server will send 'interrupt' or 'session_stop_command' after validating
               // that the user's speech is a real command and not noise/echo
+            }
+
+            if (ttsEndTimeRef.current > 0) {
+              const timeSinceTTSEnd = now - ttsEndTimeRef.current;
+              if (timeSinceTTSEnd < POST_TTS_SILENCE_MS) {
+                if (energy < POST_TTS_SILENCE_MIN_ENERGY) {
+                  shouldSend = false;
+                }
+              } else {
+                ttsEndTimeRef.current = 0;
+              }
+            }
+
+            if (!shouldSend) {
+              return;
             }
             // Use wsRef.current to get the latest WS connection
             const currentWs = wsRef.current;

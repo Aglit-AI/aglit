@@ -30,6 +30,7 @@ export interface MCPTool {
   isDefault?: boolean;
   requiresAuth?: boolean;
   autoExecute?: boolean | string[];
+  sampleUtterances?: string[];
   examplePhrases?: Array<string | { phrase: string; description?: string }>;
 }
 

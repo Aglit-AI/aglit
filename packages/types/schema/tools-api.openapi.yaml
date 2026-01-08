@@ -589,6 +589,11 @@ components:
           items:
             type: string
           description: Tool categories (Shell, Browser, API, etc.)
+        sampleUtterances:
+          type: array
+          items:
+            type: string
+          description: Exact phrases that can instantly trigger this tool
         type:
           type: string
           enum: [script, actions]
@@ -646,6 +651,11 @@ components:
                 type: string
               minItems: 1
               description: Tool categories (Shell, Browser, API, etc.)
+            sampleUtterances:
+              type: array
+              items:
+                type: string
+              description: Exact phrases that can instantly trigger this tool
             type:
               type: string
               enum: [script, actions]
@@ -688,6 +698,10 @@ components:
             description:
               type: string
             categories:
+              type: array
+              items:
+                type: string
+            sampleUtterances:
               type: array
               items:
                 type: string

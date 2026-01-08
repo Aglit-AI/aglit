@@ -11,6 +11,7 @@ import {
   buildToolId,
   parseToolId,
 } from './tool-provider-types';
+import { normalizeSampleUtterance } from './sample-utterance-utils';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
@@ -474,6 +475,50 @@ export class ToolsProviderService {
 
     await this.refreshToolCache();
     return await resolveOnce();
+  }
+
+  async findCustomToolBySampleUtterance(utterance: string): Promise<ProviderTool | null> {
+    const normalized = normalizeSampleUtterance(utterance);
+    if (!normalized) {
+      return null;
+    }
+
+    const allTools = await this.getAllProviderTools();
+    const matches: ProviderTool[] = [];
+
+    for (const tool of allTools) {
+      if (tool.providerType !== 'local') {
+        continue;
+      }
+      const samples = Array.isArray(tool.sampleUtterances) ? tool.sampleUtterances : [];
+      if (samples.length === 0) {
+        continue;
+      }
+      const hasMatch = samples.some(sample => normalizeSampleUtterance(sample) === normalized);
+      if (hasMatch) {
+        matches.push(tool);
+      }
+    }
+
+    if (matches.length === 0) {
+      return null;
+    }
+
+    if (matches.length > 1) {
+      const labels = matches.map(
+        tool => tool.displayName || tool.name || tool.id || 'unknown'
+      );
+      console.warn(
+        `⚠️ [ToolsProviderService] Sample utterance "${utterance}" matched multiple tools: ${labels.join(
+          ', '
+        )}`
+      );
+    }
+
+    const sorted = matches.sort((a, b) =>
+      (a.displayName || a.name || '').localeCompare(b.displayName || b.name || '')
+    );
+    return sorted[0];
   }
 
   async refreshToolCache(): Promise<void> {

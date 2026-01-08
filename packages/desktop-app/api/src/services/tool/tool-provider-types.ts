@@ -16,6 +16,7 @@ export type ProviderTool = MCPTool & {
   displayName?: string;
   shortDescription?: string;
   categories?: string[];
+  sampleUtterances?: string[];
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;
   browserStreamLabel?: string;

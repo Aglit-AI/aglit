@@ -37,6 +37,11 @@ export interface SystemSettings {
    */
   proactiveAgentModeEnabled?: boolean;
   /**
+   * When enabled, wake words can summon agents into a new voice window.
+   * Default: false
+   */
+  wakeWordSummonEnabled?: boolean;
+  /**
    * When enabled, the avatar will float in a small desktop-wide overlay window
    * with a game-style chat box, staying on top of all other applications.
    * The main app window minimizes when this mode is active.
@@ -175,6 +180,15 @@ export class SystemSettingsService {
    */
   async isProactiveAgentModeEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('proactiveAgentModeEnabled');
+    return setting === true;
+  }
+
+  /**
+   * Check if wake word summon is enabled (wake word opens a new voice window).
+   * Default: false
+   */
+  async isWakeWordSummonEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('wakeWordSummonEnabled');
     return setting === true;
   }
 
@@ -332,6 +346,14 @@ export class SystemSettingsService {
         result.proactiveAgentModeEnabled = result.proactiveAgentModeEnabled === true;
       } else {
         result.proactiveAgentModeEnabled = undefined;
+      }
+    }
+
+    if ('wakeWordSummonEnabled' in result) {
+      if (typeof result.wakeWordSummonEnabled === 'boolean') {
+        result.wakeWordSummonEnabled = result.wakeWordSummonEnabled === true;
+      } else {
+        result.wakeWordSummonEnabled = undefined;
       }
     }
 

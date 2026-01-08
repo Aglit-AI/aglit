@@ -253,6 +253,8 @@
                         type: boolean
                       proactiveAgentModeEnabled:
                         type: boolean
+                      wakeWordSummonEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -291,6 +293,8 @@
                       agentModeEnabled:
                         type: boolean
                       proactiveAgentModeEnabled:
+                        type: boolean
+                      wakeWordSummonEnabled:
                         type: boolean
                       updatedAt:
                         type: string

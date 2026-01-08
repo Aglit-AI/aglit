@@ -9,6 +9,7 @@ import './i18n';
 import './index.css';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
+import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
 import { useThemeStore } from './stores/themeStore';
 
 // Check if we're in remote chat mode early (before splash timing)
@@ -87,7 +88,10 @@ root.render(
         </Routes>
       </BrowserRouter>
     ) : (
-      <App />
+      <>
+        <WakeWordSummonListener />
+        <App />
+      </>
     )}
     {/* Temporarily disabled ReactQueryDevtools to prevent forced display */}
     {/* {import.meta.env.DEV && <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-right" />} */}

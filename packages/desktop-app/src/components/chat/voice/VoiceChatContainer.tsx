@@ -418,6 +418,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Wake word state from store
   const effectiveIsWakeWordListening = storeState.isWakeWordListening;
+  const summonGreeting = storeState.summonGreeting ?? null;
+  const clearSummonGreeting = useVoiceSessionStore(state => state.clearSummonGreeting);
 
   // UI configuration from store (set by ChatDialog)
   const disableSpeechQueue = storeState.voiceServerLoopEnabled;
@@ -1024,8 +1026,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       return;
     }
 
-    // Get phrase from agent config or use default
-    const phrase = getRandomIntroPhrase() ?? DEFAULT_INTRO_PHRASE;
+    // Prefer summon greeting when present, otherwise use agent intro/default
+    const phrase = summonGreeting ?? getRandomIntroPhrase() ?? DEFAULT_INTRO_PHRASE;
+    if (summonGreeting) {
+      clearSummonGreeting(voiceSessionId);
+    }
     introSpokenRef.current = true;
     trackIntroQueued(agentId, sessionId, mountId);
     console.log('[AvatarMode] Triggering intro via tool:', phrase.slice(0, 50));
@@ -1111,6 +1116,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     initialDialogContent,
     updateDialogText,
     scheduleAnimationDeduped,
+    summonGreeting,
+    clearSummonGreeting,
   ]);
 
   // Queue quick acknowledgment when loading starts (user submitted text)

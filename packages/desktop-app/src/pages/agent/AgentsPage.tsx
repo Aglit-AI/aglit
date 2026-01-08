@@ -14,6 +14,8 @@ import {
   AgentSecurityConfig,
   AgentToolContext,
   BUILDER_SHORTCUT_COPY,
+  DEFAULT_AVATAR_ACTIONS,
+  DEFAULT_AVATAR_EMOTIONS,
   Provider,
   SessionConversation,
   filterExamplePhrasesByTags,
@@ -127,40 +129,16 @@ type AvatarTraitItem = {
   source: AvatarTraitSource;
 };
 
-const SYSTEM_AVATAR_EMOTIONS = [
-  'neutral',
-  'happy',
-  'sad',
-  'angry',
-  'surprised',
-  'thinking',
-  'confused',
-] as const;
-
-const SYSTEM_AVATAR_ACTIONS = [
-  'idle',
-  'greeting',
-  'wave',
-  'nod',
-  'head_nod_yes',
-  'shake_head',
-  'shake_head_no',
-  'arm_stretching',
-  'neck_stretching',
-  'thinking',
-  'celebrate',
-  'listening',
-  'typing',
-  'walk',
-  'walking',
-  'running',
-] as const;
+const SYSTEM_AVATAR_EMOTIONS = DEFAULT_AVATAR_EMOTIONS;
+const SYSTEM_AVATAR_ACTIONS = DEFAULT_AVATAR_ACTIONS;
+const SYSTEM_AVATAR_SOURCE: AvatarTraitSource = 'system';
+const CUSTOM_AVATAR_SOURCE: AvatarTraitSource = 'custom';
 
 const buildDefaultAvatarTraits = (systemDefaults: readonly string[]): AvatarTraitItem[] => {
   return systemDefaults.map(name => ({
     name,
     enabled: true,
-    source: 'system',
+    source: SYSTEM_AVATAR_SOURCE,
   }));
 };
 
@@ -192,25 +170,25 @@ const normalizeAvatarTraitItems = (
         systemItems.set(canonicalName, {
           name: canonicalName,
           enabled,
-          source: 'system',
+          source: SYSTEM_AVATAR_SOURCE,
         });
       } else if (!customSeen.has(key)) {
         customSeen.add(key);
         customItems.push({
           name: rawName,
           enabled,
-          source: 'custom',
+          source: CUSTOM_AVATAR_SOURCE,
         });
       }
     }
   }
 
-  const orderedSystemItems = systemDefaults.map(name => {
+  const orderedSystemItems = systemDefaults.map<AvatarTraitItem>(name => {
     return (
       systemItems.get(name) ?? {
         name,
         enabled: true,
-        source: 'system',
+        source: SYSTEM_AVATAR_SOURCE,
       }
     );
   });
@@ -357,7 +335,7 @@ type AgentDetailsFormData = {
   chatModel: string;
   visionProvider: Provider | 'system';
   visionModel: string;
-  avatarVrmPath: string;
+  avatarPath: string;
 };
 
 type AgentDetailsFormField = keyof AgentDetailsFormData;
@@ -1271,7 +1249,7 @@ export function AgentsPage() {
     chatModel: '',
     visionProvider: 'system',
     visionModel: '',
-    avatarVrmPath: '',
+    avatarPath: '',
   });
 
   const resolvedExamplePhrases = useMemo(() => {
@@ -2101,7 +2079,7 @@ export function AgentsPage() {
           typeof source.providerSettings?.visionModel === 'string'
             ? source.providerSettings.visionModel
             : '',
-        avatarVrmPath:
+        avatarPath:
           typeof source.providerSettings?.avatarModel === 'string'
             ? source.providerSettings.avatarModel
             : '',
@@ -2476,6 +2454,14 @@ export function AgentsPage() {
       wakeWords: Array.isArray(agentConfig.wakeWords)
         ? agentConfig.wakeWords.filter((p): p is string => typeof p === 'string')
         : [],
+      avatarEmotions: normalizeAvatarTraitItems(
+        agentConfig.avatarEmotions,
+        SYSTEM_AVATAR_EMOTIONS
+      ),
+      avatarActions: normalizeAvatarTraitItems(
+        agentConfig.avatarActions,
+        SYSTEM_AVATAR_ACTIONS
+      ),
       assets: sanitizeAgentAssets(agentConfig.assets),
       chatProvider:
         normalizeProviderInput(
@@ -2497,7 +2483,7 @@ export function AgentsPage() {
         typeof agentConfig.providerSettings?.visionModel === 'string'
           ? agentConfig.providerSettings.visionModel
           : '',
-      avatarVrmPath:
+      avatarPath:
         typeof agentConfig.providerSettings?.avatarModel === 'string'
           ? agentConfig.providerSettings.avatarModel
           : '',
@@ -2798,7 +2784,7 @@ export function AgentsPage() {
             typeof current.providerSettings?.visionModel === 'string'
               ? current.providerSettings.visionModel
               : '',
-          avatarVrmPath:
+          avatarPath:
             typeof current.providerSettings?.avatarModel === 'string'
               ? current.providerSettings.avatarModel
               : '',
@@ -2943,7 +2929,7 @@ export function AgentsPage() {
           typeof updatedAgent.providerSettings?.visionModel === 'string'
             ? updatedAgent.providerSettings.visionModel
             : '',
-        avatarVrmPath:
+        avatarPath:
           typeof updatedAgent.providerSettings?.avatarModel === 'string'
             ? updatedAgent.providerSettings.avatarModel
             : '',
@@ -3022,7 +3008,7 @@ export function AgentsPage() {
         typeof agentConfig.providerSettings?.visionModel === 'string'
           ? agentConfig.providerSettings.visionModel
           : '',
-      avatarVrmPath:
+      avatarPath:
         typeof agentConfig.providerSettings?.avatarModel === 'string'
           ? agentConfig.providerSettings.avatarModel
           : '',

@@ -1,0 +1,249 @@
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+
+import { chatAPI } from '@/api/chat-api';
+import { useAudioRecorder, type VoiceEvent } from '@/hooks/useAudioRecorder';
+import { useToast } from '@/hooks/useToast';
+import { useAgentStore, type Agent } from '@/stores/agentStore';
+import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
+import { useVoiceSessionStore } from '@/stores/voiceSessionStore';
+
+const LISTENER_SESSION_ID = 'wake-word-summon-listener';
+const SUMMON_GREETING = 'Hey, I heard you call my name. How can I help?';
+const SUMMON_COOLDOWN_MS = 8000;
+
+const LUCAS_FUZZY_PATTERNS = new Set([
+  'lucas',
+  'lukas',
+  'luke',
+  'luca',
+  'hey lucas',
+  'hey lukas',
+  'hey luke',
+  'look us',
+  'look as',
+  'lucas,',
+  'can you kiss',
+  'dukka',
+  'duka',
+  'nuka',
+  'ducas',
+  'lookas',
+]);
+
+type WakeWordAgent = {
+  id: string;
+  name: string | null;
+  wakeWords: string[];
+};
+
+const normalizeWakeWord = (value: string): string => value.trim().toLowerCase();
+
+const getAgentWakeWords = (agent: Agent): string[] => {
+  const configured = Array.isArray(agent.wakeWords) ? agent.wakeWords : [];
+  const trimmed = configured.map(word => word.trim()).filter(Boolean);
+  if (trimmed.length > 0) {
+    return trimmed;
+  }
+  const name = agent.name?.trim();
+  if (!name) {
+    return [];
+  }
+  const firstWord = name.split(/\s+/)[0]?.trim();
+  return firstWord ? [firstWord] : [];
+};
+
+export function WakeWordSummonListener() {
+  const { error: showErrorToast } = useToast();
+  const agents = useAgentStore(state => state.agents);
+  const wakeWordSummonEnabled = useProviderSettingsStore(
+    state => state.wakeWordSummonEnabled
+  );
+
+  const isDesktop =
+    typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
+  const isOverlayWindow =
+    typeof window !== 'undefined' && Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
+
+  const wakeWordData = useMemo(() => {
+    const wakeWordToAgents = new Map<string, WakeWordAgent[]>();
+    const lucasAgents: WakeWordAgent[] = [];
+
+    for (const agent of agents) {
+      if (agent.deletedAt || agent.disabled) {
+        continue;
+      }
+      const wakeWords = getAgentWakeWords(agent)
+        .map(normalizeWakeWord)
+        .filter(Boolean);
+      if (wakeWords.length === 0) {
+        continue;
+      }
+
+      const entry: WakeWordAgent = {
+        id: agent.id,
+        name: agent.name ?? null,
+        wakeWords,
+      };
+
+      if (wakeWords.some(word => word.includes('lucas'))) {
+        lucasAgents.push(entry);
+      }
+
+      for (const word of wakeWords) {
+        const existing = wakeWordToAgents.get(word);
+        if (existing) {
+          existing.push(entry);
+        } else {
+          wakeWordToAgents.set(word, [entry]);
+        }
+      }
+    }
+
+    return {
+      wakeWords: Array.from(wakeWordToAgents.keys()),
+      wakeWordToAgents,
+      lucasAgents,
+    };
+  }, [agents]);
+
+  const resolveAgentForWakeWord = useCallback(
+    (wakeWord: string | undefined): WakeWordAgent | null => {
+      if (!wakeWord) {
+        return null;
+      }
+      const normalized = normalizeWakeWord(wakeWord);
+      const directMatches = wakeWordData.wakeWordToAgents.get(normalized);
+      if (directMatches && directMatches.length > 0) {
+        return directMatches[0];
+      }
+      if (wakeWordData.lucasAgents.length > 0 && LUCAS_FUZZY_PATTERNS.has(normalized)) {
+        return wakeWordData.lucasAgents[0];
+      }
+      return null;
+    },
+    [wakeWordData]
+  );
+
+  const pendingAgentsRef = useRef<Set<string>>(new Set());
+  const lastSummonRef = useRef<Record<string, number>>({});
+  const lastErrorRef = useRef<string | null>(null);
+
+  const handleWakeWordDetected = useCallback(
+    async (wakeWord: string | undefined) => {
+      if (!wakeWordSummonEnabled || !isDesktop || isOverlayWindow) {
+        return;
+      }
+
+      const target = resolveAgentForWakeWord(wakeWord);
+      if (!target) {
+        return;
+      }
+
+      if (pendingAgentsRef.current.has(target.id)) {
+        return;
+      }
+
+      pendingAgentsRef.current.add(target.id);
+      try {
+        const overlayState = await (window as any).electronAPI?.avatarMode?.getAgentState?.(
+          target.id
+        );
+        if (overlayState?.isActive && overlayState?.mode === 'voice') {
+          return;
+        }
+
+        const now = Date.now();
+        const lastSummonAt = lastSummonRef.current[target.id] ?? 0;
+        if (now - lastSummonAt < SUMMON_COOLDOWN_MS) {
+          return;
+        }
+        lastSummonRef.current[target.id] = now;
+
+        const init = await chatAPI.initSession({ agentId: target.id });
+        if (!init?.success || !init.sessionId) {
+          console.warn('[WakeWordSummon] Failed to init session:', init);
+          return;
+        }
+
+        useVoiceSessionStore
+          .getState()
+          .setSummonGreeting(init.sessionId, SUMMON_GREETING);
+
+        const avatarMode = (window as any).electronAPI?.avatarMode;
+        if (avatarMode?.enable) {
+          await avatarMode.enable(target.id, init.sessionId, 'voice', {
+            agentName: target.name ?? undefined,
+          });
+        }
+      } catch (err) {
+        console.warn('[WakeWordSummon] Failed to summon agent:', err);
+      } finally {
+        pendingAgentsRef.current.delete(target.id);
+      }
+    },
+    [isDesktop, isOverlayWindow, resolveAgentForWakeWord, wakeWordSummonEnabled]
+  );
+
+  const {
+    recordingState,
+    startRecording,
+    stopRecording,
+    disconnectWebSocket,
+    isWebSocketConnected,
+    error,
+  } = useAudioRecorder({
+    sessionId: LISTENER_SESSION_ID,
+    agentId: 'root-agent',
+    agentName: 'Wake Word Listener',
+    serverLoop: false,
+    enableIntentClassification: false,
+    wakeWords: wakeWordData.wakeWords,
+    disabled: !wakeWordSummonEnabled || !isDesktop || isOverlayWindow,
+    onEvent: (event: VoiceEvent) => {
+      if (event.type === 'wake_word_detected') {
+        void handleWakeWordDetected(event.wakeWord);
+      }
+    },
+  });
+
+  const shouldListen =
+    wakeWordSummonEnabled && isDesktop && !isOverlayWindow && wakeWordData.wakeWords.length > 0;
+
+  useEffect(() => {
+    if (!shouldListen) {
+      if (recordingState !== 'idle') {
+        void stopRecording();
+      }
+      if (isWebSocketConnected) {
+        disconnectWebSocket();
+      }
+      return;
+    }
+
+    if (recordingState === 'idle') {
+      startRecording().catch(err => {
+        console.warn('[WakeWordSummon] Failed to start recording:', err);
+      });
+    }
+  }, [
+    shouldListen,
+    recordingState,
+    startRecording,
+    stopRecording,
+    disconnectWebSocket,
+    isWebSocketConnected,
+  ]);
+
+  useEffect(() => {
+    if (!error || !wakeWordSummonEnabled) {
+      return;
+    }
+    if (lastErrorRef.current === error) {
+      return;
+    }
+    lastErrorRef.current = error;
+    showErrorToast(`Wake word summon error: ${error}`);
+  }, [error, showErrorToast, wakeWordSummonEnabled]);
+
+  return null;
+}

@@ -5,6 +5,7 @@ import * as path from 'path';
 
 import type {
   AgentConfig,
+  CallToolResult,
   Provider,
   ProviderModelSettings,
   SessionSecuritySnapshot,
@@ -38,6 +39,7 @@ import {
   ProviderInvocationHandle,
   registerProviderInvocation,
   setSessionAutoApproveTools,
+  unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
@@ -224,6 +226,69 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       return match?.providerSettings ?? null;
     } catch {
       return null;
+    }
+  };
+
+  const executeToolViaEndpoint = async (options: {
+    agentId: string;
+    toolName: string;
+    sessionId: string;
+    args?: Record<string, any>;
+    toolReason?: string;
+  }): Promise<{ result?: CallToolResult; error?: string }> => {
+    const fetchImpl: ((input: string, init?: any) => Promise<any>) | undefined = (globalThis as any)
+      ?.fetch;
+    if (!fetchImpl) {
+      return { error: 'Fetch API unavailable for tool shortcut execution' };
+    }
+
+    const { agentId, toolName, sessionId, args = {}, toolReason } = options;
+    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    const requestBody = {
+      jsonrpc: '2.0',
+      id: `sample-utterance-${Date.now()}`,
+      params: {
+        name: toolName,
+        arguments: {
+          ...args,
+          ...(toolReason ? { x_aglit_tool_reason: toolReason } : {}),
+        },
+        context: { sessionId, agentId },
+      },
+      context: { sessionId, agentId },
+      _meta: {
+        sessionId,
+        conversationSessionId: sessionId,
+        source: 'user',
+      },
+    };
+
+    try {
+      const response = await fetchImpl(
+        `http://localhost:${serverPort}/agents/${encodeURIComponent(agentId)}/tools/execute`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
+        }
+      );
+
+      const text = await response.text();
+      if (!response.ok) {
+        return { error: `Tool shortcut failed: HTTP ${response.status}` };
+      }
+
+      const parsed = JSON.parse(text);
+      if (parsed?.error) {
+        return { error: parsed.error.message || 'Tool shortcut failed' };
+      }
+      return { result: parsed?.result || parsed };
+    } catch (error) {
+      return {
+        error: `Tool shortcut failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      };
     }
   };
 
@@ -1283,6 +1348,57 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         sessionId: actualSessionId,
         agentId,
       });
+
+      if (!hidden && typeof query === 'string' && toolsProviderService) {
+        const shortcutTool = await toolsProviderService.findCustomToolBySampleUtterance?.(query);
+        if (shortcutTool) {
+          const toolId = shortcutTool.id || shortcutTool.name;
+          const toolLabel = shortcutTool.displayName || shortcutTool.name || toolId;
+          verboseLog(
+            `⚡ [ProviderInvocationRouter] Sample utterance matched "${query.trim()}" -> ${toolLabel} (${toolId})`
+          );
+
+          registerProviderInvocation(
+            registryStreamId,
+            {
+              agentId,
+              startTime,
+              lastUserMessageAt: userMessageTimestamp,
+              sessionId: actualSessionId,
+              writeEvent: safeWrite,
+              lastActivity: Date.now(),
+              title: String(query || toolLabel || agentConfig?.name || 'Session'),
+            },
+            { persist: false }
+          );
+
+          try {
+            const execution = await executeToolViaEndpoint({
+              agentId,
+              toolName: toolId,
+              sessionId: actualSessionId,
+              toolReason: `Sample utterance: "${query.trim()}"`,
+            });
+
+            const executionFailed = Boolean(execution.error || execution.result?.isError);
+            if (execution.error) {
+              safeWrite({ type: 'error', error: execution.error });
+            }
+            await finalizeQueuedMessage(executionFailed ? 'failed' : 'completed');
+
+            safeWrite({
+              type: 'session_stop',
+              sessionId: actualSessionId,
+              agentId,
+              reason: 'sample_utterance',
+            });
+            res.end();
+            return;
+          } finally {
+            unregisterProviderInvocation(registryStreamId, { persist: false });
+          }
+        }
+      }
 
       // Effective prompt: system prompt + context + conversation history + user query
       const promptParts: string[] = [];

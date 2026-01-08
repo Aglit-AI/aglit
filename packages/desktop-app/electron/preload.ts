@@ -267,6 +267,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ) => ipcRenderer.invoke('avatar-mode:send-agent-info', { agentId, ...info }),
     disable: (sessionIdOrKey?: string) => ipcRenderer.invoke('avatar-mode:disable', sessionIdOrKey),
     getState: () => ipcRenderer.invoke('avatar-mode:get-state'),
+    getAgentState: (agentId: string) =>
+      ipcRenderer.invoke('avatar-mode:get-agent-state', { agentId }),
     drawBorder: (bounds: {
       x: number;
       y: number;

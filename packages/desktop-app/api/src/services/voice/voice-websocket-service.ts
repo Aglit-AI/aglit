@@ -1948,10 +1948,12 @@ class VoiceWebSocketService {
       session.lastUserAudioSampleRate = session.config.sampleRate || SAMPLE_RATE;
       session.lastUserAudioTimestamp = Date.now();
 
-      // Trim leading and trailing silence for better transcription
+      // Trim leading/trailing silence; use a lower threshold + smaller chunks for wake word capture.
+      const trimSilenceThreshold = session.wakeWordPendingCheck ? 0.003 : 0.01;
+      const trimChunkSizeMs = session.wakeWordPendingCheck ? 125 : 250;
       const trimmedAudio = trimSilence(combinedAudio, {
-        silenceThreshold: 0.01,
-        chunkSizeMs: 250,
+        silenceThreshold: trimSilenceThreshold,
+        chunkSizeMs: trimChunkSizeMs,
         minDurationMs: 500,
       });
 
@@ -2186,6 +2188,22 @@ class VoiceWebSocketService {
             wakeWordResult.matchedWord,
             text,
             wakeWordResult.matchIndex || 0
+          );
+          session.isProcessing = false;
+          return;
+        }
+
+        const fallbackDetection = await this.detectWakeWordInLeadingAudio(
+          session,
+          combinedAudio,
+          text
+        );
+        if (fallbackDetection) {
+          this.triggerWakeWordDetection(
+            session,
+            fallbackDetection.matchedWord,
+            fallbackDetection.combinedText,
+            0
           );
           session.isProcessing = false;
           return;
@@ -3005,6 +3023,20 @@ class VoiceWebSocketService {
           0
         );
       } else {
+        const fallbackDetection = await this.detectWakeWordInLeadingAudio(
+          session,
+          audioBuffer,
+          text
+        );
+        if (fallbackDetection) {
+          this.triggerWakeWordDetection(
+            session,
+            fallbackDetection.matchedWord,
+            fallbackDetection.combinedText,
+            0
+          );
+          return;
+        }
         // No wake word detected - only allow approval commands when pending approvals exist.
         const chatSessionId = session.config.sessionId;
         if (chatSessionId) {
@@ -3092,6 +3124,61 @@ class VoiceWebSocketService {
       session.wakeWords,
       session.config.agentName
     ).text;
+  }
+
+  private async detectWakeWordInLeadingAudio(
+    session: VoiceSession,
+    audioBuffer: Buffer,
+    fallbackText: string
+  ): Promise<{ matchedWord: string; combinedText: string } | null> {
+    if (!audioBuffer || audioBuffer.length === 0 || session.wakeWords.length === 0) {
+      return null;
+    }
+
+    const maxLeadingMs = 1400;
+    const maxLeadingBytes = Math.min(
+      audioBuffer.length,
+      Math.floor((SAMPLE_RATE * BYTES_PER_SAMPLE * maxLeadingMs) / 1000)
+    );
+    if (maxLeadingBytes <= 0) {
+      return null;
+    }
+
+    const leadingAudio = audioBuffer.subarray(0, maxLeadingBytes);
+    const transcription = await voiceWakeWordService.transcribeForWakeWord(leadingAudio, {
+      model: voiceWakeWordService.getSTTModel(),
+      language: session.config.language || 'en',
+    });
+
+    if (transcription.error || !transcription.text) {
+      return null;
+    }
+
+    const normalized = voiceWakeWordService.normalizeWakeWordTranscription(
+      transcription.text,
+      session.wakeWords,
+      session.config.agentName
+    );
+    const wakeWordMatch = voiceWakeWordService.checkForWakeWord(
+      session.wakeWords,
+      normalized.text
+    );
+    if (!wakeWordMatch.detected || !wakeWordMatch.matchedWord) {
+      return null;
+    }
+
+    const canonicalWord = normalized.canonicalWord || wakeWordMatch.matchedWord;
+    const tail = fallbackText.trim();
+    const combinedText =
+      tail && !tail.toLowerCase().startsWith(canonicalWord.toLowerCase())
+        ? `${canonicalWord} ${tail}`
+        : tail || normalized.text.trim();
+
+    voiceLog(
+      `👂 [WakeWord] Leading-audio match: "${canonicalWord}" in "${normalized.text.slice(0, 50)}..."`
+    );
+
+    return { matchedWord: canonicalWord, combinedText };
   }
 
   /**

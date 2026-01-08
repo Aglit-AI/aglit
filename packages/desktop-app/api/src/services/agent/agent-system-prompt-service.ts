@@ -1,5 +1,5 @@
-import type { AgentAsset, AgentConfig, SessionTodoItem } from '@aglit-ai/types';
-import { TOOL_SCHEMAS } from '@aglit-ai/types';
+import type { AgentAsset, AgentConfig, AvatarTraitItem, SessionTodoItem } from '@aglit-ai/types';
+import { DEFAULT_AVATAR_ACTIONS, DEFAULT_AVATAR_EMOTIONS, TOOL_SCHEMAS } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -265,6 +265,79 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
   return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system_finalize_message to rewrite or revisit the full memory.)`;
 }
 
+type AvatarTraitResolution = { names: string[]; source: 'config' | 'default' };
+
+function parseAvatarTraitNames(traits: unknown): string[] | null {
+  if (!Array.isArray(traits)) {
+    return null;
+  }
+
+  const names: string[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of traits) {
+    let name = '';
+    let enabled = true;
+
+    if (typeof entry === 'string') {
+      name = entry.trim();
+    } else if (entry && typeof entry === 'object') {
+      const typed = entry as AvatarTraitItem;
+      if (typeof typed.name === 'string') {
+        name = typed.name.trim();
+      }
+      if (typed.enabled === false) {
+        enabled = false;
+      }
+    }
+
+    if (!enabled || !name) {
+      continue;
+    }
+
+    const key = name.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+
+    seen.add(key);
+    names.push(name);
+  }
+
+  return names;
+}
+
+function resolveAvatarTraitNames(traits: unknown, fallback: readonly string[]): AvatarTraitResolution {
+  const hasConfiguredTraits = Array.isArray(traits) && traits.length > 0;
+  const parsed = parseAvatarTraitNames(traits);
+  if (!hasConfiguredTraits || parsed === null) {
+    return { names: [...fallback], source: 'default' };
+  }
+  return { names: parsed, source: 'config' };
+}
+
+function formatAvatarTraitsForSystemPrompt(agent: AgentConfig): string | null {
+  const emotions = resolveAvatarTraitNames(agent.avatarEmotions, DEFAULT_AVATAR_EMOTIONS);
+  const actions = resolveAvatarTraitNames(agent.avatarActions, DEFAULT_AVATAR_ACTIONS);
+  const hasAny = emotions.names.length > 0 || actions.names.length > 0;
+  if (!hasAny) {
+    return 'Avatar Emotions & Actions:\n- Emotions: none enabled\n- Actions: none enabled\nOnly use what is explicitly enabled.';
+  }
+
+  const lines: string[] = ['Avatar Emotions & Actions (from agent config):'];
+  const formatLine = (label: string, { names, source }: AvatarTraitResolution): string => {
+    const suffix = source === 'default' ? ' (default)' : '';
+    const value = names.length > 0 ? names.join(', ') : 'none enabled';
+    return `- ${label}${suffix}: ${value}`;
+  };
+
+  lines.push(formatLine('Emotions', emotions));
+  lines.push(formatLine('Actions', actions));
+  lines.push('Only use the listed emotions/actions. If a needed one is missing, ask the user or stick to neutral/idle.');
+
+  return lines.join('\n');
+}
+
 /**
  * Voice personality types for voice mode
  */
@@ -371,11 +444,13 @@ export function buildSystemPromptWithAssets(
   }
 
   const basePrompt = agent.systemPrompt?.trim();
+  const hasAvatarTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_avatar');
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
   const todosSection = formatTodosForSystemPrompt(currentTodos);
   const openAppsSection = formatOpenAppsForSystemPrompt(openApps);
   const userInfoSection = formatUserInfoForSystemPrompt(userInfo);
+  const avatarTraitsSection = formatAvatarTraitsForSystemPrompt(agent);
 
   // Finalize tool is always available for all agents
   const hasEvaluationEnabled = true;
@@ -431,6 +506,10 @@ export function buildSystemPromptWithAssets(
 
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);
+  }
+
+  if (hasAvatarTool && avatarTraitsSection) {
+    parts.push(avatarTraitsSection);
   }
 
   if (assetsSection) {

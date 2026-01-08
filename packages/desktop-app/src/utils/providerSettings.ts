@@ -16,6 +16,7 @@ type ProviderSettings = ProviderModelSettings & {
   avatarScene?: string;
   agentModeEnabled?: boolean;
   proactiveAgentModeEnabled?: boolean;
+  wakeWordSummonEnabled?: boolean;
 };
 
 const DEFAULT_PROVIDER: Provider = 'gemini';
@@ -148,6 +149,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
 
       const agentModeEnabled = response.settings.agentModeEnabled === true;
       const proactiveAgentModeEnabled = response.settings.proactiveAgentModeEnabled === true;
+      const wakeWordSummonEnabled = response.settings.wakeWordSummonEnabled === true;
 
       return {
         chatProvider: normalized,
@@ -158,6 +160,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         avatarScene: avatarScene ?? undefined,
         agentModeEnabled,
         proactiveAgentModeEnabled,
+        wakeWordSummonEnabled,
       };
     }
   } catch (error) {
@@ -171,5 +174,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     visionModel: getDefaultVisionModelForProvider(DEFAULT_PROVIDER) ?? undefined,
     agentModeEnabled: false,
     proactiveAgentModeEnabled: false,
+    wakeWordSummonEnabled: false,
   };
 }

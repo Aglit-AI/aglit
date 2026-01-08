@@ -523,10 +523,63 @@ export async function enableSessionOverlay(
       }
 
       // Wait for the page to fully load before sending init
-      await new Promise<void>(resolve => {
-        if (avatarWindow.webContents.isLoading()) {
-          avatarWindow.webContents.once('did-finish-load', () => resolve());
+      await new Promise<void>((resolve, reject) => {
+        const webContents = avatarWindow.webContents;
+        if (!webContents) {
+          reject(new Error('Session overlay webContents unavailable'));
+          return;
+        }
+        if (webContents.isDestroyed()) {
+          reject(new Error('Session overlay webContents destroyed'));
+          return;
+        }
+
+        let settled = false;
+        let timeoutId: NodeJS.Timeout | null = null;
+
+        const handleFinish = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve();
+        };
+
+        const handleFail = (_event: Electron.Event, errorCode: number, errorDesc: string) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error(`Session overlay failed to load (${errorCode}): ${errorDesc}`));
+        };
+
+        const handleDestroyed = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error('Session overlay destroyed before load'));
+        };
+
+        const cleanup = () => {
+          if (timeoutId) {
+            clearTimeout(timeoutId);
+          }
+          webContents.removeListener('did-finish-load', handleFinish);
+          webContents.removeListener('did-fail-load', handleFail);
+          webContents.removeListener('destroyed', handleDestroyed);
+        };
+
+        timeoutId = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error('Session overlay load timed out'));
+        }, 15000);
+
+        if (webContents.isLoading()) {
+          webContents.once('did-finish-load', handleFinish);
+          webContents.once('did-fail-load', handleFail);
+          webContents.once('destroyed', handleDestroyed);
         } else {
+          cleanup();
           resolve();
         }
       });
@@ -1270,6 +1323,42 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
 }
 
 /**
+ * Get overlay state for a specific agent (first matching window).
+ */
+export function getAgentOverlayState(agentId: string): {
+  isActive: boolean;
+  agentId: string | null;
+  sessionId: string | null;
+  mode?: 'text' | 'voice';
+  position: { x: number; y: number };
+  isFocused: boolean;
+  windowCount: number;
+} {
+  const windowState = findWindowStateByAgent(agentId);
+  if (windowState) {
+    return {
+      isActive: true,
+      agentId: windowState.agentId,
+      sessionId: windowState.sessionId,
+      mode: windowState.mode,
+      position: windowState.position,
+      isFocused: state.focusedWindowKey === windowState.windowKey,
+      windowCount: state.windows.size,
+    };
+  }
+
+  return {
+    isActive: false,
+    agentId: null,
+    sessionId: null,
+    mode: undefined,
+    position: { x: -1, y: -1 },
+    isFocused: false,
+    windowCount: state.windows.size,
+  };
+}
+
+/**
  * Check if a session's overlay window is focused (for mic routing)
  */
 export function isOverlayFocused(sessionIdOrKey: string): boolean {
@@ -1354,6 +1443,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     'avatar-mode:enable',
     'avatar-mode:disable',
     'avatar-mode:get-state',
+    'avatar-mode:get-agent-state',
     'avatar-mode:send-audio-data',
     'avatar-mode:set-tts-state',
     'avatar-mode:preload',
@@ -1515,6 +1605,19 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     } catch (error) {
       console.error('[SessionOverlay] IPC avatar-mode:get-state error:', error);
       return { enabled: false };
+    }
+  });
+
+  // Get overlay state for a specific agent
+  ipcMain.handle('avatar-mode:get-agent-state', (_event, { agentId }: { agentId: string }) => {
+    try {
+      if (typeof agentId !== 'string' || !agentId.trim()) {
+        return { isActive: false };
+      }
+      return getAgentOverlayState(agentId.trim());
+    } catch (error) {
+      console.error('[SessionOverlay] IPC avatar-mode:get-agent-state error:', error);
+      return { isActive: false };
     }
   });
 

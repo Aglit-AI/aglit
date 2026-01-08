@@ -41,6 +41,9 @@ interface ProviderSettingsState {
   // Proactive agent mode (periodic analysis without wakeword)
   proactiveAgentModeEnabled: boolean;
 
+  // Wake word summon (listen globally for wake words to open voice window)
+  wakeWordSummonEnabled: boolean;
+
   // Avatar overlay mode (floating desktop-wide avatar window)
   avatarOverlayEnabled: boolean;
 
@@ -68,6 +71,9 @@ interface ProviderSettingsState {
   /** Update proactive agent mode setting */
   setProactiveAgentModeEnabled: (enabled: boolean) => Promise<void>;
 
+  /** Update wake word summon setting */
+  setWakeWordSummonEnabled: (enabled: boolean) => Promise<void>;
+
   /** Update avatar overlay mode setting */
   setAvatarOverlayEnabled: (enabled: boolean) => Promise<void>;
 
@@ -84,6 +90,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'getEndpointsForCapability',
       'setAgentModeEnabled',
       'setProactiveAgentModeEnabled',
+      'setWakeWordSummonEnabled',
       'setAvatarOverlayEnabled',
       'setPreferredUIMode',
       'isLoading',
@@ -124,6 +131,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 
     // Proactive agent mode - default off
     proactiveAgentModeEnabled: false,
+
+    // Wake word summon - default off
+    wakeWordSummonEnabled: false,
 
     // Avatar overlay mode - default off
     avatarOverlayEnabled: false,
@@ -170,6 +180,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           agentModeEnabled: (settings as any).agentModeEnabled ?? false,
           // Proactive agent mode setting
           proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? false,
+          // Wake word summon setting
+          wakeWordSummonEnabled: (settings as any).wakeWordSummonEnabled ?? false,
           // Avatar overlay mode setting
           avatarOverlayEnabled: (settings as any).avatarOverlayEnabled ?? false,
           // Preferred UI mode setting (migrate old values)
@@ -241,6 +253,26 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         );
         // Revert on failure
         set({ proactiveAgentModeEnabled: !enabled });
+      }
+    },
+
+    setWakeWordSummonEnabled: async (enabled: boolean) => {
+      try {
+        // Update local state immediately for responsiveness
+        set({ wakeWordSummonEnabled: enabled });
+
+        // Persist to backend
+        const response = await typedApi.put('/system/user-settings', {
+          wakeWordSummonEnabled: enabled,
+        });
+
+        if (!response.success) {
+          throw new Error('Failed to save wake word summon setting');
+        }
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update wake word summon setting:', err);
+        // Revert on failure
+        set({ wakeWordSummonEnabled: !enabled });
       }
     },
 
