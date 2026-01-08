@@ -47,7 +47,6 @@ const defaultFormState = (
   outputSchemaText: '',
   testCasesText: '',
   terminalProfileId: '',
-  sampleUtterances: [],
 });
 
 interface DraftToolBundle {
@@ -214,9 +213,6 @@ const mapCustomTool = (entry: CustomToolApiModel): ToolListItem => {
     codeFilePath,
     integrationInstructions: (body as any).documentation,
     testCases,
-    sampleUtterances: Array.isArray((tool as any).sampleUtterances)
-      ? ((tool as any).sampleUtterances as string[])
-      : undefined,
     metadata,
     isCustom: true,
     security,
@@ -269,9 +265,6 @@ const mapBuiltinTool = (tool: any): ToolListItem => {
     outputSchema: tool.outputSchema,
     type: 'code',
     isCustom: false,
-    sampleUtterances: Array.isArray((tool as any).sampleUtterances)
-      ? ((tool as any).sampleUtterances as string[])
-      : undefined,
     metadata: {
       ...(tool.metadata ?? {}),
       originalName: tool.name,
@@ -303,9 +296,6 @@ const toolToFormState = (tool: ToolListItem): { form: ToolFormState; meta: ToolM
       typeof (tool.security as any)?.terminalProfileId === 'string'
         ? (tool.security as any).terminalProfileId
         : '',
-    sampleUtterances: Array.isArray((tool as any).sampleUtterances)
-      ? ((tool as any).sampleUtterances as string[])
-      : [],
   };
 
   const meta: ToolMetaInfo = {

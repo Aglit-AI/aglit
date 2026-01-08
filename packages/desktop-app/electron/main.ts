@@ -2057,6 +2057,17 @@ async function initializeServices() {
       await toolsProviderService.refreshToolCache();
       console.log('✅ Tools provider cache primed');
 
+      const agentLearningService =
+        container.resolve<import('../api/src/services/agent/agent-learning-service').AgentLearningService>(
+          require('../api/src/services/agent/agent-learning-service').AgentLearningService
+        );
+      container.registerInstance('AgentLearningService', agentLearningService);
+      agentLearningService.start();
+      if (agentManagementService?.setAgentLearningService) {
+        agentManagementService.setAgentLearningService(agentLearningService);
+      }
+      console.log('✅ AgentLearningService initialized');
+
       // StorageInterface already registered above with StorageManager
 
       // Initialize and register UserInformationService

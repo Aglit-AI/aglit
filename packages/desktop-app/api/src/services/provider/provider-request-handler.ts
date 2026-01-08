@@ -51,6 +51,7 @@ import type { BrowserProfileService } from '../profile/browser-profile-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import { SystemSettingsService } from '../system-settings-service';
+import type { ProviderTool } from '../tool/tool-provider-types';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -1349,9 +1350,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         agentId,
       });
 
+      let sampleUtteranceCollisionHint: string | null = null;
       if (!hidden && typeof query === 'string' && toolsProviderService) {
-        const shortcutTool = await toolsProviderService.findCustomToolBySampleUtterance?.(query);
-        if (shortcutTool) {
+        const resolution = await toolsProviderService.resolveCustomToolSampleUtterance?.({
+          utterance: query,
+          toolIds: agentConfig?.toolIds,
+          toolContexts: agentConfig?.toolIdToAgentSpecificToolContext,
+        });
+        const matches: ProviderTool[] = Array.isArray(resolution?.matches)
+          ? resolution.matches
+          : [];
+        if (matches.length === 1) {
+          const shortcutTool = matches[0];
           const toolId = shortcutTool.id || shortcutTool.name;
           const toolLabel = shortcutTool.displayName || shortcutTool.name || toolId;
           verboseLog(
@@ -1397,6 +1407,22 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           } finally {
             unregisterProviderInvocation(registryStreamId, { persist: false });
           }
+        } else if (matches.length > 1) {
+          const labels = matches.map(tool => {
+            const toolId = tool.id || tool.name || 'unknown';
+            const toolLabel = tool.displayName || tool.name || toolId;
+            return `${toolLabel} (${toolId})`;
+          });
+          sampleUtteranceCollisionHint =
+            `System: The user's message exactly matches multiple shortcut intents: ${labels.join(
+              ', '
+            )}. ` +
+            'Do not auto-run a shortcut. Resolve via normal tool selection or ask for clarification, and suggest revising the shortcut phrase to be unique.';
+          console.warn(
+            `⚠️ [ProviderInvocationRouter] Sample utterance collision for "${query.trim()}": ${labels.join(
+              ', '
+            )}`
+          );
         }
       }
 
@@ -1404,6 +1430,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const promptParts: string[] = [];
       if (systemPromptForSession) {
         promptParts.push(`System: ${systemPromptForSession}`);
+      }
+      if (sampleUtteranceCollisionHint) {
+        promptParts.push(sampleUtteranceCollisionHint);
       }
       if (sessionContextForPrompt) {
         promptParts.push(sessionContextForPrompt);

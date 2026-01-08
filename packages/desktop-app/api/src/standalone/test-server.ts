@@ -43,6 +43,7 @@ import { container } from 'tsyringe';
 // Core services
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { PausedToolService } from '../services/agent/paused-tool-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { FirstPartyToolsProviderService } from '../services/tool/first-party-tools-provider-service';
@@ -152,6 +153,12 @@ async function main() {
     // Initialize services
     console.log('⏳ Initializing services...');
     await agentManagementService.initializeAsync();
+    const agentLearningService = container.resolve(AgentLearningService);
+    container.registerInstance(AgentLearningService, agentLearningService);
+    agentLearningService.start();
+    if (agentManagementService?.setAgentLearningService) {
+      agentManagementService.setAgentLearningService(agentLearningService);
+    }
     console.log('✅ Services initialized\n');
 
     // Create Express app

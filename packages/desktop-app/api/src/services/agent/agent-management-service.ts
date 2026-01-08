@@ -46,6 +46,7 @@ import {
   toSessionPausedAction,
 } from './paused-tool-service';
 import { AgentScenarioService } from './agent-scenario-service';
+import { AgentLearningService } from './agent-learning-service';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { PushNotificationService } from '../remote/push-notification-service';
@@ -381,7 +382,9 @@ export class AgentManagementService {
     @inject(delay(() => SystemSettingsService))
     private systemSettingsService?: SystemSettingsService,
     @inject(delay(() => AgentScenarioService))
-    private agentScenarioService?: AgentScenarioService
+    private agentScenarioService?: AgentScenarioService,
+    @inject(delay(() => AgentLearningService))
+    private agentLearningService?: AgentLearningService
   ) {
     // Initialize background execution manager
     this.backgroundManager = new BackgroundExecutionManager({
@@ -400,6 +403,10 @@ export class AgentManagementService {
 
   public setPushNotificationService(service: PushNotificationService): void {
     this.pushNotificationService = service;
+  }
+
+  public setAgentLearningService(service: AgentLearningService): void {
+    this.agentLearningService = service;
   }
 
   private async applySystemModel(agent: AgentConfig): Promise<AgentConfig> {
@@ -2282,6 +2289,17 @@ export class AgentManagementService {
               `toolIdToAgentSpecificToolContext.${toolId}.securitySettings must be object`
             );
           }
+
+          if (toolContext.sampleUtterances !== undefined) {
+            const isStringList =
+              Array.isArray(toolContext.sampleUtterances) &&
+              toolContext.sampleUtterances.every(value => typeof value === 'string');
+            if (!isStringList) {
+              errors.push(
+                `toolIdToAgentSpecificToolContext.${toolId}.sampleUtterances must be string[]`
+              );
+            }
+          }
         }
       }
     }
@@ -3071,6 +3089,27 @@ export class AgentManagementService {
       // Result should already be in MCP format
       const mcpResult: CallToolResult = result;
 
+      if (mcpResult?.isError && this.agentLearningService) {
+        const errorMessage = (() => {
+          const contentArray = Array.isArray(mcpResult.content) ? mcpResult.content : [];
+          const textBlock = contentArray.find(
+            item => item && typeof item === 'object' && (item as any).type === 'text'
+          ) as { text?: string } | undefined;
+          return textBlock?.text?.trim() || 'Tool execution failed';
+        })();
+        void this.agentLearningService.handleToolFailure({
+          agentId,
+          sessionId: requestSessionId,
+          toolId: tool?.id || toolName,
+          toolName,
+          toolDisplayName: tool?.displayName,
+          toolDescription: tool?.description,
+          toolArgs: args,
+          errorMessage,
+          toolReason: normalizedToolReason,
+        });
+      }
+
       verboseLog(`🔍 [AgentManagementService] Tool execution logging:`, {
         toolName,
         hasMeta: !!_meta,
@@ -3142,6 +3181,20 @@ export class AgentManagementService {
       }
 
       const errorMessage = error instanceof Error ? error.message : 'Failed to execute tool';
+
+      if (this.agentLearningService && tool) {
+        void this.agentLearningService.handleToolFailure({
+          agentId,
+          sessionId: requestSessionId,
+          toolId: tool.id || toolName,
+          toolName,
+          toolDisplayName: tool.displayName,
+          toolDescription: tool.description,
+          toolArgs: args,
+          errorMessage,
+          toolReason: normalizedToolReason,
+        });
+      }
 
       const toolExecutionId = toolExecutionIdForNonStreaming;
       if (requestSessionId && toolExecutionId && emitToolEventFn) {

@@ -44,9 +44,6 @@ interface ProviderSettingsState {
   // Wake word summon (listen globally for wake words to open voice window)
   wakeWordSummonEnabled: boolean;
 
-  // Avatar overlay mode (floating desktop-wide avatar window)
-  avatarOverlayEnabled: boolean;
-
   // Preferred UI mode (text or voice) - persisted preference
   preferredUIMode: 'text' | 'voice';
 
@@ -74,9 +71,6 @@ interface ProviderSettingsState {
   /** Update wake word summon setting */
   setWakeWordSummonEnabled: (enabled: boolean) => Promise<void>;
 
-  /** Update avatar overlay mode setting */
-  setAvatarOverlayEnabled: (enabled: boolean) => Promise<void>;
-
   /** Update preferred UI mode setting */
   setPreferredUIMode: (mode: 'text' | 'voice') => Promise<void>;
 }
@@ -91,7 +85,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'setAgentModeEnabled',
       'setProactiveAgentModeEnabled',
       'setWakeWordSummonEnabled',
-      'setAvatarOverlayEnabled',
       'setPreferredUIMode',
       'isLoading',
       'error',
@@ -134,9 +127,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 
     // Wake word summon - default off
     wakeWordSummonEnabled: false,
-
-    // Avatar overlay mode - default off
-    avatarOverlayEnabled: false,
 
     // Preferred UI mode - default to voice mode
     preferredUIMode: 'voice',
@@ -182,8 +172,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? false,
           // Wake word summon setting
           wakeWordSummonEnabled: (settings as any).wakeWordSummonEnabled ?? false,
-          // Avatar overlay mode setting
-          avatarOverlayEnabled: (settings as any).avatarOverlayEnabled ?? false,
           // Preferred UI mode setting (migrate old values)
           preferredUIMode: (() => {
             const stored = (settings as any).preferredUIMode ?? (settings as any).preferredChatMode;
@@ -273,31 +261,6 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         console.error('[ProviderSettingsStore] Failed to update wake word summon setting:', err);
         // Revert on failure
         set({ wakeWordSummonEnabled: !enabled });
-      }
-    },
-
-    setAvatarOverlayEnabled: async (enabled: boolean) => {
-      try {
-        // Update local state immediately for responsiveness
-        set({ avatarOverlayEnabled: enabled });
-
-        // Persist to backend
-        const response = await typedApi.put('/system/user-settings', {
-          avatarOverlayEnabled: enabled,
-        });
-
-        if (!response.success) {
-          throw new Error('Failed to save avatar overlay mode setting');
-        }
-
-        // Dispatch event so other components can react (Electron main process will listen)
-        window.dispatchEvent(
-          new CustomEvent('aglit-avatar-overlay-updated', { detail: { enabled } })
-        );
-      } catch (err) {
-        console.error('[ProviderSettingsStore] Failed to update avatar overlay mode setting:', err);
-        // Revert on failure
-        set({ avatarOverlayEnabled: !enabled });
       }
     },
 

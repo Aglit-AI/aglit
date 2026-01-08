@@ -22,6 +22,7 @@ import {
 } from '../../../../utils/providerSettings';
 import { AgentVersions } from '../shared/AgentVersions';
 import { AgentSecurity } from '../shared/AgentSecurity';
+import type { AvatarTraitItem } from '../shared/AvatarTraitsSection';
 import { AvatarTraitsSection } from '../shared/AvatarTraitsSection';
 
 /** Dialog showing import source details */
@@ -151,14 +152,6 @@ interface AgentDetailsFormData {
   visionModel: string;
   avatarPath: string;
 }
-
-type AvatarTraitSource = 'system' | 'custom';
-
-type AvatarTraitItem = {
-  name: string;
-  enabled: boolean;
-  source: AvatarTraitSource;
-};
 
 interface DetailsTabProps {
   item: Agent;

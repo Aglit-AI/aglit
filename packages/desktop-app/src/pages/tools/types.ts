@@ -17,7 +17,6 @@ export interface ToolFormState {
   outputSchemaText: string;
   testCasesText: string;
   terminalProfileId: string;
-  sampleUtterances: string[];
 }
 
 export interface ToolMetaInfo {
@@ -44,7 +43,6 @@ export interface ToolListItem {
   codeFilePath?: string;
   integrationInstructions?: string;
   testCases?: any[];
-  sampleUtterances?: string[];
   metadata?: any;
   body?: any;
   isCustom?: boolean;

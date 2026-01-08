@@ -56,7 +56,6 @@ import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/roo
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
 import { CustomToolDocumentationDialog } from './components/CustomToolDocumentationDialog';
-import { SampleUtterancesCard } from './components/SampleUtterancesCard';
 import {
   ToolDocumentationDialog,
   ToolDocumentationSection,
@@ -655,13 +654,6 @@ const DetailsTabContent = ({
         />
       </DetailSectionCard>
 
-      {item.isCustom && formState && onFormChange && (
-        <SampleUtterancesCard
-          values={formState.sampleUtterances ?? []}
-          onChange={values => onFormChange('sampleUtterances', values)}
-          disabled={item.isDefault}
-        />
-      )}
     </div>
   );
 };
@@ -1030,7 +1022,6 @@ const buildSavePayload = (
     displayName,
     description: form.description.trim(),
     categories: [form.category.trim() || 'Desktop'],
-    sampleUtterances: form.sampleUtterances ?? [],
     inputSchema,
     outputSchema,
     type: storageType,

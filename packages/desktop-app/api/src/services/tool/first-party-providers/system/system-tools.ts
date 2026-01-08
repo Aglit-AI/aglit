@@ -22,7 +22,7 @@ import {
 
 // Extract preview variant from unified agent input (legacy alias)
 type P1SystemPreviewAgentInput = Extract<P1AgentInput, { action: 'preview' }>;
-import { inject, singleton } from 'tsyringe';
+import { delay, inject, singleton } from 'tsyringe';
 
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
@@ -35,7 +35,7 @@ import {
 } from '../../../agent/paused-tool-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
-import { writeSuggestedPhrases } from '../../../agent/agent-suggested-phrases-storage';
+import { AgentLearningService } from '../../../agent/agent-learning-service';
 import * as appMemoryService from '../../../memory/app-memory-service';
 import * as websiteMemoryService from '../../../memory/website-memory-service';
 import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
@@ -176,7 +176,9 @@ export class SystemToolsProvider {
     @inject(DesktopService) private readonly desktopService: DesktopService,
     @inject(WindowRecordingService)
     private readonly windowRecordingService: WindowRecordingService,
-    @inject(PausedToolService) private readonly toolApprovalService: PausedToolService
+    @inject(PausedToolService) private readonly toolApprovalService: PausedToolService,
+    @inject(delay(() => AgentLearningService))
+    private readonly agentLearningService?: AgentLearningService
   ) {
     // System runtime tools
     this.listToolsTool = new ListToolNamesTool();
@@ -1414,67 +1416,33 @@ export class SystemToolsProvider {
         }
       }
 
-      // Process suggested example phrases and introduction phrase (only if memoryEnabled)
-      // These are stored in a separate file (suggested-phrases.json) to keep agent config static
+      // Queue agent learning updates (shortcuts, phrases, scenarios) for async processing
       let suggestedPhrasesUpdated = false;
-      if (memorySettingEnabled && targetAgentId !== 'unknown') {
-        const phrasesData: {
-          examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
-          introductionPhrase?: string;
-          sessionId?: string;
-        } = {};
-
-        // Include the session ID so LLM can look up context if needed
-        if (context?.sessionId) {
-          phrasesData.sessionId = context.sessionId;
-        }
-
-        // Process suggested example phrases (add "suggested" tag automatically)
-        if (
-          Array.isArray(suggestedExamplePhrasesInput) &&
-          suggestedExamplePhrasesInput.length > 0
-        ) {
-          const normalizedPhrases = suggestedExamplePhrasesInput
-            .slice(0, 3) // Max 3 phrases
-            .filter(
-              (item: unknown): item is { phrase: string; tags?: string[] } =>
-                typeof item === 'object' &&
-                item !== null &&
-                typeof (item as Record<string, unknown>).phrase === 'string' &&
-                (item as Record<string, unknown>).phrase !== ''
-            )
-            .map(item => ({
-              phrase: item.phrase.trim(),
-              tags: Array.isArray(item.tags)
-                ? [...new Set(['suggested', ...item.tags.filter(t => typeof t === 'string')])]
-                : ['suggested'],
-            }));
-
-          if (normalizedPhrases.length > 0) {
-            phrasesData.examplePhrases = normalizedPhrases;
-          }
-        }
-
-        // Process suggested introduction phrase
-        if (
-          typeof suggestedIntroductionPhraseInput === 'string' &&
-          suggestedIntroductionPhraseInput.trim().length > 0
-        ) {
-          phrasesData.introductionPhrase = suggestedIntroductionPhraseInput.trim();
-        }
-
-        // Write to separate storage file (not agent config)
-        if (Object.keys(phrasesData).length > 0) {
-          try {
-            await writeSuggestedPhrases(targetAgentId, phrasesData);
-            suggestedPhrasesUpdated = true;
-            console.log(
-              `💡 [SystemTools] Stored suggested phrases for agent ${targetAgentId}:`,
-              JSON.stringify(phrasesData, null, 2)
-            );
-          } catch (error) {
-            console.warn('⚠️ [SystemTools] Failed to store suggested phrases:', error);
-          }
+      if (
+        memorySettingEnabled &&
+        targetAgentId !== 'unknown' &&
+        context?.sessionId &&
+        this.agentLearningService
+      ) {
+        try {
+          await this.agentLearningService.recordFinalizedSession({
+            agentId: targetAgentId,
+            sessionId: context.sessionId,
+            summary: typeof summary === 'string' ? summary : undefined,
+            finalMessage: typeof finalMessage === 'string' ? finalMessage.trim() : undefined,
+            feedback: typeof feedback === 'string' ? feedback : undefined,
+            memories: trimmedMemoryInput || undefined,
+            suggestedExamplePhrases: Array.isArray(suggestedExamplePhrasesInput)
+              ? suggestedExamplePhrasesInput
+              : undefined,
+            suggestedIntroductionPhrase:
+              typeof suggestedIntroductionPhraseInput === 'string'
+                ? suggestedIntroductionPhraseInput.trim()
+                : undefined,
+          });
+          suggestedPhrasesUpdated = true;
+        } catch (error) {
+          console.warn('⚠️ [SystemTools] Failed to enqueue agent learning:', error);
         }
       }
 

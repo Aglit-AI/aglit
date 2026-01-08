@@ -77,7 +77,7 @@ import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useAllTools } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
-import type { Agent } from '../../stores/agentStore';
+import type { Agent, AvatarTraitItem, AvatarTraitSource } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
@@ -120,14 +120,6 @@ const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'Create a summary of recent changes', tags: ['create'] },
   { phrase: 'What should I focus on today?', tags: ['create'] },
 ];
-
-type AvatarTraitSource = 'system' | 'custom';
-
-type AvatarTraitItem = {
-  name: string;
-  enabled: boolean;
-  source: AvatarTraitSource;
-};
 
 const SYSTEM_AVATAR_EMOTIONS = DEFAULT_AVATAR_EMOTIONS;
 const SYSTEM_AVATAR_ACTIONS = DEFAULT_AVATAR_ACTIONS;

@@ -289,10 +289,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }
   }, [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, toolBuilderDefaultPhrase]);
 
-  const enableWindowedVoice = useCallback(
+  const enableWindowedOverlay = useCallback(
     (
       agentId: string,
       sessionId: string | null,
+      mode: ChatUIMode,
       options?: {
         agentName?: string;
         introductionPhrases?: string[];
@@ -307,7 +308,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               enable: (
                 agent: string,
                 session: string | null,
-                mode: 'text' | 'voice',
+                mode: ChatUIMode,
                 options?: {
                   agentName?: string;
                   introductionPhrases?: string[];
@@ -321,7 +322,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         }
       ).electronAPI;
       if (electronAPI?.avatarMode?.enable) {
-        void electronAPI.avatarMode.enable(agentId, sessionId, 'voice', {
+        void electronAPI.avatarMode.enable(agentId, sessionId, mode, {
           agentName: options?.agentName,
           introductionPhrases: options?.introductionPhrases,
           examplePhraseTagFilter: options?.examplePhraseTagFilter ?? undefined,
@@ -481,7 +482,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         });
 
         if (effectiveMode === 'voice') {
-          enableWindowedVoice(agentId, null, {
+          enableWindowedOverlay(agentId, null, 'voice', {
+            agentName: selectedAgent?.name,
+            introductionPhrases: selectedAgent?.introductionPhrases,
+            examplePhraseTagFilter: nextExampleTagFilter,
+            skipMinimize: true,
+          });
+        } else {
+          enableWindowedOverlay(agentId, null, 'text', {
             agentName: selectedAgent?.name,
             introductionPhrases: selectedAgent?.introductionPhrases,
             examplePhraseTagFilter: nextExampleTagFilter,
@@ -520,7 +528,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       AGLIT_ASSISTANT_ID,
       agents,
       applyRootAgentContext,
-      enableWindowedVoice,
+      enableWindowedOverlay,
       fetchPreferredProvider,
       preferredUIMode,
       sessionExampleTagFilter,
@@ -552,7 +560,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       });
       if (mode === 'voice') {
         const selectedAgent = agents.find(a => a.id === agentId);
-        enableWindowedVoice(agentId, null, {
+        enableWindowedOverlay(agentId, null, 'voice', {
+          agentName: selectedAgent?.name,
+          introductionPhrases: selectedAgent?.introductionPhrases,
+          examplePhraseTagFilter: sessionExampleTagFilter,
+          skipMinimize: true,
+        });
+      } else {
+        const selectedAgent = agents.find(a => a.id === agentId);
+        enableWindowedOverlay(agentId, null, 'text', {
           agentName: selectedAgent?.name,
           introductionPhrases: selectedAgent?.introductionPhrases,
           examplePhraseTagFilter: sessionExampleTagFilter,
@@ -569,7 +585,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     },
     [
       agents,
-      enableWindowedVoice,
+      enableWindowedOverlay,
       fetchPreferredProvider,
       preferredModelRef,
       preferredProviderRef,

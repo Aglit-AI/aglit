@@ -6,8 +6,8 @@ export type AvatarTraitSource = 'system' | 'custom';
 
 export type AvatarTraitItem = {
   name: string;
-  enabled: boolean;
-  source: AvatarTraitSource;
+  enabled?: boolean;
+  source?: AvatarTraitSource;
 };
 
 interface AvatarTraitsSectionProps {
@@ -75,9 +75,10 @@ export function AvatarTraitsSection({
     if (!target) {
       return;
     }
+    const isEnabled = target.enabled ?? true;
     nextItems[globalIndex] = {
       ...target,
-      enabled: !target.enabled,
+      enabled: !isEnabled,
       source: resolveSource(target),
     };
     onChange(nextItems);
@@ -185,6 +186,7 @@ export function AvatarTraitsSection({
           <div className="space-y-2">
             {paginatedItems.map((item, index) => {
               const source = resolveSource(item);
+              const isEnabled = item.enabled ?? true;
               return (
                 <div
                   key={`${item.name}-${startIndex + index}`}
@@ -206,17 +208,17 @@ export function AvatarTraitsSection({
                     <button
                       type="button"
                       role="switch"
-                      aria-checked={item.enabled}
+                      aria-checked={isEnabled}
                       aria-disabled={disabled}
                       disabled={disabled}
                       onClick={() => handleToggle(index)}
                       className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
-                        item.enabled ? 'bg-emerald-500' : 'bg-slate-700'
+                        isEnabled ? 'bg-emerald-500' : 'bg-slate-700'
                       } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
                     >
                       <span
                         className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                          item.enabled ? 'translate-x-5' : 'translate-x-1'
+                          isEnabled ? 'translate-x-5' : 'translate-x-1'
                         }`}
                       />
                     </button>

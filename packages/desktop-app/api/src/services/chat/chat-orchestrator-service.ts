@@ -199,6 +199,7 @@ function broadcastSessionEventGlobally(
   // Only broadcast certain event types that are important for global listeners
   // Note: text_delta, message_start, message_added are needed for voice mode to update dialog text
   const broadcastableEventTypes = new Set([
+    'agent_learning_updated',
     'paused_action_created',
     'paused_action_resolved',
     'session_stop',

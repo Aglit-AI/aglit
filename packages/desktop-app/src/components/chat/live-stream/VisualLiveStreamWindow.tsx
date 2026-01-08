@@ -549,10 +549,62 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Sign the URL for remote session requests
   const { signedUrl: desiredFrameSrc } = useSignedUrl(rawFrameSrc ?? undefined);
+  const [retryBump, setRetryBump] = useState(0);
+  const retryStateRef = useRef<{ src: string; retried: boolean; timeoutId: number | null }>({
+    src: '',
+    retried: false,
+    timeoutId: null,
+  });
+
+  useEffect(() => {
+    const retryState = retryStateRef.current;
+    if (retryState.timeoutId) {
+      window.clearTimeout(retryState.timeoutId);
+      retryState.timeoutId = null;
+    }
+    retryState.src = desiredFrameSrc ?? '';
+    retryState.retried = false;
+  }, [desiredFrameSrc]);
+
+  useEffect(() => {
+    if (!selectedFrame?.path) {
+      return;
+    }
+    if (!rawFrameSrc) {
+      console.warn('[VisualLiveStreamWindow] Frame path could not be resolved', {
+        streamId,
+        sessionId,
+        path: selectedFrame.path,
+        appId,
+        status,
+      });
+    }
+  }, [appId, rawFrameSrc, selectedFrame?.path, sessionId, status, streamId]);
+
+  useEffect(() => {
+    if (rawFrameSrc && !desiredFrameSrc) {
+      console.warn('[VisualLiveStreamWindow] Frame URL not signed', {
+        streamId,
+        sessionId,
+        rawFrameSrc: rawFrameSrc.slice(0, 120),
+      });
+    }
+  }, [desiredFrameSrc, rawFrameSrc, sessionId, streamId]);
+
+  const retryingFrameSrc = useMemo(() => {
+    if (!desiredFrameSrc) {
+      return undefined;
+    }
+    if (retryBump === 0) {
+      return desiredFrameSrc;
+    }
+    const joiner = desiredFrameSrc.includes('?') ? '&' : '?';
+    return `${desiredFrameSrc}${joiner}retry=${retryBump}`;
+  }, [desiredFrameSrc, retryBump]);
 
   // Double-buffer <img src> updates to avoid black flashes while the new frame decodes.
   const { src: frameSrc, value: currentFrame } = useBufferedImageSwap(
-    desiredFrameSrc,
+    retryingFrameSrc,
     selectedFrame
   );
 
@@ -1251,6 +1303,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     naturalWidth: target.naturalWidth,
                     naturalHeight: target.naturalHeight,
                   });
+                  const retryState = retryStateRef.current;
+                  if (desiredFrameSrc && retryState.src === desiredFrameSrc && !retryState.retried) {
+                    retryState.retried = true;
+                    retryState.timeoutId = window.setTimeout(() => {
+                      retryState.timeoutId = null;
+                      setRetryBump(prev => prev + 1);
+                    }, 2000);
+                  }
                 }}
               />
               {imageAnnotationOverlays.map(box => {

@@ -1161,15 +1161,38 @@ export function createSystemRouter(
     method: 'PUT',
     handler: async (req, res) => {
       try {
-        const { sessionId } = req.body;
-        if (typeof sessionId !== 'string') {
+        const {
+          sessionId,
+          agentLearningToolFixResponse,
+          agentLearningSessionResponse,
+        } = req.body || {};
+        const updates: Record<string, string> = {};
+
+        if (typeof sessionId === 'string') {
+          updates.mockSessionId = sessionId;
+        }
+
+        if (Object.prototype.hasOwnProperty.call(req.body || {}, 'agentLearningToolFixResponse')) {
+          updates.agentLearningToolFixResponse =
+            typeof agentLearningToolFixResponse === 'string' ? agentLearningToolFixResponse : '';
+        }
+
+        if (
+          Object.prototype.hasOwnProperty.call(req.body || {}, 'agentLearningSessionResponse')
+        ) {
+          updates.agentLearningSessionResponse =
+            typeof agentLearningSessionResponse === 'string' ? agentLearningSessionResponse : '';
+        }
+
+        if (Object.keys(updates).length === 0) {
           return res.status(400).json({
             success: false,
-            error: 'sessionId must be a string',
+            error: 'Provide sessionId or mock learning responses to update',
           });
         }
+
         const systemSettingsService = container.resolve(SystemSettingsService);
-        await systemSettingsService.updateSettings({ mockSessionId: sessionId });
+        await systemSettingsService.updateSettings(updates);
         res.json({ success: true });
       } catch (error) {
         console.error('Failed to update mock settings:', error);

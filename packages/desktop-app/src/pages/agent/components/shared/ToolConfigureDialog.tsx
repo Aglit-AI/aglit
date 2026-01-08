@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AgentTool, AgentToolContext } from '@aglit-ai/types';
 import { Code2, FileText, Lock, Shield, Tag, X } from 'lucide-react';
-
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
 import { MCPTool } from '../../../../types/toolTypes';
@@ -58,6 +57,27 @@ export function ToolConfigureDialog({
     } catch {
       return value;
     }
+  }, []);
+
+  const normalizeSampleUtterances = useCallback((values: string[]): string[] => {
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+    values.forEach(value => {
+      if (typeof value !== 'string') {
+        return;
+      }
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return;
+      }
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) {
+        return;
+      }
+      seen.add(key);
+      normalized.push(trimmed);
+    });
+    return normalized;
   }, []);
 
   const deriveExistingDelegationTargets = useCallback((): Array<{ id: string; name: string }> => {
@@ -370,6 +390,9 @@ export function ToolConfigureDialog({
       tags: Array.isArray(toolContext.tags) ? [...toolContext.tags] : [],
       category: toolContext.category || defaultCategory,
       delegateTargets: delegationTargets,
+      sampleUtterances: Array.isArray(toolContext.sampleUtterances)
+        ? [...toolContext.sampleUtterances]
+        : [],
     });
 
     setToolDescriptionOverride(existingToolDesc);
@@ -1184,6 +1207,17 @@ export function ToolConfigureDialog({
       ...localToolContext,
       toolMetadata: metadata,
     };
+
+    const normalizedSampleUtterances = normalizeSampleUtterances(
+      Array.isArray(localToolContext.sampleUtterances)
+        ? localToolContext.sampleUtterances
+        : []
+    );
+    if (normalizedSampleUtterances.length > 0) {
+      nextContext.sampleUtterances = normalizedSampleUtterances;
+    } else {
+      delete nextContext.sampleUtterances;
+    }
 
     const currentAutoExecute = localToolContext.autoExecute;
     if (Array.isArray(currentAutoExecute)) {

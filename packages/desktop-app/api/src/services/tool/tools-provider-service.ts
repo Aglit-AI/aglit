@@ -1,4 +1,4 @@
-import { CallToolResult } from '@aglit-ai/types';
+import { AgentToolContext, CallToolResult } from '@aglit-ai/types';
 import { inject, singleton, delay } from 'tsyringe';
 
 import {
@@ -26,6 +26,11 @@ export const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 20480;
 interface ProviderEntry {
   descriptor: ProviderDescriptor;
   adapter: ToolProviderAdapter;
+}
+
+export interface SampleUtteranceResolution {
+  normalized: string | null;
+  matches: ProviderTool[];
 }
 
 @singleton()
@@ -477,11 +482,21 @@ export class ToolsProviderService {
     return await resolveOnce();
   }
 
-  async findCustomToolBySampleUtterance(utterance: string): Promise<ProviderTool | null> {
-    const normalized = normalizeSampleUtterance(utterance);
+  async resolveCustomToolSampleUtterance(params: {
+    utterance: string;
+    toolIds?: string[];
+    toolContexts?: Partial<Record<string, AgentToolContext>>;
+  }): Promise<SampleUtteranceResolution> {
+    const normalized = normalizeSampleUtterance(params.utterance);
     if (!normalized) {
-      return null;
+      return { normalized: null, matches: [] };
     }
+
+    const allowedToolIds =
+      Array.isArray(params.toolIds) && params.toolIds.length > 0
+        ? new Set(params.toolIds)
+        : null;
+    const toolContexts = params.toolContexts ?? {};
 
     const allTools = await this.getAllProviderTools();
     const matches: ProviderTool[] = [];
@@ -490,7 +505,17 @@ export class ToolsProviderService {
       if (tool.providerType !== 'local') {
         continue;
       }
-      const samples = Array.isArray(tool.sampleUtterances) ? tool.sampleUtterances : [];
+      const toolId = tool.id || tool.name;
+      if (!toolId) {
+        continue;
+      }
+      if (allowedToolIds && !allowedToolIds.has(toolId)) {
+        continue;
+      }
+      const context = toolContexts[toolId] || toolContexts[tool.name || ''];
+      const samples = Array.isArray(context?.sampleUtterances)
+        ? context.sampleUtterances
+        : [];
       if (samples.length === 0) {
         continue;
       }
@@ -500,25 +525,7 @@ export class ToolsProviderService {
       }
     }
 
-    if (matches.length === 0) {
-      return null;
-    }
-
-    if (matches.length > 1) {
-      const labels = matches.map(
-        tool => tool.displayName || tool.name || tool.id || 'unknown'
-      );
-      console.warn(
-        `⚠️ [ToolsProviderService] Sample utterance "${utterance}" matched multiple tools: ${labels.join(
-          ', '
-        )}`
-      );
-    }
-
-    const sorted = matches.sort((a, b) =>
-      (a.displayName || a.name || '').localeCompare(b.displayName || b.name || '')
-    );
-    return sorted[0];
+    return { normalized, matches };
   }
 
   async refreshToolCache(): Promise<void> {

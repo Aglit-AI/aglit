@@ -41,18 +41,12 @@ export interface SystemSettings {
    * Default: false
    */
   wakeWordSummonEnabled?: boolean;
-  /**
-   * When enabled, the avatar will float in a small desktop-wide overlay window
-   * with a game-style chat box, staying on top of all other applications.
-   * The main app window minimizes when this mode is active.
-   *
-   * Default: false
-   */
-  avatarOverlayEnabled?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   updatedAt?: string;
   mockSessionId?: string;
+  agentLearningToolFixResponse?: string;
+  agentLearningSessionResponse?: string;
   [key: string]: any;
 }
 
@@ -189,15 +183,6 @@ export class SystemSettingsService {
    */
   async isWakeWordSummonEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('wakeWordSummonEnabled');
-    return setting === true;
-  }
-
-  /**
-   * Check if avatar overlay mode is enabled (floating desktop-wide avatar).
-   * Default: false
-   */
-  async isAvatarOverlayEnabled(): Promise<boolean> {
-    const setting = await this.getSetting<boolean>('avatarOverlayEnabled');
     return setting === true;
   }
 
@@ -354,14 +339,6 @@ export class SystemSettingsService {
         result.wakeWordSummonEnabled = result.wakeWordSummonEnabled === true;
       } else {
         result.wakeWordSummonEnabled = undefined;
-      }
-    }
-
-    if ('avatarOverlayEnabled' in result) {
-      if (typeof result.avatarOverlayEnabled === 'boolean') {
-        result.avatarOverlayEnabled = result.avatarOverlayEnabled === true;
-      } else {
-        result.avatarOverlayEnabled = undefined;
       }
     }
 

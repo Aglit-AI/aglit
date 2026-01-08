@@ -266,12 +266,17 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const ttsStartTimeRef = useRef<number>(0);
   // Track when TTS ended to add a post-TTS silence period (echo tail)
   const ttsEndTimeRef = useRef<number>(0);
+  const ttsNoiseFloorRef = useRef<number>(0);
   // Grace period in ms before barge-in detection is enabled after TTS starts
-  const BARGE_IN_GRACE_PERIOD_MS = 300;
+  const BARGE_IN_GRACE_PERIOD_MS = 400;
   const BARGE_IN_MIN_ENERGY = 0.012;
-  const BARGE_IN_MIN_SUSTAIN_MS = 350;
+  const BARGE_IN_MIN_SUSTAIN_MS = 450;
   // Keep sending quiet speech during TTS; only drop near-silence.
   const TTS_SEND_MIN_ENERGY = 0.003;
+  const TTS_NOISE_FLOOR_ALPHA = 0.08;
+  const TTS_NOISE_FLOOR_HEADROOM = 0.002;
+  const TTS_SEND_NOISE_MARGIN = 0.0035;
+  const BARGE_IN_NOISE_MARGIN = 0.006;
   // Post-TTS echo tail filter should not clip speech starts.
   const POST_TTS_SILENCE_MIN_ENERGY = 0.008;
   // Silence period in ms after TTS ends to filter echo tail
@@ -333,12 +338,14 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       if (wasTTSPlaying) {
         ttsEndTimeRef.current = Date.now();
       }
+      ttsNoiseFloorRef.current = 0;
       bargeInSentRef.current = false;
       bargeInSpeechStartRef.current = null;
     } else if (!wasTTSPlaying && isTTSPlaying) {
       // TTS just started - record the start time for grace period
       ttsStartTimeRef.current = Date.now();
       ttsEndTimeRef.current = 0; // Clear end time when TTS starts
+      ttsNoiseFloorRef.current = 0;
       bargeInSentRef.current = false;
       bargeInSpeechStartRef.current = null;
     }
@@ -533,11 +540,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   }, []);
 
   const maybeTriggerBargeIn = useCallback(
-    (energy: number, now: number = Date.now()) => {
+    (energy: number, now: number = Date.now(), minEnergy: number = BARGE_IN_MIN_ENERGY) => {
       if (!onBargeIn || bargeInSentRef.current || !isTTSPlayingRef.current) {
         return;
       }
-      if (energy < BARGE_IN_MIN_ENERGY) {
+      if (energy < minEnergy) {
         bargeInSpeechStartRef.current = null;
         return;
       }
@@ -1013,10 +1020,28 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         // Filter audio during TTS playback to avoid echo, but keep quiet speech frames.
         if (isTTSPlayingRef.current) {
           const timeSinceTTSStart = now - ttsStartTimeRef.current;
-          if (timeSinceTTSStart >= BARGE_IN_GRACE_PERIOD_MS && energy >= BARGE_IN_MIN_ENERGY) {
-            maybeTriggerBargeIn(energy, now);
+          const baseline = ttsNoiseFloorRef.current;
+          const baselineBargeThreshold = Math.max(BARGE_IN_MIN_ENERGY, baseline + BARGE_IN_NOISE_MARGIN);
+          if (energy <= baselineBargeThreshold + TTS_NOISE_FLOOR_HEADROOM) {
+            const blended =
+              baseline === 0
+                ? energy
+                : baseline + (energy - baseline) * TTS_NOISE_FLOOR_ALPHA;
+            ttsNoiseFloorRef.current = blended;
           }
-          if (energy < TTS_SEND_MIN_ENERGY) {
+          const updatedBaseline = ttsNoiseFloorRef.current;
+          const bargeInThreshold = Math.max(
+            BARGE_IN_MIN_ENERGY,
+            updatedBaseline + BARGE_IN_NOISE_MARGIN
+          );
+          const sendThreshold = Math.max(
+            TTS_SEND_MIN_ENERGY,
+            updatedBaseline + TTS_SEND_NOISE_MARGIN
+          );
+          if (timeSinceTTSStart >= BARGE_IN_GRACE_PERIOD_MS && energy >= bargeInThreshold) {
+            maybeTriggerBargeIn(energy, now, bargeInThreshold);
+          }
+          if (energy < sendThreshold) {
             shouldSend = false;
           }
         }
@@ -1213,10 +1238,31 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
             if (isTTSPlayingRef.current) {
               const timeSinceTTSStart = now - ttsStartTimeRef.current;
-              if (timeSinceTTSStart >= BARGE_IN_GRACE_PERIOD_MS && energy >= BARGE_IN_MIN_ENERGY) {
-                maybeTriggerBargeIn(energy, now);
+              const baseline = ttsNoiseFloorRef.current;
+              const baselineBargeThreshold = Math.max(
+                BARGE_IN_MIN_ENERGY,
+                baseline + BARGE_IN_NOISE_MARGIN
+              );
+              if (energy <= baselineBargeThreshold + TTS_NOISE_FLOOR_HEADROOM) {
+                const blended =
+                  baseline === 0
+                    ? energy
+                    : baseline + (energy - baseline) * TTS_NOISE_FLOOR_ALPHA;
+                ttsNoiseFloorRef.current = blended;
               }
-              if (energy < TTS_SEND_MIN_ENERGY) {
+              const updatedBaseline = ttsNoiseFloorRef.current;
+              const bargeInThreshold = Math.max(
+                BARGE_IN_MIN_ENERGY,
+                updatedBaseline + BARGE_IN_NOISE_MARGIN
+              );
+              const sendThreshold = Math.max(
+                TTS_SEND_MIN_ENERGY,
+                updatedBaseline + TTS_SEND_NOISE_MARGIN
+              );
+              if (timeSinceTTSStart >= BARGE_IN_GRACE_PERIOD_MS && energy >= bargeInThreshold) {
+                maybeTriggerBargeIn(energy, now, bargeInThreshold);
+              }
+              if (energy < sendThreshold) {
                 shouldSend = false;
               }
               // Don't send client-side interrupt events - let the server validate intent

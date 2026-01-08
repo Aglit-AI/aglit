@@ -3461,6 +3461,22 @@ export function useChatDialogController({
         return;
       }
 
+      if (event.type === 'agent_learning_updated') {
+        const updatedAgentId =
+          typeof (event as any)?.agentId === 'string'
+            ? (event as any).agentId
+            : resolvedAgent?.id || agentId || null;
+        if (updatedAgentId) {
+          void fetchSuggestedPhrases(updatedAgentId).then(phrases => {
+            if (phrases) {
+              setSuggestedPhrases(phrases);
+            }
+          });
+          void useAgentStore.getState().refreshAgents();
+        }
+        return;
+      }
+
       // Handle stop event
       if (event.type === 'session_stop' || event.type === 'stopped') {
         // Check if auto-continue is needed (session ended without finalization)

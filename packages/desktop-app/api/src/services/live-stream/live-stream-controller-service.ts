@@ -587,6 +587,10 @@ export class LiveStreamControllerService implements LiveStreamController {
       ) ?? normalizeManagedStreamType(finalEvent.type as LiveStreamType | string | undefined);
 
     try {
+      if (canBroadcastFrame && isVisualFrameEvent && finalEvent.streamId) {
+        await this.waitForVisualFrameWrites(agentId, sessionId, finalEvent.streamId);
+      }
+
       const activeSessions = getActiveProviderInvocations();
       const session = activeSessions.find(s => s.sessionId === sessionId);
 
@@ -681,6 +685,21 @@ export class LiveStreamControllerService implements LiveStreamController {
         `⚠️ [LiveStreamControllerService] Failed to broadcast event for ${agentId}/${sessionId}:`,
         error
       );
+    }
+  }
+
+  private async waitForVisualFrameWrites(
+    agentId: string,
+    sessionId: string,
+    streamId: string
+  ): Promise<void> {
+    try {
+      await Promise.race([
+        this.streamStateRepository.waitForPendingFrameWrites(agentId, sessionId, streamId),
+        new Promise(resolve => setTimeout(resolve, 2000)),
+      ]);
+    } catch {
+      // Best-effort: avoid blocking broadcasts on unexpected errors.
     }
   }
 

@@ -158,6 +158,7 @@ export class VoiceIntentHandler {
 
     // Fast path: simple keyword approvals to avoid LLM latency/flakiness
     const hasPending = this.hasPendingApprovals(chatSessionId);
+    const pendingCount = hasPending ? this.getPendingApprovals(chatSessionId).length : 0;
     const lower = transcription.trim().toLowerCase();
     // Match "approve all" variants including common STT errors:
     // - "approved all" (past tense)
@@ -178,8 +179,16 @@ export class VoiceIntentHandler {
       /\bapprove(?:d)?\s+(all|everything)\b/.test(lower) ||
       /\bapprove(?:d)?\s+(them|it)\s+all\b/.test(lower) ||
       /\bapprove(?:d)?\s+all\s+of\s+(them|it)\b/.test(lower);
+    const isApproveAllFuzzy =
+      pendingCount > 1 &&
+      (/\bfor approval\b/.test(lower) ||
+        /\bapproval all\b/.test(lower) ||
+        /\ball approvals\b/.test(lower) ||
+        /\bapprove the rest\b/.test(lower) ||
+        /\bapprove the remainder\b/.test(lower));
     const isApproveAll =
       isApproveAllExplicit ||
+      isApproveAllFuzzy ||
       /\b(approv(e|ed?)\b.{0,20}?(all|everything|ball)|approv(e|ed?) (them|it|em) all|approv(e|ed?) all( of (them|it))?|yes to all|do (it|them) all|go ahead with (all|everything)|prove (all|everything)|approve (everything|all of them|all of it|them all|it all))\b/.test(
         lower
       );
@@ -678,6 +687,7 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
     baseResult: VoiceIntentResult
   ): Promise<VoiceIntentResult | null> {
     const lower = transcription.trim().toLowerCase();
+    const pendingCount = this.getPendingApprovals(chatSessionId).length;
 
     const normalized = lower.replace(/[^a-z0-9\s]/g, ' ');
     const tokens = normalized.split(/\s+/).filter(Boolean);
@@ -693,7 +703,13 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
       /\b(approve|approved|approval)\b.{0,15}\ball\b/.test(lower) ||
       /\bapprove (everything|all of (them|it))\b/.test(lower) ||
       /\bapprove (all of them|all of it|them all|it all)\b/.test(lower) ||
-      /\byes to all\b/.test(lower);
+      /\byes to all\b/.test(lower) ||
+      (pendingCount > 1 &&
+        (/\bfor approval\b/.test(lower) ||
+          /\bapproval all\b/.test(lower) ||
+          /\ball approvals\b/.test(lower) ||
+          /\bapprove the rest\b/.test(lower) ||
+          /\bapprove the remainder\b/.test(lower)));
     const approveMatch =
       approveAllMatch ||
       /\b(approve|approved|approval|yes|yeah|yep|sure|ok|okay|proceed|go ahead)\b/.test(lower);

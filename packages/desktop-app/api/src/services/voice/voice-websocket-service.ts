@@ -125,9 +125,9 @@ function isReplayRequest(text: string): boolean {
 const VAD_SILENCE_THRESHOLD = VAD_CONFIG.silenceThreshold;
 const VAD_SPEECH_THRESHOLD = VAD_CONFIG.speechThreshold;
 // Require clearer speech during TTS to avoid noise-triggered barge-in.
-const BARGE_IN_SPEECH_THRESHOLD = Math.max(VAD_SPEECH_THRESHOLD, 0.01);
+const BARGE_IN_SPEECH_THRESHOLD = Math.max(VAD_SPEECH_THRESHOLD, 0.012);
 const BARGE_IN_MIN_DURATION_MS = 300;
-const BARGE_IN_SILENCE_MS = 400;
+const BARGE_IN_SILENCE_MS = 1200;
 const BARGE_IN_MAX_DURATION_MS = 5000;
 const VAD_SILENCE_DURATION_MS = VAD_CONFIG.silenceDurationMs;
 const VAD_SILENCE_AFTER_WAKE_WORD_MS = VAD_CONFIG.silenceAfterWakeWordMs;
@@ -137,6 +137,9 @@ const BYTES_PER_SAMPLE = VAD_CONFIG.bytesPerSample;
 const UTTERANCE_TIMEOUT_MS = VAD_TIMING_CONFIG.utteranceTimeoutMs;
 const UTTERANCE_MAX_DURATION_MS = VAD_TIMING_CONFIG.utteranceMaxDurationMs;
 const VOICE_WHISPER_MODEL = WHISPER_MODEL;
+// Wake word VAD should allow longer pauses before cutting off.
+const WAKE_WORD_SILENCE_MS = Math.max(VAD_SILENCE_DURATION_MS, 1200);
+const WAKE_WORD_MIN_SUSTAINED_DROP_MS = 1200;
 
 // E2E encryption constants (must match client)
 const AES_GCM_NONCE_LENGTH = 12;
@@ -202,7 +205,9 @@ export interface SpeakerTranscription {
 export { SpeechQueueItem } from './voice-tts-service';
 
 // Number of frames to keep in pre-speech buffer (captures audio just before speech is detected)
-const PRE_SPEECH_BUFFER_FRAMES = 10; // ~250ms at 4096 samples/frame @ 16kHz
+const PRE_SPEECH_BUFFER_FRAMES = 10; // ~2.5s at 4096 samples/frame @ 16kHz
+// Pre-speech buffer for barge-in to capture the wake word even if speech ramps up slowly.
+const BARGE_IN_PRE_SPEECH_FRAMES = 8; // ~2s at 4096 samples/frame @ 16kHz
 
 interface VoiceSession {
   id: string;
@@ -1127,7 +1132,7 @@ class VoiceWebSocketService {
         // Client stopped TTS playback - resume normal detection
         console.log(`🔊 [VoiceWS] Received tts_stop from client - disabling barge-in detection`);
         session.ttsPlaying = false;
-        // If we captured speech during TTS, transcribe it now before clearing buffers.
+        // If we captured speech during TTS, transcribe it after a pause, not immediately.
         const hasBargeInBuffer = (session.bargeInBuffer?.length ?? 0) > 0;
         const bargeInActive = session.bargeInSpeechStart !== null;
         const timeSinceBargeSpeech = session.bargeInLastSpeechTime
@@ -1135,8 +1140,9 @@ class VoiceWebSocketService {
           : null;
         if (
           hasBargeInBuffer &&
-          (!bargeInActive ||
-            (timeSinceBargeSpeech !== null && timeSinceBargeSpeech >= BARGE_IN_SILENCE_MS))
+          bargeInActive &&
+          timeSinceBargeSpeech !== null &&
+          timeSinceBargeSpeech >= BARGE_IN_SILENCE_MS
         ) {
           void this.checkBargeIn(session);
         } else if (!hasBargeInBuffer) {
@@ -1238,7 +1244,7 @@ class VoiceWebSocketService {
         session.bargeInPreSpeechBuffer = [];
       }
       session.bargeInPreSpeechBuffer.push(decryptedData);
-      if (session.bargeInPreSpeechBuffer.length > PRE_SPEECH_BUFFER_FRAMES) {
+      if (session.bargeInPreSpeechBuffer.length > BARGE_IN_PRE_SPEECH_FRAMES) {
         session.bargeInPreSpeechBuffer.shift();
       }
       if (isBargeInSpeech) {
@@ -1337,7 +1343,7 @@ class VoiceWebSocketService {
         const energyDropRatio =
           session.wakeWordPeakEnergy > 0 ? energy / session.wakeWordPeakEnergy : 1;
         const ENERGY_DROP_THRESHOLD = 0.15; // Require 85% energy drop (was 0.3 = 70%)
-        const MIN_SUSTAINED_DROP_MS = 1000; // Drop must persist for 1s
+        const MIN_SUSTAINED_DROP_MS = WAKE_WORD_MIN_SUSTAINED_DROP_MS;
 
         const isDropped = energyDropRatio < ENERGY_DROP_THRESHOLD && session.wakeWordPeakEnergy > 0.01;
 
@@ -1362,7 +1368,7 @@ class VoiceWebSocketService {
         const shouldEnd =
           shouldForceFlush ||
           (speechDuration > VAD_MIN_SPEECH_DURATION_MS &&
-            (hasSustainedEnergyDrop || silenceDuration > VAD_SILENCE_DURATION_MS));
+            (hasSustainedEnergyDrop || silenceDuration > WAKE_WORD_SILENCE_MS));
 
         if (shouldEnd) {
           const reason = shouldForceFlush
@@ -2126,6 +2132,22 @@ class VoiceWebSocketService {
           '🎤 [VoiceWS] Empty transcription after fallback, skipping:',
           JSON.stringify(transcription)
         );
+        if (session.wakeWordPendingCheck) {
+          session.wakeWordPendingCheck = false;
+          const fallbackDetection = await this.detectWakeWordInLeadingAudio(
+            session,
+            combinedAudio,
+            ''
+          );
+          if (fallbackDetection) {
+            this.triggerWakeWordDetection(
+              session,
+              fallbackDetection.matchedWord,
+              fallbackDetection.combinedText,
+              0
+            );
+          }
+        }
         session.isProcessing = false;
         return;
       }
@@ -2176,7 +2198,7 @@ class VoiceWebSocketService {
 
         // Check for wake word via wake word service (string matching only, no STT)
         const wakeWordResult = voiceWakeWordService.processTranscriptionForWakeWord(
-          text,
+          rawText,
           session.wakeWords,
           session.awaitingWakeWord
         );
@@ -2196,7 +2218,7 @@ class VoiceWebSocketService {
         const fallbackDetection = await this.detectWakeWordInLeadingAudio(
           session,
           combinedAudio,
-          text
+          rawText
         );
         if (fallbackDetection) {
           this.triggerWakeWordDetection(
@@ -2211,7 +2233,7 @@ class VoiceWebSocketService {
 
         // No wake word detected while awaiting - ignore
         if (session.awaitingWakeWord) {
-          console.log(`👂 [WakeWord] No wake word found in: "${text.slice(0, 50)}..."`);
+          console.log(`👂 [WakeWord] No wake word found in: "${rawText.slice(0, 50)}..."`);
           session.isProcessing = false;
           return;
         }
@@ -2992,14 +3014,44 @@ class VoiceWebSocketService {
       // Quick transcription using wake word service
       const transcription = await voiceWakeWordService.transcribeForWakeWord(audioBuffer, {
         model: voiceWakeWordService.getSTTModel(),
-        language: 'en',
+        language: session.config.language || 'en',
       });
 
-      if (transcription.error || !transcription.text) {
+      const rawText = transcription.text?.trim() ?? '';
+      if (transcription.error && !rawText) {
+        const fallbackDetection = await this.detectWakeWordInLeadingAudio(
+          session,
+          audioBuffer,
+          ''
+        );
+        if (fallbackDetection) {
+          this.triggerWakeWordDetection(
+            session,
+            fallbackDetection.matchedWord,
+            fallbackDetection.combinedText,
+            0
+          );
+        }
         return;
       }
 
-      const rawText = transcription.text;
+      if (!rawText) {
+        const fallbackDetection = await this.detectWakeWordInLeadingAudio(
+          session,
+          audioBuffer,
+          ''
+        );
+        if (fallbackDetection) {
+          this.triggerWakeWordDetection(
+            session,
+            fallbackDetection.matchedWord,
+            fallbackDetection.combinedText,
+            0
+          );
+        }
+        return;
+      }
+
       const normalizedWakeWord = voiceWakeWordService.normalizeWakeWordTranscription(
         rawText,
         session.wakeWords,
@@ -3135,7 +3187,7 @@ class VoiceWebSocketService {
       return null;
     }
 
-    const maxLeadingMs = 1400;
+    const maxLeadingMs = 2200;
     const maxLeadingBytes = Math.min(
       audioBuffer.length,
       Math.floor((SAMPLE_RATE * BYTES_PER_SAMPLE * maxLeadingMs) / 1000)

@@ -58,6 +58,7 @@ export function WakeWordSummonListener() {
   const wakeWordSummonEnabled = useProviderSettingsStore(
     state => state.wakeWordSummonEnabled
   );
+  const debugEnabled = import.meta.env.DEV;
 
   const isDesktop =
     typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
@@ -136,6 +137,9 @@ export function WakeWordSummonListener() {
 
       const target = resolveAgentForWakeWord(wakeWord);
       if (!target) {
+        if (debugEnabled) {
+          console.log('[WakeWordSummon] No agent matched wake word:', wakeWord);
+        }
         return;
       }
 
@@ -145,6 +149,14 @@ export function WakeWordSummonListener() {
 
       pendingAgentsRef.current.add(target.id);
       try {
+        if (debugEnabled) {
+          console.log('[WakeWordSummon] Summoning agent:', {
+            wakeWord,
+            agentId: target.id,
+            agentName: target.name,
+          });
+        }
+
         const overlayState = await (window as any).electronAPI?.avatarMode?.getAgentState?.(
           target.id
         );
@@ -162,6 +174,7 @@ export function WakeWordSummonListener() {
         const init = await chatAPI.initSession({ agentId: target.id });
         if (!init?.success || !init.sessionId) {
           console.warn('[WakeWordSummon] Failed to init session:', init);
+          showErrorToast('Wake word summon failed to start a session.');
           return;
         }
 
@@ -171,17 +184,24 @@ export function WakeWordSummonListener() {
 
         const avatarMode = (window as any).electronAPI?.avatarMode;
         if (avatarMode?.enable) {
-          await avatarMode.enable(target.id, init.sessionId, 'voice', {
+          const result = await avatarMode.enable(target.id, init.sessionId, 'voice', {
             agentName: target.name ?? undefined,
           });
+          if (result?.success !== true) {
+            console.warn('[WakeWordSummon] Failed to open overlay:', result);
+            showErrorToast('Wake word summon failed to open the voice window.');
+          }
+        } else {
+          showErrorToast('Wake word summon unavailable: missing desktop overlay API.');
         }
       } catch (err) {
         console.warn('[WakeWordSummon] Failed to summon agent:', err);
+        showErrorToast('Wake word summon failed. Check app logs for details.');
       } finally {
         pendingAgentsRef.current.delete(target.id);
       }
     },
-    [isDesktop, isOverlayWindow, resolveAgentForWakeWord, wakeWordSummonEnabled]
+    [debugEnabled, isDesktop, isOverlayWindow, resolveAgentForWakeWord, showErrorToast, wakeWordSummonEnabled]
   );
 
   const {

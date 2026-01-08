@@ -9,6 +9,8 @@ import {
 } from '../../utils/requestEncryption';
 import { signUrl, urlNeedsSigning } from '../../utils/requestSigning';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
+import { useAgentStore } from '../../stores/agentStore';
+import { agentKeys } from '../useAgents';
 import { sessionEventsManager } from './sessionEventsManager';
 
 const isRemoteSessionDebugLoggingEnabled = (() => {
@@ -578,6 +580,25 @@ class SSESubscriptionManager {
     }
 
     const session = this.sessions.get(sessionId);
+
+    if (eventType === 'agent_learning_updated') {
+      const updatedAgentId =
+        typeof (event as any).agentId === 'string' ? (event as any).agentId : undefined;
+      void useAgentStore.getState().refreshAgents();
+      if (typeof window !== 'undefined') {
+        const queryClient = (window as any).__reactQueryClient;
+        if (queryClient?.invalidateQueries) {
+          queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
+          if (updatedAgentId) {
+            queryClient.invalidateQueries({ queryKey: agentKeys.detail(updatedAgentId) });
+          }
+          queryClient.invalidateQueries({ queryKey: ['memories'] });
+        }
+      }
+      sessionEventsManager.injectEvent(sessionId, event);
+      this.notifyListeners(true);
+      return;
+    }
 
     if (eventType === 'session_stop' || eventType === 'session_finalized') {
       // Session ended - mark as ended and remove from active sessions

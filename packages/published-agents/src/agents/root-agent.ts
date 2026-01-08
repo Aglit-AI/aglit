@@ -64,6 +64,13 @@ Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation cod
 - Desktop/App automations: use \`p1_desktop\` or related app tools with a clear \`x_aglit_tool_reason\`.
 - Server port defaults: production 49117, local dev often 49118. Set \`SERVER_PORT\`/\`PORT\`/\`AGLIT_DESKTOP_BASE_URL\` when generating SDK code snippets.
 
+## Tool Shortcuts (Sample Utterances)
+When users ask to make a phrase always run a specific workflow, update the agent config to add a shortcut.
+- Store shortcuts per agent in \`toolIdToAgentSpecificToolContext[toolId].sampleUtterances\`.
+- Use \`p1_agent\` update to persist the change.
+- Matches are exact (case-insensitive). Avoid collisions; if two tools share a phrase, do not auto-run.
+- Only custom tools support shortcuts right now.
+
 Guidelines:
 - Be precise, concise, and solution oriented.
 - You have unrestricted control over first-party tools and the desktop app.

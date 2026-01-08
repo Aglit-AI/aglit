@@ -492,6 +492,8 @@ paths:
                         type: boolean
                       proactiveAgentModeEnabled:
                         type: boolean
+                      wakeWordSummonEnabled:
+                        type: boolean
 
     put:
       operationId: updateSystemSettings
@@ -507,6 +509,8 @@ paths:
                 agentModeEnabled:
                   type: boolean
                 proactiveAgentModeEnabled:
+                  type: boolean
+                wakeWordSummonEnabled:
                   type: boolean
                 providerSettings:
                   type: object
@@ -527,6 +531,8 @@ paths:
                       agentModeEnabled:
                         type: boolean
                       proactiveAgentModeEnabled:
+                        type: boolean
+                      wakeWordSummonEnabled:
                         type: boolean
                       providerSettings:
                         type: object
@@ -3875,6 +3881,11 @@ components:
             type: string
         category:
           type: string
+        sampleUtterances:
+          type: array
+          items:
+            type: string
+          description: Exact phrases that should instantly trigger this tool for the agent.
 
     CreateAgentRequest:
       type: object

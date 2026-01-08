@@ -1028,7 +1028,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
     // Prefer summon greeting when present, otherwise use agent intro/default
     const phrase = summonGreeting ?? getRandomIntroPhrase() ?? DEFAULT_INTRO_PHRASE;
-    if (summonGreeting) {
+    if (summonGreeting && voiceSessionId) {
       clearSummonGreeting(voiceSessionId);
     }
     introSpokenRef.current = true;

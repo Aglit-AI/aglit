@@ -970,6 +970,11 @@ p1_agent:
           category:
             type: string
             description: Category for the tool
+          sampleUtterances:
+            type: array
+            items:
+              type: string
+            description: Exact phrases that should instantly trigger this tool for the agent
           toolMetadata:
             $ref: '#/$defs/AgentTool'
             description: Tool metadata with schemas (from tools array, indexed by ID)
