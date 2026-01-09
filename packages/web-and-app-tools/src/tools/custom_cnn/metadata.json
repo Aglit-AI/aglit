@@ -104,5 +104,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "latest news on cnn",
+      "fixedInputs": {
+        "action": "latest_news"
+      }
+    },
+    {
+      "utterance": "top news on cnn",
+      "fixedInputs": {
+        "action": "latest_news"
+      }
+    },
+    {
+      "utterance": "headlines on cnn",
+      "fixedInputs": {
+        "action": "latest_news"
+      }
+    },
+    {
+      "utterance": "open cnn",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open cnn on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "cnn.com"
 }

@@ -20,15 +20,7 @@ type ViewSummary = {
   windowId?: string;
 };
 
-type VisionElement = {
-  label: string;
-  type?: string;
-  bounds?: [number, number, number, number];
-  center?: { x: number; y: number };
-};
-
 const BASE_URL = 'https://open.spotify.com';
-const APP_ID = 'com.spotify.client';
 const DEFAULT_WAIT_MS = 1200;
 
 const parseString = (value: unknown): string | undefined => {
@@ -116,59 +108,6 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
   return result?.result ?? result;
 };
 
-const runAppleScript = async (script: string): Promise<Record<string, unknown>> => {
-  const openResult = await runTool({
-    toolName: 'p1_terminal',
-    args: { action: 'open' },
-    reason: 'Open terminal for Spotify AppleScript',
-  });
-  const openMeta = unwrapToolResult(openResult) || {};
-  const terminalWindowId = openMeta.windowId as string | undefined;
-  if (!terminalWindowId) {
-    return { success: false, error: 'Terminal windowId missing.' };
-  }
-
-  const command = `osascript -e ${JSON.stringify(script)}`;
-  const runResult = await runTool({
-    toolName: 'p1_terminal',
-    args: { action: 'type', windowId: terminalWindowId, text: command, submit_command: true },
-    reason: 'Run Spotify AppleScript',
-  });
-  const runMeta = unwrapToolResult(runResult) || {};
-
-  await runTool({
-    toolName: 'p1_terminal',
-    args: { action: 'close', windowId: terminalWindowId },
-    reason: 'Close AppleScript terminal',
-  });
-
-  return { terminalWindowId, ...runMeta };
-};
-
-const tryPlayInSpotifyApp = async (query: string) => {
-  await runTool({
-    toolName: 'p1_desktop',
-    args: { action: 'open', appId: APP_ID },
-    reason: 'Open Spotify app',
-  });
-
-  const script = `tell application \"Spotify\"\n  activate\n  play track \"spotify:search:${query}\"\nend tell`;
-  return runAppleScript(script);
-};
-
-const playDiscoverWeeklyInApp = async () => {
-  const script = `tell application "Spotify"
-  activate
-  set results to search "Discover Weekly" in playlists
-  if (count of results) > 0 then
-    play item 1 of results
-    return "played"
-  end if
-  return "not_found"
-end tell`;
-  return runAppleScript(script);
-};
-
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
   if (!appId) return {};
   const response = await runTool({
@@ -186,82 +125,130 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   };
 };
 
-const getAppViewElements = async (): Promise<{ elements: VisionElement[]; windowId?: string }> => {
-  const response = await runTool({
-    toolName: 'p1_desktop',
-    args: { action: 'view', appId: APP_ID },
-    reason: 'View Spotify app',
-  });
-  const viewResult = unwrapToolResult(response) || {};
-  const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
-  const vision = window?.vision || viewResult.vision || {};
-  const rawElements: Array<{
-    b?: [number, number, number, number];
-    t?: string;
-    l?: string;
-    k?: string;
-  }> = vision.elements || vision.e || [];
-  const elements = rawElements.map(el => {
-    const bounds = el.b;
-    const center = bounds
-      ? { x: bounds[0] + bounds[2] / 2, y: bounds[1] + bounds[3] / 2 }
-      : undefined;
-    return {
-      label: (el.l || el.t || '').toString(),
-      type: el.k,
-      bounds,
-      center,
-    };
-  });
-  return {
-    elements,
-    windowId: window?.windowId || viewResult.windowId,
-  };
-};
-
-const clickPlayButtonInApp = async (): Promise<{ clicked: boolean; label?: string }> => {
-  const view = await getAppViewElements();
-  const candidates = view.elements.filter(el => {
-    const label = el.label.toLowerCase();
-    if (!label) return false;
-    if (label.includes('playlist')) return false;
-    return label.includes('play');
-  });
-  const target = candidates.find(el => el.label.toLowerCase() === 'play') || candidates[0];
-  if (!target?.center) {
-    return { clicked: false };
-  }
-  await runTool({
-    toolName: 'p1_desktop',
-    args: {
-      action: 'click',
-      appId: APP_ID,
-      x: Math.round(target.center.x),
-      y: Math.round(target.center.y),
-      ...(view.windowId ? { windowId: view.windowId } : {}),
-    },
-    reason: 'Click Spotify play button',
-  });
-  return { clicked: true, label: target.label };
-};
-
 const buildSearchUrl = (query: string): string => {
   return `${BASE_URL}/search/${encodeURIComponent(query)}`;
 };
 
-const clickFirstPlay = async (windowId: string) => {
+/**
+ * Click the first play button found on the page via JavaScript.
+ * Works cross-platform (Windows and Mac) via the web player.
+ */
+const clickFirstPlayButton = async (windowId: string): Promise<{ clicked: boolean; method?: string; label?: string }> => {
   const script = `(() => {
-  const buttons = Array.from(document.querySelectorAll('[data-testid="play-button"], button[aria-label^="Play"]'));
-  const button = buttons.find(el => el instanceof HTMLButtonElement) || null;
-  if (!button) {
-    return { clicked: false };
-  }
-  const label = button.getAttribute('aria-label') || '';
-  button.click();
-  return { clicked: true, label };
-})()`;
+    // Strategy 1: Spotify's play button data-testid
+    const playButtons = Array.from(document.querySelectorAll('[data-testid="play-button"], [data-testid="play-pause-button"]'));
+    for (const btn of playButtons) {
+      if (btn instanceof HTMLElement) {
+        btn.click();
+        return { clicked: true, method: 'data-testid', label: btn.getAttribute('aria-label') || '' };
+      }
+    }
 
-  return runBrowserScript(windowId, script, 'Play Spotify result');
+    // Strategy 2: aria-label containing "Play"
+    const ariaPlayButtons = Array.from(document.querySelectorAll('button[aria-label^="Play"], [role="button"][aria-label^="Play"]'));
+    for (const btn of ariaPlayButtons) {
+      if (btn instanceof HTMLElement) {
+        btn.click();
+        return { clicked: true, method: 'aria-label', label: btn.getAttribute('aria-label') || '' };
+      }
+    }
+
+    // Strategy 3: SVG play icon inside button
+    const svgPlayIcons = Array.from(document.querySelectorAll('svg[aria-label*="play" i], svg[data-testid="play-icon"]'));
+    for (const svg of svgPlayIcons) {
+      const button = svg.closest('button, [role="button"]');
+      if (button instanceof HTMLElement) {
+        button.click();
+        return { clicked: true, method: 'svg-icon', label: button.getAttribute('aria-label') || '' };
+      }
+    }
+
+    // Strategy 4: Look for any element with play in class name that's clickable
+    const playClasses = Array.from(document.querySelectorAll('[class*="play" i]:not(svg):not(path)'));
+    for (const el of playClasses) {
+      if (el instanceof HTMLElement && (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button')) {
+        el.click();
+        return { clicked: true, method: 'class-name', label: el.getAttribute('aria-label') || '' };
+      }
+    }
+
+    return { clicked: false };
+  })()`;
+
+  return runBrowserScript(windowId, script, 'Click Spotify play button');
+};
+
+/**
+ * Start playback via the web player's global play control.
+ */
+const startGlobalPlayback = async (windowId: string): Promise<{ success: boolean; method?: string }> => {
+  const script = `(() => {
+    // Try the global player bar play button at the bottom
+    const playerBar = document.querySelector('[data-testid="now-playing-bar"], .now-playing-bar, [class*="player-controls"]');
+    if (playerBar) {
+      const playBtn = playerBar.querySelector('[data-testid="control-button-playpause"], button[aria-label*="Play" i]');
+      if (playBtn instanceof HTMLElement) {
+        playBtn.click();
+        return { success: true, method: 'player-bar' };
+      }
+    }
+
+    // Try keyboard shortcut simulation (space bar plays/pauses)
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }));
+    return { success: true, method: 'keyboard-space' };
+  })()`;
+
+  return runBrowserScript(windowId, script, 'Start Spotify playback');
+};
+
+/**
+ * Search for content and optionally auto-play the first result.
+ */
+const searchAndPlay = async (
+  windowId: string,
+  query: string,
+  autoPlay: boolean
+): Promise<{ searched: boolean; played?: boolean; results?: unknown[] }> => {
+  // First, ensure search results are loaded
+  await sleep(500);
+
+  if (!autoPlay) {
+    return { searched: true };
+  }
+
+  // Click the first playable item
+  const playResult = await clickFirstPlayButton(windowId);
+  return {
+    searched: true,
+    played: playResult.clicked,
+    ...playResult,
+  };
+};
+
+/**
+ * Get current playback status from the web player.
+ */
+const getPlaybackStatus = async (windowId: string): Promise<Record<string, unknown>> => {
+  const script = `(() => {
+    const nowPlaying = document.querySelector('[data-testid="now-playing-widget"]');
+    const trackName = document.querySelector('[data-testid="context-item-link"]')?.textContent ||
+                      document.querySelector('[data-testid="nowplaying-track-link"]')?.textContent ||
+                      document.querySelector('.track-info__name')?.textContent || '';
+    const artistName = document.querySelector('[data-testid="context-item-info-artist"]')?.textContent ||
+                       document.querySelector('.track-info__artists')?.textContent || '';
+
+    const playPauseBtn = document.querySelector('[data-testid="control-button-playpause"]');
+    const isPlaying = playPauseBtn?.getAttribute('aria-label')?.toLowerCase().includes('pause') || false;
+
+    return {
+      trackName: trackName.trim(),
+      artistName: artistName.trim(),
+      isPlaying,
+      hasActiveSession: !!nowPlaying,
+    };
+  })()`;
+
+  return runBrowserScript(windowId, script, 'Get Spotify playback status');
 };
 
 const run = async () => {
@@ -269,69 +256,84 @@ const run = async () => {
   const input = normalizeInput(rawInput);
 
   let targetUrl = BASE_URL;
-  if (input.action === 'search') {
-    if (!input.query) {
+  if (input.action === 'search' || (input.action === 'play' && input.query)) {
+    if (input.action === 'search' && !input.query) {
       throw new Error('query is required for search action.');
     }
-  }
-  if (input.action === 'search' || (input.action === 'play' && input.query)) {
-    targetUrl = buildSearchUrl(input.query);
+    if (input.query) {
+      targetUrl = buildSearchUrl(input.query);
+    }
   }
 
-  let nav: NavigationResult | null = null;
+  // Navigate to Spotify Web Player
+  const nav = await navigateTo(targetUrl, input, 'Open Spotify Web Player');
 
-  let data: SpotifyToolOutput['data'] | undefined;
+  if (input.waitMs) {
+    await sleep(input.waitMs);
+  }
+
+  // Note: data field supports mixed types per OpenAPI spec (additionalProperties: true)
+  let data: Record<string, unknown> | undefined;
+
   if (input.action === 'play') {
     if (input.query) {
-      nav = await navigateTo(targetUrl, input, 'Open Spotify');
-      if (input.waitMs) {
-        await sleep(input.waitMs);
-      }
-      const appResult = await tryPlayInSpotifyApp(input.query);
-      if (appResult?.success === false) {
-        data = { ...appResult, fallback: 'web' };
-        data = await clickFirstPlay(nav.windowId);
-      } else {
-        data = { ...appResult, playedInApp: true };
-      }
+      // Search and play
+      const searchPlayResult = await searchAndPlay(nav.windowId, input.query, true);
+      data = {
+        ...searchPlayResult,
+        method: 'web-player',
+      };
     } else {
-      await runTool({
-        toolName: 'p1_desktop',
-        args: { action: 'open', appId: APP_ID },
-        reason: 'Open Spotify app',
-      });
-      const clickResult = await clickPlayButtonInApp();
-      if (clickResult.clicked) {
-        data = { ...clickResult, playedInApp: true };
+      // Just play whatever is loaded (or resume)
+      const playResult = await startGlobalPlayback(nav.windowId);
+      if (!playResult.success) {
+        // Try clicking any visible play button
+        const clickResult = await clickFirstPlayButton(nav.windowId);
+        data = {
+          played: clickResult.clicked,
+          method: 'web-player',
+          ...clickResult,
+        };
       } else {
-        const discoverResult = await playDiscoverWeeklyInApp();
-        data = { ...discoverResult, playedInApp: true, fallback: 'discover_weekly' };
+        data = {
+          played: true,
+          method: 'web-player',
+          ...playResult,
+        };
       }
     }
-  } else {
-    nav = await navigateTo(targetUrl, input, 'Open Spotify');
-    if (input.waitMs) {
-      await sleep(input.waitMs);
-    }
+
+    // Get playback status after attempting to play
+    await sleep(500);
+    const status = await getPlaybackStatus(nav.windowId);
+    data = { ...data, status };
+  } else if (input.action === 'search') {
+    // Search without auto-play
+    const searchResult = await searchAndPlay(nav.windowId, input.query!, false);
+    data = {
+      ...searchResult,
+      method: 'web-player',
+    };
   }
 
   const view = input.returnView
-    ? await captureView(nav?.appId || (input.action === 'play' && !input.query ? APP_ID : undefined), 'Capture Spotify view')
+    ? await captureView(nav.appId, 'Capture Spotify view')
     : undefined;
 
-  const output: SpotifyToolOutput = {
+  // Use type assertion since OpenAPI spec allows additionalProperties but generated types use Record<string, string>
+  const output = {
     success: true,
     action: input.action,
     query: input.query,
-    url: nav?.url,
-    title: nav?.title,
-    windowId: nav?.windowId,
-    appId: nav?.appId || (input.action === 'play' && !input.query ? APP_ID : undefined),
-    capturePath: nav?.capturePath,
-    screenshotPath: nav?.screenshotPath,
+    url: nav.url,
+    title: nav.title,
+    windowId: nav.windowId,
+    appId: nav.appId,
+    capturePath: nav.capturePath,
+    screenshotPath: nav.screenshotPath,
     view,
     data,
-  };
+  } as SpotifyToolOutput;
 
   console.log(JSON.stringify(output, null, 2));
 };

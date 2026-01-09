@@ -702,7 +702,8 @@ export class AgentLearningService {
         existingNameSet.add(normalizedName);
 
         if (sampleUtterances.length > 0) {
-          shortcuts.push({ toolId, utterances: sampleUtterances });
+          // Extract just the utterance strings for the suggestion
+          shortcuts.push({ toolId, utterances: sampleUtterances.map(config => config.utterance) });
         }
 
       } catch (error) {

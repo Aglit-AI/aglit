@@ -1,6 +1,6 @@
 import { ChangeEvent, Fragment } from 'react';
 
-import { AgentToolContext } from '@aglit-ai/types';
+import { AgentToolContext, SampleUtteranceConfig } from '@aglit-ai/types';
 import { StringListEditor } from '@aglit-ai/shared-ui';
 import { Popover, Transition } from '@headlessui/react';
 import { Settings2 } from 'lucide-react';
@@ -36,9 +36,9 @@ const MIN_TOOL_TIMEOUT_SECONDS = 5;
 const MAX_TOOL_TIMEOUT_SECONDS = 1800; // 30 minutes
 const CUSTOM_TOOL_PROVIDER_ID = 'custom';
 
-const normalizeSampleUtterances = (values: string[]): string[] => {
+const normalizeSampleUtterances = (values: string[]): SampleUtteranceConfig[] => {
   const seen = new Set<string>();
-  const normalized: string[] = [];
+  const normalized: SampleUtteranceConfig[] = [];
   values.forEach(value => {
     if (typeof value !== 'string') {
       return;
@@ -52,9 +52,13 @@ const normalizeSampleUtterances = (values: string[]): string[] => {
       return;
     }
     seen.add(key);
-    normalized.push(trimmed);
+    normalized.push({ utterance: trimmed });
   });
   return normalized;
+};
+
+const extractUtteranceStrings = (configs: SampleUtteranceConfig[]): string[] => {
+  return configs.map(config => config.utterance);
 };
 
 const normalizeSpokenOverview = (value: string): string | undefined => {
@@ -283,7 +287,7 @@ export function ToolsTab({
             {selectedCustomTools.map(tool => {
               const context = toolIdToAgentSpecificToolContext[tool.id] || {};
               const values = Array.isArray(context.sampleUtterances)
-                ? context.sampleUtterances
+                ? extractUtteranceStrings(context.sampleUtterances)
                 : [];
               const helpText = 'Matches are case-insensitive and require an exact phrase match.';
               const spokenOverview =

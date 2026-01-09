@@ -18,7 +18,7 @@
  *   const result2 = await harness.executeToolUntyped('custom_tool', { foo: 'bar' }, agent.id);
  */
 
-import { createIpcFetch } from '@aglit-ai/sdk';
+import { executeTool as sdkExecuteTool, type ToolResultWithMeta } from '@aglit-ai/sdk';
 import type { TypedToolId, ToolInput } from '@aglit-ai/types';
 export interface ToolExecutionResult {
   success: boolean;
@@ -106,7 +106,6 @@ export interface DeleteChatResponse {
 
 export class TestHarness {
   private serverUrl: string;
-  private readonly ipcFetch = createIpcFetch();
   private createdAgents: string[] = [];
   private createdCustomTools: Array<{ toolId: string; version?: number }> = [];
 
@@ -381,38 +380,29 @@ export class TestHarness {
     manualActionId?: string;
   }): Promise<any> {
     // Use p1_system tool with approve action
-    const response = await this.ipcFetch(
-      `http://ipc/agents/${encodeURIComponent(params.agentId)}/tools/execute`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          params: {
-            name: 'p1_system',
-            arguments: {
-              action: 'approve',
-              toolExecutionId: params.toolExecutionId,
-              tool: {
-                name: params.toolName,
-                resolvedId: params.toolName,
-                arguments: params.arguments ?? {},
-              },
-              targetSessionId: params.sessionId,
-              ...(params.manualActionId ? { manualActionId: params.manualActionId } : {}),
-              x_aglit_tool_reason: 'Test: Approve pending tool',
+    const result = await sdkExecuteTool({
+      agentId: params.agentId,
+      request: {
+        params: {
+          name: 'p1_system',
+          arguments: {
+            action: 'approve',
+            toolExecutionId: params.toolExecutionId,
+            tool: {
+              name: params.toolName,
+              resolvedId: params.toolName,
+              arguments: params.arguments ?? {},
             },
+            targetSessionId: params.sessionId,
+            ...(params.manualActionId ? { manualActionId: params.manualActionId } : {}),
+            x_aglit_tool_reason: 'Test: Approve pending tool',
           },
-          ...(params.sessionId ? { _meta: { sessionId: params.sessionId } } : {}),
-        }),
-      }
-    );
+        },
+        ...(params.sessionId ? { _meta: { sessionId: params.sessionId } } : {}),
+      },
+    });
 
-    if (!response.ok) {
-      const text = await response.text();
-      throw new Error(`Failed to approve pending tool: HTTP ${response.status}: ${text}`);
-    }
-
-    return await response.json();
+    return result.data;
   }
 
   /**
@@ -524,26 +514,24 @@ export class TestHarness {
         x_aglit_tool_reason: `Test: ${toolName}`,
       };
 
-      const response = await Promise.race([
-        this.ipcFetch(`http://ipc/agents/${encodeURIComponent(agentId)}/tools/execute`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            params: {
-              name: toolName,
-              arguments: argsWithReason,
-            },
-            _meta: { sessionId },
-          }),
-        }),
-        timeoutPromise,
-      ]);
+      const sdkResultPromise = sdkExecuteTool({
+        agentId,
+        request: {
+          params: {
+            name: toolName,
+            arguments: argsWithReason,
+          },
+          _meta: { sessionId },
+        },
+      });
+
+      const sdkResult = await Promise.race([sdkResultPromise, timeoutPromise]);
 
       if (timeoutId) {
         clearTimeout(timeoutId);
       }
 
-      const payload = await response.json();
+      const payload = sdkResult.data;
 
       // Handle JSON-RPC error response
       if (payload?.error) {
@@ -555,7 +543,7 @@ export class TestHarness {
       }
 
       // Extract the actual result from JSON-RPC response
-      const toolResult = payload?.result ?? payload;
+      const toolResult = (payload?.result ?? payload) as ToolResultWithMeta | undefined;
       const content = toolResult?.content;
       let text = '';
 

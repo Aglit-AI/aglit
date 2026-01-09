@@ -6,16 +6,19 @@
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",
   "scripts": {
-    "build": "tsc",
+    "build": "node scripts/build-production.js",
+    "build:dev": "tsc",
     "sync:action-tools": "node --experimental-strip-types scripts/sync-action-tools.ts",
     "generate:action-types": "node --experimental-strip-types scripts/generate-action-tool-types.ts"
   },
   "dependencies": {
-    "@aglit-ai/sdk-typescript": "workspace:*",
+    "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/types": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
+    "esbuild": "^0.23.0",
+    "javascript-obfuscator": "^4.1.1",
     "typescript": "^5.0.0"
   }
 }

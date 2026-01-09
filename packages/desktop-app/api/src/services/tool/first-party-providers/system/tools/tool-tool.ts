@@ -1127,7 +1127,7 @@ exit 1
         watch: 'tsc --watch',
       },
       dependencies: {
-        '@aglit-ai/sdk-typescript': '^0.1.6',
+        '@aglit-ai/sdk': '^0.1.7',
       },
       devDependencies: {
         typescript: '^5.3.0',
@@ -1196,24 +1196,18 @@ exit 1
  */
 
 // Aglit SDK - for invoking other tools
-import { ExecutionApi, createIpcConfiguration } from '@aglit-ai/sdk-typescript/generated/tools';
+import { executeTool } from '@aglit-ai/sdk';
 
 // ============================================================================
 // Configuration
 // ============================================================================
 
 const config = {
-  ipcConfigPath: process.env.AGLIT_SDK_IPC_CONFIG_PATH,
   agentId: process.env.AGLIT_AGENT_ID || 'root-agent',
   sessionId: process.env.AGLIT_SESSION_ID,
   toolId: process.env.AGLIT_TOOL_ID,
   toolDir: process.env.AGLIT_TOOL_DIR,
 };
-
-// Initialize the SDK
-const api = new ExecutionApi(
-  createIpcConfiguration(config.ipcConfigPath ? { configPath: config.ipcConfigPath } : undefined)
-);
 
 // ============================================================================
 // Tool invocation helper
@@ -1240,24 +1234,21 @@ async function invokeTool<T = unknown>(
   reason: string
 ): Promise<ToolResult<T>> {
   try {
-    const response = await api.executeTool({
+    const { data } = await executeTool({
       agentId: config.agentId,
-      toolExecutionRequest: {
-        jsonrpc: '2.0',
-        id: \`tool-\${Date.now()}\`,
+      request: {
         params: {
           name: toolName,
           arguments: { ...args, x_aglit_tool_reason: reason },
         },
-        context: { sessionId: config.sessionId, agentId: config.agentId },
-        Meta: { sessionId: config.sessionId, stream: false },
+        _meta: { sessionId: config.sessionId },
       },
     });
 
-    if (response.error) {
-      return { success: false, error: response.error.message };
+    if (data?.error) {
+      return { success: false, error: (data.error as any).message || String(data.error) };
     }
-    return { success: true, data: response.result as T };
+    return { success: true, data: data?.result as T };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : String(error) };
   }
@@ -1386,7 +1377,8 @@ const os = require('os');
 const path = require('path');
 
 const HANDSHAKE_TYPE = 'handshake';
-const DEFAULT_TIMEOUT_MS = 6000;
+// ~24 days timeout (max safe 32-bit signed int) to allow tools requiring user approval
+const DEFAULT_TIMEOUT_MS = 2147483647;
 
 // Configuration helpers
 function resolveUserDataPath() {
@@ -1630,21 +1622,18 @@ node dist/index.js --param1 value1
 To modify the tool, edit \`src/index.ts\` then rebuild:
 
 \`\`\`bash
-npm install      # First time only (installs @aglit-ai/sdk-typescript)
+npm install      # First time only (installs @aglit-ai/sdk)
 npm run build    # Recompile TypeScript
 \`\`\`
 
 ## Invoking Other Tools
 
-The template uses the Aglit SDK (\`@aglit-ai/sdk-typescript\`) for invoking other tools via IPC:
+The template uses the Aglit SDK (\`@aglit-ai/sdk\`) for invoking other tools via IPC:
 
 \`\`\`typescript
-import { ExecutionApi, createIpcConfiguration } from '@aglit-ai/sdk-typescript/generated/tools';
+import { executeTool } from '@aglit-ai/sdk';
 
-// Initialize the SDK
-const api = new ExecutionApi(createIpcConfiguration());
-
-// Use the invokeTool helper
+// Use the invokeTool helper (defined in the template)
 const result = await invokeTool('p1_browser_session', {
   operation: 'navigate',
   url: 'https://example.com'

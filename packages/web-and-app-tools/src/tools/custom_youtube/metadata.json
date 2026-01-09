@@ -112,5 +112,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "play {query} on youtube",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "watch {query} on youtube",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "search {query} on youtube",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "open youtube",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open youtube on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "youtube.com"
 }

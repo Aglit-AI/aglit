@@ -112,5 +112,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "play {query} on netflix",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "watch {query} on netflix",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "search {query} on netflix",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "open netflix",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open netflix on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "netflix.com"
 }

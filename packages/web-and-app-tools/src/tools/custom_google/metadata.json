@@ -107,5 +107,31 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "search {query} on google",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "google {query}",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "open google",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open google on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "google.com"
 }

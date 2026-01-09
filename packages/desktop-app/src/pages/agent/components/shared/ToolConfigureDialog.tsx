@@ -59,27 +59,6 @@ export function ToolConfigureDialog({
     }
   }, []);
 
-  const normalizeSampleUtterances = useCallback((values: string[]): string[] => {
-    const seen = new Set<string>();
-    const normalized: string[] = [];
-    values.forEach(value => {
-      if (typeof value !== 'string') {
-        return;
-      }
-      const trimmed = value.trim();
-      if (!trimmed) {
-        return;
-      }
-      const key = trimmed.toLowerCase();
-      if (seen.has(key)) {
-        return;
-      }
-      seen.add(key);
-      normalized.push(trimmed);
-    });
-    return normalized;
-  }, []);
-
   const deriveExistingDelegationTargets = useCallback((): Array<{ id: string; name: string }> => {
     if (toolContext.delegateTargets && toolContext.delegateTargets.length > 0) {
       return toolContext.delegateTargets.map(target => ({ ...target }));
@@ -1210,13 +1189,12 @@ export function ToolConfigureDialog({
       toolMetadata: metadata,
     };
 
-    const normalizedSampleUtterances = normalizeSampleUtterances(
-      Array.isArray(localToolContext.sampleUtterances)
-        ? localToolContext.sampleUtterances
-        : []
-    );
-    if (normalizedSampleUtterances.length > 0) {
-      nextContext.sampleUtterances = normalizedSampleUtterances;
+    // Preserve existing sample utterances (editing is done in ToolsTab)
+    const existingUtterances = Array.isArray(localToolContext.sampleUtterances)
+      ? localToolContext.sampleUtterances
+      : [];
+    if (existingUtterances.length > 0) {
+      nextContext.sampleUtterances = existingUtterances;
     } else {
       delete nextContext.sampleUtterances;
     }

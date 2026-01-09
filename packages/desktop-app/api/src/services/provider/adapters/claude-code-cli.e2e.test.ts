@@ -2,7 +2,7 @@ import fetch from 'node-fetch';
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { createIpcFetch } from '@aglit-ai/sdk';
+import { executeTool } from '@aglit-ai/sdk';
 
 /**
  * E2E test for Claude Code CLI integration
@@ -14,7 +14,6 @@ const AGENT_ID = 'source-verifier-agent';
 const TEST_PAGE_PORT = 9876; // Fixed port to match Claude CLI expectation
 // Use 'hidden' to prevent tests from appearing in recent conversations
 const TEST_SESSION_ID = 'hidden';
-const ipcFetch = createIpcFetch();
 
 describe('Claude Code CLI Integration', () => {
   let testServer: http.Server;
@@ -50,36 +49,27 @@ describe('Claude Code CLI Integration', () => {
     }
 
     try {
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => {
-          reject(new Error(`Tool execution timeout after ${timeoutMs}ms`));
-        }, timeoutMs);
+      const { data: result } = await executeTool({
+        agentId: AGENT_ID,
+        request: {
+          jsonrpc: '2.0',
+          id: 1,
+          params: {
+            name: toolName,
+            arguments: {
+              ...parameters,
+              x_aglit_tool_reason: `E2E Test: ${toolName}`,
+            },
+          },
+          _meta: {
+            userId: '3p-integration',
+            stream: false,
+            sessionId: TEST_SESSION_ID,
+          },
+        },
+        timeoutMs,
       });
 
-      const response = await Promise.race([
-        ipcFetch(`http://ipc/agents/${encodeURIComponent(AGENT_ID)}/tools/execute`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            params: {
-              name: toolName,
-              arguments: parameters,
-            },
-            _meta: {
-              userId: '3p-integration',
-              stream: false,
-              sessionId: TEST_SESSION_ID,
-            },
-          }),
-        }),
-        timeoutPromise,
-      ]);
-
-      const result = await response.json();
       if (result?.error) {
         throw new Error(result.error?.message || JSON.stringify(result.error));
       }

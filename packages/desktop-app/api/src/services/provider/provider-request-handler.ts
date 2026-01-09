@@ -1367,7 +1367,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const shortcutTool = matches[0];
           const toolId = shortcutTool.id || shortcutTool.name;
           const toolLabel = shortcutTool.displayName || shortcutTool.name || toolId;
-          const reasonLabel = matchType === 'fuzzy' ? 'Sample utterance (fuzzy)' : 'Sample utterance';
+          const reasonLabel =
+            matchType === 'fuzzy'
+              ? 'Sample utterance (fuzzy)'
+              : matchType === 'pattern'
+                ? 'Sample utterance (pattern)'
+                : 'Sample utterance';
           const toolContexts = agentConfig?.toolIdToAgentSpecificToolContext || {};
           const shortcutContext =
             toolContexts[toolId] ||
@@ -1377,6 +1382,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             typeof shortcutContext?.spokenOverview === 'string'
               ? shortcutContext.spokenOverview.trim()
               : '';
+          // Merge fixedInputs: tool-level from resolution, then agent-level from context
+          const toolFixedInputs = resolution?.matchedFixedInputs || {};
+          const contextFixedInputs =
+            shortcutContext?.fixedInputs && typeof shortcutContext.fixedInputs === 'object'
+              ? shortcutContext.fixedInputs
+              : {};
+          const fixedInputs = { ...toolFixedInputs, ...contextFixedInputs };
           const canSpeak =
             spokenOverview &&
             (agentId === ROOT_AGENT_ID || agentConfig?.toolIds?.includes('p1_avatar'));
@@ -1413,27 +1425,47 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 );
               }
             }
+            const shortcutArgs: Record<string, any> = {
+              ...fixedInputs,
+              ...(resolution?.matchedArgs || {}),
+            };
             const execution = await executeToolViaEndpoint({
               agentId,
               toolName: toolId,
               sessionId: actualSessionId,
+              args: shortcutArgs,
               toolReason: `${reasonLabel}: "${query.trim()}"`,
             });
 
             const executionFailed = Boolean(execution.error || execution.result?.isError);
-            if (execution.error) {
-              safeWrite({ type: 'error', error: execution.error });
+            if (executionFailed) {
+              // Shortcut execution failed - fall back to normal provider flow
+              // Set a hint so the provider knows what was attempted
+              const content = execution.result?.content;
+              const firstContentText = Array.isArray(content) && content[0] && typeof (content[0] as any).text === 'string'
+                ? (content[0] as any).text
+                : undefined;
+              const errorMsg = execution.error || firstContentText || 'Unknown error';
+              sampleUtteranceCollisionHint =
+                `System: A shortcut was attempted for "${query.trim()}" which tried to execute tool "${toolLabel}" (${toolId}) ` +
+                `with args ${JSON.stringify(shortcutArgs)}, but it failed with error: ${errorMsg}. ` +
+                `Please help the user accomplish their goal using the available tools, and explain what went wrong.`;
+              console.warn(
+                `⚠️ [ProviderInvocationRouter] Shortcut execution failed for "${query.trim()}" -> ${toolLabel}: ${errorMsg}, falling back to provider`
+              );
+              // Don't end session - fall through to normal provider flow
+            } else {
+              // Shortcut succeeded
+              await finalizeQueuedMessage('completed');
+              safeWrite({
+                type: 'session_stop',
+                sessionId: actualSessionId,
+                agentId,
+                reason: 'sample_utterance',
+              });
+              res.end();
+              return;
             }
-            await finalizeQueuedMessage(executionFailed ? 'failed' : 'completed');
-
-            safeWrite({
-              type: 'session_stop',
-              sessionId: actualSessionId,
-              agentId,
-              reason: 'sample_utterance',
-            });
-            res.end();
-            return;
           } finally {
             unregisterProviderInvocation(registryStreamId, { persist: false });
           }

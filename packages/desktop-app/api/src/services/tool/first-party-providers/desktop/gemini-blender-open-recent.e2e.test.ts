@@ -20,11 +20,10 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { createIpcFetch } from '@aglit-ai/sdk';
+import { executeTool } from '@aglit-ai/sdk';
 
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
-const ipcFetch = createIpcFetch();
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const TEST_AGENT_ID = 'test-gemini-blender';
 const providerFilterEnv =
@@ -176,18 +175,20 @@ async function executeToolAPI(
   const runSessionId = sessionId ?? `test-session-${Date.now()}`;
 
   try {
-    const response = await ipcFetch(`http://ipc/agents/${TEST_AGENT_ID}/tools/execute`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const { data: payload, response } = await executeTool({
+      agentId: TEST_AGENT_ID,
+      request: {
         params: {
           name: toolName,
-          arguments: args,
+          arguments: {
+            ...args,
+            x_aglit_tool_reason: args.x_aglit_tool_reason || `E2E Test: ${toolName}`,
+          },
         },
         _meta: {
           sessionId: runSessionId,
         },
-      }),
+      },
     });
 
     if (!response.ok) {
@@ -195,8 +196,7 @@ async function executeToolAPI(
       return { success: false, response: '', error: `HTTP ${response.status}: ${text}` };
     }
 
-    const payload = await response.json();
-    if (payload.error) {
+    if (payload?.error) {
       return {
         success: false,
         response: '',

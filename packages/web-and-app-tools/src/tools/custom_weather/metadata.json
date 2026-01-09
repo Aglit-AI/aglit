@@ -111,5 +111,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "weather in {query}",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "weather for {query}",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "check weather in {query}",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "open weather.com",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open weather.com on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "weather.com"
 }

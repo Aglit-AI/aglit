@@ -25,10 +25,7 @@
       "@aglit-ai/crypto": ["../../../packages/crypto/dist/index"],
       "@aglit-ai/crypto/*": ["../../../packages/crypto/dist/*"],
       "@aglit-ai/sdk": ["../../../packages/sdk/dist/index"],
-      "@aglit-ai/sdk/*": ["../../../packages/sdk/dist/*"],
-      "@aglit-ai/sdk-typescript": ["../../../packages/sdk/typescript/dist/desktop/index"],
-      "@aglit-ai/sdk-typescript/desktop": ["../../../packages/sdk/typescript/dist/desktop/index"],
-      "@aglit-ai/sdk-typescript/tools": ["../../../packages/sdk/typescript/dist/tools/index"]
+      "@aglit-ai/sdk/*": ["../../../packages/sdk/dist/*"]
     }
   },
   "include": ["src"],

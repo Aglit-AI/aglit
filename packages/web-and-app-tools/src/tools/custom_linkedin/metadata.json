@@ -107,5 +107,31 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "search {query} on linkedin",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "find {query} on linkedin",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "open linkedin",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open linkedin on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "linkedin.com"
 }

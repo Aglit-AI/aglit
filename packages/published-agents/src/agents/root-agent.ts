@@ -650,13 +650,7 @@ export const ROOT_AGENT: AgentConfig = {
     ttsSpeed: 1.3,
   },
   toolTimeoutSeconds: 60,
-  toolIdToAgentSpecificToolContext: {
-    custom_spotify: {
-      sampleUtterances: ['play music'],
-      fixedInputs: { action: 'play' },
-      spokenOverview: 'Playing music on Spotify.',
-    },
-  },
+  toolIdToAgentSpecificToolContext: {},
   hidden: false,
 };
 

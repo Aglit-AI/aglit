@@ -77,7 +77,8 @@ type IpcClientOptions = {
   timeoutMs?: number;
 };
 
-const DEFAULT_TIMEOUT_MS = 6000;
+// Default timeout ~24 days (max safe 32-bit signed int) to allow tools requiring user approval
+const DEFAULT_TIMEOUT_MS = 2147483647;
 const HANDSHAKE_TYPE = 'handshake';
 
 const resolveUserDataPath = (): string => {

@@ -739,12 +739,6 @@ importers:
         specifier: ^5.5.4
         version: 5.9.3
 
-  packages/sdk/typescript:
-    devDependencies:
-      typescript:
-        specifier: ^5.5.4
-        version: 5.9.3
-
   packages/shared-ui:
     dependencies:
       '@aglit-ai/types':
@@ -794,9 +788,9 @@ importers:
 
   packages/web-and-app-tools:
     dependencies:
-      '@aglit-ai/sdk-typescript':
+      '@aglit-ai/sdk':
         specifier: workspace:*
-        version: link:../sdk/typescript
+        version: link:../sdk
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types

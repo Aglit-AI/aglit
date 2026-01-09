@@ -6,10 +6,8 @@
  * Prerequisites: Desktop app must be running (pnpm run dev)
  */
 
-import { createIpcFetch } from '@aglit-ai/sdk';
+import { executeTool } from '@aglit-ai/sdk';
 import { SWE_BENCHMARK_PROMPTS, SWE_STATS } from './swe-benchmark-prompts';
-
-const ipcFetch = createIpcFetch();
 
 async function registerSWEBenchmark() {
   console.log('Registering SWE Benchmark prompt set...');
@@ -22,36 +20,26 @@ async function registerSWEBenchmark() {
     text: p.phrase,
   }));
 
-  const payload = {
-    jsonrpc: '2.0',
-    id: '1',
-    method: 'tools/call',
-    params: {
-      name: 'p1_agent',
-      arguments: {
-        action: 'create_prompt_set',
-        name: 'swe-benchmark-v1',
-        description: `SWE Benchmark - ${SWE_STATS.total} software engineering tasks across 7 languages (Python, TypeScript, JavaScript, Go, Rust, Java, C++) and 5 task types (bug fix, feature, refactor, test, analysis). Inspired by SWE-bench Multilingual and SWE-PolyBench.`,
-        prompts,
-        x_aglit_tool_reason: 'Registering SWE benchmark prompt set',
-      },
-    },
-  };
-
   try {
-    const response = await ipcFetch('http://ipc/agents/root-agent/tools/execute', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
+    const { data: result } = await executeTool({
+      agentId: 'root-agent',
+      request: {
+        jsonrpc: '2.0',
+        id: `swe-benchmark-${Date.now()}`,
+        params: {
+          name: 'p1_agent',
+          arguments: {
+            action: 'create_prompt_set',
+            name: 'swe-benchmark-v1',
+            description: `SWE Benchmark - ${SWE_STATS.total} software engineering tasks across 7 languages (Python, TypeScript, JavaScript, Go, Rust, Java, C++) and 5 task types (bug fix, feature, refactor, test, analysis). Inspired by SWE-bench Multilingual and SWE-PolyBench.`,
+            prompts,
+            x_aglit_tool_reason: 'Registering SWE benchmark prompt set',
+          },
+        },
+        _meta: { sessionId: 'register-swe-benchmark' },
       },
-      body: JSON.stringify(payload),
     });
 
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
-
-    const result = await response.json();
     console.log('\nPrompt set created successfully!');
     console.log(JSON.stringify(result, null, 2));
   } catch (error) {

@@ -1,4 +1,5 @@
 import { AgentToolContext, CallToolResult, ExtendedJSONSchema, MCPTool, Provider } from '@aglit-ai/types';
+import type { SampleUtteranceConfig } from './sample-utterance-utils';
 
 /**
  * Standard tool representation returned by provider services.
@@ -16,7 +17,8 @@ export type ProviderTool = MCPTool & {
   displayName?: string;
   shortDescription?: string;
   categories?: string[];
-  sampleUtterances?: string[];
+  /** Sample utterances with optional fixedInputs for action mapping */
+  sampleUtterances?: SampleUtteranceConfig[];
   appId?: string;
   website?: string;
   inputSchema?: ExtendedJSONSchema;

@@ -1,5 +1,5 @@
 import fetch from 'node-fetch';
-import { createIpcFetch } from '@aglit-ai/sdk';
+import { executeTool } from '@aglit-ai/sdk';
 
 /**
  * Jest integration test for _x_chat_id auto-injection system
@@ -11,7 +11,6 @@ const USER_ID = 'default-user';
 const AGENT_ID = 'executive-assistant';
 // Use 'hidden' to prevent tests from appearing in recent conversations
 const SESSION_ID = 'hidden';
-const ipcFetch = createIpcFetch();
 
 interface MCPToolResponse {
   tools: Array<{
@@ -78,27 +77,26 @@ describe('MCP Chat ID Injection System', () => {
   };
 
   const callMCPTool = async (toolName: string, args: Record<string, any> = {}): Promise<MCPCallResponse> => {
-    const requestBody = {
-      jsonrpc: '2.0',
-      id: 1,
-      params: {
-        name: toolName,
-        arguments: args,
+    const { data: payload } = await executeTool({
+      agentId: AGENT_ID,
+      request: {
+        jsonrpc: '2.0',
+        id: 1,
+        params: {
+          name: toolName,
+          arguments: {
+            ...args,
+            x_aglit_tool_reason: `Test: MCP ${toolName}`,
+          },
+        },
+        _meta: {
+          userId: USER_ID,
+          chatId: chatId,
+          sessionId: SESSION_ID,
+        },
       },
-      _meta: {
-        userId: USER_ID,
-        chatId: chatId,
-        sessionId: SESSION_ID,
-      }
-    };
-
-    const response = await ipcFetch(`http://ipc/agents/${encodeURIComponent(AGENT_ID)}/tools/execute`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
     });
-    const payload = await response.json();
-    return payload.result;
+    return payload?.result as MCPCallResponse;
   };
 
   beforeAll(async () => {

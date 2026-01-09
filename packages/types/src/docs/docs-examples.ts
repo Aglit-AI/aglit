@@ -66,8 +66,8 @@ export const DOCS_INSTALL_COMMANDS: Partial<Record<DocsExampleLanguage, DocsInst
   typescript: {
     label: 'Install SDK',
     commands: {
-      api: 'npm install @aglit-ai/sdk-typescript',
-      tools: 'npm install @aglit-ai/sdk-typescript',
+      api: 'npm install @aglit-ai/sdk',
+      tools: 'npm install @aglit-ai/sdk',
     },
   },
   javascript: {

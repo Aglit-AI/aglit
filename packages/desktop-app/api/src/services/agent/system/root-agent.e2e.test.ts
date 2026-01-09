@@ -6,11 +6,10 @@
  */
 
 import { ROOT_AGENT_EXAMPLE_PHRASES, ROOT_AGENT_ID } from '../root-agent';
-import { createIpcFetch } from '@aglit-ai/sdk';
+import { executeTool } from '@aglit-ai/sdk';
 
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
-const ipcFetch = createIpcFetch();
 
 interface ExecuteToolOptions {
   sessionId?: string;
@@ -89,20 +88,20 @@ async function executeToolAPI(
   const sessionId = options?.sessionId ?? `hero-session-${Date.now()}`;
 
   try {
-    const response = await ipcFetch(`http://ipc/agents/${encodeURIComponent(agentId)}/tools/execute`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
+    const { data: payload, response } = await executeTool({
+      agentId,
+      request: {
         params: {
           name: toolName,
-          arguments: args,
+          arguments: {
+            ...args,
+            x_aglit_tool_reason: args.x_aglit_tool_reason || `E2E Test: ${toolName}`,
+          },
         },
         _meta: {
           sessionId,
         },
-      }),
+      },
     });
 
     if (!response.ok) {
@@ -110,9 +109,7 @@ async function executeToolAPI(
       return { success: false, response: '', error: `HTTP ${response.status}: ${text}` };
     }
 
-    const payload = await response.json();
-
-    if (payload.error) {
+    if (payload?.error) {
       return {
         success: false,
         response: '',

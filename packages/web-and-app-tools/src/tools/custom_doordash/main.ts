@@ -20,14 +20,6 @@ type ViewSummary = {
   windowId?: string;
 };
 
-type VisionElement = {
-  index: number;
-  label: string;
-  type?: string;
-  bounds?: [number, number, number, number];
-  center?: { x: number; y: number };
-};
-
 const BASE_URL = 'https://www.doordash.com';
 const DEFAULT_WAIT_MS = 1500;
 const PAGE_WAIT_MS = 1400;
@@ -124,112 +116,55 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   };
 };
 
-const getViewElements = async (
-  appId: string | undefined,
-  windowId: string | undefined,
-  reason: string
-): Promise<{ elements: VisionElement[]; windowId?: string }> => {
-  if (!appId) {
-    return { elements: [], windowId };
-  }
-  const response = await runTool({
-    toolName: 'p1_desktop',
-    args: {
-      action: 'view',
-      appId,
-      ...(windowId ? { windowId } : {}),
-    },
-    reason,
-  });
-  const result = unwrapToolResult(response) || {};
-  const firstWindow =
-    Array.isArray(result.windows) && result.windows.length > 0 ? result.windows[0] : undefined;
-  const vision = firstWindow?.vision || result.vision || {};
-  const rawElements: Array<{
-    b?: [number, number, number, number];
-    t?: string;
-    l?: string;
-    k?: string;
-  }> = vision.elements || vision.e || [];
-  const elements = rawElements.map((el, index) => {
-    const bounds = el.b;
-    const center = bounds
-      ? { x: bounds[0] + bounds[2] / 2, y: bounds[1] + bounds[3] / 2 }
-      : undefined;
-    return {
-      index,
-      label: (el.l || el.t || '').toString(),
-      type: el.k,
-      bounds,
-      center,
-    };
-  });
-  return {
-    elements,
-    windowId: result.windowId || firstWindow?.windowId || windowId,
-  };
-};
-
-const findNextElement = (elements: VisionElement[]): VisionElement | undefined => {
-  const candidates = elements.filter(el => {
-    const label = el.label.toLowerCase();
-    if (!label) return false;
-    if (label.includes('next')) return true;
-    if (label.includes('more results')) return true;
-    if (label.includes('next page')) return true;
-    return false;
-  });
-
-  if (candidates.length === 0) return undefined;
-  return candidates[0];
-};
-
-const clickElement = async (
-  appId: string | undefined,
-  windowId: string | undefined,
-  element: VisionElement,
-  reason: string
-): Promise<boolean> => {
-  if (!appId || !element.center) return false;
-  await runTool({
-    toolName: 'p1_desktop',
-    args: {
-      action: 'click',
-      appId,
-      x: Math.round(element.center.x),
-      y: Math.round(element.center.y),
-      ...(windowId ? { windowId } : {}),
-    },
-    reason,
-  });
-  return true;
-};
-
 const clickNextPage = async (
-  appId: string | undefined,
   windowId: string | undefined,
   page: number
 ): Promise<boolean> => {
-  const view = await getViewElements(appId, windowId, `Find DoorDash next page (page ${page})`);
-  const nextElement = findNextElement(view.elements);
-  if (nextElement) {
-    const clicked = await clickElement(appId, view.windowId, nextElement, 'Click DoorDash next');
-    if (clicked) return true;
+  // Use JavaScript-only approach for pagination (less invasive than native clicks)
+  const jsCode = `(() => {
+  // Try multiple selectors for next page button
+  const selectors = [
+    '[aria-label="Next"]',
+    '[aria-label="Next page"]',
+    'a[rel="next"]',
+    'button[aria-label*="next" i]',
+    '[data-testid="pagination-next"]',
+    '.pagination-next',
+    'a:has(svg[aria-label*="next" i])'
+  ];
+
+  for (const selector of selectors) {
+    const next = document.querySelector(selector);
+    if (next && next instanceof HTMLElement) {
+      next.click();
+      return { success: true, selector };
+    }
   }
 
-  const jsFallback = `(() => {
-  const next = document.querySelector('[aria-label="Next"],[aria-label="Next page"],a[rel="next"]');
-  if (!next) return false;
-  next.click();
-  return true;
+  // Fallback: find any element with "next" in its accessible name
+  const allButtons = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+  for (const btn of allButtons) {
+    const label = btn.getAttribute('aria-label')?.toLowerCase() || '';
+    const text = btn.textContent?.toLowerCase() || '';
+    if ((label.includes('next') || text === 'next') && !label.includes('previous')) {
+      if (btn instanceof HTMLElement) {
+        btn.click();
+        return { success: true, method: 'text-match' };
+      }
+    }
+  }
+
+  return { success: false };
 })()`;
+
   const response = await runTool({
     toolName: 'p1_browser',
-    args: { action: 'execute_javascript', windowId, code: jsFallback },
-    reason: 'Fallback DoorDash next via JS',
+    args: { action: 'execute_javascript', windowId, code: jsCode },
+    reason: `Navigate to DoorDash page ${page}`,
   });
   const result = unwrapToolResult(response);
-  return Boolean(result?.result ?? result);
+  const jsResult = result?.result ?? result;
+  return Boolean(jsResult?.success);
 };
 
 const buildSearchUrl = (query: string): string => {
@@ -577,11 +512,12 @@ const run = async () => {
 
   await sleep(DEFAULT_WAIT_MS);
 
-  let data: DoordashToolOutput['data'] | undefined;
+  // Note: data field is defined in OpenAPI spec but generated types may be out of date
+  let data: { page: number; restaurants: unknown[] } | undefined;
   if (input.action === 'find_food') {
     if (input.page > 1) {
       for (let currentPage = 2; currentPage <= input.page; currentPage += 1) {
-        const advanced = await clickNextPage(nav.appId, nav.windowId, currentPage);
+        const advanced = await clickNextPage(nav.windowId, currentPage);
         if (!advanced) {
           throw new Error(`Unable to move to page ${currentPage}.`);
         }
@@ -598,7 +534,8 @@ const run = async () => {
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture DoorDash view') : undefined;
 
-  const output: DoordashToolOutput = {
+  // Use type assertion since OpenAPI spec includes 'data' but generated types may lag
+  const output = {
     success: true,
     action: input.action,
     query: input.query,
@@ -610,7 +547,7 @@ const run = async () => {
     screenshotPath: nav.screenshotPath,
     view,
     data,
-  };
+  } as DoordashToolOutput;
 
   console.log(JSON.stringify(output, null, 2));
 };

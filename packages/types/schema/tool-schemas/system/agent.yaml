@@ -911,6 +911,22 @@ p1_agent:
           desktopAppProfileId:
             type: string
 
+      SampleUtteranceConfig:
+        type: object
+        description: Configuration for a sample utterance shortcut
+        required: [utterance]
+        properties:
+          utterance:
+            type: string
+            description: 'The trigger phrase (can include slot placeholders like play {query} on spotify)'
+          fixedInputs:
+            type: object
+            additionalProperties: true
+            description: 'Fixed arguments to pass to the tool (e.g., action: play)'
+          toolName:
+            type: string
+            description: Tool name to invoke (required for agent-level shortcuts, optional for tool-level)
+
       AgentTool:
         type: object
         description: Tool definition with metadata and schemas
@@ -979,8 +995,8 @@ p1_agent:
           sampleUtterances:
             type: array
             items:
-              type: string
-            description: Exact phrases that should instantly trigger this tool for the agent
+              $ref: '#/$defs/SampleUtteranceConfig'
+            description: Shortcut phrases that instantly trigger a tool (with optional fixedInputs and toolName)
           spokenOverview:
             type: string
             description: Spoken summary to announce before running the shortcut

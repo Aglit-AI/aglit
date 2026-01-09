@@ -112,5 +112,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "search {query} on yahoo",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "latest news on yahoo",
+      "fixedInputs": {
+        "action": "latest_news"
+      }
+    },
+    {
+      "utterance": "top news on yahoo",
+      "fixedInputs": {
+        "action": "latest_news"
+      }
+    },
+    {
+      "utterance": "open yahoo",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open yahoo on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "yahoo.com"
 }

@@ -104,5 +104,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "latest news on fox news",
+      "fixedInputs": {
+        "action": "latest_news"
+      }
+    },
+    {
+      "utterance": "top news on fox news",
+      "fixedInputs": {
+        "action": "latest_news"
+      }
+    },
+    {
+      "utterance": "headlines on fox news",
+      "fixedInputs": {
+        "action": "latest_news"
+      }
+    },
+    {
+      "utterance": "open fox news",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open fox news on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "foxnews.com"
 }

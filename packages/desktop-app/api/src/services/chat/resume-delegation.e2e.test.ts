@@ -1,5 +1,5 @@
 import fetch from 'node-fetch';
-import { createIpcFetch } from '@aglit-ai/sdk';
+import { executeTool } from '@aglit-ai/sdk';
 
 /**
  * Comprehensive API test for resume delegation workflow
@@ -10,7 +10,6 @@ import { createIpcFetch } from '@aglit-ai/sdk';
 const BASE_URL = 'http://localhost:8081';
 const USER_ID = 'default-user';
 const AGENT_ID = 'default-agent';
-const ipcFetch = createIpcFetch();
 
 interface ApiResponse<T = any> {
   success?: boolean;
@@ -155,21 +154,24 @@ class ResumeApiTest {
       this.log(`🔧 Executing tool: ${execution.toolName} with args: ${JSON.stringify(execution.arguments).substring(0, 100)}...`);
 
       try {
-        const response = await ipcFetch(
-          `http://ipc/agents/${encodeURIComponent(AGENT_ID)}/tools/execute`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+        const { data: toolResponse } = await executeTool({
+          agentId: AGENT_ID,
+          request: {
+            params: {
+              name: execution.toolName,
+              arguments: {
+                ...execution.arguments,
+                x_aglit_tool_reason: 'Test: Execute pending tool',
+              },
+            },
+            _meta: {
+              sessionId: this.chatId,
               chatId: this.chatId,
               messageId: latestMessage.id,
               toolExecutionId: execution.id,
-              toolName: execution.toolName,
-              arguments: execution.arguments,
-            }),
-          }
-        );
-        const toolResponse = await response.json();
+            },
+          },
+        });
         if (toolResponse?.error) {
           throw new Error(toolResponse.error.message || JSON.stringify(toolResponse.error));
         }
@@ -178,9 +180,9 @@ class ResumeApiTest {
         this.toolExecutions.push(execution);
 
         // Check if this is a delegation tool
-        if (execution.toolName === 'delegate' && (toolResponse.data as any)?.delegatedChatId) {
-          this.delegatedChats.push((toolResponse.data as any).delegatedChatId);
-          this.log(`🎯 Delegation created: ${(toolResponse.data as any).delegatedChatId}`);
+        if (execution.toolName === 'delegate' && (toolResponse as any)?.data?.delegatedChatId) {
+          this.delegatedChats.push((toolResponse as any).data.delegatedChatId);
+          this.log(`🎯 Delegation created: ${(toolResponse as any).data.delegatedChatId}`);
         }
 
       } catch (error) {

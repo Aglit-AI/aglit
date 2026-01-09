@@ -107,5 +107,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "search {query} on amazon",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "shop for {query} on amazon",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "buy {query} on amazon",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "open amazon",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open amazon on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "amazon.com"
 }

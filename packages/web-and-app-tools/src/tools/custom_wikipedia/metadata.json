@@ -107,5 +107,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "search {query} on wikipedia",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "wikipedia {query}",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "look up {query} on wikipedia",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "open wikipedia",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open wikipedia on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "wikipedia.org"
 }

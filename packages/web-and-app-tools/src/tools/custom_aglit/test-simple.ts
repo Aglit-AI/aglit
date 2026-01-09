@@ -1,42 +1,30 @@
 #!/usr/bin/env npx tsx
 /**
- * Minimal IPC test
+ * Minimal test - tests that p1_desktop tool works via SDK
  */
-import { createIpcFetch } from '@aglit-ai/sdk';
-
-const ipcFetch = createIpcFetch({ timeoutMs: 30000 });
+import { executeTool } from '@aglit-ai/sdk';
 
 async function main() {
   console.log('Starting simple test...');
-  console.log('Making IPC request...');
+  console.log('Calling p1_desktop via SDK...');
 
-  const request = {
-    jsonrpc: '2.0' as const,
-    id: `test-${Date.now()}`,
-    params: {
-      name: 'p1_desktop',
-      arguments: {
-        action: 'open',
-        appId: 'com.github.Electron',
-        x_aglit_tool_reason: 'Test',
+  const result = await executeTool({
+    agentId: 'root-agent',
+    request: {
+      params: {
+        name: 'p1_desktop',
+        arguments: {
+          action: 'open',
+          appId: 'com.github.Electron',
+          x_aglit_tool_reason: 'Test: open Electron app',
+        },
       },
+      _meta: { sessionId: 'test-simple' },
     },
-    context: {
-      sessionId: 'test-simple',
-      agentId: 'root-agent',
-    },
-  };
-
-  const response = await ipcFetch('http://localhost/agents/root-agent/tools/execute', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
   });
 
-  console.log('Response status:', response.status);
-  const data = await response.json();
   console.log('Success!');
-  console.log('Result:', JSON.stringify(data, null, 2).slice(0, 500));
+  console.log('Result:', JSON.stringify(result.data, null, 2).slice(0, 500));
 }
 
 main().catch(e => {

@@ -145,12 +145,12 @@ describe('Tool Template Tests', () => {
 
     // Verify package.json has SDK dependency
     const packageJson = JSON.parse(fs.readFileSync(path.join(toolPath, 'package.json'), 'utf-8'));
-    expect(packageJson.dependencies?.['@aglit-ai/sdk-typescript']).toBeTruthy();
+    expect(packageJson.dependencies?.['@aglit-ai/sdk']).toBeTruthy();
     console.log('   ✅ SDK dependency present in package.json');
 
     // Verify index.ts imports SDK
     const indexTs = fs.readFileSync(path.join(toolPath, 'src', 'index.ts'), 'utf-8');
-    expect(indexTs).toContain('@aglit-ai/sdk-typescript');
+    expect(indexTs).toContain('@aglit-ai/sdk');
     expect(indexTs).toContain('>>> START: YOUR TOOL LOGIC');
     expect(indexTs).toContain('<<< END: YOUR TOOL LOGIC');
     console.log('   ✅ index.ts has SDK import and markers');

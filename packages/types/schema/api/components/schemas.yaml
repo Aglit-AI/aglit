@@ -131,6 +131,22 @@ components:
         details:
           type: string
 
+    SampleUtteranceConfig:
+      type: object
+      description: Configuration for a sample utterance shortcut
+      required: [utterance]
+      properties:
+        utterance:
+          type: string
+          description: 'The trigger phrase (can include slot placeholders like play {query} on spotify)'
+        fixedInputs:
+          type: object
+          additionalProperties: true
+          description: 'Fixed arguments to pass to the tool (e.g., action: play)'
+        toolName:
+          type: string
+          description: Tool name to invoke (required for agent-level shortcuts, optional for tool-level)
+
     # MCP Tool Execution schemas
     CallToolRequest:
       type: object
@@ -796,8 +812,8 @@ components:
         sampleUtterances:
           type: array
           items:
-            type: string
-          description: Exact phrases that should instantly trigger this tool for the agent.
+            $ref: '#/components/schemas/SampleUtteranceConfig'
+          description: Shortcut phrases that instantly trigger a tool (with optional fixedInputs and toolName)
         spokenOverview:
           type: string
           description: Spoken summary to announce before running the shortcut.
@@ -1402,7 +1418,7 @@ components:
         sampleUtterances:
           type: array
           items:
-            type: string
+            $ref: '#/components/schemas/SampleUtteranceConfig'
         inputSchema:
           type: object
           additionalProperties: true
@@ -1516,7 +1532,7 @@ components:
         sampleUtterances:
           type: array
           items:
-            type: string
+            $ref: '#/components/schemas/SampleUtteranceConfig'
         type:
           type: string
         autoExecute:

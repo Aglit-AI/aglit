@@ -22,7 +22,7 @@ import WebSocket from 'ws';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { createIpcFetch } from '@aglit-ai/sdk';
+import { executeTool } from '@aglit-ai/sdk';
 
 // Configuration
 const CONFIG = {
@@ -30,7 +30,6 @@ const CONFIG = {
   wsUrl: process.env.AGLIT_WS_URL || 'ws://localhost:49217',
   agentId: 'root-agent',
 };
-const ipcFetch = createIpcFetch();
 
 // Test audio directory
 const VOICE_DEBUG_DIR = path.join(
@@ -257,12 +256,9 @@ async function testTTSLatency(
   const startTime = Date.now();
 
   try {
-    const response = await ipcFetch(
-      `http://ipc/agents/${encodeURIComponent(CONFIG.agentId)}/tools/execute`,
-      {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const { data: payload, response } = await executeTool({
+      agentId: CONFIG.agentId,
+      request: {
         params: {
           name: 'p1_avatar',
           arguments: {
@@ -273,17 +269,14 @@ async function testTTSLatency(
           },
         },
         _meta: { sessionId: 'hidden' },
-      }),
-    }
-    );
+      },
+    });
 
     const latency = Date.now() - startTime;
 
     if (!response.ok) {
       return { latencyMs: latency, error: `HTTP ${response.status}` };
     }
-
-    const payload = await response.json();
 
     // Handle JSON-RPC error response
     if (payload?.error) {

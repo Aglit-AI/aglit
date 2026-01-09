@@ -97,6 +97,11 @@ const resolvePointer = (spec: any, pointer: string) => {
   return parts.reduce((acc, key) => (acc && acc[key] !== undefined ? acc[key] : undefined), spec);
 };
 
+type SampleUtteranceConfig = {
+  utterance: string;
+  fixedInputs?: Record<string, unknown>;
+};
+
 const buildMetadata = (params: {
   toolId: string;
   name: string;
@@ -106,6 +111,7 @@ const buildMetadata = (params: {
   outputSchema: Record<string, unknown>;
   website?: string;
   appId?: string;
+  sampleUtterances?: SampleUtteranceConfig[];
   entryPoint: string;
   language: string;
 }) => ({
@@ -119,6 +125,9 @@ const buildMetadata = (params: {
   outputSchema: params.outputSchema,
   entryPoint: params.entryPoint,
   language: params.language,
+  ...(params.sampleUtterances && params.sampleUtterances.length > 0
+    ? { sampleUtterances: params.sampleUtterances }
+    : {}),
   ...(params.website ? { website: params.website } : {}),
   ...(params.appId ? { appId: params.appId } : {}),
 });
@@ -220,6 +229,25 @@ const syncSpec = (specPath: string): string => {
     typeof spec['x-tool-app-id'] === 'string' && spec['x-tool-app-id'].trim()
       ? spec['x-tool-app-id'].trim()
       : undefined;
+  const sampleUtterances: SampleUtteranceConfig[] | undefined = Array.isArray(spec['x-tool-sample-utterances'])
+    ? spec['x-tool-sample-utterances']
+        .map((entry: any): SampleUtteranceConfig | null => {
+          if (typeof entry === 'string') {
+            const trimmed = entry.trim();
+            return trimmed ? { utterance: trimmed } : null;
+          }
+          if (entry && typeof entry === 'object' && typeof entry.utterance === 'string') {
+            const trimmed = entry.utterance.trim();
+            if (!trimmed) return null;
+            const fixedInputs = entry.fixedInputs && typeof entry.fixedInputs === 'object' && !Array.isArray(entry.fixedInputs)
+              ? entry.fixedInputs
+              : undefined;
+            return fixedInputs ? { utterance: trimmed, fixedInputs } : { utterance: trimmed };
+          }
+          return null;
+        })
+        .filter((entry: SampleUtteranceConfig | null): entry is SampleUtteranceConfig => entry !== null)
+    : undefined;
 
   const inputPointer =
     typeof spec['x-tool-input-schema'] === 'string'
@@ -267,6 +295,7 @@ const syncSpec = (specPath: string): string => {
     outputSchema: resolvedOutputSchema,
     entryPoint,
     language,
+    ...(sampleUtterances ? { sampleUtterances } : {}),
     ...(website ? { website } : {}),
     ...(appId ? { appId } : {}),
   });

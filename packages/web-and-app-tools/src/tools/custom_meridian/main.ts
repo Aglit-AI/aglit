@@ -18,14 +18,6 @@ type ViewSummary = {
   indexPath?: string;
   indexUri?: string;
   windowId?: string;
-  elements?: VisionElement[];
-};
-
-type VisionElement = {
-  b?: [number, number, number, number];
-  t?: string;
-  l?: string;
-  k?: string;
 };
 
 const DEFAULT_WAIT_MS = 1500;
@@ -129,64 +121,7 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
     indexPath: vision?.indexPath,
     indexUri: vision?.indexUri,
     windowId: window?.windowId || viewResult.windowId,
-    elements: Array.isArray(vision?.e) ? vision.e : [],
   };
-};
-
-const normalizeVisionText = (value?: string): string => {
-  if (!value) return '';
-  return value.toLowerCase().replace(/\s+/g, ' ').trim();
-};
-
-const findVisionElement = (elements: VisionElement[], keywords: string[]): VisionElement | null => {
-  if (!elements.length) return null;
-  const normalizedKeywords = keywords.map(keyword => keyword.toLowerCase());
-
-  let best: { element: VisionElement; score: number } | null = null;
-  for (const element of elements) {
-    const label = normalizeVisionText(element.l);
-    const text = normalizeVisionText(element.t);
-    const combined = `${label} ${text}`.trim();
-    if (!combined) continue;
-    if (!normalizedKeywords.some(keyword => combined.includes(keyword))) continue;
-
-    const bounds = element.b;
-    const area = bounds ? bounds[2] * bounds[3] : 0;
-    const kindBoost = element.k && element.k.toLowerCase().includes('button') ? 5000 : 0;
-    const score = area + kindBoost;
-
-    if (!best || score > best.score) {
-      best = { element, score };
-    }
-  }
-
-  return best ? best.element : null;
-};
-
-const clickElement = async (
-  appId: string,
-  element: VisionElement,
-  reason: string
-): Promise<void> => {
-  if (!element.b) {
-    throw new Error('Vision element missing bounds.');
-  }
-  const [x, y, width, height] = element.b;
-  const clickX = Math.round(x + width / 2);
-  const clickY = Math.round(y + height / 2);
-  await runTool({
-    toolName: 'p1_desktop',
-    args: { action: 'click', appId, x: clickX, y: clickY },
-    reason,
-  });
-};
-
-const typeText = async (appId: string, text: string, reason: string) => {
-  await runTool({
-    toolName: 'p1_desktop',
-    args: { action: 'type', appId, text },
-    reason,
-  });
 };
 
 const performLogin = async (
@@ -194,7 +129,7 @@ const performLogin = async (
   input: NormalizedInput
 ): Promise<{ trace: MeridianAutomationTrace; loggedIn: boolean }> => {
   const trace: MeridianAutomationTrace = {
-    method: 'vision',
+    method: 'js',
     usedVision: false,
     usedJsFocus: false,
     usedJsSubmit: false,
@@ -205,80 +140,122 @@ const performLogin = async (
     return { trace, loggedIn: false };
   }
 
-  // Try to find and fill the login form via JS first
+  // Use JavaScript-only approach for login (less invasive than native click/type)
   const loginScript = `(() => {
-    const emailInput = document.querySelector('input[type="email"], input[name="email"], input[placeholder*="email" i]');
-    const passwordInput = document.querySelector('input[type="password"], input[name="password"]');
-    const submitBtn = document.querySelector('button[type="submit"], input[type="submit"], button:contains("Sign in"), button:contains("Log in")');
+    // Multiple selector strategies for finding email input
+    const emailSelectors = [
+      'input[type="email"]',
+      'input[name="email"]',
+      'input[name="username"]',
+      'input[placeholder*="email" i]',
+      'input[placeholder*="username" i]',
+      'input[autocomplete="email"]',
+      'input[autocomplete="username"]',
+      '#email',
+      '#username',
+      '[data-testid*="email" i]',
+      '[data-testid*="username" i]'
+    ];
 
-    if (emailInput && passwordInput) {
-      emailInput.focus();
-      emailInput.value = ${JSON.stringify(input.email)};
-      emailInput.dispatchEvent(new Event('input', { bubbles: true }));
+    // Multiple selector strategies for finding password input
+    const passwordSelectors = [
+      'input[type="password"]',
+      'input[name="password"]',
+      'input[placeholder*="password" i]',
+      'input[autocomplete="current-password"]',
+      '#password',
+      '[data-testid*="password" i]'
+    ];
 
-      passwordInput.focus();
-      passwordInput.value = ${JSON.stringify(input.password)};
-      passwordInput.dispatchEvent(new Event('input', { bubbles: true }));
+    // Multiple selector strategies for finding submit button
+    const submitSelectors = [
+      'button[type="submit"]',
+      'input[type="submit"]',
+      'button:has-text("Sign in")',
+      'button:has-text("Log in")',
+      'button:has-text("Login")',
+      '[data-testid*="submit" i]',
+      '[data-testid*="login" i]',
+      '[data-testid*="signin" i]',
+      'form button:not([type="button"])'
+    ];
 
-      if (submitBtn) {
-        submitBtn.click();
-        return { success: true, method: 'js' };
+    const findElement = (selectors) => {
+      for (const selector of selectors) {
+        try {
+          const el = document.querySelector(selector);
+          if (el) return el;
+        } catch (e) {
+          // :has-text not supported, try text content match
+        }
       }
+      return null;
+    };
 
-      // Try form submit
-      const form = emailInput.form || passwordInput.form;
-      if (form) {
-        form.submit();
-        return { success: true, method: 'form' };
+    const findSubmitButton = () => {
+      // First try standard selectors
+      const btn = findElement(submitSelectors);
+      if (btn) return btn;
+
+      // Fallback: find button with login-related text
+      const allButtons = Array.from(document.querySelectorAll('button, input[type="submit"]'));
+      for (const button of allButtons) {
+        const text = (button.textContent || '').toLowerCase();
+        if (text.includes('sign in') || text.includes('log in') || text.includes('login') || text.includes('submit')) {
+          return button;
+        }
       }
+      return null;
+    };
 
-      return { success: false, filled: true };
+    const emailInput = findElement(emailSelectors);
+    const passwordInput = findElement(passwordSelectors);
+
+    if (!emailInput || !passwordInput) {
+      return { success: false, error: 'Could not find email or password input' };
     }
-    return { success: false, filled: false };
+
+    // Fill email
+    emailInput.focus();
+    emailInput.value = ${JSON.stringify(input.email)};
+    emailInput.dispatchEvent(new Event('input', { bubbles: true }));
+    emailInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    // Fill password
+    passwordInput.focus();
+    passwordInput.value = ${JSON.stringify(input.password)};
+    passwordInput.dispatchEvent(new Event('input', { bubbles: true }));
+    passwordInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+    // Try to submit
+    const submitBtn = findSubmitButton();
+    if (submitBtn) {
+      submitBtn.click();
+      return { success: true, method: 'button-click' };
+    }
+
+    // Try form submit
+    const form = emailInput.form || passwordInput.form;
+    if (form) {
+      form.submit();
+      return { success: true, method: 'form-submit' };
+    }
+
+    // Try Enter key on password field
+    passwordInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    return { success: true, method: 'enter-key' };
   })()`;
 
   const jsResult = await runBrowserScript(nav.windowId, loginScript, 'Fill login form via JS');
+
   if (jsResult?.success) {
     trace.usedJsSubmit = true;
-    trace.method = 'js-submit';
+    trace.method = `js-${jsResult.method || 'submit'}`;
     await sleep(input.waitMs);
     return { trace, loggedIn: true };
   }
 
-  // Fall back to vision-based login
-  if (nav.appId) {
-    const view = await captureView(nav.appId, 'Find login form elements');
-
-    // Find and click email input
-    const emailElement = findVisionElement(view.elements || [], ['email', 'username', 'login']);
-    if (emailElement) {
-      await clickElement(nav.appId, emailElement, 'Click email input');
-      await sleep(300);
-      await typeText(nav.appId, input.email, 'Type email');
-      trace.usedVision = true;
-    }
-
-    // Find and click password input
-    const passwordElement = findVisionElement(view.elements || [], ['password']);
-    if (passwordElement) {
-      await clickElement(nav.appId, passwordElement, 'Click password input');
-      await sleep(300);
-      await typeText(nav.appId, input.password, 'Type password');
-      trace.usedVision = true;
-    }
-
-    // Find and click submit button
-    const submitElement = findVisionElement(view.elements || [], ['sign in', 'log in', 'submit', 'continue']);
-    if (submitElement) {
-      await clickElement(nav.appId, submitElement, 'Click login button');
-      trace.usedVision = true;
-      trace.method = 'vision';
-      await sleep(input.waitMs);
-      return { trace, loggedIn: true };
-    }
-  }
-
-  trace.notes = 'Could not find login form elements.';
+  trace.notes = jsResult?.error || 'Could not find or fill login form elements.';
   return { trace, loggedIn: false };
 };
 
@@ -287,67 +264,70 @@ const performDownload = async (
   input: NormalizedInput
 ): Promise<{ trace: MeridianAutomationTrace; downloadStarted: boolean }> => {
   const trace: MeridianAutomationTrace = {
-    method: 'vision',
+    method: 'js',
     usedVision: false,
     usedJsFocus: false,
     usedJsSubmit: false,
   };
 
-  // Try to find and click download button via JS first
+  // Use JavaScript-only approach for download (less invasive than native clicks)
   const downloadScript = `(() => {
-    const downloadBtn = document.querySelector(
-      'a[download], ' +
-      'button[data-action="download"], ' +
-      'a[href*="download"], ' +
-      'button:contains("Download"), ' +
-      '[aria-label*="download" i], ' +
-      '.download-button, ' +
-      '#download-btn'
-    );
+    // Multiple selector strategies for finding download button
+    const downloadSelectors = [
+      'a[download]',
+      'button[data-action="download"]',
+      'a[href*="download"]',
+      '[aria-label*="download" i]',
+      '.download-button',
+      '#download-btn',
+      '[data-testid*="download" i]',
+      'button[data-download]',
+      'a[data-download]'
+    ];
 
-    if (downloadBtn) {
-      downloadBtn.click();
-      return { success: true, method: 'js' };
-    }
-
-    // Look for any button or link with download text
-    const allButtons = Array.from(document.querySelectorAll('button, a'));
-    for (const btn of allButtons) {
-      const text = btn.textContent?.toLowerCase() || '';
-      const ariaLabel = btn.getAttribute('aria-label')?.toLowerCase() || '';
-      if (text.includes('download') || ariaLabel.includes('download')) {
-        btn.click();
-        return { success: true, method: 'js-text-match' };
+    // Try standard selectors first
+    for (const selector of downloadSelectors) {
+      try {
+        const btn = document.querySelector(selector);
+        if (btn && btn instanceof HTMLElement) {
+          btn.click();
+          return { success: true, method: 'selector', selector };
+        }
+      } catch (e) {
+        // Continue to next selector
       }
     }
 
-    return { success: false };
+    // Look for any button or link with download text
+    const allButtons = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+    for (const btn of allButtons) {
+      const text = (btn.textContent || '').toLowerCase();
+      const ariaLabel = (btn.getAttribute('aria-label') || '').toLowerCase();
+      const title = (btn.getAttribute('title') || '').toLowerCase();
+
+      if (text.includes('download') || ariaLabel.includes('download') || title.includes('download') ||
+          text.includes('export') || ariaLabel.includes('export') || title.includes('export')) {
+        if (btn instanceof HTMLElement) {
+          btn.click();
+          return { success: true, method: 'text-match' };
+        }
+      }
+    }
+
+    return { success: false, error: 'Could not find download button' };
   })()`;
 
   const jsResult = await runBrowserScript(nav.windowId, downloadScript, 'Click download button via JS');
+
   if (jsResult?.success) {
     trace.usedJsSubmit = true;
-    trace.method = 'js-submit';
+    trace.method = `js-${jsResult.method || 'click'}`;
     trace.notes = `Download initiated via ${jsResult.method}`;
     await sleep(input.waitMs);
     return { trace, downloadStarted: true };
   }
 
-  // Fall back to vision-based download
-  if (nav.appId) {
-    const view = await captureView(nav.appId, 'Find download button');
-
-    const downloadElement = findVisionElement(view.elements || [], ['download', 'export', 'save']);
-    if (downloadElement) {
-      await clickElement(nav.appId, downloadElement, 'Click download button');
-      trace.usedVision = true;
-      trace.method = 'vision';
-      await sleep(input.waitMs);
-      return { trace, downloadStarted: true };
-    }
-  }
-
-  trace.notes = 'Could not find download button.';
+  trace.notes = jsResult?.error || 'Could not find download button.';
   return { trace, downloadStarted: false };
 };
 

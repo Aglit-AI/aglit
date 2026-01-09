@@ -1,11 +1,14 @@
 #!/usr/bin/env node
+/**
+ * Deploy script for @aglit-ai/sdk
+ *
+ * Usage: node scripts/deploy.js
+ */
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const tsPkg = path.join(root, 'typescript');
-const jsPkg = path.join(root, 'javascript');
 
 function run(cmd, args, opts = {}) {
   const res = spawnSync(cmd, args, { stdio: 'inherit', ...opts });
@@ -19,56 +22,42 @@ function bumpPatch(version) {
   return parts.join('.');
 }
 
-function setPackageJsonVersion(pkgPath, version) {
-  const pkgFile = path.join(pkgPath, 'package.json');
-  const raw = fs.readFileSync(pkgFile, 'utf8');
-  const data = JSON.parse(raw);
-  data.version = version;
-  fs.writeFileSync(pkgFile, JSON.stringify(data, null, 2) + '\n', 'utf8');
-}
-
 function main() {
-  // Regenerate TypeScript and JavaScript clients before publishing
-  const langs = ['typescript', 'javascript'].join(',');
-
-  const genStatus = run(
-    'node',
-    ['scripts/generate-clients.js', '--run', '--langs', langs, '--runner', 'openapi-generator'],
-    {
-      cwd: root,
-    }
-  );
-  if (genStatus !== 0) {
-    process.exit(genStatus);
+  // Build first
+  console.log('[deploy] Building @aglit-ai/sdk...');
+  const buildStatus = run('npm', ['run', 'build'], { cwd: root });
+  if (buildStatus !== 0) {
+    console.error('[deploy] Build failed');
+    process.exit(buildStatus);
   }
 
+  // Ensure npm auth
   const authScript = path.join(__dirname, 'ensure-auth.js');
-  const authStatus = run('node', [authScript], { cwd: root });
-  if (authStatus !== 0) {
-    process.exit(authStatus);
-  }
-
-  // Auto-bump versions
-  const currentTs =
-    JSON.parse(fs.readFileSync(path.join(tsPkg, 'package.json'), 'utf8')).version || '0.0.0';
-  const nextVersion = bumpPatch(currentTs);
-  setPackageJsonVersion(tsPkg, nextVersion);
-  setPackageJsonVersion(jsPkg, nextVersion);
-
-  const packagesToPublish = [
-    { cwd: tsPkg, label: '@aglit-ai/sdk-typescript', version: nextVersion },
-    { cwd: jsPkg, label: '@aglit-ai/sdk-javascript', version: nextVersion },
-  ];
-
-  for (const pkg of packagesToPublish) {
-    console.log(`[deploy] Publishing ${pkg.label} (v${pkg.version}) ...`);
-    const status = run('npm', ['publish', '--access', 'public'], { cwd: pkg.cwd });
-    if (status !== 0) {
-      process.exit(status);
+  if (fs.existsSync(authScript)) {
+    const authStatus = run('node', [authScript], { cwd: root });
+    if (authStatus !== 0) {
+      process.exit(authStatus);
     }
   }
 
-  console.log('[deploy] TypeScript and JavaScript SDKs published successfully.');
+  // Read current version and bump patch
+  const pkgFile = path.join(root, 'package.json');
+  const pkgData = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+  const currentVersion = pkgData.version || '0.1.0';
+  const nextVersion = bumpPatch(currentVersion);
+
+  // Update version
+  pkgData.version = nextVersion;
+  fs.writeFileSync(pkgFile, JSON.stringify(pkgData, null, 2) + '\n', 'utf8');
+
+  console.log(`[deploy] Publishing @aglit-ai/sdk (v${nextVersion})...`);
+  const status = run('npm', ['publish', '--access', 'public'], { cwd: root });
+  if (status !== 0) {
+    console.error('[deploy] Publish failed');
+    process.exit(status);
+  }
+
+  console.log('[deploy] @aglit-ai/sdk published successfully.');
 }
 
 main();

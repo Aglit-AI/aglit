@@ -1,3 +1,5 @@
+import type { SampleUtteranceConfig } from '@aglit-ai/types';
+
 const FILLER_TOKENS = new Set([
   'a',
   'an',
@@ -145,29 +147,66 @@ export const getSampleUtteranceTokenDelta = (input: string, sample: string): num
   return inputTokens.length - sampleTokens.length;
 };
 
-export const normalizeSampleUtterances = (input: unknown): string[] => {
+// Re-export for convenience
+export type { SampleUtteranceConfig };
+
+/**
+ * Normalize sample utterances to SampleUtteranceConfig[].
+ * Accepts either string[] or SampleUtteranceConfig[] (or mixed) as input.
+ */
+export const normalizeSampleUtterances = (input: unknown): SampleUtteranceConfig[] => {
   if (!Array.isArray(input)) {
     return [];
   }
 
   const seen = new Set<string>();
-  const normalized: string[] = [];
+  const normalized: SampleUtteranceConfig[] = [];
 
   input.forEach(entry => {
-    if (typeof entry !== 'string') {
+    let utterance: string | null = null;
+    let fixedInputs: Record<string, unknown> | undefined;
+    let toolName: string | undefined;
+
+    if (typeof entry === 'string') {
+      utterance = entry.trim();
+    } else if (entry && typeof entry === 'object') {
+      const rawUtterance = (entry as { utterance?: unknown }).utterance;
+      if (typeof rawUtterance === 'string') {
+        utterance = rawUtterance.trim();
+      }
+      const rawFixedInputs = (entry as { fixedInputs?: unknown }).fixedInputs;
+      if (rawFixedInputs && typeof rawFixedInputs === 'object' && !Array.isArray(rawFixedInputs)) {
+        fixedInputs = rawFixedInputs as Record<string, unknown>;
+      }
+      const rawToolName = (entry as { toolName?: unknown }).toolName;
+      if (typeof rawToolName === 'string' && rawToolName.trim()) {
+        toolName = rawToolName.trim();
+      }
+    }
+
+    if (!utterance) {
       return;
     }
-    const trimmed = entry.trim();
-    if (!trimmed) {
-      return;
-    }
-    const key = normalizeSampleUtterance(trimmed);
+
+    const key = normalizeSampleUtterance(utterance);
     if (!key || seen.has(key)) {
       return;
     }
     seen.add(key);
-    normalized.push(trimmed);
+
+    const config: SampleUtteranceConfig = { utterance };
+    if (fixedInputs) config.fixedInputs = { ...fixedInputs };
+    if (toolName) config.toolName = toolName;
+    normalized.push(config);
   });
 
   return normalized;
+};
+
+/**
+ * Extract just the utterance strings from SampleUtteranceConfig[].
+ * Useful for backward compatibility where only string[] is needed.
+ */
+export const extractUtteranceStrings = (configs: SampleUtteranceConfig[]): string[] => {
+  return configs.map(config => config.utterance);
 };

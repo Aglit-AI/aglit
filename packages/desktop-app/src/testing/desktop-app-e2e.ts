@@ -7,10 +7,9 @@ import fetch from 'node-fetch';
 import { execFileSync } from 'child_process';
 import {
   ElectronApplication,
-  expect,
   _electron as electron,
 } from '@playwright/test';
-import { createIpcFetch } from '@aglit-ai/sdk';
+import { executeTool } from '@aglit-ai/sdk';
 
 const resolveRepoRoot = (): string => {
   const visited: string[] = [];
@@ -38,7 +37,6 @@ const resolveRepoRoot = (): string => {
 };
 
 export const AGENT_ID = 'software-engineer-agent';
-const ipcFetch = createIpcFetch();
 
 export const delay = (ms: number) =>
   new Promise(resolve => setTimeout(resolve, ms));
@@ -246,16 +244,17 @@ export const callTool = async ({
   args?: Record<string, unknown>;
   meta?: Record<string, unknown>;
   context?: Record<string, unknown>;
+  baseUrl?: string;
 }) => {
-  const response = await ipcFetch(`http://ipc/agents/${encodeURIComponent(agentId)}/tools/execute`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const { data } = await executeTool({
+    agentId,
+    request: {
       jsonrpc: '2.0',
       id: `${toolName}-${Date.now()}`,
       params: {
         name: toolName,
         arguments: {
+          x_aglit_tool_reason: `E2E Test: ${toolName}`,
           ...(args ?? {}),
         },
         ...(context ? { context } : {}),
@@ -264,21 +263,21 @@ export const callTool = async ({
         sessionId,
         conversationSessionId: sessionId,
         stream: false,
-        agentVersion: 'latest',
         ...(meta ?? {}),
       },
-    }),
+    },
   });
 
-  const payload = await response.json();
-  expect(response.status, JSON.stringify(payload, null, 2)).toBe(200);
+  const payload = data;
   if (payload?.error) {
     throw new Error(`Tool execution failed: ${JSON.stringify(payload.error)}`);
   }
-  if (payload?.result?.isError) {
+  const result = payload?.result as Record<string, unknown> | undefined;
+  if (result?.isError) {
+    const content = result?.content as Array<{ text?: string }> | undefined;
     throw new Error(
       `Tool reported error: ${
-        payload.result?.content?.[0]?.text ?? JSON.stringify(payload.result)
+        content?.[0]?.text ?? JSON.stringify(result)
       }`,
     );
   }

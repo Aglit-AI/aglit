@@ -112,5 +112,56 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
-  "website": "spotify.com"
+  "sampleUtterances": [
+    {
+      "utterance": "play music",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "play music on spotify",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "play on spotify",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "play spotify",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "play {query} on spotify",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "search {query} on spotify",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "open spotify",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open spotify on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
+  "website": "spotify.com",
+  "appId": "com.spotify.client"
 }

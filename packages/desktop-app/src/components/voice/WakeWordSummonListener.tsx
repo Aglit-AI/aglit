@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { typedApi } from '@/api/desktop-api';
 import { useAudioRecorder, type VoiceEvent } from '@/hooks/useAudioRecorder';
-import { streamProviderInvocation } from '@/hooks/useProviderInvocationStream';
 import { useToast } from '@/hooks/useToast';
 import { useAgentStore, type Agent } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
@@ -209,23 +208,13 @@ export function WakeWordSummonListener() {
           return;
         }
 
+        // Queue the message for ChatDialog to dispatch after overlay loads
+        // This ensures filler phrases are played and the UI is ready
         if (summonMessage) {
           const voiceSessionStore = useVoiceSessionStore.getState();
           voiceSessionStore.queueWakeWordMessage(init.sessionId, summonMessage);
-          voiceSessionStore.setWakeWordMessageDispatched(init.sessionId, true);
-          void streamProviderInvocation({
-            agentId: target.id,
-            body: {
-              query: summonMessage,
-              sessionId: init.sessionId,
-              enableBrowserStream: true,
-              enableDesktopStream: true,
-              enableBrowserStreaming: true,
-              enableDesktopStreaming: true,
-              voiceMode: true,
-            },
-            onEvent: () => undefined,
-          });
+          // Don't set dispatched=true - let ChatDialog handle the invocation
+          // so filler phrases can be triggered properly
         }
 
         const avatarMode = (window as any).electronAPI?.avatarMode;
@@ -264,7 +253,7 @@ export function WakeWordSummonListener() {
   } = useAudioRecorder({
     sessionId: LISTENER_SESSION_ID,
     agentId: 'root-agent',
-    agentName: 'Wake Word Listener',
+    agentName: undefined, // Don't set - canonical wake word comes from wakeWords list
     serverLoop: false,
     enableIntentClassification: false,
     wakeWords: wakeWordData.wakeWords,

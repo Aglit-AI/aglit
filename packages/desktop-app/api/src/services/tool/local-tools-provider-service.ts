@@ -33,7 +33,7 @@ import {
 } from './tool-provider-types';
 import type { ToolsProviderService } from './tools-provider-service';
 import { PathManager } from '../../utils/path-manager';
-import { normalizeSampleUtterances } from './sample-utterance-utils';
+import { normalizeSampleUtterances, SampleUtteranceConfig } from './sample-utterance-utils';
 
 type StoredToolDefinition = {
   id: string;
@@ -43,7 +43,7 @@ type StoredToolDefinition = {
   appId?: string;
   website?: string;
   categories: string[];
-  sampleUtterances?: string[];
+  sampleUtterances?: SampleUtteranceConfig[];
   inputSchema: ExtendedJSONSchema;
   outputSchema: ExtendedJSONSchema;
   type: 'script' | 'actions';
@@ -250,6 +250,7 @@ interface ActionToolMetadata {
   language: string;
   website?: string;
   appId?: string;
+  sampleUtterances?: SampleUtteranceConfig[];
 }
 
 @singleton()
@@ -408,6 +409,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           inputSchema: metadata.inputSchema,
           outputSchema: metadata.outputSchema,
           type: 'script',
+          ...(Array.isArray(metadata.sampleUtterances)
+            ? { sampleUtterances: metadata.sampleUtterances }
+            : {}),
           appId: metadata.appId,
           website: metadata.website,
         },
