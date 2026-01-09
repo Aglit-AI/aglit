@@ -14,6 +14,7 @@ import {
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { LocalToolsProviderService } from '../../local-tools-provider-service';
+import { ToolMetricsService } from '../../tool-metrics-service';
 import { CustomTool, CUSTOM_TOOL_ID } from './custom-tool';
 
 /**
@@ -28,10 +29,12 @@ export class CustomProvider implements FirstPartyToolProvider {
 
   constructor(
     @inject(LocalToolsProviderService)
-    private localToolsProviderService: LocalToolsProviderService
+    private localToolsProviderService: LocalToolsProviderService,
+    @inject(ToolMetricsService)
+    private toolMetricsService: ToolMetricsService
   ) {
     // Register the custom tool
-    const customTool = new CustomTool(this.localToolsProviderService);
+    const customTool = new CustomTool(this.localToolsProviderService, this.toolMetricsService);
     this.tools.set(CUSTOM_TOOL_ID, customTool);
 
     logger.log(

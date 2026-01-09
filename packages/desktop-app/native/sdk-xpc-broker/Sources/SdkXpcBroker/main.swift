@@ -295,11 +295,13 @@ private func loadTrustedApps() -> [TrustedAppEntry] {
 private func isTrusted(teamId: String, bundleId: String, executablePath: String?) -> Bool {
   let normalizedPath = executablePath.map { normalizePath($0) }
   return loadTrustedApps().contains(where: { entry in
+    if let entryPath = entry.executablePath, let normalized = normalizedPath {
+      if normalizePath(entryPath) == normalized {
+        return true
+      }
+    }
     if !entry.teamId.isEmpty && !entry.bundleId.isEmpty {
       return entry.teamId == teamId && entry.bundleId == bundleId
-    }
-    if let entryPath = entry.executablePath, let normalized = normalizedPath {
-      return normalizePath(entryPath) == normalized
     }
     return false
   })

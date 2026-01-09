@@ -248,6 +248,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         examplePhrases?: string[];
         examplePhraseTagFilter?: string | string[];
         skipMinimize?: boolean;
+        skipIntroPhrase?: boolean;
+        summonMessage?: string;
       }
     ) =>
       ipcRenderer.invoke('avatar-mode:enable', {
@@ -259,6 +261,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         examplePhrases: initialData?.examplePhrases,
         examplePhraseTagFilter: initialData?.examplePhraseTagFilter,
         skipMinimize: initialData?.skipMinimize,
+        skipIntroPhrase: initialData?.skipIntroPhrase,
+        summonMessage: initialData?.summonMessage,
       }),
     updateSession: (agentId: string, sessionId: string) =>
       ipcRenderer.invoke('avatar-mode:update-session', { agentId, sessionId }),

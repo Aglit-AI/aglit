@@ -55,10 +55,24 @@ p1_custom:
           action:
             type: string
             const: describe
-            description: Get descriptions of all available custom tools
+            description: Get descriptions of available custom tools (paginated)
           category:
             type: string
             description: Optional category filter (e.g., "Browser", "App", "Shell")
+          search:
+            type: string
+            description: Search tools by name or description
+          limit:
+            type: number
+            default: 15
+            minimum: 1
+            maximum: 100
+            description: Maximum number of tools to return (default 15, max 100)
+          offset:
+            type: number
+            default: 0
+            minimum: 0
+            description: Number of tools to skip for pagination
           verbose:
             type: boolean
             default: false
@@ -169,7 +183,7 @@ p1_custom:
 
       DescribeOutput:
         type: object
-        required: [action, success, tools, description]
+        required: [action, success, tools, description, totalCount, limit, offset, hasMore]
         properties:
           action:
             type: string
@@ -179,14 +193,24 @@ p1_custom:
             const: true
           description:
             type: string
-            description: Human-readable description of all tools
+            description: Human-readable description of tools (with pagination hints)
           tools:
             type: array
             items:
               $ref: '#/$defs/ToolDescriptionDef'
+            description: Paginated list of tools (sorted by most recently used)
           totalCount:
             type: number
-            description: Total number of custom tools available
+            description: Total number of custom tools matching filters
+          limit:
+            type: number
+            description: Number of tools requested per page
+          offset:
+            type: number
+            description: Number of tools skipped (for pagination)
+          hasMore:
+            type: boolean
+            description: Whether there are more tools available beyond this page
 
       InvokeOutput:
         type: object

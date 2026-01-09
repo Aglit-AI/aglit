@@ -420,7 +420,7 @@ class MoonshineServer {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(id);
         reject(new Error('Transcription request timeout'));
-      }, 60000); // 1 minute per request
+      }, 300000); // 5 minutes per request // 1 minute per request
 
       this.pendingRequests.set(id, { resolve, reject, timeout });
 
@@ -464,7 +464,7 @@ class MoonshineServer {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(id);
         reject(new Error('Transcription request timeout'));
-      }, 60000);
+      }, 300000); // 5 minutes per request
 
       this.pendingRequests.set(id, { resolve, reject, timeout });
 

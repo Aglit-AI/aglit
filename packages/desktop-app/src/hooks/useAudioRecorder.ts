@@ -911,6 +911,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       ws.onerror = () => {
         setError('WebSocket connection error');
         setIsWebSocketConnected(false);
+        // Note: onclose will also be called after onerror, which handles state reset
       };
 
       ws.onclose = (event: CloseEvent) => {
@@ -921,6 +922,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         if (event.code === 4000) {
           log('Closed for deduplication - not reconnecting');
           shouldReconnectRef.current = false;
+          setRecordingState('idle'); // Reset so WakeWordSummonListener can restart if needed
           return;
         }
 
@@ -932,8 +934,15 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           reconnectTimeoutRef.current = setTimeout(() => {
             if (shouldReconnectRef.current) {
               void connectWebSocket();
+            } else {
+              // Reconnection was cancelled - reset state
+              setRecordingState('idle');
             }
           }, RECONNECT_DELAY_MS);
+        } else {
+          // Exhausted reconnection attempts or not supposed to reconnect
+          log('Not reconnecting - resetting recording state to idle');
+          setRecordingState('idle');
         }
       };
 
@@ -945,6 +954,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       console.error('❌ [connectWebSocket] Failed:', err);
       setError(err.message || 'Failed to connect WebSocket');
       connectingRef.current = false;
+      setRecordingState('idle'); // Reset so caller can retry
     }
   }, [
     agentId,

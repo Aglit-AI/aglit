@@ -21,6 +21,7 @@ import type { ChatUIMode } from '../chat/dialog/types';
 interface WindowedChatAPI {
   exit: () => void;
   minimize: () => void;
+  updateSession: (agentId: string, sessionId: string) => Promise<{ success: boolean }>;
   onInit: (
     callback: (state: {
       agentId: string;
@@ -92,6 +93,22 @@ export function WindowedChatApp() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleMinimize]);
 
+  // Handle session ID change from ChatDialog (when new session created)
+  const handleSessionIdChange = useCallback(
+    (newSessionId: string | null) => {
+      console.log('[WindowedChat] Session ID changed:', newSessionId);
+      setSessionId(newSessionId);
+      if (agentId && newSessionId) {
+        getWindowedChatAPI()
+          ?.updateSession(agentId, newSessionId)
+          .catch(err => {
+            console.warn('[WindowedChat] Failed to update session ID in main process:', err);
+          });
+      }
+    },
+    [agentId]
+  );
+
   // Initialize and listen for events
   useEffect(() => {
     const api = getWindowedChatAPI();
@@ -110,7 +127,20 @@ export function WindowedChatApp() {
         summonMessage: state.summonMessage?.slice(0, 50),
       });
       setAgentId(state.agentId);
-      setSessionId(state.sessionId);
+
+      // If we have a summon message but no session ID, generate one immediately
+      // This ensures the message can be queued and dispatched
+      let effectiveSessionId = state.sessionId;
+      if (!effectiveSessionId && state.summonMessage) {
+        effectiveSessionId = crypto.randomUUID();
+        console.log(
+          '[WindowedChat] Generated temporary session ID for summon:',
+          effectiveSessionId
+        );
+        api.updateSession(state.agentId, effectiveSessionId).catch(console.warn);
+      }
+      setSessionId(effectiveSessionId);
+
       if (state.mode) {
         setMode(state.mode);
         setModeInitialized(true);
@@ -140,8 +170,20 @@ export function WindowedChatApp() {
       if (state.agentId) {
         setAgentId(state.agentId);
       }
-      if (state.sessionId) {
-        setSessionId(state.sessionId);
+      
+      // If we have a summon message but no session ID, generate one immediately
+      let effectiveSessionId = state.sessionId;
+      if (!effectiveSessionId && state.summonMessage && state.agentId) {
+         effectiveSessionId = crypto.randomUUID();
+         console.log(
+          '[WindowedChat] Generated temporary session ID for summon (getState):',
+          effectiveSessionId
+        );
+        api.updateSession(state.agentId, effectiveSessionId).catch(console.warn);
+      }
+      
+      if (effectiveSessionId) {
+        setSessionId(effectiveSessionId);
       }
       // Don't set mode here - only use onInit for mode to avoid race condition
       // where getState returns focused window's mode instead of this window's mode
@@ -201,6 +243,7 @@ export function WindowedChatApp() {
         hideHeader={true}
         examplePhraseTagFilter={examplePhraseTagFilter}
         skipIntroPhrase={skipIntroPhrase}
+        onSessionIdChange={handleSessionIdChange}
       />
     </div>
   );

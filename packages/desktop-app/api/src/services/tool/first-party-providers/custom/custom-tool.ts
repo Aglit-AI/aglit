@@ -10,6 +10,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { LocalToolsProviderService, CustomToolApiModel } from '../../local-tools-provider-service';
+import { ToolMetricsService, ToolMetricsSummary } from '../../tool-metrics-service';
 
 export const CUSTOM_TOOL_ID = 'p1_custom';
 
@@ -63,6 +64,18 @@ export class CustomTool {
         type: 'string',
         description: 'Filter tools by category (for describe action)',
       },
+      search: {
+        type: 'string',
+        description: 'Search tools by name or description (for describe action)',
+      },
+      limit: {
+        type: 'number',
+        description: 'Maximum number of tools to return (default: 15, for describe action)',
+      },
+      offset: {
+        type: 'number',
+        description: 'Number of tools to skip for pagination (default: 0, for describe action)',
+      },
       verbose: {
         type: 'boolean',
         description: 'Include full schemas in describe output',
@@ -79,7 +92,10 @@ export class CustomTool {
     },
   };
 
-  constructor(private localToolsProviderService: LocalToolsProviderService) {}
+  constructor(
+    private localToolsProviderService: LocalToolsProviderService,
+    private toolMetricsService: ToolMetricsService
+  ) {}
 
   async execute(
     args: Record<string, any>,
@@ -107,14 +123,27 @@ export class CustomTool {
   }
 
   /**
-   * Handle describe action - returns descriptions of all custom tools
+   * Handle describe action - returns descriptions of custom tools with pagination
+   * Tools are sorted by most recently used first (based on lastInvocation from metrics)
    */
   private async handleDescribe(args: Record<string, any>): Promise<CallToolResult> {
     const category = args.category as string | undefined;
+    const search = args.search as string | undefined;
+    const limit = Math.min(Math.max((args.limit as number) || 15, 1), 100);
+    const offset = Math.max((args.offset as number) || 0, 0);
     const verbose = args.verbose as boolean | undefined;
 
     try {
       const customTools = await this.localToolsProviderService.getCustomTools();
+      const metrics = await this.toolMetricsService.getAllMetrics();
+
+      // Build a map of toolId -> lastInvocation for sorting
+      const metricsMap = new Map<string, number>();
+      for (const metric of metrics) {
+        if (metric.lastInvocation !== null) {
+          metricsMap.set(metric.toolId, metric.lastInvocation);
+        }
+      }
 
       // Filter by category if specified
       let filteredTools = customTools;
@@ -127,13 +156,43 @@ export class CustomTool {
         );
       }
 
-      // Build tool descriptions
-      const toolDescriptions: ToolDescription[] = filteredTools.map(tool =>
+      // Filter by search term if specified (searches name and description)
+      if (search) {
+        const searchLower = search.toLowerCase();
+        filteredTools = filteredTools.filter(tool => {
+          const name = (tool.tool.name || '').toLowerCase();
+          const description = (tool.tool.description || '').toLowerCase();
+          return name.includes(searchLower) || description.includes(searchLower);
+        });
+      }
+
+      // Sort by most recently used first (tools with metrics first, then by lastInvocation desc)
+      filteredTools.sort((a, b) => {
+        const aLast = metricsMap.get(a.id) ?? 0;
+        const bLast = metricsMap.get(b.id) ?? 0;
+        return bLast - aLast; // Descending order (most recent first)
+      });
+
+      // Track total before pagination
+      const totalCount = filteredTools.length;
+
+      // Apply pagination
+      const paginatedTools = filteredTools.slice(offset, offset + limit);
+
+      // Build tool descriptions (compact format for pagination)
+      const toolDescriptions: ToolDescription[] = paginatedTools.map(tool =>
         this.buildToolDescription(tool, verbose)
       );
 
-      // Generate human-readable description
-      const description = this.generateDescriptionText(toolDescriptions);
+      const hasMore = offset + limit < totalCount;
+
+      // Generate human-readable description with pagination info
+      const description = this.generateDescriptionText(toolDescriptions, {
+        totalCount,
+        limit,
+        offset,
+        hasMore,
+      });
 
       return {
         content: [
@@ -145,7 +204,10 @@ export class CustomTool {
                 success: true,
                 description,
                 tools: toolDescriptions,
-                totalCount: toolDescriptions.length,
+                totalCount,
+                limit,
+                offset,
+                hasMore,
               },
               null,
               2
@@ -294,39 +356,50 @@ export class CustomTool {
   }
 
   /**
-   * Build a tool description object from a CustomToolApiModel
+   * Build a compact tool description object from a CustomToolApiModel
+   * Keeps output small to stay under response size limits
    */
   private buildToolDescription(
     tool: CustomToolApiModel,
     verbose?: boolean
   ): ToolDescription {
+    // Truncate description to first sentence or 100 chars
+    const rawDesc = this.sanitizeText(tool.tool.description || '');
+    const firstSentence = rawDesc.split(/[.!?]\s/)[0];
+    const truncatedDesc = firstSentence.length > 100
+      ? firstSentence.substring(0, 100) + '...'
+      : firstSentence;
+
     const description: ToolDescription = {
       id: tool.id,
-      name: tool.tool.name,
-      description: tool.tool.description || '',
-      categories: tool.tool.categories || [],
+      name: this.sanitizeText(tool.tool.name || ''),
+      description: truncatedDesc,
     };
 
-    // Extract parameters and actions from input schema
-    const inputSchema = tool.tool.inputSchema as Record<string, any> | undefined;
-    if (inputSchema) {
-      // Extract actions if present
-      if (inputSchema.properties?.action?.enum) {
-        description.actions = inputSchema.properties.action.enum;
-      }
+    // Only include categories if verbose
+    if (verbose && tool.tool.categories?.length) {
+      description.categories = tool.tool.categories;
+    }
 
-      // Always extract parameters for LLM to understand how to invoke
+    // Extract actions from input schema (compact: just the enum values)
+    const inputSchema = tool.tool.inputSchema as Record<string, any> | undefined;
+    if (inputSchema?.properties?.action?.enum) {
+      description.actions = inputSchema.properties.action.enum;
+    }
+
+    // Only include parameters in verbose mode (use get_schema for full details)
+    if (verbose && inputSchema) {
       description.parameters = this.extractParameters(inputSchema);
     }
 
-    // Add sample utterances
-    if (Array.isArray(tool.tool.sampleUtterances)) {
-      description.sampleUtterances = tool.tool.sampleUtterances.map(u =>
-        typeof u === 'string' ? u : (u as any).utterance || String(u)
-      );
+    // Skip sample utterances in compact mode
+    if (verbose && Array.isArray(tool.tool.sampleUtterances)) {
+      description.sampleUtterances = tool.tool.sampleUtterances
+        .slice(0, 3)
+        .map(u => typeof u === 'string' ? u : (u as any).utterance || String(u));
     }
 
-    // Add full schemas if verbose
+    // Add full schemas only if verbose
     if (verbose) {
       description.inputSchema = tool.tool.inputSchema as Record<string, any>;
       description.outputSchema = tool.tool.outputSchema as Record<string, any>;
@@ -386,71 +459,46 @@ export class CustomTool {
   }
 
   /**
-   * Generate a human-readable description of all tools
+   * Sanitize text to remove control characters that would break JSON
    */
-  private generateDescriptionText(tools: ToolDescription[]): string {
+  private sanitizeText(text: string): string {
+    // Remove control characters except \t, \n, \r which are valid in JSON strings
+    return text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+  }
+
+  /**
+   * Generate a compact human-readable description of tools
+   */
+  private generateDescriptionText(
+    tools: ToolDescription[],
+    pagination?: { totalCount: number; limit: number; offset: number; hasMore: boolean }
+  ): string {
     if (tools.length === 0) {
       return 'No custom tools available.';
     }
 
-    const lines: string[] = [
-      `# Available Custom Tools (${tools.length} total)`,
-      '',
-      'To invoke a tool, use: `{ "action": "invoke", "x_aglit_tool_name": "<tool_id>", "payload": { ... } }`',
-      '',
-    ];
+    const lines: string[] = [];
 
-    // Group by category
-    const byCategory = new Map<string, ToolDescription[]>();
+    // Simple header with pagination
+    if (pagination) {
+      lines.push(`Custom Tools (${pagination.offset + 1}-${pagination.offset + tools.length} of ${pagination.totalCount}):`);
+      if (pagination.hasMore) {
+        lines.push(`Use offset=${pagination.offset + pagination.limit} for more.`);
+      }
+    } else {
+      lines.push(`Custom Tools (${tools.length}):`);
+    }
+
+    lines.push('');
+
+    // Compact list: id - description [actions]
     for (const tool of tools) {
-      const categories = tool.categories?.length ? tool.categories : ['Uncategorized'];
-      for (const category of categories) {
-        if (!byCategory.has(category)) {
-          byCategory.set(category, []);
-        }
-        byCategory.get(category)!.push(tool);
-      }
+      const actions = tool.actions?.length ? ` [${tool.actions.join(', ')}]` : '';
+      lines.push(`• ${tool.id}: ${tool.description}${actions}`);
     }
 
-    // Generate description by category
-    for (const [category, categoryTools] of byCategory) {
-      lines.push(`## ${category}`);
-      lines.push('');
-
-      for (const tool of categoryTools) {
-        lines.push(`### ${tool.name} (\`${tool.id}\`)`);
-        if (tool.description) {
-          // Truncate long descriptions
-          const desc =
-            tool.description.length > 300
-              ? tool.description.substring(0, 300) + '...'
-              : tool.description;
-          lines.push(desc);
-        }
-
-        if (tool.actions?.length) {
-          lines.push(`**Actions:** \`${tool.actions.join('`, `')}\``);
-        }
-
-        // Always show parameters so LLM knows how to invoke
-        if (tool.parameters?.length) {
-          lines.push('**Parameters:**');
-          for (const param of tool.parameters) {
-            const reqMarker = param.required ? ' (required)' : '';
-            const enumInfo = param.enum ? ` [${param.enum.join(', ')}]` : '';
-            const descInfo = param.description ? ` - ${param.description}` : '';
-            lines.push(`- \`${param.name}\`: ${param.type}${enumInfo}${reqMarker}${descInfo}`);
-          }
-        }
-
-        if (tool.sampleUtterances?.length) {
-          const samples = tool.sampleUtterances.slice(0, 3);
-          lines.push(`**Examples:** "${samples.join('", "')}"`);
-        }
-
-        lines.push('');
-      }
-    }
+    lines.push('');
+    lines.push('Use get_schema for full params. Invoke: { action: "invoke", x_aglit_tool_name: "<id>", payload: {...} }');
 
     return lines.join('\n');
   }

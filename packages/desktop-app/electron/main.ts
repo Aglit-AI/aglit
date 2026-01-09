@@ -1384,15 +1384,13 @@ const startSdkConsentServer = (): void => {
         try {
           await app?.whenReady?.();
           app?.focus?.({ steal: true });
-          const windows = BrowserWindow?.getAllWindows?.() ?? [];
-          windows.forEach((win: any) => {
-            if (typeof win?.show === 'function') {
-              win.show();
+          if (mainWindow) {
+            if (mainWindow.isMinimized?.()) {
+              mainWindow.restore();
             }
-            if (typeof win?.focus === 'function') {
-              win.focus();
-            }
-          });
+            mainWindow.show?.();
+            mainWindow.focus?.();
+          }
         } catch (error) {
           console.warn('⚠️ [LocalSDK] Failed to focus app for consent prompt:', error);
         }
@@ -1400,6 +1398,7 @@ const startSdkConsentServer = (): void => {
         let decision = 'deny';
         try {
           const parentWindow =
+            (mainWindow as any) ||
             (BrowserWindow?.getFocusedWindow?.() as any) ||
             (BrowserWindow?.getAllWindows?.() ?? [])[0];
           const result = await dialog.showMessageBox(parentWindow, {
