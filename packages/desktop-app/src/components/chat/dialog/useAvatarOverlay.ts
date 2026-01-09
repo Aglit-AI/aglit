@@ -134,18 +134,20 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
   // Track whether overlay has been enabled (prevents duplicate enables)
   const avatarOverlayEnabledRef = useRef(false);
 
-  // Start as true if we have Electron overlay - hide dialog immediately
+  // Start as true if we have Electron overlay AND mode is voice - hide dialog immediately
   // But not when skipAutoOverlay is true (e.g., expand from overlay to main app)
+  // Text mode should show the dialog, not the overlay
   const [avatarOverlayActive, setAvatarOverlayActive] = useState(
-    hasElectronOverlay && !skipAutoOverlay
+    hasElectronOverlay && !skipAutoOverlay && mode === 'voice'
   );
 
-  // Enable overlay immediately when dialog opens - no sessionId required
+  // Enable overlay immediately when dialog opens in voice mode - no sessionId required
   // Session will be created lazily when first message is sent
   // Skip when windowed=true (we're already in windowed mode)
+  // Skip for text mode - only auto-enable overlay for voice mode
   useEffect(() => {
-    // Skip if windowed mode (we're already in the overlay), not open, already enabled, or explicitly skipped
-    if (windowed || !isOpen || avatarOverlayEnabledRef.current || skipAutoOverlay) {
+    // Skip if windowed mode (we're already in the overlay), not open, already enabled, explicitly skipped, or text mode
+    if (windowed || !isOpen || avatarOverlayEnabledRef.current || skipAutoOverlay || mode !== 'voice') {
       return;
     }
 
@@ -221,6 +223,18 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
     }
   }, [sessionId, agentId]);
 
+  // Close overlay on unmount (handles key change remounts where isOpen doesn't change)
+  useEffect(() => {
+    return () => {
+      const electronAPI = getElectronAPI();
+      // Only close if we were the ones who enabled it
+      if (avatarOverlayEnabledRef.current && electronAPI?.avatarMode?.disable) {
+        console.log('[useAvatarOverlay] Unmounting, closing overlay for agent:', agentId);
+        electronAPI.avatarMode.disable(agentId).catch(() => {});
+      }
+    };
+  }, [agentId]);
+
   // Reset avatar overlay state when dialog closes/opens
   useEffect(() => {
     if (!isOpen) {
@@ -239,12 +253,13 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
           console.warn('[useAvatarOverlay] Failed to disable overlay on close:', err);
         });
       }
-    } else if (hasElectronOverlay && !skipAutoOverlay) {
-      // When reopening in Electron, hide dialog immediately again
+    } else if (hasElectronOverlay && !skipAutoOverlay && mode === 'voice') {
+      // When reopening in Electron voice mode, hide dialog immediately again
       // But not when skipAutoOverlay is true (e.g., expand from overlay)
+      // Text mode should show the dialog, not the overlay
       setAvatarOverlayActive(true);
     }
-  }, [isOpen, hasElectronOverlay, skipAutoOverlay, sessionId]);
+  }, [isOpen, hasElectronOverlay, skipAutoOverlay, sessionId, mode]);
 
   return {
     hasElectronOverlay,

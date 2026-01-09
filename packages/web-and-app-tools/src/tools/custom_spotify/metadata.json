@@ -1,6 +1,6 @@
 {
   "name": "Spotify",
-  "description": "Action-based automation for open.spotify.com using Aglit browser + desktop tools.",
+  "description": "Control the native Spotify app via AppleScript. Supports open, search, and play actions. For play with a query, searches and plays the first result.",
   "categories": [
     "Web",
     "Streaming"

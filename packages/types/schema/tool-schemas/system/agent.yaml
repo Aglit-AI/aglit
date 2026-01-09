@@ -926,6 +926,9 @@ p1_agent:
           toolName:
             type: string
             description: Tool name to invoke (required for agent-level shortcuts, optional for tool-level)
+          spokenOverview:
+            type: string
+            description: 'Phrase to speak before executing (can reference slots like Searching {query} on Spotify)'
 
       AgentTool:
         type: object

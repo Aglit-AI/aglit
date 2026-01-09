@@ -74,6 +74,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     modelmanagement: 'System',
     terminal: 'Shell',
     mobile: 'App',
+    custom: 'System',
     // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
   };
 
@@ -112,6 +113,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         (await import('./first-party-providers/model-management/model-management-provider'))
           .ModelManagementProvider,
       async () => (await import('./first-party-providers/asset/asset-provider')).AssetProvider,
+      async () =>
+        (await import('./first-party-providers/custom/custom-provider')).CustomProvider,
       // OSA Browser removed - now integrated into unified BrowserProvider
       // The BrowserService automatically delegates to OSA on macOS for no-sandbox profiles
     ];

@@ -1378,10 +1378,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             toolContexts[toolId] ||
             toolContexts[shortcutTool.name || ''] ||
             toolContexts[shortcutTool.id || ''];
+          // Spoken overview precedence: agent-level context > tool-level (from resolution, already slot-substituted)
           const spokenOverview =
-            typeof shortcutContext?.spokenOverview === 'string'
+            typeof shortcutContext?.spokenOverview === 'string' && shortcutContext.spokenOverview.trim()
               ? shortcutContext.spokenOverview.trim()
-              : '';
+              : typeof resolution?.matchedSpokenOverview === 'string'
+                ? resolution.matchedSpokenOverview.trim()
+                : '';
           // Merge fixedInputs: tool-level from resolution, then agent-level from context
           const toolFixedInputs = resolution?.matchedFixedInputs || {};
           const contextFixedInputs =
@@ -1437,35 +1440,32 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               toolReason: `${reasonLabel}: "${query.trim()}"`,
             });
 
+            // Always let the LLM process the shortcut result (success or failure)
+            // This makes outputs more usable and helps debug errors
             const executionFailed = Boolean(execution.error || execution.result?.isError);
+            const content = execution.result?.content;
+            const firstContentText = Array.isArray(content) && content[0] && typeof (content[0] as any).text === 'string'
+              ? (content[0] as any).text
+              : undefined;
+            const resultSummary = executionFailed
+              ? `Error: ${execution.error || firstContentText || 'Unknown error'}`
+              : `Result: ${firstContentText || JSON.stringify(execution.result || {})}`;
+
+            sampleUtteranceCollisionHint =
+              `System: A shortcut was executed for "${query.trim()}" which ran tool "${toolLabel}" (${toolId}) ` +
+              `with args ${JSON.stringify(shortcutArgs)}. ${resultSummary}. ` +
+              `Please provide a helpful response based on this result.`;
+
             if (executionFailed) {
-              // Shortcut execution failed - fall back to normal provider flow
-              // Set a hint so the provider knows what was attempted
-              const content = execution.result?.content;
-              const firstContentText = Array.isArray(content) && content[0] && typeof (content[0] as any).text === 'string'
-                ? (content[0] as any).text
-                : undefined;
-              const errorMsg = execution.error || firstContentText || 'Unknown error';
-              sampleUtteranceCollisionHint =
-                `System: A shortcut was attempted for "${query.trim()}" which tried to execute tool "${toolLabel}" (${toolId}) ` +
-                `with args ${JSON.stringify(shortcutArgs)}, but it failed with error: ${errorMsg}. ` +
-                `Please help the user accomplish their goal using the available tools, and explain what went wrong.`;
               console.warn(
-                `⚠️ [ProviderInvocationRouter] Shortcut execution failed for "${query.trim()}" -> ${toolLabel}: ${errorMsg}, falling back to provider`
+                `⚠️ [ProviderInvocationRouter] Shortcut execution failed for "${query.trim()}" -> ${toolLabel}, LLM will process`
               );
-              // Don't end session - fall through to normal provider flow
             } else {
-              // Shortcut succeeded
-              await finalizeQueuedMessage('completed');
-              safeWrite({
-                type: 'session_stop',
-                sessionId: actualSessionId,
-                agentId,
-                reason: 'sample_utterance',
-              });
-              res.end();
-              return;
+              verboseLog(
+                `✅ [ProviderInvocationRouter] Shortcut succeeded for "${query.trim()}" -> ${toolLabel}, LLM will process`
+              );
             }
+            // Fall through to normal provider flow for LLM to process the result
           } finally {
             unregisterProviderInvocation(registryStreamId, { persist: false });
           }

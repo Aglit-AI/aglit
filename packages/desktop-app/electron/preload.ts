@@ -248,7 +248,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
         examplePhrases?: string[];
         examplePhraseTagFilter?: string | string[];
         skipMinimize?: boolean;
-        pendingMessage?: string; // Wake word summon message to process after overlay loads
       }
     ) =>
       ipcRenderer.invoke('avatar-mode:enable', {
@@ -260,7 +259,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
         examplePhrases: initialData?.examplePhrases,
         examplePhraseTagFilter: initialData?.examplePhraseTagFilter,
         skipMinimize: initialData?.skipMinimize,
-        pendingMessage: initialData?.pendingMessage,
       }),
     updateSession: (agentId: string, sessionId: string) =>
       ipcRenderer.invoke('avatar-mode:update-session', { agentId, sessionId }),

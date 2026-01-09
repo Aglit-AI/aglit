@@ -44,11 +44,14 @@ export interface SampleUtteranceResolution {
   matchedArgs?: Record<string, unknown>;
   /** Fixed inputs from the sample utterance config (e.g., action: "play") */
   matchedFixedInputs?: Record<string, unknown>;
+  /** Spoken overview with slots substituted (e.g., "Playing The Killers on Spotify") */
+  matchedSpokenOverview?: string;
   candidates?: Array<{
     tool: ProviderTool;
     score: number;
     matchType: 'exact' | 'fuzzy' | 'pattern';
     fixedInputs?: Record<string, unknown>;
+    spokenOverview?: string;
   }>;
 }
 
@@ -524,12 +527,14 @@ export class ToolsProviderService {
       matchType: 'exact' | 'pattern';
       args?: Record<string, unknown>;
       fixedInputs?: Record<string, unknown>;
+      spokenOverview?: string;
     }> = [];
     const fuzzyCandidates: Array<{
       tool: ProviderTool;
       score: number;
       matchType: 'fuzzy';
       fixedInputs?: Record<string, unknown>;
+      spokenOverview?: string;
     }> = [];
 
     const MIN_FUZZY_SCORE = 0.92;
@@ -563,11 +568,13 @@ export class ToolsProviderService {
       let exactMatchType: 'exact' | 'pattern' | null = null;
       let exactMatchArgs: Record<string, unknown> | undefined;
       let exactMatchFixedInputs: Record<string, unknown> | undefined;
+      let exactMatchSpokenOverview: string | undefined;
       let bestScore = 0;
       let bestFixedInputs: Record<string, unknown> | undefined;
+      let bestSpokenOverview: string | undefined;
 
       for (const sampleConfig of normalizedSamples) {
-        const { utterance: sample, fixedInputs } = sampleConfig;
+        const { utterance: sample, fixedInputs, spokenOverview } = sampleConfig;
 
         if (sample.includes('{') && sample.includes('}')) {
           const patternArgs = this.matchSampleUtterancePattern(sample, normalized, stripped);
@@ -576,6 +583,7 @@ export class ToolsProviderService {
             exactMatchType = 'pattern';
             exactMatchArgs = patternArgs;
             exactMatchFixedInputs = fixedInputs;
+            exactMatchSpokenOverview = spokenOverview;
             break; // Found exact pattern match
           }
         }
@@ -588,6 +596,7 @@ export class ToolsProviderService {
           exactMatch = true;
           exactMatchType = 'exact';
           exactMatchFixedInputs = fixedInputs;
+          exactMatchSpokenOverview = spokenOverview;
           break; // Found exact match
         }
 
@@ -599,6 +608,7 @@ export class ToolsProviderService {
         if (score > bestScore) {
           bestScore = score;
           bestFixedInputs = fixedInputs;
+          bestSpokenOverview = spokenOverview;
         }
       }
 
@@ -608,6 +618,7 @@ export class ToolsProviderService {
           matchType: exactMatchType ?? 'exact',
           args: exactMatchArgs,
           fixedInputs: exactMatchFixedInputs,
+          spokenOverview: exactMatchSpokenOverview,
         });
         continue;
       }
@@ -618,9 +629,25 @@ export class ToolsProviderService {
           score: bestScore,
           matchType: 'fuzzy',
           fixedInputs: bestFixedInputs,
+          spokenOverview: bestSpokenOverview,
         });
       }
     }
+
+    // Helper to substitute slots in spokenOverview
+    const substituteSlots = (
+      template: string | undefined,
+      args: Record<string, unknown> | undefined
+    ): string | undefined => {
+      if (!template || !args) return template;
+      let result = template;
+      for (const [key, value] of Object.entries(args)) {
+        if (typeof value === 'string') {
+          result = result.replace(new RegExp(`\\{${key}\\}`, 'gi'), value);
+        }
+      }
+      return result;
+    };
 
     if (exactMatches.length > 0) {
       const matchType = exactMatches[0]?.matchType ?? 'exact';
@@ -628,17 +655,22 @@ export class ToolsProviderService {
         exactMatches.length === 1 ? exactMatches[0]?.args : undefined;
       const matchedFixedInputs =
         exactMatches.length === 1 ? exactMatches[0]?.fixedInputs : undefined;
+      const rawSpokenOverview =
+        exactMatches.length === 1 ? exactMatches[0]?.spokenOverview : undefined;
+      const matchedSpokenOverview = substituteSlots(rawSpokenOverview, matchedArgs);
       return {
         normalized: stripped || normalized,
         matches: exactMatches.map(entry => entry.tool),
         matchType,
         matchedArgs,
         matchedFixedInputs,
+        matchedSpokenOverview,
         candidates: exactMatches.map(entry => ({
           tool: entry.tool,
           score: 1,
           matchType: entry.matchType,
           fixedInputs: entry.fixedInputs,
+          spokenOverview: entry.spokenOverview,
         })),
       };
     }
@@ -655,12 +687,15 @@ export class ToolsProviderService {
 
     const matchedFixedInputs =
       topCandidates.length === 1 ? topCandidates[0]?.fixedInputs : undefined;
+    const matchedSpokenOverview =
+      topCandidates.length === 1 ? topCandidates[0]?.spokenOverview : undefined;
 
     return {
       normalized: stripped || normalized,
       matches: topCandidates.map(candidate => candidate.tool),
       matchType: 'fuzzy',
       matchedFixedInputs,
+      matchedSpokenOverview,
       candidates: topCandidates,
     };
   }

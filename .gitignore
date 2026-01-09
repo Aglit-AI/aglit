@@ -188,3 +188,6 @@ packages/public-api/dist-bundle/
 packages/public-api/chat-dist/
 dist-dev/
 coverage/
+
+.gemini/
+gha-creds-*.json

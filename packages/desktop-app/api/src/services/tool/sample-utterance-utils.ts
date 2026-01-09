@@ -166,6 +166,7 @@ export const normalizeSampleUtterances = (input: unknown): SampleUtteranceConfig
     let utterance: string | null = null;
     let fixedInputs: Record<string, unknown> | undefined;
     let toolName: string | undefined;
+    let spokenOverview: string | undefined;
 
     if (typeof entry === 'string') {
       utterance = entry.trim();
@@ -182,6 +183,10 @@ export const normalizeSampleUtterances = (input: unknown): SampleUtteranceConfig
       if (typeof rawToolName === 'string' && rawToolName.trim()) {
         toolName = rawToolName.trim();
       }
+      const rawSpokenOverview = (entry as { spokenOverview?: unknown }).spokenOverview;
+      if (typeof rawSpokenOverview === 'string' && rawSpokenOverview.trim()) {
+        spokenOverview = rawSpokenOverview.trim();
+      }
     }
 
     if (!utterance) {
@@ -197,6 +202,7 @@ export const normalizeSampleUtterances = (input: unknown): SampleUtteranceConfig
     const config: SampleUtteranceConfig = { utterance };
     if (fixedInputs) config.fixedInputs = { ...fixedInputs };
     if (toolName) config.toolName = toolName;
+    if (spokenOverview) config.spokenOverview = spokenOverview;
     normalized.push(config);
   });
 

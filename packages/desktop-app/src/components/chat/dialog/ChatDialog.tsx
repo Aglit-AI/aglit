@@ -359,7 +359,11 @@ const EARLY_ENDPOINT_MIN_CHARS = 3;
 const EARLY_ENDPOINT_SHORT_WORDS = 1;
 const EARLY_ENDPOINT_MAX_SHORT_CHARS = 12;
 const normalizeSpokenText = (value: string): string =>
-  value.toLowerCase().replace(/\s+/g, ' ').trim();
+  value
+    .toLowerCase()
+    .replace(/[^\w\s]/g, '') // Strip punctuation
+    .replace(/\s+/g, ' ')
+    .trim();
 
 const shouldEndpointPartial = (value: string): boolean => {
   const trimmed = value.trim();
@@ -2033,26 +2037,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
 
   // Handle wake word summon message trigger from WakeWordSummonListener
+  // Note: wakeWordMessageDispatched is used by VoiceChatContainer to skip intro phrase,
+  // but we always dispatch the message here (don't skip based on that flag)
   useEffect(() => {
     const pendingMessage = voiceSessionState.pendingWakeWordMessage;
-    const wasDispatched = voiceSessionState.wakeWordMessageDispatched;
     if (!voiceSessionId || !pendingMessage) return;
     const trimmed = pendingMessage.trim();
     if (!trimmed) {
       clearWakeWordMessage(voiceSessionId);
-      return;
-    }
-    if (wasDispatched) {
-      clearWakeWordMessage(voiceSessionId);
-      if (isVoiceMode) {
-        if (lastUserMessageTimerRef.current) {
-          clearTimeout(lastUserMessageTimerRef.current);
-        }
-        setLastUserMessage(trimmed);
-        lastUserMessageTimerRef.current = setTimeout(() => {
-          setLastUserMessage(null);
-        }, 5000);
-      }
       return;
     }
     if (voiceServerLoopEnabled && !isWebSocketConnected) {
@@ -2079,7 +2071,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     voiceSessionId,
     voiceSessionState.pendingWakeWordMessage,
-    voiceSessionState.wakeWordMessageDispatched,
     clearWakeWordMessage,
     isVoiceMode,
     isWebSocketConnected,

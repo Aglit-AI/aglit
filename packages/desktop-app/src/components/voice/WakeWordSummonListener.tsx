@@ -209,12 +209,11 @@ export function WakeWordSummonListener() {
         }
 
         // Queue the message for ChatDialog to dispatch after overlay loads
-        // This ensures filler phrases are played and the UI is ready
+        // Set dispatched=true to prevent intro phrase from playing (VRM takes ~5s to load)
         if (summonMessage) {
           const voiceSessionStore = useVoiceSessionStore.getState();
           voiceSessionStore.queueWakeWordMessage(init.sessionId, summonMessage);
-          // Don't set dispatched=true - let ChatDialog handle the invocation
-          // so filler phrases can be triggered properly
+          voiceSessionStore.setWakeWordMessageDispatched(init.sessionId, true);
         }
 
         const avatarMode = (window as any).electronAPI?.avatarMode;
