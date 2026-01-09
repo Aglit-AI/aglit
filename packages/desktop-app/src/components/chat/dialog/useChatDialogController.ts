@@ -56,6 +56,7 @@ import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore'
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
+import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 
@@ -83,6 +84,7 @@ const BORDER_DRAWING_TOOLS = new Set([
   'p1_browser_type',
   'p1_browser_navigate',
 ]);
+const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 15 * 60 * 1000;
 
 /**
  * Extract screen coordinates from tool arguments for border drawing.
@@ -1533,6 +1535,7 @@ export function useChatDialogController({
   const activeStreamIdRef = useRef<string | null>(null);
   const activeStreamControllerRef = useRef<AbortController | null>(null);
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const lastToolApprovalAuthAtRef = useRef<number | null>(null);
   // Guard against double-click race condition - blocks duplicate submissions synchronously
   const isSendingRef = useRef(false);
   const forkHydratedRef = useRef(false);
@@ -1561,6 +1564,7 @@ export function useChatDialogController({
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
   const endedSessionsMap = useSessionStreamingStore(state => state.endedSessions);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
+  const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
   const storeMarkSessionStoppedLocally = useSessionStreamingStore(
     state => state.markSessionStoppedLocally
   );
@@ -3183,6 +3187,19 @@ export function useChatDialogController({
       if (!approval) return;
       const silent = options?.silent ?? false;
       try {
+        if (shouldRequireTouchId()) {
+          const lastAuthAt = lastToolApprovalAuthAtRef.current ?? 0;
+          if (Date.now() - lastAuthAt > TOOL_APPROVAL_TOUCH_ID_TTL_MS) {
+            const result = await requireTouchId('Approve tool execution');
+            if (!result.success) {
+              if (!silent) {
+                showError('Touch ID is required to approve tools.');
+              }
+              return;
+            }
+            lastToolApprovalAuthAtRef.current = Date.now();
+          }
+        }
         setApprovingToolId(toolExecutionId);
         setPendingToolApproval(prev => {
           const next =
@@ -4520,6 +4537,15 @@ export function useChatDialogController({
         return;
       }
 
+      // Mark session active immediately so "thinking" banner shows in text mode
+      // (voice mode does this in ChatDialog's onFinalTranscription callback)
+      markSessionActive(resolvedSessionId, {
+        agentId,
+        agentName: resolvedAgent?.name ?? agentId,
+        lastActivity: Date.now(),
+        isStreaming: true,
+      });
+
       const controller = new AbortController(); // For HTTP request cancellation only
       activeStreamControllerRef.current = controller;
 
@@ -4770,6 +4796,7 @@ export function useChatDialogController({
       initializeSessionFromConversation,
       effectiveModel,
       resolvedApiAgent,
+      markSessionActive,
     ]
   );
 

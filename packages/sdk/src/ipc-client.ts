@@ -3,19 +3,23 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
+import { spawn } from 'child_process';
 
 import type { paths as DesktopPaths } from '@aglit-ai/types/generated/desktop-api-types';
 
 import { type FetchLike } from './http';
 import { createDesktopClient, type ClientResult } from './desktop-client';
 
-type IpcTransport = 'pipe' | 'unix';
+type IpcTransport = 'pipe' | 'unix' | 'xpc';
 
 type LocalSdkIpcConfig = {
   version: number;
   transport: IpcTransport;
-  endpoint: string;
-  token: string;
+  endpoint?: string;
+  token?: string;
+  helperPath?: string;
+  xpcEndpointPath?: string;
+  xpcServiceName?: string;
 };
 
 type IpcEnvelope = {
@@ -113,7 +117,10 @@ const loadConfig = (configPath?: string): LocalSdkIpcConfig => {
   }
   const raw = fs.readFileSync(resolvedPath, 'utf8');
   const parsed = JSON.parse(raw) as LocalSdkIpcConfig;
-  if (!parsed?.endpoint || !parsed?.token) {
+  const isXpcConfig =
+    parsed?.transport === 'xpc' ||
+    Boolean(parsed?.xpcServiceName || parsed?.xpcEndpointPath || parsed?.helperPath);
+  if (!isXpcConfig && (!parsed?.endpoint || !parsed?.token)) {
     throw new Error('Local SDK IPC config is missing endpoint or token.');
   }
   return parsed;
@@ -168,6 +175,124 @@ const parseRequestBody = async (
     return Buffer.from(body).toString('base64');
   }
   return body;
+};
+
+const isMacOs = process.platform === 'darwin';
+
+const shouldBypassHelper = (): boolean => {
+  const raw = `${process.env.AGLIT_SDK_BYPASS_XPC ?? ''}`.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+};
+
+const resolveHelperPath = (config: LocalSdkIpcConfig): string | null => {
+  const override = process.env.AGLIT_SDK_IPC_HELPER_PATH?.trim();
+  if (override) {
+    return override;
+  }
+  if (config.helperPath && config.helperPath.trim()) {
+    return config.helperPath.trim();
+  }
+  return null;
+};
+
+const callViaHelper = async (
+  request: IpcEnvelope['request'],
+  configPath: string,
+  timeoutMs: number
+): Promise<unknown> => {
+  const config = loadConfig(configPath);
+  const helperPath = resolveHelperPath(config);
+  if (!helperPath || !fs.existsSync(helperPath)) {
+    throw new Error('Local SDK IPC helper not available');
+  }
+
+  const payload = JSON.stringify({
+    configPath,
+    timeoutMs,
+    request,
+  });
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(helperPath, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let settled = false;
+
+    const finalizeError = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      finalizeError(new Error(`Local SDK IPC helper timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.stdout.on('data', chunk => {
+      stdoutChunks.push(Buffer.from(chunk));
+    });
+    child.stderr.on('data', chunk => {
+      stderrChunks.push(Buffer.from(chunk));
+    });
+    child.on('error', error => {
+      clearTimeout(timer);
+      finalizeError(error);
+    });
+    child.on('close', code => {
+      if (settled) return;
+      clearTimeout(timer);
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8').trim();
+      const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
+      if (code !== 0) {
+        const detail = stderr ? `: ${stderr}` : '';
+        finalizeError(new Error(`Local SDK IPC helper exited with ${code}${detail}`));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(stdout);
+        if (parsed?.ok === false) {
+          finalizeError(new Error(parsed?.error || 'Local SDK IPC helper error'));
+          return;
+        }
+        settled = true;
+        resolve(parsed?.result);
+      } catch (error) {
+        finalizeError(
+          new Error(
+            `Local SDK IPC helper returned invalid response${stderr ? `: ${stderr}` : ''}`
+          )
+        );
+      }
+    });
+
+    child.stdin.write(payload);
+    child.stdin.end();
+  });
+};
+
+const allowSocketFallback = (): boolean => {
+  const raw = `${process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK ?? ''}`.trim().toLowerCase();
+  if (raw === '1' || raw === 'true' || raw === 'yes') {
+    return true;
+  }
+  if (isMacOs) {
+    return false;
+  }
+  return process.env.NODE_ENV === 'development';
+};
+
+const isHelperMissingError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const message = (error as Error).message || '';
+  const code = (error as NodeJS.ErrnoException).code || '';
+  return (
+    message.includes('helper not available') ||
+    message.includes('ENOENT') ||
+    code === 'ENOENT'
+  );
 };
 
 export const createIpcFetch = (options?: IpcClientOptions): FetchLike => {
@@ -234,6 +359,9 @@ class PersistentIpcConnection {
     }
     this.ensureConfig();
     if (!this.socket) {
+      if (!this.config.endpoint) {
+        throw new Error('Local SDK IPC endpoint missing.');
+      }
       this.socket = net.createConnection(this.config.endpoint);
       this.socket.setEncoding('utf8');
       this.socket.on('connect', () => this.sendHandshake());
@@ -250,6 +378,10 @@ class PersistentIpcConnection {
 
   private sendHandshake() {
     if (!this.socket) return;
+    if (!this.config.token) {
+      this.handleError(new Error('Local SDK IPC token missing.'));
+      return;
+    }
     this.socket.write(`${JSON.stringify({ type: HANDSHAKE_TYPE, token: this.config.token })}\n`);
   }
 
@@ -355,13 +487,24 @@ export async function callLocalSdkIpc(
   options?: IpcClientOptions
 ): Promise<unknown> {
   const configPath = resolveConfigPath(options?.configPath);
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const config = loadConfig(configPath);
+  const shouldUseHelper = isMacOs && config.transport === 'xpc' && !shouldBypassHelper();
+  if (shouldUseHelper) {
+    try {
+      return await callViaHelper(request, configPath, timeoutMs);
+    } catch (error) {
+      if (!allowSocketFallback() || !isHelperMissingError(error)) {
+        throw error;
+      }
+    }
+  }
   const connection = getConnection(configPath);
   const requestId =
     typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : crypto.randomBytes(16).toString('hex');
   const payload: IpcEnvelope = { id: requestId, request };
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return connection.send(payload, timeoutMs);
 }
 

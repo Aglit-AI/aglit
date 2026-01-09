@@ -924,7 +924,7 @@ export function createSystemRouter(
 
         const systemSettings = await systemSettingsService.getSettings();
         const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
-        const agentModeEnabled = await systemSettingsService.isAgentModeEnabled();
+        const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
         const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
         const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
         const providerSettings = systemSettings.providerSettings ?? {};
@@ -960,7 +960,7 @@ export function createSystemRouter(
               providerSettings,
               enableAnywhereAccess,
               requireTwoFactor: twoFactorRequired,
-              agentModeEnabled,
+              toolApprovalMode,
               proactiveAgentModeEnabled,
               wakeWordSummonEnabled,
               createdAt: user.createdAt,
@@ -973,7 +973,7 @@ export function createSystemRouter(
             success: true,
             settings: {
               requireTwoFactor: twoFactorRequired,
-              agentModeEnabled,
+              toolApprovalMode,
               proactiveAgentModeEnabled,
               wakeWordSummonEnabled,
             },
@@ -994,7 +994,7 @@ export function createSystemRouter(
       try {
         const {
           enableAnywhereAccess,
-          agentModeEnabled,
+          toolApprovalMode,
           proactiveAgentModeEnabled,
           wakeWordSummonEnabled,
           providerSettings,
@@ -1062,8 +1062,8 @@ export function createSystemRouter(
         if (normalizedProviderSettings) {
           settingsUpdate.providerSettings = normalizedProviderSettings;
         }
-        if (typeof agentModeEnabled === 'boolean') {
-          settingsUpdate.agentModeEnabled = agentModeEnabled;
+        if (toolApprovalMode === 'all' || toolApprovalMode === 'read_only') {
+          settingsUpdate.toolApprovalMode = toolApprovalMode;
         }
         if (typeof proactiveAgentModeEnabled === 'boolean') {
           settingsUpdate.proactiveAgentModeEnabled = proactiveAgentModeEnabled;
@@ -1100,7 +1100,7 @@ export function createSystemRouter(
           settings: {
             userId,
             providerSettings: systemSettings.providerSettings ?? {},
-            agentModeEnabled: systemSettings.agentModeEnabled ?? false,
+            toolApprovalMode: systemSettings.toolApprovalMode ?? 'all',
             proactiveAgentModeEnabled: systemSettings.proactiveAgentModeEnabled ?? false,
             wakeWordSummonEnabled: systemSettings.wakeWordSummonEnabled ?? false,
             enableAnywhereAccess: finalRemoteAccessSetting,
@@ -1231,7 +1231,7 @@ export function createSystemRouter(
       const systemSettings = await systemSettingsService.getSettings();
 
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
-      const agentModeEnabled = await systemSettingsService.isAgentModeEnabled();
+      const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
       const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
       const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
 
@@ -1241,7 +1241,7 @@ export function createSystemRouter(
           providerSettings: systemSettings.providerSettings ?? {},
           enableAnywhereAccess: systemSettings.enableAnywhereAccess ?? false,
           requireTwoFactor: twoFactorRequired,
-          agentModeEnabled,
+          toolApprovalMode,
           proactiveAgentModeEnabled,
           wakeWordSummonEnabled,
         },
@@ -1611,16 +1611,16 @@ export function createSystemRouter(
     handler: getSettingsHandler,
   });
 
-  // General settings update handler (for agentModeEnabled, providerSettings, etc.)
+  // General settings update handler (for toolApprovalMode, providerSettings, etc.)
   const updateSettingsHandler = createTypedHandler<'/system/settings', 'put'>(async (req, res) => {
     try {
       const {
-        agentModeEnabled,
+        toolApprovalMode,
         proactiveAgentModeEnabled,
         wakeWordSummonEnabled,
         providerSettings,
       } = req.body as {
-        agentModeEnabled?: boolean;
+        toolApprovalMode?: 'all' | 'read_only' | 'none';
         proactiveAgentModeEnabled?: boolean;
         wakeWordSummonEnabled?: boolean;
         providerSettings?: ProviderModelSettings;
@@ -1628,8 +1628,8 @@ export function createSystemRouter(
       const systemSettingsService = container.resolve(SystemSettingsService);
 
       const updates: Partial<SystemSettings> = {};
-      if (typeof agentModeEnabled === 'boolean') {
-        updates.agentModeEnabled = agentModeEnabled;
+      if (toolApprovalMode === 'all' || toolApprovalMode === 'read_only') {
+        updates.toolApprovalMode = toolApprovalMode;
       }
       if (typeof proactiveAgentModeEnabled === 'boolean') {
         updates.proactiveAgentModeEnabled = proactiveAgentModeEnabled;
@@ -1655,7 +1655,7 @@ export function createSystemRouter(
       res.json({
         success: true,
         settings: {
-          agentModeEnabled: settings.agentModeEnabled ?? false,
+          toolApprovalMode: settings.toolApprovalMode ?? 'all',
           proactiveAgentModeEnabled: settings.proactiveAgentModeEnabled ?? false,
           wakeWordSummonEnabled: settings.wakeWordSummonEnabled ?? false,
           providerSettings: settings.providerSettings ?? {},

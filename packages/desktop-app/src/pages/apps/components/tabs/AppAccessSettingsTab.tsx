@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { DesktopAppSecurityCard } from '@aglit-ai/shared-ui';
 
 import { systemTools } from '../../../../generated/tool-client';
+import { requireTouchId, shouldRequireTouchId } from '../../../../utils/touchId';
 
 interface DesktopAppProfile {
   id: string;
@@ -50,6 +51,12 @@ export function AppAccessSettingsTab({
     onSavingChange?.(true);
 
     try {
+      if (shouldRequireTouchId()) {
+        const auth = await requireTouchId('Save app profile access');
+        if (!auth.success) {
+          throw new Error('Touch ID is required to save app access settings.');
+        }
+      }
       const sanitizedAppIds = editingAppIds
         .map(appId => appId.trim())
         .filter(appId => appId.length > 0);

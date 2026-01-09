@@ -57,6 +57,85 @@ export const stripSampleUtteranceFillers = (value: string): string => {
   return tokens.slice(start, end).join(' ');
 };
 
+const SOUNDEX_MAP: Record<string, string> = {
+  b: '1',
+  f: '1',
+  p: '1',
+  v: '1',
+  c: '2',
+  g: '2',
+  j: '2',
+  k: '2',
+  q: '2',
+  s: '2',
+  x: '2',
+  z: '2',
+  d: '3',
+  t: '3',
+  l: '4',
+  m: '5',
+  n: '5',
+  r: '6',
+};
+
+const soundex = (word: string): string => {
+  if (!word) return '';
+  const normalized = word.toLowerCase().replace(/[^a-z]/g, '');
+  if (!normalized) return '';
+
+  const firstChar = normalized[0].toUpperCase();
+  const rest = normalized.slice(1);
+  let code = firstChar;
+  let lastCode = SOUNDEX_MAP[firstChar.toLowerCase()] || ''; // Treat first char as encoded for coalescing check
+
+  for (const char of rest) {
+    const mapping = SOUNDEX_MAP[char];
+    if (mapping) {
+      if (mapping !== lastCode) {
+        code += mapping;
+        lastCode = mapping;
+      }
+    } else {
+      // Vowels and h, w, y are separators (reset lastCode to allow matching next consonant even if same group)
+      // Standard Soundex ignores h and w entirely (doesn't separate), but vowels do separate.
+      // For simplicity/robustness with ASR, we treat all non-mapped chars as separators.
+      if (char !== 'h' && char !== 'w') {
+        lastCode = '';
+      }
+    }
+    if (code.length >= 4) break;
+  }
+
+  return code.padEnd(4, '0');
+};
+
+const scorePhoneticSimilarity = (first: string, second: string): number => {
+  const firstTokens = tokenizeSampleUtterance(first);
+  const secondTokens = tokenizeSampleUtterance(second);
+  
+  if (firstTokens.length === 0 || secondTokens.length === 0) return 0;
+  
+  // If token counts differ significantly, punishment is high
+  const lenDiff = Math.abs(firstTokens.length - secondTokens.length);
+  if (lenDiff > 1) return 0; // Too different
+
+  let matches = 0;
+  const maxLen = Math.max(firstTokens.length, secondTokens.length);
+  
+  // Align by simple index for now (assuming similar word order)
+  // For better results with inserted/deleted words, we'd need sequence alignment,
+  // but for "start local dev" vs "start local dove", direct index is fine.
+  for (let i = 0; i < Math.min(firstTokens.length, secondTokens.length); i++) {
+    const s1 = soundex(firstTokens[i]);
+    const s2 = soundex(secondTokens[i]);
+    if (s1 === s2) {
+      matches++;
+    }
+  }
+
+  return matches / maxLen;
+};
+
 const jaroDistance = (first: string, second: string): number => {
   if (first === second) {
     return 1;
@@ -138,7 +217,20 @@ export const scoreSampleUtteranceSimilarity = (first: string, second: string): n
   }
 
   const prefixScale = 0.1;
-  return jaro + prefix * prefixScale * (1 - jaro);
+  const jaroScore = jaro + prefix * prefixScale * (1 - jaro);
+
+  // Blend in phonetic score to help with ASR errors (dev vs dove)
+  const phoneticScore = scorePhoneticSimilarity(normalizedFirst, normalizedSecond);
+  
+  // If phonetic score is high, it boosts the base score
+  // This helps when strings are character-different but sound same
+  if (phoneticScore >= 0.8) {
+    // Boost by up to 15% based on phonetic strength, but don't exceed 1.0
+    const boost = 0.15 * phoneticScore;
+    return Math.min(1.0, jaroScore + boost);
+  }
+
+  return jaroScore;
 };
 
 export const getSampleUtteranceTokenDelta = (input: string, sample: string): number => {

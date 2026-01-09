@@ -1,4 +1,4 @@
-import { exec, spawnSync } from 'child_process';
+import { exec, spawn, spawnSync } from 'child_process';
 import { randomBytes, randomInt } from 'crypto';
 import * as dotenv from 'dotenv';
 import type { WebContents } from 'electron';
@@ -18,6 +18,7 @@ import { RemoteSessionService } from '../api/src/services/remote/remote-session-
 import {
   startLocalSdkServer,
   stopLocalSdkServer,
+  type LocalSdkServerHandle,
 } from '../api/src/services/sdk/local-sdk-server';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 import { setupSessionOverlayHandlers } from './session-overlay';
@@ -54,6 +55,10 @@ function isDevModeEarly(): boolean {
 
   // Default to development for safety
   return true;
+}
+
+if (!process.env.AGLIT_USER_DATA_PATH && isDevModeEarly()) {
+  process.env.AGLIT_USER_DATA_PATH = path.join(os.homedir(), '.aglit-ai-dev');
 }
 
 // App URI scheme - defaults to aglit-ai, can be overridden via AGLIT_APP_SCHEME env var
@@ -113,6 +118,11 @@ const SELF_AUTOMATION_PORT_MIN = 42001;
 const SELF_AUTOMATION_PORT_MAX = 62000;
 let selfAutomationProxyServer: http.Server | null = null;
 let localSdkServer: net.Server | null = null;
+let localSdkServerConfig: LocalSdkServerHandle['config'] | null = null;
+let sdkXpcBrokerProcess: import('child_process').ChildProcess | null = null;
+let sdkXpcBrokerRestartTimer: NodeJS.Timeout | null = null;
+let sdkXpcBrokerRestartAttempts = 0;
+let sdkConsentServer: net.Server | null = null;
 const resolveLogRetentionDays = (): number => {
   const rawValue = (
     process.env.AGLIT_LOG_RETENTION_DAYS ??
@@ -259,6 +269,7 @@ let BrowserWindow: any,
   Notification: any,
   Tray: any,
   nativeImage: any,
+  dialog: any,
   app: any,
   ipcMain: any,
   BrowserView: any,
@@ -274,6 +285,7 @@ try {
   Notification = electron.Notification;
   Tray = electron.Tray;
   nativeImage = electron.nativeImage;
+  dialog = electron.dialog;
   app = electron.app;
   ipcMain = electron.ipcMain;
   BrowserView = electron.BrowserView;
@@ -1066,6 +1078,380 @@ const isDev = (() => {
 
 const runtimeMode = isDev ? 'development' : 'bundled';
 setRuntimeMode(runtimeMode);
+
+const resolveSdkXpcServiceName = (): string => {
+  if (process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim()) {
+    return process.env.AGLIT_SDK_XPC_SERVICE_NAME.trim();
+  }
+  return runtimeMode === 'development' ? 'ai.aglit.sdk.broker.dev' : 'ai.aglit.sdk.broker';
+};
+
+const resolveSdkXpcLaunchAgentLabel = (): string => {
+  return runtimeMode === 'development' ? 'ai.aglit.sdk.broker.dev' : 'ai.aglit.sdk.broker';
+};
+
+const resolveSdkXpcLaunchAgentPath = (): string => {
+  return path.join(
+    os.homedir(),
+    'Library',
+    'LaunchAgents',
+    `${resolveSdkXpcLaunchAgentLabel()}.plist`
+  );
+};
+
+const resolveSdkXpcBrokerLogPath = (): string => {
+  return path.join(PathManager.getUserDataPath(), 'logs', 'aglit-sdk-extension.log');
+};
+
+const buildSdkXpcLaunchAgentPlist = (options: {
+  brokerPath: string;
+  socketEndpoint: string;
+  socketToken: string;
+  consentSocket: string;
+  trustedAppsPath: string;
+  serviceName: string;
+  logPath: string;
+  allowedParentPaths?: string;
+}): string => {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${resolveSdkXpcLaunchAgentLabel()}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${options.brokerPath}</string>
+  </array>
+  <key>MachServices</key>
+  <dict>
+    <key>${options.serviceName}</key>
+    <true/>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <false/>
+  <key>StandardOutPath</key>
+  <string>${options.logPath}</string>
+  <key>StandardErrorPath</key>
+  <string>${options.logPath}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>AGLIT_SDK_SOCKET_ENDPOINT</key>
+    <string>${options.socketEndpoint}</string>
+    <key>AGLIT_SDK_SOCKET_TOKEN</key>
+    <string>${options.socketToken}</string>
+    <key>AGLIT_SDK_CONSENT_SOCKET</key>
+    <string>${options.consentSocket}</string>
+    <key>AGLIT_SDK_TRUSTED_APPS_PATH</key>
+    <string>${options.trustedAppsPath}</string>
+    <key>AGLIT_SDK_XPC_SERVICE_NAME</key>
+    <string>${options.serviceName}</string>
+    ${options.allowedParentPaths ? `
+    <key>AGLIT_SDK_ALLOWED_PARENT_PATHS</key>
+    <string>${options.allowedParentPaths}</string>` : ''}
+  </dict>
+</dict>
+</plist>
+`;
+};
+
+const ensureSdkXpcLaunchAgent = (): void => {
+  if (!shouldUseXpcOnly()) {
+    return;
+  }
+  if (!localSdkServerConfig?.endpoint || !localSdkServerConfig?.token) {
+    console.warn('⚠️ [LocalSDK] SDK XPC launch agent missing socket config.');
+    return;
+  }
+
+  const brokerPath = PathManager.getSdkXpcBrokerPath();
+  if (!fs.existsSync(brokerPath)) {
+    console.warn('⚠️ [LocalSDK] SDK XPC broker not found:', brokerPath);
+    return;
+  }
+
+  const plistPath = resolveSdkXpcLaunchAgentPath();
+  const serviceName = resolveSdkXpcServiceName();
+  const label = resolveSdkXpcLaunchAgentLabel();
+  const logPath = resolveSdkXpcBrokerLogPath();
+  const allowedParentPaths = [
+    process.execPath,
+    PathManager.getNodeExecutablePath(),
+  ]
+    .filter(Boolean)
+    .map(value => value.trim())
+    .filter(Boolean)
+    .join(',');
+
+  const plistContents = buildSdkXpcLaunchAgentPlist({
+    brokerPath,
+    socketEndpoint: localSdkServerConfig.endpoint,
+    socketToken: localSdkServerConfig.token,
+    consentSocket: resolveSdkConsentSocketPath(),
+    trustedAppsPath: resolveTrustedAppsPath(),
+    serviceName,
+    logPath,
+    allowedParentPaths: allowedParentPaths.length > 0 ? allowedParentPaths : undefined,
+  });
+
+  try {
+    fs.mkdirSync(path.dirname(plistPath), { recursive: true });
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    fs.writeFileSync(plistPath, plistContents, { encoding: 'utf8', mode: 0o600 });
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to write SDK XPC launch agent plist:', error);
+    return;
+  }
+
+  try {
+    const uid = process.getuid?.();
+    if (uid == null) {
+      throw new Error('Unable to resolve current user id');
+    }
+    const domain = `gui/${uid}`;
+    spawnSync('launchctl', ['bootout', domain, plistPath], { stdio: 'ignore' });
+    const bootstrap = spawnSync('launchctl', ['bootstrap', domain, plistPath], {
+      stdio: 'pipe',
+    });
+    if (bootstrap.status !== 0) {
+      console.warn(
+        `⚠️ [LocalSDK] launchctl bootstrap failed: ${bootstrap.stderr?.toString() || ''}`
+      );
+    }
+    spawnSync('launchctl', ['kickstart', '-k', `${domain}/${label}`], { stdio: 'ignore' });
+    console.log(`🔐 [LocalSDK] SDK XPC launch agent ready (${serviceName})`);
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to bootstrap SDK XPC launch agent:', error);
+  }
+};
+
+const resolveSdkConsentSocketPath = (): string => {
+  const override = process.env.AGLIT_SDK_CONSENT_SOCKET_PATH;
+  if (override && override.trim()) {
+    return path.resolve(override.trim());
+  }
+  const ipcDir =
+    process.env.AGLIT_SDK_IPC_DIR?.trim() ||
+    path.join(PathManager.getUserDataPath(), 'ipc');
+  return path.join(ipcDir, 'sdk-consent.sock');
+};
+
+const resolveTrustedAppsPath = (): string => {
+  const override = process.env.AGLIT_SDK_TRUSTED_APPS_PATH;
+  if (override && override.trim()) {
+    return path.resolve(override.trim());
+  }
+  return path.join(PathManager.getUserDataPath(), 'security', 'trusted-apps.json');
+};
+
+type TrustedAppEntry = {
+  teamId: string;
+  bundleId: string;
+  executablePath?: string;
+  addedAt: string;
+};
+
+const loadTrustedApps = (): TrustedAppEntry[] => {
+  const filePath = resolveTrustedAppsPath();
+  if (!fs.existsSync(filePath)) {
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as { version?: number; apps?: TrustedAppEntry[] };
+    return Array.isArray(parsed.apps) ? parsed.apps : [];
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to read trusted apps:', error);
+    return [];
+  }
+};
+
+const saveTrustedApps = (apps: TrustedAppEntry[]): void => {
+  const filePath = resolveTrustedAppsPath();
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({ version: 1, apps }, null, 2),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to save trusted apps:', error);
+  }
+};
+
+const shouldUseXpcOnly = (): boolean =>
+  process.platform === 'darwin' && process.env.AGLIT_SDK_XPC_ONLY !== '0';
+
+const stopSdkXpcBroker = (): void => {
+  if (sdkXpcBrokerProcess) {
+    try {
+      sdkXpcBrokerProcess.kill('SIGTERM');
+    } catch (error) {
+      console.warn('⚠️ [LocalSDK] Failed to stop SDK XPC broker:', error);
+    }
+    sdkXpcBrokerProcess = null;
+  }
+  if (shouldUseXpcOnly()) {
+    try {
+      const uid = process.getuid?.();
+      if (uid != null) {
+        const domain = `gui/${uid}`;
+        const plistPath = resolveSdkXpcLaunchAgentPath();
+        spawnSync('launchctl', ['bootout', domain, plistPath], { stdio: 'ignore' });
+      }
+    } catch (error) {
+      console.warn('⚠️ [LocalSDK] Failed to stop SDK XPC launch agent:', error);
+    }
+  }
+  if (sdkXpcBrokerRestartTimer) {
+    clearTimeout(sdkXpcBrokerRestartTimer);
+    sdkXpcBrokerRestartTimer = null;
+  }
+};
+
+const stopSdkConsentServer = (): void => {
+  if (!sdkConsentServer) {
+    return;
+  }
+  try {
+    sdkConsentServer.close();
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to stop SDK consent server:', error);
+  }
+  sdkConsentServer = null;
+};
+
+const startSdkConsentServer = (): void => {
+  if (!shouldUseXpcOnly()) {
+    return;
+  }
+  if (sdkConsentServer) {
+    return;
+  }
+  const socketPath = resolveSdkConsentSocketPath();
+  try {
+    if (fs.existsSync(socketPath)) {
+      fs.unlinkSync(socketPath);
+    }
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to clear SDK consent socket:', error);
+  }
+
+  sdkConsentServer = net.createServer(socket => {
+    let buffer = '';
+    socket.setEncoding('utf8');
+    socket.on('data', async chunk => {
+      buffer += chunk;
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) {
+          continue;
+        }
+        let payload: any;
+        try {
+          payload = JSON.parse(line);
+        } catch {
+          socket.end();
+          continue;
+        }
+
+        const bundleId = String(payload.bundleId || 'Unknown');
+        const teamId = String(payload.teamId || 'Unknown');
+        const executablePath = payload.executablePath ? String(payload.executablePath) : null;
+        const pid = payload.pid ? Number(payload.pid) : null;
+
+        console.log(
+          `🔐 [LocalSDK] Consent request from ${bundleId} (team: ${teamId}${pid ? `, pid: ${pid}` : ''})`
+        );
+
+        const displayName = bundleId !== 'Unknown' ? bundleId : executablePath || 'Unknown app';
+        const detailLines = [
+          `Bundle ID: ${bundleId}`,
+          `Team ID: ${teamId}`,
+          pid ? `PID: ${pid}` : null,
+          executablePath ? `Executable: ${executablePath}` : null,
+        ].filter(Boolean);
+
+        try {
+          await app?.whenReady?.();
+          app?.focus?.({ steal: true });
+          const windows = BrowserWindow?.getAllWindows?.() ?? [];
+          windows.forEach((win: any) => {
+            if (typeof win?.show === 'function') {
+              win.show();
+            }
+            if (typeof win?.focus === 'function') {
+              win.focus();
+            }
+          });
+        } catch (error) {
+          console.warn('⚠️ [LocalSDK] Failed to focus app for consent prompt:', error);
+        }
+
+        let decision = 'deny';
+        try {
+          const parentWindow =
+            (BrowserWindow?.getFocusedWindow?.() as any) ||
+            (BrowserWindow?.getAllWindows?.() ?? [])[0];
+          const result = await dialog.showMessageBox(parentWindow, {
+            type: 'warning',
+            buttons: ['Deny', 'Allow Once', 'Always Allow'],
+            defaultId: 0,
+            cancelId: 0,
+            title: 'Aglit AI Access Request',
+            message: `${displayName} wants to control Aglit AI on your computer.`,
+            detail: `This can give full access to your computer and can be very dangerous. Only grant permission to trusted apps.\n\n${detailLines.join('\n')}`,
+            noLink: true,
+          });
+
+          if (result.response === 1) {
+            decision = 'allow_once';
+          } else if (result.response === 2) {
+            decision = 'allow_always';
+            if (bundleId !== 'Unknown' && teamId !== 'Unknown') {
+              const apps = loadTrustedApps();
+              if (!apps.some(app => app.bundleId === bundleId && app.teamId === teamId)) {
+                apps.push({
+                  bundleId,
+                  teamId,
+                  executablePath: executablePath ?? undefined,
+                  addedAt: new Date().toISOString(),
+                });
+                saveTrustedApps(apps);
+              }
+            }
+          }
+        } catch (error) {
+          console.warn('⚠️ [LocalSDK] Failed to display consent prompt:', error);
+        }
+
+        console.log(`🔐 [LocalSDK] Consent decision for ${bundleId}: ${decision}`);
+        socket.write(`${JSON.stringify({ decision })}\n`);
+        socket.end();
+      }
+    });
+  });
+
+  sdkConsentServer.listen(socketPath, () => {
+    try {
+      fs.chmodSync(socketPath, 0o600);
+    } catch (error) {
+      console.warn('⚠️ [LocalSDK] Failed to chmod SDK consent socket:', error);
+    }
+  });
+};
+
+const startSdkXpcBroker = (): void => {
+  if (!shouldUseXpcOnly()) {
+    return;
+  }
+  stopSdkXpcBroker();
+  ensureSdkXpcLaunchAgent();
+};
 
 if (runtimeMode === 'bundled') {
   applyBundledRuntimeOverrides([
@@ -2524,6 +2910,8 @@ async function initializeServices() {
           );
         }
 
+        stopSdkXpcBroker();
+        stopSdkConsentServer();
         stopLocalSdkServer(localSdkServer);
       });
 
@@ -3030,7 +3418,11 @@ async function initializeServices() {
       BaseRouter.registerGlobalIPCHandler();
 
       try {
-        localSdkServer = startLocalSdkServer();
+        const sdkHandle = startLocalSdkServer();
+        localSdkServer = sdkHandle?.server ?? null;
+        localSdkServerConfig = sdkHandle?.config ?? null;
+        startSdkConsentServer();
+        startSdkXpcBroker();
       } catch (error) {
         console.warn('⚠️ [LocalSDK] Failed to start local SDK IPC server:', error);
       }
@@ -3816,6 +4208,37 @@ async function initializeServices() {
               return {
                 success: false,
                 error: error instanceof Error ? error.message : 'Unknown error',
+              };
+            }
+          });
+
+          ipcMain.handle('app:require-touch-id', async (_event: any, args: any) => {
+            if (process.platform !== 'darwin' || !systemPreferences) {
+              return { success: true, supported: false };
+            }
+
+            if (typeof systemPreferences.canPromptTouchID !== 'function') {
+              return { success: true, supported: false };
+            }
+
+            const promptCheck = systemPreferences.canPromptTouchID();
+            if (promptCheck instanceof Error) {
+              return { success: false, supported: false, error: promptCheck.message };
+            }
+
+            const reason =
+              typeof args?.reason === 'string' && args.reason.trim().length > 0
+                ? args.reason.trim()
+                : 'Authenticate to continue';
+
+            try {
+              await systemPreferences.promptTouchID(reason);
+              return { success: true, supported: true };
+            } catch (error) {
+              return {
+                success: false,
+                supported: true,
+                error: error instanceof Error ? error.message : 'Touch ID failed',
               };
             }
           });
@@ -4639,6 +5062,8 @@ if (isElectronContext) {
         httpServer.close();
         httpServer = null;
       }
+      stopSdkXpcBroker();
+      stopSdkConsentServer();
       stopLocalSdkServer(localSdkServer);
       if (expressApp) {
         expressApp = null;

@@ -268,6 +268,8 @@ interface VoiceChatContainerProps {
       avatarScene?: string | null;
     };
   } | null;
+  /** Skip playing intro phrase when avatar loads (e.g., wake word summon with message) */
+  skipIntroPhrase?: boolean;
 }
 
 export const VoiceChatContainer = memo(function VoiceChatContainer({
@@ -275,6 +277,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   voiceSessionId,
   agentId,
   agentConfigOverride = null,
+  skipIntroPhrase = false,
 }: VoiceChatContainerProps) {
   // ============================================================================
   // READ STATE FROM STORES
@@ -383,9 +386,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
   }, [conversation?.toolExecutions, onPlayTTS, setPhonemeSchedule, voiceSessionId]);
 
-  // Read agentModeEnabled from providerSettingsStore
-  // Currently unused but available for future agent mode features
-  void useProviderSettingsStore(state => state.agentModeEnabled);
+  // Reserved for future approval-mode-aware voice features
+  void useProviderSettingsStore(state => state.toolApprovalMode);
 
   // Recording state from store
   const effectiveIsRecording = storeState.recordingState === 'recording';
@@ -1023,9 +1025,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   useEffect(() => {
     const mountId = mountIdRef.current;
     const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId, mountId) : false;
-    const skipIntro = Boolean(pendingWakeWordMessage || wakeWordMessageDispatched);
+    const skipIntro = Boolean(pendingWakeWordMessage || wakeWordMessageDispatched || skipIntroPhrase);
     console.log(
-      `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} phrases=${introductionPhrases.length} agentId=${agentId} mountId=${mountId} hasInitialContent=${!!initialDialogContent}`
+      `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} skipIntro=${skipIntro} skipIntroPhrase=${skipIntroPhrase} phrases=${introductionPhrases.length} agentId=${agentId} mountId=${mountId} hasInitialContent=${!!initialDialogContent}`
     );
 
     // Skip if: already queued, missing agent, avatar not loaded, has existing messages, or has restored content
@@ -1133,6 +1135,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     summonGreeting,
     pendingWakeWordMessage,
     wakeWordMessageDispatched,
+    skipIntroPhrase,
     clearSummonGreeting,
   ]);
 
@@ -1157,6 +1160,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     'One moment while I check...',
   ];
   useEffect(() => {
+    // Skip client-side filler in server-loop mode - server handles fillers
+    if (disableSpeechQueue) {
+      wasLoadingRef.current = effectiveIsLoading;
+      return;
+    }
     // Only trigger on transition from not-loading to loading
     if (effectiveIsLoading && !wasLoadingRef.current && !isPlayingIntro && !effectiveIsTTSPlaying) {
       // User just sent a message - mark as waiting for response
@@ -1179,7 +1187,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       }
     }
     wasLoadingRef.current = effectiveIsLoading;
-  }, [effectiveIsLoading, isPlayingIntro, effectiveIsTTSPlaying, queueSpeech]);
+  }, [effectiveIsLoading, isPlayingIntro, effectiveIsTTSPlaying, queueSpeech, disableSpeechQueue]);
 
   // Server loop mode filler trigger - fires when user message is added to queue
   // In server loop mode, isLoading may not toggle since session is invoked server-side

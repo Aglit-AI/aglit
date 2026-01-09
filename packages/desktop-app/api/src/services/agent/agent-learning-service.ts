@@ -17,7 +17,7 @@ import { inject, singleton, delay } from 'tsyringe';
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
 import { ChatHistoryService } from '../chat/chat-history-service';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { normalizeSampleUtterances } from '../tool/sample-utterance-utils';
+import { normalizeSampleUtterances } from '../tool/sample-utterance-matching-service';
 import { resolveToolDirectory } from '../tool/shared/tool-filesystem';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { LocalToolsProviderService } from '../tool/local-tools-provider-service';

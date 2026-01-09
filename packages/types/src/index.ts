@@ -308,6 +308,7 @@ export * from './validation/tool-validation';
 // User/system settings
 export type {
   NullableProviderModelSettings,
+  ToolApprovalMode,
   UpdateUserSettingsRequest,
 } from './user-settings-types';
 

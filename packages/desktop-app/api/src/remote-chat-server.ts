@@ -16,6 +16,7 @@ import { createRemoteAccessUserChatRouters } from './routers/remote-access-user-
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { FileStorageManager } from './services/core/file-storage-manager.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
+import { runWithSessionId } from './utils/logging-context.js';
 
 /**
  * Ensure core DI dependencies are registered before creating routers.
@@ -124,6 +125,22 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
   app.use(cookieParser());
+
+  app.use((req, res, next) => {
+    const sessionId =
+      req.params?.sessionId ||
+      req.query?.sessionId ||
+      req.body?.sessionId ||
+      req.headers['mcp-session-id'];
+
+    if (sessionId && typeof sessionId === 'string') {
+      runWithSessionId(sessionId, () => {
+        next();
+      });
+    } else {
+      next();
+    }
+  });
 
   app.use((req, res, next) => {
     res.set({

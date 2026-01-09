@@ -95,8 +95,9 @@
                         type: boolean
                       requireTwoFactor:
                         type: boolean
-                      agentModeEnabled:
-                        type: boolean
+                      toolApprovalMode:
+                        type: string
+                        enum: [all, read_only, none]
                       proactiveAgentModeEnabled:
                         type: boolean
                       wakeWordSummonEnabled:
@@ -113,8 +114,9 @@
             schema:
               type: object
               properties:
-                agentModeEnabled:
-                  type: boolean
+                toolApprovalMode:
+                  type: string
+                  enum: [all, read_only, none]
                 proactiveAgentModeEnabled:
                   type: boolean
                 wakeWordSummonEnabled:
@@ -135,8 +137,9 @@
                   settings:
                     type: object
                     properties:
-                      agentModeEnabled:
-                        type: boolean
+                      toolApprovalMode:
+                        type: string
+                        enum: [all, read_only, none]
                       proactiveAgentModeEnabled:
                         type: boolean
                       wakeWordSummonEnabled:
@@ -255,8 +258,9 @@
                         type: boolean
                       requireTwoFactor:
                         type: boolean
-                      agentModeEnabled:
-                        type: boolean
+                      toolApprovalMode:
+                        type: string
+                        enum: [all, read_only, none]
                       proactiveAgentModeEnabled:
                         type: boolean
                       wakeWordSummonEnabled:
@@ -296,8 +300,9 @@
                         type: object
                       enableAnywhereAccess:
                         type: boolean
-                      agentModeEnabled:
-                        type: boolean
+                      toolApprovalMode:
+                        type: string
+                        enum: [all, read_only, none]
                       proactiveAgentModeEnabled:
                         type: boolean
                       wakeWordSummonEnabled:

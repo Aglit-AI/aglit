@@ -33,7 +33,7 @@ import {
 } from './tool-provider-types';
 import type { ToolsProviderService } from './tools-provider-service';
 import { PathManager } from '../../utils/path-manager';
-import { normalizeSampleUtterances, SampleUtteranceConfig } from './sample-utterance-utils';
+import { normalizeSampleUtterances, SampleUtteranceConfig } from './sample-utterance-matching-service';
 
 type StoredToolDefinition = {
   id: string;

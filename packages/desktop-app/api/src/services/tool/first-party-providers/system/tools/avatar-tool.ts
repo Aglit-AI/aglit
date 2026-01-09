@@ -15,6 +15,8 @@ import * as path from 'path';
 import * as os from 'os';
 
 import { FileStorageManager } from '../../../../core/file-storage-manager';
+import { DesktopService } from '../../../../core/desktop-automation-service';
+import type { DesktopWindow } from '../../desktop/types';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 
 /**
@@ -27,6 +29,7 @@ interface UserInfoVariables {
   email?: string;
   timezone?: string;
   locale?: string;
+  frontMostApp?: string;
 }
 
 /**
@@ -81,8 +84,67 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
     // Ignore errors - user info is optional
   }
 
+  // Try to get frontmost app (best-effort, optional)
+  try {
+    if (container.isRegistered(DesktopService)) {
+      const desktopService = container.resolve(DesktopService);
+      const frontMostApp = await resolveFrontmostApp(desktopService);
+      if (frontMostApp) {
+        vars.frontMostApp = frontMostApp;
+      }
+    }
+  } catch {
+    // Ignore errors - frontmost app is optional
+  }
+
   return vars;
 }
+
+const AGLIT_APP_ID = 'ai.aglit.desktop';
+const OVERLAY_MAX_WIDTH = 520;
+const OVERLAY_MAX_HEIGHT = 520;
+
+const isLikelyWindowedOverlay = (win: DesktopWindow): boolean => {
+  if (!win.appId || win.appId.toLowerCase() !== AGLIT_APP_ID) {
+    return false;
+  }
+
+  const title = typeof win.title === 'string' ? win.title.trim() : '';
+  if (title.length === 0) {
+    return true;
+  }
+
+  const { width, height } = win.bounds ?? { width: 0, height: 0 };
+  return width <= OVERLAY_MAX_WIDTH || height <= OVERLAY_MAX_HEIGHT;
+};
+
+const formatFrontmostAppLabel = (win: DesktopWindow): string | null => {
+  const appName = win.ownerName || win.appId;
+  if (!appName) {
+    return null;
+  }
+
+  const windowId = typeof win.id === 'number' ? win.id : win.numericId;
+  return windowId ? `${appName} (Window Id ${windowId})` : appName;
+};
+
+const resolveFrontmostApp = async (desktopService: DesktopService): Promise<string | null> => {
+  const windows = await desktopService.getWindows();
+  if (!windows || windows.length === 0) {
+    return null;
+  }
+
+  let frontmost = windows.find(win => win.isFrontmost) ?? windows[0];
+
+  if (frontmost?.appId && isLikelyWindowedOverlay(frontmost)) {
+    const fallback = windows.find(win => win.appId && win.appId.toLowerCase() !== AGLIT_APP_ID);
+    if (fallback) {
+      frontmost = fallback;
+    }
+  }
+
+  return frontmost ? formatFrontmostAppLabel(frontmost) : null;
+};
 
 /**
  * Substitute variables in text using JavaScript-like template syntax.
@@ -98,6 +160,7 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
  * - email - Email
  * - timezone - Timezone
  * - locale - Locale
+ * - frontMostApp - Frontmost app
  *
  * If a variable doesn't exist and no fallback is provided, it's removed from the text.
  * Handles cleanup of surrounding whitespace/punctuation gracefully.

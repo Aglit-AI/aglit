@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  AppState,
   BackHandler,
   Dimensions,
   Easing,
@@ -58,6 +59,7 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
+import * as LocalAuthentication from 'expo-local-authentication';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { StatusBar } from 'expo-status-bar';
@@ -337,6 +339,8 @@ const GOOGLE_OAUTH_REDIRECT_URI =
 const APPLE_OAUTH_REDIRECT_URI =
   process.env.EXPO_PUBLIC_APPLE_OAUTH_REDIRECT_URI || 'https://app.aglit.ai/auth/apple/callback';
 const DESKTOP_REQUIREMENT_COPY = 'Requires the Aglit desktop app to be running.';
+const BIOMETRIC_UNLOCK_GRACE_MS = 15 * 60 * 1000;
+const BIOMETRIC_PROMPT_TITLE = 'Unlock Aglit AI';
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
@@ -1131,6 +1135,12 @@ export default function App(): React.JSX.Element {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAppleAuthAvailable, setIsAppleAuthAvailable] = useState(false);
+  const [isBiometricUnlocked, setIsBiometricUnlocked] = useState(Platform.OS !== 'ios');
+  const [isBiometricChecking, setIsBiometricChecking] = useState(false);
+  const [biometricError, setBiometricError] = useState<string | null>(null);
+  const biometricTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const biometricAuthInFlightRef = useRef(false);
+  const lastBiometricUnlockRef = useRef<number | null>(null);
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
@@ -1353,6 +1363,146 @@ export default function App(): React.JSX.Element {
       </View>
     );
   }, [loaderGridPatternId, windowHeight, windowWidth, loaderProgress]);
+
+  const clearBiometricTimer = useCallback(() => {
+    if (biometricTimerRef.current) {
+      clearTimeout(biometricTimerRef.current);
+      biometricTimerRef.current = null;
+    }
+  }, []);
+
+  const requestBiometricUnlock = useCallback(async () => {
+    if (Platform.OS !== 'ios') {
+      setIsBiometricUnlocked(true);
+      return true;
+    }
+
+    if (biometricAuthInFlightRef.current) {
+      return false;
+    }
+
+    biometricAuthInFlightRef.current = true;
+    setIsBiometricChecking(true);
+    setBiometricError(null);
+
+    try {
+      const hasHardware = await LocalAuthentication.hasHardwareAsync();
+      const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+      if (!hasHardware && !isEnrolled) {
+        // Still attempt passcode authentication below when biometrics are unavailable.
+      }
+
+      const result = await LocalAuthentication.authenticateAsync({
+        promptMessage: BIOMETRIC_PROMPT_TITLE,
+        fallbackLabel: 'Use Passcode',
+        cancelLabel: 'Cancel',
+        disableDeviceFallback: false,
+      });
+
+      if (result.success) {
+        lastBiometricUnlockRef.current = Date.now();
+        setIsBiometricUnlocked(true);
+        setBiometricError(null);
+        return true;
+      }
+
+      setIsBiometricUnlocked(false);
+      setBiometricError(result.error ?? 'Unlock required');
+      return false;
+    } catch (error) {
+      console.warn('[biometric] Unlock failed', error);
+      setIsBiometricUnlocked(false);
+      setBiometricError('Unlock required');
+      return false;
+    } finally {
+      biometricAuthInFlightRef.current = false;
+      setIsBiometricChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      return;
+    }
+    void requestBiometricUnlock();
+  }, [requestBiometricUnlock]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      return undefined;
+    }
+    if (!isBiometricUnlocked) {
+      clearBiometricTimer();
+      return undefined;
+    }
+
+    const unlockedAt = lastBiometricUnlockRef.current ?? Date.now();
+    lastBiometricUnlockRef.current = unlockedAt;
+    const elapsed = Date.now() - unlockedAt;
+    const delay = Math.max(1000, BIOMETRIC_UNLOCK_GRACE_MS - elapsed);
+
+    clearBiometricTimer();
+    biometricTimerRef.current = setTimeout(() => {
+      setIsBiometricUnlocked(false);
+      setBiometricError('Unlock required');
+    }, delay);
+
+    return clearBiometricTimer;
+  }, [clearBiometricTimer, isBiometricUnlocked]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      return undefined;
+    }
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState !== 'active') {
+        return;
+      }
+
+      const lastUnlock = lastBiometricUnlockRef.current;
+      const expired = !lastUnlock || Date.now() - lastUnlock >= BIOMETRIC_UNLOCK_GRACE_MS;
+      if (!isBiometricUnlocked || expired) {
+        void requestBiometricUnlock();
+      }
+    });
+
+    return () => subscription.remove();
+  }, [isBiometricUnlocked, requestBiometricUnlock]);
+
+  const renderBiometricGate = useCallback(() => {
+    if (isBiometricUnlocked) {
+      return null;
+    }
+    return (
+      <Modal visible transparent animationType="fade">
+        <View style={styles.biometricOverlay}>
+          <LinearGradient
+            colors={['rgba(2,6,23,0.98)', 'rgba(15,23,42,0.92)']}
+            style={styles.biometricCard}
+          >
+            <Text style={styles.biometricTitle}>Unlock required</Text>
+            <Text style={styles.biometricSubtitle}>
+              Use Face ID or device passcode to continue.
+            </Text>
+            {biometricError ? (
+              <Text style={styles.biometricError}>{biometricError}</Text>
+            ) : null}
+            <TouchableOpacity
+              style={styles.biometricButton}
+              onPress={() => void requestBiometricUnlock()}
+              disabled={isBiometricChecking}
+            >
+              {isBiometricChecking ? (
+                <ActivityIndicator color="#0a1628" />
+              ) : (
+                <Text style={styles.biometricButtonText}>Unlock</Text>
+              )}
+            </TouchableOpacity>
+          </LinearGradient>
+        </View>
+      </Modal>
+    );
+  }, [biometricError, isBiometricChecking, isBiometricUnlocked, requestBiometricUnlock]);
 
   // Load provider settings and models from desktop API
   const loadProviderSettings = useCallback(async () => {
@@ -7316,6 +7466,7 @@ true;
       {renderStopAllConfirmDialog()}
       {renderApprovalDialog()}
       {renderAnywhereAccessDialog()}
+      {renderBiometricGate()}
     </>
   );
 
@@ -9362,5 +9513,56 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     textDecorationLine: 'underline',
+  },
+  biometricOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.85)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  biometricCard: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: 24,
+    paddingHorizontal: 24,
+    paddingVertical: 28,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.2)',
+  },
+  biometricTitle: {
+    color: '#e2e8f0',
+    fontSize: 20,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+    textAlign: 'center',
+  },
+  biometricSubtitle: {
+    color: 'rgba(148, 163, 184, 0.9)',
+    fontSize: 13,
+    marginTop: 8,
+    textAlign: 'center',
+  },
+  biometricError: {
+    color: 'rgba(248, 113, 113, 0.9)',
+    fontSize: 12,
+    marginTop: 10,
+    textAlign: 'center',
+  },
+  biometricButton: {
+    marginTop: 20,
+    backgroundColor: '#38bdf8',
+    borderRadius: 999,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    minWidth: 200,
+    alignItems: 'center',
+  },
+  biometricButtonText: {
+    color: '#0a1628',
+    fontSize: 14,
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
 });

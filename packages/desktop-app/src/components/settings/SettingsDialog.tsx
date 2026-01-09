@@ -47,6 +47,7 @@ import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
 import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getAssetPath } from '../../utils/assets';
+import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { Dialog } from '../Dialog';
 import { UpgradePlanDialog } from '../UpgradePlanDialog';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
@@ -67,8 +68,8 @@ export const SettingsDialog = memo(function SettingsDialog({
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
   const {
-    agentModeEnabled,
-    setAgentModeEnabled,
+    toolApprovalMode,
+    setToolApprovalMode,
     proactiveAgentModeEnabled,
     setProactiveAgentModeEnabled,
     wakeWordSummonEnabled,
@@ -487,6 +488,18 @@ export const SettingsDialog = memo(function SettingsDialog({
     [refreshSetupStatus]
   );
 
+  const requireSettingsAuth = useCallback(async (reason: string) => {
+    if (!shouldRequireTouchId()) {
+      return true;
+    }
+    const result = await requireTouchId(reason);
+    if (!result.success) {
+      alert('Touch ID is required to change system model settings.');
+      return false;
+    }
+    return true;
+  }, []);
+
   const profilePicture =
     user && typeof (user as any).profilePicture === 'string'
       ? ((user as any).profilePicture as string)
@@ -863,7 +876,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                   </div>
                 </div>
 
-                {/* Agent Mode Card */}
+                {/* Tool Approval Mode Card */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">
                     <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center">
@@ -871,32 +884,34 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-slate-100">
-                        {t('settings.agentMode')}
+                        {t('settings.toolApprovalMode')}
                       </p>
                       <p className="text-[11px] text-slate-400">
-                        {t('settings.agentModeDescription')}
+                        {t('settings.toolApprovalModeDescription')}
                       </p>
                     </div>
                   </div>
                   <div
                     className="flex items-center justify-between"
-                    title="When enabled, all agents will automatically execute tools without requiring your approval. Use with caution."
+                    title={t('settings.toolApprovalModeHint')}
                   >
                     <span className="text-xs text-slate-400 cursor-help">
-                      {t('settings.agentModeToggle')}
+                      {t('settings.toolApprovalModeLabel')}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setAgentModeEnabled(!agentModeEnabled)}
-                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
-                        ${agentModeEnabled ? 'bg-emerald-500' : 'bg-slate-600/50'}`}
+                    <select
+                      value={toolApprovalMode === 'read_only' ? 'read_only' : 'all'}
+                      onChange={e =>
+                        setToolApprovalMode(e.target.value === 'read_only' ? 'read_only' : 'all')
+                      }
+                      className="rounded-md border border-slate-700/70 bg-slate-900 px-2.5 py-1 text-[11px] sm:text-xs font-medium text-slate-200 focus:border-slate-600 focus:outline-none focus:ring-1 focus:ring-slate-500/50"
                     >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                          agentModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                        }`}
-                      />
-                    </button>
+                      <option value="all" className="text-slate-900">
+                        {t('settings.toolApprovalAll')}
+                      </option>
+                      <option value="read_only" className="text-slate-900">
+                        {t('settings.toolApprovalReadOnly')}
+                      </option>
+                    </select>
                   </div>
                 </div>
 
@@ -1008,7 +1023,12 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                     <button
                       type="button"
-                      onClick={() => openSetupStepper('provider')}
+                      onClick={async () => {
+                        const allowed = await requireSettingsAuth('Update chat model settings');
+                        if (allowed) {
+                          await openSetupStepper('provider');
+                        }
+                      }}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                     >
                       {chatProvider ? 'Configure' : 'Setup'}
@@ -1040,7 +1060,12 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                     <button
                       type="button"
-                      onClick={() => openSetupStepper('vision')}
+                      onClick={async () => {
+                        const allowed = await requireSettingsAuth('Update vision model settings');
+                        if (allowed) {
+                          await openSetupStepper('vision');
+                        }
+                      }}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                     >
                       {visionProvider ? 'Configure' : 'Setup'}
@@ -1065,7 +1090,12 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setVoiceSettingsMode('tts')}
+                      onClick={async () => {
+                        const allowed = await requireSettingsAuth('Update text to speech settings');
+                        if (allowed) {
+                          setVoiceSettingsMode('tts');
+                        }
+                      }}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                     >
                       Configure
@@ -1085,7 +1115,14 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setVoiceSettingsMode('stt')}
+                      onClick={async () => {
+                        const allowed = await requireSettingsAuth(
+                          'Update speech recognition settings'
+                        );
+                        if (allowed) {
+                          setVoiceSettingsMode('stt');
+                        }
+                      }}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                     >
                       Configure

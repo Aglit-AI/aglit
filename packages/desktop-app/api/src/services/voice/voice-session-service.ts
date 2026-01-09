@@ -218,7 +218,10 @@ class VoiceSessionService {
 
       // Write to temp file for Whisper
       const tempDir = os.tmpdir();
-      const audioPath = path.join(tempDir, `voice-${voiceSessionId}-${Date.now()}.wav`);
+      const audioPath = path.join(
+        tempDir,
+        `voice-${session.chatSessionId}-${voiceSessionId}-${Date.now()}.wav`
+      );
 
       // Create WAV file with proper header
       await this.writeWavFile(audioPath, combinedAudio, session.sampleRate);

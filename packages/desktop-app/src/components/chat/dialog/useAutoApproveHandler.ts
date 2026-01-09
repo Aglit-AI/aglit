@@ -13,6 +13,7 @@ interface AutoApproveHandlerOptions {
   autoApproveOverrideRef: React.MutableRefObject<{ value: boolean; timestamp: number } | null>;
   pendingToolApproval?: SessionPausedAction | null;
   onApprovePendingTool: (toolId: string) => Promise<void> | void;
+  requireApproval?: (reason: string) => Promise<boolean>;
 }
 
 export const useAutoApproveHandler = ({
@@ -24,12 +25,19 @@ export const useAutoApproveHandler = ({
   autoApproveOverrideRef,
   pendingToolApproval,
   onApprovePendingTool,
+  requireApproval,
 }: AutoApproveHandlerOptions) => {
   const handleAutoApproveChange = useCallback(
     async (enabled: boolean) => {
       const targetSessionId = sessionId ?? fallbackSessionId ?? null;
       const previous = autoApproveTools;
       const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
+      if (enabled && requireApproval) {
+        const allowed = await requireApproval('Enable agent mode');
+        if (!allowed) {
+          return;
+        }
+      }
       setAutoApproveTools(enabled);
       autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
 
@@ -75,6 +83,7 @@ export const useAutoApproveHandler = ({
       fallbackSessionId,
       onApprovePendingTool,
       pendingToolApproval,
+      requireApproval,
       sessionId,
       setAutoApproveTools,
     ]
@@ -84,6 +93,12 @@ export const useAutoApproveHandler = ({
     const targetSessionId = sessionId ?? fallbackSessionId ?? null;
     const previous = autoApproveTools;
     const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
+    if (requireApproval) {
+      const allowed = await requireApproval('Approve all pending tools');
+      if (!allowed) {
+        return;
+      }
+    }
     setAutoApproveTools(true);
     autoApproveOverrideRef.current = { value: true, timestamp: Date.now() };
 
@@ -115,6 +130,7 @@ export const useAutoApproveHandler = ({
     autoApproveTools,
     fallbackSessionId,
     pendingToolApproval?.agentId,
+    requireApproval,
     sessionId,
     setAutoApproveTools,
   ]);

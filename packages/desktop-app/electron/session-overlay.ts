@@ -369,7 +369,9 @@ export async function enableSessionOverlay(
   agentName?: string,
   introductionPhrases?: string[],
   examplePhrases?: string[],
-  examplePhraseTagFilter?: string | string[]
+  examplePhraseTagFilter?: string | string[],
+  skipIntroPhrase?: boolean,
+  summonMessage?: string
 ): Promise<{ success: boolean; error?: string; windowKey: string }> {
   try {
     const windowKey = generateWindowKey(agentId, sessionId);
@@ -411,7 +413,8 @@ export async function enableSessionOverlay(
       }
     }
 
-    // Each chat gets its own window - don't close existing overlays
+    // Each chat/speak click creates its own window - don't close existing ones
+    // Multiple windows can coexist for the same agent
 
     let avatarWindow: BrowserWindow;
     let needsLoading = true;
@@ -530,6 +533,8 @@ export async function enableSessionOverlay(
       introductionPhrases,
       examplePhrases,
       examplePhraseTagFilter,
+      skipIntroPhrase, // Skip intro phrase when summoned via wake word with message
+      summonMessage, // Wake word message to dispatch immediately (avoids store sync timing issues)
     });
 
     // Show the window (needed for preloaded windows that start hidden)
@@ -621,6 +626,13 @@ export async function disableSessionOverlay(
     };
 
     if (sessionIdOrKey) {
+      console.log('[SessionOverlay] disableSessionOverlay looking for:', sessionIdOrKey);
+      console.log('[SessionOverlay] Current windows:', Array.from(state.windows.entries()).map(([k, ws]) => ({
+        key: k,
+        agentId: ws.agentId,
+        sessionId: ws.sessionId,
+      })));
+
       // Try to find by exact key first
       let windowState = state.windows.get(sessionIdOrKey);
 
@@ -633,6 +645,15 @@ export async function disableSessionOverlay(
           }
         }
       }
+
+      // NOTE: Don't lookup by agentId here - that would close windows when ChatDialog
+      // remounts (mode switch). Windows should only be closed by exact key or sessionId.
+
+      console.log('[SessionOverlay] Found window:', windowState ? {
+        key: windowState.windowKey,
+        agentId: windowState.agentId,
+        sessionId: windowState.sessionId,
+      } : 'NOT FOUND');
 
       if (windowState && !windowState.window.isDestroyed()) {
         // Wait for window to actually close (this ensures beforeunload + flushSync complete)
@@ -680,6 +701,7 @@ export async function disableSessionOverlay(
 
 /**
  * Find window state by sessionId or windowKey
+ * NOTE: Does NOT lookup by agentId to avoid closing wrong windows on ChatDialog remount
  */
 function findWindowState(sessionIdOrKey: string): AvatarWindowState | undefined {
   // Try direct key lookup first
@@ -1423,6 +1445,8 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         examplePhrases,
         examplePhraseTagFilter,
         skipMinimize,
+        skipIntroPhrase,
+        summonMessage,
       }: {
         agentId: string;
         sessionId?: string | null;
@@ -1432,6 +1456,8 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         examplePhrases?: string[];
         examplePhraseTagFilter?: string | string[];
         skipMinimize?: boolean;
+        skipIntroPhrase?: boolean;
+        summonMessage?: string;
       }
     ) => {
       try {
@@ -1444,7 +1470,9 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           agentName,
           introductionPhrases,
           examplePhrases,
-          examplePhraseTagFilter
+          examplePhraseTagFilter,
+          skipIntroPhrase,
+          summonMessage
         );
 
         // Minimize the main window when the overlay is successfully enabled

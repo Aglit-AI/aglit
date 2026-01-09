@@ -4,6 +4,7 @@ import { BrowserSecurityCard } from '@aglit-ai/shared-ui';
 
 import { systemTools } from '../../../../generated/tool-client';
 import { SYSTEM_DEFAULT_TOOLTIP } from '../../../../utils/buildAction';
+import { requireTouchId, shouldRequireTouchId } from '../../../../utils/touchId';
 
 interface BrowserSecuritySettings {
   allowedOrigins?: string[];
@@ -99,6 +100,12 @@ export function SecuritySettingsTab({
     onSavingChange?.(true);
 
     try {
+      if (shouldRequireTouchId()) {
+        const auth = await requireTouchId('Save browser profile security');
+        if (!auth.success) {
+          throw new Error('Touch ID is required to save browser profile security.');
+        }
+      }
       const sanitizedOrigins = editingOrigins
         .map(origin => origin.trim())
         .filter(origin => origin.length > 0);

@@ -53,6 +53,7 @@ import type { DesktopAppProfileService } from '../profile/desktop-app-profile-se
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import { SystemSettingsService } from '../system-settings-service';
 import type { ProviderTool } from '../tool/tool-provider-types';
+import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -216,7 +217,76 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Ignore errors - user info is optional
     }
 
+    // Try to get frontmost app (best-effort, optional)
+    try {
+      if (desktopService) {
+        const frontMostApp = await resolveFrontmostApp();
+        if (frontMostApp) {
+          userInfo.frontMostApp = frontMostApp;
+        }
+      }
+    } catch {
+      // Ignore errors - frontmost app is optional
+    }
+
     return userInfo;
+  };
+
+  const AGLIT_APP_ID = 'ai.aglit.desktop';
+  const OVERLAY_MAX_WIDTH = 520;
+  const OVERLAY_MAX_HEIGHT = 520;
+
+  const isLikelyWindowedOverlay = (win: DesktopWindow): boolean => {
+    if (!win.appId || win.appId.toLowerCase() !== AGLIT_APP_ID) {
+      return false;
+    }
+
+    const title = typeof win.title === 'string' ? win.title.trim() : '';
+    if (title.length === 0) {
+      return true;
+    }
+
+    const { width, height } = win.bounds ?? { width: 0, height: 0 };
+    return width <= OVERLAY_MAX_WIDTH || height <= OVERLAY_MAX_HEIGHT;
+  };
+
+  const formatFrontmostAppLabel = (win: DesktopWindow): string | null => {
+    const appName = win.ownerName || win.appId;
+    if (!appName) {
+      return null;
+    }
+
+    const windowId = typeof win.id === 'number' ? win.id : win.numericId;
+    return windowId ? `${appName} (Window Id ${windowId})` : appName;
+  };
+
+  const resolveFrontmostApp = async (): Promise<string | null> => {
+    if (!desktopService) {
+      return null;
+    }
+
+    try {
+      const windows = await desktopService.getWindows();
+      if (!windows || windows.length === 0) {
+        return null;
+      }
+
+      let frontmost = windows.find(win => win.isFrontmost) ?? windows[0];
+
+      if (frontmost?.appId && isLikelyWindowedOverlay(frontmost)) {
+        const fallback = windows.find(
+          win => win.appId && win.appId.toLowerCase() !== AGLIT_APP_ID
+        );
+        if (fallback) {
+          frontmost = fallback;
+        }
+      }
+
+      return frontmost ? formatFrontmostAppLabel(frontmost) : null;
+    } catch (error) {
+      console.warn('⚠️ [ProviderRequestHandler] Failed to resolve frontmost app:', error);
+      return null;
+    }
   };
 
   const getPersistedProviderSettings = async (
@@ -1354,14 +1424,26 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       let sampleUtteranceCollisionHint: string | null = null;
       if (!hidden && typeof query === 'string' && toolsProviderService) {
+        // If agent has p1_custom, it gets access to all sample utterances (shortcuts)
+        const hasCustomToolAccess = agentConfig?.toolIds?.includes('p1_custom');
+        const toolIdsForMatching =
+          agentId === ROOT_AGENT_ID || hasCustomToolAccess ? undefined : agentConfig?.toolIds;
+        verboseLog(
+          `🔍 [Shortcut] agentId=${agentId} hasCustomToolAccess=${hasCustomToolAccess} toolIdsCount=${toolIdsForMatching?.length ?? 'all'} query="${query.slice(0, 50)}"`
+        );
         const resolution = await toolsProviderService.resolveCustomToolSampleUtterance?.({
           utterance: query,
-          toolIds: agentId === ROOT_AGENT_ID ? undefined : agentConfig?.toolIds,
+          toolIds: toolIdsForMatching,
           toolContexts: agentConfig?.toolIdToAgentSpecificToolContext,
         });
         const matches: ProviderTool[] = Array.isArray(resolution?.matches)
           ? resolution.matches
           : [];
+        if (matches.length > 0) {
+          verboseLog(
+            `🔍 [Shortcut] Matched ${matches.length} tool(s): ${matches.map(m => m.name || m.id).join(', ')}`
+          );
+        }
         const matchType = resolution?.matchType;
         if (matches.length === 1) {
           const shortcutTool = matches[0];
@@ -1394,7 +1476,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const fixedInputs = { ...toolFixedInputs, ...contextFixedInputs };
           const canSpeak =
             spokenOverview &&
-            (agentId === ROOT_AGENT_ID || agentConfig?.toolIds?.includes('p1_avatar'));
+            (agentId === ROOT_AGENT_ID ||
+              hasCustomToolAccess ||
+              agentConfig?.toolIds?.includes('p1_avatar'));
           verboseLog(
             `⚡ [ProviderInvocationRouter] ${reasonLabel} matched "${query.trim()}" -> ${toolLabel} (${toolId})`
           );

@@ -6,13 +6,16 @@ import path from 'path';
 import { BaseRouter } from '../../utils/base-router';
 import { PathManager } from '../../utils/path-manager';
 
-type IpcTransport = 'pipe' | 'unix';
+type IpcTransport = 'pipe' | 'unix' | 'xpc';
 
 type LocalSdkIpcConfig = {
   version: number;
   transport: IpcTransport;
-  endpoint: string;
-  token: string;
+  endpoint?: string;
+  token?: string;
+  helperPath?: string;
+  xpcEndpointPath?: string;
+  xpcServiceName?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -31,6 +34,7 @@ type IpcRequest = {
 const IPC_VERSION = 1;
 const IPC_DIR_NAME = 'ipc';
 const IPC_CONFIG_NAME = 'sdk-ipc.json';
+const XPC_ENDPOINT_NAME = 'sdk-xpc.endpoint';
 const HANDSHAKE_TYPE = 'handshake';
 
 const resolveIpcDir = (): string =>
@@ -44,6 +48,20 @@ const resolveConfigPath = (): string => {
   }
   return path.join(resolveIpcDir(), IPC_CONFIG_NAME);
 };
+
+const resolveXpcEndpointPath = (ipcDir: string): string => path.join(ipcDir, XPC_ENDPOINT_NAME);
+
+const resolveXpcServiceName = (): string => {
+  if (process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim()) {
+    return process.env.AGLIT_SDK_XPC_SERVICE_NAME.trim();
+  }
+  return process.env.NODE_ENV === 'development'
+    ? 'ai.aglit.sdk.broker.dev'
+    : 'ai.aglit.sdk.broker';
+};
+
+const isXpcOnly = (): boolean =>
+  process.platform === 'darwin' && process.env.AGLIT_SDK_XPC_ONLY !== '0';
 
 const ensureIpcDir = (dirPath: string): void => {
   try {
@@ -72,6 +90,9 @@ const loadConfig = (configPath: string): LocalSdkIpcConfig | null => {
     }
     const raw = fs.readFileSync(configPath, 'utf8');
     const parsed = JSON.parse(raw) as LocalSdkIpcConfig;
+    if (parsed?.transport === 'xpc') {
+      return parsed;
+    }
     if (!parsed?.token || !parsed.endpoint) {
       return null;
     }
@@ -93,27 +114,67 @@ const writeConfig = (configPath: string, config: LocalSdkIpcConfig): void => {
   }
 };
 
+const buildClientConfig = (
+  base: LocalSdkIpcConfig,
+  helperPath: string | undefined,
+  xpcEndpointPath: string,
+  xpcServiceName: string
+): LocalSdkIpcConfig => ({
+  version: base.version,
+  transport: 'xpc',
+  helperPath,
+  xpcEndpointPath,
+  xpcServiceName,
+  createdAt: base.createdAt,
+  updatedAt: base.updatedAt,
+});
+
 const loadOrCreateConfig = (): LocalSdkIpcConfig => {
   const ipcDir = resolveIpcDir();
   ensureIpcDir(ipcDir);
   const configPath = resolveConfigPath();
+  const xpcEndpointPath = resolveXpcEndpointPath(ipcDir);
+  const xpcServiceName = resolveXpcServiceName();
   const existing = loadConfig(configPath);
-  if (existing) {
+  const now = new Date().toISOString();
+  let helperPath: string | undefined;
+  try {
+    helperPath = PathManager.getSdkIpcHelperPath();
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to resolve SDK IPC helper path:', error);
+  }
+
+  if (existing && !isXpcOnly()) {
+    if (helperPath && existing.helperPath !== helperPath) {
+      const updated: LocalSdkIpcConfig = {
+        ...existing,
+        helperPath,
+        updatedAt: now,
+      };
+      writeConfig(configPath, updated);
+      return updated;
+    }
     return existing;
   }
 
-  const now = new Date().toISOString();
   const { transport, endpoint } = resolveEndpoint(ipcDir);
   const config: LocalSdkIpcConfig = {
     version: IPC_VERSION,
     transport,
     endpoint,
     token: crypto.randomBytes(32).toString('hex'),
+    helperPath,
+    xpcEndpointPath: isXpcOnly() ? xpcEndpointPath : undefined,
     createdAt: now,
     updatedAt: now,
   };
 
-  writeConfig(configPath, config);
+  if (isXpcOnly()) {
+    const clientConfig = buildClientConfig(config, helperPath, xpcEndpointPath, xpcServiceName);
+    writeConfig(configPath, clientConfig);
+  } else {
+    writeConfig(configPath, config);
+  }
   return config;
 };
 
@@ -132,12 +193,20 @@ const sendPayload = (socket: net.Socket, payload: Record<string, unknown>): void
   socket.write(`${JSON.stringify(payload)}\n`);
 };
 
-export function startLocalSdkServer(): net.Server | null {
+export type LocalSdkServerHandle = {
+  server: net.Server;
+  config: LocalSdkIpcConfig;
+};
+
+export function startLocalSdkServer(): LocalSdkServerHandle | null {
   if (process.env.AGLIT_DISABLE_LOCAL_SDK_IPC === '1') {
     return null;
   }
 
   const config = loadOrCreateConfig();
+  if (!config.endpoint || !config.token) {
+    throw new Error('Local SDK IPC config missing endpoint or token.');
+  }
   const server = net.createServer();
 
   server.on('connection', socket => {
@@ -240,20 +309,22 @@ export function startLocalSdkServer(): net.Server | null {
     console.error('❌ [LocalSDK] IPC server error:', error);
   });
 
+  const endpoint = config.endpoint!;
+
   try {
-    if (config.transport === 'unix' && fs.existsSync(config.endpoint)) {
-      fs.unlinkSync(config.endpoint);
+    if (config.transport === 'unix' && fs.existsSync(endpoint)) {
+      fs.unlinkSync(endpoint);
     }
   } catch (error) {
     console.warn('⚠️ [LocalSDK] Failed to clear stale IPC socket:', error);
   }
 
-  server.listen(config.endpoint, () => {
-    writeSocketPermissions(config.endpoint);
-    console.log(`🔐 [LocalSDK] IPC server listening on ${config.endpoint}`);
+  server.listen(endpoint, () => {
+    writeSocketPermissions(endpoint);
+    console.log(`🔐 [LocalSDK] IPC server listening on ${endpoint}`);
   });
 
-  return server;
+  return { server, config };
 }
 
 export function stopLocalSdkServer(server: net.Server | null): void {

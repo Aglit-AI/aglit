@@ -89,6 +89,11 @@ export type ChatDialogProps = {
    */
   skipAutoOverlay?: boolean;
   /**
+   * When true, skip playing the intro phrase when avatar loads.
+   * Used when summoned via wake word with a message - user already spoke.
+   */
+  skipIntroPhrase?: boolean;
+  /**
    * Stream ID to expand when dialog opens.
    * Used when opening from overlay stream click.
    */

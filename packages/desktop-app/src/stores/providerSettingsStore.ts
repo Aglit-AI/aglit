@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { getDefaultAvatarScene } from '@aglit-ai/types';
 import type { Provider, STTProvider, TTSProvider, RegisteredEndpoint } from '@aglit-ai/types';
+import type { ToolApprovalMode } from '@aglit-ai/types';
 import { fetchProviderSettings as fetchSettings } from '../utils/providerSettings';
 import { crossWindowSync } from './crossWindowSync';
 import { typedApi } from '../api/desktop-api';
@@ -35,8 +36,8 @@ interface ProviderSettingsState {
   // Custom endpoints registry
   customEndpoints: RegisteredEndpoint[];
 
-  // Global agent mode setting (auto-approve tools for all agents)
-  agentModeEnabled: boolean;
+  // Default tool approval mode for new sessions
+  toolApprovalMode: ToolApprovalMode;
 
   // Proactive agent mode (periodic analysis without wakeword)
   proactiveAgentModeEnabled: boolean;
@@ -62,8 +63,8 @@ interface ProviderSettingsState {
     capability: 'chat' | 'vision' | 'tts' | 'stt' | 'embedding'
   ) => RegisteredEndpoint[];
 
-  /** Update agent mode setting */
-  setAgentModeEnabled: (enabled: boolean) => Promise<void>;
+  /** Update default tool approval mode */
+  setToolApprovalMode: (mode: ToolApprovalMode) => Promise<void>;
 
   /** Update proactive agent mode setting */
   setProactiveAgentModeEnabled: (enabled: boolean) => Promise<void>;
@@ -82,7 +83,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'refresh',
       'getEndpoint',
       'getEndpointsForCapability',
-      'setAgentModeEnabled',
+      'setToolApprovalMode',
       'setProactiveAgentModeEnabled',
       'setWakeWordSummonEnabled',
       'setPreferredUIMode',
@@ -119,8 +120,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // Custom endpoints registry
     customEndpoints: [],
 
-    // Global agent mode setting - default off
-    agentModeEnabled: false,
+    // Default tool approval mode
+    toolApprovalMode: 'all',
 
     // Proactive agent mode - default off
     proactiveAgentModeEnabled: false,
@@ -166,8 +167,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           avatarScene: (settings as any).avatarScene ?? getDefaultAvatarScene().id,
           // Custom endpoints
           customEndpoints: (settings as any).customEndpoints ?? [],
-          // Agent mode setting
-          agentModeEnabled: (settings as any).agentModeEnabled ?? false,
+          // Tool approval mode
+          toolApprovalMode: (settings as any).toolApprovalMode ?? 'all',
           // Proactive agent mode setting
           proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? false,
           // Wake word summon setting
@@ -200,24 +201,22 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       return get().customEndpoints.filter(ep => ep.capabilities.includes(capability));
     },
 
-    setAgentModeEnabled: async (enabled: boolean) => {
+    setToolApprovalMode: async (mode: ToolApprovalMode) => {
+      const previous = get().toolApprovalMode;
       try {
         // Update local state immediately for responsiveness
-        set({ agentModeEnabled: enabled });
+        set({ toolApprovalMode: mode });
 
         // Persist to backend
-        const response = await typedApi.put('/system/user-settings', { agentModeEnabled: enabled });
+        const response = await typedApi.put('/system/user-settings', { toolApprovalMode: mode });
 
         if (!response.success) {
-          throw new Error('Failed to save agent mode setting');
+          throw new Error('Failed to save tool approval mode');
         }
-
-        // Dispatch event so other components can react
-        window.dispatchEvent(new CustomEvent('aglit-agent-mode-updated', { detail: { enabled } }));
       } catch (err) {
-        console.error('[ProviderSettingsStore] Failed to update agent mode setting:', err);
+        console.error('[ProviderSettingsStore] Failed to update tool approval mode:', err);
         // Revert on failure
-        set({ agentModeEnabled: !enabled });
+        set({ toolApprovalMode: previous });
       }
     },
 

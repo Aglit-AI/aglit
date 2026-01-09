@@ -97,5 +97,7 @@
     <string>Aglit AI needs microphone access for voice input and recording features in your agents.</string>
     <key>NSCameraUsageDescription</key>
     <string>Aglit AI needs camera access for photo and video capture features in your agents.</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Aglit AI uses Face ID to secure access to the mobile app.</string>
   </dict>
 </plist>

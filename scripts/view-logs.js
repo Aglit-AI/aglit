@@ -41,7 +41,21 @@ function findLogFiles() {
   return logFiles.sort((a, b) => b.stats.mtime - a.stats.mtime); // Newest first
 }
 
-function searchLogs(packageName, searchTerm, lines = 50) {
+function filterBySession(line, sessionId) {
+  if (!sessionId) return true;
+  // Check for [Session: XYZ] tag or direct sessionId property in JSON
+  const sessionTag = `[Session: ${sessionId}]`;
+  if (line.includes(sessionTag)) return true;
+  try {
+    const entry = JSON.parse(line);
+    return entry.sessionId === sessionId || (entry.msg && entry.msg.includes(sessionTag));
+  } catch {
+    return false;
+  }
+}
+
+function searchLogs(packageName, searchTerm, options = {}) {
+  const { lines = 50, sessionId } = options;
   const logFiles = findLogFiles().filter(f => !packageName || f.package === packageName);
 
   if (logFiles.length === 0) {
@@ -49,20 +63,28 @@ function searchLogs(packageName, searchTerm, lines = 50) {
     return;
   }
 
-  console.log(`🔍 Searching logs${packageName ? ` for ${packageName}` : ''} ${searchTerm ? `for: "${searchTerm}"` : ''}\n`);
+  console.log(`🔍 Searching logs${packageName ? ` for ${packageName}` : ''} ${searchTerm ? `for: "${searchTerm}"` : ''}${sessionId ? ` (Session: ${sessionId})` : ''}\n`);
 
   logFiles.slice(0, 3).forEach(logFile => { // Check last 3 files
     try {
       const content = fs.readFileSync(logFile.file, 'utf8');
       const logLines = content.trim().split('\n').filter(line => line.trim());
 
-      const matchingLines = searchTerm
-        ? logLines.filter(line => line.toLowerCase().includes(searchTerm.toLowerCase()))
-        : logLines.slice(-lines);
+      let matchingLines = logLines;
+      
+      if (sessionId) {
+        matchingLines = matchingLines.filter(line => filterBySession(line, sessionId));
+      }
+
+      if (searchTerm) {
+        matchingLines = matchingLines.filter(line => line.toLowerCase().includes(searchTerm.toLowerCase()));
+      }
+      
+      matchingLines = matchingLines.slice(-lines);
 
       if (matchingLines.length > 0) {
         console.log(`📄 ${logFile.package}/${logFile.name}:`);
-        matchingLines.slice(-lines).forEach(line => {
+        matchingLines.forEach(line => {
           try {
             const entry = JSON.parse(line);
             const time = new Date(entry.time).toLocaleTimeString();
@@ -81,7 +103,8 @@ function searchLogs(packageName, searchTerm, lines = 50) {
   });
 }
 
-function tailLogs(packageName) {
+function tailLogs(packageName, options = {}) {
+  const { sessionId } = options;
   const logFiles = findLogFiles().filter(f => !packageName || f.package === packageName);
 
   if (logFiles.length === 0) {
@@ -90,7 +113,7 @@ function tailLogs(packageName) {
   }
 
   const latestFile = logFiles[0];
-  console.log(`📋 Tailing logs: ${latestFile.package}/${latestFile.name}`);
+  console.log(`📋 Tailing logs: ${latestFile.package}/${latestFile.name}${sessionId ? ` (Session: ${sessionId})` : ''}`);
   console.log(`📂 File: ${latestFile.file}`);
   console.log('Press Ctrl+C to stop\n');
 
@@ -99,6 +122,8 @@ function tailLogs(packageName) {
   tail.stdout.on('data', (data) => {
     const lines = data.toString().split('\n').filter(line => line.trim());
     lines.forEach(line => {
+      if (sessionId && !filterBySession(line, sessionId)) return;
+      
       try {
         const entry = JSON.parse(line);
         const time = new Date(entry.time).toLocaleTimeString();
@@ -147,16 +172,32 @@ function listLogs() {
 
 // CLI usage
 const command = process.argv[2];
-const arg1 = process.argv[3];
-const arg2 = process.argv[4];
+const args = process.argv.slice(3);
+
+let packageName = null;
+let searchTerm = null;
+let sessionId = null;
+
+// Parse args
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '--session' || arg === '-s') {
+    sessionId = args[i + 1];
+    i++;
+  } else if (!packageName) {
+    packageName = arg;
+  } else if (!searchTerm) {
+    searchTerm = arg;
+  }
+}
 
 switch (command) {
   case 'search':
-    searchLogs(arg1, arg2);
+    searchLogs(packageName, searchTerm, { sessionId });
     break;
 
   case 'tail':
-    tailLogs(arg1);
+    tailLogs(packageName, { sessionId });
     break;
 
   case 'list':
@@ -174,11 +215,14 @@ Commands:
   search [package] [term]   Search logs (optional package and search term)
   tail [package]           Tail logs in real-time (optional package filter)
 
+Options:
+  --session, -s <id>       Filter logs by session ID
+
 Examples:
   node scripts/view-logs.js list
   node scripts/view-logs.js search web-app error
-  node scripts/view-logs.js search dev-watch
-  node scripts/view-logs.js tail desktop-app
+  node scripts/view-logs.js search dev-watch --session session-123
+  node scripts/view-logs.js tail desktop-app -s session-123
   node scripts/view-logs.js tail
 
 Package names: dev-watch, web-app, desktop-app, api, types, cli

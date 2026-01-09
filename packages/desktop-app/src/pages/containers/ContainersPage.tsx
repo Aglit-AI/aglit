@@ -53,6 +53,7 @@ import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
+import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
@@ -872,6 +873,12 @@ export function ContainersPage() {
     };
 
     try {
+      if (shouldRequireTouchId()) {
+        const auth = await requireTouchId('Create terminal profile');
+        if (!auth.success) {
+          throw new Error('Touch ID is required to create profiles.');
+        }
+      }
       const result = await systemTools.terminalProfile(
         {
           action: 'create' as const,
@@ -902,6 +909,13 @@ export function ContainersPage() {
 
   const createProfileFromDraft = useCallback(async () => {
     const body = creationReviewBody;
+    if (shouldRequireTouchId()) {
+      const auth = await requireTouchId('Create terminal profile');
+      if (!auth.success) {
+        toast.error('Touch ID is required to create profiles.');
+        return;
+      }
+    }
     const result = await systemTools.terminalProfile(
       {
         action: 'create' as const,
@@ -1163,6 +1177,12 @@ export function ContainersPage() {
       };
 
       try {
+        if (shouldRequireTouchId()) {
+          const auth = await requireTouchId('Save terminal profile security');
+          if (!auth.success) {
+            throw new Error('Touch ID is required to save terminal security settings.');
+          }
+        }
         const result = await systemTools.terminalProfile(
           { action: 'update' as const, profileId, securitySettings: securityPayload },
           'Updating terminal profile security settings'
@@ -1204,6 +1224,12 @@ export function ContainersPage() {
       const metadata = { ...existingMetadata, categories: details.categories };
 
       try {
+        if (shouldRequireTouchId()) {
+          const auth = await requireTouchId('Save terminal profile');
+          if (!auth.success) {
+            throw new Error('Touch ID is required to save profiles.');
+          }
+        }
         const result = await systemTools.terminalProfile(
           {
             action: 'update' as const,

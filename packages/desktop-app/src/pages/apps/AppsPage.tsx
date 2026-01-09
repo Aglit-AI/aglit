@@ -27,6 +27,7 @@ import {
 import { SessionHistoryTab } from '../../components/shared/SessionHistoryTab';
 import { systemTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
+import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { AppAccessSettingsTab } from './components/tabs/AppAccessSettingsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 
@@ -242,6 +243,12 @@ export function AppsPage() {
 
     try {
       setIsCreating(true);
+      if (shouldRequireTouchId()) {
+        const auth = await requireTouchId('Create app profile');
+        if (!auth.success) {
+          throw new Error('Touch ID is required to create profiles.');
+        }
+      }
       const result = await systemTools.desktopProfile(
         {
           action: 'create',
@@ -275,6 +282,12 @@ export function AppsPage() {
       profileId: string,
       details: { name: string; description: string; categories: string[] }
     ) => {
+      if (shouldRequireTouchId()) {
+        const auth = await requireTouchId('Save app profile');
+        if (!auth.success) {
+          throw new Error('Touch ID is required to save profiles.');
+        }
+      }
       const result = await systemTools.desktopProfile(
         {
           action: 'update',

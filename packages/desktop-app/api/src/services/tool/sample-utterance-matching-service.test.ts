@@ -10,7 +10,7 @@ import {
   normalizeSampleUtterance,
   scoreSampleUtteranceSimilarity,
   stripSampleUtteranceFillers,
-} from './sample-utterance-utils';
+} from './sample-utterance-matching-service';
 
 describe('sample utterance utils', () => {
   it('normalizes punctuation and spacing', () => {

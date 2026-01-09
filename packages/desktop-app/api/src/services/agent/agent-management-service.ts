@@ -2531,8 +2531,17 @@ export class AgentManagementService {
 
       // Check if desktop approval flow is enabled (opt-in, defaults to false for SDK/API)
       const enableDesktopApprovals = this.useDesktopApprovals(_meta);
+      const toolApprovalMode = this.systemSettingsService
+        ? await this.systemSettingsService.getToolApprovalMode()
+        : 'all';
       // Check both static agent config AND dynamic args for approval requirement
-      const staticRequiresApproval = this.toolRequiresApproval(agentConfig, tool, toolName, args);
+      const staticRequiresApproval = this.toolRequiresApproval(
+        agentConfig,
+        tool,
+        toolName,
+        toolApprovalMode,
+        args
+      );
       const dynamicRequiresApproval = args.requires_approval === true;
       const requiresApproval = staticRequiresApproval || dynamicRequiresApproval;
 
@@ -3780,8 +3789,15 @@ export class AgentManagementService {
     agentConfig: AgentConfig,
     tool: ProviderTool,
     requestedToolName: string,
+    toolApprovalMode: 'all' | 'read_only' | 'none',
     args?: Record<string, any>
   ): boolean {
+    if (toolApprovalMode === 'all') {
+      return true;
+    }
+    if (toolApprovalMode === 'none') {
+      return false;
+    }
     const contexts: Record<string, AgentToolContext | undefined> =
       agentConfig.toolIdToAgentSpecificToolContext || {};
 

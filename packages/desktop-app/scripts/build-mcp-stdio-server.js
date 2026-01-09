@@ -9,6 +9,7 @@ const apiDir = path.join(packageDir, 'api');
 const srcFile = path.join(apiDir, 'src', 'standalone', 'mcp-stdio-server.ts');
 const outDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'standalone');
 const outFile = path.join(outDir, 'mcp-stdio-server.js');
+const sdkSrcEntry = path.resolve(packageDir, '..', 'sdk', 'src', 'index.ts');
 
 if (!fs.existsSync(srcFile)) {
   console.error(`[build-mcp-stdio-server] Source file not found: ${srcFile}`);
@@ -34,6 +35,16 @@ async function build() {
       treeShaking: true,
       sourcemap: false,
       logLevel: 'info',
+      plugins: [
+        {
+          name: 'aglit-sdk-source',
+          setup(build) {
+            build.onResolve({ filter: /^@aglit-ai\/sdk$/ }, () => {
+              return { path: sdkSrcEntry };
+            });
+          },
+        },
+      ],
       external: [
         // Bundle everything - no external dependencies needed
       ],

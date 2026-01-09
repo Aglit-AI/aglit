@@ -4,13 +4,19 @@ import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
 import { randomUUID } from 'crypto';
+import { container } from 'tsyringe';
 
-import { CallToolResult } from '@aglit-ai/types';
+import { CallToolResult, WELL_KNOWN_APP_IDS, FileFrame, LiveStream } from '@aglit-ai/types';
 
 import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
-import { transcribeAudioWithDiarization } from '../../../../stt-bridge';
+import {
+  transcribeAudioWithDiarization,
+  transcribeAudioStreaming,
+  WhisperTranscriptionSegment,
+} from '../../../../stt-bridge';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 
 // Known meeting app bundle IDs for convenience
 const MEETING_APPS: Record<string, string> = {
@@ -73,6 +79,16 @@ interface RecordingSession {
   startTime: Date;
   isActive: boolean;
   numSpeakers?: number;
+  streamId?: string;
+  agentId?: string;
+  sessionId?: string;
+}
+
+// Interface for tracking transcript lines in the live stream
+interface TranscriptLine {
+  speaker: string;
+  text: string;
+  timestamp: number;
 }
 
 // Global state for live recording
@@ -195,7 +211,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
     return 'system';
   }
 
-  async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       const action = args.action as string | undefined;
 
@@ -203,9 +219,9 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
       if (action) {
         switch (action) {
           case 'start':
-            return await this.startRecording(args);
+            return await this.startRecording(args, context);
           case 'stop':
-            return await this.stopRecording(args);
+            return await this.stopRecording(args, context);
           case 'status':
             return this.getRecordingStatus();
           default:
@@ -217,7 +233,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
       }
 
       // Default: file transcription mode
-      return await this.transcribeFile(args);
+      return await this.transcribeFile(args, context);
     } catch (error: any) {
       console.error('[TranscribeSpeechTool] Error:', error);
       return this.createErrorResult(error.message || 'Transcription failed', {
@@ -226,9 +242,96 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
     }
   }
 
+  // ========== Live Stream Helpers ==========
+
+  private getLiveStreamController(): LiveStreamControllerService | null {
+    try {
+      return container.resolve(LiveStreamControllerService);
+    } catch {
+      return null;
+    }
+  }
+
+  private async publishTranscriptStream(
+    agentId: string,
+    sessionId: string,
+    streamId: string,
+    transcriptLines: TranscriptLine[],
+    status: 'running' | 'ended' = 'running',
+    summary?: string
+  ): Promise<void> {
+    const controller = this.getLiveStreamController();
+    if (!controller) {
+      return;
+    }
+
+    const now = Date.now();
+
+    // Build the transcript content as plain text
+    const content = this.buildTranscriptContent(transcriptLines);
+
+    // Create a file frame with the transcript content
+    const frame: FileFrame = {
+      type: 'file',
+      operation: transcriptLines.length > 0 ? 'update' : 'create',
+      summary: summary || 'Live transcription',
+      after: content,
+      timestamp: now,
+    };
+
+    const event: LiveStream = {
+      streamId,
+      sessionId,
+      agentId,
+      appId: WELL_KNOWN_APP_IDS.FILE,
+      appName: 'Transcription',
+      windowId: streamId,
+      windowName: 'Live Transcript',
+      timestamp: now,
+      createdAt: now,
+      status,
+      frames: [frame],
+    };
+
+    await controller.publishEvent(agentId, sessionId, event);
+  }
+
+  private buildTranscriptContent(lines: TranscriptLine[]): string {
+    if (lines.length === 0) {
+      return '(Listening...)\n';
+    }
+
+    // Group consecutive lines by speaker and format
+    const result: string[] = [];
+    let currentSpeaker = '';
+    let currentText = '';
+
+    for (const line of lines) {
+      if (line.speaker !== currentSpeaker) {
+        if (currentText) {
+          result.push(`${currentSpeaker}: ${currentText.trim()}`);
+        }
+        currentSpeaker = line.speaker;
+        currentText = line.text;
+      } else {
+        currentText += ' ' + line.text;
+      }
+    }
+
+    // Add the last group
+    if (currentText) {
+      result.push(`${currentSpeaker}: ${currentText.trim()}`);
+    }
+
+    return result.join('\n') + '\n';
+  }
+
   // ========== Live Recording Mode ==========
 
-  private async startRecording(args: any): Promise<CallToolResult> {
+  private async startRecording(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     if (activeRecording?.isActive) {
       return this.createErrorResult(
         `Already recording from ${activeRecording.source}. Use action='stop' first.`,
@@ -236,7 +339,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
       );
     }
 
-    const { app, num_speakers } = args;
+    const { app, num_speakers, live_stream } = args;
 
     // Resolve app bundle ID if specified
     let appBundleId: string | undefined;
@@ -263,20 +366,29 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
     );
 
     // Create audio path
-    const sessionId = randomUUID().slice(0, 8);
+    const recordingSessionId = randomUUID().slice(0, 8);
     const audioDir = path.join(PathManager.getUserDataPath(), 'recordings');
     fs.mkdirSync(audioDir, { recursive: true });
-    const audioPath = path.join(audioDir, `recording-${sessionId}-${Date.now()}.wav`);
+    const agentId = context?.agentId;
+    const sessionId = context?.sessionId;
+    const filenamePrefix = sessionId ? `recording-${sessionId}-${recordingSessionId}` : `recording-${recordingSessionId}`;
+    const audioPath = path.join(audioDir, `${filenamePrefix}-${Date.now()}.wav`);
+
+    // Create stream ID for live transcription if requested
+    const streamId = live_stream ? `transcript-${recordingSessionId}` : undefined;
 
     // Store session
     activeRecording = {
-      id: sessionId,
+      id: recordingSessionId,
       source: sourceName,
       appBundleId,
       audioPath,
       startTime: new Date(),
       isActive: true,
       numSpeakers: num_speakers,
+      streamId,
+      agentId,
+      sessionId,
     };
 
     // Start audio capture
@@ -284,20 +396,35 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
       await this.startAudioCapture(audioPath, appBundleId);
       console.log('✅ [Transcribe] Audio capture started');
 
+      // Initialize live stream if requested
+      if (streamId && agentId && sessionId) {
+        await this.publishTranscriptStream(
+          agentId,
+          sessionId,
+          streamId,
+          [],
+          'running',
+          `Recording from ${sourceName}...`
+        );
+        console.log(`📡 [Transcribe] Live stream started: ${streamId}`);
+      }
+
       return this.createSuccessResult(
         {
           success: true,
           action: 'started',
-          sessionId,
+          sessionId: recordingSessionId,
           source: sourceName,
           startTime: activeRecording.startTime.toISOString(),
+          streamId,
         },
         'system',
         `🎙️ **Recording Started**\n\n` +
-          `**Session:** ${sessionId}\n` +
+          `**Session:** ${recordingSessionId}\n` +
           `**Source:** ${sourceName}\n` +
           `**Started:** ${activeRecording.startTime.toLocaleTimeString()}\n` +
           `${num_speakers ? `**Expected Speakers:** ${num_speakers}\n` : ''}` +
+          `${streamId ? `**Live Stream:** ${streamId}\n` : ''}` +
           `\nUse \`action='stop'\` to end recording and get transcription with speaker labels.`
       );
     } catch (error: any) {
@@ -308,7 +435,10 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
     }
   }
 
-  private async stopRecording(args: any): Promise<CallToolResult> {
+  private async stopRecording(
+    args: any,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     if (!activeRecording?.isActive) {
       return this.createErrorResult("No active recording. Use action='start' first.", {
         windowId: 'system',
@@ -332,6 +462,18 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
     // Clear session
     activeRecording = null;
 
+    // Update live stream to show processing state
+    if (session.streamId && session.agentId && session.sessionId) {
+      await this.publishTranscriptStream(
+        session.agentId,
+        session.sessionId,
+        session.streamId,
+        [{ speaker: 'System', text: 'Processing audio...', timestamp: Date.now() }],
+        'running',
+        'Processing audio...'
+      );
+    }
+
     // Transcribe with diarization (always enabled for live recordings)
     let transcription: any = null;
     if (fs.existsSync(session.audioPath)) {
@@ -352,6 +494,31 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
       }
     }
 
+    // Convert segments to transcript lines and update live stream
+    if (session.streamId && session.agentId && session.sessionId) {
+      const transcriptLines: TranscriptLine[] = [];
+      if (transcription?.segments) {
+        for (const segment of transcription.segments) {
+          transcriptLines.push({
+            speaker: segment.speaker || 'Speaker',
+            text: segment.text?.trim() || '',
+            timestamp: segment.start * 1000,
+          });
+        }
+      }
+
+      // Publish final transcript and mark stream as ended
+      await this.publishTranscriptStream(
+        session.agentId,
+        session.sessionId,
+        session.streamId,
+        transcriptLines,
+        'ended',
+        `Transcription complete (${this.formatDuration(duration)})`
+      );
+      console.log(`📡 [Transcribe] Live stream ended: ${session.streamId}`);
+    }
+
     // Format transcription with speaker labels
     const formattedTranscript = this.formatTranscriptWithSpeakers(transcription);
 
@@ -368,6 +535,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
         segments: transcription?.segments || [],
         language: transcription?.language,
         audio_path: session.audioPath,
+        streamId: session.streamId,
       },
       'system',
       `🎙️ **Recording Ended**\n\n` +
@@ -592,7 +760,10 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
 
   // ========== File Transcription Mode ==========
 
-  private async transcribeFile(args: any): Promise<CallToolResult> {
+  private async transcribeFile(
+    args: any,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const {
       audio_path,
       model = 'base',
@@ -600,7 +771,12 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
       diarize = false,
       num_speakers,
       word_timestamps = false,
+      live_stream = false,
     } = args;
+
+    // Context for live streaming
+    const agentId = context?.agentId;
+    const sessionId = context?.sessionId;
 
     // Validate audio path
     if (!audio_path || typeof audio_path !== 'string') {
@@ -653,11 +829,155 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
       cmdArgs.push('--word-timestamps');
     }
 
-    // Run transcription
+    // Create stream ID for live transcription if requested
+    const streamId = live_stream ? `transcript-file-${randomUUID().slice(0, 8)}` : undefined;
+
+    // Initialize live stream if requested
+    if (streamId && agentId && sessionId) {
+      await this.publishTranscriptStream(
+        agentId,
+        sessionId,
+        streamId,
+        [],
+        'running',
+        `Transcribing ${path.basename(resolvedPath)}...`
+      );
+      console.log(`📡 [Transcribe] Live stream started for file: ${streamId}`);
+    }
+
+    // For non-diarized streaming transcription, use the streaming API
+    if (live_stream && !diarize && agentId && sessionId && streamId) {
+      const transcriptLines: TranscriptLine[] = [];
+      let detectedLanguage: string | undefined;
+      let audioDuration: number | undefined;
+
+      // Use streaming transcription with segment callbacks
+      const streamResult = await transcribeAudioStreaming(
+        resolvedPath,
+        { model, language },
+        {
+          onInfo: info => {
+            detectedLanguage = info.language;
+            audioDuration = info.duration;
+          },
+          onSegment: (segment: WhisperTranscriptionSegment) => {
+            transcriptLines.push({
+              speaker: 'Speaker',
+              text: segment.text?.trim() || '',
+              timestamp: segment.start * 1000,
+            });
+
+            // Update the live stream with new segment
+            this.publishTranscriptStream(
+              agentId,
+              sessionId,
+              streamId,
+              transcriptLines,
+              'running',
+              `Transcribing... (${transcriptLines.length} segments)`
+            ).catch(console.warn);
+          },
+          onDone: () => {
+            // Final update will be done below
+          },
+        }
+      );
+
+      if (streamResult.error) {
+        // Mark stream as ended with error
+        if (streamId) {
+          await this.publishTranscriptStream(
+            agentId,
+            sessionId,
+            streamId,
+            [{ speaker: 'Error', text: streamResult.error, timestamp: Date.now() }],
+            'ended',
+            'Transcription failed'
+          );
+        }
+        return this.createErrorResult(streamResult.error, { windowId: 'system' });
+      }
+
+      // Mark stream as ended
+      await this.publishTranscriptStream(
+        agentId,
+        sessionId,
+        streamId,
+        transcriptLines,
+        'ended',
+        `Transcription complete (${transcriptLines.length} segments)`
+      );
+      console.log(`📡 [Transcribe] Live stream ended: ${streamId}`);
+
+      // Build full text from segments
+      const fullText = transcriptLines.map(l => l.text).join(' ');
+      const duration = audioDuration ? `${audioDuration.toFixed(1)}s` : 'unknown';
+
+      const message = [
+        `**Transcription Complete**`,
+        '',
+        `- Language: ${detectedLanguage || 'auto-detected'}`,
+        `- Duration: ${duration}`,
+        `- Segments: ${transcriptLines.length}`,
+        '',
+        '**Text:**',
+        '',
+        fullText || '(No speech detected)',
+      ].join('\n');
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          text: fullText,
+          language: detectedLanguage,
+          duration: audioDuration,
+          segments: transcriptLines.map((l, i) => ({
+            start: l.timestamp / 1000,
+            end: transcriptLines[i + 1]?.timestamp / 1000 || (l.timestamp + 5000) / 1000,
+            text: l.text,
+          })),
+          streamId,
+        },
+        'system',
+        message
+      );
+    }
+
+    // Run transcription (non-streaming mode, or diarization mode)
     const result = await this.runTranscription(pythonPath, cmdArgs);
 
     if (result.error) {
+      // Mark stream as ended with error
+      if (streamId && agentId && sessionId) {
+        await this.publishTranscriptStream(
+          agentId,
+          sessionId,
+          streamId,
+          [{ speaker: 'Error', text: result.error, timestamp: Date.now() }],
+          'ended',
+          'Transcription failed'
+        );
+      }
       return this.createErrorResult(result.error, { windowId: 'system' });
+    }
+
+    // Update live stream with final diarized transcript
+    if (streamId && agentId && sessionId && result.segments) {
+      const transcriptLines: TranscriptLine[] = result.segments.map(segment => ({
+        speaker: segment.speaker || 'Speaker',
+        text: segment.text?.trim() || '',
+        timestamp: segment.start * 1000,
+      }));
+
+      await this.publishTranscriptStream(
+        agentId,
+        sessionId,
+        streamId,
+        transcriptLines,
+        'ended',
+        `Transcription complete (${result.speaker_count || 1} speakers)`
+      );
+      console.log(`📡 [Transcribe] Live stream ended: ${streamId}`);
     }
 
     // Build success message
@@ -687,6 +1007,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
         speakers: result.speakers,
         speaker_count: result.speaker_count,
         diarization_backend: result.diarization_backend,
+        streamId,
       },
       'system',
       message

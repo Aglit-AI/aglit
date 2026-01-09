@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { executeTool } from './useToolsAPI';
+import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
 const taskKeys = {
   all: ['tasks'] as const,
@@ -78,6 +79,12 @@ export function useCreateTask() {
 
   return useMutation({
     mutationFn: async (payload: Partial<CreateTaskRequest>): Promise<Task> => {
+      if (shouldRequireTouchId()) {
+        const auth = await requireTouchId('Create task');
+        if (!auth.success) {
+          throw new Error('Touch ID is required to create a task.');
+        }
+      }
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'create', ...normalizeCreateTaskPayload(payload) },
@@ -107,6 +114,12 @@ export function useUpdateTask() {
       taskId: string;
       updates: UpdateTaskRequest;
     }): Promise<Task> => {
+      if (shouldRequireTouchId()) {
+        const auth = await requireTouchId('Save task');
+        if (!auth.success) {
+          throw new Error('Touch ID is required to save task changes.');
+        }
+      }
       const result = await executeTool({
         toolName: 'p1_task',
         args: {

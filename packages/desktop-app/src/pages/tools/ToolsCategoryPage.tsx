@@ -53,6 +53,7 @@ import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
+import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { ToolProvidersModal } from './ToolProvidersModal';
 import { ToolTestModal } from './ToolTestModal';
 import { CustomToolDocumentationDialog } from './components/CustomToolDocumentationDialog';
@@ -2178,6 +2179,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setSaveError(null);
 
     try {
+      if (shouldRequireTouchId()) {
+        const auth = await requireTouchId('Save tool');
+        if (!auth.success) {
+          throw new Error('Touch ID is required to save tools.');
+        }
+      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const saveResult = await (isNewTool
         ? (executeTool as any)({

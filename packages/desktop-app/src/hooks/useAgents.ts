@@ -4,6 +4,7 @@ import type { AgentToolContext } from '@aglit-ai/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { executeTool } from './useToolsAPI';
+import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 import { ensureAgentName } from '../utils/agentName';
 import { useAgentStore } from '../stores/agentStore';
 import type {
@@ -50,6 +51,12 @@ export async function updateAgentMemories(
   agentId: string,
   text: string
 ): Promise<ApiAgentMemoriesResponse> {
+  if (shouldRequireTouchId()) {
+    const result = await requireTouchId('Save agent memories');
+    if (!result.success) {
+      throw new Error('Touch ID is required to save agent memories.');
+    }
+  }
   const result = await executeTool({
     toolName: 'p1_agent',
     args: { action: 'update_memories', agentId, memoryText: text },
@@ -145,6 +152,12 @@ export function useCreateAgent() {
 
   return useMutation<ApiAgent, Error, ApiCreateAgentRequest>({
     mutationFn: async (agentData): Promise<ApiAgent> => {
+      if (shouldRequireTouchId()) {
+        const result = await requireTouchId('Create agent');
+        if (!result.success) {
+          throw new Error('Touch ID is required to create an agent.');
+        }
+      }
       const payload: ApiCreateAgentRequest = stripNulls({
         ...agentData,
         name: ensureAgentName(agentData.name),
@@ -199,6 +212,12 @@ export function useUpdateAgent() {
 
   return useMutation<ApiAgent, Error, { agentId: string; updates: ApiUpdateAgentRequest }>({
     mutationFn: async ({ agentId, updates }): Promise<ApiAgent> => {
+      if (shouldRequireTouchId()) {
+        const result = await requireTouchId('Save agent');
+        if (!result.success) {
+          throw new Error('Touch ID is required to save agent changes.');
+        }
+      }
       const cleanedUpdates = stripNulls({ ...updates });
       const result = await executeTool({
         toolName: 'p1_agent',
@@ -320,6 +339,12 @@ export function useUpdateAgentTools() {
       try {
         setLoading(true);
         setError(null);
+        if (shouldRequireTouchId()) {
+          const result = await requireTouchId('Save agent tools');
+          if (!result.success) {
+            throw new Error('Touch ID is required to save agent tools.');
+          }
+        }
         const payload: ApiUpdateAgentRequest = {
           toolIds,
           // Cast to API type - AgentToolContext extends the API schema type with additional runtime properties

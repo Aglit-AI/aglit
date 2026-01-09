@@ -1077,6 +1077,14 @@ async function ensureKokoroEnvironment(): Promise<void> {
   if (fs.existsSync(getVenvPython())) {
     const checkResult = await runCommand(getVenvPython(), ['-c', 'import kokoro_onnx']);
     if (checkResult.success) {
+      // Verify model files exist - they may have been deleted
+      const modelPath = path.join(getModelDir(), 'kokoro-v1.0.onnx');
+      const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
+      if (!fs.existsSync(modelPath) || !fs.existsSync(voicesPath)) {
+        console.log('📥 Kokoro model files missing, downloading...');
+        await downloadKokoroModels();
+      }
+
       // Also verify espeak works (Python 3.13+ breaks espeakng-loader)
       const espeakCheck = await runCommand(
         getVenvPython(),

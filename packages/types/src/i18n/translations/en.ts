@@ -514,9 +514,13 @@ export const en = {
       languageDescription: 'Choose your preferred language for the interface.',
       languageSystem: 'System Default',
       languageSystemDescription: 'Use your device language setting',
-      agentMode: 'Agent Mode',
-      agentModeDescription: 'Automatically approve tool executions for all agents.',
-      agentModeToggle: 'Enable for all agents',
+      toolApprovalMode: 'Tool Approval Mode',
+      toolApprovalModeDescription: 'Choose how new sessions handle tool approvals.',
+      toolApprovalModeLabel: 'Default for new sessions',
+      toolApprovalModeHint:
+        'Read-only auto-approves tools marked safe, while all tools requires confirmation.',
+      toolApprovalAll: 'Require approval for all tools',
+      toolApprovalReadOnly: 'Auto-approve read-only tools',
       proactiveAgentMode: 'Proactive Agent Mode',
       proactiveAgentModeDescription:
         'Let the agent periodically analyze your activity (voice and screen) to offer help without a wakeword.',

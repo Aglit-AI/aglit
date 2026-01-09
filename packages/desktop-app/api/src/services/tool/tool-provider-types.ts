@@ -1,5 +1,5 @@
 import { AgentToolContext, CallToolResult, ExtendedJSONSchema, MCPTool, Provider } from '@aglit-ai/types';
-import type { SampleUtteranceConfig } from './sample-utterance-utils';
+import type { SampleUtteranceConfig } from './sample-utterance-matching-service';
 
 /**
  * Standard tool representation returned by provider services.
@@ -369,4 +369,25 @@ export interface ToolProviderAdapter {
    * @param sessionId - Optional session ID for resolving relative file paths
    */
   getToolPreview?(toolName: string, args: Record<string, any>, sessionId?: string): Promise<Record<string, any> | null>;
+}
+
+export interface SampleUtteranceCandidate {
+  tool: ProviderTool;
+  score: number;
+  matchType: 'exact' | 'fuzzy' | 'pattern';
+  fixedInputs?: Record<string, unknown>;
+  spokenOverview?: string;
+}
+
+export interface SampleUtteranceResolution {
+  normalized: string | null;
+  matches: ProviderTool[];
+  matchType?: 'exact' | 'fuzzy' | 'pattern';
+  /** Args extracted from pattern slots (e.g., {query} -> "the killers") */
+  matchedArgs?: Record<string, unknown>;
+  /** Fixed inputs from the sample utterance config (e.g., action: "play") */
+  matchedFixedInputs?: Record<string, unknown>;
+  /** Spoken overview with slots substituted (e.g., "Playing The Killers on Spotify") */
+  matchedSpokenOverview?: string;
+  candidates?: SampleUtteranceCandidate[];
 }

@@ -9,12 +9,17 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 // Types for avatar overlay API
+type ChatUIMode = 'text' | 'voice';
 interface SessionOverlayState {
   agentId: string;
   sessionId: string | null; // null when session not yet created
+  mode?: ChatUIMode; // UI mode: 'text' or 'voice'
   agentName?: string; // Display name for the agent
   introductionPhrases?: string[]; // Initial intro phrases to show
   examplePhrases?: string[]; // Example phrases for quick actions
+  examplePhraseTagFilter?: string | string[]; // Filter for example phrases
+  skipIntroPhrase?: boolean; // Skip playing intro phrase on load
+  summonMessage?: string; // Wake word message to dispatch immediately
 }
 
 interface SessionEvent {
@@ -26,6 +31,11 @@ interface OverlayStateResponse {
   isActive: boolean;
   agentId: string | null;
   sessionId: string | null;
+  mode?: ChatUIMode;
+  agentName?: string;
+  examplePhraseTagFilter?: string | string[];
+  skipIntroPhrase?: boolean;
+  summonMessage?: string;
   position: { x: number; y: number };
   isFocused: boolean;
   windowCount: number;

@@ -751,12 +751,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       // Let Claude Code use its default timeout values instead.
     };
 
-    // Pass AGLIT_USER_DATA_PATH so MCP stdio server uses correct dev/prod path.
-    // Without this, the MCP server defaults to ~/.aglit-ai even in dev mode,
-    // which causes tool executions to be logged to the wrong location.
-    if (process.env.AGLIT_USER_DATA_PATH) {
-      env.AGLIT_USER_DATA_PATH = process.env.AGLIT_USER_DATA_PATH;
-    }
+    // Always pass the resolved user data path so MCP stdio uses the correct root.
+    env.AGLIT_USER_DATA_PATH = PathManager.getUserDataPath();
 
     if (context.terminalProfileSummary) {
       env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;

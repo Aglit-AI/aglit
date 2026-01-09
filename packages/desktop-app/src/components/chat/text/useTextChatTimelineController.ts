@@ -135,7 +135,7 @@ export function useTextChatTimelineController(
   const getStream = useLiveStreamStore(state => state.getStream);
 
   // Provider settings store
-  const agentModeEnabledFromStore = useProviderSettingsStore(state => state.agentModeEnabled);
+  const toolApprovalMode = useProviderSettingsStore(state => state.toolApprovalMode);
 
   // Session streaming store
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
@@ -174,8 +174,8 @@ export function useTextChatTimelineController(
     if (isAgentModeEnabledOverride !== undefined) {
       return isAgentModeEnabledOverride;
     }
-    return agentModeEnabledFromStore;
-  }, [agentModeEnabledFromStore, isAgentModeEnabledOverride]);
+    return toolApprovalMode === 'none';
+  }, [toolApprovalMode, isAgentModeEnabledOverride]);
 
   // Streaming state
   const isStreaming = useMemo(() => {

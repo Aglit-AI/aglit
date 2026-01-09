@@ -25,12 +25,12 @@ export interface SystemSettings {
   enableAnywhereAccess?: boolean;
   requireAnywhereAccessTwoFactor?: boolean;
   /**
-   * When enabled, all agent sessions will auto-approve tool executions without
-   * requiring user confirmation. This is a global setting that affects all agents.
-   *
-   * Default: false (tools require explicit approval)
+   * Tool approval mode default for sessions.
+   * - all: approvals required for all tools
+   * - read_only: allow auto-execute for read-only tools
+   * - none: auto-approve all tools (agent mode)
    */
-  agentModeEnabled?: boolean;
+  toolApprovalMode?: 'all' | 'read_only' | 'none';
   /**
    * When enabled, the agent can proactively analyze user activity (voice/screen)
    * and propose actions without an explicit wakeword. Expect higher token usage.
@@ -160,12 +160,15 @@ export class SystemSettingsService {
   }
 
   /**
-   * Check if agent mode is enabled globally (auto-approve tools for all agents).
-   * Default: false (tools require explicit approval)
+   * Get the default tool approval mode.
+   * Default: 'all' (approvals required).
    */
-  async isAgentModeEnabled(): Promise<boolean> {
-    const setting = await this.getSetting<boolean>('agentModeEnabled');
-    return setting === true;
+  async getToolApprovalMode(): Promise<'all' | 'read_only'> {
+    const setting = await this.getSetting<'all' | 'read_only' | 'none'>('toolApprovalMode');
+    if (setting === 'read_only') {
+      return setting;
+    }
+    return 'all';
   }
 
   /**
@@ -318,11 +321,15 @@ export class SystemSettingsService {
       }
     }
 
-    if ('agentModeEnabled' in result) {
-      if (typeof result.agentModeEnabled === 'boolean') {
-        result.agentModeEnabled = result.agentModeEnabled === true;
+    if ('toolApprovalMode' in result) {
+      if (
+        result.toolApprovalMode === 'all' ||
+        result.toolApprovalMode === 'read_only' ||
+        result.toolApprovalMode === 'none'
+      ) {
+        // Valid value, keep it
       } else {
-        result.agentModeEnabled = undefined;
+        result.toolApprovalMode = undefined;
       }
     }
 

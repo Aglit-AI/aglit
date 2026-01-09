@@ -39,6 +39,7 @@ import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
+import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
 import { SecuritySettingsTab } from './components/tabs/SecuritySettingsTab';
 import { SessionHistoryTab } from './components/tabs/SessionHistoryTab';
@@ -672,6 +673,13 @@ export function BrowserPage() {
       settings.metadata = { categories: payload.categories };
     }
 
+    if (shouldRequireTouchId()) {
+      const auth = await requireTouchId('Create browser profile');
+      if (!auth.success) {
+        throw new Error('Touch ID is required to create browser profiles.');
+      }
+    }
+
     const result = await systemTools.browserProfile(
       {
         action: 'create' as const,
@@ -713,6 +721,12 @@ export function BrowserPage() {
     }
 
     try {
+      if (shouldRequireTouchId()) {
+        const auth = await requireTouchId('Create browser profile');
+        if (!auth.success) {
+          throw new Error('Touch ID is required to create browser profiles.');
+        }
+      }
       const result = await systemTools.browserProfile(
         { action: 'create' as const, name: candidateName, description: '' },
         'Quick creating browser profile'
@@ -848,6 +862,12 @@ export function BrowserPage() {
       };
 
       try {
+        if (shouldRequireTouchId()) {
+          const auth = await requireTouchId('Save browser profile');
+          if (!auth.success) {
+            throw new Error('Touch ID is required to save browser profiles.');
+          }
+        }
         const result = await systemTools.browserProfile(
           {
             action: 'update' as const,

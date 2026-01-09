@@ -208,11 +208,10 @@ export function WakeWordSummonListener() {
           return;
         }
 
-        // Queue the message for ChatDialog to dispatch after overlay loads
-        // Set dispatched=true to prevent intro phrase from playing (VRM takes ~5s to load)
+        // Set dispatched flag to prevent intro phrase from playing
+        // Note: The message is now passed directly via IPC instead of store sync
         if (summonMessage) {
           const voiceSessionStore = useVoiceSessionStore.getState();
-          voiceSessionStore.queueWakeWordMessage(init.sessionId, summonMessage);
           voiceSessionStore.setWakeWordMessageDispatched(init.sessionId, true);
         }
 
@@ -220,6 +219,10 @@ export function WakeWordSummonListener() {
         if (avatarMode?.enable) {
           const result = await avatarMode.enable(target.id, init.sessionId, 'voice', {
             agentName: target.name ?? undefined,
+            // Skip intro phrase when there's a summon message - user already spoke
+            skipIntroPhrase: Boolean(summonMessage),
+            // Pass message directly via IPC to avoid store sync timing issues
+            summonMessage: summonMessage || undefined,
           });
           if (result?.success !== true) {
             const errorMessage =

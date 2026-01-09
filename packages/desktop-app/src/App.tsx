@@ -162,6 +162,7 @@ export default function App() {
     }
   }, [isBootstrapping]);
 
+
   // Clean up Chrome JS polling on unmount
   useEffect(() => {
     return () => {

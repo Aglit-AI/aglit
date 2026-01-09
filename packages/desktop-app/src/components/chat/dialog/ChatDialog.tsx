@@ -62,6 +62,7 @@ import {
 } from '../../../utils/debugFlags';
 import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { Dialog } from '../../Dialog';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
@@ -444,6 +445,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     onChatDeleted,
     examplePhraseTagFilter = null,
     skipAutoOverlay = false,
+    skipIntroPhrase = false,
     onModeChange,
     initialActiveStreamId = null,
   } = props;
@@ -979,6 +981,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const partialCommitTimerRef = useRef<number | null>(null);
   const lastPartialRef = useRef<string>('');
   const earlyCommitRef = useRef<{ text: string; timestamp: number } | null>(null);
+  // Track wake word message dispatch to skip duplicate transcriptions
+  // When wake word summon dispatches a message, the overlay's mic might pick up
+  // the same audio and transcribe it again - this ref helps skip that duplicate
+  const wakeWordDispatchRef = useRef<{ text: string; timestamp: number } | null>(null);
 
   const playTTSAudioFromUrl = useCallback(
     async (audioPath: string) => {
@@ -1079,6 +1085,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             normalizedEarly.startsWith(normalizedFinal))
         ) {
           earlyCommitRef.current = null;
+          return;
+        }
+      }
+      // Skip if this transcription matches a recently dispatched wake word message
+      // This prevents duplicate sends when the overlay's mic picks up the same audio
+      const wakeWordDispatch = wakeWordDispatchRef.current;
+      if (wakeWordDispatch) {
+        const normalizedWakeWord = normalizeSpokenText(wakeWordDispatch.text);
+        if (
+          Date.now() - wakeWordDispatch.timestamp < 5000 &&
+          (normalizedFinal.startsWith(normalizedWakeWord) ||
+            normalizedWakeWord.startsWith(normalizedFinal) ||
+            normalizedFinal.includes(normalizedWakeWord) ||
+            normalizedWakeWord.includes(normalizedFinal))
+        ) {
+          console.log('[ChatDialog] Skipping duplicate transcription from wake word summon:', trimmed);
+          wakeWordDispatchRef.current = null;
           return;
         }
       }
@@ -1347,13 +1370,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // NOTE: Approval loading state sync is done later in the component,
   // after avatarApprovalLoadingState is declared (around line 3501)
 
-  // Cleanup session store on unmount (avoid re-clearing on every re-render)
+  // Cleanup session store and audio on unmount (avoid re-clearing on every re-render)
   const cleanupVoiceSessionIdRef = useRef(voiceSessionId);
+  const stopTTSPlaybackRef = useRef(stopTTSPlayback);
   useEffect(() => {
     cleanupVoiceSessionIdRef.current = voiceSessionId;
   }, [voiceSessionId]);
   useEffect(() => {
+    stopTTSPlaybackRef.current = stopTTSPlayback;
+  }, [stopTTSPlayback]);
+  useEffect(() => {
     return () => {
+      // Stop audio playback when component unmounts (e.g., overlay window closes)
+      stopTTSPlaybackRef.current();
       const id = cleanupVoiceSessionIdRef.current;
       if (id) {
         clearVoiceSession(id);
@@ -2039,7 +2068,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Handle wake word summon message trigger from WakeWordSummonListener
   // Note: wakeWordMessageDispatched is used by VoiceChatContainer to skip intro phrase,
   // but we always dispatch the message here (don't skip based on that flag)
+  // IMPORTANT: Skip dispatch when overlay is active - the overlay handles its own dispatch
   useEffect(() => {
+    // Skip if avatar overlay is active IN THE MAIN WINDOW - the overlay window handles message dispatch
+    // This prevents duplicate audio/messages from both main window and overlay
+    // But if we ARE the overlay window (windowed=true), we should dispatch
+    if (avatarOverlayActive && !windowed) return;
+
     const pendingMessage = voiceSessionState.pendingWakeWordMessage;
     if (!voiceSessionId || !pendingMessage) return;
     const trimmed = pendingMessage.trim();
@@ -2052,6 +2087,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     clearWakeWordMessage(voiceSessionId);
+
+    // Record the dispatched message to skip duplicate transcriptions
+    // The overlay's mic might pick up the same audio and transcribe it again
+    wakeWordDispatchRef.current = { text: trimmed, timestamp: Date.now() };
 
     if (isVoiceMode) {
       if (lastUserMessageTimerRef.current) {
@@ -2069,6 +2108,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       void sendVoiceMessage(trimmed);
     }
   }, [
+    avatarOverlayActive,
+    windowed,
     voiceSessionId,
     voiceSessionState.pendingWakeWordMessage,
     clearWakeWordMessage,
@@ -2308,6 +2349,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       autoApproveOverrideRef,
       pendingToolApproval,
       onApprovePendingTool: handleApproveTool,
+      requireApproval: async reason => {
+        if (!shouldRequireTouchId()) {
+          return true;
+        }
+        const result = await requireTouchId(reason);
+        if (!result.success) {
+          showError(`Touch ID is required to ${reason.toLowerCase()}.`);
+          return false;
+        }
+        return true;
+      },
     });
 
   // Register approval handlers for voice session
@@ -2966,6 +3018,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     voiceSessionId={voiceSessionId}
                     agentId={agentId}
                     agentConfigOverride={agent}
+                    skipIntroPhrase={skipIntroPhrase}
                   />
                 </div>
                 {!windowed && !isPublicLayout ? (

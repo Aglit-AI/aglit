@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import hljs from 'highlight.js/lib/common';
@@ -29,6 +29,11 @@ interface CodePreviewProps {
   textSize?: CodePreviewTextSize;
   lineHighlights?: CodePreviewLineHighlight[];
   compact?: boolean;
+  /**
+   * When true, automatically scrolls to the bottom of the content.
+   * Useful for live transcript streams where new content is appended.
+   */
+  scrollToBottom?: boolean;
 }
 
 const DEFAULT_HIGHLIGHT_COLOR = '#38bdf8';
@@ -119,8 +124,17 @@ export const CodePreview = memo(function CodePreview({
   textSize = 'sm',
   lineHighlights,
   compact = false,
+  scrollToBottom = false,
 }: CodePreviewProps) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const resolvedLanguage = formatLanguage(language);
+
+  // Scroll to bottom when value changes and scrollToBottom is enabled
+  useEffect(() => {
+    if (scrollToBottom && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+    }
+  }, [scrollToBottom, value]);
   // Ensure value is a string to prevent hljs errors
   const safeValue = typeof value === 'string' ? value : '';
   const codeLines = useMemo(() => safeValue.split('\n'), [safeValue]);
@@ -322,7 +336,10 @@ export const CodePreview = memo(function CodePreview({
             {lineNumbers}
           </div>
         ) : null}
-        <div className={`flex-1 min-h-0 ${scrollable ? 'overflow-auto' : ''}`}>
+        <div
+          ref={scrollContainerRef}
+          className={`flex-1 min-h-0 ${scrollable ? 'overflow-auto' : ''}`}
+        >
           <pre
             className={`hljs m-0 ${paddingClass} whitespace-pre-wrap break-words leading-relaxed font-mono text-slate-100 text-left ${textSizeClass} w-full h-full flex-1`}
           >

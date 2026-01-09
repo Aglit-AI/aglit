@@ -53,7 +53,7 @@ jest.mock('../../stores/liveStreamStore', () => ({
 
 jest.mock('../../stores/providerSettingsStore', () => ({
   useProviderSettingsStore: (selector?: (state: any) => any) =>
-    createSelectorMock({ agentModeEnabled: false })(selector),
+    createSelectorMock({ toolApprovalMode: 'all' })(selector),
 }));
 
 jest.mock('../../stores/sessionStreamingStore', () => ({

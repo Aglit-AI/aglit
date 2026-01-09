@@ -221,6 +221,10 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
     lines.push(`  Locale: ${userInfo.locale}`);
   }
 
+  if (userInfo.frontMostApp) {
+    lines.push(`  Frontmost App: ${userInfo.frontMostApp}`);
+  }
+
   // Only return if we have actual user info beyond the header
   if (lines.length === 1) {
     return null;
@@ -236,6 +240,7 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
   lines.push('  ${knowledge:email} - Email');
   lines.push('  ${knowledge:timezone} - Timezone');
   lines.push('  ${knowledge:locale} - Locale');
+  lines.push('  ${knowledge:frontMostApp} - Frontmost app');
   lines.push(
     'Fallback syntax: ${knowledge:firstName || \'friend\'} - Uses "friend" if firstName is not available'
   );
@@ -352,6 +357,7 @@ export interface UserInfo {
   email?: string;
   timezone?: string;
   locale?: string;
+  frontMostApp?: string;
 }
 
 /**
@@ -383,9 +389,9 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
   };
 
   return [
-    'VOICE MODE: The user is interacting through speech.',
-    'Use p1_avatar with action: "speak", text: "<your response>", and optionally suggestions: ["..."] to speak aloud.',
+    'VOICE MODE: The user is interacting through speech. ASR may be inaccurate. Try to reason through similar sounding phrases to infer intent.',
     'If any speech seems missing or misheard, use p1_system action "view_speech" (with windowSeconds or start/end time) to review recent transcripts and infer intent from similar-sounding phrases, then confirm your interpretation with the user. When in doubt, call p1_system request_user_input to ask the user for clarification.',
+    'Use p1_avatar with action: "speak", text: "<your response>", and optionally suggestions: ["..."] to speak aloud.',
     '',
     `PERSONALITY: ${personality.toUpperCase()}`,
     personalityGuidance[personality] || personalityGuidance.casual,

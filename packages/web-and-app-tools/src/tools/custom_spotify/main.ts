@@ -144,25 +144,38 @@ const searchAndPlay = async (query: string): Promise<{ searched: boolean; played
     execSync(`open "${spotifyUri}"`, { timeout: 5000 });
 
     // Wait for search results to load
-    await sleep(1500);
+    await sleep(2000);
 
-    // Use AppleScript to click the first result and play
-    // Spotify's AppleScript doesn't have direct search-and-play, so we use keyboard simulation
+    // Use AppleScript to navigate and play the first song result
+    // The search results page has focus on the search field, so we need to:
+    // 1. Press Escape to clear focus from search field
+    // 2. Press Tab to move to first result row
+    // 3. Press Enter to play it
     const playScript = `
+      tell application "Spotify" to activate
+      delay 0.3
       tell application "System Events"
         tell process "Spotify"
-          -- Press Tab to focus on first result, then Enter to play
-          keystroke tab
+          -- Press Escape to exit search field focus
+          key code 53
           delay 0.3
-          keystroke return
+          -- Press Down arrow to select first result
+          key code 125
+          delay 0.2
+          -- Press Enter to play the selected result
+          key code 36
         end tell
       end tell
     `;
     runAppleScript(playScript);
 
-    await sleep(500);
+    await sleep(1000);
 
-    return { searched: true, played: true };
+    // Verify playback started
+    const state = runAppleScript('tell application "Spotify" to player state as string');
+    const isPlaying = state === 'playing';
+
+    return { searched: true, played: isPlaying };
   } catch (error: any) {
     console.error('Search and play failed:', error.message);
     return { searched: true, played: false };

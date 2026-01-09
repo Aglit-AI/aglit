@@ -517,6 +517,18 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     [appName, windowName, filePath]
   );
 
+  // Detect if this is a transcript stream (should scroll to bottom)
+  const isTranscriptStream = useMemo(() => {
+    const lowerWindowName = (windowName || '').toLowerCase();
+    const lowerAppName = (appName || '').toLowerCase();
+    return (
+      lowerWindowName.includes('transcript') ||
+      lowerAppName.includes('transcription') ||
+      lowerAppName.includes('transcript') ||
+      (event.streamId?.startsWith('transcript-') ?? false)
+    );
+  }, [windowName, appName, event.streamId]);
+
   // Get frames based on file category
   const fileFrames = useMemo(() => getFileFrames(frames), [frames]);
   const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
@@ -1017,6 +1029,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 textSize={previewTextSize}
                 showLineNumbers={!isPreview}
                 compact={isPreview}
+                scrollToBottom={isTranscriptStream}
               />
             ) : selectedFrameIndex >= 0 && !diffContent && displayContent ? (
               // Historical frame but no diff available - show file content with message
@@ -1034,6 +1047,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                   header={textSpanHeader ?? undefined}
                   lineHighlights={textSpanLineHighlights}
                   compact={isPreview}
+                  scrollToBottom={isTranscriptStream}
                 />
               </div>
             ) : displayContent ? (
@@ -1048,6 +1062,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 header={textSpanHeader ?? undefined}
                 lineHighlights={textSpanLineHighlights}
                 compact={isPreview}
+                scrollToBottom={isTranscriptStream}
               />
             ) : (
               <div className="flex h-full items-center justify-center text-slate-500 text-sm">

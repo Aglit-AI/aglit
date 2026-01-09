@@ -134,18 +134,30 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
   // Track whether overlay has been enabled (prevents duplicate enables)
   const avatarOverlayEnabledRef = useRef(false);
 
-  // Start as true if we have Electron overlay AND mode is voice - hide dialog immediately
+  // Start as true if we have Electron overlay - hide main window dialog immediately
+  // Both voice and text modes use overlay windows now
   // But not when skipAutoOverlay is true (e.g., expand from overlay to main app)
-  // Text mode should show the dialog, not the overlay
   const [avatarOverlayActive, setAvatarOverlayActive] = useState(
-    hasElectronOverlay && !skipAutoOverlay && mode === 'voice'
+    hasElectronOverlay && !skipAutoOverlay
   );
+
+  // NOTE: Closing existing overlays when switching modes is now handled by
+  // enableSessionOverlay in session-overlay.ts, which closes any existing window
+  // for the same agent before creating a new one.
 
   // Enable overlay immediately when dialog opens in voice mode - no sessionId required
   // Session will be created lazily when first message is sent
   // Skip when windowed=true (we're already in windowed mode)
   // Skip for text mode - only auto-enable overlay for voice mode
   useEffect(() => {
+    console.log('[useAvatarOverlay] Voice mode effect check:', {
+      windowed,
+      isOpen,
+      avatarOverlayEnabledRef: avatarOverlayEnabledRef.current,
+      skipAutoOverlay,
+      mode,
+      agentId,
+    });
     // Skip if windowed mode (we're already in the overlay), not open, already enabled, explicitly skipped, or text mode
     if (windowed || !isOpen || avatarOverlayEnabledRef.current || skipAutoOverlay || mode !== 'voice') {
       return;
@@ -253,10 +265,10 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
           console.warn('[useAvatarOverlay] Failed to disable overlay on close:', err);
         });
       }
-    } else if (hasElectronOverlay && !skipAutoOverlay && mode === 'voice') {
-      // When reopening in Electron voice mode, hide dialog immediately again
+    } else if (hasElectronOverlay && !skipAutoOverlay) {
+      // When reopening in Electron with overlay, hide main window dialog immediately
+      // Both voice and text modes use overlay windows now
       // But not when skipAutoOverlay is true (e.g., expand from overlay)
-      // Text mode should show the dialog, not the overlay
       setAvatarOverlayActive(true);
     }
   }, [isOpen, hasElectronOverlay, skipAutoOverlay, sessionId, mode]);

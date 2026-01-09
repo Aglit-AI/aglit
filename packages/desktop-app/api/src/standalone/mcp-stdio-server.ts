@@ -25,10 +25,12 @@ import * as path from 'path';
 import { URL } from 'url';
 import { PathManager } from '../utils/path-manager';
 import { enforceReasonRequirementOnSchema } from '../utils/tool-reason-schema';
+import { runWithSessionId } from '../utils/logging-context';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
 const DEFAULT_AGENT_ID = 'executive-assistant';
+const SDK_TOOL_TIMEOUT_MS = 2147483647;
 
 // Port discovery: try common ports if SERVER_PORT not explicitly set
 const CANDIDATE_PORTS = ['49117', '49217', '49218'];
@@ -362,6 +364,7 @@ async function getAgentConfig() {
     const sdkAgentId = 'root-agent';
     const { data: toolResponse } = await executeTool({
       agentId: sdkAgentId,
+      timeoutMs: SDK_TOOL_TIMEOUT_MS,
       request: {
         params: {
           name: 'p1_agent',
@@ -471,6 +474,7 @@ function setupMCPHandlers(server: Server) {
       const sdkAgentId = 'root-agent';
       const { data: toolResponse } = await executeTool({
         agentId: sdkAgentId,
+        timeoutMs: SDK_TOOL_TIMEOUT_MS,
         request: {
           params: {
             name: 'p1_agent',
@@ -646,88 +650,91 @@ function setupMCPHandlers(server: Server) {
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
-    try {
-      const aliasName = request.params.name;
-      const toolId = resolveOriginalToolName(aliasName);
-      const args = request.params.arguments || {};
+    return runWithSessionId(mcpSessionId, async () => {
+      try {
+        const aliasName = request.params.name;
+        const toolId = resolveOriginalToolName(aliasName);
+        const args = request.params.arguments || {};
 
-      const aliasSuffix = aliasName && aliasName !== toolId ? ` (alias: ${aliasName})` : '';
-      process.stderr.write(
-        `🔧 [MCP Stdio] Executing tool: ${toolId}${aliasSuffix} with args: ${JSON.stringify(args).substring(0, 100)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`
-      );
-      if (toolRequiresApprovalMap.get(aliasName || toolId)) {
-        if (useDesktopApprovals) {
-          process.stderr.write(
-            `🛡️  [MCP Stdio] This tool is flagged for manual approval; expect the desktop app to pause execution\n`
-          );
-        } else {
-          process.stderr.write(
-            `🔓 [MCP Stdio] Tool requires approval but desktop approvals not enabled; executing directly\n`
-          );
+        const aliasSuffix = aliasName && aliasName !== toolId ? ` (alias: ${aliasName})` : '';
+        process.stderr.write(
+          `🔧 [MCP Stdio] Executing tool: ${toolId}${aliasSuffix} with args: ${JSON.stringify(args).substring(0, 100)}${agentVersion ? ` (version: ${agentVersion})` : ''}\n`
+        );
+        if (toolRequiresApprovalMap.get(aliasName || toolId)) {
+          if (useDesktopApprovals) {
+            process.stderr.write(
+              `🛡️  [MCP Stdio] This tool is flagged for manual approval; expect the desktop app to pause execution\n`
+            );
+          } else {
+            process.stderr.write(
+              `🔓 [MCP Stdio] Tool requires approval but desktop approvals not enabled; executing directly\n`
+            );
+          }
         }
-      }
 
-      // Note: Tool approval is handled by the desktop app via SSE streaming for desktop sessions.
-      // MCP clients (like Claude CLI) execute tools directly without approval checks.
-      // The desktop app's ChatDialog detects tool_start events and shows approval UI when needed.
+        // Note: Tool approval is handled by the desktop app via SSE streaming for desktop sessions.
+        // MCP clients (like Claude CLI) execute tools directly without approval checks.
+        // The desktop app's ChatDialog detects tool_start events and shows approval UI when needed.
 
-      // Call the agent tool execution endpoint with version support
-      const effectiveSessionPath = await ensureSessionPath();
+        // Call the agent tool execution endpoint with version support
+        const effectiveSessionPath = await ensureSessionPath();
 
-      process.stderr.write(
-        `📡 [MCP Stdio] POST ipc:/agents/${agentId}${agentVersion ? `/${agentVersion}` : ''}/tools/execute\n`
-      );
-      process.stderr.write(`🔑 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
-      process.stderr.write(`📂 [MCP Stdio] Session path: ${effectiveSessionPath || 'NONE'}\n`);
+        process.stderr.write(
+          `📡 [MCP Stdio] POST ipc:/agents/${agentId}${agentVersion ? `/${agentVersion}` : ''}/tools/execute\n`
+        );
+        process.stderr.write(`🔑 [MCP Stdio] Session ID: ${mcpSessionId}\n`);
+        process.stderr.write(`📂 [MCP Stdio] Session path: ${effectiveSessionPath || 'NONE'}\n`);
 
-      const { data: response } = await executeTool({
-        agentId,
-        agentVersion,
-        request: {
-          jsonrpc: '2.0',
-          id: '1',
-          params: {
-            name: toolId,
-            arguments: {
-              ...args,
-              x_aglit_tool_reason: args.x_aglit_tool_reason || `MCP: Execute ${toolId}`,
+        const { data: response } = await executeTool({
+          agentId,
+          agentVersion,
+          timeoutMs: SDK_TOOL_TIMEOUT_MS,
+          request: {
+            jsonrpc: '2.0',
+            id: '1',
+            params: {
+              name: toolId,
+              arguments: {
+                ...args,
+                x_aglit_tool_reason: args.x_aglit_tool_reason || `MCP: Execute ${toolId}`,
+              },
+            },
+            context: {
+              sessionId: mcpSessionId,
+              agentId: agentId,
+            },
+            _meta: {
+              userId: '3p-integration',
+              sessionId: mcpSessionId,
+              conversationSessionId: mcpSessionId,
+              sessionPath: effectiveSessionPath,
+              conversationSessionPath: effectiveSessionPath,
+              useDesktopApprovals: useDesktopApprovals,
             },
           },
-          context: {
-            sessionId: mcpSessionId,
-            agentId: agentId,
-          },
-          _meta: {
-            userId: '3p-integration',
-            sessionId: mcpSessionId,
-            conversationSessionId: mcpSessionId,
-            sessionPath: effectiveSessionPath,
-            conversationSessionPath: effectiveSessionPath,
-            useDesktopApprovals: useDesktopApprovals,
-          },
-        },
-      });
+        });
 
-      process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
-      process.stderr.write(
-        `📤 [MCP Stdio] Response: ${JSON.stringify(response).substring(0, 200)}...\n`
-      );
-      return response?.result ?? { content: [{ type: 'text', text: 'Tool executed successfully' }] };
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${errorMsg}\n`);
+        process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
+        process.stderr.write(
+          `📤 [MCP Stdio] Response: ${JSON.stringify(response).substring(0, 200)}...\n`
+        );
+        return response?.result ?? { content: [{ type: 'text', text: 'Tool executed successfully' }] };
+      } catch (error) {
+        const errorMsg = error instanceof Error ? error.message : String(error);
+        process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${errorMsg}\n`);
 
-      // Return error in MCP format
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Tool execution failed: ${errorMsg}`,
-          },
-        ],
-        isError: true,
-      };
-    }
+        // Return error in MCP format
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Tool execution failed: ${errorMsg}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    });
   });
 
   server.setRequestHandler(ListResourcesRequestSchema, async () => {

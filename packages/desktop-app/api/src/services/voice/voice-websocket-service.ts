@@ -1997,7 +1997,8 @@ class VoiceWebSocketService {
         // Write to temp WAV file for diarization/streaming
         const tempDir = os.tmpdir();
         const timestamp = Date.now();
-        audioPath = path.join(tempDir, `voice-ws-${session.id}-${timestamp}.wav`);
+        const chatSessionId = session.config.sessionId || 'unknown';
+        audioPath = path.join(tempDir, `voice-ws-${chatSessionId}-${session.id}-${timestamp}.wav`);
         writeWavFile(audioPath, processedAudio, session.config.sampleRate || SAMPLE_RATE);
 
         // Debug: Save a copy for analysis
@@ -2012,7 +2013,7 @@ class VoiceWebSocketService {
             const baseDir = isDev ? '.aglit-ai-dev' : '.aglit-ai';
             const debugAudioDir = path.join(os.homedir(), baseDir, 'logs', 'voice-debug');
             fs.mkdirSync(debugAudioDir, { recursive: true });
-            const debugPath = path.join(debugAudioDir, `voice-${timestamp}.wav`);
+            const debugPath = path.join(debugAudioDir, `voice-${chatSessionId}-${timestamp}.wav`);
             fs.copyFileSync(audioPath, debugPath);
             voiceLog(`🎤 [VoiceWS] Saved debug audio: ${debugPath}`);
           } catch (e) {

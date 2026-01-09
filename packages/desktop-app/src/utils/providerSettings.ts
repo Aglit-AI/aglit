@@ -14,7 +14,7 @@ type ProviderSettings = ProviderModelSettings & {
   visionProvider: Provider;
   visionModel?: string;
   avatarScene?: string;
-  agentModeEnabled?: boolean;
+  toolApprovalMode?: 'all' | 'read_only' | 'none';
   proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
 };
@@ -147,7 +147,11 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         }
       }
 
-      const agentModeEnabled = response.settings.agentModeEnabled === true;
+      const toolApprovalMode =
+        response.settings.toolApprovalMode === 'read_only' ||
+        response.settings.toolApprovalMode === 'none'
+          ? response.settings.toolApprovalMode
+          : 'all';
       const proactiveAgentModeEnabled = response.settings.proactiveAgentModeEnabled === true;
       const wakeWordSummonEnabled = response.settings.wakeWordSummonEnabled === true;
 
@@ -158,7 +162,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         visionModel: resolvedVisionModel ?? undefined,
         avatarModel: avatarModel ?? undefined,
         avatarScene: avatarScene ?? undefined,
-        agentModeEnabled,
+        toolApprovalMode,
         proactiveAgentModeEnabled,
         wakeWordSummonEnabled,
       };
@@ -172,7 +176,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     chatModel: getDefaultModelForProvider(DEFAULT_PROVIDER) ?? undefined,
     visionProvider: DEFAULT_PROVIDER,
     visionModel: getDefaultVisionModelForProvider(DEFAULT_PROVIDER) ?? undefined,
-    agentModeEnabled: false,
+    toolApprovalMode: 'all',
     proactiveAgentModeEnabled: false,
     wakeWordSummonEnabled: false,
   };

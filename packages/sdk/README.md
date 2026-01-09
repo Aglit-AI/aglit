@@ -96,6 +96,11 @@ Local tool execution runs over the IPC broker so there is no unauthenticated HTT
 If you store the IPC configuration somewhere custom, set `AGLIT_SDK_IPC_CONFIG_PATH` accordingly (default:
 `~/.aglit-ai/ipc/sdk-ipc.json`).
 
+On macOS, the SDK routes requests through a signed helper into an XPC broker. The broker only accepts
+requests from trusted apps and will prompt in the desktop app if a new app requests access. The socket
+endpoint is never written to disk. For local development, set `AGLIT_SDK_XPC_ONLY=0` to keep the legacy
+socket config.
+
 ```bash
 AGLIT_SDK_IPC_CONFIG_PATH=${AGLIT_SDK_IPC_CONFIG_PATH:-"${HOME}/.aglit-ai/ipc/sdk-ipc.json"}
 node - <<'NODE'

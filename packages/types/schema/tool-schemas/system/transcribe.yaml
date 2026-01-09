@@ -80,6 +80,18 @@ p1_system_transcribe_speech:
         type: boolean
         default: false
         description: Include word-level timestamps in the output segments (file mode only).
+      live_stream:
+        type: boolean
+        default: false
+        description: |
+          Enable live streaming of transcription results. When enabled, creates a file stream
+          that shows transcription in real-time as segments are processed. The stream format:
+
+          Speaker: I said something
+          Speaker 2: I said something else
+
+          Works with both file mode and live recording mode. For live recording, the stream
+          shows "Listening..." until recording stops, then populates with diarized transcript.
   outputSchema:
     type: object
     properties:
@@ -160,6 +172,11 @@ p1_system_transcribe_speech:
       diarization_backend:
         type: string
         description: Backend used for diarization
+      streamId:
+        type: string
+        description: |
+          Live stream ID if live_stream was enabled. Use this to reference the
+          transcript stream in the UI.
       error:
         type: string
         description: Error message if operation failed

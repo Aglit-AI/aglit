@@ -11,8 +11,9 @@
  * - Tool approvals
  * - Avatar mode vs Chat mode (based on mode prop)
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useVoiceSessionStore } from '../../stores/voiceSessionStore';
 import { ChatDialog } from '../chat/dialog/ChatDialog';
 import type { ChatUIMode } from '../chat/dialog/types';
 
@@ -27,6 +28,8 @@ interface WindowedChatAPI {
       mode?: ChatUIMode;
       agentName?: string;
       examplePhraseTagFilter?: string | string[];
+      skipIntroPhrase?: boolean;
+      summonMessage?: string;
     }) => void
   ) => () => void;
   getState: () => Promise<{
@@ -36,6 +39,8 @@ interface WindowedChatAPI {
     mode?: ChatUIMode;
     agentName?: string;
     examplePhraseTagFilter?: string | string[];
+    skipIntroPhrase?: boolean;
+    summonMessage?: string;
   }>;
 }
 
@@ -49,9 +54,27 @@ export function WindowedChatApp() {
   const [agentId, setAgentId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [mode, setMode] = useState<ChatUIMode>('voice');
+  const [modeInitialized, setModeInitialized] = useState(false); // Track if mode came from onInit
   const [examplePhraseTagFilter, setExamplePhraseTagFilter] = useState<
     string | string[] | undefined
   >();
+  const [skipIntroPhrase, setSkipIntroPhrase] = useState(false);
+  const [summonMessage, setSummonMessage] = useState<string | undefined>();
+  const summonMessageDispatchedRef = useRef(false);
+
+  // Get store action to queue wake word message
+  const queueWakeWordMessage = useVoiceSessionStore(state => state.queueWakeWordMessage);
+
+  // Set the pending wake word message in the store when we have both sessionId and summonMessage
+  // This triggers the existing dispatch logic in ChatDialog
+  useEffect(() => {
+    if (!sessionId || !summonMessage || summonMessageDispatchedRef.current) {
+      return;
+    }
+    summonMessageDispatchedRef.current = true;
+    console.log('[WindowedChat] Setting pending wake word message:', summonMessage);
+    queueWakeWordMessage(sessionId, summonMessage);
+  }, [sessionId, summonMessage, queueWakeWordMessage]);
 
   // Handle minimize (X button minimizes to dock instead of closing)
   const handleMinimize = useCallback(() => {
@@ -79,32 +102,58 @@ export function WindowedChatApp() {
 
     // Listen for initial state
     const unsubInit = api.onInit(state => {
+      console.log('[WindowedChat] onInit received:', {
+        agentId: state.agentId,
+        sessionId: state.sessionId,
+        mode: state.mode,
+        skipIntroPhrase: state.skipIntroPhrase,
+        summonMessage: state.summonMessage?.slice(0, 50),
+      });
       setAgentId(state.agentId);
       setSessionId(state.sessionId);
       if (state.mode) {
         setMode(state.mode);
+        setModeInitialized(true);
       }
       if (state.examplePhraseTagFilter !== undefined) {
         setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       }
-      console.log('[WindowedChat] Initialized:', state);
+      if (state.skipIntroPhrase) {
+        setSkipIntroPhrase(true);
+      }
+      if (state.summonMessage) {
+        setSummonMessage(state.summonMessage);
+      }
     });
 
     // Get initial state immediately
+    // NOTE: Don't set mode from getState - it might return wrong mode from focused window
+    // Mode should only come from onInit which has the correct value for THIS window
     api.getState().then(state => {
+      console.log('[WindowedChat] getState received:', {
+        agentId: state.agentId,
+        sessionId: state.sessionId,
+        mode: state.mode,
+        skipIntroPhrase: state.skipIntroPhrase,
+        summonMessage: state.summonMessage?.slice(0, 50),
+      });
       if (state.agentId) {
         setAgentId(state.agentId);
       }
       if (state.sessionId) {
         setSessionId(state.sessionId);
       }
-      if (state.mode) {
-        setMode(state.mode);
-      }
+      // Don't set mode here - only use onInit for mode to avoid race condition
+      // where getState returns focused window's mode instead of this window's mode
       if (state.examplePhraseTagFilter !== undefined) {
         setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       }
-      console.log('[WindowedChat] Got initial state:', state);
+      if (state.skipIntroPhrase) {
+        setSkipIntroPhrase(true);
+      }
+      if (state.summonMessage) {
+        setSummonMessage(state.summonMessage);
+      }
     });
 
     return () => {
@@ -112,9 +161,10 @@ export function WindowedChatApp() {
     };
   }, []);
 
-  // Loading state - only show if we don't have agentId yet
+  // Loading state - wait for both agentId AND mode to be initialized from onInit
+  // This prevents rendering ChatDialog with wrong mode due to race conditions
   // Uses inline styles to ensure visibility even if Tailwind CSS hasn't loaded
-  if (!agentId) {
+  if (!agentId || !modeInitialized) {
     return (
       <div
         style={{
@@ -150,6 +200,7 @@ export function WindowedChatApp() {
         allowSessionActions={true}
         hideHeader={true}
         examplePhraseTagFilter={examplePhraseTagFilter}
+        skipIntroPhrase={skipIntroPhrase}
       />
     </div>
   );

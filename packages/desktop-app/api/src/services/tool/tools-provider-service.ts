@@ -10,16 +10,11 @@ import {
   normalizeToolName,
   buildToolId,
   parseToolId,
+  SampleUtteranceResolution,
 } from './tool-provider-types';
 import {
-  getSampleUtteranceTokenDelta,
-  normalizeSampleUtterance,
   normalizeSampleUtterances,
-  scoreSampleUtteranceSimilarity,
-  stripSampleUtteranceFillers,
-  SampleUtteranceConfig,
-  extractUtteranceStrings,
-} from './sample-utterance-utils';
+} from './sample-utterance-matching-service';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
@@ -27,6 +22,8 @@ import { AgentManagementService } from '../agent/agent-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import { SemanticMatchingService } from './semantic-matching-service';
+import { ToolMatchingService } from './tool-matching-service';
 
 /** Default max tool response size in bytes (20KB) */
 export const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 20480;
@@ -34,25 +31,6 @@ export const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 20480;
 interface ProviderEntry {
   descriptor: ProviderDescriptor;
   adapter: ToolProviderAdapter;
-}
-
-export interface SampleUtteranceResolution {
-  normalized: string | null;
-  matches: ProviderTool[];
-  matchType?: 'exact' | 'fuzzy' | 'pattern';
-  /** Args extracted from pattern slots (e.g., {query} -> "the killers") */
-  matchedArgs?: Record<string, unknown>;
-  /** Fixed inputs from the sample utterance config (e.g., action: "play") */
-  matchedFixedInputs?: Record<string, unknown>;
-  /** Spoken overview with slots substituted (e.g., "Playing The Killers on Spotify") */
-  matchedSpokenOverview?: string;
-  candidates?: Array<{
-    tool: ProviderTool;
-    score: number;
-    matchType: 'exact' | 'fuzzy' | 'pattern';
-    fixedInputs?: Record<string, unknown>;
-    spokenOverview?: string;
-  }>;
 }
 
 @singleton()
@@ -78,7 +56,11 @@ export class ToolsProviderService {
     @inject(delay(() => ToolMetricsService))
     private readonly toolMetricsService?: ToolMetricsService,
     @inject(delay(() => PendingUserMessageService))
-    private readonly pendingUserMessageService?: PendingUserMessageService
+    private readonly pendingUserMessageService?: PendingUserMessageService,
+    @inject(SemanticMatchingService)
+    private readonly semanticService?: SemanticMatchingService,
+    @inject(ToolMatchingService)
+    private readonly toolMatchingService?: ToolMatchingService
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
@@ -509,269 +491,16 @@ export class ToolsProviderService {
     toolIds?: string[];
     toolContexts?: Partial<Record<string, AgentToolContext>>;
   }): Promise<SampleUtteranceResolution> {
-    const normalized = normalizeSampleUtterance(params.utterance);
-    const stripped = stripSampleUtteranceFillers(params.utterance);
-    if (!normalized) {
-      return { normalized: null, matches: [] };
-    }
-
-    const allowedToolIds =
-      Array.isArray(params.toolIds) && params.toolIds.length > 0
-        ? new Set(params.toolIds)
-        : null;
-    const toolContexts = params.toolContexts ?? {};
-
-    const allTools = await this.getAllProviderTools();
-    const exactMatches: Array<{
-      tool: ProviderTool;
-      matchType: 'exact' | 'pattern';
-      args?: Record<string, unknown>;
-      fixedInputs?: Record<string, unknown>;
-      spokenOverview?: string;
-    }> = [];
-    const fuzzyCandidates: Array<{
-      tool: ProviderTool;
-      score: number;
-      matchType: 'fuzzy';
-      fixedInputs?: Record<string, unknown>;
-      spokenOverview?: string;
-    }> = [];
-
-    const MIN_FUZZY_SCORE = 0.92;
-    const MAX_TOKEN_DELTA = 1;
-    const COLLISION_SCORE_DELTA = 0.02;
-
-    for (const tool of allTools) {
-      if (tool.providerType !== 'local') {
-        continue;
-      }
-      const toolId = tool.id || tool.name;
-      if (!toolId) {
-        continue;
-      }
-      if (allowedToolIds && !allowedToolIds.has(toolId)) {
-        continue;
-      }
-      const context = toolContexts[toolId] || toolContexts[tool.name || ''];
-      const contextSamples = Array.isArray(context?.sampleUtterances)
-        ? context.sampleUtterances
-        : [];
-      const toolSamples = Array.isArray(tool.sampleUtterances) ? tool.sampleUtterances : [];
-      const samples = contextSamples.length > 0 ? contextSamples : toolSamples;
-      if (samples.length === 0) {
-        continue;
-      }
-
-      // Normalize samples to SampleUtteranceConfig[]
-      const normalizedSamples = normalizeSampleUtterances(samples);
-      let exactMatch = false;
-      let exactMatchType: 'exact' | 'pattern' | null = null;
-      let exactMatchArgs: Record<string, unknown> | undefined;
-      let exactMatchFixedInputs: Record<string, unknown> | undefined;
-      let exactMatchSpokenOverview: string | undefined;
-      let bestScore = 0;
-      let bestFixedInputs: Record<string, unknown> | undefined;
-      let bestSpokenOverview: string | undefined;
-
-      for (const sampleConfig of normalizedSamples) {
-        const { utterance: sample, fixedInputs, spokenOverview } = sampleConfig;
-
-        if (sample.includes('{') && sample.includes('}')) {
-          const patternArgs = this.matchSampleUtterancePattern(sample, normalized, stripped);
-          if (patternArgs) {
-            exactMatch = true;
-            exactMatchType = 'pattern';
-            exactMatchArgs = patternArgs;
-            exactMatchFixedInputs = fixedInputs;
-            exactMatchSpokenOverview = spokenOverview;
-            break; // Found exact pattern match
-          }
-        }
-
-        const normalizedSample = normalizeSampleUtterance(sample);
-        if (!normalizedSample) {
-          continue;
-        }
-        if (normalizedSample === normalized || (stripped && normalizedSample === stripped)) {
-          exactMatch = true;
-          exactMatchType = 'exact';
-          exactMatchFixedInputs = fixedInputs;
-          exactMatchSpokenOverview = spokenOverview;
-          break; // Found exact match
-        }
-
-        const tokenDelta = getSampleUtteranceTokenDelta(stripped || normalized, normalizedSample);
-        if (Math.abs(tokenDelta) > MAX_TOKEN_DELTA) {
-          continue;
-        }
-        const score = scoreSampleUtteranceSimilarity(stripped || normalized, normalizedSample);
-        if (score > bestScore) {
-          bestScore = score;
-          bestFixedInputs = fixedInputs;
-          bestSpokenOverview = spokenOverview;
-        }
-      }
-
-      if (exactMatch) {
-        exactMatches.push({
-          tool,
-          matchType: exactMatchType ?? 'exact',
-          args: exactMatchArgs,
-          fixedInputs: exactMatchFixedInputs,
-          spokenOverview: exactMatchSpokenOverview,
-        });
-        continue;
-      }
-
-      if (bestScore >= MIN_FUZZY_SCORE) {
-        fuzzyCandidates.push({
-          tool,
-          score: bestScore,
-          matchType: 'fuzzy',
-          fixedInputs: bestFixedInputs,
-          spokenOverview: bestSpokenOverview,
-        });
-      }
-    }
-
-    // Helper to substitute slots in spokenOverview
-    const substituteSlots = (
-      template: string | undefined,
-      args: Record<string, unknown> | undefined
-    ): string | undefined => {
-      if (!template || !args) return template;
-      let result = template;
-      for (const [key, value] of Object.entries(args)) {
-        if (typeof value === 'string') {
-          result = result.replace(new RegExp(`\\{${key}\\}`, 'gi'), value);
-        }
-      }
-      return result;
-    };
-
-    if (exactMatches.length > 0) {
-      const matchType = exactMatches[0]?.matchType ?? 'exact';
-      const matchedArgs =
-        exactMatches.length === 1 ? exactMatches[0]?.args : undefined;
-      const matchedFixedInputs =
-        exactMatches.length === 1 ? exactMatches[0]?.fixedInputs : undefined;
-      const rawSpokenOverview =
-        exactMatches.length === 1 ? exactMatches[0]?.spokenOverview : undefined;
-      const matchedSpokenOverview = substituteSlots(rawSpokenOverview, matchedArgs);
-      return {
-        normalized: stripped || normalized,
-        matches: exactMatches.map(entry => entry.tool),
-        matchType,
-        matchedArgs,
-        matchedFixedInputs,
-        matchedSpokenOverview,
-        candidates: exactMatches.map(entry => ({
-          tool: entry.tool,
-          score: 1,
-          matchType: entry.matchType,
-          fixedInputs: entry.fixedInputs,
-          spokenOverview: entry.spokenOverview,
-        })),
-      };
-    }
-
-    if (fuzzyCandidates.length === 0) {
-      return { normalized: stripped || normalized, matches: [] };
-    }
-
-    fuzzyCandidates.sort((a, b) => b.score - a.score);
-    const topScore = fuzzyCandidates[0].score;
-    const topCandidates = fuzzyCandidates.filter(
-      candidate => topScore - candidate.score <= COLLISION_SCORE_DELTA
-    );
-
-    const matchedFixedInputs =
-      topCandidates.length === 1 ? topCandidates[0]?.fixedInputs : undefined;
-    const matchedSpokenOverview =
-      topCandidates.length === 1 ? topCandidates[0]?.spokenOverview : undefined;
-
-    return {
-      normalized: stripped || normalized,
-      matches: topCandidates.map(candidate => candidate.tool),
-      matchType: 'fuzzy',
-      matchedFixedInputs,
-      matchedSpokenOverview,
-      candidates: topCandidates,
-    };
-  }
-
-  private matchSampleUtterancePattern(
-    sample: string,
-    normalizedInput: string,
-    strippedInput: string
-  ): Record<string, unknown> | null {
-    const tokens = this.tokenizePatternSample(sample);
-    if (tokens.length === 0 || !tokens.some(token => token.type === 'slot')) {
-      return null;
-    }
-    const parts = tokens.map(token =>
-      token.type === 'text' ? this.escapeRegex(token.value) : '(.+?)'
-    );
-    const regex = new RegExp(`^${parts.join('\\s+')}$`);
-    const match = regex.exec(normalizedInput) || (strippedInput ? regex.exec(strippedInput) : null);
-    if (!match) {
-      return null;
-    }
-    const args: Record<string, unknown> = {};
-    let index = 1;
-    tokens.forEach(token => {
-      if (token.type !== 'slot') {
-        return;
-      }
-      const value = match[index];
-      index += 1;
-      if (typeof value === 'string' && value.trim()) {
-        args[token.value] = value.trim();
-      }
-    });
-    return Object.keys(args).length > 0 ? args : null;
-  }
-
-  private tokenizePatternSample(
-    sample: string
-  ): Array<{ type: 'text' | 'slot'; value: string }> {
-    const tokens: Array<{ type: 'text' | 'slot'; value: string }> = [];
-    const pattern = /\{([^}]+)\}/g;
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-
-    while ((match = pattern.exec(sample)) !== null) {
-      const text = sample.slice(lastIndex, match.index);
-      const normalizedText = normalizeSampleUtterance(text);
-      if (normalizedText) {
-        normalizedText.split(' ').forEach(token => {
-          if (token) {
-            tokens.push({ type: 'text', value: token });
-          }
-        });
-      }
-      const name = match[1]?.trim();
-      if (name) {
-        tokens.push({ type: 'slot', value: name });
-      }
-      lastIndex = match.index + match[0].length;
-    }
-
-    const tail = sample.slice(lastIndex);
-    const normalizedTail = normalizeSampleUtterance(tail);
-    if (normalizedTail) {
-      normalizedTail.split(' ').forEach(token => {
-        if (token) {
-          tokens.push({ type: 'text', value: token });
-        }
+    if (this.toolMatchingService) {
+      const allTools = await this.getAllProviderTools();
+      return this.toolMatchingService.resolveCustomToolSampleUtterance({
+        ...params,
+        allTools,
       });
     }
 
-    return tokens;
-  }
-
-  private escapeRegex(value: string): string {
-    return value.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+    // Fallback if service not available (should rarely happen in DI context)
+    return { normalized: null, matches: [] };
   }
 
   async refreshToolCache(): Promise<void> {
@@ -799,6 +528,34 @@ export class ToolsProviderService {
     }
 
     this.toolCache = newCache;
+
+    // Warm up semantic embeddings for all tool samples
+    if (this.semanticService) {
+      try {
+        const allSamples: string[] = [];
+        for (const tool of this.toolCache.values()) {
+          if (tool.sampleUtterances && Array.isArray(tool.sampleUtterances)) {
+            const configs = normalizeSampleUtterances(tool.sampleUtterances);
+            for (const config of configs) {
+               if (config.utterance && !config.utterance.includes('{')) {
+                  // Only cache static samples, not patterns
+                  allSamples.push(config.utterance);
+               }
+            }
+          }
+        }
+        
+        if (allSamples.length > 0) {
+            // Fire and forget - don't block tool cache refresh on embedding generation
+            // But log errors
+            this.semanticService.cacheEmbeddings(allSamples).catch(err => {
+                 console.warn('[ToolsProviderService] Background embedding cache failed:', err);
+            });
+        }
+      } catch (err) {
+          console.warn('[ToolsProviderService] Failed to queue embedding cache:', err);
+      }
+    }
   }
 
   async getToolsByCategory(category: string): Promise<ProviderTool[]> {

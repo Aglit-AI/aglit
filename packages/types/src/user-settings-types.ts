@@ -7,10 +7,12 @@ type Nullable<T> = {
 // Provider settings payload with nullable fields so clients can explicitly clear values.
 export type NullableProviderModelSettings = Nullable<ProviderModelSettings>;
 
+export type ToolApprovalMode = 'all' | 'read_only' | 'none';
+
 // Request shape for /system/user-settings updates.
 export interface UpdateUserSettingsRequest {
   enableAnywhereAccess?: boolean;
-  agentModeEnabled?: boolean;
+  toolApprovalMode?: ToolApprovalMode;
   proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
   providerSettings?: NullableProviderModelSettings;

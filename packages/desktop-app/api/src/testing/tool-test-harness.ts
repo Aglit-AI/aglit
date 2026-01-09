@@ -18,8 +18,22 @@
  *   const result2 = await harness.executeToolUntyped('custom_tool', { foo: 'bar' }, agent.id);
  */
 
+import os from 'os';
+import path from 'path';
+
 import { executeTool as sdkExecuteTool, type ToolResultWithMeta } from '@aglit-ai/sdk';
 import type { TypedToolId, ToolInput } from '@aglit-ai/types';
+
+if (process.env.NODE_ENV !== 'production') {
+  const devUserData = process.env.AGLIT_USER_DATA_PATH ?? path.join(os.homedir(), '.aglit-ai-dev');
+  process.env.AGLIT_USER_DATA_PATH = devUserData;
+
+  const devIpcDir = process.env.AGLIT_SDK_IPC_DIR ?? path.join(devUserData, 'ipc');
+  process.env.AGLIT_SDK_IPC_DIR = devIpcDir;
+
+  process.env.AGLIT_SDK_IPC_CONFIG_PATH =
+    process.env.AGLIT_SDK_IPC_CONFIG_PATH ?? path.join(devIpcDir, 'sdk-ipc.json');
+}
 export interface ToolExecutionResult {
   success: boolean;
   response: string;

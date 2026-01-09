@@ -135,7 +135,7 @@ export class PathManager {
           ? path.join(os.homedir(), override.slice(1))
           : override;
     } else {
-      basePath = path.join(os.homedir(), '.aglit-ai');
+      basePath = this.isDevMode() ? path.join(os.homedir(), '.aglit-ai-dev') : path.join(os.homedir(), '.aglit-ai');
     }
 
     try {
@@ -326,7 +326,7 @@ export class PathManager {
    */
   static getMCPStandalonePath(): string {
     // Dev: look relative to workspace root
-    if (!process.resourcesPath && process.env.NODE_ENV === 'development') {
+    if (!process.resourcesPath && this.isDevMode()) {
       const workspaceRoot = this.findWorkspaceRoot() ?? process.cwd();
       const devCandidate = path.join(
         workspaceRoot,
@@ -580,5 +580,89 @@ export class PathManager {
   static getCameraCaptureHelperCandidates(): string[] {
     // Single path, no fallbacks
     return [this.getCameraCaptureHelperPath()];
+  }
+
+  static getSdkIpcHelperPath(): string {
+    if (this.isDevMode()) {
+      const workspaceRoot = this.findWorkspaceRoot();
+      if (!workspaceRoot) {
+        throw new Error('Cannot find workspace root for dev sdk-xpc-client');
+      }
+      const basePath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'native',
+        'sdk-xpc-client',
+        '.build'
+      );
+      const debugPath = path.join(basePath, 'debug', 'sdk-xpc-client');
+      if (fs.existsSync(debugPath)) {
+        return debugPath;
+      }
+      const releasePath = path.join(basePath, 'release', 'sdk-xpc-client');
+      if (fs.existsSync(releasePath)) {
+        return releasePath;
+      }
+      return debugPath;
+    }
+
+    if (!process.resourcesPath) {
+      throw new Error('process.resourcesPath not available for prod sdk-xpc-client');
+    }
+    return path.join(
+      process.resourcesPath,
+      'app.asar.unpacked',
+      'dist-electron',
+      'desktop-app',
+      'bin',
+      'sdk-xpc-client'
+    );
+  }
+
+  static getSdkIpcHelperCandidates(): string[] {
+    return [this.getSdkIpcHelperPath()];
+  }
+
+  static getSdkXpcBrokerPath(): string {
+    if (this.isDevMode()) {
+      const workspaceRoot = this.findWorkspaceRoot();
+      if (!workspaceRoot) {
+        throw new Error('Cannot find workspace root for dev aglit-sdk-extension');
+      }
+      const basePath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'native',
+        'sdk-xpc-broker',
+        '.build'
+      );
+      const debugPath = path.join(basePath, 'debug', 'aglit-sdk-extension');
+      if (fs.existsSync(debugPath)) {
+        return debugPath;
+      }
+      const releasePath = path.join(basePath, 'release', 'aglit-sdk-extension');
+      if (fs.existsSync(releasePath)) {
+        return releasePath;
+      }
+      return debugPath;
+    }
+
+    if (!process.resourcesPath) {
+      throw new Error('process.resourcesPath not available for prod aglit-sdk-extension');
+    }
+    return path.join(
+      process.resourcesPath,
+      'app.asar.unpacked',
+      'dist-electron',
+      'desktop-app',
+      'bin',
+      'aglit-sdk-extension'
+    );
+  }
+
+  static getSdkXpcBrokerCandidates(): string[] {
+    return [this.getSdkXpcBrokerPath()];
   }
 }

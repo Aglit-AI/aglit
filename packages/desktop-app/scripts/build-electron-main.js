@@ -56,6 +56,8 @@ const externalModules = [
   'sharp',
   'semver',
   'detect-libc',
+  'onnxruntime-node',
+  '@xenova/transformers',
 ];
 
 if (!shouldBundleRobotjs) {
