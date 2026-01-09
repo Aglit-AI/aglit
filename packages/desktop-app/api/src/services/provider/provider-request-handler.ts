@@ -657,7 +657,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           : (systemDefaultModel ?? undefined);
 
       const queueResponse = await fetchImpl(
-        `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
+        `http://localhost:${internalPort}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
         {
           method: 'POST',
           headers: {
@@ -1497,6 +1497,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             { persist: false }
           );
 
+          let skipLLMFollowUp = false;
           try {
             if (canSpeak) {
               const overviewResult = await executeToolViaEndpoint({
@@ -1523,6 +1524,22 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               args: shortcutArgs,
               toolReason: `${reasonLabel}: "${query.trim()}"`,
             });
+
+            skipLLMFollowUp =
+              Boolean(resolution?.matchedDisableLLMFollowUp) ||
+              process.env.AGLIT_TEST_SERVER_MODE === 'sandboxed';
+            if (skipLLMFollowUp) {
+              safeWrite({
+                type: 'session_stop',
+                message: 'Shortcut completed.',
+                reason: 'sample_utterance',
+                status: 'ended',
+                success: true,
+                sessionId: actualSessionId,
+                agentId,
+              });
+              return;
+            }
 
             // Always let the LLM process the shortcut result (success or failure)
             // This makes outputs more usable and helps debug errors
@@ -1552,6 +1569,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             // Fall through to normal provider flow for LLM to process the result
           } finally {
             unregisterProviderInvocation(registryStreamId, { persist: false });
+            if (skipLLMFollowUp && !res.writableEnded) {
+              res.end();
+            }
           }
         } else if (matches.length > 1) {
           const labels = matches.map(tool => {

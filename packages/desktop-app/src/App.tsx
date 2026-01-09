@@ -208,12 +208,24 @@ export default function App() {
   // Desktop: enable once auth resolves (login not required for local use)
   // Remote: require authentication
   const isDesktop = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+  const interactiveLearningEnabled = providerSettingsStore(
+    state => state.interactiveLearningEnabled
+  );
   useActiveSessionsStream(isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved);
 
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
 
   const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
+
+  useEffect(() => {
+    if (!isDesktop || !window.electronAPI?.invoke) return;
+    if (interactiveLearningEnabled) {
+      void window.electronAPI.invoke('interactive-learning:open', {});
+    } else {
+      void window.electronAPI.invoke('interactive-learning:close', {});
+    }
+  }, [interactiveLearningEnabled, isDesktop]);
 
   // Handle agent import deep links (aglit-ai://agents/{agentId})
   useEffect(() => {

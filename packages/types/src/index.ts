@@ -276,6 +276,7 @@ export * from './defaults/strings';
 export * from './docs/docs-examples';
 export * from './root-agent-contexts';
 export * from './example-phrase-filterer';
+export * from './chat-api-client';
 
 // Worker-safe exports (no Node.js dependencies)
 export type {

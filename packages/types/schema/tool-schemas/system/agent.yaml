@@ -929,6 +929,9 @@ p1_agent:
           spokenOverview:
             type: string
             description: 'Phrase to speak before executing (can reference slots like Searching {query} on Spotify)'
+          disableLLMFollowUp:
+            type: boolean
+            description: 'When true, the shortcut runs the tool without handing off to the LLM for follow-up.'
 
       AgentTool:
         type: object

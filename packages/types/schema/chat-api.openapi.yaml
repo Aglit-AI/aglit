@@ -425,6 +425,246 @@ paths:
                   success:
                     type: boolean
 
+  /chats/{agentId}/{sessionId}/voice-mode:
+    post:
+      operationId: updateVoiceMode
+      summary: Update voice mode for a session
+      tags: [Session]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/AgentId'
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                voiceMode:
+                  type: boolean
+              required: [voiceMode]
+      responses:
+        '200':
+          description: Voice mode updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /chats/{sessionId}/pending-message:
+    get:
+      operationId: getPendingMessage
+      summary: Get pending user message for a session
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      responses:
+        '200':
+          description: Pending message status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  hasPendingMessage:
+                    type: boolean
+        '404':
+          description: Pending message not found
+    post:
+      operationId: queuePendingMessage
+      summary: Queue a pending user message for a session
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+              required: [message]
+      responses:
+        '200':
+          description: Pending message queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  sessionId:
+                    $ref: '#/components/schemas/SessionId'
+                  queued:
+                    type: boolean
+
+  /chats/{sessionId}/avatar/mimic-data:
+    post:
+      operationId: sendAvatarMimicData
+      summary: Send avatar mimic tracking frame
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                streamId:
+                  type: string
+                recordingId:
+                  type: string
+                frame:
+                  type: object
+              required: [streamId, frame]
+      responses:
+        '200':
+          description: Frame received
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /chats/{sessionId}/avatar/mimic-record/start:
+    post:
+      operationId: startAvatarMimicRecord
+      summary: Start avatar mimic recording
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                recordingId:
+                  type: string
+                name:
+                  type: string
+                fps:
+                  type: integer
+                trackFace:
+                  type: boolean
+                trackPose:
+                  type: boolean
+                trackHands:
+                  type: boolean
+      responses:
+        '200':
+          description: Recording started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  recordingId:
+                    type: string
+                  name:
+                    type: string
+
+  /chats/{sessionId}/avatar/mimic-record/stop:
+    post:
+      operationId: stopAvatarMimicRecord
+      summary: Stop avatar mimic recording
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                recordingId:
+                  type: string
+              required: [recordingId]
+      responses:
+        '200':
+          description: Recording stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  recording:
+                    type: object
+
+  /chats/{sessionId}/avatar/mimic-record/cancel:
+    post:
+      operationId: cancelAvatarMimicRecord
+      summary: Cancel avatar mimic recording
+      tags: [Session]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                recordingId:
+                  type: string
+              required: [recordingId]
+      responses:
+        '200':
+          description: Recording cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  cancelled:
+                    type: boolean
+
   # ---------------------------------------------------------------------------
   # Messaging
   # ---------------------------------------------------------------------------

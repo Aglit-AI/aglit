@@ -124,7 +124,8 @@ describe('ToolMatchingService', () => {
         sampleUtterances: [
           { 
             utterance: 'play {query} on spotify',
-            spokenOverview: 'Playing {query} on Spotify'
+            spokenOverview: 'Playing {query} on Spotify',
+            disableLLMFollowUp: true,
           }
         ]
       };
@@ -138,6 +139,28 @@ describe('ToolMatchingService', () => {
       expect(result.matchType).toBe('pattern');
       expect(result.matchedArgs).toEqual({ query: 'black pink' });
       expect(result.matchedSpokenOverview).toBe('Playing black pink on Spotify');
+      expect(result.matchedDisableLLMFollowUp).toBe(true);
+    });
+
+    it('should return fuzzy matches for close variants (open yahoo vs open yahho)', async () => {
+      const yahooTool: ProviderTool = {
+        id: 'custom_yahoo',
+        name: 'custom_yahoo',
+        providerId: 'local',
+        providerName: 'local',
+        providerType: 'local',
+        sampleUtterances: [{ utterance: 'open yahoo' }],
+      };
+
+      mockSemanticService.cosineSimilarity.mockReturnValue(0.9);
+
+      const result = await service.resolveCustomToolSampleUtterance({
+        utterance: 'open yahho',
+        allTools: [yahooTool],
+      });
+
+      expect(result.matches).toHaveLength(1);
+      expect(result.matchType).toBe('fuzzy');
     });
   });
 });

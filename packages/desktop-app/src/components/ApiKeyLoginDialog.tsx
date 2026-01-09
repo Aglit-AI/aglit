@@ -11,6 +11,7 @@ import {
   setPublicChatApiKey,
   setPublicChatAuthSessionId,
 } from '../config/api';
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { storeApiKey } from '../utils/symmetricCrypto';
 import { Dialog } from './Dialog';
 
@@ -54,14 +55,18 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setValidating(true);
         setError(null);
 
-        const response = await fetch(`${remoteChatApiBasePath}/chats/auth`, {
-          method: 'POST',
+        const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
+          ? remoteChatApiBasePath
+          : `${window.location.origin}${remoteChatApiBasePath}`;
+        const response = await requestChatApi({
+          baseUrl: resolvedBaseUrl,
+          endpoint: ChatApiEndpoint.AUTHENTICATE,
+          params: {},
           headers: {
-            'Content-Type': 'application/json',
             ...getRemoteUserAuthHeaders(),
           },
+          body: { apiKey: trimmedKey, cryptoEnabled: true },
           credentials: 'include',
-          body: JSON.stringify({ apiKey: trimmedKey, cryptoEnabled: true }),
         });
 
         let responseBody: any = null;

@@ -28,6 +28,10 @@ const filesToCopy = [
     source: path.join(packageDir, 'api', 'scripts', 'moonshine_streaming_worker.py'),
     target: path.join(runtimeScriptsDir, 'moonshine_streaming_worker.py'),
   },
+  {
+    source: path.join(packageDir, 'electron', 'splash.html'),
+    target: path.join(packageDir, 'dist-electron', 'desktop-app', 'electron', 'splash.html'),
+  },
   // API standalone MCP server (built by build-mcp-stdio-server.js, no need to copy)
   // Root-level utilities that runtime code requires at execution time
   {

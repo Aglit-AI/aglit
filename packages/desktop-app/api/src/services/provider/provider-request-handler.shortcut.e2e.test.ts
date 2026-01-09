@@ -10,6 +10,7 @@
  *   npx tsx packages/desktop-app/api/src/services/provider/provider-request-handler.shortcut.e2e.test.ts
  */
 
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { TestHarness, type ToolExecutionResult } from '../../testing/tool-test-harness';
 
 const harness = new TestHarness();
@@ -109,14 +110,15 @@ async function testStreamShortcut(
   const events: any[] = [];
 
   try {
-    const response = await fetch(`${harness.baseUrl}/providers/invoke/stream`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        agentId,
+    const response = await requestChatApi({
+      baseUrl: harness.baseUrl,
+      endpoint: ChatApiEndpoint.PROVIDER_STREAM,
+      params: {},
+      query: { agentId },
+      body: {
         query,
         sessionId,
-      }),
+      },
     });
 
     if (!response.ok) {
@@ -197,8 +199,68 @@ async function main() {
     failed++;
   }
 
-  // Test 3: Verify Google tool has sample utterances with fixedInputs
-  console.log('\nTest 3: Google tool sample utterances with fixedInputs');
+  // Test 3: Verify Spotify search shortcuts map to search action
+  console.log('\nTest 3: Spotify tool search shortcuts');
+  const spotifySearchResult = await testShortcutResolution(
+    'find {query} on spotify',
+    'custom_spotify',
+    { action: 'search' }
+  );
+  if (spotifySearchResult.success) {
+    console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(spotifySearchResult.matchedFixedInputs)}`);
+    passed++;
+  } else {
+    console.log(`  ❌ FAILED - ${spotifySearchResult.error}`);
+    failed++;
+  }
+
+  // Test 4: Verify YouTube short play variant
+  console.log('\nTest 4: YouTube tool short play variant');
+  const youtubeShortResult = await testShortcutResolution(
+    'play {query} youtube',
+    'custom_youtube',
+    { action: 'play' }
+  );
+  if (youtubeShortResult.success) {
+    console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(youtubeShortResult.matchedFixedInputs)}`);
+    passed++;
+  } else {
+    console.log(`  ❌ FAILED - ${youtubeShortResult.error}`);
+    failed++;
+  }
+
+  // Test 5: Verify Yahoo open shortcuts
+  console.log('\nTest 5: Yahoo tool open shortcuts');
+  const yahooResult = await testShortcutResolution(
+    'go to yahoo.com',
+    'custom_yahoo',
+    { action: 'open' }
+  );
+  if (yahooResult.success) {
+    console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(yahooResult.matchedFixedInputs)}`);
+    passed++;
+  } else {
+    console.log(`  ❌ FAILED - ${yahooResult.error}`);
+    failed++;
+  }
+
+  // Test 6: Verify Amazon search shortcuts
+  console.log('\nTest 6: Amazon tool search shortcuts');
+  const amazonResult = await testShortcutResolution(
+    'search for {query} on amazon',
+    'custom_amazon',
+    { action: 'search' }
+  );
+  if (amazonResult.success) {
+    console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(amazonResult.matchedFixedInputs)}`);
+    passed++;
+  } else {
+    console.log(`  ❌ FAILED - ${amazonResult.error}`);
+    failed++;
+  }
+
+  // Test 7: Verify Google tool has sample utterances with fixedInputs
+  console.log('\nTest 7: Google tool sample utterances with fixedInputs');
   const googleResult = await testShortcutResolution(
     'search {query} on google',
     'custom_google',
@@ -212,8 +274,8 @@ async function main() {
     failed++;
   }
 
-  // Test 4: Verify Netflix tool has different actions mapped
-  console.log('\nTest 4: Netflix tool - play vs search actions');
+  // Test 8: Verify Netflix tool has different actions mapped
+  console.log('\nTest 8: Netflix tool - play vs search actions');
   const netflixPlayResult = await testShortcutResolution(
     'play {query} on netflix',
     'custom_netflix',
@@ -232,8 +294,8 @@ async function main() {
     failed++;
   }
 
-  // Test 5: Verify CNN tool has latest_news action
-  console.log('\nTest 5: CNN tool - latest_news action');
+  // Test 9: Verify CNN tool has latest_news action
+  console.log('\nTest 9: CNN tool - latest_news action');
   const cnnResult = await testShortcutResolution(
     'latest news on cnn',
     'custom_cnn',
@@ -247,8 +309,8 @@ async function main() {
     failed++;
   }
 
-  // Test 6: List all tools and check sampleUtterances format
-  console.log('\nTest 6: Verify sampleUtterances format across all custom tools');
+  // Test 10: List all tools and check sampleUtterances format
+  console.log('\nTest 10: Verify sampleUtterances format across all custom tools');
   try {
     const tools = await harness.getUserTools();
     // Custom tools are in customTools, and sampleUtterances is nested inside tool property
@@ -283,20 +345,20 @@ async function main() {
     failed++;
   }
 
-  // Test 7: E2E - Invoke shortcut via stream and verify tool execution + LLM follow-up
-  console.log('\nTest 7: E2E - Invoke "open spotify" shortcut via stream');
+  // Test 11: E2E - Invoke shortcut via stream and verify tool execution + LLM follow-up
+  console.log('\nTest 11: E2E - Invoke "open spotify" shortcut via stream');
   try {
     const sessionId = `shortcut-e2e-${Date.now()}`;
-    const response = await fetch(`${harness.baseUrl}/chats/root-agent/stream`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'text/event-stream',
-      },
-      body: JSON.stringify({
+    const response = await requestChatApi({
+      baseUrl: harness.baseUrl,
+      endpoint: ChatApiEndpoint.PROVIDER_STREAM,
+      params: {},
+      query: { agentId: 'root-agent' },
+      headers: { Accept: 'text/event-stream' },
+      body: {
         query: 'open spotify',
         sessionId,
-      }),
+      },
     });
 
     if (!response.ok) {

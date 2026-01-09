@@ -12,6 +12,7 @@ import {
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import {
   generateEncryptionKeyPair,
   setServerEncryptionPublicKey,
@@ -152,10 +153,10 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   const [isInitializing, setIsInitializing] = useState(true);
 
   // Get the auth path from injected config or default
-  const remoteChatAuthPath =
+  const remoteChatApiBasePath =
     typeof window !== 'undefined'
-      ? `${(window as any).__REMOTE_CHAT_API_BASE_PATH__ || '/remote-access/user/api'}/chats/auth`
-      : '/remote-access/user/api/chats/auth';
+      ? (window as any).__REMOTE_CHAT_API_BASE_PATH__ || '/remote-access/user/api'
+      : '/remote-access/user/api';
 
   // Request 2FA challenge on mount
   const runSessionValidation = useCallback(
@@ -198,11 +199,16 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           }
         }
 
-        const response = await fetch(remoteChatAuthPath, {
-          method: 'POST',
-          credentials: 'include',
+        const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
+          ? remoteChatApiBasePath
+          : `${window.location.origin}${remoteChatApiBasePath}`;
+        const response = await requestChatApi({
+          baseUrl: resolvedBaseUrl,
+          endpoint: ChatApiEndpoint.AUTHENTICATE,
+          params: {},
           headers,
-          body: JSON.stringify({}),
+          body: {},
+          credentials: 'include',
         });
 
         let payload: any = null;
@@ -430,11 +436,16 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         };
 
-        const response = await fetch(remoteChatAuthPath, {
-          method: 'POST',
-          credentials: 'include',
+        const resolvedBaseUrl = /^https?:\/\//i.test(remoteChatApiBasePath)
+          ? remoteChatApiBasePath
+          : `${window.location.origin}${remoteChatApiBasePath}`;
+        const response = await requestChatApi({
+          baseUrl: resolvedBaseUrl,
+          endpoint: ChatApiEndpoint.AUTHENTICATE,
+          params: {},
           headers,
-          body: JSON.stringify(requestBody),
+          body: requestBody,
+          credentials: 'include',
         });
 
         let payload: any = null;

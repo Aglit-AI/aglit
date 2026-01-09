@@ -54,6 +54,7 @@ export interface CreateCustomToolPayload {
     tool: Record<string, any>;
     testCases?: any[];
 }
+export type TestHarnessMode = 'app' | 'sandboxed';
 /**
  * Response from p1_chat with action: 'get'.
  * Contains the conversation payload.
@@ -97,11 +98,14 @@ export interface DeleteChatResponse {
 }
 export declare class TestHarness {
     private serverUrl;
-    private readonly ipcFetch;
     private createdAgents;
     private createdCustomTools;
+    private readonly mode;
+    private serverProcess?;
+    private sandboxedUserDataPath?;
     constructor(options?: {
         port?: number | string;
+        mode?: TestHarnessMode;
     });
     get baseUrl(): string;
     /**

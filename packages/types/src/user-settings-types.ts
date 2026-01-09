@@ -15,5 +15,6 @@ export interface UpdateUserSettingsRequest {
   toolApprovalMode?: ToolApprovalMode;
   proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
+  interactiveLearningEnabled?: boolean;
   providerSettings?: NullableProviderModelSettings;
 }

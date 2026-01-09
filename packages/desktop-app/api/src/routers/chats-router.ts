@@ -801,6 +801,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const providerStreamAliasHandler = (req: Request, res: Response) => {
+    const agentIdQuery = req.query?.agentId;
+    const agentId = Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery;
+    if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
+      return res.status(400).json({ error: 'agentId is required' });
+    }
+    req.params.agentId = agentId.trim();
+    return executeInvocationHandler(req as any, res as any);
+  };
+
   // Register all routes
   // ===========================================
   // NOTE: Most chat operations are now via p1_system_chat tool.
@@ -813,6 +823,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/active',
       method: 'GET',
       handler: activeSessionsStreamHandler,
+      streaming: true,
+    },
+    // Provider invocation stream (SSE for starting sessions)
+    {
+      path: '/stream',
+      method: 'POST',
+      handler: providerStreamAliasHandler,
       streaming: true,
     },
     // Provider invocation stream (SSE for starting sessions)

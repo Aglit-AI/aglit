@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera } from '@mediapipe/camera_utils';
 import { Holistic, Results as HolisticResults } from '@mediapipe/holistic';
 import * as Kalidokit from 'kalidokit';
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 
 import type { MimicRequest, MotionFrame } from './useAvatarController';
 
@@ -74,14 +75,15 @@ export function BodyMimicCapture({
       // Send to server if we have an API URL and recording ID
       if (apiBaseUrl && request.recordingId) {
         try {
-          await fetch(`${apiBaseUrl}/chats/${sessionId}/avatar/mimic-data`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+          await requestChatApi({
+            baseUrl: apiBaseUrl,
+            endpoint: ChatApiEndpoint.SEND_AVATAR_MIMIC_DATA,
+            params: { sessionId },
+            body: {
               streamId: request.streamId,
               recordingId: request.recordingId,
               frame,
-            }),
+            },
           });
         } catch (err) {
           console.warn('[BodyMimicCapture] Failed to send frame:', err);

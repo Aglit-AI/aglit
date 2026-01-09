@@ -91,6 +91,7 @@ import { ApprovalsTool } from './tools/approvals-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
+import { GetLearningProposalsTool } from './tools/get-learning-proposals-tool';
 // Debug tools
 import { ExecuteAppJsTool } from './tools/execute-app-js-tool';
 import { ViewAppLogsTool } from './tools/view-app-logs-tool';
@@ -132,6 +133,7 @@ export class SystemToolsProvider {
   private updateSystemTool: UpdateSystemTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
   private cameraTool: CameraTool;
+  private learningProposalsTool: GetLearningProposalsTool;
 
   // Consolidated tools
   // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
@@ -193,6 +195,7 @@ export class SystemToolsProvider {
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.updateSystemTool = new UpdateSystemTool();
     this.cameraTool = new CameraTool(this.cameraCaptureService, this.remoteCameraService);
+    this.learningProposalsTool = new GetLearningProposalsTool();
 
     // Consolidated tools
     // ChatHistoryTool must be created first since ChatTool delegates to it
@@ -254,6 +257,7 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
+      { ...this.toProviderTool(this.learningProposalsTool), categories: ['System', 'Debug'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.taskWebhookTool), categories: ['Builder', 'System'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
@@ -332,6 +336,9 @@ export class SystemToolsProvider {
 
       case 'p1_system_view_live_streams':
         return this.viewLiveStreamsTool.execute(args, context);
+
+      case 'p1_system_get_learning_proposals':
+        return this.learningProposalsTool.execute(args, context);
 
       case 'p1_camera':
       case 'p1_system_camera':
@@ -732,6 +739,9 @@ export class SystemToolsProvider {
       providerName,
       requiresAuth: false,
       autoExecute: tool.autoExecute,
+      ...(Array.isArray((tool as any).sampleUtterances)
+        ? { sampleUtterances: (tool as any).sampleUtterances }
+        : {}),
       inputSchema,
       outputSchema,
     } as any;

@@ -275,6 +275,24 @@ paths:
   /chats/{sessionId}/stop:
     $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1stop'
 
+  /chats/{agentId}/{sessionId}/voice-mode:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BagentId%7D~1%7BsessionId%7D~1voice-mode'
+
+  /chats/{sessionId}/pending-message:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1pending-message'
+
+  /chats/{sessionId}/avatar/mimic-data:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-data'
+
+  /chats/{sessionId}/avatar/mimic-record/start:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1start'
+
+  /chats/{sessionId}/avatar/mimic-record/stop:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1stop'
+
+  /chats/{sessionId}/avatar/mimic-record/cancel:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1cancel'
+
   # ---------------------------------------------------------------------------
   # Messaging (public-specific - agent determined by API key)
   # ---------------------------------------------------------------------------

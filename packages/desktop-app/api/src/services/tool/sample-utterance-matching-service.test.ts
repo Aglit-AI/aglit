@@ -8,6 +8,7 @@
 import {
   getSampleUtteranceTokenDelta,
   normalizeSampleUtterance,
+  normalizeSampleUtterances,
   scoreSampleUtteranceSimilarity,
   stripSampleUtteranceFillers,
 } from './sample-utterance-matching-service';
@@ -33,5 +34,13 @@ describe('sample utterance utils', () => {
   it('computes token delta to avoid overly long fuzzy matches', () => {
     const delta = getSampleUtteranceTokenDelta('what time is it in jamaica', 'what time is it');
     expect(delta).toBe(2);
+  });
+
+  it('preserves disableLLMFollowUp flag in normalized configs', () => {
+    const configs = normalizeSampleUtterances([
+      { utterance: 'what time is it', disableLLMFollowUp: true },
+    ]);
+    expect(configs).toHaveLength(1);
+    expect(configs[0].disableLLMFollowUp).toBe(true);
   });
 });

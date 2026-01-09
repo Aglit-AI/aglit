@@ -115,6 +115,18 @@
       }
     },
     {
+      "utterance": "search for {query} on wikipedia",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "find {query} on wikipedia",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
       "utterance": "wikipedia {query}",
       "fixedInputs": {
         "action": "search"
@@ -128,6 +140,18 @@
     },
     {
       "utterance": "open wikipedia",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open wikipedia.org",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "go to wikipedia",
       "fixedInputs": {
         "action": "open"
       }

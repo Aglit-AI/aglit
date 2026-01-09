@@ -45,6 +45,9 @@ interface ProviderSettingsState {
   // Wake word summon (listen globally for wake words to open voice window)
   wakeWordSummonEnabled: boolean;
 
+  // Interactive learning (voice annotation window)
+  interactiveLearningEnabled: boolean;
+
   // Preferred UI mode (text or voice) - persisted preference
   preferredUIMode: 'text' | 'voice';
 
@@ -72,6 +75,9 @@ interface ProviderSettingsState {
   /** Update wake word summon setting */
   setWakeWordSummonEnabled: (enabled: boolean) => Promise<void>;
 
+  /** Update interactive learning setting */
+  setInteractiveLearningEnabled: (enabled: boolean) => Promise<void>;
+
   /** Update preferred UI mode setting */
   setPreferredUIMode: (mode: 'text' | 'voice') => Promise<void>;
 }
@@ -86,6 +92,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'setToolApprovalMode',
       'setProactiveAgentModeEnabled',
       'setWakeWordSummonEnabled',
+      'setInteractiveLearningEnabled',
       'setPreferredUIMode',
       'isLoading',
       'error',
@@ -128,6 +135,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 
     // Wake word summon - default off
     wakeWordSummonEnabled: false,
+
+    // Interactive learning - default off
+    interactiveLearningEnabled: false,
 
     // Preferred UI mode - default to voice mode
     preferredUIMode: 'voice',
@@ -173,6 +183,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? false,
           // Wake word summon setting
           wakeWordSummonEnabled: (settings as any).wakeWordSummonEnabled ?? false,
+          // Interactive learning setting
+          interactiveLearningEnabled: (settings as any).interactiveLearningEnabled ?? false,
           // Preferred UI mode setting (migrate old values)
           preferredUIMode: (() => {
             const stored = (settings as any).preferredUIMode ?? (settings as any).preferredChatMode;
@@ -260,6 +272,21 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         console.error('[ProviderSettingsStore] Failed to update wake word summon setting:', err);
         // Revert on failure
         set({ wakeWordSummonEnabled: !enabled });
+      }
+    },
+
+    setInteractiveLearningEnabled: async (enabled: boolean) => {
+      try {
+        set({ interactiveLearningEnabled: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          interactiveLearningEnabled: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save interactive learning setting');
+        }
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update interactive learning setting:', err);
+        set({ interactiveLearningEnabled: !enabled });
       }
     },
 

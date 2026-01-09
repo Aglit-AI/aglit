@@ -135,34 +135,41 @@ const getCurrentTrack = (): { name: string; artist: string; album: string; isPla
  * Search and play using Spotify URI scheme
  * This opens Spotify's search and plays the first result
  */
-const searchAndPlay = async (query: string): Promise<{ searched: boolean; played: boolean }> => {
-  // Use Spotify URI to search - this opens the search in Spotify app
+const searchAndPlay = async (query: string): Promise<{ searched: boolean; played: boolean; method: string }> => {
   const spotifyUri = `spotify:search:${encodeURIComponent(query)}`;
 
   try {
-    // Open the search URI in Spotify
-    execSync(`open "${spotifyUri}"`, { timeout: 5000 });
+    // Prefer AppleScript "play track" to play the first search result directly.
+    const playScript = `
+      tell application "Spotify"
+        play track "${spotifyUri}"
+      end tell
+    `;
+    runAppleScript(playScript);
+    await sleep(1200);
 
-    // Wait for search results to load
+    const state = runAppleScript('tell application "Spotify" to player state as string');
+    if (state === 'playing') {
+      return { searched: true, played: true, method: 'applescript-play' };
+    }
+  } catch (error: any) {
+    console.error('AppleScript play track failed:', error.message);
+  }
+
+  try {
+    // Fallback to UI-driven search + first-result play.
+    execSync(`open "${spotifyUri}"`, { timeout: 5000 });
     await sleep(2000);
 
-    // Use AppleScript to navigate and play the first song result
-    // The search results page has focus on the search field, so we need to:
-    // 1. Press Escape to clear focus from search field
-    // 2. Press Tab to move to first result row
-    // 3. Press Enter to play it
     const playScript = `
       tell application "Spotify" to activate
       delay 0.3
       tell application "System Events"
         tell process "Spotify"
-          -- Press Escape to exit search field focus
           key code 53
           delay 0.3
-          -- Press Down arrow to select first result
           key code 125
           delay 0.2
-          -- Press Enter to play the selected result
           key code 36
         end tell
       end tell
@@ -170,15 +177,11 @@ const searchAndPlay = async (query: string): Promise<{ searched: boolean; played
     runAppleScript(playScript);
 
     await sleep(1000);
-
-    // Verify playback started
     const state = runAppleScript('tell application "Spotify" to player state as string');
-    const isPlaying = state === 'playing';
-
-    return { searched: true, played: isPlaying };
+    return { searched: true, played: state === 'playing', method: 'ui-fallback' };
   } catch (error: any) {
     console.error('Search and play failed:', error.message);
-    return { searched: true, played: false };
+    return { searched: true, played: false, method: 'ui-fallback' };
   }
 };
 
@@ -239,6 +242,7 @@ const run = async () => {
       data = {
         ...result,
         method: 'native-app',
+        playMethod: result.method,
         query: input.query,
       };
     } else {
@@ -283,13 +287,16 @@ const run = async () => {
     ? await captureView('Capture Spotify view')
     : undefined;
 
+  const playFailed =
+    input.action === 'play' && Boolean(input.query) && (data as any)?.played === false;
   const output: SpotifyToolOutput = {
-    success: true,
+    success: !playFailed,
     action: input.action,
     query: input.query,
     appId: 'com.spotify.client',
     view,
     data: data as Record<string, string>,
+    ...(playFailed ? { error: 'Spotify play failed to start playback.' } : {}),
   };
 
   console.log(JSON.stringify(output, null, 2));

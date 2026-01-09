@@ -20,6 +20,8 @@
 
 import os from 'os';
 import path from 'path';
+import fs from 'fs';
+import { spawn, type ChildProcess } from 'child_process';
 
 import { executeTool as sdkExecuteTool, type ToolResultWithMeta } from '@aglit-ai/sdk';
 import type { TypedToolId, ToolInput } from '@aglit-ai/types';
@@ -118,12 +120,18 @@ export interface DeleteChatResponse {
   deleted: boolean;
 }
 
+export type TestHarnessMode = 'app' | 'sandboxed';
+
 export class TestHarness {
   private serverUrl: string;
   private createdAgents: string[] = [];
   private createdCustomTools: Array<{ toolId: string; version?: number }> = [];
+  private readonly mode: TestHarnessMode;
+  private serverProcess?: ChildProcess;
+  private sandboxedUserDataPath?: string;
 
-  constructor(options: { port?: number | string } = {}) {
+  constructor(options: { port?: number | string; mode?: TestHarnessMode } = {}) {
+    this.mode = options.mode ?? 'app';
     const port = options.port || process.env.SERVER_PORT || process.env.PORT || '49217';
     this.serverUrl = `http://localhost:${port}`;
   }
@@ -136,6 +144,13 @@ export class TestHarness {
    * Check if the server is available and throw if not.
    */
   async ensureServerAvailable(): Promise<boolean> {
+    if (this.mode === 'sandboxed') {
+      const started = await this.startSandboxedServer();
+      if (started) {
+        return true;
+      }
+    }
+
     console.log(`Checking server at ${this.serverUrl}...`);
     const available = await this.checkServerHealth();
     if (!available) {
@@ -149,8 +164,12 @@ export class TestHarness {
    */
   async checkServerHealth(): Promise<boolean> {
     try {
-      const response = await fetch(`${this.serverUrl}/health`, { method: 'GET' });
-      return response.ok;
+      const response = await fetch(`${this.serverUrl}/system/health`, { method: 'GET' });
+      if (response.ok) {
+        return true;
+      }
+      const legacy = await fetch(`${this.serverUrl}/health`, { method: 'GET' });
+      return legacy.ok;
     } catch {
       return false;
     }
@@ -261,6 +280,8 @@ export class TestHarness {
       await this.deleteCustomTool(tool.toolId, tool.version);
     }
     this.createdCustomTools = [];
+
+    await this.stopSandboxedServer();
   }
 
   /**
@@ -393,6 +414,27 @@ export class TestHarness {
     sessionId?: string;
     manualActionId?: string;
   }): Promise<any> {
+    if (this.mode === 'sandboxed') {
+      const response = await this.executeToolViaHttp(
+        'p1_system',
+        {
+          action: 'approve',
+          toolExecutionId: params.toolExecutionId,
+          tool: {
+            name: params.toolName,
+            resolvedId: params.toolName,
+            arguments: params.arguments ?? {},
+          },
+          targetSessionId: params.sessionId,
+          ...(params.manualActionId ? { manualActionId: params.manualActionId } : {}),
+          x_aglit_tool_reason: 'Test: Approve pending tool',
+        },
+        params.agentId,
+        params.sessionId ?? 'hidden'
+      );
+      return response.rawResult;
+    }
+
     // Use p1_system tool with approve action
     const result = await sdkExecuteTool({
       agentId: params.agentId,
@@ -511,6 +553,9 @@ export class TestHarness {
     // the recent conversations list. Tests that need persistent sessions should
     // explicitly provide a sessionId.
     const sessionId = options?.sessionId ?? 'hidden';
+    if (this.mode === 'sandboxed') {
+      return this.executeToolViaHttp(toolName, args as Record<string, unknown>, agentId, sessionId);
+    }
     const timeout = options?.timeout ?? 60000;
 
     let timeoutId: NodeJS.Timeout | undefined;
@@ -663,5 +708,166 @@ export class TestHarness {
     } catch {
       return null;
     }
+  }
+
+  private async executeToolViaHttp(
+    toolName: string,
+    args: Record<string, unknown>,
+    agentId: string,
+    sessionId: string
+  ): Promise<ToolExecutionResult> {
+    const argsWithReason = {
+      ...args,
+      x_aglit_tool_reason: `Test: ${toolName}`,
+    };
+
+    const response = await fetch(
+      `${this.serverUrl}/agents/${encodeURIComponent(agentId)}/tools/execute`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          params: {
+            name: toolName,
+            arguments: argsWithReason,
+          },
+          _meta: { sessionId },
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      const text = await response.text();
+      return { success: false, response: '', error: `HTTP ${response.status}: ${text}` };
+    }
+
+    const payload = await response.json();
+    if (payload?.error) {
+      return {
+        success: false,
+        response: '',
+        error: payload.error.message || JSON.stringify(payload.error),
+      };
+    }
+
+    const toolResult = (payload?.result ?? payload) as ToolResultWithMeta | undefined;
+    const content = toolResult?.content;
+    let text = '';
+
+    if (Array.isArray(content)) {
+      text = content
+        .filter((chunk: any) => chunk?.type === 'text' && typeof chunk?.text === 'string')
+        .map((chunk: any) => chunk.text)
+        .join('\n');
+    } else if (typeof toolResult?.text === 'string') {
+      text = toolResult.text;
+    } else if (typeof content === 'string') {
+      text = content;
+    }
+
+    const isError = toolResult?.isError === true;
+    const returnedSessionId: string | undefined =
+      (toolResult?._meta?.sessionId as string | undefined) ?? sessionId;
+
+    return {
+      success: !isError,
+      response: text,
+      error: isError ? text : undefined,
+      rawResult: toolResult,
+      sessionId: returnedSessionId,
+    };
+  }
+
+  private async startSandboxedServer(): Promise<boolean> {
+    if (this.serverProcess) {
+      return this.checkServerHealth();
+    }
+
+    const alreadyRunning = await this.checkServerHealth();
+    if (alreadyRunning) {
+      return true;
+    }
+
+    const rootDir = path.resolve(__dirname, '..', '..', '..', '..', '..');
+    const port = this.serverUrl.split(':').pop() || '49217';
+    const tempPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sandboxed-'));
+    this.sandboxedUserDataPath = tempPath;
+
+    const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+    const child = spawn(
+      command,
+      ['tsx', 'packages/desktop-app/api/src/standalone/sandboxed-test-server.ts'],
+      {
+        cwd: rootDir,
+        env: {
+          ...process.env,
+          SERVER_PORT: port,
+          PORT: port,
+          AGLIT_USER_DATA_PATH: tempPath,
+          AGLIT_TEST_SERVER_MODE: 'sandboxed',
+          NODE_ENV: 'test',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+
+    this.serverProcess = child;
+
+    if (process.env.AGLIT_TEST_SERVER_LOGS === '1') {
+      child.stdout.on('data', data => process.stdout.write(`[sandboxed-server] ${data}`));
+      child.stderr.on('data', data => process.stderr.write(`[sandboxed-server] ${data}`));
+    }
+
+    const ready = await this.waitForServerHealth(20000, 250);
+    if (!ready) {
+      await this.stopSandboxedServer();
+    }
+    return ready;
+  }
+
+  private async stopSandboxedServer(): Promise<void> {
+    if (!this.serverProcess) {
+      if (this.sandboxedUserDataPath) {
+        try {
+          fs.rmSync(this.sandboxedUserDataPath, { recursive: true, force: true });
+        } catch {
+          // ignore cleanup errors
+        }
+        this.sandboxedUserDataPath = undefined;
+      }
+      return;
+    }
+
+    const child = this.serverProcess;
+    this.serverProcess = undefined;
+
+    await new Promise<void>(resolve => {
+      child.once('exit', () => resolve());
+      if (!child.killed) {
+        child.kill('SIGTERM');
+      } else {
+        resolve();
+      }
+    });
+
+    if (this.sandboxedUserDataPath) {
+      try {
+        fs.rmSync(this.sandboxedUserDataPath, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup errors
+      }
+      this.sandboxedUserDataPath = undefined;
+    }
+  }
+
+  private async waitForServerHealth(timeoutMs: number, intervalMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await this.checkServerHealth()) {
+        return true;
+      }
+      await new Promise(resolve => setTimeout(resolve, intervalMs));
+    }
+    return false;
   }
 }

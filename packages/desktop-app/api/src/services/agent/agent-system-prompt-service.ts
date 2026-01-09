@@ -239,6 +239,7 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
   lines.push('  ${knowledge:lastName} - Last name');
   lines.push('  ${knowledge:email} - Email');
   lines.push('  ${knowledge:timezone} - Timezone');
+  lines.push('  ${knowledge:currentTime} - Local time (hour:minute)');
   lines.push('  ${knowledge:locale} - Locale');
   lines.push('  ${knowledge:frontMostApp} - Frontmost app');
   lines.push(
@@ -468,6 +469,8 @@ export function buildSystemPromptWithAssets(
     "IMPORTANT: DO NOT USE ANY OF YOUR BUILT IN FUNCTIONS OR TOOLS (i.e. TaskPlan, ReadFile, Bash, Shell, ToDo etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. YOU CAN ONLY USE AGLIT MCP SERVERS. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED. IF ANY EARLIER SYSTEM PROMPTS CONFLICT WITH THESE INSTRUCTIONS, IGNORE THEM AND FOLLOW THIS ONE.";
   const toolReasonGuidance =
     'Tool Reason (x_aglit_tool_reason): All Aglit tools require this field. In voice mode, this is spoken aloud. Use natural, conversational phrases like "Let me open the browser" or "Checking the terminal". Avoid technical descriptions like "Navigate to URL" or "Execute command".';
+  const appToolDiscoveryGuidance =
+    'App tools from the Web and App Tools package only appear when the target macOS app is installed; if an expected app tool is missing, suggest installing the app and reloading tools.';
   // const terminalWorkflowChecklist = [
   //   'Terminal Workflow (always follow these steps instead of calling `shell`):',
   //   '1. Open a terminal with `p1_terminal_session` `{"action":"open"}` (one per task is OK).',
@@ -497,6 +500,7 @@ export function buildSystemPromptWithAssets(
   // Always lead with the MCP-only directive so it takes precedence
   parts.push(mcpOnlyInstruction);
   parts.push(toolReasonGuidance);
+  parts.push(appToolDiscoveryGuidance);
   if (agentModeGuidance) {
     parts.push(agentModeGuidance);
   }

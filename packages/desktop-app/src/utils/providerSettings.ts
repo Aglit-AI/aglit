@@ -17,6 +17,7 @@ type ProviderSettings = ProviderModelSettings & {
   toolApprovalMode?: 'all' | 'read_only' | 'none';
   proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
+  interactiveLearningEnabled?: boolean;
 };
 
 const DEFAULT_PROVIDER: Provider = 'gemini';
@@ -154,6 +155,8 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
           : 'all';
       const proactiveAgentModeEnabled = response.settings.proactiveAgentModeEnabled === true;
       const wakeWordSummonEnabled = response.settings.wakeWordSummonEnabled === true;
+      const interactiveLearningEnabled =
+        response.settings.interactiveLearningEnabled === true;
 
       return {
         chatProvider: normalized,
@@ -165,6 +168,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         toolApprovalMode,
         proactiveAgentModeEnabled,
         wakeWordSummonEnabled,
+        interactiveLearningEnabled,
       };
     }
   } catch (error) {
@@ -179,5 +183,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     toolApprovalMode: 'all',
     proactiveAgentModeEnabled: false,
     wakeWordSummonEnabled: false,
+    interactiveLearningEnabled: false,
   };
 }

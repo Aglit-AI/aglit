@@ -1559,7 +1559,7 @@ export async function invokeSessionHidden(
 
   try {
     const response = await fetch(
-      `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
+      `http://localhost:${internalPort}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
       {
         method: 'POST',
         headers: {
@@ -1654,7 +1654,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
 
   try {
     const response = await fetch(
-      `http://localhost:${internalPort}/chats/${encodeURIComponent(agentId)}/stream`,
+      `http://localhost:${internalPort}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
       {
         method: 'POST',
         headers: {

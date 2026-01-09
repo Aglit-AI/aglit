@@ -377,6 +377,7 @@ export interface SampleUtteranceCandidate {
   matchType: 'exact' | 'fuzzy' | 'pattern';
   fixedInputs?: Record<string, unknown>;
   spokenOverview?: string;
+  disableLLMFollowUp?: boolean;
 }
 
 export interface SampleUtteranceResolution {
@@ -389,5 +390,7 @@ export interface SampleUtteranceResolution {
   matchedFixedInputs?: Record<string, unknown>;
   /** Spoken overview with slots substituted (e.g., "Playing The Killers on Spotify") */
   matchedSpokenOverview?: string;
+  /** Skip LLM follow-up for matched shortcut */
+  matchedDisableLLMFollowUp?: boolean;
   candidates?: SampleUtteranceCandidate[];
 }

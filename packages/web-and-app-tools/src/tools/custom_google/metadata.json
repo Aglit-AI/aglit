@@ -115,6 +115,18 @@
       }
     },
     {
+      "utterance": "search for {query} on google",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "find {query} on google",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
       "utterance": "google {query}",
       "fixedInputs": {
         "action": "search"
@@ -122,6 +134,24 @@
     },
     {
       "utterance": "open google",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open google.com",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "go to google",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "visit google.com",
       "fixedInputs": {
         "action": "open"
       }

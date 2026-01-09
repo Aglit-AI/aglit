@@ -111,5 +111,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "ask {prompt} on claude",
+      "fixedInputs": {
+        "action": "ask"
+      }
+    },
+    {
+      "utterance": "claude {prompt}",
+      "fixedInputs": {
+        "action": "ask"
+      }
+    },
+    {
+      "utterance": "open claude",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open claude.ai",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "go to claude",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "claude.ai"
 }

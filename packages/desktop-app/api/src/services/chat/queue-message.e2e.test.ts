@@ -13,6 +13,7 @@
  *     api/src/services/chat/queue-message.e2e.test.ts
  */
 
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { TestHarness } from '../../testing/tool-test-harness';
 
 // Simple test helpers
@@ -183,10 +184,11 @@ async function main() {
 
       // Check if the pending message exists via the API
       const serverPort = process.env.SERVER_PORT || process.env.PORT || '49217';
-      const response = await fetch(
-        `http://localhost:${serverPort}/chats/${sessionId}/pending-message`,
-        { method: 'GET' }
-      );
+      const response = await requestChatApi({
+        baseUrl: `http://localhost:${serverPort}`,
+        endpoint: ChatApiEndpoint.GET_PENDING_MESSAGE,
+        params: { sessionId },
+      });
 
       if (response.ok) {
         const data = await response.json();

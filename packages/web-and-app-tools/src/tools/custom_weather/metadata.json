@@ -131,6 +131,18 @@
       }
     },
     {
+      "utterance": "forecast for {query}",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "weather in {query} on weather.com",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
       "utterance": "open weather.com",
       "fixedInputs": {
         "action": "open"

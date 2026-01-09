@@ -137,5 +137,31 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "find {query} on doordash",
+      "fixedInputs": {
+        "action": "find_food"
+      }
+    },
+    {
+      "utterance": "order {query} on doordash",
+      "fixedInputs": {
+        "action": "find_food"
+      }
+    },
+    {
+      "utterance": "open doordash",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open doordash.com",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "doordash.com"
 }

@@ -112,5 +112,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "play {query} on crunchyroll",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "watch {query} on crunchyroll",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "search {query} on crunchyroll",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "open crunchyroll",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open crunchyroll.com",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "crunchyroll.com"
 }

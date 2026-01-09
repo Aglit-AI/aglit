@@ -22,6 +22,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { executeTool } from '@aglit-ai/sdk';
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 
 // Configuration
 const CONFIG = {
@@ -255,14 +256,12 @@ async function testChatSendMessage(text: string): Promise<{
 
     // Enable voice mode for the session (optional, don't fail if this doesn't work)
     try {
-      const voiceModeResponse = await fetch(
-        `${CONFIG.baseUrl}/chats/${encodeURIComponent(CONFIG.agentId)}/${encodeURIComponent(sessionId)}/voice-mode`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ voiceMode: true }),
-        }
-      );
+      const voiceModeResponse = await requestChatApi({
+        baseUrl: CONFIG.baseUrl,
+        endpoint: ChatApiEndpoint.UPDATE_VOICE_MODE,
+        params: { agentId: CONFIG.agentId, sessionId },
+        body: { voiceMode: true },
+      });
       if (voiceModeResponse.ok) {
         log('Voice mode enabled for session');
       } else {
@@ -274,17 +273,17 @@ async function testChatSendMessage(text: string): Promise<{
 
     // Send the message via streaming endpoint
     const sendStartTime = Date.now();
-    const sendResponse = await fetch(
-      `${CONFIG.baseUrl}/chats/${encodeURIComponent(CONFIG.agentId)}/stream`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: text,
-          sessionId,
-        }),
-      }
-    );
+    const sendResponse = await requestChatApi({
+      baseUrl: CONFIG.baseUrl,
+      endpoint: ChatApiEndpoint.PROVIDER_STREAM,
+      params: {},
+      query: { agentId: CONFIG.agentId },
+      headers: { Accept: 'text/event-stream' },
+      body: {
+        query: text,
+        sessionId,
+      },
+    });
 
     if (!sendResponse.ok) {
       const errorText = await sendResponse.text();

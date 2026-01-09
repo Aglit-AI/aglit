@@ -1,0 +1,35 @@
+# =============================================================================
+# System Tools - Learning Proposals
+# =============================================================================
+
+p1_system_get_learning_proposals:
+  displayName: Get Learning Proposals
+  description: |
+    Return pending learning proposals for agents and tools.
+    Use this to fetch annotations and review queue items for the learning dialog.
+  inputSchema:
+    type: object
+    additionalProperties: false
+    properties: {}
+  outputSchema:
+    type: object
+    required: [success, proposals]
+    properties:
+      success:
+        type: boolean
+      proposals:
+        type: object
+        required: [agents, tools]
+        properties:
+          agents:
+            type: array
+            items:
+              type: object
+          tools:
+            type: array
+            items:
+              type: object
+          updatedAt:
+            type: string
+      error:
+        type: string

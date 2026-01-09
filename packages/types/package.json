@@ -15,6 +15,11 @@
       "import": "./dist/generated/*.js",
       "require": "./dist/generated/*.js"
     },
+    "./testing/*": {
+      "types": "./dist/testing/*.d.ts",
+      "import": "./dist/testing/*.js",
+      "require": "./dist/testing/*.js"
+    },
     "./schema/*": "./schema/*"
   },
   "scripts": {

@@ -2298,9 +2298,17 @@ export class AgentManagementService {
             const isStringList =
               Array.isArray(toolContext.sampleUtterances) &&
               toolContext.sampleUtterances.every(value => typeof value === 'string');
-            if (!isStringList) {
+            const isConfigList =
+              Array.isArray(toolContext.sampleUtterances) &&
+              toolContext.sampleUtterances.every(
+                value =>
+                  value &&
+                  typeof value === 'object' &&
+                  typeof (value as { utterance?: unknown }).utterance === 'string'
+              );
+            if (!isStringList && !isConfigList) {
               errors.push(
-                `toolIdToAgentSpecificToolContext.${toolId}.sampleUtterances must be string[]`
+                `toolIdToAgentSpecificToolContext.${toolId}.sampleUtterances must be string[] or SampleUtteranceConfig[]`
               );
             }
           }
@@ -5667,7 +5675,7 @@ export class AgentManagementService {
         {
           hostname: 'localhost',
           port: parseInt(serverPort, 10),
-          path: `/chats/${encodeURIComponent(agentId)}/stream`,
+          path: `/chats/stream?agentId=${encodeURIComponent(agentId)}`,
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

@@ -105,6 +105,7 @@ import { BaseRouter } from '../../utils/base-router';
 import { createProviderRequestHandler } from './provider-request-handler';
 import type { ProviderDescriptor, ProviderTool, ToolProviderAdapter } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { ToolMatchingService } from '../tool/tool-matching-service';
 
 class StubAdapter implements ToolProviderAdapter {
   constructor(
@@ -163,6 +164,8 @@ const createToolsProviderService = (tools: ProviderTool[]) => {
       .mockImplementation(async (_toolId: string, result: any) => result),
   };
 
+  const toolMatchingService = new ToolMatchingService(undefined as any);
+
   return new ToolsProviderService(
     firstPartyAdapter as any,
     localAdapter as any,
@@ -170,7 +173,9 @@ const createToolsProviderService = (tools: ProviderTool[]) => {
     {} as any,
     streamingInterceptor as any,
     undefined,
-    undefined
+    undefined,
+    undefined,
+    toolMatchingService
   );
 };
 
@@ -266,7 +271,7 @@ const createHandler = (agentConfig: AgentConfig, toolsProviderService: ToolsProv
   };
 
   const handler = createProviderRequestHandler(deps as any).handler;
-  return { handler, storageRoot };
+  return { handler, storageRoot, sessionOrchestratorService: deps.sessionOrchestratorService };
 };
 
 describe('ProviderRequestHandler shortcut matching', () => {
@@ -357,6 +362,59 @@ describe('ProviderRequestHandler shortcut matching', () => {
     const [, toolCall] = apiSpy.mock.calls;
     expect(toolCall[0].body.params.name).toBe(toolId);
     expect(toolCall[0].body.params.arguments.x_aglit_tool_reason).toContain('fuzzy');
+
+    fs.rmSync(storageRoot, { recursive: true, force: true });
+  });
+
+  it('skips LLM follow-up when disableLLMFollowUp is set', async () => {
+    const toolId = 'custom_time';
+    const tool: ProviderTool = {
+      id: toolId,
+      name: toolId,
+      providerId: 'custom',
+      providerName: 'Custom',
+      providerType: 'local',
+      displayName: 'Time Tool',
+      description: 'Reports the time.',
+      sampleUtterances: [{ utterance: 'what time is it', disableLLMFollowUp: true }],
+      inputSchema: { type: 'object', properties: {} },
+    };
+    const toolsProviderService = createToolsProviderService([tool]);
+    const agentConfig = {
+      id: 'agent-test',
+      name: 'Shortcut Test Agent',
+      providerSettings: {
+        chatProvider: 'codex',
+        chatModel: 'gpt-4o-mini',
+      },
+      toolIds: [toolId],
+      toolIdToAgentSpecificToolContext: {},
+      memoryEnabled: false,
+    } as AgentConfig;
+    const { handler, storageRoot, sessionOrchestratorService } = createHandler(
+      agentConfig,
+      toolsProviderService
+    );
+
+    const apiSpy = jest
+      .spyOn(BaseRouter, 'handleApiRequest')
+      .mockResolvedValue({ statusCode: 200, body: { result: { isError: false, content: [] } } });
+
+    const { res, writes } = createTestResponse();
+    const req = {
+      params: { agentId: agentConfig.id },
+      body: {
+        query: 'what time is it',
+        sessionId: 'session-3',
+      },
+      headers: {},
+    };
+
+    await handler(req as any, res);
+
+    expect(apiSpy).toHaveBeenCalledTimes(1);
+    expect(sessionOrchestratorService.startInvocation).not.toHaveBeenCalled();
+    expect(writes.some(line => line.includes('"session_stop"') && line.includes('sample_utterance'))).toBe(true);
 
     fs.rmSync(storageRoot, { recursive: true, force: true });
   });

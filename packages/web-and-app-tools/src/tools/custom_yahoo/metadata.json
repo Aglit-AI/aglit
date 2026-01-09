@@ -138,6 +138,30 @@
       }
     },
     {
+      "utterance": "open yahoo.com",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "go to yahoo",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "go to yahoo.com",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "visit yahoo.com",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
       "utterance": "open yahoo on {browserType}",
       "fixedInputs": {
         "action": "open"

@@ -1296,7 +1296,9 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           : null;
 
       const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-      const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(agentId)}/stream`;
+      const targetUrl = `http://localhost:${mainServerPort}/chats/stream?agentId=${encodeURIComponent(
+        agentId
+      )}`;
 
       console.log(`🔄 [PublicChat] Proxying provider stream to: ${targetUrl}`);
 

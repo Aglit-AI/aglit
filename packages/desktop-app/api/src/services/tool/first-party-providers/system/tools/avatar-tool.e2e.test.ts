@@ -12,6 +12,7 @@
  * - Claude API key configured
  */
 
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { TestHarness, TestAgent } from '../../../../../../testing/tool-test-harness';
 
 // ============================================================================
@@ -109,14 +110,12 @@ async function initSession(agentId: string): Promise<ChatSession> {
  */
 async function setVoiceMode(session: ChatSession, enabled: boolean): Promise<void> {
   // Use the /chats/:agentId/:sessionId/voice-mode endpoint
-  const response = await fetch(
-    `${CONFIG.baseUrl}/chats/${encodeURIComponent(session.agentId)}/${encodeURIComponent(session.sessionId)}/voice-mode`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ voiceMode: enabled }),
-    }
-  );
+  const response = await requestChatApi({
+    baseUrl: CONFIG.baseUrl,
+    endpoint: ChatApiEndpoint.UPDATE_VOICE_MODE,
+    params: { agentId: session.agentId, sessionId: session.sessionId },
+    body: { voiceMode: enabled },
+  });
 
   if (!response.ok) {
     const error = await response.text();
@@ -171,7 +170,7 @@ async function sendMessageOnce(
 ): Promise<{ response: string; toolExecutions: any[] }> {
   console.log(`     Sending: "${message.substring(0, 60)}${message.length > 60 ? '...' : ''}"`);
 
-  // Send message via streaming endpoint - uses /chats/:agentId/stream
+  // Send message via streaming endpoint - uses /chats/stream + agentId query
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeout);
 
@@ -180,16 +179,15 @@ async function sendMessageOnce(
   const toolExecutions: any[] = [];
 
   try {
-    const url = `${CONFIG.baseUrl}/chats/${encodeURIComponent(session.agentId)}/stream`;
-    console.log(`     URL: ${url}`);
-
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const response = await requestChatApi({
+      baseUrl: CONFIG.baseUrl,
+      endpoint: ChatApiEndpoint.PROVIDER_STREAM,
+      params: {},
+      query: { agentId: session.agentId },
+      body: {
         query: message,
         sessionId: session.sessionId,
-      }),
+      },
       signal: controller.signal,
     });
 
@@ -387,9 +385,12 @@ async function waitForToolExecution(
   // Poll session events
   while (Date.now() - startTime < timeout) {
     try {
-      const response = await fetch(
-        `${CONFIG.baseUrl}/chats/${encodeURIComponent(session.sessionId)}?agentId=${encodeURIComponent(session.agentId)}`
-      );
+      const response = await requestChatApi({
+        baseUrl: CONFIG.baseUrl,
+        endpoint: ChatApiEndpoint.GET_CHAT,
+        params: { sessionId: session.sessionId },
+        query: { agentId: session.agentId },
+      });
 
       if (response.ok) {
         const data = await response.json();

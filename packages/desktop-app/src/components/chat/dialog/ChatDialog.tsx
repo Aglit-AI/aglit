@@ -981,10 +981,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const partialCommitTimerRef = useRef<number | null>(null);
   const lastPartialRef = useRef<string>('');
   const earlyCommitRef = useRef<{ text: string; timestamp: number } | null>(null);
-  // Track wake word message dispatch to skip duplicate transcriptions
-  // When wake word summon dispatches a message, the overlay's mic might pick up
-  // the same audio and transcribe it again - this ref helps skip that duplicate
-  const wakeWordDispatchRef = useRef<{ text: string; timestamp: number } | null>(null);
 
   const playTTSAudioFromUrl = useCallback(
     async (audioPath: string) => {
@@ -1041,7 +1037,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isWebSocketTTSPlaying, // TTS streaming via WebSocket (separate from file-based TTS)
     connectWebSocket,
     disconnectWebSocket,
-    sendTextMessage,
   } = useAudioRecorder({
     sessionId: voiceSessionId, // Always has a value now (fallback generated if needed)
     agentId, // Required prop - validation is done before starting voice mode
@@ -1085,23 +1080,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             normalizedEarly.startsWith(normalizedFinal))
         ) {
           earlyCommitRef.current = null;
-          return;
-        }
-      }
-      // Skip if this transcription matches a recently dispatched wake word message
-      // This prevents duplicate sends when the overlay's mic picks up the same audio
-      const wakeWordDispatch = wakeWordDispatchRef.current;
-      if (wakeWordDispatch) {
-        const normalizedWakeWord = normalizeSpokenText(wakeWordDispatch.text);
-        if (
-          Date.now() - wakeWordDispatch.timestamp < 5000 &&
-          (normalizedFinal.startsWith(normalizedWakeWord) ||
-            normalizedWakeWord.startsWith(normalizedFinal) ||
-            normalizedFinal.includes(normalizedWakeWord) ||
-            normalizedWakeWord.includes(normalizedFinal))
-        ) {
-          console.log('[ChatDialog] Skipping duplicate transcription from wake word summon:', trimmed);
-          wakeWordDispatchRef.current = null;
           return;
         }
       }
@@ -1556,7 +1534,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // - In main window with Electron overlay: do nothing, overlay handles voice
   // - In overlay window: start recording (which connects WS + mic)
   // - In main window without overlay: just connect WS for text input
-  const prevIsAvatarModeRef = useRef(isVoiceMode);
+  // Initialize to false so first render with isVoiceMode=true is detected as "entering"
+  // This ensures startRecording() is called when overlay opens with mode='voice'
+  const prevIsAvatarModeRef = useRef(false);
   useEffect(() => {
     const wasAvatarMode = prevIsAvatarModeRef.current;
     prevIsAvatarModeRef.current = isVoiceMode;
@@ -2082,15 +2062,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       clearWakeWordMessage(voiceSessionId);
       return;
     }
-    if (voiceServerLoopEnabled && !isWebSocketConnected) {
-      return;
-    }
 
     clearWakeWordMessage(voiceSessionId);
-
-    // Record the dispatched message to skip duplicate transcriptions
-    // The overlay's mic might pick up the same audio and transcribe it again
-    wakeWordDispatchRef.current = { text: trimmed, timestamp: Date.now() };
 
     if (isVoiceMode) {
       if (lastUserMessageTimerRef.current) {
@@ -2102,11 +2075,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }, 5000);
     }
 
-    if (voiceServerLoopEnabled) {
-      sendTextMessage(trimmed);
-    } else {
-      void sendVoiceMessage(trimmed);
-    }
+    // Always use HTTP API for wake word summon - more reliable than WebSocket
+    // which may not be fully connected when the overlay first opens
+    void sendVoiceMessage(trimmed);
   }, [
     avatarOverlayActive,
     windowed,
@@ -2114,10 +2085,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     voiceSessionState.pendingWakeWordMessage,
     clearWakeWordMessage,
     isVoiceMode,
-    isWebSocketConnected,
-    sendTextMessage,
     sendVoiceMessage,
-    voiceServerLoopEnabled,
   ]);
 
   const handleAvatarApproveTool = useCallback(() => {

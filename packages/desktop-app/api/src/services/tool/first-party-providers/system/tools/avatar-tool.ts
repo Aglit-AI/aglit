@@ -1,3 +1,4 @@
+import type { SampleUtteranceConfig } from '@aglit-ai/types';
 import { CallToolResult } from '@aglit-ai/types';
 
 // IDs of objects that cannot be removed by the agent (desk, monitor, keyboard)
@@ -30,6 +31,7 @@ interface UserInfoVariables {
   timezone?: string;
   locale?: string;
   frontMostApp?: string;
+  currentTime?: string;
 }
 
 /**
@@ -44,6 +46,20 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
     const resolvedOptions = Intl.DateTimeFormat().resolvedOptions();
     vars.timezone = resolvedOptions.timeZone;
     vars.locale = resolvedOptions.locale;
+    const now = new Date();
+    const locale = vars.locale || 'en-US';
+    vars.currentTime = vars.timezone
+      ? now.toLocaleTimeString(locale, {
+          timeZone: vars.timezone,
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        })
+      : now.toLocaleTimeString(locale, {
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        });
   } catch {
     // Ignore errors
   }
@@ -161,6 +177,7 @@ const resolveFrontmostApp = async (desktopService: DesktopService): Promise<stri
  * - timezone - Timezone
  * - locale - Locale
  * - frontMostApp - Frontmost app
+ * - currentTime - Local time (hour:minute)
  *
  * If a variable doesn't exist and no fallback is provided, it's removed from the text.
  * Handles cleanup of surrounding whitespace/punctuation gracefully.
@@ -428,6 +445,19 @@ export class AvatarTool extends BaseTool {
       'mimic',
       'list_avatars',
       'test_avatar',
+    ];
+  }
+
+  get sampleUtterances(): SampleUtteranceConfig[] {
+    return [
+      {
+        utterance: 'what time is it',
+        fixedInputs: {
+          action: 'speak',
+          text: 'It is ${knowledge:currentTime}',
+        },
+        disableLLMFollowUp: true,
+      },
     ];
   }
 

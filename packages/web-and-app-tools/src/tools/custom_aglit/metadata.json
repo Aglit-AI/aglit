@@ -212,5 +212,26 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "open aglit",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "show aglit app",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "show aglit logs",
+      "fixedInputs": {
+        "action": "view_logs",
+        "logSource": "all"
+      }
+    }
+  ],
   "appId": "ai.aglit.desktop"
 }

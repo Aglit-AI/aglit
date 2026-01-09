@@ -127,6 +127,18 @@
       }
     },
     {
+      "utterance": "open linkedin.com",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "go to linkedin",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
       "utterance": "open linkedin on {browserType}",
       "fixedInputs": {
         "action": "open"

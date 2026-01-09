@@ -41,6 +41,11 @@ export interface SystemSettings {
    * Default: false
    */
   wakeWordSummonEnabled?: boolean;
+  /**
+   * When enabled, interactive learning UI captures voice annotations.
+   * Default: false
+   */
+  interactiveLearningEnabled?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   updatedAt?: string;
@@ -189,6 +194,15 @@ export class SystemSettingsService {
     return setting === true;
   }
 
+  /**
+   * Check if interactive learning is enabled.
+   * Default: false
+   */
+  async isInteractiveLearningEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('interactiveLearningEnabled');
+    return setting === true;
+  }
+
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
 
@@ -305,6 +319,21 @@ export class SystemSettingsService {
       result.providerSettings = ps;
     }
 
+    if ('interactiveLearningEnabled' in updates) {
+      const val = updates.interactiveLearningEnabled;
+      result.interactiveLearningEnabled = typeof val === 'boolean' ? val : undefined;
+    }
+
+    if ('wakeWordSummonEnabled' in updates) {
+      const val = updates.wakeWordSummonEnabled;
+      result.wakeWordSummonEnabled = typeof val === 'boolean' ? val : undefined;
+    }
+
+    if ('proactiveAgentModeEnabled' in updates) {
+      const val = updates.proactiveAgentModeEnabled;
+      result.proactiveAgentModeEnabled = typeof val === 'boolean' ? val : undefined;
+    }
+
     if ('runInVirtualMachine' in result) {
       if (typeof result.runInVirtualMachine === 'boolean') {
         result.runInVirtualMachine = result.runInVirtualMachine === true;
@@ -346,6 +375,14 @@ export class SystemSettingsService {
         result.wakeWordSummonEnabled = result.wakeWordSummonEnabled === true;
       } else {
         result.wakeWordSummonEnabled = undefined;
+      }
+    }
+
+    if ('interactiveLearningEnabled' in result) {
+      if (typeof result.interactiveLearningEnabled === 'boolean') {
+        result.interactiveLearningEnabled = result.interactiveLearningEnabled === true;
+      } else {
+        result.interactiveLearningEnabled = undefined;
       }
     }
 

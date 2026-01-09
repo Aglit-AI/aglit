@@ -111,5 +111,37 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "ask {prompt} on gemini",
+      "fixedInputs": {
+        "action": "ask"
+      }
+    },
+    {
+      "utterance": "gemini {prompt}",
+      "fixedInputs": {
+        "action": "ask"
+      }
+    },
+    {
+      "utterance": "open gemini",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open gemini.google.com",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "go to gemini",
+      "fixedInputs": {
+        "action": "open"
+      }
+    }
+  ],
   "website": "gemini.google.com"
 }

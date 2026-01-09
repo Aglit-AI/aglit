@@ -120,7 +120,19 @@
       }
     },
     {
+      "utterance": "play {query} youtube",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
       "utterance": "watch {query} on youtube",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "watch {query} youtube",
       "fixedInputs": {
         "action": "play"
       }
@@ -133,6 +145,18 @@
     },
     {
       "utterance": "open youtube",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open youtube.com",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "go to youtube",
       "fixedInputs": {
         "action": "open"
       }

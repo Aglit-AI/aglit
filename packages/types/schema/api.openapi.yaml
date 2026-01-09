@@ -495,6 +495,8 @@ paths:
                         type: boolean
                       wakeWordSummonEnabled:
                         type: boolean
+                      interactiveLearningEnabled:
+                        type: boolean
 
     put:
       operationId: updateSystemSettings
@@ -513,6 +515,8 @@ paths:
                 proactiveAgentModeEnabled:
                   type: boolean
                 wakeWordSummonEnabled:
+                  type: boolean
+                interactiveLearningEnabled:
                   type: boolean
                 providerSettings:
                   type: object
@@ -536,6 +540,8 @@ paths:
                       proactiveAgentModeEnabled:
                         type: boolean
                       wakeWordSummonEnabled:
+                        type: boolean
+                      interactiveLearningEnabled:
                         type: boolean
                       providerSettings:
                         type: object
@@ -658,6 +664,8 @@ paths:
                         type: boolean
                       wakeWordSummonEnabled:
                         type: boolean
+                      interactiveLearningEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -699,6 +707,8 @@ paths:
                       proactiveAgentModeEnabled:
                         type: boolean
                       wakeWordSummonEnabled:
+                        type: boolean
+                      interactiveLearningEnabled:
                         type: boolean
                       updatedAt:
                         type: string
@@ -3242,6 +3252,9 @@ components:
         spokenOverview:
           type: string
           description: 'Phrase to speak before executing (can reference slots like Searching {query} on Spotify)'
+        disableLLMFollowUp:
+          type: boolean
+          description: 'When true, the shortcut runs the tool without handing off to the LLM for follow-up.'
 
     # MCP Tool Execution schemas
     CallToolRequest:
@@ -5348,6 +5361,8 @@ components:
         proactiveAgentModeEnabled:
           type: boolean
         wakeWordSummonEnabled:
+          type: boolean
+        interactiveLearningEnabled:
           type: boolean
         notifications:
           type: object

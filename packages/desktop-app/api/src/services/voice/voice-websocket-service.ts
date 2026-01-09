@@ -62,6 +62,7 @@ import {
   voiceSTTService,
   VAD_CONFIG,
   VAD_TIMING_CONFIG,
+  VAD_SEGMENT_CONFIG,
   MAX_AUDIO_BUFFER_BYTES,
   WHISPER_MODEL,
   STREAMING_STT_ENABLED,
@@ -207,6 +208,10 @@ export { SpeechQueueItem } from './voice-tts-service';
 const PRE_SPEECH_BUFFER_FRAMES = 10; // ~2.5s at 4096 samples/frame @ 16kHz
 // Pre-speech buffer for barge-in to capture the wake word even if speech ramps up slowly.
 const BARGE_IN_PRE_SPEECH_FRAMES = 8; // ~2s at 4096 samples/frame @ 16kHz
+const WAKE_WORD_ROLLING_SECONDS = Number(process.env.AGLIT_WAKE_WORD_ROLLING_S) || 30;
+const WAKE_WORD_ROLLING_MAX_BYTES = Math.floor(
+  WAKE_WORD_ROLLING_SECONDS * SAMPLE_RATE * BYTES_PER_SAMPLE
+);
 
 interface VoiceSession {
   id: string;
@@ -288,6 +293,9 @@ interface VoiceSession {
   rollingTextBuffer: string;
   /** Audio buffer for current utterance (VAD-based) */
   wakeWordAudioBuffer: Buffer[];
+  /** Rolling buffer for smart summons (last N seconds while awaiting wake word) */
+  wakeWordRollingBuffer: Buffer[];
+  wakeWordRollingBytes: number;
   /** Interval for batch processing (legacy - kept for compatibility) */
   wakeWordTranscribeInterval: NodeJS.Timeout | null;
   /** Whether wake word has been detected (capturing until pause) */
@@ -580,6 +588,8 @@ class VoiceWebSocketService {
       wakeWords: [],
       rollingTextBuffer: '',
       wakeWordAudioBuffer: [],
+      wakeWordRollingBuffer: [],
+      wakeWordRollingBytes: 0,
       wakeWordTranscribeInterval: null,
       wakeWordDetected: false,
       wakeWordContext: null,
@@ -1067,6 +1077,8 @@ class VoiceWebSocketService {
         }
         // Clear wake word state but keep listening
         session.wakeWordAudioBuffer = [];
+        session.wakeWordRollingBuffer = [];
+        session.wakeWordRollingBytes = 0;
         session.wakeWordDetected = false;
         session.wakeWordContext = null;
         this.sendJson(session.ws, { type: 'mic_stop_ack' });
@@ -1122,6 +1134,8 @@ class VoiceWebSocketService {
           session.wakeWordIsSpeaking = false;
           session.wakeWordAudioBuffer = [];
           session.wakeWordPreSpeechBuffer = [];
+          session.wakeWordRollingBuffer = [];
+          session.wakeWordRollingBytes = 0;
         }
         this.sendJson(session.ws, { type: 'tts_stop_ack' });
         break;
@@ -1277,6 +1291,20 @@ class VoiceWebSocketService {
       session.wakeWordEnabled &&
       !session.wakeWordDetected &&
       now >= session.wakeWordCooldownUntil;
+
+    if (session.wakeWordEnabled && session.awaitingWakeWord && !session.wakeWordDetected) {
+      session.wakeWordRollingBuffer.push(decryptedData);
+      session.wakeWordRollingBytes += decryptedData.length;
+      while (session.wakeWordRollingBytes > WAKE_WORD_ROLLING_MAX_BYTES) {
+        const removed = session.wakeWordRollingBuffer.shift();
+        if (removed) {
+          session.wakeWordRollingBytes -= removed.length;
+        } else {
+          session.wakeWordRollingBytes = 0;
+          break;
+        }
+      }
+    }
 
     // Run wake-word VAD even while TTS is playing so barge-in works; downstream checks
     // still rely on silence/energy drop, so echo from TTS should not trigger by itself.
@@ -1942,6 +1970,7 @@ class VoiceWebSocketService {
         chunkSizeMs: trimChunkSizeMs,
         minDurationMs: 500,
       });
+      const debugAudioPath = this.saveDebugAudioClip(session, trimmedAudio);
 
       // If we have a good streaming result, use it directly (faster!)
       if (streamingResult && streamingResult.length > 0 && session.streamingSession) {
@@ -2001,25 +2030,7 @@ class VoiceWebSocketService {
         audioPath = path.join(tempDir, `voice-ws-${chatSessionId}-${session.id}-${timestamp}.wav`);
         writeWavFile(audioPath, processedAudio, session.config.sampleRate || SAMPLE_RATE);
 
-        // Debug: Save a copy for analysis
-        // Force enable for now to debug transcription issues
-        const isDev = process.env.NODE_ENV !== 'production' && !process.env.AGLIT_IS_PACKAGED;
-        const saveDebugAudio =
-          process.env.AGLIT_SAVE_VOICE_DEBUG === '1' ||
-          (isDev && process.env.AGLIT_SAVE_VOICE_DEBUG !== '0') ||
-          true; // TEMP: force enable for debugging
-        if (saveDebugAudio) {
-          try {
-            const baseDir = isDev ? '.aglit-ai-dev' : '.aglit-ai';
-            const debugAudioDir = path.join(os.homedir(), baseDir, 'logs', 'voice-debug');
-            fs.mkdirSync(debugAudioDir, { recursive: true });
-            const debugPath = path.join(debugAudioDir, `voice-${chatSessionId}-${timestamp}.wav`);
-            fs.copyFileSync(audioPath, debugPath);
-            voiceLog(`🎤 [VoiceWS] Saved debug audio: ${debugPath}`);
-          } catch (e) {
-            // Ignore debug save errors
-          }
-        }
+        // Debug audio already saved via saveDebugAudioClip().
       }
 
       if (!session.config.diarize && streamingEnabled && audioPath) {
@@ -2113,6 +2124,9 @@ class VoiceWebSocketService {
           '🎤 [VoiceWS] Empty transcription after fallback, skipping:',
           JSON.stringify(transcription)
         );
+        if (debugAudioPath) {
+          this.appendLearningFrame(session, transcription, debugAudioPath);
+        }
         if (session.wakeWordPendingCheck) {
           session.wakeWordPendingCheck = false;
           const fallbackDetection = await this.detectWakeWordInLeadingAudio(
@@ -2139,6 +2153,9 @@ class VoiceWebSocketService {
         voiceLog(`🎤 [VoiceWS] Gibberish filtered (${gibberishResult.reason}): "${transcription}"`);
         session.isProcessing = false;
         session.wakeWordPendingCheck = false;
+        if (debugAudioPath) {
+          this.appendLearningFrame(session, transcription, debugAudioPath);
+        }
         return;
       }
 
@@ -2223,6 +2240,9 @@ class VoiceWebSocketService {
       // ============================================================
       // UTTERANCE BUFFERING: Accumulate segments and check completeness
       // ============================================================
+      if (debugAudioPath) {
+        this.appendLearningFrame(session, transcription, debugAudioPath);
+      }
 
       // Add transcription to utterance buffer
       const combinedText = this.addToUtteranceBuffer(session, transcription);
@@ -2294,6 +2314,8 @@ class VoiceWebSocketService {
     session.audioBuffer = [];
     session.preSpeechBuffer = [];
     session.wakeWordAudioBuffer = [];
+    session.wakeWordRollingBuffer = [];
+    session.wakeWordRollingBytes = 0;
     session.ttsBuffer = '';
 
     // Destroy streaming session if exists
@@ -2887,6 +2909,8 @@ class VoiceWebSocketService {
     session.wakeWordIsSpeaking = false;
     session.wakeWordAudioBuffer = [];
     session.wakeWordPreSpeechBuffer = [];
+    session.wakeWordRollingBuffer = [];
+    session.wakeWordRollingBytes = 0;
     this.sendJson(session.ws, { type: 'tts_end', format });
     // NOTE: Grace period now starts when client sends 'tts_stop' (see case 'tts_stop' handler)
     return true;
@@ -2923,6 +2947,8 @@ class VoiceWebSocketService {
     // Reset wake word state
     session.rollingTextBuffer = '';
     session.wakeWordAudioBuffer = [];
+    session.wakeWordRollingBuffer = [];
+    session.wakeWordRollingBytes = 0;
     session.wakeWordDetected = false;
     session.wakeWordContext = null;
     session.lastSpeechTime = Date.now();
@@ -2945,6 +2971,8 @@ class VoiceWebSocketService {
       session.wakeWordTranscribeInterval = null;
     }
     session.wakeWordAudioBuffer = [];
+    session.wakeWordRollingBuffer = [];
+    session.wakeWordRollingBytes = 0;
     session.wakeWordDetected = false;
     session.wakeWordContext = null;
     // Reset VAD state
@@ -3124,6 +3152,34 @@ class VoiceWebSocketService {
       `👂 [WakeWord] Routing to main STT: ${audioDurationMs.toFixed(0)}ms, energy: ${energy.toFixed(4)}`
     );
 
+    // Save rolling window for smart summons analysis (captures pre-speech + trailing context).
+    const isDev = process.env.NODE_ENV !== 'production' && !process.env.AGLIT_IS_PACKAGED;
+    const saveDebugAudio =
+      process.env.AGLIT_SAVE_VOICE_DEBUG === '1' ||
+      (isDev && process.env.AGLIT_SAVE_VOICE_DEBUG !== '0') ||
+      true; // TEMP: force enable for debugging
+    if (
+      saveDebugAudio &&
+      session.awaitingWakeWord &&
+      session.wakeWordRollingBuffer.length > 0
+    ) {
+      try {
+        const baseDir = isDev ? '.aglit-ai-dev' : '.aglit-ai';
+        const debugAudioDir = path.join(os.homedir(), baseDir, 'logs', 'voice-debug');
+        fs.mkdirSync(debugAudioDir, { recursive: true });
+        const chatSessionId = session.config.sessionId || 'unknown';
+        const rollingAudio = Buffer.concat(session.wakeWordRollingBuffer);
+        const debugPath = path.join(
+          debugAudioDir,
+          `rolling-voice-${chatSessionId}-${Date.now()}.wav`
+        );
+        writeWavFile(debugPath, rollingAudio, session.config.sampleRate || SAMPLE_RATE);
+        voiceLog(`🎤 [VoiceWS] Saved rolling wake word audio: ${debugPath}`);
+      } catch (error) {
+        console.warn('⚠️ [VoiceWS] Failed to save rolling wake word audio:', error);
+      }
+    }
+
     // CONSOLIDATED: Route to main transcription path instead of duplicate STT call
     // Transfer audio to the main buffer and let processAccumulatedAudio handle it
     session.audioBuffer = [audioBuffer];
@@ -3211,6 +3267,62 @@ class VoiceWebSocketService {
     );
 
     return { matchedWord: canonicalWord, combinedText };
+  }
+
+  private saveDebugAudioClip(session: VoiceSession, audio: Buffer): string | null {
+    // Force enable for now to debug transcription issues
+    const isDev = process.env.NODE_ENV !== 'production' && !process.env.AGLIT_IS_PACKAGED;
+    const saveDebugAudio =
+      process.env.AGLIT_SAVE_VOICE_DEBUG === '1' ||
+      (isDev && process.env.AGLIT_SAVE_VOICE_DEBUG !== '0') ||
+      true; // TEMP: force enable for debugging
+    if (!saveDebugAudio) return null;
+
+    try {
+      const baseDir = isDev ? '.aglit-ai-dev' : '.aglit-ai';
+      const debugAudioDir = path.join(os.homedir(), baseDir, 'logs', 'voice-debug');
+      fs.mkdirSync(debugAudioDir, { recursive: true });
+      const chatSessionId = session.config.sessionId || 'unknown';
+      const debugPath = path.join(debugAudioDir, `voice-${chatSessionId}-${Date.now()}.wav`);
+      writeWavFile(debugPath, audio, session.config.sampleRate || SAMPLE_RATE);
+      voiceLog(`🎤 [VoiceWS] Saved debug audio: ${debugPath}`);
+      return debugPath;
+    } catch (error) {
+      console.warn('⚠️ [VoiceWS] Failed to save debug audio:', error);
+      return null;
+    }
+  }
+
+  private appendLearningFrame(
+    session: VoiceSession,
+    transcription: string,
+    audioPath: string
+  ): void {
+    try {
+      const baseDir = process.env.AGLIT_USER_DATA_PATH
+        ? this.expandUserPath(process.env.AGLIT_USER_DATA_PATH)
+        : path.join(os.homedir(), process.env.NODE_ENV !== 'production' ? '.aglit-ai-dev' : '.aglit-ai');
+      const framesDir = path.join(baseDir, 'logs', 'voice-learning');
+      fs.mkdirSync(framesDir, { recursive: true });
+      const framesPath = path.join(framesDir, 'frames.jsonl');
+      const payload = {
+        timestamp: Date.now(),
+        sessionId: session.config.sessionId || 'unknown',
+        transcript: transcription,
+        audioPath,
+        source: session.wakeWordPendingCheck ? 'wake_word' : 'voice',
+      };
+      fs.appendFileSync(framesPath, `${JSON.stringify(payload)}\n`, 'utf8');
+    } catch (error) {
+      console.warn('⚠️ [VoiceWS] Failed to append learning frame:', error);
+    }
+  }
+
+  private expandUserPath(inputPath: string): string {
+    if (inputPath.startsWith('~/')) {
+      return path.join(os.homedir(), inputPath.slice(2));
+    }
+    return inputPath;
   }
 
   /**

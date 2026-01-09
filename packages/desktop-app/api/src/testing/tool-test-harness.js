@@ -17,13 +17,28 @@
  *   // For tools without schemas, use the untyped overload
  *   const result2 = await harness.executeToolUntyped('custom_tool', { foo: 'bar' }, agent.id);
  */
-import { createIpcFetch } from '@aglit-ai/sdk';
+import os from 'os';
+import path from 'path';
+import fs from 'fs';
+import { spawn } from 'child_process';
+import { executeTool as sdkExecuteTool } from '@aglit-ai/sdk';
+if (process.env.NODE_ENV !== 'production') {
+    const devUserData = process.env.AGLIT_USER_DATA_PATH ?? path.join(os.homedir(), '.aglit-ai-dev');
+    process.env.AGLIT_USER_DATA_PATH = devUserData;
+    const devIpcDir = process.env.AGLIT_SDK_IPC_DIR ?? path.join(devUserData, 'ipc');
+    process.env.AGLIT_SDK_IPC_DIR = devIpcDir;
+    process.env.AGLIT_SDK_IPC_CONFIG_PATH =
+        process.env.AGLIT_SDK_IPC_CONFIG_PATH ?? path.join(devIpcDir, 'sdk-ipc.json');
+}
 export class TestHarness {
     serverUrl;
-    ipcFetch = createIpcFetch();
     createdAgents = [];
     createdCustomTools = [];
+    mode;
+    serverProcess;
+    sandboxedUserDataPath;
     constructor(options = {}) {
+        this.mode = options.mode ?? 'app';
         const port = options.port || process.env.SERVER_PORT || process.env.PORT || '49217';
         this.serverUrl = `http://localhost:${port}`;
     }
@@ -34,6 +49,12 @@ export class TestHarness {
      * Check if the server is available and throw if not.
      */
     async ensureServerAvailable() {
+        if (this.mode === 'sandboxed') {
+            const started = await this.startSandboxedServer();
+            if (started) {
+                return true;
+            }
+        }
         console.log(`Checking server at ${this.serverUrl}...`);
         const available = await this.checkServerHealth();
         if (!available) {
@@ -46,8 +67,12 @@ export class TestHarness {
      */
     async checkServerHealth() {
         try {
-            const response = await fetch(`${this.serverUrl}/health`, { method: 'GET' });
-            return response.ok;
+            const response = await fetch(`${this.serverUrl}/system/health`, { method: 'GET' });
+            if (response.ok) {
+                return true;
+            }
+            const legacy = await fetch(`${this.serverUrl}/health`, { method: 'GET' });
+            return legacy.ok;
         }
         catch {
             return false;
@@ -133,6 +158,7 @@ export class TestHarness {
             await this.deleteCustomTool(tool.toolId, tool.version);
         }
         this.createdCustomTools = [];
+        await this.stopSandboxedServer();
     }
     /**
      * Fetch the /user/tools API response (includes first-party tool summaries + custom tools).
@@ -229,11 +255,25 @@ export class TestHarness {
      * Approve a pending tool execution (used by chat-based flows when approvals are enabled).
      */
     async approvePendingTool(params) {
+        if (this.mode === 'sandboxed') {
+            const response = await this.executeToolViaHttp('p1_system', {
+                action: 'approve',
+                toolExecutionId: params.toolExecutionId,
+                tool: {
+                    name: params.toolName,
+                    resolvedId: params.toolName,
+                    arguments: params.arguments ?? {},
+                },
+                targetSessionId: params.sessionId,
+                ...(params.manualActionId ? { manualActionId: params.manualActionId } : {}),
+                x_aglit_tool_reason: 'Test: Approve pending tool',
+            }, params.agentId, params.sessionId ?? 'hidden');
+            return response.rawResult;
+        }
         // Use p1_system tool with approve action
-        const response = await this.ipcFetch(`http://ipc/agents/${encodeURIComponent(params.agentId)}/tools/execute`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+        const result = await sdkExecuteTool({
+            agentId: params.agentId,
+            request: {
                 params: {
                     name: 'p1_system',
                     arguments: {
@@ -250,13 +290,9 @@ export class TestHarness {
                     },
                 },
                 ...(params.sessionId ? { _meta: { sessionId: params.sessionId } } : {}),
-            }),
+            },
         });
-        if (!response.ok) {
-            const text = await response.text();
-            throw new Error(`Failed to approve pending tool: HTTP ${response.status}: ${text}`);
-        }
-        return await response.json();
+        return result.data;
     }
     /**
      * Create a custom tool via POST /user/tools. This creates metadata + initializes the tool directory.
@@ -333,6 +369,9 @@ export class TestHarness {
         // the recent conversations list. Tests that need persistent sessions should
         // explicitly provide a sessionId.
         const sessionId = options?.sessionId ?? 'hidden';
+        if (this.mode === 'sandboxed') {
+            return this.executeToolViaHttp(toolName, args, agentId, sessionId);
+        }
         const timeout = options?.timeout ?? 60000;
         let timeoutId;
         try {
@@ -346,24 +385,21 @@ export class TestHarness {
                 ...args,
                 x_aglit_tool_reason: `Test: ${toolName}`,
             };
-            const response = await Promise.race([
-                this.ipcFetch(`http://ipc/agents/${encodeURIComponent(agentId)}/tools/execute`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        params: {
-                            name: toolName,
-                            arguments: argsWithReason,
-                        },
-                        _meta: { sessionId },
-                    }),
-                }),
-                timeoutPromise,
-            ]);
+            const sdkResultPromise = sdkExecuteTool({
+                agentId,
+                request: {
+                    params: {
+                        name: toolName,
+                        arguments: argsWithReason,
+                    },
+                    _meta: { sessionId },
+                },
+            });
+            const sdkResult = await Promise.race([sdkResultPromise, timeoutPromise]);
             if (timeoutId) {
                 clearTimeout(timeoutId);
             }
-            const payload = await response.json();
+            const payload = sdkResult.data;
             // Handle JSON-RPC error response
             if (payload?.error) {
                 return {
@@ -463,5 +499,142 @@ export class TestHarness {
         catch {
             return null;
         }
+    }
+
+    async executeToolViaHttp(toolName, args, agentId, sessionId) {
+        const argsWithReason = {
+            ...args,
+            x_aglit_tool_reason: `Test: ${toolName}`,
+        };
+        const response = await fetch(`${this.serverUrl}/agents/${encodeURIComponent(agentId)}/tools/execute`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                params: {
+                    name: toolName,
+                    arguments: argsWithReason,
+                },
+                _meta: { sessionId },
+            }),
+        });
+        if (!response.ok) {
+            const text = await response.text();
+            return { success: false, response: '', error: `HTTP ${response.status}: ${text}` };
+        }
+        const payload = await response.json();
+        if (payload?.error) {
+            return {
+                success: false,
+                response: '',
+                error: payload.error.message || JSON.stringify(payload.error),
+            };
+        }
+        const toolResult = payload?.result ?? payload;
+        const content = toolResult?.content;
+        let text = '';
+        if (Array.isArray(content)) {
+            text = content
+                .filter((chunk) => chunk?.type === 'text' && typeof chunk?.text === 'string')
+                .map((chunk) => chunk.text)
+                .join('\n');
+        }
+        else if (typeof toolResult?.text === 'string') {
+            text = toolResult.text;
+        }
+        else if (typeof content === 'string') {
+            text = content;
+        }
+        const isError = toolResult?.isError === true;
+        const returnedSessionId = toolResult?._meta?.sessionId ?? sessionId;
+        return {
+            success: !isError,
+            response: text,
+            error: isError ? text : undefined,
+            rawResult: toolResult,
+            sessionId: returnedSessionId,
+        };
+    }
+
+    async startSandboxedServer() {
+        if (this.serverProcess) {
+            return this.checkServerHealth();
+        }
+        const alreadyRunning = await this.checkServerHealth();
+        if (alreadyRunning) {
+            return true;
+        }
+        const rootDir = path.resolve(__dirname, '..', '..', '..', '..', '..');
+        const port = this.serverUrl.split(':').pop() || '49217';
+        const tempPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sandboxed-'));
+        this.sandboxedUserDataPath = tempPath;
+        const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+        const child = spawn(command, ['tsx', 'packages/desktop-app/api/src/standalone/sandboxed-test-server.ts'], {
+            cwd: rootDir,
+            env: {
+                ...process.env,
+                SERVER_PORT: port,
+                PORT: port,
+                AGLIT_USER_DATA_PATH: tempPath,
+                AGLIT_TEST_SERVER_MODE: 'sandboxed',
+                NODE_ENV: 'test',
+            },
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        this.serverProcess = child;
+        if (process.env.AGLIT_TEST_SERVER_LOGS === '1') {
+            child.stdout.on('data', data => process.stdout.write(`[sandboxed-server] ${data}`));
+            child.stderr.on('data', data => process.stderr.write(`[sandboxed-server] ${data}`));
+        }
+        const ready = await this.waitForServerHealth(20000, 250);
+        if (!ready) {
+            await this.stopSandboxedServer();
+        }
+        return ready;
+    }
+
+    async stopSandboxedServer() {
+        if (!this.serverProcess) {
+            if (this.sandboxedUserDataPath) {
+                try {
+                    fs.rmSync(this.sandboxedUserDataPath, { recursive: true, force: true });
+                }
+                catch {
+                    // ignore cleanup errors
+                }
+                this.sandboxedUserDataPath = undefined;
+            }
+            return;
+        }
+        const child = this.serverProcess;
+        this.serverProcess = undefined;
+        await new Promise(resolve => {
+            child.once('exit', () => resolve());
+            if (!child.killed) {
+                child.kill('SIGTERM');
+            }
+            else {
+                resolve();
+            }
+        });
+        if (this.sandboxedUserDataPath) {
+            try {
+                fs.rmSync(this.sandboxedUserDataPath, { recursive: true, force: true });
+            }
+            catch {
+                // ignore cleanup errors
+            }
+            this.sandboxedUserDataPath = undefined;
+        }
+    }
+
+    async waitForServerHealth(timeoutMs, intervalMs) {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+            if (await this.checkServerHealth()) {
+                return true;
+            }
+            await new Promise(resolve => setTimeout(resolve, intervalMs));
+        }
+        return false;
     }
 }

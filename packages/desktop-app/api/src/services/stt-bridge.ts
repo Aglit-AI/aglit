@@ -323,7 +323,9 @@ class MoonshineServer {
 
       this.rl.on('line', line => {
         try {
-          const response: MoonshineResponse = JSON.parse(line);
+          // Pre-process line to handle NaN values which are not valid JSON
+          const sanitizedLine = line.replace(/: NaN/g, ': null');
+          const response: MoonshineResponse = JSON.parse(sanitizedLine);
 
           if (response.ready) {
             console.log(

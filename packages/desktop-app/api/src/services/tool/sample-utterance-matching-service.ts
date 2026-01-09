@@ -259,6 +259,7 @@ export const normalizeSampleUtterances = (input: unknown): SampleUtteranceConfig
     let fixedInputs: Record<string, unknown> | undefined;
     let toolName: string | undefined;
     let spokenOverview: string | undefined;
+    let disableLLMFollowUp: boolean | undefined;
 
     if (typeof entry === 'string') {
       utterance = entry.trim();
@@ -279,6 +280,10 @@ export const normalizeSampleUtterances = (input: unknown): SampleUtteranceConfig
       if (typeof rawSpokenOverview === 'string' && rawSpokenOverview.trim()) {
         spokenOverview = rawSpokenOverview.trim();
       }
+      const rawDisableLLMFollowUp = (entry as { disableLLMFollowUp?: unknown }).disableLLMFollowUp;
+      if (typeof rawDisableLLMFollowUp === 'boolean') {
+        disableLLMFollowUp = rawDisableLLMFollowUp;
+      }
     }
 
     if (!utterance) {
@@ -295,6 +300,7 @@ export const normalizeSampleUtterances = (input: unknown): SampleUtteranceConfig
     if (fixedInputs) config.fixedInputs = { ...fixedInputs };
     if (toolName) config.toolName = toolName;
     if (spokenOverview) config.spokenOverview = spokenOverview;
+    if (disableLLMFollowUp !== undefined) config.disableLLMFollowUp = disableLLMFollowUp;
     normalized.push(config);
   });
 

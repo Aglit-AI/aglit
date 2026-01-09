@@ -15,11 +15,13 @@ import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   type AggregatedBugReport,
+  ChatApiEndpoint,
   type Provider,
   type User as UserType,
   getProviderLogoFile,
   normalizeProviderInput,
   providerDisplayLabel,
+  requestChatApi,
 } from '@aglit-ai/types';
 import {
   AlertOctagon,
@@ -30,6 +32,7 @@ import {
   Crown,
   Download,
   Earth,
+  FlaskConical,
   Globe,
   Mic,
   Sparkles,
@@ -74,6 +77,8 @@ export const SettingsDialog = memo(function SettingsDialog({
     setProactiveAgentModeEnabled,
     wakeWordSummonEnabled,
     setWakeWordSummonEnabled,
+    interactiveLearningEnabled,
+    setInteractiveLearningEnabled,
     ttsModel,
   } = useProviderSettingsStore();
 
@@ -88,8 +93,13 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [isBugDialogOpen, setIsBugDialogOpen] = useState(false);
   const [apiHint, setApiHint] = useState<string | null>(null);
 
-  const [settingsTab, setSettingsTab] = useState<'account' | 'preferences' | 'ai' | 'system'>(
-    defaultTab === 'account' || defaultTab === 'preferences' || defaultTab === 'system'
+  const [settingsTab, setSettingsTab] = useState<
+    'account' | 'preferences' | 'ai' | 'system' | 'developer'
+  >(
+    defaultTab === 'account' ||
+      defaultTab === 'preferences' ||
+      defaultTab === 'system' ||
+      defaultTab === 'developer'
       ? defaultTab
       : 'account'
   );
@@ -128,7 +138,8 @@ export const SettingsDialog = memo(function SettingsDialog({
         defaultTab === 'account' ||
         defaultTab === 'preferences' ||
         defaultTab === 'ai' ||
-        defaultTab === 'system'
+        defaultTab === 'system' ||
+        defaultTab === 'developer'
       ) {
         setSettingsTab(defaultTab);
       } else {
@@ -670,6 +681,7 @@ export const SettingsDialog = memo(function SettingsDialog({
               { id: 'ai' as const, label: 'AI Providers' },
               { id: 'preferences' as const, label: 'Preferences' },
               { id: 'system' as const, label: 'System' },
+              { id: 'developer' as const, label: 'Developer' },
             ].map(tab => (
               <button
                 key={tab.id}
@@ -1258,10 +1270,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                         await Promise.all(
                           sessionIds.map(async sessionId => {
                             try {
-                              const response = await fetch(
-                                `${apiUrl}/chats/${encodeURIComponent(sessionId)}/stop`,
-                                { method: 'POST' }
-                              );
+                              const response = await requestChatApi({
+                                baseUrl: apiUrl,
+                                endpoint: ChatApiEndpoint.STOP_CHAT,
+                                params: { sessionId },
+                              });
                               if (!response.ok) {
                                 failures.push(sessionId);
                               }
@@ -1314,6 +1327,55 @@ export const SettingsDialog = memo(function SettingsDialog({
                     className="w-full px-3 py-1.5 text-xs font-medium text-rose-100 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 rounded-lg transition-colors"
                   >
                     View Bug Reports
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Developer Tab */}
+            {settingsTab === 'developer' && (
+              <div className="space-y-3">
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
+                      <FlaskConical size={16} className="text-amber-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">
+                        Interactive Learning
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Open a floating review window to tag wake word usage, misheard utterances,
+                        and cutoffs.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-400">Enable Interactive Learning</span>
+                    <button
+                      type="button"
+                      onClick={() => setInteractiveLearningEnabled(!interactiveLearningEnabled)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                        ${interactiveLearningEnabled ? 'bg-amber-500' : 'bg-slate-600/50'}`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          interactiveLearningEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!interactiveLearningEnabled) {
+                        void setInteractiveLearningEnabled(true);
+                      }
+                      window.electronAPI?.invoke?.('interactive-learning:open', {});
+                    }}
+                    className="mt-3 w-full px-3 py-1.5 text-xs font-medium text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                  >
+                    Open Review Window
                   </button>
                 </div>
               </div>

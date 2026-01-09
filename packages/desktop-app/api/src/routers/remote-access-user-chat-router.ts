@@ -1294,7 +1294,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       }
 
       const mainServerPort = getMainServerPort();
-      const targetUrl = `http://localhost:${mainServerPort}/chats/${encodeURIComponent(agentId)}/stream`;
+      const targetUrl = `http://localhost:${mainServerPort}/chats/stream?agentId=${encodeURIComponent(
+        agentId
+      )}`;
 
       try {
         const response = await fetch(targetUrl, {

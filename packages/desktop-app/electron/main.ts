@@ -22,6 +22,7 @@ import {
 } from '../api/src/services/sdk/local-sdk-server';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 import { setupSessionOverlayHandlers } from './session-overlay';
+import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
@@ -3835,7 +3836,7 @@ async function initializeServices() {
                 throw new Error('agentId and query are required');
               }
 
-              const routePath = `/chats/${agentId}/stream`;
+              const routePath = '/chats/stream';
               const registry = RouteRegistry.getInstance();
               const routeMatch = registry.getRouteWithParams('POST', routePath);
 
@@ -3961,12 +3962,12 @@ async function initializeServices() {
               }
 
               const req: any = Object.assign(requestEmitter, {
-                params: { agentId },
+                params: {},
                 body: requestBody,
                 method: 'POST',
                 path: routePath,
                 headers: {},
-                query: {},
+                query: { agentId },
               });
 
               const res: any = Object.assign(responseEmitter, {
@@ -4487,6 +4488,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   // Initialize Avatar Overlay mode handlers before the renderer loads (so invoke calls don't race)
   setupSessionOverlayHandlers(mainWindow);
+  setupInteractiveLearningHandlers();
 
   if (mode === 'remote') {
     const targetUrl = options?.remoteUrl;

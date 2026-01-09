@@ -927,6 +927,8 @@ export function createSystemRouter(
         const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
         const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
         const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
+        const interactiveLearningEnabled =
+          await systemSettingsService.isInteractiveLearningEnabled();
         const providerSettings = systemSettings.providerSettings ?? {};
 
         // Get user and return their LLM provider setting and remote access setting
@@ -963,6 +965,7 @@ export function createSystemRouter(
               toolApprovalMode,
               proactiveAgentModeEnabled,
               wakeWordSummonEnabled,
+              interactiveLearningEnabled,
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
@@ -976,6 +979,7 @@ export function createSystemRouter(
               toolApprovalMode,
               proactiveAgentModeEnabled,
               wakeWordSummonEnabled,
+              interactiveLearningEnabled,
             },
           });
         }
@@ -997,6 +1001,7 @@ export function createSystemRouter(
           toolApprovalMode,
           proactiveAgentModeEnabled,
           wakeWordSummonEnabled,
+          interactiveLearningEnabled,
           providerSettings,
         } = req.body as UpdateUserSettingsRequest;
 
@@ -1071,6 +1076,9 @@ export function createSystemRouter(
         if (typeof wakeWordSummonEnabled === 'boolean') {
           settingsUpdate.wakeWordSummonEnabled = wakeWordSummonEnabled;
         }
+        if (typeof interactiveLearningEnabled === 'boolean') {
+          settingsUpdate.interactiveLearningEnabled = interactiveLearningEnabled;
+        }
         if (Object.keys(settingsUpdate).length > 0) {
           await systemSettingsService.updateSettings(settingsUpdate);
         }
@@ -1103,6 +1111,7 @@ export function createSystemRouter(
             toolApprovalMode: systemSettings.toolApprovalMode ?? 'all',
             proactiveAgentModeEnabled: systemSettings.proactiveAgentModeEnabled ?? false,
             wakeWordSummonEnabled: systemSettings.wakeWordSummonEnabled ?? false,
+            interactiveLearningEnabled: systemSettings.interactiveLearningEnabled ?? false,
             enableAnywhereAccess: finalRemoteAccessSetting,
             updatedAt: user.updatedAt,
             publicUrl,
@@ -1234,6 +1243,8 @@ export function createSystemRouter(
       const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
       const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
       const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
+      const interactiveLearningEnabled =
+        await systemSettingsService.isInteractiveLearningEnabled();
 
       res.json({
         success: true,
@@ -1244,6 +1255,7 @@ export function createSystemRouter(
           toolApprovalMode,
           proactiveAgentModeEnabled,
           wakeWordSummonEnabled,
+          interactiveLearningEnabled,
         },
       });
     } catch (error: any) {
@@ -1618,11 +1630,13 @@ export function createSystemRouter(
         toolApprovalMode,
         proactiveAgentModeEnabled,
         wakeWordSummonEnabled,
+        interactiveLearningEnabled,
         providerSettings,
       } = req.body as {
         toolApprovalMode?: 'all' | 'read_only' | 'none';
         proactiveAgentModeEnabled?: boolean;
         wakeWordSummonEnabled?: boolean;
+        interactiveLearningEnabled?: boolean;
         providerSettings?: ProviderModelSettings;
       };
       const systemSettingsService = container.resolve(SystemSettingsService);
@@ -1636,6 +1650,9 @@ export function createSystemRouter(
       }
       if (typeof wakeWordSummonEnabled === 'boolean') {
         updates.wakeWordSummonEnabled = wakeWordSummonEnabled;
+      }
+      if (typeof interactiveLearningEnabled === 'boolean') {
+        updates.interactiveLearningEnabled = interactiveLearningEnabled;
       }
       if (providerSettings && typeof providerSettings === 'object') {
         updates.providerSettings = providerSettings;
@@ -1658,6 +1675,7 @@ export function createSystemRouter(
           toolApprovalMode: settings.toolApprovalMode ?? 'all',
           proactiveAgentModeEnabled: settings.proactiveAgentModeEnabled ?? false,
           wakeWordSummonEnabled: settings.wakeWordSummonEnabled ?? false,
+          interactiveLearningEnabled: settings.interactiveLearningEnabled ?? false,
           providerSettings: settings.providerSettings ?? {},
         },
       });
