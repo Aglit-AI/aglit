@@ -23,19 +23,26 @@ async function testDescribeAction(): Promise<boolean> {
     'root-agent'
   );
 
-  console.log('Result:', JSON.stringify(result, null, 2).substring(0, 500));
+  console.log('Result success:', result.success, 'hasRawResult:', !!result.rawResult);
 
   if (!result.success) {
     console.error('❌ Describe action failed:', result.error);
     return false;
   }
 
-  // Parse the response
+  // Parse the response - try rawResult first (full data), fallback to response string
   let parsed: any;
   try {
-    parsed = JSON.parse(result.response);
-  } catch {
-    console.error('❌ Failed to parse response as JSON');
+    // rawResult contains the full tool result, response is just the text content (may be truncated)
+    const rawContent = result.rawResult?.content?.[0];
+    if (rawContent?.type === 'text' && rawContent.text) {
+      parsed = JSON.parse(rawContent.text);
+    } else {
+      parsed = JSON.parse(result.response);
+    }
+  } catch (e) {
+    console.error('❌ Failed to parse response as JSON:', (e as Error).message);
+    console.error('Response length:', result.response?.length);
     return false;
   }
 
@@ -81,8 +88,14 @@ async function testGetSchemaAction(): Promise<boolean> {
 
   let tools: any[] = [];
   try {
-    const parsed = JSON.parse(describeResult.response);
-    tools = parsed.tools || [];
+    const rawContent = describeResult.rawResult?.content?.[0];
+    if (rawContent?.type === 'text' && rawContent.text) {
+      const parsed = JSON.parse(rawContent.text);
+      tools = parsed.tools || [];
+    } else {
+      const parsed = JSON.parse(describeResult.response);
+      tools = parsed.tools || [];
+    }
   } catch {
     console.error('❌ Failed to get tools list');
     return false;
@@ -109,7 +122,12 @@ async function testGetSchemaAction(): Promise<boolean> {
 
   let parsed: any;
   try {
-    parsed = JSON.parse(result.response);
+    const rawContent = result.rawResult?.content?.[0];
+    if (rawContent?.type === 'text' && rawContent.text) {
+      parsed = JSON.parse(rawContent.text);
+    } else {
+      parsed = JSON.parse(result.response);
+    }
   } catch {
     console.error('❌ Failed to parse response as JSON');
     return false;
@@ -143,8 +161,14 @@ async function testInvokeBlockchainExplorer(): Promise<boolean> {
 
   let tools: any[] = [];
   try {
-    const parsed = JSON.parse(describeResult.response);
-    tools = parsed.tools || [];
+    const rawContent = describeResult.rawResult?.content?.[0];
+    if (rawContent?.type === 'text' && rawContent.text) {
+      const parsed = JSON.parse(rawContent.text);
+      tools = parsed.tools || [];
+    } else {
+      const parsed = JSON.parse(describeResult.response);
+      tools = parsed.tools || [];
+    }
   } catch {
     console.error('❌ Failed to get tools list');
     return false;
@@ -192,7 +216,12 @@ async function testInvokeBlockchainExplorer(): Promise<boolean> {
 
   let parsed: any;
   try {
-    parsed = JSON.parse(result.response);
+    const rawContent = result.rawResult?.content?.[0];
+    if (rawContent?.type === 'text' && rawContent.text) {
+      parsed = JSON.parse(rawContent.text);
+    } else {
+      parsed = JSON.parse(result.response);
+    }
   } catch {
     console.error('❌ Failed to parse response as JSON');
     return false;

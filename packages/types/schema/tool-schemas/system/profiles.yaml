@@ -423,7 +423,7 @@ p1_browser_profile:
 p1_terminal_profile:
   displayName: Terminal Profile
   description: |
-    Unified terminal profile management. Actions:
+    Unified terminal security profile management. Use p1_terminal for terminal session management. Actions:
     - list: List all terminal profiles
     - get: Fetch a terminal profile by ID
     - create: Create a new terminal profile

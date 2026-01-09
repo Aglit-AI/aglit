@@ -1368,7 +1368,12 @@ const startSdkConsentServer = (): void => {
           `🔐 [LocalSDK] Consent request from ${bundleId} (team: ${teamId}${pid ? `, pid: ${pid}` : ''})`
         );
 
-        const displayName = bundleId !== 'Unknown' ? bundleId : executablePath || 'Unknown app';
+        const displayName =
+          bundleId !== 'Unknown'
+            ? bundleId
+            : executablePath
+              ? path.basename(executablePath)
+              : 'Unknown app';
         const detailLines = [
           `Bundle ID: ${bundleId}`,
           `Team ID: ${teamId}`,
@@ -1412,13 +1417,23 @@ const startSdkConsentServer = (): void => {
             decision = 'allow_once';
           } else if (result.response === 2) {
             decision = 'allow_always';
-            if (bundleId !== 'Unknown' && teamId !== 'Unknown') {
+            if (bundleId !== 'Unknown' || teamId !== 'Unknown' || executablePath) {
               const apps = loadTrustedApps();
-              if (!apps.some(app => app.bundleId === bundleId && app.teamId === teamId)) {
+              const normalizedExecutable = executablePath ? path.resolve(executablePath) : undefined;
+              const isDuplicate = apps.some(app => {
+                if (app.bundleId && app.teamId && bundleId !== 'Unknown' && teamId !== 'Unknown') {
+                  return app.bundleId === bundleId && app.teamId === teamId;
+                }
+                if (normalizedExecutable && app.executablePath) {
+                  return path.resolve(app.executablePath) === normalizedExecutable;
+                }
+                return false;
+              });
+              if (!isDuplicate) {
                 apps.push({
                   bundleId,
                   teamId,
-                  executablePath: executablePath ?? undefined,
+                  executablePath: normalizedExecutable ?? undefined,
                   addedAt: new Date().toISOString(),
                 });
                 saveTrustedApps(apps);

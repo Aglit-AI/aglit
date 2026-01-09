@@ -169,11 +169,14 @@ export class CustomTool {
     const toolName = args.x_aglit_tool_name as string;
     const payload = (args.payload as Record<string, any>) || {};
 
+    console.log('[CustomTool] handleInvoke called with:', { toolName, payload });
+
     if (!toolName) {
       return this.errorResult('x_aglit_tool_name is required for invoke action');
     }
 
     try {
+      console.log('[CustomTool] Calling localToolsProviderService.executeTool...');
       // Execute the custom tool through LocalToolsProviderService
       const result = await this.localToolsProviderService.executeTool(
         'custom',
@@ -181,6 +184,7 @@ export class CustomTool {
         payload,
         context
       );
+      console.log('[CustomTool] executeTool returned:', { isError: result.isError, hasContent: !!result.content });
 
       // Wrap the result with our action metadata
       const contentArray = Array.isArray(result.content) ? result.content : [];

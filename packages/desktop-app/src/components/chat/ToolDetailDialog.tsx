@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useEffect, useMemo, useState } from 'react';
 
 import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-import { Code2, FileText, Image, X } from 'lucide-react';
+import { Code2, FileText, Image, Wrench, X } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import { SecureImage } from '../shared/SecureMedia';
@@ -12,6 +12,7 @@ import {
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
+import { resolveToolDisplayName } from './utils/toolDisplay';
 
 interface ToolDetailDialogProps {
   /** Tool execution record - required for completed tools, derived from pending approval for approvals */
@@ -129,9 +130,22 @@ function ToolDetailDialogComponent({
     ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
     : t('common.toolDetail.approval.reject');
 
-  // Get tool info - rely on displayName from the execution or approval
-  const toolName = execution?.toolName || pendingApproval?.tool?.name || 'Tool';
-  const isSystemTool = toolName.startsWith('p1_system_');
+  // Get tool info - use display name from execution, approval, or schema
+  const rawToolName = execution?.toolName || pendingApproval?.tool?.name || 'Tool';
+  const toolDisplayName = useMemo(() => {
+    // Try to get display name from execution or pending approval
+    if (execution) {
+      const displayName = resolveToolDisplayName(execution, pendingApproval);
+      if (displayName) return displayName;
+    }
+    // Fall back to pending approval's display name
+    if (pendingApproval?.tool?.displayName) {
+      return pendingApproval.tool.displayName;
+    }
+    // Fall back to raw tool name
+    return rawToolName;
+  }, [execution, pendingApproval, rawToolName]);
+  const isSystemTool = rawToolName.startsWith('p1_system_');
 
   // Extract before/after frames from execution metadata
   // beforeFrame: state before tool executed (for Request tab)
@@ -246,8 +260,8 @@ function ToolDetailDialogComponent({
   const toolArguments = execution?.arguments || pendingApproval?.tool?.arguments || {};
   const hasArguments = Object.keys(toolArguments).length > 0;
   const memoizedCurlCommand = useMemo(
-    () => generateCurlCommand(toolName, toolArguments),
-    [toolName, toolArguments]
+    () => generateCurlCommand(rawToolName, toolArguments),
+    [rawToolName, toolArguments]
   );
 
   // Extract result for JSON view
@@ -406,6 +420,19 @@ function ToolDetailDialogComponent({
       zIndex={100015}
     >
       <div className="flex flex-col max-h-[55vh]">
+        {/* Tool name header */}
+        <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-700/40 bg-slate-800/40">
+          <Wrench size={12} className="text-slate-400" />
+          <span className="text-[11px] font-medium text-slate-200 truncate" title={rawToolName}>
+            {toolDisplayName}
+          </span>
+          {isApprovalMode && (
+            <span className="ml-auto text-[10px] font-semibold uppercase tracking-wide text-amber-400">
+              Approval Required
+            </span>
+          )}
+        </div>
+
         {/* Tab bar */}
         {tabBar}
 

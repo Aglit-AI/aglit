@@ -33,6 +33,7 @@ private struct HelperInput: Codable {
 private struct BrokerInput: Codable {
   let request: IpcRequest
   let timeoutMs: Int?
+  let callerPid: Int32?
 }
 
 private struct BrokerOutput: Codable {
@@ -154,6 +155,10 @@ private func resolveExecutablePath(pid: Int32) -> String? {
   return String(cString: buffer)
 }
 
+private func normalizePath(_ path: String) -> String {
+  return NSString(string: path).resolvingSymlinksInPath
+}
+
 private func isProcessAllowed(pid: Int32, allowedTeam: String, allowedIds: Set<String>) -> Bool {
   var codeRef: SecCode?
   let attributes: [CFString: Any] = [kSecGuestAttributePid: pid]
@@ -198,11 +203,13 @@ private func isParentAllowed() -> Bool {
     .split(separator: ",")
     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
     .filter { !$0.isEmpty }
+    .map { normalizePath($0) }
 
   var currentPid = getppid()
   for _ in 0..<6 {
     if let executablePath = resolveExecutablePath(pid: currentPid) {
-      if allowedPaths.contains(where: { executablePath == $0 }) {
+      let normalized = normalizePath(executablePath)
+      if allowedPaths.contains(where: { normalized == $0 }) {
         return true
       }
     }
@@ -259,7 +266,7 @@ private func main() {
   connection.remoteObjectInterface = NSXPCInterface(with: SdkXpcBrokerProtocol.self)
   connection.resume()
 
-  let payload = BrokerInput(request: input.request, timeoutMs: input.timeoutMs)
+  let payload = BrokerInput(request: input.request, timeoutMs: input.timeoutMs, callerPid: getppid())
   guard let payloadData = try? JSONEncoder().encode(payload) else {
     exitWithError("encode_request_failed")
   }

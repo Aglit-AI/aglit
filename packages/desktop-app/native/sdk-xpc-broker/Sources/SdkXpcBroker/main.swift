@@ -30,6 +30,7 @@ private struct IpcResponse: Codable {
 private struct BrokerInput: Codable {
   let request: IpcRequest
   let timeoutMs: Int?
+  let callerPid: Int32?
 }
 
 private struct BrokerBootstrap: Codable {
@@ -63,6 +64,14 @@ private struct TrustedAppsStore: Codable {
 private struct TrustedAppEntry: Codable {
   let teamId: String
   let bundleId: String
+  let executablePath: String?
+}
+
+private struct SigningIdentity {
+  let teamId: String
+  let bundleId: String
+  let executablePath: String?
+  let pid: Int32
 }
 
 private struct AnyCodable: Codable {
@@ -283,8 +292,17 @@ private func loadTrustedApps() -> [TrustedAppEntry] {
   return store.apps
 }
 
-private func isTrusted(teamId: String, bundleId: String) -> Bool {
-  return loadTrustedApps().contains(where: { $0.teamId == teamId && $0.bundleId == bundleId })
+private func isTrusted(teamId: String, bundleId: String, executablePath: String?) -> Bool {
+  let normalizedPath = executablePath.map { normalizePath($0) }
+  return loadTrustedApps().contains(where: { entry in
+    if !entry.teamId.isEmpty && !entry.bundleId.isEmpty {
+      return entry.teamId == teamId && entry.bundleId == bundleId
+    }
+    if let entryPath = entry.executablePath, let normalized = normalizedPath {
+      return normalizePath(entryPath) == normalized
+    }
+    return false
+  })
 }
 
 private func requestConsent(_ request: ConsentRequest) -> String? {
@@ -350,6 +368,77 @@ private func resolveExecutablePath(pid: Int32) -> String? {
   return String(cString: buffer)
 }
 
+private func normalizePath(_ path: String) -> String {
+  return NSString(string: path).resolvingSymlinksInPath
+}
+
+private func resolveSigningIdentity(pid: Int32) -> SigningIdentity? {
+  var codeRef: SecCode?
+  let attributes: [CFString: Any] = [kSecGuestAttributePid: pid]
+  let status = SecCodeCopyGuestWithAttributes(nil, attributes as CFDictionary, SecCSFlags(), &codeRef)
+  guard status == errSecSuccess, let code = codeRef else {
+    if let path = resolveExecutablePath(pid: pid) {
+      return SigningIdentity(teamId: "", bundleId: "", executablePath: path, pid: pid)
+    }
+    return nil
+  }
+
+  var staticCode: SecStaticCode?
+  let staticStatus = SecCodeCopyStaticCode(code, SecCSFlags(), &staticCode)
+  guard staticStatus == errSecSuccess, let resolvedCode = staticCode else {
+    if let path = resolveExecutablePath(pid: pid) {
+      return SigningIdentity(teamId: "", bundleId: "", executablePath: path, pid: pid)
+    }
+    return nil
+  }
+
+  var signingInfo: CFDictionary?
+  let infoStatus = SecCodeCopySigningInformation(resolvedCode, SecCSFlags(), &signingInfo)
+  let info: [CFString: Any]? = (infoStatus == errSecSuccess) ? (signingInfo as? [CFString: Any]) : nil
+  let teamId = info?[kSecCodeInfoTeamIdentifier] as? String ?? ""
+  let identifier = info?[kSecCodeInfoIdentifier] as? String ?? ""
+  let executableUrl = info?[kSecCodeInfoMainExecutable] as? URL
+  let executablePath = executableUrl?.path ?? resolveExecutablePath(pid: pid)
+  return SigningIdentity(teamId: teamId, bundleId: identifier, executablePath: executablePath, pid: pid)
+}
+
+private func resolveConsentIdentity(startPid: Int32) -> SigningIdentity? {
+  var currentPid = startPid
+  var fallback: SigningIdentity?
+  for _ in 0..<6 {
+    if let identity = resolveSigningIdentity(pid: currentPid) {
+      if !identity.teamId.isEmpty || !identity.bundleId.isEmpty {
+        return identity
+      }
+      if fallback == nil && identity.executablePath != nil {
+        fallback = identity
+      }
+    }
+    if currentPid <= 1 {
+      break
+    }
+    guard let nextPid = parentPid(of: currentPid) else {
+      break
+    }
+    currentPid = nextPid
+  }
+
+  return fallback
+}
+
+private func displayBundleId(for identity: SigningIdentity?) -> String {
+  guard let identity = identity else {
+    return "unknown"
+  }
+  if !identity.bundleId.isEmpty {
+    return identity.bundleId
+  }
+  if let executablePath = identity.executablePath {
+    return URL(fileURLWithPath: executablePath).lastPathComponent
+  }
+  return "unknown"
+}
+
 private func parentPid(of pid: Int32) -> Int32? {
   var info = proc_bsdinfo()
   let size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
@@ -398,12 +487,14 @@ private func isParentChainAllowed(startPid: Int32) -> Bool {
     .split(separator: ",")
     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
     .filter { !$0.isEmpty }
+    .map { normalizePath($0) }
 
   var currentPid = startPid
   for _ in 0..<6 {
     if let executablePath = resolveExecutablePath(pid: currentPid) {
-      if allowedPaths.contains(where: { executablePath == $0 }) {
-        logError("[sdk-xpc-broker] Allowed parent chain path \(executablePath).")
+      let normalized = normalizePath(executablePath)
+      if allowedPaths.contains(where: { normalized == $0 }) {
+        logError("[sdk-xpc-broker] Allowed parent chain path \(normalized).")
         return true
       }
     }
@@ -423,7 +514,7 @@ private func isParentChainAllowed(startPid: Int32) -> Bool {
   return false
 }
 
-private func isClientAllowed(_ connection: NSXPCConnection) -> Bool {
+private func isCallerAllowed(startPid: Int32) -> Bool {
   let env = ProcessInfo.processInfo.environment
   if env["AGLIT_SDK_ALLOW_UNSIGNED_CLIENT"] == "1" {
     logError("[sdk-xpc-broker] Allowing unsigned client via env override.")
@@ -431,103 +522,40 @@ private func isClientAllowed(_ connection: NSXPCConnection) -> Bool {
   }
 
   let allowedTeam = env["AGLIT_SDK_ALLOWED_TEAM_ID"] ?? "8DVJD3J343"
-
-  var codeRef: SecCode?
-  let attributes: [CFString: Any] = [kSecGuestAttributePid: connection.processIdentifier]
-  let status = SecCodeCopyGuestWithAttributes(nil, attributes as CFDictionary, SecCSFlags(), &codeRef)
-  guard status == errSecSuccess, let code = codeRef else {
-    logError("[sdk-xpc-broker] Failed to resolve code signature for pid \(connection.processIdentifier).")
-    return false
-  }
-
-  var staticCode: SecStaticCode?
-  let staticStatus = SecCodeCopyStaticCode(code, SecCSFlags(), &staticCode)
-  guard staticStatus == errSecSuccess, let resolvedCode = staticCode else {
-    logError("[sdk-xpc-broker] Failed to resolve static code for pid \(connection.processIdentifier).")
-    return false
-  }
-
-  var signingInfo: CFDictionary?
-  let infoStatus = SecCodeCopySigningInformation(resolvedCode, SecCSFlags(), &signingInfo)
-  if infoStatus != errSecSuccess || signingInfo == nil {
-    if isParentChainAllowed(startPid: connection.processIdentifier) {
-      return true
-    }
-    logError("[sdk-xpc-broker] Unsigned client detected; requesting consent.")
-    let decision = requestConsent(
-      ConsentRequest(
-        teamId: "unsigned",
-        bundleId: "unknown",
-        executablePath: resolveExecutablePath(pid: connection.processIdentifier),
-        pid: connection.processIdentifier
-      )
-    )
-    logError("[sdk-xpc-broker] Consent decision for unsigned client: \(decision ?? "none")")
-    return decision == "allow_once" || decision == "allow_always"
-  }
-
-  guard let info = signingInfo as? [CFString: Any] else {
-    return false
-  }
-
-  let teamId = info[kSecCodeInfoTeamIdentifier] as? String ?? ""
-  let identifier = info[kSecCodeInfoIdentifier] as? String ?? ""
-  let executableUrl = info[kSecCodeInfoMainExecutable] as? URL
-
-  if teamId.isEmpty || identifier.isEmpty {
-    logError("[sdk-xpc-broker] Unsigned client detected (empty signing info); requesting consent.")
-    if isParentChainAllowed(startPid: connection.processIdentifier) {
-      return true
-    }
-    let decision = requestConsent(
-      ConsentRequest(
-        teamId: "unsigned",
-        bundleId: identifier.isEmpty ? "unknown" : identifier,
-        executablePath: executableUrl?.path,
-        pid: connection.processIdentifier
-      )
-    )
-    logError("[sdk-xpc-broker] Consent decision for unsigned client: \(decision ?? "none")")
-    return decision == "allow_once" || decision == "allow_always"
-  }
-
-  if teamId == allowedTeam {
-    logError("[sdk-xpc-broker] Allowed client for team \(teamId).")
+  if isParentChainAllowed(startPid: startPid) {
     return true
   }
 
-  if isParentChainAllowed(startPid: connection.processIdentifier) {
+  let consentIdentity = resolveConsentIdentity(startPid: startPid)
+  if let identity = consentIdentity, !identity.teamId.isEmpty, identity.teamId == allowedTeam {
+    logError("[sdk-xpc-broker] Allowed caller for team \(identity.teamId).")
     return true
   }
 
-  if !teamId.isEmpty && !identifier.isEmpty && isTrusted(teamId: teamId, bundleId: identifier) {
-    logError("[sdk-xpc-broker] Allowed trusted client \(identifier) (\(teamId)).")
+  if isTrusted(
+    teamId: consentIdentity?.teamId ?? "",
+    bundleId: consentIdentity?.bundleId ?? "",
+    executablePath: consentIdentity?.executablePath
+  ) {
+    logError("[sdk-xpc-broker] Allowed trusted caller \(displayBundleId(for: consentIdentity)).")
     return true
   }
 
-  let requestTeamId = teamId.isEmpty ? "unsigned" : teamId
-  let requestBundleId = identifier.isEmpty ? "unknown" : identifier
+  let requestTeamId =
+    consentIdentity?.teamId.isEmpty == false ? consentIdentity!.teamId : "unsigned"
+  let requestBundleId = displayBundleId(for: consentIdentity)
+  let requestExecutable = consentIdentity?.executablePath
 
   let decision = requestConsent(
     ConsentRequest(
       teamId: requestTeamId,
       bundleId: requestBundleId,
-      executablePath: executableUrl?.path,
-      pid: connection.processIdentifier
+      executablePath: requestExecutable,
+      pid: consentIdentity?.pid ?? startPid
     )
   )
   logError("[sdk-xpc-broker] Consent decision for \(requestBundleId): \(decision ?? "none")")
-  if decision == "allow_once" {
-    return true
-  }
-  if decision == "allow_always" {
-    if !teamId.isEmpty && !identifier.isEmpty {
-      return true
-    }
-    return false
-  }
-
-  return false
+  return decision == "allow_once" || decision == "allow_always"
 }
 
 final class BrokerService: NSObject, SdkXpcBrokerProtocol {
@@ -543,6 +571,14 @@ final class BrokerService: NSObject, SdkXpcBrokerProtocol {
     logError("[sdk-xpc-broker] handle() request received.")
     guard let input = try? JSONDecoder().decode(BrokerInput.self, from: payload) else {
       let output = BrokerOutput(ok: false, result: nil, error: "invalid_input")
+      let data = (try? JSONEncoder().encode(output)) ?? Data()
+      reply(data)
+      return
+    }
+
+    let callerPid = input.callerPid ?? -1
+    if callerPid <= 0 || !isCallerAllowed(startPid: callerPid) {
+      let output = BrokerOutput(ok: false, result: nil, error: "unauthorized")
       let data = (try? JSONEncoder().encode(output)) ?? Data()
       reply(data)
       return
@@ -574,10 +610,6 @@ final class BrokerDelegate: NSObject, NSXPCListenerDelegate {
 
   func listener(_ listener: NSXPCListener, shouldAcceptNewConnection newConnection: NSXPCConnection) -> Bool {
     logError("[sdk-xpc-broker] Incoming connection from pid \(newConnection.processIdentifier).")
-    guard isClientAllowed(newConnection) else {
-      logError("[sdk-xpc-broker] Connection rejected for pid \(newConnection.processIdentifier).")
-      return false
-    }
     let interface = NSXPCInterface(with: SdkXpcBrokerProtocol.self)
     newConnection.exportedInterface = interface
     newConnection.exportedObject = service

@@ -1574,9 +1574,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       </div>
     ) : null;
 
-  // Thinking banner shown at bottom of timeline when session is active (only when no pending approval and no streaming text)
-  const thinkingBannerElement =
-    showStreamingBanner && !pendingToolApproval && !hasStreamingText ? (
+  // Thinking banner shown at bottom of timeline when session is active and no streaming text
+  // Shows even when there's a pending approval (with different text) so user knows session is still active
+  const showThinkingBanner = showStreamingBanner && !hasStreamingText;
+  const thinkingText = pendingToolApproval ? 'waiting for approval…' : 'thinking…';
+  const thinkingBannerElement = showThinkingBanner ? (
       <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
         <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
           <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
@@ -1584,7 +1586,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             <span className="text-xs font-semibold uppercase text-emerald-300">
               {derivedAgentName}
             </span>
-            <span className="text-xs text-emerald-200/80">thinking…</span>
+            <span className="text-xs text-emerald-200/80">{thinkingText}</span>
             <span className="ml-auto flex gap-1">
               <span
                 className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
