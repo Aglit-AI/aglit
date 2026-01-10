@@ -22,6 +22,54 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   return value;
 };
 
+const escapeAppleScriptString = (value: string): string =>
+  value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+const extractTrackId = (url: string | null | undefined): string | null => {
+  if (!url) return null;
+  const match = url.match(/\/track\/([a-zA-Z0-9]+)/);
+  return match ? match[1] : null;
+};
+
+const trackMatchesQuery = (
+  track: { name: string; artist: string },
+  query: string
+): boolean => {
+  const tokens = query
+    .toLowerCase()
+    .split(/\s+/)
+    .map(token => token.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+  const haystack = `${track.name} ${track.artist}`.toLowerCase();
+  return tokens.every(token => haystack.includes(token));
+};
+
+const playViaSearchField = async (query: string): Promise<{ played: boolean; method: string }> => {
+  const escapedQuery = escapeAppleScriptString(query);
+  const script = `
+    tell application "Spotify" to activate
+    delay 0.3
+    tell application "System Events"
+      tell process "Spotify"
+        keystroke "l" using command down
+        delay 0.2
+        keystroke "${escapedQuery}"
+        delay 0.2
+        key code 36
+        delay 0.6
+        key code 125
+        delay 0.2
+        key code 36
+      end tell
+    end tell
+  `;
+  runAppleScript(script);
+  await sleep(1500);
+  const state = runAppleScript('tell application "Spotify" to player state as string');
+  return { played: state === 'playing', method: 'ui-search-field' };
+};
+
 type NormalizedInput = SpotifyToolInput & {
   action: SpotifyAction;
   waitMs: number;
@@ -135,25 +183,110 @@ const getCurrentTrack = (): { name: string; artist: string; album: string; isPla
  * Search and play using Spotify URI scheme
  * This opens Spotify's search and plays the first result
  */
-const searchAndPlay = async (query: string): Promise<{ searched: boolean; played: boolean; method: string }> => {
+const searchAndPlay = async (
+  query: string
+): Promise<{ searched: boolean; played: boolean; method: string; noResults?: boolean }> => {
   const spotifyUri = `spotify:search:${encodeURIComponent(query)}`;
+  const escapedQuery = escapeAppleScriptString(query);
 
   try {
-    // Prefer AppleScript "play track" to play the first search result directly.
+    runAppleScript(`tell application "Spotify" to play track "${spotifyUri}"`);
+    await sleep(1200);
+    const state = runAppleScript('tell application "Spotify" to player state as string');
+    if (state === 'playing') {
+      return { searched: true, played: true, method: 'applescript-search-uri' };
+    }
+  } catch (error: any) {
+    console.error('AppleScript search URI play failed:', error.message);
+  }
+
+  try {
     const playScript = `
       tell application "Spotify"
-        play track "${spotifyUri}"
+        activate
+        set searchResults to search "${escapedQuery}" for track
+        if (count of searchResults) is greater than 0 then
+          set firstTrack to item 1 of searchResults
+          play track firstTrack
+          play
+          return "played"
+        else
+          return "no_results"
+        end if
       end tell
     `;
-    runAppleScript(playScript);
-    await sleep(1200);
+    const scriptResult = runAppleScript(playScript);
+    if (scriptResult === 'no_results') {
+      return { searched: true, played: false, method: 'applescript-search', noResults: true };
+    }
+    await sleep(2000);
 
     const state = runAppleScript('tell application "Spotify" to player state as string');
     if (state === 'playing') {
-      return { searched: true, played: true, method: 'applescript-play' };
+      return { searched: true, played: true, method: 'applescript-search' };
+    }
+    // Try forcing playback once more if the track was selected but paused.
+    playSpotify();
+    await sleep(1200);
+    const retryState = runAppleScript('tell application "Spotify" to player state as string');
+    if (retryState === 'playing') {
+      return { searched: true, played: true, method: 'applescript-search-retry' };
     }
   } catch (error: any) {
-    console.error('AppleScript play track failed:', error.message);
+    console.error('AppleScript search play failed:', error.message);
+  }
+
+  try {
+    const navResponse = await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        url: `https://open.spotify.com/search/${encodeURIComponent(query)}`,
+      },
+      reason: 'Open Spotify web search',
+    });
+    const navResult = unwrapToolResult(navResponse) || {};
+    const windowId = navResult.windowId;
+
+    if (windowId) {
+      await sleep(2500);
+      const execResponse = await runTool({
+        toolName: 'p1_browser',
+        args: {
+          action: 'execute_javascript',
+          windowId,
+          code: `(() => {
+  const query = ${JSON.stringify(query)};
+  const tokens = query.toLowerCase().split(/\\s+/).filter(Boolean);
+  const primary = document.querySelector('[data-testid="tracklist-row"] a[href*="/track/"]');
+  const fallback = Array.from(document.querySelectorAll('a[href*="/track/"]'))
+    .find(a => a instanceof HTMLAnchorElement) || null;
+  const candidates = Array.from(document.querySelectorAll('a[href*="/track/"]'))
+    .filter(a => a instanceof HTMLAnchorElement);
+  const match = candidates.find(a => {
+    const text = (a.textContent || '') + ' ' + (a.getAttribute('aria-label') || '');
+    const haystack = text.toLowerCase();
+    return tokens.length > 0 ? tokens.every(t => haystack.includes(t)) : false;
+  }) || null;
+  const link = match || primary || fallback;
+  return link ? link.href : null;
+})()`,
+        },
+        reason: 'Extract Spotify track URL',
+      });
+      const execResult = unwrapToolResult(execResponse) || {};
+      const trackUrl = execResult?.result ?? execResult;
+      const trackId = extractTrackId(typeof trackUrl === 'string' ? trackUrl : null);
+
+      if (trackId) {
+        runAppleScript(`tell application "Spotify" to play track "spotify:track:${trackId}"`);
+        await sleep(1500);
+        const state = runAppleScript('tell application "Spotify" to player state as string');
+        return { searched: true, played: state === 'playing', method: 'browser-track-uri' };
+      }
+    }
+  } catch (error: any) {
+    console.error('Browser track lookup failed:', error.message);
   }
 
   try {
@@ -238,12 +371,12 @@ const run = async () => {
   if (input.action === 'play') {
     if (input.query) {
       // Search and play the query
-      const result = await searchAndPlay(input.query);
-      data = {
-        ...result,
-        method: 'native-app',
-        playMethod: result.method,
-        query: input.query,
+    const result = await searchAndPlay(input.query);
+    data = {
+      ...result,
+      method: 'native-app',
+      playMethod: result.method,
+      query: input.query,
       };
     } else {
       // Just play/resume current track
@@ -259,6 +392,16 @@ const run = async () => {
     await sleep(500);
     const track = getCurrentTrack();
     data.currentTrack = track;
+    data.matchedQuery = trackMatchesQuery(track, input.query ?? '');
+
+    if (input.query && data.matchedQuery === false) {
+      const retry = await playViaSearchField(input.query);
+      data.playMethod = retry.method;
+      data.played = retry.played;
+      const retryTrack = getCurrentTrack();
+      data.currentTrack = retryTrack;
+      data.matchedQuery = trackMatchesQuery(retryTrack, input.query);
+    }
 
   } else if (input.action === 'search') {
     if (!input.query) {

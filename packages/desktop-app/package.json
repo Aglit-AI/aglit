@@ -7,7 +7,7 @@
   "main": "dist-electron/desktop-app/electron/main.js",
   "type": "commonjs",
   "scripts": {
-    "install:sharp": "node scripts/install-sharp.js",
+    "install:sharp": "node scripts/fix-sharp.js",
     "preinstall": "node ../../scripts/ensure-pnpm.js",
     "prepare:runtime": "pnpm run bundle:node && node scripts/build-mcp-stdio-server.js && node scripts/sync-runtime-scripts.js",
     "predev": "pnpm run prepare:runtime && AGLIT_USER_DATA_PATH=~/.aglit-ai-dev node ../../scripts/install-node-runtime.js && pnpm run rebuild && pnpm run install:electron && node scripts/fix-node-pty-debug.js && pnpm run build:screen-capture-helper && pnpm run build:camera-capture-helper && pnpm run build:sdk-xpc-client && pnpm run build:sdk-xpc-broker && pnpm run patch:gradient-string && pnpm run build:deps && pnpm run sync:interfaces",

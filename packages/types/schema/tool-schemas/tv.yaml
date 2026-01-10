@@ -1,0 +1,172 @@
+p1_tv:
+  displayName: Android TV Control
+  description: Control Android TV devices over ADB (list devices, connect, launch apps, send key events, type text, run shell commands).
+  categories: [TV, Android, Automation]
+  inputSchema:
+    type: object
+    oneOf:
+      - properties:
+          action:
+            const: list_devices
+          includeOffline:
+            type: boolean
+            description: Include offline/unauthorized devices in the results.
+        required: [action]
+      - properties:
+          action:
+            const: connect
+          target:
+            type: string
+            description: Host or host:port of the Android TV (e.g. 192.168.1.12 or 192.168.1.12:5555).
+          ip:
+            type: string
+            description: Host/IP of the Android TV. Ignored if target is provided.
+          port:
+            type: integer
+            description: ADB TCP port (default 5555).
+        required: [action]
+      - properties:
+          action:
+            const: launch_app
+          deviceId:
+            type: string
+            description: ADB device id (ip:port). If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+          packageName:
+            type: string
+            description: Android package name (e.g. com.crunchyroll.crunchyroid).
+          activity:
+            type: string
+            description: Optional activity to launch (e.g. .splash.ui.SplashActivity).
+        required: [action, packageName]
+      - properties:
+          action:
+            const: keyevent
+          deviceId:
+            type: string
+            description: ADB device id (ip:port). If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+          keycode:
+            type: string
+            description: Android keycode name or numeric value (e.g. KEYCODE_HOME or 3).
+        required: [action, keycode]
+      - properties:
+          action:
+            const: type_text
+          deviceId:
+            type: string
+            description: ADB device id (ip:port). If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+          text:
+            type: string
+            description: Text to type via ADB input.
+        required: [action, text]
+      - properties:
+          action:
+            const: shell
+          deviceId:
+            type: string
+            description: ADB device id (ip:port). If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+          command:
+            type: string
+            description: Shell command to run on the device.
+        required: [action, command]
+    discriminator:
+      propertyName: action
+  outputSchema:
+    type: object
+    oneOf:
+      - properties:
+          action:
+            const: list_devices
+          success:
+            type: boolean
+          devices:
+            type: array
+            items:
+              $ref: '#/$defs/TvDevice'
+          message:
+            type: string
+        required: [action, success, devices]
+      - properties:
+          action:
+            const: connect
+          success:
+            type: boolean
+          target:
+            type: string
+          output:
+            type: string
+          message:
+            type: string
+        required: [action, success, target]
+      - properties:
+          action:
+            const: launch_app
+          success:
+            type: boolean
+          deviceId:
+            type: string
+          packageName:
+            type: string
+          activity:
+            type: string
+          message:
+            type: string
+        required: [action, success, deviceId, packageName]
+      - properties:
+          action:
+            const: keyevent
+          success:
+            type: boolean
+          deviceId:
+            type: string
+          keycode:
+            type: string
+          message:
+            type: string
+        required: [action, success, deviceId, keycode]
+      - properties:
+          action:
+            const: type_text
+          success:
+            type: boolean
+          deviceId:
+            type: string
+          text:
+            type: string
+          message:
+            type: string
+        required: [action, success, deviceId, text]
+      - properties:
+          action:
+            const: shell
+          success:
+            type: boolean
+          deviceId:
+            type: string
+          command:
+            type: string
+          stdout:
+            type: string
+          stderr:
+            type: string
+          message:
+            type: string
+        required: [action, success, deviceId, command]
+    discriminator:
+      propertyName: action
+  $defs:
+    TvDevice:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+        model:
+          type: string
+        product:
+          type: string
+        device:
+          type: string
+        transportId:
+          type: string
+      required: [id, status]

@@ -37,6 +37,10 @@ const PROVIDER_DEFINITIONS = {
     prefix: 'p1_asset_',
     description: 'Asset tools: annotate and cite from PDF/document assets',
   },
+  p1_tv: {
+    prefix: 'p1_tv',
+    description: 'Android TV control over ADB (launch apps, key events, text input)',
+  },
   // Aggregate types
   local: {
     prefix: 'local_',

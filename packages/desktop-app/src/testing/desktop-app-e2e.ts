@@ -9,7 +9,6 @@ import {
   ElectronApplication,
   _electron as electron,
 } from '@playwright/test';
-import { executeTool } from '@aglit-ai/sdk';
 
 const resolveRepoRoot = (): string => {
   const visited: string[] = [];
@@ -237,6 +236,7 @@ export const callTool = async ({
   args,
   meta,
   context,
+  baseUrl,
 }: {
   agentId: string;
   sessionId: string;
@@ -246,9 +246,15 @@ export const callTool = async ({
   context?: Record<string, unknown>;
   baseUrl?: string;
 }) => {
-  const { data } = await executeTool({
-    agentId,
-    request: {
+  const serverUrl =
+    baseUrl ??
+    (process.env.SERVER_PORT
+      ? `http://127.0.0.1:${process.env.SERVER_PORT}`
+      : 'http://127.0.0.1:49217');
+  const response = await fetch(`${serverUrl}/agents/${encodeURIComponent(agentId)}/tools/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
       jsonrpc: '2.0',
       id: `${toolName}-${Date.now()}`,
       params: {
@@ -265,10 +271,9 @@ export const callTool = async ({
         stream: false,
         ...(meta ?? {}),
       },
-    },
+    }),
   });
-
-  const payload = data;
+  const payload = (await response.json()) as any;
   if (payload?.error) {
     throw new Error(`Tool execution failed: ${JSON.stringify(payload.error)}`);
   }

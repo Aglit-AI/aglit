@@ -1133,6 +1133,22 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       CUSTOM_TOOL_LANGUAGE: inferredLanguage,
       ...envOverrides,
     };
+    if (!environmentVariables.AGLIT_USER_DATA_PATH) {
+      const userDataPath = PathManager.getUserDataPath();
+      environmentVariables.AGLIT_USER_DATA_PATH = userDataPath;
+    }
+    if (!environmentVariables.AGLIT_SDK_IPC_DIR) {
+      environmentVariables.AGLIT_SDK_IPC_DIR = path.join(
+        environmentVariables.AGLIT_USER_DATA_PATH,
+        'ipc'
+      );
+    }
+    if (!environmentVariables.AGLIT_SDK_IPC_CONFIG_PATH) {
+      environmentVariables.AGLIT_SDK_IPC_CONFIG_PATH = path.join(
+        environmentVariables.AGLIT_SDK_IPC_DIR,
+        'sdk-ipc.json'
+      );
+    }
     const nodePathEnv = this.buildNodePathEnv();
     if (nodePathEnv) {
       environmentVariables.NODE_PATH = nodePathEnv;

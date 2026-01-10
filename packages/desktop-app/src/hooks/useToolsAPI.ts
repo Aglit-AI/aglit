@@ -142,7 +142,7 @@ interface ToolExecutionResponse<T = unknown> {
  */
 export async function executeTool<
   TToolId extends TypedToolId,
-  TArgs extends ToolInput<TToolId> = ToolInput<TToolId>,
+  const TArgs extends ToolInput<TToolId> = ToolInput<TToolId>,
 >(
   options: ExecuteToolOptions<TToolId, TArgs>
 ): Promise<ToolExecutionResult<InferToolOutput<TToolId, TArgs>>> {

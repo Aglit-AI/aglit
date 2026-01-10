@@ -51,6 +51,8 @@ const FRAME_WINDOW_SECONDS = Number(process.env.AGLIT_LEARNING_FRAME_WINDOW_S) |
 let interactiveLearningWindow: BrowserWindow | null = null;
 let handlersRegistered = false;
 let allowClose = false;
+let lastAnnotationKey: string | null = null;
+let lastAnnotationAt = 0;
 
 export function setupInteractiveLearningHandlers(): void {
   if (handlersRegistered) return;
@@ -113,13 +115,27 @@ export function setupInteractiveLearningHandlers(): void {
       rangeEnd?: number;
       mode?: 'live' | 'range';
     }) => {
+      const tags = Array.isArray(args?.tags) ? args.tags : [];
+      const expectedText = args?.expectedText ?? '';
+      const dedupeKey = JSON.stringify({
+        tags,
+        expectedText,
+        rangeStart: args?.rangeStart ?? null,
+        rangeEnd: args?.rangeEnd ?? null,
+        mode: args?.mode ?? null,
+        transcript: args?.transcript ?? '',
+      });
+      const now = Date.now();
+      if (lastAnnotationKey === dedupeKey && now - lastAnnotationAt < 3000) {
+        return { success: true };
+      }
       const updatedAt = new Date().toISOString();
       const annotation: LearningAnnotation = {
         timestamp: typeof args?.timestamp === 'number' ? args.timestamp : Date.now(),
         audioPath: args?.audioPath,
         transcript: args?.transcript,
-        tags: Array.isArray(args.tags) ? args.tags : [],
-        expectedText: args.expectedText ?? '',
+        tags,
+        expectedText,
         notes: args.notes ?? '',
         rangeStart: typeof args?.rangeStart === 'number' ? args.rangeStart : undefined,
         rangeEnd: typeof args?.rangeEnd === 'number' ? args.rangeEnd : undefined,
@@ -127,6 +143,8 @@ export function setupInteractiveLearningHandlers(): void {
         updatedAt,
       };
       appendAnnotation(annotation);
+      lastAnnotationKey = dedupeKey;
+      lastAnnotationAt = now;
       return { success: true };
     }
   );
@@ -141,7 +159,7 @@ function openInteractiveLearningWindow(): void {
 
   const preloadPath = path.join(__dirname, 'preload.js');
   const { height: screenHeight } = screen.getPrimaryDisplay().workAreaSize;
-  const windowWidth = 480;
+  const windowWidth = 360;
   const windowHeight = Math.max(240, Math.round(screenHeight / 3));
   interactiveLearningWindow = new BrowserWindow({
     width: windowWidth,
@@ -154,7 +172,6 @@ function openInteractiveLearningWindow(): void {
     maximizable: false,
     closable: false,
     alwaysOnTop: true,
-    titleBarStyle: process.platform === 'darwin' ? 'hidden' : undefined,
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -326,13 +343,13 @@ function ensureAnnotationsHeader(annotationsPath: string): void {
 }
 
 function getVoiceDebugDir(): string {
-  const baseDir = isDevMode() ? '.aglit-ai-dev' : '.aglit-ai';
-  return path.join(os.homedir(), baseDir, 'logs', 'voice-debug');
+  const logsDir = resolveLogsRoot();
+  return path.join(logsDir, 'voice-debug');
 }
 
 function getAnnotationsPath(): string {
-  const baseDir = isDevMode() ? '.aglit-ai-dev' : '.aglit-ai';
-  return path.join(os.homedir(), baseDir, 'logs', 'voice-learning', 'annotations.csv');
+  const logsDir = resolveLogsRoot();
+  return path.join(logsDir, 'voice-learning', 'annotations.csv');
 }
 
 function listLearningFrames(windowSeconds: number): LearningFrame[] {
@@ -362,12 +379,28 @@ function listLearningFrames(windowSeconds: number): LearningFrame[] {
 }
 
 function getFramesPath(): string {
-  const baseDir = isDevMode() ? '.aglit-ai-dev' : '.aglit-ai';
-  return path.join(os.homedir(), baseDir, 'logs', 'voice-learning', 'frames.jsonl');
+  const logsDir = resolveLogsRoot();
+  return path.join(logsDir, 'voice-learning', 'frames.jsonl');
 }
 
 function isDevMode(): boolean {
   return process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
+}
+
+function resolveUserDataRoot(): string {
+  if (process.env.AGLIT_USER_DATA_PATH) {
+    return expandHomeDir(process.env.AGLIT_USER_DATA_PATH);
+  }
+  const baseDir = isDevMode() ? '.aglit-ai-dev' : '.aglit-ai';
+  return path.join(os.homedir(), baseDir);
+}
+
+function resolveLogsRoot(): string {
+  const baseDir = resolveUserDataRoot();
+  if (path.basename(baseDir) === 'logs') {
+    return baseDir;
+  }
+  return path.join(baseDir, 'logs');
 }
 
 function expandHomeDir(inputPath: string): string {

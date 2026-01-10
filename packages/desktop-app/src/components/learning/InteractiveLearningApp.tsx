@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 
 type LearningFrame = {
   timestamp: number;
@@ -13,18 +14,17 @@ const TAG_OPTIONS = [
   { id: 'utterance_misheard', label: 'Utterance Misheard' },
   { id: 'phrase_cut_off', label: 'Phrase Cut Off' },
   { id: 'noisy_ignore', label: 'Noisy / Ignore' },
-  { id: 'other', label: 'Other' },
 ];
 
 const REFRESH_INTERVAL_MS = 1000;
 
 export function InteractiveLearningApp() {
+  const dragStyle = useMemo(() => ({ WebkitAppRegion: 'drag' }) as CSSProperties, []);
+  const noDragStyle = useMemo(() => ({ WebkitAppRegion: 'no-drag' }) as CSSProperties, []);
   const [frames, setFrames] = useState<LearningFrame[]>([]);
   const [selectedFrame, setSelectedFrame] = useState<LearningFrame | null>(null);
   const [selectionMode, setSelectionMode] = useState<'live' | 'range'>('live');
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
-  const [expectedText, setExpectedText] = useState('');
-  const [expectedTextVisible, setExpectedTextVisible] = useState(false);
   const [windowSeconds, setWindowSeconds] = useState(30);
   const [status, setStatus] = useState<string | null>(null);
   const saveTimeoutRef = useRef<number | null>(null);
@@ -103,13 +103,22 @@ export function InteractiveLearningApp() {
 
   const handleTagClick = async (tagId: string) => {
     if (tagId === 'utterance_misheard') {
-      setExpectedTextVisible(true);
+      const expected = window.prompt(
+        'What should it have said?',
+        selectedFrame?.transcript ?? ''
+      );
+      if (!expected || !expected.trim()) {
+        return;
+      }
+      await saveAnnotation({ tagId, expected });
+      return;
     }
     await saveAnnotation({ tagId });
   };
 
   const handleSelectFrame = (frame: LearningFrame) => {
-    setSelectionMode('range');
+    const isLatest = latestFrame?.audioPath === frame.audioPath;
+    setSelectionMode(isLatest ? 'live' : 'range');
     setSelectedFrame(frame);
   };
 
@@ -119,25 +128,6 @@ export function InteractiveLearningApp() {
       setSelectedFrame(latestFrame);
     }
   };
-
-  useEffect(() => {
-    if (!expectedTextVisible) return;
-    if (!expectedText.trim()) return;
-    if (saveTimeoutRef.current) {
-      window.clearTimeout(saveTimeoutRef.current);
-    }
-    saveTimeoutRef.current = window.setTimeout(() => {
-      void saveAnnotation({
-        tagId: 'utterance_misheard',
-        expected: expectedText,
-      });
-    }, 500);
-    return () => {
-      if (saveTimeoutRef.current) {
-        window.clearTimeout(saveTimeoutRef.current);
-      }
-    };
-  }, [expectedText, expectedTextVisible, saveAnnotation]);
 
   useEffect(() => {
     return () => {
@@ -165,54 +155,50 @@ export function InteractiveLearningApp() {
       <div className="flex h-full flex-col">
         <header
           className="border-b border-slate-800/70 bg-gradient-to-r from-slate-950 via-slate-900/90 to-slate-950 px-3 py-2"
-          style={{ WebkitAppRegion: 'drag' }}
+          style={dragStyle}
         >
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="text-[10px] uppercase tracking-[0.3em] text-slate-500">
+              <div className="text-xs font-semibold text-slate-100">
                 Interactive Learning
               </div>
-              <div className="text-xs font-semibold text-slate-100">
-                {selectionMode === 'live' ? 'Live Review' : 'Range Review'}
-              </div>
               <div className="text-[10px] text-slate-500">
-                Last {windowSeconds}s · {rangeLabel}
+                {selectionMode === 'live' ? 'Live' : 'Range'} · Last {windowSeconds}s · {rangeLabel}
               </div>
             </div>
-            <div className="flex items-center gap-2" style={{ WebkitAppRegion: 'no-drag' }}>
-              <button
-                onClick={handleSelectLive}
-                className={`rounded-full border px-2 py-1 text-[10px] uppercase tracking-[0.2em] ${
-                  selectionMode === 'live'
-                    ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
-                    : 'border-slate-700 text-slate-400 hover:border-slate-500'
-                }`}
-              >
-                Live
-              </button>
+            <div className="flex items-center gap-2" style={noDragStyle}>
               {status && <span className="text-[10px] text-amber-300">{status}</span>}
+              <button
+                onClick={async () => {
+                  await window.electronAPI?.invoke?.('interactive-learning:close', {});
+                }}
+                className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-700 text-[11px] text-slate-300 hover:border-slate-500 hover:text-slate-100"
+                aria-label="Close interactive learning"
+                title="Close"
+              >
+                ×
+              </button>
             </div>
           </div>
         </header>
 
         <main className="flex-1 min-h-0 px-3 py-2 space-y-2">
           <div className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2">
-            <audio
-              className="w-full h-7"
-              controls
-              controlsList="nodownload noplaybackrate"
-              src={audioSrc ?? undefined}
-            />
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500">
+                Annotate
+              </div>
+              <audio
+                className="h-6 w-[120px]"
+                controls
+                controlsList="nodownload noplaybackrate"
+                src={audioSrc ?? undefined}
+              />
+            </div>
             <div className="mt-1 text-[10px] text-slate-400 line-clamp-1">
               {selectedFrame?.transcript || 'No transcript available yet.'}
             </div>
-          </div>
-
-          <div className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2">
-            <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
-              Annotate (Click to Log Now)
-            </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-wrap gap-2">
               {TAG_OPTIONS.map(option => (
                 <button
                   key={option.id}
@@ -227,24 +213,10 @@ export function InteractiveLearningApp() {
             </div>
           </div>
 
-          {expectedTextVisible && (
-            <div className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2">
-              <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
-                Expected Text (Utterance Misheard)
-              </div>
-              <textarea
-                value={expectedText}
-                onChange={event => setExpectedText(event.target.value)}
-                placeholder="Type what should have been transcribed…"
-                rows={2}
-                className="w-full rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1 text-[11px] text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400/60"
-              />
-            </div>
-          )}
         </main>
 
-        <footer className="border-t border-slate-800/80 bg-slate-950/80 px-3 py-2 h-28">
-          <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
+        <footer className="border-t border-slate-800/80 bg-slate-950/80 px-3 py-1.5 h-24">
+          <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1">
             <span>Live Frames</span>
             {selectionMode === 'range' && selectionRange && (
               <span className="text-[9px] text-slate-400">Range selected</span>
@@ -252,7 +224,7 @@ export function InteractiveLearningApp() {
           </div>
           <div
             ref={framesScrollRef}
-            className="flex gap-2 overflow-x-auto pb-1"
+            className="flex gap-2 overflow-x-auto pb-0.5"
           >
             {frames.map(frame => (
               <button
