@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 type LearningFrame = {
   timestamp: number;
@@ -16,17 +16,19 @@ const TAG_OPTIONS = [
   { id: 'other', label: 'Other' },
 ];
 
-const REFRESH_INTERVAL_MS = 2000;
+const REFRESH_INTERVAL_MS = 1000;
 
 export function InteractiveLearningApp() {
   const [frames, setFrames] = useState<LearningFrame[]>([]);
   const [selectedFrame, setSelectedFrame] = useState<LearningFrame | null>(null);
+  const [selectionMode, setSelectionMode] = useState<'live' | 'range'>('live');
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
   const [expectedText, setExpectedText] = useState('');
-  const [notes, setNotes] = useState('');
+  const [expectedTextVisible, setExpectedTextVisible] = useState(false);
   const [windowSeconds, setWindowSeconds] = useState(30);
   const [status, setStatus] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
+  const saveTimeoutRef = useRef<number | null>(null);
+  const framesScrollRef = useRef<HTMLDivElement | null>(null);
 
   const fetchFrames = useCallback(async () => {
     const invoke = window.electronAPI?.invoke;
@@ -35,11 +37,11 @@ export function InteractiveLearningApp() {
     if (response?.frames && Array.isArray(response.frames)) {
       setFrames(response.frames);
       setWindowSeconds(response.windowSeconds ?? 30);
-      if (!selectedFrame && response.frames.length > 0) {
-        setSelectedFrame(response.frames[0]);
+      if (selectionMode === 'live' && response.frames.length > 0) {
+        setSelectedFrame(response.frames[response.frames.length - 1]);
       }
     }
-  }, [selectedFrame]);
+  }, [selectionMode]);
 
   const loadAudio = useCallback(async (audioPath: string) => {
     const invoke = window.electronAPI?.invoke;
@@ -67,157 +69,216 @@ export function InteractiveLearningApp() {
     void loadAudio(selectedFrame.audioPath);
   }, [selectedFrame, loadAudio]);
 
-  const handleSave = async (tagId?: string) => {
-    if (!selectedFrame) return;
-    const invoke = window.electronAPI?.invoke;
-    if (!invoke) return;
-    setIsSaving(true);
-    const response = await invoke('interactive-learning:save-annotation', {
-      audioPath: selectedFrame.audioPath,
-      transcript: selectedFrame.transcript,
-      timestamp: selectedFrame.timestamp,
-      tags: tagId ? [tagId] : [],
-      expectedText,
-      notes,
-    });
-    setIsSaving(false);
-    setStatus(response?.success ? 'Saved' : response?.error ?? 'Failed to save');
-    window.setTimeout(() => setStatus(null), 2000);
-    if (response?.success) {
-      setExpectedText('');
-      setNotes('');
+  const latestFrame = frames[frames.length - 1] ?? null;
+  const selectionRange = useMemo(() => {
+    if (!selectedFrame || !latestFrame) return null;
+    const start = selectionMode === 'range' ? selectedFrame.timestamp : latestFrame.timestamp;
+    const end = latestFrame.timestamp;
+    return {
+      mode: selectionMode,
+      rangeStart: Math.min(start, end),
+      rangeEnd: Math.max(start, end),
+    };
+  }, [latestFrame, selectedFrame, selectionMode]);
+
+  const saveAnnotation = useCallback(
+    async (payload: { tagId?: string; expected?: string }) => {
+      if (!selectedFrame || !latestFrame || !selectionRange) return;
+      const invoke = window.electronAPI?.invoke;
+      if (!invoke) return;
+      const response = await invoke('interactive-learning:save-annotation', {
+        timestamp: Date.now(),
+        transcript: selectedFrame.transcript,
+        tags: payload.tagId ? [payload.tagId] : [],
+        expectedText: payload.expected ?? '',
+        rangeStart: selectionRange.rangeStart,
+        rangeEnd: selectionRange.rangeEnd,
+        mode: selectionRange.mode,
+      });
+      setStatus(response?.success ? 'Saved' : response?.error ?? 'Failed to save');
+      window.setTimeout(() => setStatus(null), 1500);
+    },
+    [latestFrame, selectedFrame, selectionRange]
+  );
+
+  const handleTagClick = async (tagId: string) => {
+    if (tagId === 'utterance_misheard') {
+      setExpectedTextVisible(true);
+    }
+    await saveAnnotation({ tagId });
+  };
+
+  const handleSelectFrame = (frame: LearningFrame) => {
+    setSelectionMode('range');
+    setSelectedFrame(frame);
+  };
+
+  const handleSelectLive = () => {
+    setSelectionMode('live');
+    if (latestFrame) {
+      setSelectedFrame(latestFrame);
     }
   };
 
-  const handleNext = () => {
-    if (!selectedFrame) return;
-    const index = frames.findIndex(frame => frame.audioPath === selectedFrame.audioPath);
-    if (index === -1) return;
-    const next = frames[index + 1];
-    if (next) setSelectedFrame(next);
-  };
+  useEffect(() => {
+    if (!expectedTextVisible) return;
+    if (!expectedText.trim()) return;
+    if (saveTimeoutRef.current) {
+      window.clearTimeout(saveTimeoutRef.current);
+    }
+    saveTimeoutRef.current = window.setTimeout(() => {
+      void saveAnnotation({
+        tagId: 'utterance_misheard',
+        expected: expectedText,
+      });
+    }, 500);
+    return () => {
+      if (saveTimeoutRef.current) {
+        window.clearTimeout(saveTimeoutRef.current);
+      }
+    };
+  }, [expectedText, expectedTextVisible, saveAnnotation]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimeoutRef.current) {
+        window.clearTimeout(saveTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (selectionMode !== 'live') return;
+    const container = framesScrollRef.current;
+    if (!container) return;
+    container.scrollLeft = container.scrollWidth;
+  }, [frames, selectionMode]);
+
+  const rangeLabel = selectionRange
+    ? `${new Date(selectionRange.rangeStart).toLocaleTimeString()} → ${new Date(
+        selectionRange.rangeEnd
+      ).toLocaleTimeString()}`
+    : 'Waiting for audio…';
 
   return (
     <div className="h-full w-full bg-slate-950 text-slate-100">
       <div className="flex h-full flex-col">
-        <main className="flex-1 p-5 space-y-4">
-          <div className="flex items-start justify-between gap-4">
+        <header
+          className="border-b border-slate-800/70 bg-gradient-to-r from-slate-950 via-slate-900/90 to-slate-950 px-3 py-2"
+          style={{ WebkitAppRegion: 'drag' }}
+        >
+          <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="text-sm uppercase tracking-[0.25em] text-slate-400">
+              <div className="text-[10px] uppercase tracking-[0.3em] text-slate-500">
                 Interactive Learning
               </div>
-              <div className="text-xl font-semibold text-slate-100">
-                {selectedFrame ? 'Live Review' : 'Waiting for audio...'}
+              <div className="text-xs font-semibold text-slate-100">
+                {selectionMode === 'live' ? 'Live Review' : 'Range Review'}
               </div>
-              <div className="text-xs text-slate-500">
-                Last {windowSeconds}s of voice segments
+              <div className="text-[10px] text-slate-500">
+                Last {windowSeconds}s · {rangeLabel}
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2" style={{ WebkitAppRegion: 'no-drag' }}>
               <button
-                onClick={() => handleSave()}
-                disabled={!selectedFrame || isSaving}
-                className="rounded-full bg-amber-500/90 px-4 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50"
+                onClick={handleSelectLive}
+                className={`rounded-full border px-2 py-1 text-[10px] uppercase tracking-[0.2em] ${
+                  selectionMode === 'live'
+                    ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
+                    : 'border-slate-700 text-slate-400 hover:border-slate-500'
+                }`}
               >
-                {isSaving ? 'Saving…' : 'Save'}
+                Live
               </button>
-              <button
-                onClick={handleNext}
-                disabled={!selectedFrame}
-                className="rounded-full border border-slate-700 px-3 py-2 text-xs text-slate-200 hover:border-slate-500"
-              >
-                Next
-              </button>
+              {status && <span className="text-[10px] text-amber-300">{status}</span>}
             </div>
           </div>
+        </header>
 
-          <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-4">
-            <audio className="w-full" controls src={audioSrc ?? undefined} />
-            <div className="mt-3 text-xs text-slate-400">
+        <main className="flex-1 min-h-0 px-3 py-2 space-y-2">
+          <div className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2">
+            <audio
+              className="w-full h-7"
+              controls
+              controlsList="nodownload noplaybackrate"
+              src={audioSrc ?? undefined}
+            />
+            <div className="mt-1 text-[10px] text-slate-400 line-clamp-1">
               {selectedFrame?.transcript || 'No transcript available yet.'}
             </div>
           </div>
 
-          <div className="grid gap-3">
-            <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-4">
-              <div className="text-xs uppercase tracking-[0.2em] text-slate-500 mb-2">
-                Quick Tags (click to log now)
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {TAG_OPTIONS.map(option => (
-                  <button
-                    key={option.id}
-                    onClick={() => handleSave(option.id)}
-                    className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${
-                      'border-slate-700 bg-slate-950/40 text-slate-300 hover:border-slate-500'
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
+          <div className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2">
+            <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
+              Annotate (Click to Log Now)
             </div>
+            <div className="flex flex-wrap gap-2">
+              {TAG_OPTIONS.map(option => (
+                <button
+                  key={option.id}
+                  onClick={() => handleTagClick(option.id)}
+                  className={`rounded-full border px-2 py-1 text-[10px] transition-colors ${
+                    'border-slate-700 bg-slate-950/40 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
-            <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-4">
-              <div className="text-xs uppercase tracking-[0.2em] text-slate-500 mb-2">
-                Expected Text (Optional)
+          {expectedTextVisible && (
+            <div className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2">
+              <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
+                Expected Text (Utterance Misheard)
               </div>
               <textarea
                 value={expectedText}
                 onChange={event => setExpectedText(event.target.value)}
                 placeholder="Type what should have been transcribed…"
-                rows={3}
-                className="w-full rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400/60"
-              />
-            </div>
-
-            <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 p-4">
-              <div className="text-xs uppercase tracking-[0.2em] text-slate-500 mb-2">
-                Notes
-              </div>
-              <textarea
-                value={notes}
-                onChange={event => setNotes(event.target.value)}
-                placeholder="Add context (noise, overlap, misheard words)…"
                 rows={2}
-                className="w-full rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400/60"
+                className="w-full rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1 text-[11px] text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400/60"
               />
             </div>
-          </div>
-
-          {status && <div className="text-xs text-amber-300">{status}</div>}
+          )}
         </main>
 
-        <div className="border-t border-slate-800/80 bg-slate-950/80 px-5 py-3">
-          <div className="text-xs uppercase tracking-[0.2em] text-slate-500 mb-2">
-            Live Frames
+        <footer className="border-t border-slate-800/80 bg-slate-950/80 px-3 py-2 h-28">
+          <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-2">
+            <span>Live Frames</span>
+            {selectionMode === 'range' && selectionRange && (
+              <span className="text-[9px] text-slate-400">Range selected</span>
+            )}
           </div>
-          <div className="flex gap-2 overflow-x-auto pb-2">
+          <div
+            ref={framesScrollRef}
+            className="flex gap-2 overflow-x-auto pb-1"
+          >
             {frames.map(frame => (
               <button
                 key={`${frame.timestamp}-${frame.audioPath}`}
-                onClick={() => setSelectedFrame(frame)}
-                className={`min-w-[220px] rounded-lg border px-3 py-2 text-left transition-colors ${
+                onClick={() => handleSelectFrame(frame)}
+                className={`min-w-[160px] rounded-md border px-2 py-1.5 text-left transition-colors ${
                   selectedFrame?.audioPath === frame.audioPath
                     ? 'border-amber-400/70 bg-amber-500/10'
                     : 'border-slate-800/70 bg-slate-900/60 hover:border-slate-700'
                 }`}
               >
-                <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500">
+                <div className="text-[9px] uppercase tracking-[0.2em] text-slate-500">
                   {new Date(frame.timestamp).toLocaleTimeString()}
                 </div>
-                <div className="text-xs text-slate-200 line-clamp-3">
-                  {frame.transcript || '...'}
+                <div className="text-[11px] text-slate-200 line-clamp-2">
+                  {frame.transcript || 'Transcribing…'}
                 </div>
               </button>
             ))}
             {frames.length === 0 && (
-              <div className="text-xs text-slate-500">
+              <div className="text-[11px] text-slate-500">
                 Waiting for recent voice segments…
               </div>
             )}
           </div>
-        </div>
+        </footer>
       </div>
     </div>
   );

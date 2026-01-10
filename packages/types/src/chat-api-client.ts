@@ -20,7 +20,7 @@ export interface ChatApiRequestOptions<K extends ChatApiEndpointType>
   headers?: Record<string, string>;
   body?: unknown;
   signal?: AbortSignal | null;
-  credentials?: RequestCredentials;
+  credentials?: 'omit' | 'same-origin' | 'include';
 }
 
 export function buildChatApiUrl<K extends ChatApiEndpointType>(

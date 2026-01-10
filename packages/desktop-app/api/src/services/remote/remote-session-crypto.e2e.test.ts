@@ -698,6 +698,7 @@ async function testUserChatCrypto(): Promise<void> {
   console.log('\n🔐 USER CHAT CRYPTO TESTS (Asymmetric)\n');
 
   const baseUrl = harness.baseUrl;
+  const userApiBaseUrl = `${baseUrl}/remote-access/user/api`;
   const email = CONFIG.userChat.email;
 
   const crypto = new AsymmetricCryptoClient();
@@ -705,15 +706,28 @@ async function testUserChatCrypto(): Promise<void> {
   let sessionToken: string | null = null;
 
   // Test 1: Create 2FA challenge
+  const userChatRequest = (endpoint: ChatApiEndpoint, options: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: unknown;
+  }) =>
+    requestChatApi({
+      baseUrl: userApiBaseUrl,
+      endpoint,
+      params: {},
+      method: options.method,
+      headers: options.headers,
+      body: options.body,
+    });
+
   await test('Create 2FA challenge', async () => {
-    const response = await fetch(`${baseUrl}/remote-access/user/chats/auth`, {
+    const response = await userChatRequest(ChatApiEndpoint.AUTHENTICATE, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: {
         email,
         deviceFingerprint: `test-device-${Date.now()}`,
         deviceLabel: 'E2E Test Device',
-      }),
+      },
     });
 
     const data = await response.json();
@@ -743,16 +757,15 @@ async function testUserChatCrypto(): Promise<void> {
       return;
     }
 
-    const response = await fetch(`${baseUrl}/remote-access/user/chats/auth/verify`, {
+    const response = await userChatRequest(ChatApiEndpoint.AUTHENTICATE, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: {
         challengeId,
         code,
         email,
         signingPublicKey: crypto.getSigningPublicKeyBase64(),
         encryptionPublicKey: crypto.getEncryptionPublicKeyBase64(),
-      }),
+      },
     });
 
     const data = await response.json();
@@ -779,7 +792,7 @@ async function testUserChatCrypto(): Promise<void> {
     const body = { test: true };
     const signingHeaders = crypto.getSigningHeaders(body);
 
-    const response = await fetch(`${baseUrl}/remote-access/user/chats`, {
+    const response = await userChatRequest(ChatApiEndpoint.LIST_CHATS, {
       method: 'GET',
       headers: {
         Cookie: `aglit_remote_session=${sessionToken}`,

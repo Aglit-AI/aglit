@@ -801,14 +801,15 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
-  const providerStreamAliasHandler = (req: Request, res: Response) => {
+  const providerStreamAliasHandler = async (req: Request, res: Response) => {
     const agentIdQuery = req.query?.agentId;
     const agentId = Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery;
     if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
-      return res.status(400).json({ error: 'agentId is required' });
+      res.status(400).json({ error: 'agentId is required' });
+      return;
     }
     req.params.agentId = agentId.trim();
-    return executeInvocationHandler(req as any, res as any);
+    await executeInvocationHandler(req as any, res as any);
   };
 
   // Register all routes

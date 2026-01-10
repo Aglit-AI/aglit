@@ -223,7 +223,8 @@ async function testInvokeWebTool(
     return false;
   }
 
-  if (!validator(parsed.result)) {
+  const resultPayload = parsed.result ?? parsed;
+  if (!validator(resultPayload)) {
     console.error(`❌ ${label} result failed validation`);
     return false;
   }

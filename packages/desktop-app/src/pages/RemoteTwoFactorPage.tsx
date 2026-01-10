@@ -258,7 +258,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         setIsInitializing(false);
       }
     },
-    [remoteChatAuthPath, onComplete]
+    [onComplete]
   );
 
   useEffect(() => {
@@ -563,7 +563,6 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
     },
     [
       runSessionValidation,
-      remoteChatAuthPath,
       twoFactorChallenge,
       twoFactorCode,
       twoFactorDeviceLabel,

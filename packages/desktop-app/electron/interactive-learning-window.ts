@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow, ipcMain, screen } from 'electron';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -20,6 +20,9 @@ type LearningAnnotation = {
   tags: string[];
   expectedText?: string;
   notes?: string;
+  rangeStart?: number;
+  rangeEnd?: number;
+  mode?: 'live' | 'range';
   updatedAt?: string;
 };
 
@@ -31,11 +34,23 @@ type LearningFrame = {
 };
 
 const DEFAULT_LIMIT = 200;
-const CSV_HEADERS = ['timestamp', 'audio', 'transcript', 'tags', 'expected', 'notes', 'updated_at'];
+const CSV_HEADERS = [
+  'timestamp',
+  'audio',
+  'transcript',
+  'tags',
+  'expected',
+  'notes',
+  'updated_at',
+  'range_start',
+  'range_end',
+  'mode',
+];
 const FRAME_WINDOW_SECONDS = Number(process.env.AGLIT_LEARNING_FRAME_WINDOW_S) || 30;
 
 let interactiveLearningWindow: BrowserWindow | null = null;
 let handlersRegistered = false;
+let allowClose = false;
 
 export function setupInteractiveLearningHandlers(): void {
   if (handlersRegistered) return;
@@ -94,6 +109,9 @@ export function setupInteractiveLearningHandlers(): void {
       tags?: string[];
       expectedText?: string;
       notes?: string;
+      rangeStart?: number;
+      rangeEnd?: number;
+      mode?: 'live' | 'range';
     }) => {
       const updatedAt = new Date().toISOString();
       const annotation: LearningAnnotation = {
@@ -103,6 +121,9 @@ export function setupInteractiveLearningHandlers(): void {
         tags: Array.isArray(args.tags) ? args.tags : [],
         expectedText: args.expectedText ?? '',
         notes: args.notes ?? '',
+        rangeStart: typeof args?.rangeStart === 'number' ? args.rangeStart : undefined,
+        rangeEnd: typeof args?.rangeEnd === 'number' ? args.rangeEnd : undefined,
+        mode: args?.mode === 'range' ? 'range' : args?.mode === 'live' ? 'live' : undefined,
         updatedAt,
       };
       appendAnnotation(annotation);
@@ -119,16 +140,21 @@ function openInteractiveLearningWindow(): void {
   }
 
   const preloadPath = path.join(__dirname, 'preload.js');
+  const { height: screenHeight } = screen.getPrimaryDisplay().workAreaSize;
+  const windowWidth = 480;
+  const windowHeight = Math.max(240, Math.round(screenHeight / 3));
   interactiveLearningWindow = new BrowserWindow({
-    width: 520,
-    height: 720,
+    width: windowWidth,
+    height: windowHeight,
+    frame: false,
     backgroundColor: '#0f172a',
     title: 'Interactive Learning',
-    resizable: true,
+    resizable: false,
     minimizable: true,
     maximizable: false,
-    closable: true,
+    closable: false,
     alwaysOnTop: true,
+    titleBarStyle: process.platform === 'darwin' ? 'hidden' : undefined,
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -152,6 +178,13 @@ function openInteractiveLearningWindow(): void {
     void interactiveLearningWindow.loadFile(htmlPath);
   }
 
+  interactiveLearningWindow.on('close', event => {
+    if (!allowClose) {
+      event.preventDefault();
+      return;
+    }
+  });
+
   interactiveLearningWindow.on('closed', () => {
     interactiveLearningWindow = null;
   });
@@ -159,7 +192,9 @@ function openInteractiveLearningWindow(): void {
 
 function closeInteractiveLearningWindow(): void {
   if (interactiveLearningWindow && !interactiveLearningWindow.isDestroyed()) {
+    allowClose = true;
     interactiveLearningWindow.close();
+    allowClose = false;
   }
 }
 
@@ -209,6 +244,9 @@ function readAnnotations(): Map<string, LearningAnnotation> {
     expectedText: columns.indexOf('expected'),
     notes: columns.indexOf('notes'),
     updatedAt: columns.indexOf('updated_at'),
+    rangeStart: columns.indexOf('range_start'),
+    rangeEnd: columns.indexOf('range_end'),
+    mode: columns.indexOf('mode'),
   };
 
   const map = new Map<string, LearningAnnotation>();
@@ -217,6 +255,10 @@ function readAnnotations(): Map<string, LearningAnnotation> {
     const audioPath = fields[idx.audioPath];
     const timestamp = Number(fields[idx.timestamp] || 0);
     if (!audioPath) continue;
+    const rangeStartValue =
+      idx.rangeStart >= 0 && fields[idx.rangeStart] ? Number(fields[idx.rangeStart]) : undefined;
+    const rangeEndValue =
+      idx.rangeEnd >= 0 && fields[idx.rangeEnd] ? Number(fields[idx.rangeEnd]) : undefined;
     map.set(audioPath, {
       timestamp: Number.isFinite(timestamp) ? timestamp : 0,
       audioPath,
@@ -224,6 +266,9 @@ function readAnnotations(): Map<string, LearningAnnotation> {
       tags: (fields[idx.tags] || '').split('|').map(t => t.trim()).filter(Boolean),
       expectedText: fields[idx.expectedText] || '',
       notes: fields[idx.notes] || '',
+      rangeStart: Number.isFinite(rangeStartValue) ? rangeStartValue : undefined,
+      rangeEnd: Number.isFinite(rangeEndValue) ? rangeEndValue : undefined,
+      mode: idx.mode >= 0 ? (fields[idx.mode] as 'live' | 'range') : undefined,
       updatedAt: fields[idx.updatedAt] || '',
     });
   }
@@ -233,10 +278,7 @@ function readAnnotations(): Map<string, LearningAnnotation> {
 function appendAnnotation(annotation: LearningAnnotation): void {
   const annotationsPath = getAnnotationsPath();
   fs.mkdirSync(path.dirname(annotationsPath), { recursive: true });
-  const exists = fs.existsSync(annotationsPath);
-  if (!exists) {
-    fs.writeFileSync(annotationsPath, CSV_HEADERS.map(escapeCsv).join(',') + '\n', 'utf8');
-  }
+  ensureAnnotationsHeader(annotationsPath);
   const row = [
     String(annotation.timestamp),
     annotation.audioPath ?? '',
@@ -245,8 +287,42 @@ function appendAnnotation(annotation: LearningAnnotation): void {
     annotation.expectedText ?? '',
     annotation.notes ?? '',
     annotation.updatedAt ?? '',
+    annotation.rangeStart !== undefined ? String(annotation.rangeStart) : '',
+    annotation.rangeEnd !== undefined ? String(annotation.rangeEnd) : '',
+    annotation.mode ?? '',
   ];
   fs.appendFileSync(annotationsPath, row.map(escapeCsv).join(',') + '\n', 'utf8');
+}
+
+function ensureAnnotationsHeader(annotationsPath: string): void {
+  if (!fs.existsSync(annotationsPath)) {
+    fs.writeFileSync(annotationsPath, CSV_HEADERS.map(escapeCsv).join(',') + '\n', 'utf8');
+    return;
+  }
+
+  const raw = fs.readFileSync(annotationsPath, 'utf8');
+  const lines = raw.split(/\r?\n/);
+  if (lines.length === 0) {
+    fs.writeFileSync(annotationsPath, CSV_HEADERS.map(escapeCsv).join(',') + '\n', 'utf8');
+    return;
+  }
+
+  const header = parseCsvLine(lines[0]).map(h => h.trim().toLowerCase());
+  const missing = CSV_HEADERS.some(col => !header.includes(col));
+  if (!missing) return;
+
+  const rows = lines.slice(1).filter(line => line.trim().length > 0);
+  const nextLines: string[] = [CSV_HEADERS.map(escapeCsv).join(',')];
+  for (const line of rows) {
+    const fields = parseCsvLine(line);
+    const record: Record<string, string> = {};
+    for (let i = 0; i < header.length; i += 1) {
+      record[header[i]] = fields[i] ?? '';
+    }
+    const rebuilt = CSV_HEADERS.map(col => record[col] ?? '');
+    nextLines.push(rebuilt.map(escapeCsv).join(','));
+  }
+  fs.writeFileSync(annotationsPath, `${nextLines.join('\n')}\n`, 'utf8');
 }
 
 function getVoiceDebugDir(): string {
@@ -282,7 +358,7 @@ function listLearningFrames(windowSeconds: number): LearningFrame[] {
       // Ignore malformed entries
     }
   }
-  return frames.sort((a, b) => b.timestamp - a.timestamp).slice(0, DEFAULT_LIMIT);
+  return frames.sort((a, b) => a.timestamp - b.timestamp).slice(-DEFAULT_LIMIT);
 }
 
 function getFramesPath(): string {

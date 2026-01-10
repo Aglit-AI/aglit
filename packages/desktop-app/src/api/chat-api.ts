@@ -1166,6 +1166,39 @@ export class ChatAPI {
   }
 
   /**
+   * Make a request using a typed chat API endpoint and route params.
+   */
+  async requestEndpoint<T = any>(
+    endpoint: ChatApiEndpointType,
+    options: {
+      method?: string;
+      params?: Record<string, string>;
+      body?: unknown;
+      sessionId?: string;
+      query?: Record<string, string | number | boolean | null | undefined>;
+    } = {}
+  ): Promise<T> {
+    const { method, params, body, sessionId, query } = options;
+    let path = this.getRoutePath(endpoint, params);
+
+    if (query && Object.keys(query).length > 0) {
+      const queryParams = new URLSearchParams();
+      Object.entries(query).forEach(([key, value]) => {
+        if (value === undefined || value === null) return;
+        queryParams.set(key, String(value));
+      });
+      path = `${path}?${queryParams.toString()}`;
+    }
+
+    const resolvedSessionId =
+      sessionId ?? (params?.sessionId && typeof params.sessionId === 'string' ? params.sessionId : undefined);
+
+    return makeRequest<T>(this.context, method ?? 'GET', path, body, {
+      sessionId: resolvedSessionId,
+    });
+  }
+
+  /**
    * Make a signed HTTP request to any path.
    *
    * This is the unified way to make API requests that require authentication

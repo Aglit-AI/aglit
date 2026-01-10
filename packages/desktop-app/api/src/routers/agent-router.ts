@@ -233,6 +233,14 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   ]);
 
   restRouter.registerRoutes([
+    // Tool execution endpoints (HTTP)
+    { path: '/:agentId/tools/execute', method: 'POST', handler: executeToolHandler },
+    {
+      path: '/:agentId/v:version/tools/execute',
+      method: 'POST',
+      handler: executeVersionedToolHandler,
+    },
+    { path: '/:agentId/latest/tools/execute', method: 'POST', handler: executeLatestToolHandler },
     // Session initialization (HTTP-only)
     { path: '/:agentId/sessions/init', method: 'POST', handler: initializeSessionHandler },
   ]);

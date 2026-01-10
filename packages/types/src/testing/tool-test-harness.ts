@@ -2,8 +2,7 @@
  * Lightweight HTTP test harness for tool execution.
  * Intended for internal E2E tests (web-and-app-tools, custom tools).
  */
-import type { TypedToolId, ToolInput } from '../tool-types';
-import type { ToolResultWithMeta } from '../tools/tools';
+import type { TypedToolId, ToolInput } from '../generated/tool-schemas';
 import { buildChatApiUrl } from '../chat-api-client';
 import { ChatApiEndpoint } from '../generated/chat-api-types';
 
@@ -42,6 +41,13 @@ export interface ExecuteToolOptions {
 export interface CreateCustomToolPayload {
   tool: Record<string, any>;
   testCases?: any[];
+}
+
+interface ToolResultPayload {
+  content?: any;
+  text?: string;
+  isError?: boolean;
+  _meta?: { sessionId?: string; [key: string]: unknown };
 }
 
 export class TestHarness {
@@ -267,7 +273,7 @@ export class TestHarness {
         return { success: false, response: '', error: `HTTP ${response.status}: ${text}` };
       }
 
-      const payload = await response.json();
+      const payload: any = await response.json();
       if (payload?.error) {
         return {
           success: false,
@@ -276,7 +282,7 @@ export class TestHarness {
         };
       }
 
-      const toolResult = (payload?.result ?? payload) as ToolResultWithMeta | undefined;
+      const toolResult = (payload?.result ?? payload) as ToolResultPayload | undefined;
       const content = toolResult?.content;
       let text = '';
 
