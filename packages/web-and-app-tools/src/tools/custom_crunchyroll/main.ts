@@ -22,6 +22,13 @@ type ViewSummary = {
 
 const BASE_URL = 'https://www.crunchyroll.com';
 const DEFAULT_WAIT_MS = 1200;
+const DEFAULT_TV_WAIT_MS = 1200;
+const DEFAULT_TV_EPISODE = 5;
+const DEFAULT_TV_SEASON = 1;
+const DEFAULT_TV_APP_ID = '2595';
+const DEFAULT_TV_MEDIA_TYPE = 'episode';
+const TV_CRUNCHYROLL_PACKAGE = 'com.crunchyroll.crunchyroid';
+const TV_CRUNCHYROLL_ACTIVITY = '.splash.ui.SplashActivity';
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -43,16 +50,31 @@ type NormalizedInput = CrunchyrollToolInput & {
   action: CrunchyrollAction;
   waitMs: number;
   returnView: boolean;
+  tvWaitMs: number;
+  episodeNumber: number;
+  seasonNumber: number;
+  tvAppId?: string;
+  tvContentId?: string;
+  tvMediaType: string;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as CrunchyrollAction;
-  const allowed: CrunchyrollAction[] = ['open', 'search', 'play'];
+  const allowed: CrunchyrollAction[] = [
+    'open',
+    'search',
+    'play',
+    'play_on_tv',
+    'play_episode_on_tv',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
 
   const waitMs = parseNumber(raw.waitMs);
+  const tvWaitMs = parseNumber(raw.tvWaitMs);
+  const episodeNumber = parseNumber(raw.episodeNumber);
+  const seasonNumber = parseNumber(raw.seasonNumber);
 
   return {
     action,
@@ -62,6 +84,15 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     displayNumber: parseNumber(raw.displayNumber),
     waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
     returnView: parseBoolean(raw.returnView) ?? false,
+    tvDeviceId: parseString(raw.tvDeviceId),
+    tvAppId: parseString(raw.tvAppId) || DEFAULT_TV_APP_ID,
+    tvContentId: parseString(raw.tvContentId),
+    tvMediaType: parseString(raw.tvMediaType) || DEFAULT_TV_MEDIA_TYPE,
+    tvWaitMs: tvWaitMs && tvWaitMs >= 0 ? Math.min(tvWaitMs, 10000) : DEFAULT_TV_WAIT_MS,
+    episodeNumber:
+      episodeNumber && episodeNumber > 0 ? Math.round(episodeNumber) : DEFAULT_TV_EPISODE,
+    seasonNumber:
+      seasonNumber && seasonNumber > 0 ? Math.round(seasonNumber) : DEFAULT_TV_SEASON,
   };
 };
 
@@ -145,9 +176,240 @@ const clickFirstResult = async (windowId: string) => {
   return runBrowserScript(windowId, script, 'Play Crunchyroll result');
 };
 
+const runTvTool = async (args: Record<string, unknown>, reason: string) => {
+  const response = await runTool({
+    toolName: 'p1_tv',
+    args,
+    reason,
+    timeoutMs: 90000,
+  });
+  return unwrapToolResult(response) || {};
+};
+
+const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const extractBounds = (xml: string, matcher: RegExp): string | undefined => {
+  const match = xml.match(matcher);
+  return match?.[1];
+};
+
+const boundsCenter = (bounds: string): { x: number; y: number } | null => {
+  const match = bounds.match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/);
+  if (!match) return null;
+  const x1 = Number(match[1]);
+  const y1 = Number(match[2]);
+  const x2 = Number(match[3]);
+  const y2 = Number(match[4]);
+  if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
+  return { x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2) };
+};
+
+const findBoundsByResourceId = (xml: string, resourceId: string): string | undefined =>
+  extractBounds(
+    xml,
+    new RegExp(`resource-id="${escapeRegex(resourceId)}"[^>]*bounds="(\\[[^"]+\\])"`)
+  );
+
+const findBoundsByContent = (xml: string, text: string): string | undefined => {
+  const escaped = escapeRegex(text);
+  return extractBounds(
+    xml,
+    new RegExp(`content-desc="[^"]*${escaped}[^"]*"[^>]*bounds="(\\[[^"]+\\])"`)
+  );
+};
+
+const findBoundsByText = (xml: string, text: string): string | undefined => {
+  const escaped = escapeRegex(text);
+  return extractBounds(
+    xml,
+    new RegExp(`text="[^"]*${escaped}[^"]*"[^>]*bounds="(\\[[^"]+\\])"`)
+  );
+};
+
+const tapBounds = async (deviceId: string | undefined, bounds: string, reason: string) => {
+  const center = boundsCenter(bounds);
+  if (!center) {
+    throw new Error(`Invalid bounds: ${bounds}`);
+  }
+  await runTvTool(
+    {
+      action: 'shell',
+      deviceId,
+      command: `input tap ${center.x} ${center.y}`,
+    },
+    reason
+  );
+};
+
+const playOnTv = async (input: NormalizedInput) => {
+  if (!input.query) {
+    throw new Error('query is required for play_on_tv.');
+  }
+
+  const steps: string[] = [];
+  const deviceId = input.tvDeviceId;
+  const waitMs = input.tvWaitMs;
+
+  await runTvTool(
+    {
+      action: 'launch_app',
+      deviceId,
+      packageName: TV_CRUNCHYROLL_PACKAGE,
+      activity: TV_CRUNCHYROLL_ACTIVITY,
+    },
+    'Launch Crunchyroll on TV'
+  );
+  steps.push('launch_app: Crunchyroll');
+  await sleep(waitMs);
+
+  let dump = await runTvTool({ action: 'uidump', deviceId }, 'Capture TV UI');
+  let xml = String(dump.xml || '');
+
+  const profileBounds = findBoundsByResourceId(xml, 'lupinCard_0');
+  if (profileBounds) {
+    await tapBounds(deviceId, profileBounds, 'Select Crunchyroll profile');
+    steps.push('select_profile: lupinCard_0');
+    await sleep(waitMs);
+    dump = await runTvTool({ action: 'uidump', deviceId }, 'Capture TV UI');
+    xml = String(dump.xml || '');
+  }
+
+  if (!xml.includes('searchScreen')) {
+    const searchBounds = findBoundsByResourceId(xml, 'searchNavDrawer');
+    if (searchBounds) {
+      await tapBounds(deviceId, searchBounds, 'Open Search');
+      steps.push('open_search');
+      await sleep(waitMs);
+      dump = await runTvTool({ action: 'uidump', deviceId }, 'Capture TV Search UI');
+      xml = String(dump.xml || '');
+    }
+  }
+
+  const searchBarBounds = findBoundsByResourceId(xml, 'searchBarTestTag');
+  if (!searchBarBounds) {
+    throw new Error('Search bar not found on TV.');
+  }
+  await tapBounds(deviceId, searchBarBounds, 'Focus search bar');
+  await runTvTool({ action: 'type_text', deviceId, text: input.query }, 'Type search query');
+  await runTvTool({ action: 'keyevent', deviceId, keycode: 'KEYCODE_ENTER' }, 'Submit search');
+  steps.push(`search: ${input.query}`);
+  await sleep(waitMs * 2);
+
+  dump = await runTvTool({ action: 'uidump', deviceId }, 'Capture TV search results');
+  xml = String(dump.xml || '');
+
+  const showBounds =
+    findBoundsByContent(xml, "JoJo's Bizarre Adventure") ||
+    findBoundsByText(xml, "JoJo's Bizarre Adventure");
+  if (!showBounds) {
+    throw new Error('JoJo show card not found on TV search results.');
+  }
+  await tapBounds(deviceId, showBounds, 'Open JoJo show');
+  steps.push('open_show: JoJo');
+  await sleep(waitMs * 2);
+
+  let episodeBounds: string | undefined;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    dump = await runTvTool({ action: 'uidump', deviceId }, 'Capture show details');
+    xml = String(dump.xml || '');
+
+    episodeBounds =
+      findBoundsByContent(xml, `Episode ${input.episodeNumber}`) ||
+      findBoundsByText(xml, `E${input.episodeNumber}`) ||
+      findBoundsByContent(xml, `E${input.episodeNumber}`);
+
+    if (episodeBounds) {
+      break;
+    }
+
+    await runTvTool(
+      {
+        action: 'shell',
+        deviceId,
+        command: 'input swipe 1500 900 1500 500 300',
+      },
+      'Scroll episode list'
+    );
+    steps.push('scroll_episodes');
+    await sleep(waitMs);
+  }
+
+  if (!episodeBounds) {
+    throw new Error(`Episode ${input.episodeNumber} not found in list.`);
+  }
+
+  await tapBounds(deviceId, episodeBounds, `Play episode ${input.episodeNumber}`);
+  steps.push(`play_episode: ${input.episodeNumber}`);
+  await sleep(waitMs);
+
+  return { steps, deviceId };
+};
+
+const playEpisodeOnTv = async (input: NormalizedInput) => {
+  if (!input.tvContentId) {
+    throw new Error('tvContentId is required for play_episode_on_tv.');
+  }
+
+  const steps: string[] = [];
+  const deviceId = input.tvDeviceId;
+  const isRoku = typeof deviceId === 'string' && deviceId.startsWith('roku:');
+
+  const launchArgs: Record<string, unknown> = {
+    action: 'launch_app',
+    deviceId,
+    params: {
+      contentId: input.tvContentId,
+      mediaType: input.tvMediaType,
+    },
+  };
+
+  if (isRoku) {
+    launchArgs.appId = input.tvAppId;
+  } else {
+    launchArgs.packageName = TV_CRUNCHYROLL_PACKAGE;
+    launchArgs.activity = TV_CRUNCHYROLL_ACTIVITY;
+  }
+
+  await runTvTool(launchArgs, 'Deep link Crunchyroll episode on TV');
+  steps.push(`deep_link: ${input.tvContentId}`);
+
+  return { steps, deviceId };
+};
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
+
+  if (input.action === 'play_on_tv') {
+    const tvResult = await playOnTv(input);
+    const output: CrunchyrollToolOutput = {
+      success: true,
+      action: input.action,
+      query: input.query,
+      tvDeviceId: tvResult.deviceId,
+      tvEpisodeNumber: input.episodeNumber,
+      tvSeasonNumber: input.seasonNumber,
+      steps: tvResult.steps,
+    };
+    console.log(JSON.stringify(output, null, 2));
+    return;
+  }
+
+  if (input.action === 'play_episode_on_tv') {
+    const tvResult = await playEpisodeOnTv(input);
+    const output: CrunchyrollToolOutput = {
+      success: true,
+      action: input.action,
+      tvDeviceId: tvResult.deviceId,
+      tvContentId: input.tvContentId,
+      tvMediaType: input.tvMediaType,
+      tvEpisodeNumber: input.episodeNumber,
+      tvSeasonNumber: input.seasonNumber,
+      steps: tvResult.steps,
+    };
+    console.log(JSON.stringify(output, null, 2));
+    return;
+  }
 
   let targetUrl = BASE_URL;
   if (input.action === 'search' || input.action === 'play') {

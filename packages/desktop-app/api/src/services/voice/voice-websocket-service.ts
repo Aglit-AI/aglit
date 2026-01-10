@@ -2642,6 +2642,11 @@ class VoiceWebSocketService {
             this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
           }
           this.sendJson(ws, { type: 'llm_chunk', text: speakText, timestamp: Date.now() });
+          // Queue TTS synthesis for the speak text
+          if (!session.ttsDisabled) {
+            voiceLog(`🔊 [VoiceWS] TTS queued for speak tool: "${speakText.slice(0, 50)}..."`);
+            this.queueTTSSegment(session, speakText);
+          }
         }
 
         // Clear pending text buffer on tool_start (the tool will generate its own output)

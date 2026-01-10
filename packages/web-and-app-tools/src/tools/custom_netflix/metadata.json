@@ -120,19 +120,7 @@
       }
     },
     {
-      "utterance": "play {query} netflix",
-      "fixedInputs": {
-        "action": "play"
-      }
-    },
-    {
       "utterance": "watch {query} on netflix",
-      "fixedInputs": {
-        "action": "play"
-      }
-    },
-    {
-      "utterance": "watch {query} netflix",
       "fixedInputs": {
         "action": "play"
       }
@@ -144,31 +132,7 @@
       }
     },
     {
-      "utterance": "search for {query} on netflix",
-      "fixedInputs": {
-        "action": "search"
-      }
-    },
-    {
-      "utterance": "find {query} on netflix",
-      "fixedInputs": {
-        "action": "search"
-      }
-    },
-    {
       "utterance": "open netflix",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "open netflix.com",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "go to netflix",
       "fixedInputs": {
         "action": "open"
       }

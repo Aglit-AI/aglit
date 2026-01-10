@@ -122,13 +122,6 @@ export function InteractiveLearningApp() {
     setSelectedFrame(frame);
   };
 
-  const handleSelectLive = () => {
-    setSelectionMode('live');
-    if (latestFrame) {
-      setSelectedFrame(latestFrame);
-    }
-  };
-
   useEffect(() => {
     return () => {
       if (saveTimeoutRef.current) {

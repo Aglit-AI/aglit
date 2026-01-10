@@ -19,6 +19,7 @@ import { TestHarness } from '../../../../../testing/tool-test-harness';
 const BASE_URL = process.env.AGLIT_DESKTOP_BASE_URL || 'http://localhost:49217';
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://localhost:11434';
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'qwen3:4b-instruct';
+const RUN_OLLAMA_BRIDGE = process.env.OLLAMA_E2E_BRIDGE === '1';
 
 describe('Model SPI - Ollama Integration E2E', () => {
   let harness: TestHarness;
@@ -199,6 +200,10 @@ describe('Model SPI - Ollama Integration E2E', () => {
   it('should test ollama-bridge script events', async () => {
     if (!ollamaAvailable) {
       console.log('⏭️ Skipping: Ollama not available');
+      return;
+    }
+    if (!RUN_OLLAMA_BRIDGE) {
+      console.log('⏭️ Skipping: OLLAMA_E2E_BRIDGE not enabled');
       return;
     }
 

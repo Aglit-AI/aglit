@@ -1,6 +1,6 @@
 p1_tv:
-  displayName: Android TV Control
-  description: Control Android TV devices over ADB (list devices, connect, launch apps, send key events, type text, run shell commands).
+  displayName: TV Control
+  description: Control Android TV (ADB) and Roku (ECP) devices. Android TV requires Developer Options + Wireless debugging (Settings → Device Preferences → About → click Build 7x, then Developer options → Wireless debugging → Pair device). Roku requires Control by Mobile Apps set to Permissive (Settings → System → Advanced system settings → Control by mobile apps). UI dumps, shell, connect, and pair are Android-only.
   categories: [TV, Android, Automation]
   inputSchema:
     type: object
@@ -11,6 +11,19 @@ p1_tv:
           includeOffline:
             type: boolean
             description: Include offline/unauthorized devices in the results.
+        required: [action]
+      - properties:
+          action:
+            const: list_tvs
+          includeOffline:
+            type: boolean
+            description: Include offline/unauthorized devices in the results.
+          includePackages:
+            type: boolean
+            description: Fetch installed packages for each connected device (slower).
+          includeSystemPackages:
+            type: boolean
+            description: Include system apps when listing packages.
         required: [action]
       - properties:
           action:
@@ -27,23 +40,47 @@ p1_tv:
         required: [action]
       - properties:
           action:
+            const: pair
+          target:
+            type: string
+            description: Host or host:port of the Android TV pairing endpoint.
+          ip:
+            type: string
+            description: Host/IP of the Android TV. Ignored if target is provided.
+          port:
+            type: integer
+            description: Pairing port shown by Android TV when enabling wireless debugging.
+          pairingCode:
+            type: string
+            description: 6-digit pairing code shown by Android TV.
+        required: [action, pairingCode]
+      - properties:
+          action:
             const: launch_app
           deviceId:
             type: string
-            description: ADB device id (ip:port). If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+            description: Device id returned by list_devices/list_tvs. If omitted, uses AGLIT_TV_DEVICE or the only connected device.
           packageName:
             type: string
-            description: Android package name (e.g. com.crunchyroll.crunchyroid).
+            description: Android package name (e.g. com.crunchyroll.crunchyroid) or Roku channel id.
+          appId:
+            type: string
+            description: Roku channel id (alias for packageName).
+          params:
+            type: object
+            description: Optional query parameters for Roku deep links (e.g. contentId, mediaType).
+            additionalProperties:
+              type: string
           activity:
             type: string
             description: Optional activity to launch (e.g. .splash.ui.SplashActivity).
-        required: [action, packageName]
+        required: [action]
       - properties:
           action:
             const: keyevent
           deviceId:
             type: string
-            description: ADB device id (ip:port). If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+            description: Device id returned by list_devices/list_tvs. If omitted, uses AGLIT_TV_DEVICE or the only connected device.
           keycode:
             type: string
             description: Android keycode name or numeric value (e.g. KEYCODE_HOME or 3).
@@ -53,7 +90,7 @@ p1_tv:
             const: type_text
           deviceId:
             type: string
-            description: ADB device id (ip:port). If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+            description: Device id returned by list_devices/list_tvs. If omitted, uses AGLIT_TV_DEVICE or the only connected device.
           text:
             type: string
             description: Text to type via ADB input.
@@ -63,11 +100,29 @@ p1_tv:
             const: shell
           deviceId:
             type: string
-            description: ADB device id (ip:port). If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+            description: Android device id returned by list_devices/list_tvs.
           command:
             type: string
             description: Shell command to run on the device.
         required: [action, command]
+      - properties:
+          action:
+            const: uidump
+          deviceId:
+            type: string
+            description: Android device id returned by list_devices/list_tvs.
+        required: [action]
+      - properties:
+          action:
+            const: run_script
+          deviceId:
+            type: string
+            description: Device id returned by list_devices/list_tvs. If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+          steps:
+            type: array
+            items:
+              $ref: '#/$defs/TvScriptStep'
+        required: [action, steps]
     discriminator:
       propertyName: action
   outputSchema:
@@ -87,7 +142,31 @@ p1_tv:
         required: [action, success, devices]
       - properties:
           action:
+            const: list_tvs
+          success:
+            type: boolean
+          tvs:
+            type: array
+            items:
+              $ref: '#/$defs/TvInfo'
+          message:
+            type: string
+        required: [action, success, tvs]
+      - properties:
+          action:
             const: connect
+          success:
+            type: boolean
+          target:
+            type: string
+          output:
+            type: string
+          message:
+            type: string
+        required: [action, success, target]
+      - properties:
+          action:
+            const: pair
           success:
             type: boolean
           target:
@@ -151,6 +230,34 @@ p1_tv:
           message:
             type: string
         required: [action, success, deviceId, command]
+      - properties:
+          action:
+            const: uidump
+          success:
+            type: boolean
+          deviceId:
+            type: string
+          xml:
+            type: string
+          localPath:
+            type: string
+          stderr:
+            type: string
+        required: [action, success, deviceId, xml]
+      - properties:
+          action:
+            const: run_script
+          success:
+            type: boolean
+          deviceId:
+            type: string
+          results:
+            type: array
+            items:
+              $ref: '#/$defs/TvScriptResult'
+          message:
+            type: string
+        required: [action, success, deviceId, results]
     discriminator:
       propertyName: action
   $defs:
@@ -159,7 +266,16 @@ p1_tv:
       properties:
         id:
           type: string
+        platform:
+          type: string
+          enum: [androidtv, roku]
         status:
+          type: string
+        ip:
+          type: string
+        port:
+          type: integer
+        name:
           type: string
         model:
           type: string
@@ -169,4 +285,74 @@ p1_tv:
           type: string
         transportId:
           type: string
-      required: [id, status]
+      required: [id, status, platform]
+    TvInfo:
+      type: object
+      properties:
+        id:
+          type: string
+        platform:
+          type: string
+          enum: [androidtv, roku]
+        status:
+          type: string
+        adbEnabled:
+          type: boolean
+        ip:
+          type: string
+        port:
+          type: integer
+        name:
+          type: string
+        model:
+          type: string
+        product:
+          type: string
+        device:
+          type: string
+        transportId:
+          type: string
+        appsInstalled:
+          type: array
+          items:
+            type: string
+        appsDetailed:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+            required: [id, name]
+        hasCrunchyroll:
+          type: boolean
+      required: [id, status, platform, adbEnabled]
+    TvScriptStep:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [shell, keyevent, text, wait]
+        value:
+          type: string
+        waitMs:
+          type: number
+      required: [type]
+    TvScriptResult:
+      type: object
+      properties:
+        type:
+          type: string
+        value:
+          type: string
+        success:
+          type: boolean
+        stdout:
+          type: string
+        stderr:
+          type: string
+        error:
+          type: string
+      required: [type, success]

@@ -149,7 +149,9 @@ const normalizeIntroductionPhrases = (phrases: unknown): string[] => {
   if (!Array.isArray(phrases)) {
     return [];
   }
-  return phrases.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
+  return phrases
+    .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
+    .filter(Boolean);
 };
 
 const normalizeAvatarTraits = (traits: unknown): AvatarTraitItem[] => {
@@ -323,7 +325,7 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
     if (!result.success || !result.data) {
       throw new Error(result.error || 'Failed to load agents');
     }
-    const rawAgents = result.data.agents ?? [];
+    const rawAgents = (result.data as any)?.agents ?? [];
     // Debug: Check root agent examplePhrases in raw response
     const rawRootAgent = (rawAgents as Array<{ id?: string; examplePhrases?: unknown[] }>).find(
       a => a.id === 'root-agent'

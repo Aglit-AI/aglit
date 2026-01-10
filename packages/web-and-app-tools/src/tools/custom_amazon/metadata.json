@@ -115,18 +115,6 @@
       }
     },
     {
-      "utterance": "search for {query} on amazon",
-      "fixedInputs": {
-        "action": "search"
-      }
-    },
-    {
-      "utterance": "find {query} on amazon",
-      "fixedInputs": {
-        "action": "search"
-      }
-    },
-    {
       "utterance": "shop for {query} on amazon",
       "fixedInputs": {
         "action": "search"

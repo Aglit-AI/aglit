@@ -142,6 +142,7 @@ export const en = {
         agents: 'Agents',
         tools: 'Tools',
         tasks: 'Tasks',
+        devices: 'Devices',
         settings: 'Settings',
         browsers: 'Browsers',
         containers: 'Containers',

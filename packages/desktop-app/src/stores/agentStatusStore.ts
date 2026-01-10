@@ -100,7 +100,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
         throw new Error(result.error || 'Failed to load agent status');
       }
 
-      const agentStatus = result.data.agentStatus;
+      const agentStatus = (result.data as any)?.agentStatus;
       set(state => ({
         statuses: {
           ...state.statuses,
@@ -128,12 +128,14 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load agent statuses');
       }
-      const allStatuses = result.data.agentStatuses as Record<string, AgentStatus>;
+      const allStatuses = (result.data as any)?.agentStatuses as
+        | Record<string, AgentStatus>
+        | undefined;
 
       // Filter to only the agentIds we care about
       const statusMap: Record<string, AgentStatus> = {};
       agentIds.forEach(agentId => {
-        if (allStatuses[agentId]) {
+        if (allStatuses?.[agentId]) {
           statusMap[agentId] = normalizeAgentStatus(allStatuses[agentId]);
         }
       });

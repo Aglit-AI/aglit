@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, screen } from 'electron';
+import { BrowserWindow, ipcMain, screen, app } from 'electron';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -53,10 +53,18 @@ let handlersRegistered = false;
 let allowClose = false;
 let lastAnnotationKey: string | null = null;
 let lastAnnotationAt = 0;
+const GLOBAL_WINDOW_KEY = '__interactiveLearningWindow__';
 
 export function setupInteractiveLearningHandlers(): void {
   if (handlersRegistered) return;
   handlersRegistered = true;
+
+  app.on('before-quit', () => {
+    allowClose = true;
+    if (interactiveLearningWindow && !interactiveLearningWindow.isDestroyed()) {
+      interactiveLearningWindow.close();
+    }
+  });
 
   ipcMain.handle('interactive-learning:open', () => {
     openInteractiveLearningWindow();
@@ -151,9 +159,11 @@ export function setupInteractiveLearningHandlers(): void {
 }
 
 function openInteractiveLearningWindow(): void {
-  if (interactiveLearningWindow && !interactiveLearningWindow.isDestroyed()) {
-    interactiveLearningWindow.show();
-    interactiveLearningWindow.focus();
+  const existing = getExistingInteractiveWindow();
+  if (existing) {
+    interactiveLearningWindow = existing;
+    existing.show();
+    existing.focus();
     return;
   }
 
@@ -170,7 +180,7 @@ function openInteractiveLearningWindow(): void {
     resizable: false,
     minimizable: true,
     maximizable: false,
-    closable: false,
+    closable: true,
     alwaysOnTop: true,
     webPreferences: {
       preload: preloadPath,
@@ -204,15 +214,50 @@ function openInteractiveLearningWindow(): void {
 
   interactiveLearningWindow.on('closed', () => {
     interactiveLearningWindow = null;
+    const globalAny = global as typeof globalThis & Record<string, BrowserWindow | undefined>;
+    globalAny[GLOBAL_WINDOW_KEY] = undefined;
   });
+
+  const globalAny = global as typeof globalThis & Record<string, BrowserWindow | undefined>;
+  globalAny[GLOBAL_WINDOW_KEY] = interactiveLearningWindow;
 }
 
 function closeInteractiveLearningWindow(): void {
-  if (interactiveLearningWindow && !interactiveLearningWindow.isDestroyed()) {
+  const existing = getExistingInteractiveWindow();
+  if (existing && !existing.isDestroyed()) {
     allowClose = true;
-    interactiveLearningWindow.close();
+    existing.close();
     allowClose = false;
   }
+}
+
+function getExistingInteractiveWindow(): BrowserWindow | null {
+  const globalAny = global as typeof globalThis & Record<string, BrowserWindow | undefined>;
+  const cached = globalAny[GLOBAL_WINDOW_KEY];
+  if (cached && !cached.isDestroyed()) {
+    return cached;
+  }
+
+  const windows = BrowserWindow.getAllWindows().filter(win => {
+    if (win.isDestroyed()) return false;
+    const url = win.webContents?.getURL?.() ?? '';
+    return win.getTitle() === 'Interactive Learning' || url.includes('interactive-learning');
+  });
+
+  if (windows.length === 0) {
+    return null;
+  }
+
+  const [primary, ...duplicates] = windows;
+  for (const extra of duplicates) {
+    try {
+      extra.close();
+    } catch {
+      // Ignore close failures
+    }
+  }
+  globalAny[GLOBAL_WINDOW_KEY] = primary;
+  return primary;
 }
 
 function listLearningClips(limit: number): LearningClip[] {

@@ -24,6 +24,10 @@ export interface SystemSettings {
   providerSettings?: ProviderModelSettings;
   enableAnywhereAccess?: boolean;
   requireAnywhereAccessTwoFactor?: boolean;
+  smartHomeSettings?: {
+    baseUrl?: string;
+    accessToken?: string;
+  };
   /**
    * Tool approval mode default for sessions.
    * - all: approvals required for all tools
@@ -166,14 +170,14 @@ export class SystemSettingsService {
 
   /**
    * Get the default tool approval mode.
-   * Default: 'all' (approvals required).
+   * Default: 'read_only' (auto-approve read-only tools).
    */
   async getToolApprovalMode(): Promise<'all' | 'read_only'> {
     const setting = await this.getSetting<'all' | 'read_only' | 'none'>('toolApprovalMode');
-    if (setting === 'read_only') {
+    if (setting === 'all') {
       return setting;
     }
-    return 'all';
+    return 'read_only';
   }
 
   /**

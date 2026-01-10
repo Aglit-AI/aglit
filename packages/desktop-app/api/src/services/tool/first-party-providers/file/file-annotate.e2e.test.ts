@@ -16,7 +16,7 @@ import fetch from 'node-fetch';
 import * as os from 'os';
 import * as path from 'path';
 
-import { SESSION_ASSET_SCHEME } from '../../../../../config/app-scheme';
+import { SESSION_ASSET_SCHEME } from '../../../../config/app-scheme';
 import { TestHarness } from '../../../../testing/tool-test-harness';
 
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;

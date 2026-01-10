@@ -130,18 +130,6 @@
       }
     },
     {
-      "utterance": "open foxnews.com",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "go to fox news",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
       "utterance": "open fox news on {browserType}",
       "fixedInputs": {
         "action": "open"

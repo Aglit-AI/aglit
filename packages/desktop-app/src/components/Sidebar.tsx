@@ -21,11 +21,13 @@ import {
   Container as ContainerIcon,
   Earth,
   Home,
+  Monitor,
   Puzzle,
   Settings,
   Shield,
   Smartphone,
   Terminal,
+  Tv,
   User,
   Wrench,
 } from 'lucide-react';
@@ -366,6 +368,32 @@ export const Sidebar = memo(function Sidebar({
     },
   ];
 
+  const devicesGroupViews: View[] = ['devices'];
+  const isDevicesSectionActive = devicesGroupViews.includes(currentView);
+  const [devicesExpanded, setDevicesExpanded] = React.useState<boolean>(
+    () => isDevicesSectionActive
+  );
+
+  React.useEffect(() => {
+    if (devicesGroupViews.includes(currentView)) {
+      setDevicesExpanded(true);
+    }
+  }, [currentView]);
+
+  const devicesCategoryItems: Array<{
+    view: View;
+    label: string;
+    Icon: SidebarIcon;
+    title: string;
+  }> = [
+    {
+      view: 'devices',
+      label: 'TVs',
+      Icon: Tv,
+      title: 'Connected TVs and setup',
+    },
+  ];
+
   const securityGroupViews: View[] = ['security-sessions', 'browser', 'container'];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
   const [securityExpanded, setSecurityExpanded] = React.useState<boolean>(
@@ -513,6 +541,32 @@ export const Sidebar = memo(function Sidebar({
               active={isActiveView('tasks')}
               onClick={() => onNavigate?.('tasks')}
               className="hover:-translate-y-[1px]"
+            />
+            <SidebarCollapsibleSection
+              collapsed={collapsed}
+              label={t('common.nav.devices')}
+              icon={Monitor}
+              expanded={devicesExpanded}
+              onToggle={() => {
+                if (collapsed) {
+                  onNavigate?.('devices');
+                  return;
+                }
+                setDevicesExpanded(prev => {
+                  if (!prev && !isDevicesSectionActive) {
+                    onNavigate?.('devices');
+                  }
+                  return !prev;
+                });
+              }}
+              items={devicesCategoryItems.map(item => ({
+                key: item.view,
+                label: item.label,
+                icon: item.Icon,
+                title: item.title,
+                active: isActiveView(item.view),
+                onClick: () => onNavigate?.(item.view),
+              }))}
             />
             <SidebarCollapsibleSection
               collapsed={collapsed}

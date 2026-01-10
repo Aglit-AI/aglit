@@ -16,7 +16,9 @@
         "enum": [
           "open",
           "search",
-          "play"
+          "play",
+          "play_on_tv",
+          "play_episode_on_tv"
         ],
         "description": "Action to perform on Crunchyroll."
       },
@@ -51,6 +53,36 @@
       "returnView": {
         "type": "boolean",
         "description": "Include desktop view index metadata in output."
+      },
+      "tvDeviceId": {
+        "type": "string",
+        "description": "Device id from p1_tv (Android TV or Roku)."
+      },
+      "tvAppId": {
+        "type": "string",
+        "description": "Roku channel id for Crunchyroll (default: 2595)."
+      },
+      "tvContentId": {
+        "type": "string",
+        "description": "Crunchyroll content ID for deep-linking on Roku."
+      },
+      "tvMediaType": {
+        "type": "string",
+        "description": "Deep-link media type (episode, series). Default: episode."
+      },
+      "episodeNumber": {
+        "type": "number",
+        "description": "Episode number to play on TV (default: 5)."
+      },
+      "seasonNumber": {
+        "type": "number",
+        "description": "Season number to play on TV (default: 1)."
+      },
+      "tvWaitMs": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "Wait time between TV automation steps."
       }
     },
     "required": [
@@ -105,6 +137,27 @@
         "type": "object",
         "additionalProperties": true
       },
+      "tvDeviceId": {
+        "type": "string"
+      },
+      "tvContentId": {
+        "type": "string"
+      },
+      "tvMediaType": {
+        "type": "string"
+      },
+      "tvEpisodeNumber": {
+        "type": "number"
+      },
+      "tvSeasonNumber": {
+        "type": "number"
+      },
+      "steps": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
       "error": {
         "type": "string"
       }
@@ -112,37 +165,5 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
-  "sampleUtterances": [
-    {
-      "utterance": "play {query} on crunchyroll",
-      "fixedInputs": {
-        "action": "play"
-      }
-    },
-    {
-      "utterance": "watch {query} on crunchyroll",
-      "fixedInputs": {
-        "action": "play"
-      }
-    },
-    {
-      "utterance": "search {query} on crunchyroll",
-      "fixedInputs": {
-        "action": "search"
-      }
-    },
-    {
-      "utterance": "open crunchyroll",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "open crunchyroll.com",
-      "fixedInputs": {
-        "action": "open"
-      }
-    }
-  ],
   "website": "crunchyroll.com"
 }

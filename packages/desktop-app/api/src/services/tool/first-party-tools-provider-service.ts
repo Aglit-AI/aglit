@@ -117,6 +117,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       async () =>
         (await import('./first-party-providers/custom/custom-provider')).CustomProvider,
       async () => (await import('./first-party-providers/tv/tv-provider')).TvProvider,
+      async () =>
+        (await import('./first-party-providers/smart-home/smart-home-provider')).SmartHomeProvider,
       // OSA Browser removed - now integrated into unified BrowserProvider
       // The BrowserService automatically delegates to OSA on macOS for no-sandbox profiles
     ];

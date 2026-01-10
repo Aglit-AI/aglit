@@ -110,6 +110,12 @@ const ENVIRONMENTS = [
     },
   },
   {
+    name: 'home-assistant',
+    packages: ['homeassistant'],
+    testImport: 'import homeassistant',
+    description: 'Home Assistant Core (local smart home hub)',
+  },
+  {
     name: 'vision',
     packages: ['ultralytics>=8.1.0', 'easyocr>=1.7.1', 'pillow'],
     testImport: 'from ultralytics import YOLO; import easyocr',

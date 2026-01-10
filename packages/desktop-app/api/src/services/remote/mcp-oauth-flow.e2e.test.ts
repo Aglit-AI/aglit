@@ -22,7 +22,7 @@
  * - TEST_API_KEY: API key for the agent (required for full flow)
  */
 import { describe, test, expect, beforeAll, afterAll } from '@jest/globals';
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '../../testing/tool-test-harness';
 
 // ============================================================================
 // Configuration

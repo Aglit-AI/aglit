@@ -130,18 +130,6 @@
       }
     },
     {
-      "utterance": "open cnn.com",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "go to cnn",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
       "utterance": "open cnn on {browserType}",
       "fixedInputs": {
         "action": "open"

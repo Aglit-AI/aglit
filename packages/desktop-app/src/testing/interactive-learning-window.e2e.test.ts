@@ -72,7 +72,11 @@ async function run(): Promise<void> {
 
   console.log('✅ Interactive Learning window shows transcript');
 
-  await launch.app.close();
+  const child = launch.app.process();
+  if (child && !child.killed) {
+    child.kill('SIGKILL');
+  }
+  process.exit(0);
 }
 
 run().catch(error => {

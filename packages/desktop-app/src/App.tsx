@@ -30,6 +30,7 @@ import { AgentsPage } from './pages/agent/AgentsPage';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
+import { DevicesPage } from './pages/devices/DevicesPage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
@@ -1017,6 +1018,11 @@ export default function App() {
                     {currentView === 'tools-mcp' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <McpToolsPage />
+                      </div>
+                    )}
+                    {currentView === 'devices' && (
+                      <div className="absolute inset-0 animate-page-transition">
+                        <DevicesPage />
                       </div>
                     )}
                     {currentView === 'security-sessions' && (

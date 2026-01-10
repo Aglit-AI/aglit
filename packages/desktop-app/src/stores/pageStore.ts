@@ -7,6 +7,7 @@ export type View =
   | 'tools-builtin'
   | 'tools-custom'
   | 'tools-mcp'
+  | 'devices'
   | 'security-sessions'
   | 'apps'
   | 'browser'

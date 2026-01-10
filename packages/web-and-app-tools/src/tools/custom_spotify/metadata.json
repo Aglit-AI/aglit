@@ -144,31 +144,7 @@
       }
     },
     {
-      "utterance": "play {query} spotify",
-      "fixedInputs": {
-        "action": "play"
-      }
-    },
-    {
       "utterance": "search {query} on spotify",
-      "fixedInputs": {
-        "action": "search"
-      }
-    },
-    {
-      "utterance": "search for {query} on spotify",
-      "fixedInputs": {
-        "action": "search"
-      }
-    },
-    {
-      "utterance": "find {query} on spotify",
-      "fixedInputs": {
-        "action": "search"
-      }
-    },
-    {
-      "utterance": "find {query} songs on spotify",
       "fixedInputs": {
         "action": "search"
       }

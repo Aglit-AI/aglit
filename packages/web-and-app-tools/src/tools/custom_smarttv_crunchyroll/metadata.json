@@ -146,25 +146,5 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
-  "sampleUtterances": [
-    {
-      "utterance": "play Jojo's Bizarre Adventure on SmartTV 4k",
-      "fixedInputs": {
-        "action": "play"
-      }
-    },
-    {
-      "utterance": "launch Crunchyroll on SmartTV 4k",
-      "fixedInputs": {
-        "action": "launch"
-      }
-    },
-    {
-      "utterance": "discover Roku TVs",
-      "fixedInputs": {
-        "action": "discover"
-      }
-    }
-  ],
   "website": "crunchyroll.com"
 }

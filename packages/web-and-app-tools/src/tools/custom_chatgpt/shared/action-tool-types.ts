@@ -182,7 +182,7 @@ export interface CnnToolOutput {
 
 export interface CrunchyrollToolInput {
   /** Action to perform on Crunchyroll. */
-  action: "open" | "search" | "play";
+  action: "open" | "search" | "play" | "play_on_tv";
   /** Query string for search/play actions. */
   query?: string;
   /** Reuse an existing browser window ID. */
@@ -195,6 +195,14 @@ export interface CrunchyrollToolInput {
   waitMs?: number;
   /** Include desktop view index metadata in output. */
   returnView?: boolean;
+  /** ADB device id (ip:port) for Android TV playback. */
+  tvDeviceId?: string;
+  /** Episode number to play on TV (default: 5). */
+  episodeNumber?: number;
+  /** Season number to play on TV (default: 1). */
+  seasonNumber?: number;
+  /** Wait time between TV automation steps. */
+  tvWaitMs?: number;
 }
 
 export interface CrunchyrollToolOutput {
@@ -213,6 +221,10 @@ export interface CrunchyrollToolOutput {
   windowId?: string;
 };
   data?: Record<string, string>;
+  tvDeviceId?: string;
+  tvEpisodeNumber?: number;
+  tvSeasonNumber?: number;
+  steps?: string[];
   error?: string;
 }
 
@@ -221,14 +233,14 @@ export interface DoordashToolInput {
   action: "open" | "find_food";
   /** Food query for find_food action. */
   query?: string;
+  /** Results page to return (1-based). */
+  page?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
   browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
-  /** Wait time after navigation. */
-  waitMs?: number;
   /** Include desktop view index metadata in output. */
   returnView?: boolean;
 }
@@ -247,6 +259,16 @@ export interface DoordashToolOutput {
   indexPath?: string;
   indexUri?: string;
   windowId?: string;
+};
+  data?: {
+  page?: number;
+  restaurants?: {
+  title?: string;
+  url?: string;
+  rating?: number;
+  price?: string;
+  deliveryTime?: string;
+}[];
 };
   error?: string;
 }
@@ -426,57 +448,6 @@ export interface LinkedinToolOutput {
   error?: string;
 }
 
-export interface MeridianAppToolInput {
-  /** Action to perform on the Meridian AI desktop app. */
-  action: "view" | "open" | "send_message" | "click" | "type";
-  /** Message to send in the chat (for send_message action). */
-  message?: string;
-  /** Label of element to click (from view action output). */
-  elementLabel?: string;
-  /** Index of element to click (from view elements array). */
-  elementIndex?: number;
-  /** X coordinate for click. */
-  x?: number;
-  /** Y coordinate for click. */
-  y?: number;
-  /** Text to type (for type action). */
-  text?: string;
-  /** Press Enter after typing. */
-  submit?: boolean;
-  /** Target a specific window ID. */
-  windowId?: string;
-  /** Wait time after action. */
-  waitMs?: number;
-}
-
-export interface MeridianAppToolOutput {
-  success?: boolean;
-  action?: string;
-  appId?: string;
-  windowId?: string;
-  elements?: MeridianAppViewElement[];
-  chatInput?: MeridianAppViewElement;
-  sendButton?: MeridianAppViewElement;
-  indexPath?: string;
-  indexUri?: string;
-  elementCount?: number;
-  sentMessage?: string;
-  clickedElement?: MeridianAppViewElement;
-  typedText?: string;
-  error?: string;
-}
-
-export interface MeridianAppViewElement {
-  index?: number;
-  label?: string;
-  type?: string;
-  bounds?: number[];
-  center?: {
-  x?: number;
-  y?: number;
-};
-}
-
 export interface MeridianToolInput {
   /** Action to perform on Meridian AI. */
   action: "open" | "login" | "download";
@@ -529,6 +500,81 @@ export interface MeridianAutomationTrace {
   notes?: string;
 }
 
+export interface MeridianAppToolInput {
+  /** Action to perform on the Meridian AI desktop app. */
+  action: "view" | "open" | "send_message" | "click" | "type" | "export_csv" | "get_chat_history";
+  /** Message to send in the chat (for send_message action). */
+  message?: string;
+  /** Wait for the AI to respond after sending a message. */
+  waitForReply?: boolean;
+  /** Maximum time to wait for AI reply in milliseconds. */
+  replyTimeoutMs?: number;
+  /** Include formulas in CSV export (for export_csv action). */
+  includeFormulas?: boolean;
+  /** Label of element to click (from view action output). */
+  elementLabel?: string;
+  /** Index of element to click (from view elements array). */
+  elementIndex?: number;
+  /** X coordinate for click. */
+  x?: number;
+  /** Y coordinate for click. */
+  y?: number;
+  /** Text to type (for type action). */
+  text?: string;
+  /** Press Enter after typing. */
+  submit?: boolean;
+  /** Target a specific window ID. */
+  windowId?: string;
+  /** Wait time after action. */
+  waitMs?: number;
+}
+
+export interface MeridianAppToolOutput {
+  success?: boolean;
+  action?: string;
+  appId?: string;
+  windowId?: string;
+  elements?: MeridianAppViewElement[];
+  chatInput?: MeridianAppViewElement;
+  sendButton?: MeridianAppViewElement;
+  indexPath?: string;
+  indexUri?: string;
+  elementCount?: number;
+  /** The message that was sent. */
+  sentMessage?: string;
+  /** The AI's response to the sent message. */
+  aiReply?: string;
+  /** Full chat history from the session. */
+  chatHistory?: ChatMessage[];
+  /** Exported CSV data content. */
+  csvData?: string;
+  /** Path where the CSV file was saved. */
+  csvPath?: string;
+  clickedElement?: MeridianAppViewElement;
+  typedText?: string;
+  error?: string;
+}
+
+export interface MeridianAppViewElement {
+  index?: number;
+  label?: string;
+  type?: string;
+  bounds?: number[];
+  center?: {
+  x?: number;
+  y?: number;
+};
+}
+
+export interface ChatMessage {
+  /** Who sent this message. */
+  role: "user" | "assistant";
+  /** The message content. */
+  content: string;
+  /** When the message was sent. */
+  timestamp?: string;
+}
+
 export interface NetflixToolInput {
   /** Action to perform on Netflix. */
   action: "open" | "search" | "play";
@@ -563,6 +609,54 @@ export interface NetflixToolOutput {
 };
   data?: Record<string, string>;
   error?: string;
+}
+
+export interface SmartTvCrunchyrollToolInput {
+  /** Action to perform against the Roku device. */
+  action: "discover" | "launch" | "play" | "macro";
+  /** Friendly name of the Roku device (default: SmartTV 4k). */
+  deviceName?: string;
+  /** Optional IP override to skip SSDP discovery. */
+  deviceIp?: string;
+  /** Roku channel name to launch (default: Crunchyroll). */
+  appName?: string;
+  /** Search query to type for play action (default: JoJo's Bizarre Adventure). */
+  query?: string;
+  /** Keypress macro to reach the in-app search UI. */
+  openSearchMacro?: string[];
+  /** Keypress macro to confirm and start playback after typing. */
+  confirmPlayMacro?: string[];
+  /** Keypress macro for the macro action. Use entries like wait:500 to pause. */
+  macro?: string[];
+  /** Text to type for the macro action. */
+  text?: string;
+  /** Wait time after launch before driving the UI. */
+  waitMs?: number;
+  /** Delay between keypresses. */
+  keyDelayMs?: number;
+  /** Discovery timeout for SSDP search. */
+  ssdpTimeoutMs?: number;
+}
+
+export interface SmartTvCrunchyrollToolOutput {
+  success?: boolean;
+  action?: string;
+  deviceName?: string;
+  deviceIp?: string;
+  appName?: string;
+  appId?: string;
+  query?: string;
+  steps?: string[];
+  devices?: RokuDevice[];
+  error?: string;
+}
+
+export interface RokuDevice {
+  name?: string;
+  ip?: string;
+  location?: string;
+  model?: string;
+  serial?: string;
 }
 
 export interface SpotifyToolInput {
@@ -792,17 +886,21 @@ export type CustomLinkedinToolRequest = LinkedinToolInput;
 
 export type CustomLinkedinToolResponse = LinkedinToolOutput;
 
-export type CustomMeridianAppToolRequest = MeridianAppToolInput;
-
-export type CustomMeridianAppToolResponse = MeridianAppToolOutput;
-
 export type CustomMeridianToolRequest = MeridianToolInput;
 
 export type CustomMeridianToolResponse = MeridianToolOutput;
 
+export type CustomMeridianAppToolRequest = MeridianAppToolInput;
+
+export type CustomMeridianAppToolResponse = MeridianAppToolOutput;
+
 export type CustomNetflixToolRequest = NetflixToolInput;
 
 export type CustomNetflixToolResponse = NetflixToolOutput;
+
+export type CustomSmarttvCrunchyrollToolRequest = SmartTvCrunchyrollToolInput;
+
+export type CustomSmarttvCrunchyrollToolResponse = SmartTvCrunchyrollToolOutput;
 
 export type CustomSpotifyToolRequest = SpotifyToolInput;
 

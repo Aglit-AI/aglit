@@ -520,28 +520,28 @@ describe('Voice Transcription E2E', () => {
 // ============================================================
 describe('Voice WebSocket Service - Silence Trimming', () => {
   it('should have correct silence threshold in source', () => {
-    // The silence threshold should be 0.01 (not 0.005)
+    // The silence threshold should be 0.003 (not 0.005)
     // to properly detect background noise as silence
     const voiceWsPath = path.join(__dirname, 'voice-websocket-service.ts');
     const content = fs.readFileSync(voiceWsPath, 'utf-8');
 
-    // Check that the threshold is 0.01
-    expect(content).toMatch(/silenceThreshold\s*=\s*0\.01/);
+    // Check that the threshold is 0.003
+    expect(content).toMatch(/silenceThreshold\s*=\s*0\.003/);
   });
 
   it('should correctly identify speech vs silence based on energy', () => {
-    const silenceThreshold = 0.01;
+    const silenceThreshold = 0.003;
 
     // Simulated audio energy levels (100ms chunks)
     // This represents typical voice input with leading silence
     const energyLevels = [
-      0.005, // silence (below threshold)
-      0.008, // silence (below threshold)
-      0.006, // silence (below threshold)
+      0.001, // silence (below threshold)
+      0.002, // silence (below threshold)
+      0.002, // silence (below threshold)
       0.12, // speech START
       0.15, // speech
       0.08, // speech
-      0.005, // silence (trailing)
+      0.001, // silence (trailing)
     ];
 
     // Find first speech chunk
@@ -573,10 +573,10 @@ describe('Voice WebSocket Service - Silence Trimming', () => {
   });
 
   it('should handle all-silence audio gracefully', () => {
-    const silenceThreshold = 0.01;
+    const silenceThreshold = 0.003;
 
     // All silence - no speech detected
-    const energyLevels = [0.005, 0.006, 0.004, 0.007, 0.005];
+    const energyLevels = [0.001, 0.002, 0.002, 0.001, 0.002];
 
     let foundSpeech = false;
     for (const energy of energyLevels) {
@@ -591,10 +591,10 @@ describe('Voice WebSocket Service - Silence Trimming', () => {
   });
 
   it('should handle speech at start (no leading silence)', () => {
-    const silenceThreshold = 0.01;
+    const silenceThreshold = 0.003;
 
     // Speech starts immediately
-    const energyLevels = [0.12, 0.15, 0.08, 0.005, 0.003];
+    const energyLevels = [0.12, 0.15, 0.08, 0.002, 0.001];
 
     let trimStart = 0;
     for (let i = 0; i < energyLevels.length; i++) {

@@ -54,6 +54,7 @@ export { BrowserService } from './services/core/browser/browser-automation-servi
 export { BugReportService } from './services/bug/bug-report-service';
 export { BugReportStorageService } from './services/bug/bug-report-storage-service';
 export { ContainerBackendManager } from './services/core/container-service';
+export { HomeAssistantService } from './services/core/home-assistant-service';
 export { WindowRecordingService } from './services/core/window';
 export { DesktopService } from './services/core/desktop-automation-service';
 export { DesktopAppSecurityService } from './services/core/desktop/desktop-app-security-service';

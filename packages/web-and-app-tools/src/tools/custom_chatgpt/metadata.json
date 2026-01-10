@@ -111,37 +111,5 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
-  "sampleUtterances": [
-    {
-      "utterance": "ask {prompt} on chatgpt",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "chatgpt {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "open chatgpt",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "open chatgpt.com",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "go to chatgpt",
-      "fixedInputs": {
-        "action": "open"
-      }
-    }
-  ],
   "website": "chatgpt.com"
 }

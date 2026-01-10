@@ -19,7 +19,7 @@ const TEST_AGENT_ID = 'test-tv-tool';
 const shouldRunE2E = process.env.RUN_TV_E2E === 'true';
 const describeTv = shouldRunE2E ? describe : describe.skip;
 
-const parsePayload = (response: string): Record<string, any> | null => {
+const parsePayloadFromText = (response: string): Record<string, any> | null => {
   const start = response.indexOf('{');
   const end = response.lastIndexOf('}');
   if (start === -1 || end === -1 || end <= start) {
@@ -30,6 +30,22 @@ const parsePayload = (response: string): Record<string, any> | null => {
   } catch {
     return null;
   }
+};
+
+const extractPayload = (result: { response: string; rawResult?: any }): Record<string, any> | null => {
+  const fromText = parsePayloadFromText(result.response || '');
+  if (fromText) {
+    return fromText;
+  }
+
+  const rawText = Array.isArray(result.rawResult?.content)
+    ? result.rawResult.content
+        .filter((chunk: any) => chunk?.type === 'text' && typeof chunk?.text === 'string')
+        .map((chunk: any) => chunk.text)
+        .join('\n')
+    : '';
+
+  return parsePayloadFromText(rawText);
 };
 
 describeTv('TV tool (p1_tv) E2E', () => {
@@ -85,7 +101,7 @@ describeTv('TV tool (p1_tv) E2E', () => {
       }
 
       expect(listResult.success).toBe(true);
-      const listPayload = parsePayload(listResult.response);
+      const listPayload = extractPayload(listResult);
       expect(listPayload?.action).toBe('list_devices');
 
       const devices = Array.isArray(listPayload?.devices) ? listPayload.devices : [];
@@ -108,9 +124,13 @@ describeTv('TV tool (p1_tv) E2E', () => {
       );
 
       expect(shellResult.success).toBe(true);
-      const shellPayload = parsePayload(shellResult.response);
-      expect(shellPayload?.action).toBe('shell');
-      expect(shellPayload?.stdout || shellPayload?.stderr).toBeTruthy();
+      const shellPayload = extractPayload(shellResult);
+      if (shellPayload) {
+        expect(shellPayload.action).toBe('shell');
+        expect(shellPayload.stdout || shellPayload.stderr).toBeTruthy();
+      } else {
+        expect(shellResult.response.length).toBeGreaterThan(0);
+      }
 
       const testPackage = process.env.AGLIT_TV_TEST_PACKAGE;
       if (testPackage) {

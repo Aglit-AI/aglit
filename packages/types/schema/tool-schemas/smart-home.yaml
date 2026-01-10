@@ -1,0 +1,207 @@
+p1_smart_home:
+  displayName: Smart Home (Home Assistant)
+  description: Control Home Assistant locally (default http://localhost:8123) to list devices and call services.
+  categories: [Smart Home, Home Assistant, Automation]
+  inputSchema:
+    type: object
+    oneOf:
+      - properties:
+          action:
+            const: configure
+          baseUrl:
+            type: string
+            description: Base URL for Home Assistant (default http://localhost:8123).
+          accessToken:
+            type: string
+            description: Long-lived access token for Home Assistant API.
+        required: [action]
+      - properties:
+          action:
+            const: get_config
+        required: [action]
+      - properties:
+          action:
+            const: status
+        required: [action]
+      - properties:
+          action:
+            const: list_devices
+          cursor:
+            type: string
+            description: Pagination cursor from a previous response.
+          limit:
+            type: number
+            description: Max devices to return (default 25).
+        required: [action]
+      - properties:
+          action:
+            const: list_discovered
+        required: [action]
+      - properties:
+          action:
+            const: call_service
+          domain:
+            type: string
+            description: Home Assistant service domain (e.g. light).
+          service:
+            type: string
+            description: Service name (e.g. turn_on).
+          entityId:
+            type: string
+            description: Single entity ID to target.
+          entityIds:
+            type: array
+            description: Multiple entity IDs to target.
+            items:
+              type: string
+          data:
+            type: object
+            description: Service payload data (brightness, color, etc.).
+            additionalProperties: true
+        required: [action, domain, service]
+    discriminator:
+      propertyName: action
+  outputSchema:
+    type: object
+    oneOf:
+      - properties:
+          action:
+            const: configure
+          success:
+            type: boolean
+          baseUrl:
+            type: string
+          hasToken:
+            type: boolean
+          message:
+            type: string
+        required: [action, success, baseUrl, hasToken]
+      - properties:
+          action:
+            const: get_config
+          success:
+            type: boolean
+          baseUrl:
+            type: string
+          hasToken:
+            type: boolean
+        required: [action, success, baseUrl, hasToken]
+      - properties:
+          action:
+            const: status
+          success:
+            type: boolean
+          baseUrl:
+            type: string
+          status:
+            type: object
+            additionalProperties: true
+        required: [action, success, baseUrl, status]
+      - properties:
+          action:
+            const: list_devices
+          success:
+            type: boolean
+          baseUrl:
+            type: string
+          nextCursor:
+            type: string
+          devices:
+            type: array
+            items:
+              $ref: '#/$defs/SmartHomeDeviceSummary'
+        required: [action, success, baseUrl, devices]
+      - properties:
+          action:
+            const: list_discovered
+          success:
+            type: boolean
+          baseUrl:
+            type: string
+          discoveredFlows:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+        required: [action, success, baseUrl, discoveredFlows]
+      - properties:
+          action:
+            const: call_service
+          success:
+            type: boolean
+          baseUrl:
+            type: string
+          domain:
+            type: string
+          service:
+            type: string
+          result:
+            type: array
+            items:
+              $ref: '#/$defs/SmartHomeEntityState'
+          message:
+            type: string
+        required: [action, success, baseUrl, domain, service, result]
+    discriminator:
+      propertyName: action
+  $defs:
+    SmartHomeEntityState:
+      type: object
+      properties:
+        entity_id:
+          type: string
+        state:
+          type: string
+        attributes:
+          type: object
+          additionalProperties: true
+        last_changed:
+          type: string
+        last_updated:
+          type: string
+      required: [entity_id, state]
+    SmartHomeDeviceSummary:
+      type: object
+      properties:
+        device_id:
+          type: string
+        name:
+          type: string
+        manufacturer:
+          type: string
+        model:
+          type: string
+        entities:
+          type: array
+          items:
+            $ref: '#/$defs/SmartHomeEntitySummary'
+        recommended:
+          type: array
+          items:
+            $ref: '#/$defs/SmartHomeRecommendedService'
+      required: [device_id, name, entities, recommended]
+    SmartHomeEntitySummary:
+      type: object
+      properties:
+        entity_id:
+          type: string
+        domain:
+          type: string
+        state:
+          type: string
+        capabilities:
+          type: object
+          additionalProperties: true
+      required: [entity_id, domain, state]
+    SmartHomeRecommendedService:
+      type: object
+      properties:
+        domain:
+          type: string
+        service:
+          type: string
+        fields:
+          type: array
+          items:
+            type: string
+      required: [domain, service, fields]

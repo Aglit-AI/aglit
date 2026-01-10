@@ -575,6 +575,7 @@ import {
   DesktopService,
   DynamicClientRegistry,
   EvaluationStorageService,
+  HomeAssistantService,
   killProviderInvocation,
   LiveStreamEventStore,
   OAuthCredentialService,
@@ -2322,6 +2323,18 @@ async function initializeServices() {
       container.registerInstance('SystemSettingsService', systemSettingsService);
       container.registerInstance(SystemSettingsService, systemSettingsService);
 
+      const homeAssistantService =
+        container.resolve<HomeAssistantService>(HomeAssistantService);
+      container.registerInstance('HomeAssistantService', homeAssistantService);
+      container.registerInstance(HomeAssistantService, homeAssistantService);
+      try {
+        const settings = await systemSettingsService.getSettings();
+        await homeAssistantService.ensureRunning(settings?.smartHomeSettings?.baseUrl);
+        console.log('✅ Home Assistant service initialized');
+      } catch (error) {
+        console.warn('⚠️ [HomeAssistant] Failed to start Home Assistant:', error);
+      }
+
       // Initialize and register BrowserProvider (depends on BrowserService and BrowserProfileService)
       const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
       container.registerInstance('BrowserProvider', browserProvider);
@@ -2923,6 +2936,13 @@ async function initializeServices() {
             '⚠️ [App] Failed to shutdown remote access service:',
             error instanceof Error ? error.message : error
           );
+        }
+
+        try {
+          const homeAssistantService = container.resolve(HomeAssistantService);
+          await homeAssistantService.stop();
+        } catch (error) {
+          console.warn('⚠️ [App] Failed to stop Home Assistant:', error);
         }
 
         stopSdkXpcBroker();

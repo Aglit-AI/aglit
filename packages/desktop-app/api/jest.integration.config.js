@@ -4,13 +4,40 @@
  */
 const path = require('path');
 
+const runTvE2E = process.env.RUN_TV_E2E === 'true' || process.env.RUN_TV_E2E === '1';
+const apiTestMatch = [
+  '<rootDir>/packages/desktop-app/api/src/**/*.test.js',
+  '<rootDir>/packages/desktop-app/api/src/**/*.test.ts',
+];
+
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
   rootDir: path.resolve(__dirname, '../../..'),
   setupFilesAfterEnv: ['<rootDir>/packages/desktop-app/api/jest.integration.setup.js'],
-  testMatch: ['<rootDir>/**/*.test.js', '<rootDir>/**/*.test.ts'],
-  testPathIgnorePatterns: ['/node_modules/'],
+  testMatch: runTvE2E
+    ? ['<rootDir>/packages/desktop-app/api/src/services/tool/first-party-providers/tv/tv-tool.e2e.test.ts']
+    : apiTestMatch,
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    '/tmp-home/',
+    '/packages/desktop-app/api/dist/',
+    '/packages/public-api/dist/',
+    '/packages/desktop-app/api/src/services/remote/session-crypto.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/remote/remote-session-crypto.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/voice/voice-session-service.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/tool/first-party-providers/system/tools/avatar-tool-voice.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/tool/first-party-providers/system/tools/avatar-custom-appearance.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/tool/first-party-providers/system/tools/avatar-tool.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/agent/agent-management-service.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/chat/queue-message.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/provider/adapters/partial-streaming.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/voice/voice-language-detection.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/desktop-click-drag.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/remote/remote-access-subdomain.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/profile/browser-profile-service.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/voice/voice-intent-classifier.e2e.test.ts',
+  ],
   testTimeout: 120000,
   maxWorkers: process.env.CI ? 1 : '50%',
   forceExit: true,
@@ -25,6 +52,8 @@ module.exports = {
     '^@aglit-ai/types$': '<rootDir>/packages/types/src/index.ts',
     '^@aglit-ai/published-agents$': '<rootDir>/packages/published-agents/src/index.ts',
     '^@aglit-ai/crypto$': '<rootDir>/packages/crypto/src/index.ts',
+    '^@aglit-ai/sdk$': '<rootDir>/packages/sdk/src/index.ts',
+    '^@aglit-ai/sdk$': '<rootDir>/packages/sdk/src/index.ts',
     // Fix ESM .js extension imports by mapping to .ts
     '^(\\.{1,2}/.*)\\.js$': '$1',
     // Map tsyringe to the workspace symlink

@@ -29,6 +29,10 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'moonshine_streaming_worker.py'),
   },
   {
+    source: path.join(packageDir, 'api', 'scripts', 'home_assistant_provision.py'),
+    target: path.join(runtimeScriptsDir, 'home_assistant_provision.py'),
+  },
+  {
     source: path.join(packageDir, 'electron', 'splash.html'),
     target: path.join(packageDir, 'dist-electron', 'desktop-app', 'electron', 'splash.html'),
   },
