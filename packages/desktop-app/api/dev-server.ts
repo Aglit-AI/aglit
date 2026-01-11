@@ -16,9 +16,11 @@ import 'reflect-metadata';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import { WebSocketServer } from 'ws';
 import express, { type Express } from 'express';
 import chokidar from 'chokidar';
+import { startLocalSdkServer, stopLocalSdkServer, type LocalSdkServerHandle } from './src/services/sdk/local-sdk-server';
 
 const SERVER_PORT = Number(process.env.SERVER_PORT || 49117);
 // Always bind to 0.0.0.0 in dev to avoid IPv4/IPv6 issues
@@ -28,14 +30,72 @@ const SERVER_HOST = '0.0.0.0';
 // Disable container prewarming in HMR mode (no Podman required for API dev)
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 const API_SRC_DIR = path.resolve(__dirname, 'src');
+const userDataPath = process.env.AGLIT_USER_DATA_PATH || path.join(os.homedir(), '.aglit-ai-dev');
+const apiIpcDir = process.env.AGLIT_API_SDK_IPC_DIR || path.join(userDataPath, 'ipc-api');
+const apiIpcConfigPath =
+  process.env.AGLIT_API_SDK_IPC_CONFIG_PATH || path.join(apiIpcDir, 'sdk-ipc.json');
+
+process.env.AGLIT_API_SDK_IPC_DIR = apiIpcDir;
+process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = apiIpcConfigPath;
+process.env.AGLIT_SDK_IPC_DIR = process.env.AGLIT_SDK_IPC_DIR || apiIpcDir;
+process.env.AGLIT_SDK_IPC_CONFIG_PATH =
+  process.env.AGLIT_SDK_IPC_CONFIG_PATH || apiIpcConfigPath;
+if (process.platform === 'darwin' && process.env.AGLIT_API_SDK_USE_XPC !== '1') {
+  process.env.AGLIT_SDK_XPC_ONLY = '0';
+}
 
 let httpServer: http.Server;
 let wss: WebSocketServer;
 let cachedServices: any = null;
+let localSdkServer: LocalSdkServerHandle | null = null;
 
 // Wrapper app that delegates to the current inner app
 const wrapperApp = express();
 let innerApp: Express | null = null;
+
+class RouterHotSwapRegistry {
+  private handlers = new Map<string, any>();
+
+  wrapRouter(path: string, router: any, _name: string) {
+    this.handlers.set(path, router);
+    return (req: any, res: any, next: any) => {
+      const handler = this.handlers.get(path);
+      if (!handler) {
+        return next();
+      }
+      return handler(req, res, next);
+    };
+  }
+
+  swapRouter(path: string, router: any) {
+    this.handlers.set(path, router);
+  }
+}
+
+const routerHotSwap = new RouterHotSwapRegistry();
+
+const ROUTER_FILE_TO_PATHS: Record<string, string[]> = {
+  'agent-router.ts': ['/agents', '/api/agents'],
+  'user-tools-router.ts': ['/user'],
+  'tool-providers-router.ts': ['/tool-providers'],
+  'user-oauth-router.ts': ['/oauth'],
+  'subscription-router.ts': ['/subscriptions'],
+  'user-settings-router.ts': ['/user/settings'],
+  'public-api-router.ts': ['/public'],
+  'remote-user-access-router.ts': ['/remote-user-access'],
+  'push-notification-router.ts': ['/me/push'],
+  'system-router.ts': ['/system'],
+  'remote-access-management-router.ts': ['/remote-access'],
+  'setup-router.ts': ['/system/setup', '/setup'],
+  'desktop-session-router.ts': ['/desktop-sessions'],
+  'chats-router.ts': ['/chats'],
+  'bug-report-router.ts': ['/bug-reports'],
+  'session-assets-router.ts': ['/session-assets'],
+  'session-live-stream-router.ts': ['/session-live-streams'],
+  'terminal-sessions-router.ts': ['/terminal/sessions'],
+  'gemini-router.ts': ['/gemini'],
+  'performance-metrics-router.ts': ['/performance'],
+};
 
 // Health endpoint that responds immediately (before full app loads)
 // This allows Electron to detect the API is starting
@@ -86,6 +146,31 @@ function clearApiCache() {
   return toDelete.length;
 }
 
+function clearApiCacheForPaths(paths: string[]): number {
+  if (!paths.length) {
+    return 0;
+  }
+
+  const normalized = paths.map(entry => entry.replace(/\\/g, '/'));
+  const toDelete: string[] = [];
+
+  for (const key of Object.keys(require.cache)) {
+    if (!key.includes('/api/src/')) {
+      continue;
+    }
+
+    if (normalized.some(entry => key.includes(entry))) {
+      toDelete.push(key);
+    }
+  }
+
+  for (const key of toDelete) {
+    delete require.cache[key];
+  }
+
+  return toDelete.length;
+}
+
 async function startDevServer() {
   console.log('[HMR Dev] Starting...');
 
@@ -123,14 +208,20 @@ async function startDevServer() {
   });
 
   let reloadTimeout: NodeJS.Timeout | null = null;
+  const pendingChanges = new Set<string>();
 
   watcher.on('change', (file) => {
     const relative = path.relative(API_SRC_DIR, file);
     console.log(`[HMR] 🔄 ${relative}`);
+    pendingChanges.add(file.replace(/\\/g, '/'));
 
     // Debounce rapid changes
     if (reloadTimeout) clearTimeout(reloadTimeout);
-    reloadTimeout = setTimeout(() => reloadApp(), 100);
+    reloadTimeout = setTimeout(() => {
+      const changes = Array.from(pendingChanges);
+      pendingChanges.clear();
+      void reloadFromChanges(changes);
+    }, 100);
   });
 
   console.log('[HMR Dev] ✅ Ready - edit api/src/* for fast reload');
@@ -138,22 +229,34 @@ async function startDevServer() {
 
 async function loadApp(isInitial: boolean = false) {
   const startTime = Date.now();
+  const skipWarmup = process.env.AGLIT_API_HMR_SKIP_WARMUP !== 'false';
 
   try {
     if (isInitial) {
       console.log('[HMR] Bootstrapping services (first time only)...');
       const { bootstrapServices } = require('./src/bootstrap');
-      cachedServices = await bootstrapServices({ skipWarmup: false });
+      cachedServices = await bootstrapServices({ skipWarmup });
       console.log('[HMR] ✅ Services ready');
     }
 
     // Create fresh Express app with cached services
     const { createApp } = require('./src/server');
-    innerApp = await createApp(cachedServices);
+    innerApp = await createApp(cachedServices, { hotSwap: routerHotSwap });
 
     // Initialize voice WebSocket
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
+
+    if (isInitial) {
+      try {
+        localSdkServer = startLocalSdkServer();
+        if (localSdkServer?.config?.endpoint) {
+          console.log(`[HMR] 🔐 Local SDK IPC ready at ${localSdkServer.config.endpoint}`);
+        }
+      } catch (error) {
+        console.warn('[HMR] ⚠️ Local SDK IPC server failed to start:', error);
+      }
+    }
 
     const duration = Date.now() - startTime;
     console.log(`[HMR] ✅ ${isInitial ? 'Loaded' : 'Reloaded'} in ${duration}ms`);
@@ -172,7 +275,23 @@ async function reloadApp() {
 
     // Reload the app (services stay cached)
     const { createApp } = require('./src/server');
-    innerApp = await createApp(cachedServices);
+    innerApp = await createApp(cachedServices, { hotSwap: routerHotSwap });
+
+    if (localSdkServer?.config?.transport === 'xpc') {
+      const forceXpc = process.env.AGLIT_SDK_XPC_ONLY?.trim() === '1';
+      const shouldPreferSocket = !forceXpc && process.env.NODE_ENV !== 'production';
+      if (shouldPreferSocket) {
+        try {
+          stopLocalSdkServer(localSdkServer.server);
+          localSdkServer = startLocalSdkServer();
+          if (localSdkServer?.config?.endpoint) {
+            console.log(`[HMR] 🔐 Local SDK IPC reloaded at ${localSdkServer.config.endpoint}`);
+          }
+        } catch (error) {
+          console.warn('[HMR] ⚠️ Local SDK IPC server failed to restart:', error);
+        }
+      }
+    }
 
     const duration = Date.now() - startTime;
     console.log(`[HMR] ✅ Reloaded in ${duration}ms`);
@@ -182,12 +301,126 @@ async function reloadApp() {
   }
 }
 
+async function reloadRouters(changedFiles: string[]): Promise<boolean> {
+  const routerFiles = changedFiles.filter(file => file.includes('/routers/'));
+  if (!routerFiles.length) {
+    return false;
+  }
+
+  const clearCount = clearApiCacheForPaths(routerFiles);
+  console.log(`[HMR] Cleared ${clearCount} cached router modules`);
+
+  try {
+    const { buildRouterFactories } = require('./src/server');
+    const entries = buildRouterFactories(cachedServices);
+    const entryByPath = new Map<string, any>();
+    entries.forEach((entry: any) => {
+      entryByPath.set(entry.path, entry);
+      if (entry.aliases) {
+        entry.aliases.forEach((alias: string) => entryByPath.set(alias, entry));
+      }
+    });
+
+    const builtRouters = new Map<any, any>();
+    const swappedPaths: string[] = [];
+
+    for (const file of routerFiles) {
+      const basename = path.basename(file);
+      const paths = ROUTER_FILE_TO_PATHS[basename];
+      if (!paths) {
+        return false;
+      }
+
+      for (const routerPath of paths) {
+        const entry = entryByPath.get(routerPath);
+        if (!entry) {
+          return false;
+        }
+
+        let router = builtRouters.get(entry);
+        if (!router) {
+          router = entry.build();
+          builtRouters.set(entry, router);
+        }
+
+        routerHotSwap.swapRouter(routerPath, router);
+        swappedPaths.push(routerPath);
+      }
+    }
+
+    if (swappedPaths.length > 0) {
+      console.log(`[HMR] ✅ Swapped routers: ${swappedPaths.join(', ')}`);
+      return true;
+    }
+  } catch (error) {
+    console.error('[HMR] ❌ Router reload failed:', error);
+  }
+
+  return false;
+}
+
+async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
+  const toolFiles = changedFiles.filter(file =>
+    file.includes('/services/tool/first-party-providers/')
+  );
+  if (!toolFiles.length) {
+    return false;
+  }
+
+  const clearCount = clearApiCacheForPaths(toolFiles);
+  console.log(`[HMR] Cleared ${clearCount} cached tool modules`);
+
+  try {
+    const toolsProviderService = cachedServices?.toolsProviderService;
+    if (!toolsProviderService?.reloadFirstPartyProvidersForPaths) {
+      return false;
+    }
+
+    const reloaded = await toolsProviderService.reloadFirstPartyProvidersForPaths(toolFiles);
+    if (reloaded.length > 0) {
+      console.log(`[HMR] ✅ Reloaded tool providers: ${reloaded.join(', ')}`);
+      return true;
+    }
+  } catch (error) {
+    console.error('[HMR] ❌ Tool provider reload failed:', error);
+  }
+
+  return false;
+}
+
+async function reloadFromChanges(changedFiles: string[]) {
+  const startTime = Date.now();
+
+  const routerHandled = await reloadRouters(changedFiles);
+  const toolHandled = await reloadFirstPartyTools(changedFiles);
+
+  const unhandled = changedFiles.filter(file => {
+    const isRouter = file.includes('/routers/');
+    const isTool = file.includes('/services/tool/first-party-providers/');
+    return !isRouter && !isTool;
+  });
+
+  if (unhandled.length > 0) {
+    await reloadApp();
+    return;
+  }
+
+  if (!routerHandled && !toolHandled) {
+    await reloadApp();
+    return;
+  }
+
+  const duration = Date.now() - startTime;
+  console.log(`[HMR] ✅ Granular reload finished in ${duration}ms`);
+}
+
 // Graceful shutdown
 async function shutdown() {
   console.log('[HMR Dev] Shutting down...');
   if (cachedServices?.taskScheduler) {
     cachedServices.taskScheduler.stop();
   }
+  stopLocalSdkServer(localSdkServer?.server ?? null);
   httpServer?.close();
   process.exit(0);
 }

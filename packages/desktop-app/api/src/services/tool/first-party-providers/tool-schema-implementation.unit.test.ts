@@ -52,8 +52,10 @@ const EXPECTED_TOOL_IDS = [
   'p1_task', // task management
   'p1_todo', // todo operations
   'p1_tool', // tool discovery/execution
+  // Device tools (3)
   'p1_smart_home', // smart home control
   'p1_tv', // TV provider
+  'p1_printers', // printer provider
 
   // Terminal tools (2)
   'p1_terminal', // terminal operations
@@ -73,13 +75,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 35 first-party tools', () => {
+  it('verifies the schema has exactly 36 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(35);
+    expect(firstPartyIds.length).toBe(36);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 

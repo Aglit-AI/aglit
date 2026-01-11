@@ -58,6 +58,8 @@ const externalModules = [
   'detect-libc',
   'onnxruntime-node',
   '@xenova/transformers',
+  '@aglit-ai/sdk',
+  '@aglit-ai/sdk/dist/ipc-client',
 ];
 
 if (!shouldBundleRobotjs) {

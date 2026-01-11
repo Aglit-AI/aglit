@@ -46,7 +46,6 @@ import { container } from 'tsyringe';
 import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
 import { BugReportService } from './services/bug/bug-report-service';
-import { ChatOrchestratorService } from './services/chat/chat-orchestrator-service';
 
 const DEFAULT_SERVER_PORT = 49117;
 
@@ -64,10 +63,124 @@ export interface ServerInstance {
   close: () => Promise<void>;
 }
 
+export interface RouterHotSwap {
+  wrapRouter: (path: string, router: any, name: string) => any;
+}
+
+export interface RouterFactoryEntry {
+  path: string;
+  name: string;
+  aliases?: string[];
+  build: () => any;
+}
+
+export function buildRouterFactories(services: BootstrapResult): RouterFactoryEntry[] {
+  const {
+    agentManagementService,
+    toolsProviderService,
+    toolMetricsService,
+    oauthManager,
+    storageManager,
+    remoteAccessService,
+    chatHistoryService,
+    conversationSearchService,
+    userInformationService,
+    pushNotificationService,
+    desktopService,
+    desktopCapturerService,
+    terminalService,
+  } = services;
+
+  // Resolve additional services from container
+  const liveStreamEventStore = container.resolve<LiveStreamEventStore>(LiveStreamEventStore);
+  const liveStreamStateService = container.resolve<StreamStateRepository>('StreamStateRepository');
+  const bugReportService = container.resolve(BugReportService);
+
+  const buildAgentRouter = () => createAgentRouter({ agentManagementService }, { prefix: 'agents' });
+  const buildUserRouter = () =>
+    createUserRouter({ oauthManager, toolsProviderService, toolMetricsService }, { prefix: 'user' });
+  const buildToolProvidersRouter = () =>
+    createToolProvidersRouter({ toolsProviderService }, { prefix: 'tool-providers' });
+  const buildOauthRouter = () => createUserOAuthRouter({ storageManager });
+  const buildSubscriptionRouter = () => createSubscriptionRouter({ storageManager });
+  const buildUserSettingsRouter = () =>
+    createUserSettingsRouter({ userService: userInformationService, storageManager });
+  const buildPublicApiRouter = () =>
+    createPublicApiRouter({
+      agentManagementService,
+      sessionsService: chatHistoryService,
+      conversationSearchService,
+      userService: userInformationService,
+      storageManager,
+      remoteAccessService,
+    });
+  const buildRemoteUserAccessRouter = () =>
+    createRemoteUserAccessRouter({
+      agentManagementService,
+      sessionsService: chatHistoryService,
+      userService: userInformationService,
+      storageManager,
+      remoteAccessService,
+    });
+  const buildPushNotificationRouter = () =>
+    createPushNotificationRouter({
+      userService: userInformationService,
+      storageManager,
+      pushNotificationService,
+    });
+  const buildSystemRouter = () => createSystemRouter({ storageManager });
+  const buildRemoteAccessRouter = () => createRemoteAccessManagementRouter();
+  const buildSetupRouter = () => createSetupRouter({ enableSetupAPI: true });
+  const buildDesktopSessionRouter = () =>
+    createDesktopSessionRouter({ desktopService, desktopCapturerService });
+  const buildChatsRouter = () => createChatsRouter();
+  const buildBugReportRouter = () => createBugReportRouter({ bugReportService, storageManager });
+  const buildSessionAssetsRouter = () =>
+    createSessionAssetsRouter({ storageManager }, { prefix: 'session-assets' });
+  const buildSessionLiveStreamRouter = () =>
+    createSessionLiveStreamRouter(
+      { liveStreamEventStore, liveStreamStateService, terminalService },
+      { prefix: 'session-live-streams' }
+    );
+  const buildTerminalSessionsRouter = () => createTerminalSessionsRouter({ terminalService });
+  const buildGeminiRouter = () => createGeminiRouter();
+  const buildPerformanceMetricsRouter = () => createPerformanceMetricsRouter();
+
+  return [
+    { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
+    { path: '/user/settings', name: 'User Settings', build: buildUserSettingsRouter },
+    { path: '/user', name: 'User', build: buildUserRouter },
+    { path: '/oauth', name: 'OAuth', build: buildOauthRouter },
+    { path: '/subscriptions', name: 'Subscription', build: buildSubscriptionRouter },
+    { path: '/public', name: 'Public API', build: buildPublicApiRouter },
+    { path: '/remote-user-access', name: 'Remote User Access', build: buildRemoteUserAccessRouter },
+    { path: '/me/push', name: 'Push Notifications', build: buildPushNotificationRouter },
+    { path: '/system/setup', name: 'Setup', aliases: ['/setup'], build: buildSetupRouter },
+    { path: '/system', name: 'System', build: buildSystemRouter },
+    { path: '/remote-access', name: 'Remote Access', build: buildRemoteAccessRouter },
+    { path: '/desktop-sessions', name: 'Desktop Session', build: buildDesktopSessionRouter },
+    { path: '/chats', name: 'Chats', build: buildChatsRouter },
+    { path: '/bug-reports', name: 'Bug Reports', build: buildBugReportRouter },
+    { path: '/session-assets', name: 'Session Assets', build: buildSessionAssetsRouter },
+    {
+      path: '/session-live-streams',
+      name: 'Session Live Streams',
+      build: buildSessionLiveStreamRouter,
+    },
+    { path: '/tool-providers', name: 'Tool Providers', build: buildToolProvidersRouter },
+    { path: '/gemini', name: 'Gemini', build: buildGeminiRouter },
+    { path: '/terminal/sessions', name: 'Terminal Sessions', build: buildTerminalSessionsRouter },
+    { path: '/performance', name: 'Performance Metrics', build: buildPerformanceMetricsRouter },
+  ];
+}
+
 /**
  * Create and configure the Express application.
  */
-export async function createApp(services: BootstrapResult): Promise<Express> {
+export async function createApp(
+  services: BootstrapResult,
+  options: { hotSwap?: RouterHotSwap } = {}
+): Promise<Express> {
   const app = express();
 
   const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true';
@@ -138,114 +251,11 @@ export async function createApp(services: BootstrapResult): Promise<Express> {
     });
   });
 
-  // Create routers with services
-  const {
-    agentManagementService,
-    toolsProviderService,
-    toolMetricsService,
-    oauthManager,
-    storageManager,
-    remoteAccessService,
-    chatHistoryService,
-    conversationSearchService,
-    userInformationService,
-    pushNotificationService,
-    desktopService,
-    desktopCapturerService,
-    terminalService,
-  } = services;
-
-  // Resolve additional services from container
-  const sessionOrchestratorService = container.resolve(ChatOrchestratorService);
-  const liveStreamEventStore = container.resolve<LiveStreamEventStore>(LiveStreamEventStore);
-  const liveStreamStateService = container.resolve<StreamStateRepository>('StreamStateRepository');
-  const bugReportService = container.resolve(BugReportService);
-
-  // Create routers
-  const agentRouter = createAgentRouter(
-    { agentManagementService },
-    { prefix: 'agents' }
-  );
-
-  const userRouter = createUserRouter(
-    { oauthManager, toolsProviderService, toolMetricsService },
-    { prefix: 'user' }
-  );
-
-  const toolProvidersRouter = createToolProvidersRouter(
-    { toolsProviderService },
-    { prefix: 'tool-providers' }
-  );
-
-  const oauthRouter = createUserOAuthRouter({ storageManager });
-  const subscriptionRouter = createSubscriptionRouter({ storageManager });
-
-  const userSettingsRouter = createUserSettingsRouter({
-    userService: userInformationService,
-    storageManager,
-  });
-
-  const publicApiRouter = createPublicApiRouter({
-    agentManagementService,
-    sessionsService: chatHistoryService,
-    conversationSearchService,
-    userService: userInformationService,
-    storageManager,
-    remoteAccessService,
-  });
-
-  const remoteUserAccessRouter = createRemoteUserAccessRouter({
-    agentManagementService,
-    sessionsService: chatHistoryService,
-    userService: userInformationService,
-    storageManager,
-    remoteAccessService,
-  });
-
-  const pushNotificationRouter = createPushNotificationRouter({
-    userService: userInformationService,
-    storageManager,
-    pushNotificationService,
-  });
-
-  const systemRouter = createSystemRouter({ storageManager });
-  const remoteAccessRouter = createRemoteAccessManagementRouter();
-  const setupRouter = createSetupRouter({ enableSetupAPI: true });
-
-  const desktopSessionRouter = createDesktopSessionRouter({
-    desktopService,
-    desktopCapturerService,
-  });
-
-  const chatsRouter = createChatsRouter();
-
-  const bugReportRouter = createBugReportRouter({
-    bugReportService,
-    storageManager,
-  });
-
-  const sessionAssetsRouter = createSessionAssetsRouter(
-    { storageManager },
-    { prefix: 'session-assets' }
-  );
-
-  const sessionLiveStreamRouter = createSessionLiveStreamRouter(
-    {
-      liveStreamEventStore,
-      liveStreamStateService,
-      terminalService,
-    },
-    { prefix: 'session-live-streams' }
-  );
-
-  const terminalSessionsRouter = createTerminalSessionsRouter({ terminalService });
-  const geminiRouter = createGeminiRouter();
-  const performanceMetricsRouter = createPerformanceMetricsRouter();
-
   // Helper to mount routers with validation
   const mountRouter = (path: string, router: any, name: string) => {
     if (typeof router === 'function') {
-      app.use(path, router);
+      const handler = options.hotSwap?.wrapRouter(path, router, name) ?? router;
+      app.use(path, handler);
       console.log(`[API] Mounted ${name} router at ${path}`);
     } else {
       console.error(`[API] Invalid ${name} router - not a function`);
@@ -254,28 +264,14 @@ export async function createApp(services: BootstrapResult): Promise<Express> {
   };
 
   // Mount all routers
-  mountRouter('/agents', agentRouter, 'Agents');
-  mountRouter('/api/agents', agentRouter, 'Agents (API compat)');
-  mountRouter('/user/settings', userSettingsRouter, 'User Settings');
-  mountRouter('/user', userRouter, 'User');
-  mountRouter('/oauth', oauthRouter, 'OAuth');
-  mountRouter('/subscriptions', subscriptionRouter, 'Subscription');
-  mountRouter('/public', publicApiRouter, 'Public API');
-  mountRouter('/remote-user-access', remoteUserAccessRouter, 'Remote User Access');
-  mountRouter('/me/push', pushNotificationRouter, 'Push Notifications');
-  mountRouter('/system/setup', setupRouter, 'Setup');
-  mountRouter('/setup', setupRouter, 'Setup (Legacy)');
-  mountRouter('/system', systemRouter, 'System');
-  mountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
-  mountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
-  mountRouter('/chats', chatsRouter, 'Chats');
-  mountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
-  mountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
-  mountRouter('/session-live-streams', sessionLiveStreamRouter, 'Session Live Streams');
-  mountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
-  mountRouter('/gemini', geminiRouter, 'Gemini');
-  mountRouter('/terminal/sessions', terminalSessionsRouter, 'Terminal Sessions');
-  mountRouter('/performance', performanceMetricsRouter, 'Performance Metrics');
+  const routerFactories = buildRouterFactories(services);
+  routerFactories.forEach(entry => {
+    const router = entry.build();
+    mountRouter(entry.path, router, entry.name);
+    entry.aliases?.forEach(alias => {
+      mountRouter(alias, router, `${entry.name} (alias)`);
+    });
+  });
 
   // Register global IPC handler (for compatibility with existing code)
   BaseRouter.registerGlobalIPCHandler();

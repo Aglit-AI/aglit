@@ -1,0 +1,132 @@
+p1_printers:
+  displayName: Printers
+  description: List printers and submit print jobs via system printing services (CUPS on macOS/Linux, PrintManagement on Windows).
+  categories: [Printers, Devices]
+  inputSchema:
+    type: object
+    oneOf:
+      - properties:
+          action:
+            const: list_printers
+          includeOffline:
+            type: boolean
+            description: Include offline/paused printers in the results.
+        required: [action]
+      - properties:
+          action:
+            const: print
+          printerId:
+            type: string
+            description: Target printer name/id. Omit to use the system default.
+          filePath:
+            type: string
+            description: Path to the file to print.
+          jobName:
+            type: string
+            description: Optional job name for the print queue.
+          copies:
+            type: integer
+            minimum: 1
+            description: Number of copies to print.
+          duplex:
+            type: string
+            enum: [none, long-edge, short-edge]
+            description: Duplex mode for double-sided printing.
+          color:
+            type: string
+            enum: [color, mono]
+            description: Color or monochrome mode.
+          quality:
+            type: string
+            enum: [draft, normal, high]
+            description: Print quality preset.
+          dpi:
+            type: integer
+            minimum: 75
+            description: Output resolution in DPI.
+          paperSize:
+            type: string
+            description: Paper size name (e.g., Letter, A4).
+          orientation:
+            type: string
+            enum: [portrait, landscape]
+            description: Page orientation.
+          collate:
+            type: boolean
+            description: Collate multiple copies.
+          fitToPage:
+            type: boolean
+            description: Fit content to page.
+          pageRanges:
+            type: string
+            description: Page ranges (e.g., 1-3,5).
+          options:
+            type: object
+            description: Additional platform-specific print options.
+            additionalProperties:
+              type: string
+        required: [action, filePath]
+    discriminator:
+      propertyName: action
+  outputSchema:
+    type: object
+    oneOf:
+      - properties:
+          action:
+            const: list_printers
+          success:
+            type: boolean
+          printers:
+            type: array
+            items:
+              $ref: '#/$defs/PrinterDevice'
+          defaultPrinterId:
+            type: string
+          message:
+            type: string
+        required: [action, success, printers]
+      - properties:
+          action:
+            const: print
+          success:
+            type: boolean
+          printerId:
+            type: string
+          jobId:
+            type: string
+          warnings:
+            type: array
+            items:
+              type: string
+          message:
+            type: string
+        required: [action, success]
+  $defs:
+    PrinterDevice:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+        isDefault:
+          type: boolean
+        driver:
+          type: string
+        location:
+          type: string
+        uri:
+          type: string
+        port:
+          type: string
+        shared:
+          type: boolean
+        online:
+          type: boolean
+        makeAndModel:
+          type: string
+        platform:
+          type: string
+      required: [id, name]

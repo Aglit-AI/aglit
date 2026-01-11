@@ -41,6 +41,10 @@ const PROVIDER_DEFINITIONS = {
     prefix: 'p1_tv',
     description: 'Android TV control over ADB (launch apps, key events, text input)',
   },
+  p1_printers: {
+    prefix: 'p1_printers',
+    description: 'Printer discovery and print job submission',
+  },
   p1_smart_home: {
     prefix: 'p1_smart_home',
     description: 'Smart home control via Home Assistant (list entities, read state, call services)',

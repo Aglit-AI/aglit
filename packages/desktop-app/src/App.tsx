@@ -31,6 +31,7 @@ import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
 import { DevicesPage } from './pages/devices/DevicesPage';
+import { DevicesPrintersPage } from './pages/devices/DevicesPrintersPage';
 import { DevicesSmartHomePage } from './pages/devices/DevicesSmartHomePage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
@@ -1030,6 +1031,11 @@ export default function App() {
                     {currentView === 'devices' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <DevicesPage />
+                      </div>
+                    )}
+                    {currentView === 'devices-printers' && (
+                      <div className="absolute inset-0 animate-page-transition">
+                        <DevicesPrintersPage />
                       </div>
                     )}
                     {currentView === 'devices-smart-home' && (

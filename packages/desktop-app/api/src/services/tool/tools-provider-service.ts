@@ -95,6 +95,18 @@ export class ToolsProviderService {
     return descriptors;
   }
 
+  public invalidateToolCache(): void {
+    this.toolCache = null;
+  }
+
+  public async reloadFirstPartyProvidersForPaths(changedFiles: string[]): Promise<string[]> {
+    const reloaded = await this.firstPartyProvider.reloadProvidersForPaths(changedFiles);
+    if (reloaded.length > 0) {
+      this.invalidateToolCache();
+    }
+    return reloaded;
+  }
+
   async getAllProviderTools(): Promise<ProviderTool[]> {
     this.ensureDependencyInjection();
     if (!this.toolCache) {

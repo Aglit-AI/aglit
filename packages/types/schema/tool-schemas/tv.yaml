@@ -394,7 +394,7 @@ p1_tv:
           type: string
         platform:
           type: string
-          enum: [androidtv, roku]
+          enum: [androidtv, roku, airplay]
         status:
           type: string
         ip:
@@ -413,6 +413,10 @@ p1_tv:
           type: integer
         pairingPort:
           type: integer
+        airplayAvailable:
+          type: boolean
+        airplayName:
+          type: string
         model:
           type: string
         product:
@@ -429,7 +433,7 @@ p1_tv:
           type: string
         platform:
           type: string
-          enum: [androidtv, roku]
+          enum: [androidtv, roku, airplay]
         status:
           type: string
         adbEnabled:
@@ -474,6 +478,10 @@ p1_tv:
           type: integer
         pairingPort:
           type: integer
+        airplayAvailable:
+          type: boolean
+        airplayName:
+          type: string
       required: [id, status, platform, adbEnabled]
     TvScriptStep:
       type: object

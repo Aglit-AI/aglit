@@ -54,6 +54,91 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private toolToProviderId = new Map<string, string>();
 
   private static readonly CORE_CATEGORIES = ['System', 'Browser', 'App', 'Shell'] as const;
+  private static readonly PROVIDER_SPECS: Array<{
+    key: string;
+    matchPaths: string[];
+    loader: ProviderLoader;
+  }> = [
+    {
+      key: 'browser',
+      matchPaths: ['browser'],
+      loader: async () =>
+        (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
+    },
+    {
+      key: 'apple',
+      matchPaths: ['app/apple'],
+      loader: async () => (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
+    },
+    {
+      key: 'desktop',
+      matchPaths: ['desktop'],
+      loader: async () => (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
+    },
+    {
+      key: 'file',
+      matchPaths: ['file'],
+      loader: async () => (await import('./first-party-providers/file/file-provider')).FileProvider,
+    },
+    {
+      key: 'terminal',
+      matchPaths: ['terminal'],
+      loader: async () =>
+        (await import('./first-party-providers/terminal/terminal-provider')).TerminalProvider,
+    },
+    {
+      key: 'agentbuilder',
+      matchPaths: ['system/agent-builder-provider'],
+      loader: async () =>
+        (await import('./first-party-providers/system/agent-builder-provider')).AgentBuilderProvider,
+    },
+    {
+      key: 'chatbuilder',
+      matchPaths: ['system/chat-builder-provider'],
+      loader: async () =>
+        (await import('./first-party-providers/system/chat-builder-provider')).ChatBuilderProvider,
+    },
+    {
+      key: 'system',
+      matchPaths: ['system/system-tools', 'system/tools'],
+      loader: async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
+    },
+    {
+      key: 'modelmanagement',
+      matchPaths: ['model-management'],
+      loader: async () =>
+        (await import('./first-party-providers/model-management/model-management-provider'))
+          .ModelManagementProvider,
+    },
+    {
+      key: 'asset',
+      matchPaths: ['asset'],
+      loader: async () => (await import('./first-party-providers/asset/asset-provider')).AssetProvider,
+    },
+    {
+      key: 'custom',
+      matchPaths: ['custom'],
+      loader: async () =>
+        (await import('./first-party-providers/custom/custom-provider')).CustomProvider,
+    },
+    {
+      key: 'tv',
+      matchPaths: ['tv'],
+      loader: async () => (await import('./first-party-providers/tv/tv-provider')).TvProvider,
+    },
+    {
+      key: 'printers',
+      matchPaths: ['printers'],
+      loader: async () =>
+        (await import('./first-party-providers/printers/printers-provider')).PrintersProvider,
+    },
+    {
+      key: 'smart-home',
+      matchPaths: ['smart-home'],
+      loader: async () =>
+        (await import('./first-party-providers/smart-home/smart-home-provider')).SmartHomeProvider,
+    },
+  ];
   private static readonly PROVIDER_CATEGORY_MAP: Record<
     string,
     (typeof FirstPartyToolsProviderService.CORE_CATEGORIES)[number]
@@ -75,6 +160,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     terminal: 'Shell',
     mobile: 'App',
     tv: 'App',
+    printers: 'App',
     custom: 'System',
     // 'osa-browser': 'Browser', // Removed - OSA browser is now integrated into the unified BrowserProvider
   };
@@ -91,42 +177,10 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   }
 
   private async initializeProviders(): Promise<void> {
-    const providerLoaders: ProviderLoader[] = [
-      async () =>
-        (await import('./first-party-providers/browser/browser-provider')).BrowserProvider,
-      async () => (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
-      async () =>
-        (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
-      async () => (await import('./first-party-providers/file/file-provider')).FileProvider,
-      // Temporarily disable mobile tools until the mobile stack is ready again.
-      // async () =>
-      //   (await import('./first-party-providers/mobile/mobile-provider')).MobileProvider,
-      async () =>
-        (await import('./first-party-providers/terminal/terminal-provider')).TerminalProvider,
-      async () =>
-        (await import('./first-party-providers/system/agent-builder-provider'))
-          .AgentBuilderProvider,
-      // Profile builder providers removed - tools now consolidated in SystemToolsProvider
-      async () =>
-        (await import('./first-party-providers/system/chat-builder-provider')).ChatBuilderProvider,
-      async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
-      async () =>
-        (await import('./first-party-providers/model-management/model-management-provider'))
-          .ModelManagementProvider,
-      async () => (await import('./first-party-providers/asset/asset-provider')).AssetProvider,
-      async () =>
-        (await import('./first-party-providers/custom/custom-provider')).CustomProvider,
-      async () => (await import('./first-party-providers/tv/tv-provider')).TvProvider,
-      async () =>
-        (await import('./first-party-providers/smart-home/smart-home-provider')).SmartHomeProvider,
-      // OSA Browser removed - now integrated into unified BrowserProvider
-      // The BrowserService automatically delegates to OSA on macOS for no-sandbox profiles
-    ];
-
-    for (const loadProvider of providerLoaders) {
+    for (const spec of FirstPartyToolsProviderService.PROVIDER_SPECS) {
       let ProviderClass: ProviderCtor | null = null;
       try {
-        ProviderClass = await loadProvider();
+        ProviderClass = await spec.loader();
       } catch (loadError) {
         console.warn('⚠️ [FirstPartyTools] Failed to load provider module:', loadError);
         continue;
@@ -165,6 +219,36 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     }
 
     console.log(`✅ [FirstPartyTools] All ${this.tools.size} schema tools registered`);
+  }
+
+  public async reloadProvidersForPaths(changedFiles: string[]): Promise<string[]> {
+    await this.ensureInitialized();
+    if (!changedFiles.length) {
+      return [];
+    }
+
+    const normalizedFiles = changedFiles.map(file => file.replace(/\\/g, '/'));
+    const matchedSpecs = FirstPartyToolsProviderService.PROVIDER_SPECS.filter(spec =>
+      normalizedFiles.some(file =>
+        spec.matchPaths.some(match => file.includes(`/first-party-providers/${match}`))
+      )
+    );
+
+    if (!matchedSpecs.length) {
+      return [];
+    }
+
+    const reloaded: string[] = [];
+    for (const spec of matchedSpecs) {
+      try {
+        await this.reloadProvider(spec);
+        reloaded.push(spec.key);
+      } catch (error) {
+        console.warn(`⚠️ [FirstPartyTools] Failed to reload provider ${spec.key}:`, error);
+      }
+    }
+
+    return reloaded;
   }
 
   /**
@@ -339,6 +423,32 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       this.tools.set(registered.id, registered);
       this.toolToProviderId.set(registered.id, providerKey);
     }
+  }
+
+  private removeProvider(providerKey: string): void {
+    if (!this.providers.has(providerKey)) {
+      return;
+    }
+
+    this.providers.delete(providerKey);
+    for (const [toolId, mappedProvider] of this.toolToProviderId.entries()) {
+      if (mappedProvider === providerKey) {
+        this.toolToProviderId.delete(toolId);
+        this.tools.delete(toolId);
+      }
+    }
+  }
+
+  private async reloadProvider(spec: { key: string; loader: ProviderLoader }): Promise<void> {
+    this.removeProvider(spec.key);
+
+    const ProviderClass = await spec.loader();
+    if (!ProviderClass) {
+      return;
+    }
+
+    const provider = container.resolve(ProviderClass as any) as FirstPartyToolProvider;
+    await this.registerProvider(provider);
   }
 
   private deriveShortDescription(description: string): string {

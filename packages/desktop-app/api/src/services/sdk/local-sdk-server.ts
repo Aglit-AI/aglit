@@ -60,8 +60,19 @@ const resolveXpcServiceName = (): string => {
     : 'ai.aglit.sdk.broker';
 };
 
-const isXpcOnly = (): boolean =>
-  process.platform === 'darwin' && process.env.AGLIT_SDK_XPC_ONLY !== '0';
+const isXpcOnly = (): boolean => {
+  const override = process.env.AGLIT_SDK_XPC_ONLY?.trim();
+  if (override === '0') {
+    return false;
+  }
+  if (override === '1') {
+    return process.platform === 'darwin';
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    return false;
+  }
+  return process.platform === 'darwin';
+};
 
 const ensureIpcDir = (dirPath: string): void => {
   try {
@@ -145,6 +156,20 @@ const loadOrCreateConfig = (): LocalSdkIpcConfig => {
   }
 
   if (existing && !isXpcOnly()) {
+    if (existing.transport === 'xpc') {
+      const { transport, endpoint } = resolveEndpoint(ipcDir);
+      const updated: LocalSdkIpcConfig = {
+        version: IPC_VERSION,
+        transport,
+        endpoint,
+        token: crypto.randomBytes(32).toString('hex'),
+        helperPath,
+        createdAt: existing.createdAt || now,
+        updatedAt: now,
+      };
+      writeConfig(configPath, updated);
+      return updated;
+    }
     if (helperPath && existing.helperPath !== helperPath) {
       const updated: LocalSdkIpcConfig = {
         ...existing,

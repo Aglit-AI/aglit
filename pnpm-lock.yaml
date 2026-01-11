@@ -123,6 +123,9 @@ importers:
       '@aglit-ai/published-agents':
         specifier: workspace:*
         version: link:../published-agents
+      '@aglit-ai/sdk':
+        specifier: workspace:*
+        version: link:../sdk
       '@aglit-ai/shared-ui':
         specifier: workspace:*
         version: link:../shared-ui

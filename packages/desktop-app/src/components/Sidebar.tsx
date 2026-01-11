@@ -22,6 +22,7 @@ import {
   Earth,
   Home,
   Monitor,
+  Printer,
   Puzzle,
   Settings,
   Shield,
@@ -368,7 +369,7 @@ export const Sidebar = memo(function Sidebar({
     },
   ];
 
-  const devicesGroupViews: View[] = ['devices', 'devices-smart-home'];
+  const devicesGroupViews: View[] = ['devices', 'devices-smart-home', 'devices-printers'];
   const isDevicesSectionActive = devicesGroupViews.includes(currentView);
   const [devicesExpanded, setDevicesExpanded] = React.useState<boolean>(
     () => isDevicesSectionActive
@@ -397,6 +398,12 @@ export const Sidebar = memo(function Sidebar({
       label: 'Smart Home',
       Icon: Home,
       title: 'Home Assistant devices',
+    },
+    {
+      view: 'devices-printers',
+      label: 'Printers',
+      Icon: Printer,
+      title: 'Printers and print queue',
     },
   ];
 

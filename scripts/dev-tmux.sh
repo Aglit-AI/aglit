@@ -74,8 +74,8 @@ tmux pipe-pane -t "$SESSION_NAME:0.2" -o "cat >> '$LOG_DIR/dev-web.log'"
 tmux pipe-pane -t "$SESSION_NAME:0.3" -o "cat >> '$LOG_DIR/dev-mobile.log'"
 
 # Send commands to each pane
-# Pane 0 (top-left): Desktop
-tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && pnpm --filter @aglit-ai/desktop-app run dev" C-m
+# Pane 0 (top-left): Desktop (separate API with HMR + UI)
+tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP (API HMR) ===' && pnpm --filter @aglit-ai/desktop-app run dev:api:hmr:full" C-m
 
 # Pane 1 (top-right): Public API
 tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API ===' && pnpm --filter @aglit-ai/public-api run dev" C-m

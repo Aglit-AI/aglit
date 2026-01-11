@@ -71,6 +71,10 @@ type MdnsDevice = {
   serviceType?: string;
 };
 
+type AirplayDevice = MdnsDevice & {
+  airplayName?: string;
+};
+
 type AdbResult = {
   stdout: string;
   stderr: string;
@@ -398,6 +402,9 @@ export class TvTool {
     const mdnsAndroidTvs = options.includeMdns
       ? await this.discoverAndroidTvMdns(options.mdnsTimeoutMs)
       : [];
+    const airplayDevices = options.includeMdns
+      ? await this.discoverAirplayMdns(options.mdnsTimeoutMs)
+      : [];
     const adbIpSet = new Set(
       devices
         .map(device => this.parseIpPort(device.id))
@@ -405,15 +412,27 @@ export class TvTool {
         .map(parsed => parsed!.ip)
     );
     const mdnsDevices = mdnsAndroidTvs.filter(device => !device.ip || !adbIpSet.has(device.ip));
+    const airplayByIp = new Map(airplayDevices.flatMap(device => (device.ip ? [[device.ip, device]] : [])));
+    const airplayByName = new Map(
+      airplayDevices.flatMap(device =>
+        device.name ? [[device.name.toLowerCase(), device]] : []
+      )
+    );
+    const matchedAirplay = new Set<string>();
 
     const unifiedDevices = [
       ...devices.map(device => {
         const parsed = this.parseIpPort(device.id);
+        const airplay = parsed?.ip ? airplayByIp.get(parsed.ip) : undefined;
+        if (airplay?.id) {
+          matchedAirplay.add(airplay.id);
+        }
         return {
           ...device,
           platform: 'androidtv',
           ...(parsed ? { ip: parsed.ip, port: parsed.port } : {}),
           ...(this.getStoredMac(device.id) ? { mac: this.getStoredMac(device.id) } : {}),
+          ...(airplay ? { airplayAvailable: true, airplayName: airplay.airplayName ?? airplay.name } : {}),
         };
       }),
       ...mdnsDevices.map(device => ({
@@ -436,6 +455,31 @@ export class TvTool {
         platform: 'roku',
       })),
     ];
+    for (const device of unifiedDevices) {
+      const ip = (device as any).ip as string | undefined;
+      const name = (device as any).name as string | undefined;
+      const airplay = ip ? airplayByIp.get(ip) : name ? airplayByName.get(name.toLowerCase()) : undefined;
+      if (airplay) {
+        matchedAirplay.add(airplay.id);
+        (device as any).airplayAvailable = true;
+        (device as any).airplayName = airplay.airplayName ?? airplay.name;
+      }
+    }
+    for (const device of airplayDevices) {
+      if (matchedAirplay.has(device.id)) {
+        continue;
+      }
+      unifiedDevices.push({
+        id: device.id,
+        platform: 'airplay',
+        status: 'mdns',
+        ip: device.ip,
+        port: device.port,
+        name: device.airplayName ?? device.name,
+        airplayAvailable: true,
+        airplayName: device.airplayName ?? device.name,
+      });
+    }
 
     return buildTextResponse(
       `Found ${unifiedDevices.length} device(s).`,
@@ -466,6 +510,16 @@ export class TvTool {
     }
 
     const tvs: Array<Record<string, unknown>> = [];
+    const airplayDevices = options.includeMdns
+      ? await this.discoverAirplayMdns(options.mdnsTimeoutMs)
+      : [];
+    const airplayByIp = new Map(airplayDevices.flatMap(device => (device.ip ? [[device.ip, device]] : [])));
+    const airplayByName = new Map(
+      airplayDevices.flatMap(device =>
+        device.name ? [[device.name.toLowerCase(), device]] : []
+      )
+    );
+    const matchedAirplay = new Set<string>();
     for (const device of devices) {
       const adbEnabled = device.status === 'device';
       let appsInstalled: string[] | undefined;
@@ -491,6 +545,14 @@ export class TvTool {
           .map(line => line.replace(/^package:/, ''));
         hasCrunchyroll = appsInstalled.includes('com.crunchyroll.crunchyroid');
         if (appsInstalled.length > 0) {
+          const airplay = parsed?.ip
+            ? airplayByIp.get(parsed.ip)
+            : device.model || device.product
+              ? airplayByName.get((device.model || device.product || '').toLowerCase())
+              : undefined;
+          if (airplay?.id) {
+            matchedAirplay.add(airplay.id);
+          }
           mac = await this.ensureAndroidMac(device.id).catch(() => undefined);
           if (mac) {
             await this.storeDeviceMapping({
@@ -514,6 +576,7 @@ export class TvTool {
             appsDetailed: detailed,
             ...(hasCrunchyroll !== undefined ? { hasCrunchyroll } : {}),
             ...(remoteCert ? { remoteAvailable: true, remotePaired: true } : {}),
+            ...(airplay ? { airplayAvailable: true, airplayName: airplay.airplayName ?? airplay.name } : {}),
           });
           continue;
         }
@@ -534,6 +597,14 @@ export class TvTool {
         }
       }
 
+      const airplay = parsed?.ip
+        ? airplayByIp.get(parsed.ip)
+        : device.model || device.product
+          ? airplayByName.get((device.model || device.product || '').toLowerCase())
+          : undefined;
+      if (airplay?.id) {
+        matchedAirplay.add(airplay.id);
+      }
       tvs.push({
         ...device,
         platform: 'androidtv',
@@ -543,6 +614,7 @@ export class TvTool {
         ...(appsInstalled ? { appsInstalled } : {}),
         ...(hasCrunchyroll !== undefined ? { hasCrunchyroll } : {}),
         ...(remoteCert ? { remoteAvailable: true, remotePaired: true } : {}),
+        ...(airplay ? { airplayAvailable: true, airplayName: airplay.airplayName ?? airplay.name } : {}),
       });
     }
 
@@ -575,10 +647,19 @@ export class TvTool {
         });
       }
 
+      const airplay = device.ip
+        ? airplayByIp.get(device.ip)
+        : device.name
+          ? airplayByName.get(device.name.toLowerCase())
+          : undefined;
+      if (airplay?.id) {
+        matchedAirplay.add(airplay.id);
+      }
       tvs.push({
         ...device,
         platform: 'roku',
         adbEnabled: false,
+        ...(airplay ? { airplayAvailable: true, airplayName: airplay.airplayName ?? airplay.name } : {}),
         ...(appsInstalled ? { appsInstalled } : {}),
         ...(appsDetailed ? { appsDetailed } : {}),
         ...(hasCrunchyroll !== undefined ? { hasCrunchyroll } : {}),
@@ -602,6 +683,14 @@ export class TvTool {
         device.ip && Number.isFinite(remotePort)
           ? `androidtv-remote:${device.ip}:${remotePort}`
           : device.id;
+      const airplay = device.ip
+        ? airplayByIp.get(device.ip)
+        : device.name
+          ? airplayByName.get(device.name.toLowerCase())
+          : undefined;
+      if (airplay?.id) {
+        matchedAirplay.add(airplay.id);
+      }
       if (device.ip) {
         await this.storeDeviceMapping({
           id: deviceId,
@@ -625,6 +714,7 @@ export class TvTool {
         remotePaired,
         remotePort,
         pairingPort,
+        ...(airplay ? { airplayAvailable: true, airplayName: airplay.airplayName ?? airplay.name } : {}),
       });
     }
 
@@ -636,6 +726,14 @@ export class TvTool {
         }
         if (device.ip && tvs.some(entry => (entry as any).ip === device.ip)) {
           continue;
+        }
+        const airplay = device.ip
+          ? airplayByIp.get(device.ip)
+          : device.name
+            ? airplayByName.get(device.name.toLowerCase())
+            : undefined;
+        if (airplay?.id) {
+          matchedAirplay.add(airplay.id);
         }
         tvs.push({
           id: device.id,
@@ -650,8 +748,26 @@ export class TvTool {
           ...(device.remotePort ? { remotePort: device.remotePort } : {}),
           ...(device.pairingPort ? { pairingPort: device.pairingPort } : {}),
           ...(device.remoteCert ? { remotePaired: true, remoteAvailable: true } : {}),
+          ...(airplay ? { airplayAvailable: true, airplayName: airplay.airplayName ?? airplay.name } : {}),
         });
       }
+    }
+
+    for (const device of airplayDevices) {
+      if (matchedAirplay.has(device.id)) {
+        continue;
+      }
+      tvs.push({
+        id: device.id,
+        platform: 'airplay',
+        status: 'mdns',
+        adbEnabled: false,
+        ip: device.ip,
+        port: device.port,
+        name: device.airplayName ?? device.name,
+        airplayAvailable: true,
+        airplayName: device.airplayName ?? device.name,
+      });
     }
 
     return buildTextResponse(`Found ${tvs.length} TV(s).`, {
@@ -1181,6 +1297,8 @@ export class TvTool {
       '_adb-tls-connect._tcp',
       '_adb-tls-pairing._tcp',
       '_androidtvremote2._tcp',
+      '_airplay._tcp',
+      '_raop._tcp',
     ];
 
     const results = await Promise.all(
@@ -1714,6 +1832,50 @@ export class TvTool {
     return discovered;
   }
 
+  private async discoverAirplayMdns(timeoutMs?: number): Promise<AirplayDevice[]> {
+    if (process.platform !== 'darwin') {
+      return [];
+    }
+
+    const scanTimeout = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 900;
+    const types = ['_airplay._tcp', '_raop._tcp'];
+    const discovered: AirplayDevice[] = [];
+
+    await Promise.all(
+      types.map(async type => {
+        const browseOutput = await this.runDnsSd(['-B', type, 'local.'], scanTimeout);
+        const instances = this.parseDnsSdBrowse(browseOutput, type);
+        const resolvedEntries = await Promise.all(
+          instances.map(async instance => {
+            const resolved = await this.resolveDnsSdInstance(instance, type, scanTimeout);
+            if (!resolved) {
+              return null;
+            }
+            const airplayName = this.parseAirplayInstanceName(instance, type);
+            return {
+              id: `airplay-mdns:${resolved.ip ?? resolved.host}:${resolved.port ?? 'unknown'}`,
+              name: instance,
+              airplayName,
+              ip: resolved.ip,
+              port: resolved.port,
+              serviceType: type,
+            } satisfies AirplayDevice;
+          })
+        );
+        for (const entry of resolvedEntries) {
+          if (!entry) {
+            continue;
+          }
+          if (!discovered.some(existing => existing.id === entry.id)) {
+            discovered.push(entry);
+          }
+        }
+      })
+    );
+
+    return discovered;
+  }
+
   private async resolveDnsSdInstance(
     instance: string,
     type: string,
@@ -1744,6 +1906,16 @@ export class TvTool {
       ip = ipMatch[1];
     }
     return { host, ip, port: Number.isFinite(port) ? port : undefined };
+  }
+
+  private parseAirplayInstanceName(instance: string, type: string): string | undefined {
+    if (type === '_raop._tcp') {
+      const atIndex = instance.indexOf('@');
+      if (atIndex > -1 && atIndex < instance.length - 1) {
+        return instance.slice(atIndex + 1).trim() || instance;
+      }
+    }
+    return instance;
   }
 
   private normalizeAndroidTvRemoteKeycode(rawKeycode: any): number | null {

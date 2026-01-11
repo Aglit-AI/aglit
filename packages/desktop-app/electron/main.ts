@@ -20,6 +20,7 @@ import {
   stopLocalSdkServer,
   type LocalSdkServerHandle,
 } from '../api/src/services/sdk/local-sdk-server';
+import { callLocalSdkIpc } from '@aglit-ai/sdk/dist/ipc-client';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 import { setupSessionOverlayHandlers } from './session-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
@@ -1822,6 +1823,416 @@ const activeProviderInvocationStreams = new Map<
   }
 >();
 
+const buildExternalApiBaseUrl = () => {
+  const port = process.env.SERVER_PORT || '49117';
+  return (process.env.AGLIT_API_URL || `http://127.0.0.1:${port}`).replace(/\/+$/, '');
+};
+
+const resolveApiSdkIpcConfigPath = () => {
+  const override = process.env.AGLIT_API_SDK_IPC_CONFIG_PATH;
+  if (override && override.trim()) {
+    return path.resolve(override.trim());
+  }
+  const userDataPath = process.env.AGLIT_USER_DATA_PATH || getUserDataPathEarly();
+  return path.join(userDataPath, 'ipc-api', 'sdk-ipc.json');
+};
+
+const resolveApiPath = (path: string, params?: Record<string, string>) => {
+  if (!params) {
+    return path;
+  }
+  let resolvedPath = path;
+  for (const [key, value] of Object.entries(params)) {
+    resolvedPath = resolvedPath.replace(`:${key}`, value);
+  }
+  return resolvedPath;
+};
+
+const proxyExternalApiRequest = async (request: {
+  method: string;
+  path: string;
+  body?: any;
+  params?: Record<string, string>;
+  headers?: Record<string, string>;
+}) => {
+  const resolvedPath = resolveApiPath(request.path, request.params);
+  const headers: Record<string, string> = { ...(request.headers || {}) };
+  if (!headers['x-aglit-ipc-proxy']) {
+    headers['x-aglit-ipc-proxy'] = '1';
+  }
+  const configPath = resolveApiSdkIpcConfigPath();
+
+  try {
+    return await callLocalSdkIpc(
+      {
+        method: request.method,
+        path: resolvedPath,
+        body: request.body,
+        params: request.params,
+        headers,
+      },
+      { configPath }
+    );
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    console.warn(
+      `⚠️ [IPC] API IPC request failed: ${request.method} ${resolvedPath} (${errorMessage})`
+    );
+    throw error;
+  }
+};
+
+const registerExternalApiIpcHandlers = () => {
+  console.log(`🔗 [IPC] Proxying API requests to SDK IPC (${resolveApiSdkIpcConfigPath()})`);
+  try {
+    ipcMain.removeHandler('api');
+  } catch {
+    // Ignore if handler was not registered
+  }
+
+  ipcMain.handle(
+    'api',
+    async (
+      _event,
+      request: {
+        method: string;
+        path: string;
+        body?: any;
+        params?: Record<string, string>;
+        headers?: Record<string, string>;
+      }
+    ) => proxyExternalApiRequest(request)
+  );
+};
+
+const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
+  ipcMain.removeAllListeners('provider-invocations:stream:cancel');
+  ipcMain.on(
+    'provider-invocations:stream:cancel',
+    (_cancelEvent: any, payload: { streamId?: string }) => {
+      const streamId = payload?.streamId;
+      if (!streamId) {
+        return;
+      }
+      const stream = activeProviderInvocationStreams.get(streamId);
+      if (stream) {
+        try {
+          stream.abort();
+        } catch (abortError) {
+          console.warn('⚠️ [IPC] Failed to abort provider invocation stream:', abortError);
+        }
+      }
+    }
+  );
+
+  ipcMain.removeHandler('provider-invocations:stream');
+  ipcMain.handle(
+    'provider-invocations:stream',
+    async (
+      ipcEvent: any,
+      args: {
+        agentId?: string;
+        query?: string;
+        attachments?: Array<{
+          name: string;
+          mimeType: string;
+          size: number;
+          base64: string;
+        }>;
+        sessionId?: string;
+        streamId?: string;
+        suppressUserMessageLog?: boolean;
+        reconnect?: boolean;
+        voiceMode?: boolean;
+      }
+    ) => {
+      const {
+        agentId,
+        query,
+        attachments,
+        sessionId,
+        streamId,
+        suppressUserMessageLog,
+        reconnect,
+        voiceMode,
+      } = args || {};
+
+      if (reconnect && sessionId && agentId) {
+        // Allow reconnection without query
+      } else if (!agentId || !query) {
+        throw new Error('agentId and query are required');
+      }
+
+      const webContents = ipcEvent.sender;
+      const resolvedStreamId =
+        streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
+
+      let streamBuffer = '';
+      const controller = new AbortController();
+
+      const sendToRenderer = (payload: any) => {
+        if (!resolvedStreamId) {
+          return;
+        }
+        if (webContents?.isDestroyed?.()) {
+          const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+          existingStream?.abort();
+          return;
+        }
+        const mainFrame = webContents?.mainFrame;
+        const frameDestroyed =
+          !mainFrame ||
+          (typeof (mainFrame as any).isDestroyed === 'function'
+            ? (mainFrame as any).isDestroyed()
+            : (mainFrame as any)?.destroyed === true);
+        if (frameDestroyed) {
+          const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+          existingStream?.abort();
+          return;
+        }
+
+        try {
+          webContents.send(resolvedStreamId, payload);
+        } catch (sendError) {
+          console.warn('⚠️ [IPC] Failed to deliver provider invocation stream payload:', sendError);
+          const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+          existingStream?.abort();
+        }
+      };
+
+      const flushStreamBuffer = () => {
+        if (!streamBuffer) {
+          return;
+        }
+        const segments = streamBuffer.split('\n\n');
+        streamBuffer = segments.pop() || '';
+
+        for (const segment of segments) {
+          const trimmed = segment.trim();
+          if (!trimmed || !trimmed.startsWith('data: ')) {
+            continue;
+          }
+          const payload = trimmed.slice(6);
+          try {
+            sendToRenderer(JSON.parse(payload));
+          } catch (parseError) {
+            console.warn(
+              '⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:',
+              parseError
+            );
+            sendToRenderer({ type: 'raw', data: payload });
+          }
+        }
+      };
+
+      const cleanup = () => {
+        const existing = activeProviderInvocationStreams.get(resolvedStreamId);
+        if (!existing) {
+          return;
+        }
+        activeProviderInvocationStreams.delete(resolvedStreamId);
+      };
+
+      activeProviderInvocationStreams.set(resolvedStreamId, {
+        abort: () => {
+          try {
+            controller.abort();
+          } finally {
+            cleanup();
+          }
+        },
+        cleanup,
+      });
+
+      const requestBody: Record<string, any> = {
+        query,
+        streamId: resolvedStreamId,
+      };
+
+      if (sessionId) {
+        requestBody.sessionId = sessionId;
+      }
+
+      if (suppressUserMessageLog) {
+        requestBody.suppressUserMessageLog = suppressUserMessageLog;
+      }
+
+      if (reconnect) {
+        requestBody.reconnect = reconnect;
+      }
+
+      if (attachments && attachments.length > 0) {
+        requestBody.attachments = attachments;
+      }
+
+      if (typeof voiceMode === 'boolean') {
+        requestBody.voiceMode = voiceMode;
+      }
+
+      const url = new URL('/chats/stream', apiBaseUrl);
+      url.searchParams.set('agentId', agentId || '');
+
+      try {
+        const fetch = await getFetch();
+        const response = await fetch(url.toString(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          const errorBody = await response.text().catch(() => '');
+          throw new Error(
+            `HTTP ${response.status}${errorBody ? ` - ${errorBody.substring(0, 200)}` : ''}`
+          );
+        }
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+          throw new Error('No response body for provider invocation stream');
+        }
+
+        const decoder = new TextDecoder();
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) {
+            break;
+          }
+          streamBuffer += decoder.decode(value, { stream: true });
+          flushStreamBuffer();
+        }
+        if (streamBuffer) {
+          streamBuffer += '\n\n';
+          flushStreamBuffer();
+        }
+      } catch (handlerError) {
+        console.error('❌ [IPC] provider invocation stream failed:', handlerError);
+        sendToRenderer({
+          type: 'error',
+          error: handlerError instanceof Error ? handlerError.message : 'Unknown error',
+        });
+        throw handlerError;
+      } finally {
+        cleanup();
+      }
+
+      return { success: true, streamId: resolvedStreamId };
+    }
+  );
+
+  ipcMain.removeHandler('provider-invocations:active-sessions-stream');
+  ipcMain.handle(
+    'provider-invocations:active-sessions-stream',
+    async (ipcEvent: any, args: { streamId: string }) => {
+      const { streamId } = args || {};
+      if (!streamId) {
+        throw new Error('streamId is required');
+      }
+
+      const webContents = ipcEvent.sender;
+      let streamBuffer = '';
+      const controller = new AbortController();
+
+      const sendToRenderer = (payload: any) => {
+        if (!streamId) {
+          return;
+        }
+        if (webContents?.isDestroyed?.()) {
+          return;
+        }
+        const mainFrame = webContents?.mainFrame;
+        const frameDestroyed =
+          !mainFrame ||
+          (typeof (mainFrame as any).isDestroyed === 'function'
+            ? (mainFrame as any).isDestroyed()
+            : (mainFrame as any)?.destroyed === true);
+        if (frameDestroyed) {
+          return;
+        }
+
+        try {
+          webContents.send(streamId, payload);
+        } catch (sendError) {
+          console.warn('⚠️ [IPC] Failed to deliver active sessions payload:', sendError);
+        }
+      };
+
+      const flushStreamBuffer = () => {
+        if (!streamBuffer) {
+          return;
+        }
+        const segments = streamBuffer.split('\n\n');
+        streamBuffer = segments.pop() || '';
+
+        for (const segment of segments) {
+          const trimmed = segment.trim();
+          if (!trimmed || !trimmed.startsWith('data: ')) {
+            continue;
+          }
+          const payload = trimmed.slice(6);
+          try {
+            sendToRenderer(JSON.parse(payload));
+          } catch (parseError) {
+            console.warn('⚠️ [IPC] Failed to parse active sessions event:', parseError);
+          }
+        }
+      };
+
+      activeProviderInvocationStreams.set(streamId, {
+        abort: () => {
+          try {
+            controller.abort();
+          } finally {
+            activeProviderInvocationStreams.delete(streamId);
+          }
+        },
+        cleanup: () => activeProviderInvocationStreams.delete(streamId),
+      });
+
+      try {
+        const fetch = await getFetch();
+        const response = await fetch(`${apiBaseUrl}/chats/active`, {
+          method: 'GET',
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          const errorBody = await response.text().catch(() => '');
+          throw new Error(
+            `HTTP ${response.status}${errorBody ? ` - ${errorBody.substring(0, 200)}` : ''}`
+          );
+        }
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+          throw new Error('No response body for active sessions stream');
+        }
+
+        const decoder = new TextDecoder();
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) {
+            break;
+          }
+          streamBuffer += decoder.decode(value, { stream: true });
+          flushStreamBuffer();
+        }
+        if (streamBuffer) {
+          streamBuffer += '\n\n';
+          flushStreamBuffer();
+        }
+      } catch (error) {
+        console.error('❌ [IPC] Active sessions stream error:', error);
+        sendToRenderer({
+          type: 'error',
+          error: error instanceof Error ? error.message : 'Unknown error',
+        });
+      }
+    }
+  );
+};
+
 function checkRemoteHealthOnce(localPort: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const req = http.get(
@@ -2329,14 +2740,20 @@ async function initializeServices() {
       container.registerInstance('SystemSettingsService', systemSettingsService);
       container.registerInstance(SystemSettingsService, systemSettingsService);
 
-      const homeAssistantService =
-        container.resolve<HomeAssistantService>(HomeAssistantService);
+      const homeAssistantService = container.resolve<HomeAssistantService>(HomeAssistantService);
       container.registerInstance('HomeAssistantService', homeAssistantService);
       container.registerInstance(HomeAssistantService, homeAssistantService);
       try {
         const settings = await systemSettingsService.getSettings();
-        await homeAssistantService.ensureRunning(settings?.smartHomeSettings?.baseUrl);
-        console.log('✅ Home Assistant service initialized');
+        console.log('🔧 [HomeAssistant] Starting Home Assistant in background...');
+        void homeAssistantService
+          .ensureRunning(settings?.smartHomeSettings?.baseUrl)
+          .then(() => {
+            console.log('✅ Home Assistant service initialized');
+          })
+          .catch((error: any) => {
+            console.warn('⚠️ [HomeAssistant] Failed to start Home Assistant:', error);
+          });
       } catch (error) {
         console.warn('⚠️ [HomeAssistant] Failed to start Home Assistant:', error);
       }
@@ -2580,9 +2997,10 @@ async function initializeServices() {
         let retries = 0;
         let apiReady = false;
 
+        const fetch = await getFetch();
+
         while (retries < maxRetries && !apiReady) {
           try {
-            const fetch = getFetch();
             const response = await fetch(apiUrl, { method: 'GET' });
             if (response.ok) {
               apiReady = true;
@@ -2603,6 +3021,11 @@ async function initializeServices() {
           console.error('💡 Make sure to run "pnpm run dev:api" to start the API server');
           throw new Error('External API not available');
         }
+
+        const apiBaseUrl = buildExternalApiBaseUrl();
+        registerExternalApiIpcHandlers();
+        registerExternalProviderInvocationHandlers(apiBaseUrl);
+        setupAutoUpdaterHandlers();
 
         // Store bridge server for cleanup
         (global as any).__electronBridgeServer = bridgeServer;
@@ -5198,6 +5621,14 @@ if (isElectronContext) {
  */
 function setupAutoUpdaterHandlers() {
   console.log('🔄 Setting up AutoUpdater IPC handlers...');
+  try {
+    ipcMain.removeHandler('updater:check-for-updates');
+    ipcMain.removeHandler('updater:download-update');
+    ipcMain.removeHandler('updater:install-update');
+    ipcMain.removeHandler('updater:get-status');
+  } catch {
+    // Ignore if handlers were not registered
+  }
 
   // Check for updates manually
   ipcMain.handle('updater:check-for-updates', async () => {

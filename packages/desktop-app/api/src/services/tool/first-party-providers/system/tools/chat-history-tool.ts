@@ -75,38 +75,49 @@ const normalizePausedAction = (action?: SessionPausedAction | null) => {
 };
 
 const normalizeSummary = (
-  summary: ConversationSummary,
+  conversation: SessionConversation,
   activeEntry?: { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
 ) => {
-  const pausedAction = normalizePausedAction(summary.pausedAction ?? undefined);
-  const hasPendingApproval = activeEntry?.hasPendingApproval ?? summary.hasPendingApproval ?? false;
+  const pausedAction = normalizePausedAction(conversation.pausedAction ?? undefined);
+  const hasPendingApproval = activeEntry?.hasPendingApproval ?? conversation.hasPendingApproval ?? false;
 
   let status: 'active' | 'paused' | 'completed' = 'completed';
   if (activeEntry?.status === 'active') {
     status = hasPendingApproval ? 'paused' : 'active';
-  } else if (summary.status) {
-    status = summary.status;
+  } else if (conversation.status) {
+    status = conversation.status;
   }
 
   const sanitizedTitle =
-    stripPastedTags(summary.title || '').trim() ||
-    summary.title ||
-    `Session ${summary.id.split('-').pop()}`;
+    stripPastedTags(conversation.title || '').trim() ||
+    conversation.title ||
+    `Session ${conversation.id.split('-').pop()}`;
+
+  // Extract messageCount from messages array
+  const messageCount = conversation.messages?.length ?? 0;
+
+  // Extract toolExecutionCount from toolExecutions array
+  const toolExecutionCount = conversation.toolExecutions?.length ?? 0;
+
+  // Extract preview from first user message
+  const preview = conversation.messages
+    ?.find((m: any) => m.role === 'user')
+    ?.content?.substring(0, 200);
 
   return {
-    id: summary.id,
-    agentId: summary.agentId,
-    agentName: summary.agentName,
+    id: conversation.id,
+    agentId: conversation.agentId,
+    agentName: conversation.agentName,
     title: sanitizedTitle,
-    lastActivity: toIsoString(summary.lastActivity) ?? new Date().toISOString(),
-    messageCount: summary.messageCount ?? 0,
-    toolExecutionCount: summary.toolExecutionCount ?? 0,
-    hasErrors: summary.hasErrors ?? false,
+    lastActivity: toIsoString(conversation.lastActivity) ?? new Date().toISOString(),
+    messageCount,
+    toolExecutionCount,
+    hasErrors: conversation.hasErrors ?? false,
     ...(hasPendingApproval ? { hasPendingApproval } : {}),
     ...(pausedAction ? { pausedAction } : {}),
-    ...(summary.preview ? { preview: summary.preview } : {}),
+    ...(preview ? { preview } : {}),
     status,
-    ...(summary.sessionContext ? { sessionContext: summary.sessionContext } : {}),
+    ...(conversation.sessionContext ? { sessionContext: conversation.sessionContext } : {}),
   };
 };
 
@@ -244,21 +255,8 @@ export class ChatHistoryTool extends BaseTool {
         : 50;
     const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
 
-    // Filter function - use preview as indicator of content
-    const shouldIncludeSession = (summary: any): boolean => {
-      const included = !!summary.preview || summary.messageCount > 0 || summary.toolExecutionCount > 0;
-      if (!included) {
-        console.log(`[chat-history-tool] Filtering out session:`, {
-          id: summary.id,
-          title: summary.title,
-          preview: summary.preview,
-          messageCount: summary.messageCount,
-          toolExecutionCount: summary.toolExecutionCount,
-          status: summary.status,
-        });
-      }
-      return included;
-    };
+    // Debug: Collect summaries and log what we're getting
+    const debugSummaries: Array<{ id: string; title: string; messageCount: number; toolExecutionCount: number; preview?: string }> = [];
 
     const activeSessions = getActiveProviderInvocations();
     const activeSessionMap = new Map<
@@ -281,45 +279,44 @@ export class ChatHistoryTool extends BaseTool {
     let lastScanTime = new Date();
     const maxAttempts = 5;
     let attempts = 0;
-    let totalProcessed = 0;
-    let totalFiltered = 0;
 
     while (allSummaries.length < requestedLimit && attempts < maxAttempts) {
       attempts++;
-      const batchSize = Math.min(requestedLimit * (1 + attempts), 250); // Increase batch size on each attempt
+      const batchSize = Math.min(requestedLimit * (1 + attempts), 250);
 
       const query = {
         agentId,
         limit: batchSize,
         sortBy: 'lastActivity',
         sortOrder: 'desc',
-        includeMessages: false,
-        includeToolExecutions: false,
+        includeMessages: true,
+        includeToolExecutions: true,
       } as const;
 
       const result = await this.chatHistoryService.getRecentConversations(query);
       fetchedTotal = result.totalCount;
       lastScanTime = result.lastScanTime;
 
-      console.log(`[chat-history-tool] Attempt ${attempts}: fetched ${result.conversations.length} conversations (totalCount: ${fetchedTotal})`);
-
-      // Normalize and filter new sessions
+      // Normalize without filtering - just collect everything
       for (const conversation of result.conversations) {
         const id = (conversation as any).id;
         if (seenIds.has(id)) {
-          continue; // Skip duplicates
+          continue;
         }
         seenIds.add(id);
-        totalProcessed++;
 
-        const summary = normalizeSummary(conversation as ConversationSummary, activeSessionMap.get(id));
-        if (shouldIncludeSession(summary)) {
-          allSummaries.push(summary);
-          if (allSummaries.length >= requestedLimit) {
-            break;
-          }
-        } else {
-          totalFiltered++;
+        const summary = normalizeSummary(conversation as SessionConversation, activeSessionMap.get(id));
+        allSummaries.push(summary);
+        debugSummaries.push({
+          id: summary.id,
+          title: summary.title,
+          messageCount: summary.messageCount,
+          toolExecutionCount: summary.toolExecutionCount,
+          preview: summary.preview,
+        });
+
+        if (allSummaries.length >= requestedLimit) {
+          break;
         }
       }
 
@@ -329,7 +326,7 @@ export class ChatHistoryTool extends BaseTool {
       }
     }
 
-    console.log(`[chat-history-tool] Summary: Processed ${totalProcessed}, Filtered ${totalFiltered}, Returned ${allSummaries.length}`);
+    console.log(`[chat-history-tool] Loaded ${allSummaries.length} summaries:`, debugSummaries);
 
     const filteredSummaries = allSummaries.slice(0, requestedLimit);
     const hasMore = seenIds.size < fetchedTotal;

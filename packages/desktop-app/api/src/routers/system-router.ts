@@ -459,6 +459,15 @@ export function createSystemRouter(
     try {
       const { isHovered } = req.body;
 
+      if (!process.versions?.electron) {
+        res.json({
+          success: true,
+          skipped: true,
+          message: 'Traffic light hover ignored in standalone mode',
+        });
+        return;
+      }
+
       // Get the main window
       const mainWindow = BrowserWindow.getAllWindows().find(win => !win.isDestroyed());
 
