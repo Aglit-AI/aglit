@@ -1,10 +1,34 @@
 /**
- * Lightweight HTTP test harness for tool execution.
+ * Test harness for tool execution.
+ * Uses IPC when running in Electron context (secure), falls back to HTTP for standalone tests.
  * Intended for internal E2E tests (web-and-app-tools, custom tools).
  */
 import type { TypedToolId, ToolInput } from '../generated/tool-schemas';
 import { buildChatApiUrl } from '../chat-api-client';
 import { ChatApiEndpoint } from '../generated/chat-api-types';
+
+// IPC invocation type for Electron
+interface ElectronAPI {
+  invoke: (channel: string, args: any) => Promise<any>;
+}
+
+// Detect Electron context (only available in browser/Electron, not in Node.js)
+function getElectronAPI(): ElectronAPI | null {
+  try {
+    // Check if window exists and has electronAPI (browser/Electron context only)
+    const globalObj = typeof globalThis !== 'undefined' ? globalThis : global;
+    const win = (globalObj as any).window;
+    if (!win) return null;
+
+    const api = (win as any).electronAPI;
+    if (api && typeof api.invoke === 'function') {
+      return api as ElectronAPI;
+    }
+  } catch {
+    // window doesn't exist or not accessible in this context
+  }
+  return null;
+}
 
 export interface ToolExecutionResult {
   success: boolean;
@@ -236,53 +260,72 @@ export class TestHarness {
   ): Promise<ToolExecutionResult> {
     const sessionId = options?.sessionId ?? 'hidden';
     const timeout = options?.timeout ?? 60000;
-    let timeoutId: NodeJS.Timeout | undefined;
 
     try {
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(() => {
-          reject(new Error(`Tool execution timed out after ${timeout}ms`));
-        }, timeout);
-      });
-
       const argsWithReason = {
         ...(args as Record<string, unknown>),
         x_aglit_tool_reason: `Test: ${toolName}`,
       };
 
-      const execPromise = fetch(
-        `${this.baseUrl}/agents/${encodeURIComponent(agentId)}/tools/execute`,
-        {
+      // Try Electron IPC first (browser/Electron context)
+      const electronAPI = getElectronAPI();
+      if (electronAPI) {
+        return await this.executeToolViaIPC(
+          electronAPI,
+          toolName,
+          argsWithReason,
+          agentId,
+          sessionId,
+          timeout
+        );
+      }
+
+      // Node.js test context MUST use XPC/IPC
+      // HTTP is not allowed for security reasons
+      throw new Error(
+        'Tool execution requires XPC/IPC - running in Node.js without Electron IPC available. ' +
+        'Ensure you are running within Electron context or provide electronAPI via window.electronAPI'
+      );
+    } catch (error: any) {
+      return { success: false, response: '', error: error.message };
+    }
+  }
+
+  private async executeToolViaIPC(
+    electronAPI: ElectronAPI,
+    toolName: string,
+    argsWithReason: any,
+    agentId: string,
+    sessionId: string,
+    timeout: number
+  ): Promise<ToolExecutionResult> {
+    try {
+      const response = await Promise.race([
+        electronAPI.invoke('api', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+          body: {
             params: {
               name: toolName,
               arguments: argsWithReason,
             },
             _meta: { sessionId },
-          }),
-        }
-      );
+          },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`IPC timeout after ${timeout}ms`)), timeout)
+        ),
+      ]);
 
-      const response = await Promise.race([execPromise, timeoutPromise]);
-      if (timeoutId) clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        const text = await response.text();
-        return { success: false, response: '', error: `HTTP ${response.status}: ${text}` };
-      }
-
-      const payload: any = await response.json();
-      if (payload?.error) {
+      if (response?.error) {
         return {
           success: false,
           response: '',
-          error: payload.error.message || JSON.stringify(payload.error),
+          error: typeof response.error === 'string' ? response.error : JSON.stringify(response.error),
         };
       }
 
-      const toolResult = (payload?.result ?? payload) as ToolResultPayload | undefined;
+      const toolResult = response as ToolResultPayload | undefined;
       const content = toolResult?.content;
       let text = '';
 
@@ -309,7 +352,6 @@ export class TestHarness {
         sessionId: returnedSessionId,
       };
     } catch (error: any) {
-      if (timeoutId) clearTimeout(timeoutId);
       return { success: false, response: '', error: error.message };
     }
   }

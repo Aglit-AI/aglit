@@ -2,9 +2,9 @@
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
     "target": "ES2020",
-    "module": "commonjs",
+    "module": "es2020",
     "outDir": "dist",
-    "rootDir": "src",
+    "rootDir": ".",
     "declaration": true,
     "sourceMap": true,
     "experimentalDecorators": true,
@@ -28,7 +28,7 @@
       "@aglit-ai/sdk/*": ["../../../packages/sdk/dist/*"]
     }
   },
-  "include": ["src"],
+  "include": ["src", "dev-server.ts"],
   "exclude": [
     "dist",
     "tests",

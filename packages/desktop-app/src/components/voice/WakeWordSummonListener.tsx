@@ -80,6 +80,9 @@ export function WakeWordSummonListener() {
   const wakeWordSummonEnabled = useProviderSettingsStore(
     state => state.wakeWordSummonEnabled
   );
+  const interactiveLearningEnabled = useProviderSettingsStore(
+    state => state.interactiveLearningEnabled
+  );
   const debugEnabled = import.meta.env.DEV;
 
   const isDesktop =
@@ -259,7 +262,8 @@ export function WakeWordSummonListener() {
     serverLoop: false,
     enableIntentClassification: false,
     wakeWords: wakeWordData.wakeWords,
-    disabled: !wakeWordSummonEnabled || !isDesktop || isOverlayWindow,
+    disabled:
+      (!wakeWordSummonEnabled && !interactiveLearningEnabled) || !isDesktop || isOverlayWindow,
     onEvent: (event: VoiceEvent) => {
       if (event.type === 'wake_word_detected') {
         void handleWakeWordDetected(event.wakeWord, event.text);
@@ -270,7 +274,10 @@ export function WakeWordSummonListener() {
   });
 
   const shouldListen =
-    wakeWordSummonEnabled && isDesktop && !isOverlayWindow && wakeWordData.wakeWords.length > 0;
+    (wakeWordSummonEnabled || interactiveLearningEnabled) &&
+    isDesktop &&
+    !isOverlayWindow &&
+    (interactiveLearningEnabled || wakeWordData.wakeWords.length > 0);
 
   useEffect(() => {
     if (!shouldListen) {
@@ -298,7 +305,7 @@ export function WakeWordSummonListener() {
   ]);
 
   useEffect(() => {
-    if (!error || !wakeWordSummonEnabled) {
+    if (!error || (!wakeWordSummonEnabled && !interactiveLearningEnabled)) {
       return;
     }
     if (lastErrorRef.current === error) {
@@ -306,7 +313,7 @@ export function WakeWordSummonListener() {
     }
     lastErrorRef.current = error;
     showErrorToast(`Wake word summon error: ${error}`);
-  }, [error, showErrorToast, wakeWordSummonEnabled]);
+  }, [error, interactiveLearningEnabled, showErrorToast, wakeWordSummonEnabled]);
 
   return null;
 }

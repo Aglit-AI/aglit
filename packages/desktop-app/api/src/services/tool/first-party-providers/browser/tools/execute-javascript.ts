@@ -7,6 +7,126 @@ import { getWindowById } from '../../../../core/window/jxa-window-management-ser
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 
+// ============================================================================
+// Script Transformer: Convert async/await scripts to state-based polling
+// ============================================================================
+
+interface TransformedScript {
+  initScript: string;
+  pollScript: string;
+  needsPolling: boolean;
+  duration?: number;
+}
+
+/**
+ * Detect if a script uses async/await or top-level await
+ */
+function usesAsync(script: string): boolean {
+  return /\basync\s+\(|\basync\s+function|\bawait\s+/.test(script);
+}
+
+/**
+ * Transform a script that uses async/await to use state-based storage
+ *
+ * This allows developers to write natural async code that gets automatically
+ * converted to work reliably with the browser tool's script execution model.
+ *
+ * Input example:
+ * ```
+ * const response = await fetch(url);
+ * const data = await response.json();
+ * return { result: data };
+ * ```
+ *
+ * Gets transformed into:
+ * - initScript: Runs immediately, executes async work and stores state in window
+ * - pollScript: Retrieves result from window state
+ */
+function transformAsyncScript(script: string, timeoutMs: number = 30000): TransformedScript {
+  const hasAsync = usesAsync(script);
+
+  if (!hasAsync) {
+    return {
+      initScript: script,
+      pollScript: `return window.__scriptState || (${script})`,
+      needsPolling: false,
+    };
+  }
+
+  let body = script.trim();
+
+  // Remove wrapping IIFE
+  if (body.startsWith('(') && body.endsWith(')')) {
+    const inner = body.slice(1, -1).trim();
+    if (inner.endsWith(')')) {
+      body = inner;
+    }
+  }
+
+  // Remove async IIFE patterns
+  body = body
+    .replace(/^\s*\(\s*async\s*\(\)\s*=>\s*\{/, '{')
+    .replace(/^\s*async\s+function\s*\(\)\s*\{/, '{')
+    .replace(/\}\s*\)\s*\(\)\s*$/, '}');
+
+  let innerBody = body;
+  if (body.startsWith('{') && body.endsWith('}')) {
+    innerBody = body.slice(1, -1);
+  }
+
+  const initScript = `
+(async () => {
+  window.__scriptState = { status: 'pending', startTime: Date.now() };
+
+  try {
+    const result = await (async () => {
+      ${innerBody}
+    })();
+
+    window.__scriptState = {
+      status: 'complete',
+      data: result,
+      error: null,
+      completionTime: Date.now(),
+      duration: Date.now() - window.__scriptState.startTime
+    };
+  } catch (error) {
+    window.__scriptState = {
+      status: 'error',
+      data: null,
+      error: error instanceof Error ? error.message : String(error),
+      errorType: error instanceof Error ? error.constructor.name : 'unknown',
+      completionTime: Date.now(),
+      duration: Date.now() - window.__scriptState.startTime
+    };
+  }
+})();
+
+return { status: 'async_pending' };
+  `.trim();
+
+  const pollScript = `
+(() => {
+  const state = window.__scriptState;
+  if (!state) {
+    return { status: 'not-started' };
+  }
+  if (state.status === 'pending') {
+    const elapsed = Date.now() - state.startTime;
+    return { status: 'pending', elapsed, timeout: elapsed > ${timeoutMs} };
+  }
+  return state;
+})();
+  `.trim();
+
+  return {
+    initScript,
+    pollScript,
+    needsPolling: true,
+    duration: timeoutMs,
+  };
+}
+
 @singleton()
 export class ExecuteJavaScriptTool extends BaseBrowserTool {
   constructor(@inject('BrowserService') browserService: BrowserService) {
@@ -41,6 +161,74 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     if (!args?.code || typeof args.code !== 'string') {
       throw new Error('code is required and must be a string');
     }
+  }
+
+  /**
+   * Handle async scripts by transforming them and polling for results
+   * If the script doesn't use async/await, execute it directly.
+   * If it does, transform it to state-based polling and poll for completion.
+   */
+  private async executeScriptWithAsyncSupport(
+    windowId: string,
+    code: string,
+    maxWaitMs: number = 30000
+  ): Promise<any> {
+    const transformed = transformAsyncScript(code, maxWaitMs);
+
+    if (!transformed.needsPolling) {
+      // No async, execute directly
+      return await this.browserService.executeJavaScript(windowId, transformed.initScript);
+    }
+
+    // Execute the init script (starts async work)
+    await this.browserService.executeJavaScript(windowId, transformed.initScript);
+
+    // Poll for completion
+    const startTime = Date.now();
+    const pollIntervalMs = 100;
+
+    while (Date.now() - startTime < maxWaitMs) {
+      const pollResult = await this.browserService.executeJavaScript(windowId, transformed.pollScript);
+
+      if (pollResult.success && pollResult.returnValue) {
+        const state = pollResult.returnValue;
+
+        // Check if script has timed out
+        if (state.timeout) {
+          return {
+            success: false,
+            error: `Script execution timed out after ${maxWaitMs}ms`,
+            returnValue: null,
+          };
+        }
+
+        // If complete or error, return result
+        if (state.status === 'complete') {
+          return {
+            success: true,
+            error: null,
+            returnValue: state.data,
+          };
+        }
+
+        if (state.status === 'error') {
+          return {
+            success: false,
+            error: state.error,
+            returnValue: null,
+          };
+        }
+      }
+
+      // Still pending, wait a bit before next poll
+      await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+    }
+
+    return {
+      success: false,
+      error: `Polling timed out after ${maxWaitMs}ms - script may still be executing`,
+      returnValue: null,
+    };
   }
 
   /**
@@ -127,8 +315,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       `🍎 [ExecuteJavaScript] Executing JavaScript via DevTools console (windowId: ${windowId})`
     );
 
-    // Execute JavaScript via DevTools console
-    const jsResult = await this.browserService.executeJavaScript(windowId, code);
+    // Execute JavaScript with automatic async/await support
+    // If script uses async/await, it gets transformed to state-based polling
+    const jsResult = await this.executeScriptWithAsyncSupport(windowId, code);
 
     const executionTime = Date.now() - startTime;
 

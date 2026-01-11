@@ -49,6 +49,12 @@ jest.mock('tsyringe', () => ({
       if (token?.name === 'PendingUserMessageService' || token === 'PendingUserMessageService') {
         return mockPendingUserMessageService;
       }
+      if (token?.name === 'LiveStreamControllerService' || token === 'LiveStreamControllerService') {
+        return {
+          getStreamState: jest.fn(() => ({})),
+          publishEvent: jest.fn().mockResolvedValue(undefined),
+        };
+      }
       return mockPendingUserMessageService; // Default to pending message service for this test
     }),
     register: jest.fn(),
@@ -110,9 +116,23 @@ jest.mock('fs', () => {
 
 // Mock the invokeSessionHidden function
 const mockInvokeSessionHidden = jest.fn();
+const globalSessionSubscribers = new Set<
+  (sessionId: string, agentId: string | undefined, event: Record<string, unknown>) => void
+>();
+const emitGlobalSessionEvent = (
+  sessionId: string,
+  agentId: string | undefined,
+  event: Record<string, unknown>
+) => {
+  for (const subscriber of globalSessionSubscribers) {
+    subscriber(sessionId, agentId, event);
+  }
+};
 jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   invokeSessionHidden: (...args: unknown[]) => mockInvokeSessionHidden(...args),
   invokeSession: jest.fn().mockResolvedValue(true),
+  subscribeToGlobalSessionEvents: (subscriber: any) => globalSessionSubscribers.add(subscriber),
+  unsubscribeFromGlobalSessionEvents: (subscriber: any) => globalSessionSubscribers.delete(subscriber),
   setSessionAutoApproveTools: jest.fn().mockResolvedValue(undefined),
   ChatOrchestratorService: class {
     invokeSession = jest.fn();
@@ -128,7 +148,81 @@ jest.mock('./chat-history-service', () => ({
 // Mock file-tool-service
 jest.mock('../../file/file-tool-service', () => ({
   inferMimeTypeFromPath: jest.fn().mockReturnValue('text/plain'),
+  normalizeInputPath: jest.fn((value: string) => value),
 }));
+
+// Mock WebSocket for audio send_message
+jest.mock('ws', () => {
+  type Listener = (...args: any[]) => void;
+  class MockWebSocket {
+    listeners: Record<string, Listener[]> = {};
+    readyState = 1;
+    constructor(_url: string) {
+      setTimeout(() => {
+        this.emit('open');
+      }, 0);
+    }
+    on(event: string, handler: Listener) {
+      if (!this.listeners[event]) this.listeners[event] = [];
+      this.listeners[event].push(handler);
+    }
+    send(data: any) {
+      if (typeof data !== 'string') {
+        return;
+      }
+      let parsed: any;
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        return;
+      }
+      if (parsed?.type === 'config') {
+        setTimeout(() => {
+          this.emit('message', JSON.stringify({ type: 'transcription', text: 'Play black pink at Coachella on Youtube' }));
+          this.emit('message', JSON.stringify({ type: 'llm_start' }));
+          this.emit('message', JSON.stringify({ type: 'llm_end', text: 'Playing Blackpink at Coachella on YouTube.' }));
+          this.emit('message', JSON.stringify({ type: 'tts_start', format: 'wav' }));
+          this.emit('message', Buffer.from(buildTestWavBuffer()));
+          this.emit('message', JSON.stringify({ type: 'tts_end', format: 'wav' }));
+        }, 0);
+      }
+    }
+    close() {
+      this.emit('close');
+    }
+    emit(event: string, ...args: any[]) {
+      const handlers = this.listeners[event];
+      if (!handlers) return;
+      handlers.forEach(handler => handler(...args));
+    }
+  }
+
+  function buildTestWavBuffer() {
+    const sampleRate = 16000;
+    const samples = sampleRate / 10;
+    const pcm = Buffer.alloc(samples * 2);
+    for (let i = 0; i < samples; i += 1) {
+      pcm.writeInt16LE(0, i * 2);
+    }
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0);
+    header.writeUInt32LE(36 + pcm.length, 4);
+    header.write('WAVE', 8);
+    header.write('fmt ', 12);
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(1, 22);
+    header.writeUInt32LE(sampleRate, 24);
+    header.writeUInt32LE(sampleRate * 2, 28);
+    header.writeUInt16LE(2, 32);
+    header.writeUInt16LE(16, 34);
+    header.write('data', 36);
+    header.writeUInt32LE(pcm.length, 40);
+    return Buffer.concat([header, pcm]);
+  }
+
+  return { WebSocket: MockWebSocket };
+});
 
 import { describe, expect, it, jest, beforeEach, afterEach } from '@jest/globals';
 import type { AgentConfig, Provider, CallToolResult } from '@aglit-ai/types';
@@ -179,6 +273,7 @@ describe('ChatTool', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    globalSessionSubscribers.clear();
 
     // Mock AgentManagementService
     mockAgentService = {
@@ -191,6 +286,7 @@ describe('ChatTool', () => {
         sessionId: 'test-session-123',
         sessionPath: '/tmp/test-sessions/test-session-123',
       }),
+      initializeSession: jest.fn().mockResolvedValue('/tmp/test-sessions/test-session-123'),
       getSession: jest.fn().mockResolvedValue(null),
       assertSessionExists: jest.fn().mockResolvedValue(undefined),
     };
@@ -327,7 +423,7 @@ describe('ChatTool', () => {
       });
     });
 
-    it('should generate ephemeral session ID for hidden mode', async () => {
+    it('should use the hidden session ID for hidden mode', async () => {
       mockInvokeSessionHidden.mockResolvedValue({
         success: true,
         response: 'OK',
@@ -343,9 +439,94 @@ describe('ChatTool', () => {
         { agentId: 'root-agent' }
       );
 
-      // Verify the sessionId passed to invokeSessionHidden starts with 'hidden-'
+      // Verify the sessionId passed to invokeSessionHidden is 'hidden'
       const call = mockInvokeSessionHidden.mock.calls[0][0] as { sessionId: string };
-      expect(call.sessionId).toMatch(/^hidden-\d+-[a-z0-9]+$/);
+      expect(call.sessionId).toBe('hidden');
+    });
+  });
+
+  describe('audio send_message', () => {
+    it('should run audio through voice pipeline and return stitched audio', async () => {
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const audioPath = '/tmp/test-audio.wav';
+      const pcm = Buffer.alloc(2);
+      pcm.writeInt16LE(0, 0);
+      const wavHeader = Buffer.alloc(44);
+      wavHeader.write('RIFF', 0);
+      wavHeader.writeUInt32LE(36 + pcm.length, 4);
+      wavHeader.write('WAVE', 8);
+      wavHeader.write('fmt ', 12);
+      wavHeader.writeUInt32LE(16, 16);
+      wavHeader.writeUInt16LE(1, 20);
+      wavHeader.writeUInt16LE(1, 22);
+      wavHeader.writeUInt32LE(16000, 24);
+      wavHeader.writeUInt32LE(32000, 28);
+      wavHeader.writeUInt16LE(2, 32);
+      wavHeader.writeUInt16LE(16, 34);
+      wavHeader.write('data', 36);
+      wavHeader.writeUInt32LE(pcm.length, 40);
+      const wavBuffer = Buffer.concat([wavHeader, pcm]);
+
+      (fsModule.existsSync as jest.Mock).mockImplementation((target: string) =>
+        target === audioPath ? true : false
+      );
+      (fsModule.readFileSync as jest.Mock).mockImplementation((target: string) =>
+        target === audioPath ? wavBuffer : '[]'
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          audio_path: audioPath,
+          agent_id: 'test-agent',
+          record_conversation_audio: true,
+          include_input_audio: false,
+          simulate_realtime: false,
+        } as any,
+        { agentId: 'test-agent' } as ToolExecutionContext
+      );
+
+      expect(result.isError).toBe(false);
+      expect(result._meta?.transcript).toBe('Play black pink at Coachella on Youtube');
+      expect(result._meta?.responseText).toBe('Playing Blackpink at Coachella on YouTube.');
+      expect(result._meta?.conversationAudioPath).toBeDefined();
+    });
+  });
+
+  describe('send_message await_final_message', () => {
+    it('should wait for session_finalized and return final message', async () => {
+      jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-123');
+      const resultPromise = chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Hello',
+          agent_id: 'test-agent',
+          await_final_message: true,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      setTimeout(() => {
+        emitGlobalSessionEvent('test-session-123', 'test-agent', {
+          type: 'text_delta',
+          text: 'Working...',
+        });
+      }, 0);
+
+      setTimeout(() => {
+        emitGlobalSessionEvent('test-session-123', 'test-agent', {
+          type: 'session_finalized',
+          finalMessage: 'All set.',
+        });
+      }, 10);
+
+      const result: CallToolResult = await resultPromise;
+
+      expect(result.isError).toBe(false);
+      expect(result.content).toEqual([{ type: 'text', text: 'All set.' }]);
+      expect(result._meta?.awaitFinalMessage).toBe(true);
+      expect(result._meta?.finalMessage).toBe('All set.');
+      expect((result._meta?.awaitFinalMessagePartials ?? []).length).toBeGreaterThan(0);
     });
   });
 
@@ -372,7 +553,7 @@ describe('ChatTool', () => {
       expect(result.isError).toBe(true);
       expect(result.content[0]).toMatchObject({
         type: 'text',
-        text: expect.stringContaining('message is required'),
+        text: expect.stringContaining('message or audio_path is required'),
       });
     });
 

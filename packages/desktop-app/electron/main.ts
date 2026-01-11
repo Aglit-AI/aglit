@@ -2058,14 +2058,20 @@ const isMCPOnly =
   (process.argv.includes('--mcp-only') || process.env.MCP_MODE === 'true' || !isElectronContext) && // Running as pure Node.js (Claude Desktop scenario)
   process.env.FORCE_EXPRESS_SERVER !== 'true'; // Allow forcing Express server even in Node.js mode
 
+// Separate API mode: API runs in a separate process with Vite HMR
+// Electron shell only handles native features (notifications, dialogs, Touch ID, etc.)
+const isSeparateAPI = process.env.AGLIT_SEPARATE_API === '1' && !isMCPOnly;
+
 // Debug logging for mode detection
 console.log('🔍 [DEBUG] Mode detection:', {
   isDev,
   isMCPOnly,
+  isSeparateAPI,
   isElectronContext,
   'process.argv': process.argv,
   NODE_ENV: process.env.NODE_ENV,
   MCP_MODE: process.env.MCP_MODE,
+  AGLIT_SEPARATE_API: process.env.AGLIT_SEPARATE_API,
   'stdout.isTTY': process.stdout.isTTY,
 });
 
@@ -2549,8 +2555,68 @@ async function initializeServices() {
         return; // Exit early, don't start Express server or Electron UI
       }
 
-      // Now start the Express server
-      console.log('🚀 Starting Express Server...');
+      // If running in separate API mode, start the Electron bridge server
+      // and wait for the external API to be available
+      if (isSeparateAPI) {
+        console.log('🔗 Running in separate API mode - API runs with Vite HMR');
+        console.log('🔗 Starting Electron bridge server...');
+
+        const { startElectronBridgeServer } = require('./electron-bridge-server');
+        const bridgeServer = await startElectronBridgeServer({
+          // Use port 49119 by default to avoid conflict with Remote Access Server (49118)
+          port: Number.parseInt(process.env.ELECTRON_BRIDGE_PORT || '49119', 10),
+          host: '127.0.0.1',
+          autoUpdaterService,
+        });
+
+        console.log(`✅ Electron bridge server running on port ${bridgeServer.port}`);
+
+        // Wait for external API to be available
+        const apiPort = process.env.SERVER_PORT || '49117';
+        const apiUrl = `http://127.0.0.1:${apiPort}/health`;
+        console.log(`⏳ Waiting for external API at ${apiUrl}...`);
+
+        const maxRetries = 60; // 60 seconds timeout
+        let retries = 0;
+        let apiReady = false;
+
+        while (retries < maxRetries && !apiReady) {
+          try {
+            const fetch = getFetch();
+            const response = await fetch(apiUrl, { method: 'GET' });
+            if (response.ok) {
+              apiReady = true;
+              console.log('✅ External API is ready');
+            }
+          } catch {
+            // API not ready yet
+          }
+
+          if (!apiReady) {
+            retries++;
+            await new Promise(resolve => setTimeout(resolve, 1000));
+          }
+        }
+
+        if (!apiReady) {
+          console.error('❌ External API did not become available within timeout');
+          console.error('💡 Make sure to run "pnpm run dev:api" to start the API server');
+          throw new Error('External API not available');
+        }
+
+        // Store bridge server for cleanup
+        (global as any).__electronBridgeServer = bridgeServer;
+
+        console.log('✅ Separate API mode initialized successfully');
+        servicesInitialized = true;
+
+        // Don't return - continue to create Electron window
+        // The Express server creation below will be skipped
+      }
+
+      // Now start the Express server (only if not in separate API mode)
+      if (!isSeparateAPI) {
+        console.log('🚀 Starting Express Server...');
 
       // Create Express app
       const express = require('express');
@@ -4351,6 +4417,7 @@ async function initializeServices() {
       });
 
       console.log('✅ MCP Service and Express Server started successfully');
+      } // End of if (!isSeparateAPI) block
 
       // Start the Remote Access Server (separate server for published agents)
       // The Cloudflare tunnel points directly to this server

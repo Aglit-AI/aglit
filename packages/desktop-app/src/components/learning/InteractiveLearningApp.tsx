@@ -27,6 +27,7 @@ export function InteractiveLearningApp() {
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
   const [windowSeconds, setWindowSeconds] = useState(30);
   const [status, setStatus] = useState<string | null>(null);
+  const [autoScroll, setAutoScroll] = useState(true);
   const saveTimeoutRef = useRef<number | null>(null);
   const framesScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -131,11 +132,19 @@ export function InteractiveLearningApp() {
   }, []);
 
   useEffect(() => {
-    if (selectionMode !== 'live') return;
+    if (selectionMode !== 'live' || !autoScroll) return;
     const container = framesScrollRef.current;
     if (!container) return;
     container.scrollLeft = container.scrollWidth;
-  }, [frames, selectionMode]);
+  }, [autoScroll, frames, selectionMode]);
+
+  const handleFramesScroll = () => {
+    const container = framesScrollRef.current;
+    if (!container) return;
+    const maxScrollLeft = container.scrollWidth - container.clientWidth;
+    const atEnd = Math.abs(maxScrollLeft - container.scrollLeft) <= 2;
+    setAutoScroll(atEnd);
+  };
 
   const rangeLabel = selectionRange
     ? `${new Date(selectionRange.rangeStart).toLocaleTimeString()} → ${new Date(
@@ -218,6 +227,7 @@ export function InteractiveLearningApp() {
           <div
             ref={framesScrollRef}
             className="flex gap-2 overflow-x-auto pb-0.5"
+            onScroll={handleFramesScroll}
           >
             {frames.map(frame => (
               <button

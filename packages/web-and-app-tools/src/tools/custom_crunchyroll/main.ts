@@ -65,7 +65,6 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'search',
     'play',
     'play_on_tv',
-    'play_episode_on_tv',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -395,21 +394,21 @@ const run = async () => {
     return;
   }
 
-  if (input.action === 'play_episode_on_tv') {
-    const tvResult = await playEpisodeOnTv(input);
-    const output: CrunchyrollToolOutput = {
-      success: true,
-      action: input.action,
-      tvDeviceId: tvResult.deviceId,
-      tvContentId: input.tvContentId,
-      tvMediaType: input.tvMediaType,
-      tvEpisodeNumber: input.episodeNumber,
-      tvSeasonNumber: input.seasonNumber,
-      steps: tvResult.steps,
-    };
-    console.log(JSON.stringify(output, null, 2));
-    return;
-  }
+  // if (input.action === 'play_episode_on_tv') {
+  //   const tvResult = await playEpisodeOnTv(input);
+  //   const output: CrunchyrollToolOutput = {
+  //     success: true,
+  //     action: input.action,
+  //     // tvDeviceId: tvResult.deviceId,
+  //     // tvContentId: input.tvContentId,
+  //     // tvMediaType: input.tvMediaType,
+  //     // tvEpisodeNumber: input.episodeNumber,
+  //     // tvSeasonNumber: input.seasonNumber,
+  //     // steps: tvResult.steps,
+  //   };
+  //   console.log(JSON.stringify(output, null, 2));
+  //   return;
+  // }
 
   let targetUrl = BASE_URL;
   if (input.action === 'search' || input.action === 'play') {

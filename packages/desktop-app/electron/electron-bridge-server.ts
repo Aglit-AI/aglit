@@ -1,0 +1,367 @@
+/**
+ * electron-bridge-server.ts
+ *
+ * HTTP bridge server for Electron-only APIs.
+ * This runs inside the Electron main process and exposes native features
+ * that the standalone API server can call via HTTP.
+ *
+ * Endpoints:
+ * - POST /bridge/notification - Show native notification
+ * - POST /bridge/dialog - Show native dialog
+ * - POST /bridge/focus - Focus the app window
+ * - POST /bridge/touch-id - Request Touch ID authentication
+ * - GET /bridge/app-info - Get app version, paths, etc.
+ * - POST /bridge/updater/check - Check for updates
+ * - POST /bridge/updater/download - Download update
+ * - POST /bridge/updater/install - Install update
+ */
+
+import express, { type Express, type Request, type Response } from 'express';
+import http from 'http';
+import {
+  app,
+  BrowserWindow,
+  Notification,
+  dialog,
+  shell,
+  systemPreferences,
+} from 'electron';
+
+// Use 49119 to avoid conflict with Remote Access Server (49118)
+const DEFAULT_BRIDGE_PORT = 49119;
+
+export interface ElectronBridgeOptions {
+  port?: number;
+  host?: string;
+  mainWindow?: BrowserWindow | null;
+  autoUpdaterService?: any; // AutoUpdaterService instance
+}
+
+export interface ElectronBridgeServer {
+  app: Express;
+  httpServer: http.Server;
+  port: number;
+  close: () => Promise<void>;
+  setMainWindow: (window: BrowserWindow | null) => void;
+  setAutoUpdaterService: (service: any) => void;
+}
+
+/**
+ * Create and start the Electron bridge server.
+ */
+export async function startElectronBridgeServer(
+  options: ElectronBridgeOptions = {}
+): Promise<ElectronBridgeServer> {
+  const {
+    port = Number.parseInt(process.env.ELECTRON_BRIDGE_PORT || `${DEFAULT_BRIDGE_PORT}`, 10),
+    host = '127.0.0.1',
+  } = options;
+
+  let mainWindow = options.mainWindow || null;
+  let autoUpdaterService = options.autoUpdaterService || null;
+
+  const bridgeApp = express();
+  bridgeApp.use(express.json());
+
+  // Health check
+  bridgeApp.get('/bridge/health', (req: Request, res: Response) => {
+    res.json({
+      status: 'ok',
+      timestamp: new Date().toISOString(),
+      electron: {
+        version: process.versions.electron,
+        chrome: process.versions.chrome,
+        node: process.versions.node,
+      },
+    });
+  });
+
+  // App info endpoint
+  bridgeApp.get('/bridge/app-info', (req: Request, res: Response) => {
+    try {
+      res.json({
+        success: true,
+        appVersion: app.getVersion(),
+        appName: app.getName(),
+        appPath: app.getAppPath(),
+        userDataPath: app.getPath('userData'),
+        logsPath: app.getPath('logs'),
+        isPackaged: app.isPackaged,
+        platform: process.platform,
+        arch: process.arch,
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  // Show notification
+  bridgeApp.post('/bridge/notification', (req: Request, res: Response) => {
+    try {
+      const { title, body, silent = false } = req.body;
+
+      if (!Notification.isSupported()) {
+        return res.status(400).json({
+          success: false,
+          error: 'Notifications not supported on this platform',
+        });
+      }
+
+      const notification = new Notification({
+        title: title || 'Aglit AI',
+        body: body || '',
+        silent,
+      });
+
+      notification.show();
+
+      notification.on('click', () => {
+        if (mainWindow) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.focus();
+        }
+      });
+
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  // Show dialog
+  bridgeApp.post('/bridge/dialog', async (req: Request, res: Response) => {
+    try {
+      const { type, options } = req.body;
+
+      let result: any;
+
+      switch (type) {
+        case 'message':
+          result = await dialog.showMessageBox(mainWindow || undefined, options);
+          break;
+        case 'open':
+          result = await dialog.showOpenDialog(mainWindow || undefined, options);
+          break;
+        case 'save':
+          result = await dialog.showSaveDialog(mainWindow || undefined, options);
+          break;
+        case 'error':
+          dialog.showErrorBox(options.title || 'Error', options.content || '');
+          result = { success: true };
+          break;
+        default:
+          return res.status(400).json({
+            success: false,
+            error: `Unknown dialog type: ${type}`,
+          });
+      }
+
+      res.json({ success: true, result });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  // Focus app window
+  bridgeApp.post('/bridge/focus', (req: Request, res: Response) => {
+    try {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+        mainWindow.show();
+      } else {
+        // Try to focus any window
+        const windows = BrowserWindow.getAllWindows();
+        if (windows.length > 0) {
+          windows[0].focus();
+        }
+      }
+
+      // Also bring app to front on macOS
+      if (process.platform === 'darwin') {
+        app.focus({ steal: true });
+      }
+
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  // Touch ID authentication
+  bridgeApp.post('/bridge/touch-id', async (req: Request, res: Response) => {
+    try {
+      const { reason } = req.body;
+
+      if (process.platform !== 'darwin') {
+        return res.status(400).json({
+          success: false,
+          error: 'Touch ID is only available on macOS',
+        });
+      }
+
+      const canPrompt = systemPreferences.canPromptTouchID();
+      if (!canPrompt) {
+        return res.status(400).json({
+          success: false,
+          error: 'Touch ID not available or not configured',
+        });
+      }
+
+      await systemPreferences.promptTouchID(reason || 'authenticate');
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(401).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  // Open external URL
+  bridgeApp.post('/bridge/open-external', async (req: Request, res: Response) => {
+    try {
+      const { url } = req.body;
+      await shell.openExternal(url);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  // Auto-updater endpoints
+  bridgeApp.get('/bridge/updater/status', (req: Request, res: Response) => {
+    try {
+      if (!autoUpdaterService) {
+        return res.status(503).json({
+          success: false,
+          error: 'Auto-updater not available',
+        });
+      }
+
+      res.json({
+        success: true,
+        status: autoUpdaterService.getStatus?.() || 'unknown',
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  bridgeApp.post('/bridge/updater/check', async (req: Request, res: Response) => {
+    try {
+      if (!autoUpdaterService) {
+        return res.status(503).json({
+          success: false,
+          error: 'Auto-updater not available',
+        });
+      }
+
+      const result = await autoUpdaterService.checkForUpdates();
+      res.json({ success: true, result });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  bridgeApp.post('/bridge/updater/download', async (req: Request, res: Response) => {
+    try {
+      if (!autoUpdaterService) {
+        return res.status(503).json({
+          success: false,
+          error: 'Auto-updater not available',
+        });
+      }
+
+      const result = await autoUpdaterService.downloadUpdate();
+      res.json({ success: true, result });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  bridgeApp.post('/bridge/updater/install', async (req: Request, res: Response) => {
+    try {
+      if (!autoUpdaterService) {
+        return res.status(503).json({
+          success: false,
+          error: 'Auto-updater not available',
+        });
+      }
+
+      await autoUpdaterService.quitAndInstall();
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
+  // Quit app
+  bridgeApp.post('/bridge/quit', (req: Request, res: Response) => {
+    res.json({ success: true });
+    setTimeout(() => {
+      app.quit();
+    }, 100);
+  });
+
+  // Create HTTP server
+  const httpServer = http.createServer(bridgeApp);
+
+  // Start listening
+  await new Promise<void>((resolve, reject) => {
+    httpServer.listen(port, host, () => {
+      console.log(`[Electron Bridge] Running on http://${host}:${port}`);
+      resolve();
+    });
+    httpServer.on('error', reject);
+  });
+
+  const close = async () => {
+    console.log('[Electron Bridge] Shutting down...');
+    await new Promise<void>((resolve) => {
+      httpServer.close(() => resolve());
+    });
+  };
+
+  return {
+    app: bridgeApp,
+    httpServer,
+    port,
+    close,
+    setMainWindow: (window: BrowserWindow | null) => {
+      mainWindow = window;
+    },
+    setAutoUpdaterService: (service: any) => {
+      autoUpdaterService = service;
+    },
+  };
+}
+
+export default startElectronBridgeServer;

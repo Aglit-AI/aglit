@@ -1,5 +1,13 @@
-import { ipcMain } from 'electron';
 import { Request, Response, Router } from 'express';
+
+// Import ipcMain dynamically to support both Electron and standalone modes
+let ipcMain: typeof import('electron').ipcMain | null = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  ipcMain = require('electron').ipcMain;
+} catch {
+  // Not running in Electron context (standalone API mode)
+}
 import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
@@ -233,6 +241,12 @@ export class BaseRouter {
    * Made static and public so it can be called once from main.ts
    */
   static registerGlobalIPCHandler() {
+    // Skip IPC registration if not in Electron (standalone API mode)
+    if (!ipcMain) {
+      console.log('[API] Skipping IPC handler registration (standalone mode)');
+      return;
+    }
+
     const registry = RouteRegistry.getInstance();
 
     // Only register if we have routes (indicating IPC mode is being used)
@@ -257,7 +271,15 @@ export class BaseRouter {
           }
         ) => {
           try {
-            return await BaseRouter.handleApiRequest(request, { isIpc: true });
+            if (request.path.includes('tools/execute')) {
+              const toolName = (request.body?.params?.name as string) || 'unknown';
+              console.log(`🔧 [IPC] Handling tool execution via IPC: ${toolName} on ${request.path}`);
+            }
+            const result = await BaseRouter.handleApiRequest(request, { isIpc: true });
+            if (request.path.includes('tools/execute')) {
+              console.log(`✅ [IPC] Tool execution completed for path: ${request.path}`);
+            }
+            return result;
           } catch (error) {
             console.error(
               `❌ [IPC] Global IPC handler failed for ${request.method} ${request.path}:`,

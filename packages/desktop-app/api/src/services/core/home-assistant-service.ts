@@ -19,12 +19,19 @@ export class HomeAssistantService {
   private process: ChildProcessWithoutNullStreams | null = null;
   private status: HomeAssistantStatus = 'stopped';
   private startPromise: Promise<void> | null = null;
+  private usingHelper = false;
 
   async ensureRunning(baseUrl?: string): Promise<void> {
     if (!this.shouldManageLocalHomeAssistant(baseUrl)) {
       return;
     }
     if (await this.isHealthy(baseUrl)) {
+      const helperExecutable = this.getHomeAssistantHelper();
+      if (await this.shouldRestartWithHelper(baseUrl, helperExecutable)) {
+        const { port } = this.resolveHostPort(baseUrl);
+        await this.stopExternalProcess(port);
+        await this.start(baseUrl);
+      }
       return;
     }
     await this.start(baseUrl);
@@ -48,13 +55,20 @@ export class HomeAssistantService {
 
         const { host } = this.resolveHostPort(baseUrl);
         const hassExecutable = this.getHassExecutable();
+        const helperExecutable = this.getHomeAssistantHelper();
         const logPath = this.getLogPath();
         const configDir = this.getConfigDir();
 
         fs.mkdirSync(path.dirname(logPath), { recursive: true });
         const logStream = fs.createWriteStream(logPath, { flags: 'a' });
 
-        this.process = spawn(hassExecutable, ['-c', configDir], {
+        const command = helperExecutable || hassExecutable;
+        const args = helperExecutable
+          ? ['--hass', hassExecutable, '--config', configDir]
+          : ['-c', configDir];
+        this.usingHelper = Boolean(helperExecutable);
+
+        this.process = spawn(command, args, {
           env: {
             ...process.env,
             PYTHONUNBUFFERED: '1',
@@ -71,6 +85,7 @@ export class HomeAssistantService {
           );
           this.process = null;
           this.status = 'stopped';
+          this.usingHelper = false;
         });
 
         await this.waitForHealthy(baseUrl);
@@ -95,10 +110,34 @@ export class HomeAssistantService {
     this.process.kill('SIGTERM');
     this.process = null;
     this.status = 'stopped';
+    this.usingHelper = false;
   }
 
   getStatus(): HomeAssistantStatus {
     return this.status;
+  }
+
+  async ensureAccessToken(): Promise<void> {
+    if (!this.shouldManageLocalHomeAssistant()) {
+      return;
+    }
+    if (!(await this.isTokenMissing())) {
+      return;
+    }
+
+    await this.ensureConfig();
+    await this.ensureInstalled();
+    const provisioned = await this.maybeAutoProvisionAdmin(true);
+    if (provisioned) {
+      const { port } = this.resolveHostPort();
+      if (this.process) {
+        await this.stop();
+        await this.start();
+      } else if (await this.isHealthy()) {
+        await this.stopExternalProcess(port);
+        await this.start();
+      }
+    }
   }
 
   private async ensureInstalled(): Promise<void> {
@@ -127,6 +166,7 @@ export class HomeAssistantService {
         { stdio: 'ignore' }
       );
       if (josepyCheck.status === 0) {
+        this.applyGoveeLocalPortFallback();
         return;
       }
     }
@@ -163,6 +203,8 @@ export class HomeAssistantService {
     if (josepyCheck.status !== 0) {
       throw new Error('Home Assistant dependency josepy is incompatible.');
     }
+
+    this.applyGoveeLocalPortFallback();
   }
 
   private async ensureConfig(): Promise<void> {
@@ -190,14 +232,21 @@ export class HomeAssistantService {
     ensureEmptyFile('scenes.yaml');
   }
 
-  private async maybeAutoProvisionAdmin(): Promise<void> {
-    if (process.env.AGLIT_HOME_ASSISTANT_AUTO_PROVISION !== '1') {
-      return;
+  private async maybeAutoProvisionAdmin(force = false): Promise<boolean> {
+    if (process.env.AGLIT_HOME_ASSISTANT_AUTO_PROVISION === '0') {
+      return false;
+    }
+    if (!force && process.env.AGLIT_HOME_ASSISTANT_AUTO_PROVISION !== '1') {
+      return false;
+    }
+    const tokenMissing = Boolean(await this.isTokenMissing());
+    if (!tokenMissing) {
+      return false;
     }
 
     const venvPython = this.getVenvPython();
     if (!fs.existsSync(venvPython)) {
-      return;
+      return false;
     }
 
     const scriptPath = this.resolveProvisionScriptPath();
@@ -222,7 +271,15 @@ export class HomeAssistantService {
     if (payload?.provisioned && payload.token) {
       const credentialStore = new SmartHomeCredentialStore();
       await credentialStore.setToken(String(payload.token));
+      return true;
     }
+    return false;
+  }
+
+  private async isTokenMissing(): Promise<boolean> {
+    const credentialStore = new SmartHomeCredentialStore();
+    const token = await credentialStore.getToken();
+    return !token;
   }
 
   private parseProvisionOutput(output: string): Record<string, any> | null {
@@ -282,6 +339,38 @@ export class HomeAssistantService {
     throw new Error('Home Assistant did not become ready in time.');
   }
 
+  private async shouldRestartWithHelper(
+    baseUrl: string | undefined,
+    helperExecutable: string | null
+  ): Promise<boolean> {
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+    if (!helperExecutable || process.env.AGLIT_HOME_ASSISTANT_FORCE_HELPER === '0') {
+      return false;
+    }
+    if (this.process) {
+      return !this.usingHelper;
+    }
+
+    const { port } = this.resolveHostPort(baseUrl);
+    const pids = this.findListeningPids(port);
+    for (const pid of pids) {
+      const command = this.getProcessCommand(pid);
+      if (!command || !this.isHomeAssistantCommand(command, this.getConfigDir())) {
+        continue;
+      }
+      const normalized = command.toLowerCase();
+      const helperName = path.basename(helperExecutable).toLowerCase();
+      if (!normalized.includes(helperName) && !normalized.includes('aglithomeassistanthelper.app')) {
+        return true;
+      }
+      return false;
+    }
+
+    return false;
+  }
+
   private async isHealthy(baseUrl?: string): Promise<boolean> {
     const url = baseUrl || DEFAULT_BASE_URL;
     try {
@@ -298,6 +387,74 @@ export class HomeAssistantService {
     }
   }
 
+  private async stopExternalProcess(port: number): Promise<void> {
+    const pids = this.findListeningPids(port);
+    if (pids.length === 0) {
+      return;
+    }
+
+    const configDir = this.getConfigDir();
+    for (const pid of pids) {
+      const command = this.getProcessCommand(pid);
+      if (!command || !this.isHomeAssistantCommand(command, configDir)) {
+        continue;
+      }
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {
+        // Ignore if already stopped.
+      }
+    }
+
+    const timeoutMs = 5000;
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (!this.findListeningPids(port).length) {
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  }
+
+  private findListeningPids(port: number): number[] {
+    if (process.platform === 'win32') {
+      return [];
+    }
+    const result = spawnSync('lsof', ['-iTCP:' + port, '-sTCP:LISTEN', '-t'], {
+      encoding: 'utf8',
+      timeout: 3000,
+    });
+    if (result.status !== 0 || !result.stdout) {
+      return [];
+    }
+    return result.stdout
+      .split(/\s+/)
+      .map(value => Number(value.trim()))
+      .filter(value => Number.isFinite(value) && value > 0);
+  }
+
+  private getProcessCommand(pid: number): string | null {
+    if (process.platform === 'win32') {
+      return null;
+    }
+    const result = spawnSync('ps', ['-p', String(pid), '-o', 'command='], {
+      encoding: 'utf8',
+      timeout: 2000,
+    });
+    if (result.status !== 0) {
+      return null;
+    }
+    return result.stdout.trim();
+  }
+
+  private isHomeAssistantCommand(command: string, configDir: string): boolean {
+    const lower = command.toLowerCase();
+    return (
+      (lower.includes('homeassistant') || lower.includes('hass')) &&
+      lower.includes(configDir.toLowerCase())
+    );
+  }
+
   private getVenvDir(): string {
     return path.join(PathManager.getUserDataPath(), 'python-venvs', VENV_NAME);
   }
@@ -310,12 +467,107 @@ export class HomeAssistantService {
     return path.join(this.getVenvDir(), 'bin', 'hass');
   }
 
+  private getHomeAssistantHelper(): string | null {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+    const candidates = PathManager.getHomeAssistantHelperCandidates();
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
   private getConfigDir(): string {
     return path.join(PathManager.getUserDataPath(), 'home-assistant');
   }
 
   private getLogPath(): string {
     return path.join(PathManager.getUserDataPath(), 'logs', 'home-assistant.log');
+  }
+
+  private applyGoveeLocalPortFallback(): void {
+    try {
+      const venvLib = this.getVenvLibPath();
+      if (!venvLib) {
+        return;
+      }
+      const controllerPath = path.join(
+        venvLib,
+        'site-packages',
+        'govee_local_api',
+        'controller.py'
+      );
+      if (!fs.existsSync(controllerPath)) {
+        return;
+      }
+
+      const current = fs.readFileSync(controllerPath, 'utf8');
+      if (current.includes('AGLIT_GOVEE_PORT_FALLBACK')) {
+        return;
+      }
+
+      const target = `    async def start(self):
+        self._transport, self._protocol = await self._loop.create_datagram_endpoint(
+            lambda: self, local_addr=(self._listening_address, self._listening_port)
+        )
+
+        if self._discovery_enabled:
+            self.send_discovery_message()
+        if self._update_enabled:
+            self.send_update_message()
+`;
+
+      const replacement = `    async def start(self):
+        # AGLIT_GOVEE_PORT_FALLBACK: retry with an ephemeral port if 4002 is taken.
+        try:
+            self._transport, self._protocol = await self._loop.create_datagram_endpoint(
+                lambda: self, local_addr=(self._listening_address, self._listening_port)
+            )
+        except OSError as exc:
+            if self._listening_port == LISTENING_PORT:
+                self._listening_port = 0
+                self._transport, self._protocol = await self._loop.create_datagram_endpoint(
+                    lambda: self, local_addr=(self._listening_address, self._listening_port)
+                )
+            else:
+                raise exc
+
+        if self._discovery_enabled:
+            self.send_discovery_message()
+        if self._update_enabled:
+            self.send_update_message()
+`;
+
+      if (!current.includes(target)) {
+        return;
+      }
+
+      const updated = current.replace(target, replacement);
+      fs.writeFileSync(controllerPath, updated, 'utf8');
+    } catch {
+      // Best-effort patch; ignore failures.
+    }
+  }
+
+  private getVenvLibPath(): string | null {
+    try {
+      const libRoot = path.join(this.getVenvDir(), 'lib');
+      if (!fs.existsSync(libRoot)) {
+        return null;
+      }
+      const candidates = fs
+        .readdirSync(libRoot)
+        .filter(entry => entry.startsWith('python3.'));
+      if (candidates.length === 0) {
+        return null;
+      }
+      return path.join(libRoot, candidates[0]);
+    } catch {
+      return null;
+    }
   }
 
   private findPreferredPython(): string | null {

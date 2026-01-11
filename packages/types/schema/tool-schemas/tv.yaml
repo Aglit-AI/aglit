@@ -1,6 +1,6 @@
 p1_tv:
   displayName: TV Control
-  description: Control Android TV (ADB) and Roku (ECP) devices. Android TV requires Developer Options + Wireless debugging (Settings → Device Preferences → About → click Build 7x, then Developer options → Wireless debugging → Pair device). Roku requires Control by Mobile Apps set to Permissive (Settings → System → Advanced system settings → Control by mobile apps). UI dumps, shell, connect, and pair are Android-only.
+  description: Control Android TV (ADB + Android TV Remote) and Roku (ECP) devices. Android TV Remote uses the on-screen pairing code (Settings → Developer options → Wireless debugging → Pair device). ADB requires Developer Options + Wireless debugging. Roku requires Control by Mobile Apps set to Permissive (Settings → System → Advanced system settings → Control by mobile apps). UI dumps, shell, and connect are ADB-only.
   categories: [TV, Android, Automation]
   inputSchema:
     type: object
@@ -11,6 +11,12 @@ p1_tv:
           includeOffline:
             type: boolean
             description: Include offline/unauthorized devices in the results.
+          includeMdns:
+            type: boolean
+            description: Include mDNS-discovered Android TV devices.
+          mdnsTimeoutMs:
+            type: number
+            description: Override mDNS scan timeout in milliseconds.
         required: [action]
       - properties:
           action:
@@ -24,6 +30,12 @@ p1_tv:
           includeSystemPackages:
             type: boolean
             description: Include system apps when listing packages.
+          includeMdns:
+            type: boolean
+            description: Include mDNS-discovered Android TV devices.
+          mdnsTimeoutMs:
+            type: number
+            description: Override mDNS scan timeout in milliseconds.
         required: [action]
       - properties:
           action:
@@ -37,6 +49,12 @@ p1_tv:
           port:
             type: integer
             description: ADB TCP port (default 5555).
+          wakeBefore:
+            type: boolean
+            description: Send Wake-on-LAN before connecting (uses wakeMac or stored mapping).
+          wakeMac:
+            type: string
+            description: MAC address for Wake-on-LAN.
         required: [action]
       - properties:
           action:
@@ -50,9 +68,28 @@ p1_tv:
           port:
             type: integer
             description: Pairing port shown by Android TV when enabling wireless debugging.
+          pairingPort:
+            type: integer
+            description: Android TV Remote pairing port (default 6467).
           pairingCode:
             type: string
             description: 6-digit pairing code shown by Android TV.
+          pairingProtocol:
+            type: string
+            enum: [adb, androidtv-remote]
+            description: Pair using ADB or Android TV Remote protocol.
+          serviceName:
+            type: string
+            description: Service name to register for Android TV remote pairing.
+          deviceId:
+            type: string
+            description: Android TV remote device id returned by list_tvs.
+          wakeBefore:
+            type: boolean
+            description: Send Wake-on-LAN before pairing (uses wakeMac or stored mapping).
+          wakeMac:
+            type: string
+            description: MAC address for Wake-on-LAN.
         required: [action, pairingCode]
       - properties:
           action:
@@ -66,6 +103,9 @@ p1_tv:
           appId:
             type: string
             description: Roku channel id (alias for packageName).
+          appLink:
+            type: string
+            description: Android TV remote app link (URI) to launch.
           params:
             type: object
             description: Optional query parameters for Roku deep links (e.g. contentId, mediaType).
@@ -74,6 +114,12 @@ p1_tv:
           activity:
             type: string
             description: Optional activity to launch (e.g. .splash.ui.SplashActivity).
+          wakeBefore:
+            type: boolean
+            description: Send Wake-on-LAN before launching (uses stored mapping).
+          wakeMac:
+            type: string
+            description: MAC address for Wake-on-LAN (overrides stored mapping).
         required: [action]
       - properties:
           action:
@@ -84,6 +130,15 @@ p1_tv:
           keycode:
             type: string
             description: Android keycode name or numeric value (e.g. KEYCODE_HOME or 3).
+          direction:
+            type: string
+            description: Android TV remote key direction (SHORT, START_LONG, END_LONG).
+          wakeBefore:
+            type: boolean
+            description: Send Wake-on-LAN before sending keyevent (uses stored mapping).
+          wakeMac:
+            type: string
+            description: MAC address for Wake-on-LAN (overrides stored mapping).
         required: [action, keycode]
       - properties:
           action:
@@ -94,6 +149,12 @@ p1_tv:
           text:
             type: string
             description: Text to type via ADB input.
+          wakeBefore:
+            type: boolean
+            description: Send Wake-on-LAN before typing (uses stored mapping).
+          wakeMac:
+            type: string
+            description: MAC address for Wake-on-LAN (overrides stored mapping).
         required: [action, text]
       - properties:
           action:
@@ -104,6 +165,12 @@ p1_tv:
           command:
             type: string
             description: Shell command to run on the device.
+          wakeBefore:
+            type: boolean
+            description: Send Wake-on-LAN before executing shell (uses stored mapping).
+          wakeMac:
+            type: string
+            description: MAC address for Wake-on-LAN (overrides stored mapping).
         required: [action, command]
       - properties:
           action:
@@ -111,6 +178,12 @@ p1_tv:
           deviceId:
             type: string
             description: Android device id returned by list_devices/list_tvs.
+          wakeBefore:
+            type: boolean
+            description: Send Wake-on-LAN before capturing (uses stored mapping).
+          wakeMac:
+            type: string
+            description: MAC address for Wake-on-LAN (overrides stored mapping).
         required: [action]
       - properties:
           action:
@@ -122,7 +195,48 @@ p1_tv:
             type: array
             items:
               $ref: '#/$defs/TvScriptStep'
+          wakeBefore:
+            type: boolean
+            description: Send Wake-on-LAN before running script (uses stored mapping).
+          wakeMac:
+            type: string
+            description: MAC address for Wake-on-LAN (overrides stored mapping).
         required: [action, steps]
+      - properties:
+          action:
+            const: wake
+          deviceId:
+            type: string
+            description: Device id returned by list_devices/list_tvs.
+          mac:
+            type: string
+            description: MAC address for Wake-on-LAN (overrides stored mapping).
+        required: [action]
+      - properties:
+          action:
+            const: airplay_mirror
+          targetName:
+            type: string
+            description: AirPlay target name to mirror to.
+          mode:
+            type: string
+            enum: [toggle, start, stop]
+            description: Mirror action (toggle by default).
+        required: [action, targetName]
+      - properties:
+          action:
+            const: airplay_media
+          url:
+            type: string
+            description: Media URL to open and route via AirPlay.
+          targetName:
+            type: string
+            description: Optional AirPlay target to route audio output.
+        required: [action, url]
+      - properties:
+          action:
+            const: debug_mdns
+        required: [action]
     discriminator:
       propertyName: action
   outputSchema:
@@ -258,6 +372,18 @@ p1_tv:
           message:
             type: string
         required: [action, success, deviceId, results]
+      - properties:
+          action:
+            const: wake
+          success:
+            type: boolean
+          deviceId:
+            type: string
+          mac:
+            type: string
+          message:
+            type: string
+        required: [action, success]
     discriminator:
       propertyName: action
   $defs:
@@ -277,6 +403,16 @@ p1_tv:
           type: integer
         name:
           type: string
+        mac:
+          type: string
+        remoteAvailable:
+          type: boolean
+        remotePaired:
+          type: boolean
+        remotePort:
+          type: integer
+        pairingPort:
+          type: integer
         model:
           type: string
         product:
@@ -304,6 +440,8 @@ p1_tv:
           type: integer
         name:
           type: string
+        mac:
+          type: string
         model:
           type: string
         product:
@@ -328,6 +466,14 @@ p1_tv:
             required: [id, name]
         hasCrunchyroll:
           type: boolean
+        remoteAvailable:
+          type: boolean
+        remotePaired:
+          type: boolean
+        remotePort:
+          type: integer
+        pairingPort:
+          type: integer
       required: [id, status, platform, adbEnabled]
     TvScriptStep:
       type: object

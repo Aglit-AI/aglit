@@ -195,38 +195,54 @@ const resolveHelperPath = (config: LocalSdkIpcConfig): string | null => {
   return null;
 };
 
-const callViaHelper = async (
-  request: IpcEnvelope['request'],
-  configPath: string,
+const HELPER_RETRYABLE_PATTERNS = [
+  /socket_connect_failed/i,
+  /handshake_failed/i,
+  /ipc_timeout/i,
+  /xpc_timeout/i,
+  /voice ws timed out/i,
+  /connection closed/i,
+];
+
+const shouldRetryHelper = (message: string): boolean =>
+  HELPER_RETRYABLE_PATTERNS.some(pattern => pattern.test(message));
+
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+type HelperRunResult = {
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+  retryable?: boolean;
+  stdout?: string;
+  stderr?: string;
+  exitCode?: number | null;
+};
+
+const runHelperOnce = async (
+  helperPath: string,
+  payload: string,
   timeoutMs: number
-): Promise<unknown> => {
-  const config = loadConfig(configPath);
-  const helperPath = resolveHelperPath(config);
-  if (!helperPath || !fs.existsSync(helperPath)) {
-    throw new Error('Local SDK IPC helper not available');
-  }
-
-  const payload = JSON.stringify({
-    configPath,
-    timeoutMs,
-    request,
-  });
-
+): Promise<HelperRunResult> => {
   return new Promise((resolve, reject) => {
     const child = spawn(helperPath, [], { stdio: ['pipe', 'pipe', 'pipe'] });
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let settled = false;
 
-    const finalizeError = (error: Error) => {
+    const finalize = (result: HelperRunResult) => {
       if (settled) return;
       settled = true;
-      reject(error);
+      resolve(result);
     };
 
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      finalizeError(new Error(`Local SDK IPC helper timeout after ${timeoutMs}ms`));
+      finalize({
+        ok: false,
+        error: `Local SDK IPC helper timeout after ${timeoutMs}ms`,
+        retryable: true,
+      });
     }, timeoutMs);
 
     child.stdout.on('data', chunk => {
@@ -237,38 +253,104 @@ const callViaHelper = async (
     });
     child.on('error', error => {
       clearTimeout(timer);
-      finalizeError(error);
+      reject(error);
     });
     child.on('close', code => {
-      if (settled) return;
       clearTimeout(timer);
       const stdout = Buffer.concat(stdoutChunks).toString('utf8').trim();
       const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
-      if (code !== 0) {
+      if (!stdout) {
         const detail = stderr ? `: ${stderr}` : '';
-        finalizeError(new Error(`Local SDK IPC helper exited with ${code}${detail}`));
+        finalize({
+          ok: code === 0,
+          exitCode: code,
+          error: code === 0 ? undefined : `Local SDK IPC helper exited with ${code}${detail}`,
+          stderr,
+        });
         return;
       }
       try {
         const parsed = JSON.parse(stdout);
         if (parsed?.ok === false) {
-          finalizeError(new Error(parsed?.error || 'Local SDK IPC helper error'));
+          finalize({
+            ok: false,
+            error: parsed?.error || 'Local SDK IPC helper error',
+            retryable: Boolean(parsed?.retryable),
+            stdout,
+            stderr,
+            exitCode: code,
+          });
           return;
         }
-        settled = true;
-        resolve(parsed?.result);
-      } catch (error) {
-        finalizeError(
-          new Error(
-            `Local SDK IPC helper returned invalid response${stderr ? `: ${stderr}` : ''}`
-          )
-        );
+        finalize({
+          ok: true,
+          result: parsed?.result,
+          stdout,
+          stderr,
+          exitCode: code,
+        });
+      } catch {
+        finalize({
+          ok: false,
+          error: `Local SDK IPC helper returned invalid response`,
+          stdout,
+          stderr,
+          exitCode: code,
+        });
       }
     });
 
     child.stdin.write(payload);
     child.stdin.end();
   });
+};
+
+const callViaHelper = async (
+  request: IpcEnvelope['request'],
+  configPath: string,
+  timeoutMs: number
+): Promise<unknown> => {
+  const maxAttempts = 5;
+  const payload = JSON.stringify({ configPath, timeoutMs, request });
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let config: LocalSdkIpcConfig;
+    try {
+      config = loadConfig(configPath);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (attempt < maxAttempts && message.includes('config')) {
+        await delay(200 * attempt);
+        continue;
+      }
+      throw error;
+    }
+
+    const helperPath = resolveHelperPath(config);
+    if (!helperPath || !fs.existsSync(helperPath)) {
+      throw new Error('Local SDK IPC helper not available');
+    }
+
+    const result = await runHelperOnce(helperPath, payload, timeoutMs);
+    if (result.ok) {
+      return result.result;
+    }
+
+    const messageParts = [
+      result.error || 'Local SDK IPC helper error',
+      result.stderr ? `stderr: ${result.stderr}` : '',
+      result.stdout ? `stdout: ${result.stdout}` : '',
+    ].filter(Boolean);
+    const message = messageParts.join(' | ');
+    const retryable = result.retryable || shouldRetryHelper(message);
+    if (retryable && attempt < maxAttempts) {
+      await delay(500 * attempt);
+      continue;
+    }
+    throw new Error(message);
+  }
+
+  throw new Error('Local SDK IPC helper retry attempts exhausted.');
 };
 
 const allowSocketFallback = (): boolean => {

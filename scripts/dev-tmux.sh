@@ -21,6 +21,19 @@ pnpm --filter @aglit-ai/published-agents run deploy:dev >/tmp/aglit-published-ag
   exit 1
 }
 
+# Build SDK XPC binaries for local IPC stability
+echo "🔧 Building SDK XPC binaries..."
+(cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-broker" && swift build -c release >/tmp/aglit-sdk-xpc-broker-build.log 2>&1) || {
+  echo "❌ Failed to build sdk-xpc-broker. See /tmp/aglit-sdk-xpc-broker-build.log"
+  cat /tmp/aglit-sdk-xpc-broker-build.log
+  exit 1
+}
+(cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-client" && swift build -c release >/tmp/aglit-sdk-xpc-client-build.log 2>&1) || {
+  echo "❌ Failed to build sdk-xpc-client. See /tmp/aglit-sdk-xpc-client-build.log"
+  cat /tmp/aglit-sdk-xpc-client-build.log
+  exit 1
+}
+
 # Create log directory
 mkdir -p "$LOG_DIR"
 

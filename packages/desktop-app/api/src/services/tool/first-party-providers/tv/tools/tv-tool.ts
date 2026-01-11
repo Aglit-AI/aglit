@@ -1,5 +1,5 @@
 import { CallToolResult } from '@aglit-ai/types';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import dgram from 'dgram';
 import fs from 'fs';
 import http from 'http';
@@ -8,10 +8,21 @@ import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 
+import {
+  AndroidTvRemote,
+  createAndroidTvRemoteSession,
+  pairAndroidTvRemote,
+  sendAndroidTvRemoteAppLink,
+  sendAndroidTvRemoteKey,
+} from '../androidtv-remote';
+import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_ADB_PORT = 5555;
+const DEFAULT_ANDROID_REMOTE_PORT = 6466;
+const DEFAULT_ANDROID_PAIRING_PORT = 6467;
+const DEFAULT_ANDROID_REMOTE_SERVICE = 'Aglit TV Remote';
 
 type AdbDevice = {
   id: string;
@@ -29,12 +40,35 @@ type RokuDevice = {
   port?: number;
   name?: string;
   model?: string;
+  mac?: string;
 };
 
 type TvScriptStep = {
   type: 'shell' | 'keyevent' | 'text' | 'wait';
   value?: string;
   waitMs?: number;
+};
+
+type StoredTvDevice = {
+  id: string;
+  platform: 'androidtv' | 'roku';
+  mac?: string;
+  name?: string;
+  model?: string;
+  ip?: string;
+  port?: number;
+  lastSeenAt?: string;
+  remotePort?: number;
+  pairingPort?: number;
+  remoteCert?: { key: string; cert: string };
+};
+
+type MdnsDevice = {
+  id: string;
+  name: string;
+  ip?: string;
+  port?: number;
+  serviceType?: string;
 };
 
 type AdbResult = {
@@ -134,6 +168,66 @@ const escapeAdbText = (value: string): string => {
     .replace(/!/g, '\\!');
 };
 
+const escapeAppleScriptString = (value: string): string => {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+};
+
+const buildControlCenterSelectScript = (sectionLabel: string, targetName: string): string => {
+  const escapedSection = escapeAppleScriptString(sectionLabel);
+  const escapedTarget = escapeAppleScriptString(targetName);
+  return `
+    tell application "System Events"
+      if exists process "Control Center" then
+        set ccProcess to process "Control Center"
+      else
+        set ccProcess to process "ControlCenter"
+      end if
+      tell ccProcess
+        set mb to menu bar 1
+        set ccItem to first menu bar item of mb whose description contains "Control Center"
+        click ccItem
+        repeat 20
+          if exists window 1 then exit repeat
+          delay 0.1
+        end repeat
+        if not (exists window 1) then error "Control Center window not found"
+        set ccWindow to window 1
+        if exists (first UI element of ccWindow whose description contains "${escapedSection}") then
+          click (first UI element of ccWindow whose description contains "${escapedSection}")
+        else if exists (first button of ccWindow whose description contains "${escapedSection}") then
+          click (first button of ccWindow whose description contains "${escapedSection}")
+        end if
+        delay 0.2
+        set targetFound to false
+        repeat with winItem in windows
+          if exists (first UI element of winItem whose title contains "${escapedTarget}") then
+            click (first UI element of winItem whose title contains "${escapedTarget}")
+            set targetFound to true
+            exit repeat
+          end if
+          if exists (first UI element of winItem whose description contains "${escapedTarget}") then
+            click (first UI element of winItem whose description contains "${escapedTarget}")
+            set targetFound to true
+            exit repeat
+          end if
+          if exists (first checkbox of winItem whose title contains "${escapedTarget}") then
+            click (first checkbox of winItem whose title contains "${escapedTarget}")
+            set targetFound to true
+            exit repeat
+          end if
+          if exists (first button of winItem whose title contains "${escapedTarget}") then
+            click (first button of winItem whose title contains "${escapedTarget}")
+            set targetFound to true
+            exit repeat
+          end if
+        end repeat
+        if targetFound is false then error "AirPlay target not found"
+        key code 53
+      end tell
+    end tell
+  `;
+};
+
 export class TvTool {
   get id(): string {
     return 'p1_tv';
@@ -148,7 +242,7 @@ export class TvTool {
   }
 
   get description(): string {
-    return 'Control Android TV (ADB) and Roku (ECP) devices. UI dumps, shell, connect, and pair are Android-only.';
+    return 'Control Android TV (ADB + Android TV Remote) and Roku (ECP) devices. UI dumps, shell, and connect are ADB-only.';
   }
 
   get categories(): string[] {
@@ -175,12 +269,18 @@ export class TvTool {
     try {
       switch (action) {
         case 'list_devices':
-          return await this.listDevices(!!args.includeOffline);
+          return await this.listDevices({
+            includeOffline: !!args.includeOffline,
+            includeMdns: args.includeMdns !== undefined ? Boolean(args.includeMdns) : true,
+            mdnsTimeoutMs: args.mdnsTimeoutMs ? Number(args.mdnsTimeoutMs) : undefined,
+          });
         case 'list_tvs':
           return await this.listTvs({
             includeOffline: !!args.includeOffline,
             includePackages: !!args.includePackages,
             includeSystemPackages: !!args.includeSystemPackages,
+            includeMdns: args.includeMdns !== undefined ? Boolean(args.includeMdns) : true,
+            mdnsTimeoutMs: args.mdnsTimeoutMs ? Number(args.mdnsTimeoutMs) : undefined,
           });
         case 'connect':
           return await this.connectDevice(args);
@@ -198,6 +298,14 @@ export class TvTool {
           return await this.captureUiDump(args);
         case 'run_script':
           return await this.runScript(args);
+        case 'debug_mdns':
+          return await this.debugMdns();
+        case 'airplay_mirror':
+          return await this.airplayMirror(args);
+        case 'airplay_media':
+          return await this.airplayMedia(args);
+        case 'wake':
+          return await this.wakeDevice(args);
         default:
           return buildErrorResponse(`Unknown action: ${action}`);
       }
@@ -252,8 +360,16 @@ export class TvTool {
     }
 
     const rokuDevices = await this.discoverRokuDevices();
+    const remoteDevices = await this.discoverAndroidTvMdns();
     if (adbDevices.length === 0 && rokuDevices.length === 1) {
       return rokuDevices[0].id;
+    }
+    if (adbDevices.length === 0 && rokuDevices.length === 0 && remoteDevices.length === 1) {
+      const remote = remoteDevices[0];
+      if (remote.ip && remote.port) {
+        return `androidtv-remote:${remote.ip}:${remote.port}`;
+      }
+      return remote.id;
     }
 
     if (adbDevices.length === 0 && rokuDevices.length === 0) {
@@ -263,18 +379,33 @@ export class TvTool {
     throw new Error('Multiple devices found. Provide deviceId or set AGLIT_TV_DEVICE.');
   }
 
-  private async listDevices(includeOffline: boolean): Promise<CallToolResult> {
+  private async listDevices(options: {
+    includeOffline: boolean;
+    includeMdns: boolean;
+    mdnsTimeoutMs?: number;
+  }): Promise<CallToolResult> {
     let devices: AdbDevice[] = [];
     let adbMessage: string | undefined;
     try {
       const result = await this.runAdb(['devices', '-l']);
-      devices = parseAdbDevices(result.stdout, includeOffline);
+      devices = parseAdbDevices(result.stdout, options.includeOffline);
       adbMessage = result.stderr || undefined;
     } catch (error) {
       adbMessage = error instanceof Error ? error.message : String(error);
     }
 
     const rokuDevices = await this.discoverRokuDevices();
+    const mdnsAndroidTvs = options.includeMdns
+      ? await this.discoverAndroidTvMdns(options.mdnsTimeoutMs)
+      : [];
+    const adbIpSet = new Set(
+      devices
+        .map(device => this.parseIpPort(device.id))
+        .filter(Boolean)
+        .map(parsed => parsed!.ip)
+    );
+    const mdnsDevices = mdnsAndroidTvs.filter(device => !device.ip || !adbIpSet.has(device.ip));
+
     const unifiedDevices = [
       ...devices.map(device => {
         const parsed = this.parseIpPort(device.id);
@@ -282,8 +413,24 @@ export class TvTool {
           ...device,
           platform: 'androidtv',
           ...(parsed ? { ip: parsed.ip, port: parsed.port } : {}),
+          ...(this.getStoredMac(device.id) ? { mac: this.getStoredMac(device.id) } : {}),
         };
       }),
+      ...mdnsDevices.map(device => ({
+        id:
+          device.ip && device.port
+            ? `androidtv-remote:${device.ip}:${device.port}`
+            : device.id,
+        status: 'mdns',
+        platform: 'androidtv',
+        ip: device.ip,
+        port: device.port,
+        name: device.name,
+        remoteAvailable: true,
+        remotePort: device.port || DEFAULT_ANDROID_REMOTE_PORT,
+        pairingPort: DEFAULT_ANDROID_PAIRING_PORT,
+        remotePaired: device.ip ? Boolean(this.getStoredDeviceByIp(device.ip)?.remoteCert) : false,
+      })),
       ...rokuDevices.map(device => ({
         ...device,
         platform: 'roku',
@@ -305,6 +452,8 @@ export class TvTool {
     includeOffline: boolean;
     includePackages: boolean;
     includeSystemPackages: boolean;
+    includeMdns: boolean;
+    mdnsTimeoutMs?: number;
   }): Promise<CallToolResult> {
     let devices: AdbDevice[] = [];
     let adbMessage: string | undefined;
@@ -322,6 +471,8 @@ export class TvTool {
       let appsInstalled: string[] | undefined;
       let hasCrunchyroll: boolean | undefined;
       const parsed = this.parseIpPort(device.id);
+      let mac: string | undefined;
+      const remoteCert = parsed?.ip ? this.getStoredDeviceByIp(parsed.ip)?.remoteCert : undefined;
 
       if (adbEnabled && options.includePackages) {
         const packageArgs = options.includeSystemPackages ? 'pm list packages' : 'pm list packages -3';
@@ -340,17 +491,46 @@ export class TvTool {
           .map(line => line.replace(/^package:/, ''));
         hasCrunchyroll = appsInstalled.includes('com.crunchyroll.crunchyroid');
         if (appsInstalled.length > 0) {
+          mac = await this.ensureAndroidMac(device.id).catch(() => undefined);
+          if (mac) {
+            await this.storeDeviceMapping({
+              id: device.id,
+              platform: 'androidtv',
+              mac,
+              name: device.model || device.product,
+              model: device.model,
+              ip: parsed?.ip,
+              port: parsed?.port,
+            });
+          }
           const detailed = appsInstalled.map(app => ({ id: app, name: app }));
           tvs.push({
             ...device,
             platform: 'androidtv',
             adbEnabled,
             ...(parsed ? { ip: parsed.ip, port: parsed.port } : {}),
+            ...(mac ? { mac } : {}),
             appsInstalled,
             appsDetailed: detailed,
             ...(hasCrunchyroll !== undefined ? { hasCrunchyroll } : {}),
+            ...(remoteCert ? { remoteAvailable: true, remotePaired: true } : {}),
           });
           continue;
+        }
+      }
+
+      if (adbEnabled) {
+        mac = await this.ensureAndroidMac(device.id).catch(() => undefined);
+        if (mac) {
+          await this.storeDeviceMapping({
+            id: device.id,
+            platform: 'androidtv',
+            mac,
+            name: device.model || device.product,
+            model: device.model,
+            ip: parsed?.ip,
+            port: parsed?.port,
+          });
         }
       }
 
@@ -359,8 +539,10 @@ export class TvTool {
         platform: 'androidtv',
         adbEnabled,
         ...(parsed ? { ip: parsed.ip, port: parsed.port } : {}),
+        ...(mac ? { mac } : {}),
         ...(appsInstalled ? { appsInstalled } : {}),
         ...(hasCrunchyroll !== undefined ? { hasCrunchyroll } : {}),
+        ...(remoteCert ? { remoteAvailable: true, remotePaired: true } : {}),
       });
     }
 
@@ -381,6 +563,18 @@ export class TvTool {
         }
       }
 
+      if (device.mac) {
+        await this.storeDeviceMapping({
+          id: device.id,
+          platform: 'roku',
+          mac: device.mac,
+          name: device.name,
+          model: device.model,
+          ip: device.ip,
+          port: device.port,
+        });
+      }
+
       tvs.push({
         ...device,
         platform: 'roku',
@@ -389,6 +583,75 @@ export class TvTool {
         ...(appsDetailed ? { appsDetailed } : {}),
         ...(hasCrunchyroll !== undefined ? { hasCrunchyroll } : {}),
       });
+    }
+
+    const mdnsAndroidTvs =
+      options.includeOffline && options.includeMdns
+        ? await this.discoverAndroidTvMdns(options.mdnsTimeoutMs)
+        : [];
+    for (const device of mdnsAndroidTvs) {
+      if (device.ip && tvs.some(entry => (entry as any).ip === device.ip)) {
+        continue;
+      }
+      const remotePort = device.port || DEFAULT_ANDROID_REMOTE_PORT;
+      const pairingPort = DEFAULT_ANDROID_PAIRING_PORT;
+      const stored = device.ip ? this.getStoredDeviceByIp(device.ip) : undefined;
+      const remoteCert = stored?.remoteCert;
+      const remotePaired = Boolean(remoteCert);
+      const deviceId =
+        device.ip && Number.isFinite(remotePort)
+          ? `androidtv-remote:${device.ip}:${remotePort}`
+          : device.id;
+      if (device.ip) {
+        await this.storeDeviceMapping({
+          id: deviceId,
+          platform: 'androidtv',
+          ip: device.ip,
+          name: device.name,
+          remotePort,
+          pairingPort,
+          ...(stored?.remoteCert ? { remoteCert: stored.remoteCert } : {}),
+        });
+      }
+      tvs.push({
+        id: deviceId,
+        platform: 'androidtv',
+        status: 'mdns',
+        adbEnabled: false,
+        ip: device.ip,
+        port: device.port,
+        name: device.name,
+        remoteAvailable: true,
+        remotePaired,
+        remotePort,
+        pairingPort,
+      });
+    }
+
+    if (options.includeOffline) {
+      const stored = Object.values(this.readDeviceStore());
+      for (const device of stored) {
+        if (tvs.some(entry => (entry as any).id === device.id)) {
+          continue;
+        }
+        if (device.ip && tvs.some(entry => (entry as any).ip === device.ip)) {
+          continue;
+        }
+        tvs.push({
+          id: device.id,
+          platform: device.platform,
+          status: 'stored',
+          adbEnabled: false,
+          ip: device.ip,
+          port: device.port,
+          name: device.name,
+          model: device.model,
+          ...(device.mac ? { mac: device.mac } : {}),
+          ...(device.remotePort ? { remotePort: device.remotePort } : {}),
+          ...(device.pairingPort ? { pairingPort: device.pairingPort } : {}),
+          ...(device.remoteCert ? { remotePaired: true, remoteAvailable: true } : {}),
+        });
+      }
     }
 
     return buildTextResponse(`Found ${tvs.length} TV(s).`, {
@@ -401,6 +664,7 @@ export class TvTool {
 
   private async connectDevice(args: Record<string, any>): Promise<CallToolResult> {
     const target = this.buildTarget(args);
+    await this.maybeWakeBeforeAction(undefined, args, target);
     const result = await this.runAdb(['connect', target], { timeoutMs: 20000 });
     const payload = {
       action: 'connect',
@@ -412,33 +676,70 @@ export class TvTool {
   }
 
   private async pairDevice(args: Record<string, any>): Promise<CallToolResult> {
-    const target = this.buildTarget(args);
     const pairingCode = args.pairingCode ? String(args.pairingCode).trim() : '';
     if (!pairingCode) {
       return buildErrorResponse('pairingCode is required for pair.');
     }
 
+    const pairingProtocol = args.pairingProtocol ? String(args.pairingProtocol) : 'adb';
+    if (pairingProtocol === 'androidtv-remote' || this.isAndroidTvRemoteDeviceId(String(args.deviceId ?? ''))) {
+      const target = this.resolveAndroidTvRemoteTarget(args);
+      await this.maybeWakeBeforeAction(undefined, args, target.host);
+      const cert = await pairAndroidTvRemote({
+        host: target.host,
+        port: target.pairingPort,
+        serviceName: args.serviceName ? String(args.serviceName) : DEFAULT_ANDROID_REMOTE_SERVICE,
+        code: pairingCode,
+      });
+      const deviceId = `androidtv-remote:${target.host}:${target.remotePort}`;
+      await this.storeDeviceMapping({
+        id: deviceId,
+        platform: 'androidtv',
+        ip: target.host,
+        remotePort: target.remotePort,
+        pairingPort: target.pairingPort,
+        remoteCert: cert,
+        name: args.name ? String(args.name) : undefined,
+      });
+      return buildTextResponse(`Android TV remote pairing completed for ${target.host}.`, {
+        action: 'pair',
+        success: true,
+        target: `${target.host}:${target.pairingPort}`,
+        protocol: 'androidtv-remote',
+      });
+    }
+
+    const target = this.buildTarget(args);
+    await this.maybeWakeBeforeAction(undefined, args, target);
     const result = await this.runAdb(['pair', target, pairingCode], { timeoutMs: 20000 });
     const payload = {
       action: 'pair',
       success: true,
       target,
       output: result.stdout || result.stderr,
+      protocol: 'adb',
     };
     return buildTextResponse(`ADB pairing issued for ${target}.`, payload);
   }
 
   private async launchApp(args: Record<string, any>): Promise<CallToolResult> {
     const deviceId = await this.resolveDeviceId(args.deviceId);
+    await this.maybeWakeBeforeAction(deviceId, args);
     const packageName = (args.packageName as string | undefined) || (args.appId as string | undefined);
     const activity = args.activity as string | undefined;
     const params = args.params as Record<string, unknown> | undefined;
+    const appLink = args.appLink as string | undefined;
 
-    if (!packageName) {
-      return buildErrorResponse('packageName or appId is required for launch_app.');
+    const inferredAppLink =
+      appLink || (typeof params?.appLink === 'string' ? params.appLink : undefined);
+    if (!packageName && !inferredAppLink) {
+      return buildErrorResponse('packageName/appId or appLink is required for launch_app.');
     }
 
     if (this.isRokuDeviceId(deviceId)) {
+      if (!packageName) {
+        return buildErrorResponse('packageName or appId is required for Roku launch_app.');
+      }
       const target = this.parseRokuDeviceId(deviceId);
       const query = params
         ? `?${new URLSearchParams(
@@ -458,6 +759,32 @@ export class TvTool {
         message: response,
       };
       return buildTextResponse(`Launch request sent to Roku channel ${packageName}.`, payload);
+    }
+
+    if (this.isAndroidTvRemoteDeviceId(deviceId)) {
+      const target = this.parseAndroidTvRemoteDeviceId(deviceId);
+      const cert = this.getAndroidTvRemoteCert(deviceId, target.host);
+      if (!cert) {
+        return buildErrorResponse(
+          'Android TV remote not paired. Run action=pair with pairingProtocol=androidtv-remote.'
+        );
+      }
+      const link = inferredAppLink;
+      if (!link) {
+        return buildErrorResponse('appLink is required for Android TV remote launch_app.');
+      }
+      await sendAndroidTvRemoteAppLink({ host: target.host, port: target.port, cert }, link);
+      return buildTextResponse('Android TV remote app link sent.', {
+        action: 'launch_app',
+        success: true,
+        deviceId,
+        appLink: link,
+        protocol: 'androidtv-remote',
+      });
+    }
+
+    if (!packageName) {
+      return buildErrorResponse('packageName or appId is required for ADB launch_app.');
     }
 
     const adbArgs = ['-s', deviceId, 'shell'];
@@ -481,6 +808,7 @@ export class TvTool {
 
   private async sendKeyEvent(args: Record<string, any>): Promise<CallToolResult> {
     const deviceId = await this.resolveDeviceId(args.deviceId);
+    await this.maybeWakeBeforeAction(deviceId, args);
     const rawKeycode = args.keycode;
     if (rawKeycode === undefined || rawKeycode === null || rawKeycode === '') {
       return buildErrorResponse('keycode is required for keyevent.');
@@ -499,6 +827,37 @@ export class TvTool {
       });
     }
 
+    if (this.isAndroidTvRemoteDeviceId(deviceId)) {
+      const target = this.parseAndroidTvRemoteDeviceId(deviceId);
+      const cert = this.getAndroidTvRemoteCert(deviceId, target.host);
+      if (!cert) {
+        return buildErrorResponse(
+          'Android TV remote not paired. Run action=pair with pairingProtocol=androidtv-remote.'
+        );
+      }
+      const keycode = this.normalizeAndroidTvRemoteKeycode(rawKeycode);
+      if (keycode === null) {
+        return buildErrorResponse('Invalid keycode for Android TV remote.');
+      }
+      const directionRaw = args.direction ? String(args.direction).toUpperCase() : 'SHORT';
+      const direction =
+        AndroidTvRemote.RemoteDirection[
+          directionRaw as keyof typeof AndroidTvRemote.RemoteDirection
+        ] ?? AndroidTvRemote.RemoteDirection.SHORT;
+      await sendAndroidTvRemoteKey(
+        { host: target.host, port: target.port, cert },
+        keycode,
+        direction
+      );
+      return buildTextResponse('Android TV remote key sent.', {
+        action: 'keyevent',
+        success: true,
+        deviceId,
+        keycode,
+        protocol: 'androidtv-remote',
+      });
+    }
+
     const keycode = this.normalizeKeycode(rawKeycode);
     const result = await this.runAdb(['-s', deviceId, 'shell', 'input', 'keyevent', keycode]);
 
@@ -513,6 +872,7 @@ export class TvTool {
 
   private async typeText(args: Record<string, any>): Promise<CallToolResult> {
     const deviceId = await this.resolveDeviceId(args.deviceId);
+    await this.maybeWakeBeforeAction(deviceId, args);
     const text = args.text as string | undefined;
     if (!text) {
       return buildErrorResponse('text is required for type_text.');
@@ -530,6 +890,34 @@ export class TvTool {
       });
     }
 
+    if (this.isAndroidTvRemoteDeviceId(deviceId)) {
+      const target = this.parseAndroidTvRemoteDeviceId(deviceId);
+      const cert = this.getAndroidTvRemoteCert(deviceId, target.host);
+      if (!cert) {
+        return buildErrorResponse(
+          'Android TV remote not paired. Run action=pair with pairingProtocol=androidtv-remote.'
+        );
+      }
+      const keycodes = this.buildAndroidTvRemoteTextKeycodes(text);
+      const session = await createAndroidTvRemoteSession({
+        host: target.host,
+        port: target.port,
+        cert,
+      });
+      for (const keycode of keycodes) {
+        session.sendKey(keycode, AndroidTvRemote.RemoteDirection.SHORT);
+        await new Promise(resolve => setTimeout(resolve, 60));
+      }
+      session.close();
+      return buildTextResponse('Android TV remote text input sent.', {
+        action: 'type_text',
+        success: true,
+        deviceId,
+        text,
+        protocol: 'androidtv-remote',
+      });
+    }
+
     const escaped = escapeAdbText(text);
     const result = await this.runAdb(['-s', deviceId, 'shell', 'input', 'text', escaped]);
 
@@ -544,6 +932,7 @@ export class TvTool {
 
   private async runShell(args: Record<string, any>): Promise<CallToolResult> {
     const deviceId = await this.resolveDeviceId(args.deviceId);
+    await this.maybeWakeBeforeAction(deviceId, args);
     if (this.isRokuDeviceId(deviceId)) {
       return buildErrorResponse('shell is only supported for Android TV devices.');
     }
@@ -568,6 +957,7 @@ export class TvTool {
 
   private async captureUiDump(args: Record<string, any>): Promise<CallToolResult> {
     const deviceId = await this.resolveDeviceId(args.deviceId);
+    await this.maybeWakeBeforeAction(deviceId, args);
     if (this.isRokuDeviceId(deviceId)) {
       return buildErrorResponse('uidump is only supported for Android TV devices.');
     }
@@ -607,6 +997,7 @@ export class TvTool {
 
   private async runScript(args: Record<string, any>): Promise<CallToolResult> {
     const deviceId = await this.resolveDeviceId(args.deviceId);
+    await this.maybeWakeBeforeAction(deviceId, args);
     const steps = Array.isArray(args.steps) ? (args.steps as TvScriptStep[]) : [];
     if (!steps.length) {
       return buildErrorResponse('steps are required for run_script.');
@@ -614,6 +1005,20 @@ export class TvTool {
 
     const results: Array<Record<string, unknown>> = [];
     const isRoku = this.isRokuDeviceId(deviceId);
+    const isAndroidRemote = this.isAndroidTvRemoteDeviceId(deviceId);
+    const remoteTarget = isAndroidRemote ? this.parseAndroidTvRemoteDeviceId(deviceId) : null;
+    const remoteCert =
+      isAndroidRemote && remoteTarget
+        ? this.getAndroidTvRemoteCert(deviceId, remoteTarget.host)
+        : null;
+    const remoteSession =
+      isAndroidRemote && remoteCert && remoteTarget
+        ? await createAndroidTvRemoteSession({
+            host: remoteTarget.host,
+            port: remoteTarget.port,
+            cert: remoteCert,
+          })
+        : null;
     for (const step of steps) {
       const type = step.type;
       const value = step.value ?? '';
@@ -632,6 +1037,8 @@ export class TvTool {
         if (type === 'shell') {
           if (isRoku) {
             results.push({ type, value, success: false, error: 'Shell steps are Android-only.' });
+          } else if (isAndroidRemote) {
+            results.push({ type, value, success: false, error: 'Shell steps require ADB.' });
           } else {
             const res = await this.runAdb(
               ['-s', deviceId, 'shell', 'sh', '-c', value],
@@ -645,6 +1052,18 @@ export class TvTool {
             const keyName = this.normalizeRokuKey(value);
             const res = await this.httpPost(`${target.baseUrl}/keypress/${encodeURIComponent(keyName)}`);
             results.push({ type, value: keyName, success: true, stdout: res });
+          } else if (isAndroidRemote) {
+            if (!remoteCert || !remoteTarget) {
+              results.push({ type, value, success: false, error: 'Android TV remote not paired.' });
+            } else {
+              const keycode = this.normalizeAndroidTvRemoteKeycode(value);
+              if (keycode === null) {
+                results.push({ type, value, success: false, error: 'Invalid keycode.' });
+              } else {
+                remoteSession?.sendKey(keycode, AndroidTvRemote.RemoteDirection.SHORT);
+                results.push({ type, value: keycode, success: true });
+              }
+            }
           } else {
             const keycode = this.normalizeKeycode(value);
             const res = await this.runAdb(['-s', deviceId, 'shell', 'input', 'keyevent', keycode]);
@@ -655,6 +1074,17 @@ export class TvTool {
             const target = this.parseRokuDeviceId(deviceId);
             const res = await this.httpPost(`${target.baseUrl}/keypress/Lit_${encodeURIComponent(value)}`);
             results.push({ type, value, success: true, stdout: res });
+          } else if (isAndroidRemote) {
+            if (!remoteCert || !remoteTarget) {
+              results.push({ type, value, success: false, error: 'Android TV remote not paired.' });
+            } else {
+              const keycodes = this.buildAndroidTvRemoteTextKeycodes(value);
+              for (const keycode of keycodes) {
+                remoteSession?.sendKey(keycode, AndroidTvRemote.RemoteDirection.SHORT);
+                await new Promise(resolve => setTimeout(resolve, 60));
+              }
+              results.push({ type, value, success: true });
+            }
           } else {
             const escaped = escapeAdbText(value);
             const res = await this.runAdb(['-s', deviceId, 'shell', 'input', 'text', escaped]);
@@ -677,10 +1107,114 @@ export class TvTool {
       }
     }
 
+    remoteSession?.close();
+
     return buildTextResponse('Script executed.', {
       action: 'run_script',
       success: true,
       deviceId,
+      results,
+    });
+  }
+
+  private async airplayMirror(args: Record<string, any>): Promise<CallToolResult> {
+    if (process.platform !== 'darwin') {
+      return buildErrorResponse('AirPlay mirroring is only supported on macOS.');
+    }
+    const targetName = args.targetName ? String(args.targetName).trim() : '';
+    if (!targetName) {
+      return buildErrorResponse('targetName is required for airplay_mirror.');
+    }
+    const mode = args.mode ? String(args.mode).toLowerCase() : 'toggle';
+    const result = await this.runAppleScript(
+      buildControlCenterSelectScript('Screen Mirroring', targetName)
+    );
+    return buildTextResponse(`AirPlay mirroring toggled for ${targetName}.`, {
+      action: 'airplay_mirror',
+      success: true,
+      targetName,
+      mode,
+      message: result,
+    });
+  }
+
+  private async airplayMedia(args: Record<string, any>): Promise<CallToolResult> {
+    if (process.platform !== 'darwin') {
+      return buildErrorResponse('AirPlay media is only supported on macOS.');
+    }
+    const url = args.url ? String(args.url).trim() : '';
+    if (!url) {
+      return buildErrorResponse('url is required for airplay_media.');
+    }
+    const targetName = args.targetName ? String(args.targetName).trim() : '';
+
+    await execFileAsync('open', [url]);
+
+    let routeResult: string | undefined;
+    if (targetName) {
+      routeResult = await this.runAppleScript(buildControlCenterSelectScript('Sound', targetName));
+    }
+
+    return buildTextResponse('AirPlay media launch attempted.', {
+      action: 'airplay_media',
+      success: true,
+      url,
+      targetName: targetName || undefined,
+      message: routeResult,
+      note: 'AirPlay routing uses Control Center UI automation and may require Accessibility permissions.',
+    });
+  }
+
+  private async runAppleScript(script: string): Promise<string> {
+    const result = await execFileAsync('/usr/bin/osascript', ['-e', script], {
+      timeout: 10000,
+    });
+    return (result.stdout || result.stderr || '').trim();
+  }
+
+  private async debugMdns(): Promise<CallToolResult> {
+    if (process.platform !== 'darwin') {
+      return buildErrorResponse('mDNS debug is only available on macOS.');
+    }
+
+    const types = [
+      '_adb-tls-connect._tcp',
+      '_adb-tls-pairing._tcp',
+      '_androidtvremote2._tcp',
+    ];
+
+    const results = await Promise.all(
+      types.map(async type => {
+        const browseOutput = await this.runDnsSd(['-B', type, 'local.'], 1500);
+        const instances = this.parseDnsSdBrowse(browseOutput, type);
+        const resolved = await Promise.all(
+          instances.map(async instance => {
+            const lookupOutput = await this.runDnsSd(['-L', instance, type, 'local.'], 1500);
+            const hostMatch = lookupOutput.match(
+              /can be reached at ([^ ]+?)(?::(\d+))?(?:\s+(\d+))?/i
+            );
+            const rawHost = hostMatch?.[1];
+            const portRaw = hostMatch?.[2] || hostMatch?.[3];
+            const host = rawHost ? rawHost.replace(/:\d+$/, '') : undefined;
+            const ipOutput = host ? await this.runDnsSd(['-G', 'v4', host], 1200) : '';
+            const ipMatch = ipOutput.match(/A\s+(\d+\.\d+\.\d+\.\d+)/);
+            return {
+              instance,
+              lookupOutput,
+              host,
+              port: portRaw ? Number(portRaw) : undefined,
+              ipOutput,
+              ip: ipMatch?.[1],
+            };
+          })
+        );
+        return { type, browseOutput, instances, resolved };
+      })
+    );
+
+    return buildTextResponse('mDNS scan complete.', {
+      action: 'debug_mdns',
+      success: true,
       results,
     });
   }
@@ -695,6 +1229,44 @@ export class TvTool {
       throw new Error('target or ip must be provided for connect.');
     }
     return `${ip}:${port}`;
+  }
+
+  private resolveAndroidTvRemoteTarget(args: Record<string, any>): {
+    host: string;
+    remotePort: number;
+    pairingPort: number;
+  } {
+    if (args.deviceId && this.isAndroidTvRemoteDeviceId(String(args.deviceId))) {
+      const parsed = this.parseAndroidTvRemoteDeviceId(String(args.deviceId));
+      return {
+        host: parsed.host,
+        remotePort: parsed.port,
+        pairingPort: DEFAULT_ANDROID_PAIRING_PORT,
+      };
+    }
+    const host = args.ip ? String(args.ip) : '';
+    if (!host) {
+      throw new Error('deviceId or ip is required for Android TV remote actions.');
+    }
+    const remotePort = args.remotePort ? Number(args.remotePort) : DEFAULT_ANDROID_REMOTE_PORT;
+    const pairingPort = args.pairingPort ? Number(args.pairingPort) : DEFAULT_ANDROID_PAIRING_PORT;
+    return { host, remotePort, pairingPort };
+  }
+
+  private getAndroidTvRemoteCert(deviceId?: string, ip?: string): { key: string; cert: string } | null {
+    if (deviceId) {
+      const stored = this.getStoredDevice(deviceId);
+      if (stored?.remoteCert) {
+        return stored.remoteCert;
+      }
+    }
+    if (ip) {
+      const storedByIp = this.getStoredDeviceByIp(ip);
+      if (storedByIp?.remoteCert) {
+        return storedByIp.remoteCert;
+      }
+    }
+    return null;
   }
 
   private normalizeKeycode(rawKeycode: any): string {
@@ -713,6 +1285,20 @@ export class TvTool {
 
   private isRokuDeviceId(deviceId: string): boolean {
     return deviceId.startsWith('roku:');
+  }
+
+  private isAndroidTvRemoteDeviceId(deviceId: string): boolean {
+    return deviceId.startsWith('androidtv-remote:');
+  }
+
+  private parseAndroidTvRemoteDeviceId(deviceId: string): { host: string; port: number } {
+    const trimmed = deviceId.replace(/^androidtv-remote:/, '');
+    const [host, portRaw] = trimmed.split(':');
+    const port = Number(portRaw || DEFAULT_ANDROID_REMOTE_PORT);
+    if (!host || !Number.isFinite(port)) {
+      throw new Error(`Invalid Android TV remote device id: ${deviceId}`);
+    }
+    return { host, port };
   }
 
   private parseRokuDeviceId(deviceId: string): { baseUrl: string; ip: string; port: number } {
@@ -831,11 +1417,16 @@ export class TvTool {
             const infoXml = await this.httpGet(`${url.origin}/query/device-info`);
             const name = this.readXmlTag(infoXml, 'user-device-name');
             const model = this.readXmlTag(infoXml, 'model-name');
+            const mac =
+              this.readXmlTag(infoXml, 'wifi-mac') || this.readXmlTag(infoXml, 'ethernet-mac');
             if (name) {
               device.name = name;
             }
             if (model) {
               device.model = model;
+            }
+            if (mac) {
+              device.mac = mac;
             }
           } catch {
             // Ignore failures; still list the Roku by IP.
@@ -911,6 +1502,157 @@ export class TvTool {
     return key;
   }
 
+  private async wakeDevice(args: Record<string, any>): Promise<CallToolResult> {
+    const deviceId = args.deviceId as string | undefined;
+    const mac = args.mac ? String(args.mac) : undefined;
+    const resolved = deviceId ? this.getStoredDevice(deviceId) : undefined;
+    const wakeMac = mac || resolved?.mac;
+    if (!wakeMac) {
+      return buildErrorResponse('mac is required for wake when no stored mapping exists.');
+    }
+
+    await this.sendWakeOnLan(wakeMac, resolved?.ip);
+    return buildTextResponse('Wake-on-LAN packet sent.', {
+      action: 'wake',
+      success: true,
+      deviceId,
+      mac: wakeMac,
+    });
+  }
+
+  private async maybeWakeBeforeAction(
+    deviceId: string | undefined,
+    args: Record<string, any>,
+    fallbackTarget?: string
+  ): Promise<void> {
+    const wakeBefore = args.wakeBefore !== undefined ? Boolean(args.wakeBefore) : true;
+    if (!wakeBefore) {
+      return;
+    }
+    const explicitMac = args.wakeMac ? String(args.wakeMac) : undefined;
+    const resolved = deviceId ? this.getStoredDevice(deviceId) : undefined;
+    const targetMac = explicitMac || resolved?.mac;
+    if (!targetMac) {
+      return;
+    }
+    const ipHint = resolved?.ip || (fallbackTarget ? fallbackTarget.split(':')[0] : undefined);
+    await this.sendWakeOnLan(targetMac, ipHint);
+  }
+
+  private async sendWakeOnLan(mac: string, ipHint?: string): Promise<void> {
+    const normalized = mac.replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+    if (normalized.length !== 12) {
+      throw new Error(`Invalid MAC address: ${mac}`);
+    }
+    const macBytes = Buffer.from(normalized, 'hex');
+    const payload = Buffer.alloc(6 + 16 * 6, 0xff);
+    for (let i = 0; i < 16; i += 1) {
+      macBytes.copy(payload, 6 + i * 6);
+    }
+
+    const targets = new Set<string>(['255.255.255.255']);
+    if (ipHint) {
+      const parts = ipHint.split('.');
+      if (parts.length === 4) {
+        parts[3] = '255';
+        targets.add(parts.join('.'));
+      }
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const socket = dgram.createSocket('udp4');
+      socket.once('error', err => {
+        socket.close();
+        reject(err);
+      });
+      socket.bind(() => {
+        socket.setBroadcast(true);
+        for (const target of targets) {
+          socket.send(payload, 9, target);
+        }
+        socket.close();
+        resolve();
+      });
+    });
+  }
+
+  private ensureDeviceStorePath(): string {
+    const base = PathManager.getUserDataPath();
+    const dir = path.join(base, 'devices');
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    return path.join(dir, 'tv-mappings.json');
+  }
+
+  private readDeviceStore(): Record<string, StoredTvDevice> {
+    const filePath = this.ensureDeviceStorePath();
+    if (!fs.existsSync(filePath)) {
+      return {};
+    }
+    try {
+      const raw = fs.readFileSync(filePath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Record<string, StoredTvDevice>;
+      }
+    } catch {
+      return {};
+    }
+    return {};
+  }
+
+  private writeDeviceStore(store: Record<string, StoredTvDevice>): void {
+    const filePath = this.ensureDeviceStorePath();
+    fs.writeFileSync(filePath, JSON.stringify(store, null, 2), 'utf-8');
+  }
+
+  private async storeDeviceMapping(update: StoredTvDevice): Promise<void> {
+    const store = this.readDeviceStore();
+    store[update.id] = {
+      ...(store[update.id] || {}),
+      ...update,
+      lastSeenAt: new Date().toISOString(),
+    };
+    this.writeDeviceStore(store);
+  }
+
+  private getStoredDevice(deviceId: string): StoredTvDevice | undefined {
+    const store = this.readDeviceStore();
+    return store[deviceId];
+  }
+
+  private getStoredMac(deviceId: string): string | undefined {
+    return this.getStoredDevice(deviceId)?.mac;
+  }
+
+  private getStoredDeviceByIp(ip: string): StoredTvDevice | undefined {
+    const store = this.readDeviceStore();
+    return Object.values(store).find(entry => entry.ip === ip);
+  }
+
+  private async ensureAndroidMac(deviceId: string): Promise<string | undefined> {
+    const stored = this.getStoredMac(deviceId);
+    if (stored) {
+      return stored;
+    }
+    const candidates = ['wlan0', 'eth0'];
+    for (const iface of candidates) {
+      const result = await this.runAdb([
+        '-s',
+        deviceId,
+        'shell',
+        'cat',
+        `/sys/class/net/${iface}/address`,
+      ]);
+      const mac = result.stdout.trim();
+      if (mac && mac !== '00:00:00:00:00:00') {
+        return mac;
+      }
+    }
+    return undefined;
+  }
+
   private async fetchRokuApps(ip: string, port: number): Promise<Array<{ id: string; name: string }>> {
     const xml = await this.httpGet(`http://${ip}:${port}/query/apps`, 3000);
     const apps: Array<{ id: string; name: string }> = [];
@@ -924,6 +1666,174 @@ export class TvTool {
       }
     }
     return apps;
+  }
+
+  private async discoverAndroidTvMdns(timeoutMs?: number): Promise<MdnsDevice[]> {
+    if (process.platform !== 'darwin') {
+      return [];
+    }
+
+    const scanTimeout = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 900;
+    const types = [
+      '_adb-tls-connect._tcp',
+      '_adb-tls-pairing._tcp',
+      '_androidtvremote2._tcp',
+    ];
+
+    const discovered: MdnsDevice[] = [];
+    await Promise.all(
+      types.map(async type => {
+        const browseOutput = await this.runDnsSd(['-B', type, 'local.'], scanTimeout);
+        const instances = this.parseDnsSdBrowse(browseOutput, type);
+        const resolvedEntries = await Promise.all(
+          instances.map(async instance => {
+            const resolved = await this.resolveDnsSdInstance(instance, type, scanTimeout);
+            if (!resolved) {
+              return null;
+            }
+            return {
+              id: `androidtv-mdns:${resolved.ip ?? resolved.host}:${resolved.port ?? 'unknown'}`,
+              name: instance,
+              ip: resolved.ip,
+              port: resolved.port,
+              serviceType: type,
+            } satisfies MdnsDevice;
+          })
+        );
+        for (const entry of resolvedEntries) {
+          if (!entry) {
+            continue;
+          }
+          if (!discovered.some(existing => existing.id === entry.id)) {
+            discovered.push(entry);
+          }
+        }
+      })
+    );
+
+    return discovered;
+  }
+
+  private async resolveDnsSdInstance(
+    instance: string,
+    type: string,
+    timeoutMs: number
+  ): Promise<{ host?: string; ip?: string; port?: number } | null> {
+    const lookupOutput = await this.runDnsSd(['-L', instance, type, 'local.'], timeoutMs);
+    const reachIndex = lookupOutput.indexOf('can be reached at ');
+    if (reachIndex === -1) {
+      return null;
+    }
+    const afterReach = lookupOutput.slice(reachIndex + 'can be reached at '.length).trim();
+    const tokens = afterReach.split(/\s+/);
+    const hostToken = tokens[0];
+    const hostMatch = hostToken.match(/^(.+?)(?::(\d+))?$/);
+    const rawHost = hostMatch?.[1];
+    const tokenPort = hostMatch?.[2];
+    const spacePort = tokens[1] && /^\d+$/.test(tokens[1]) ? tokens[1] : undefined;
+    const portRaw = tokenPort || spacePort;
+    if (!rawHost) {
+      return null;
+    }
+    const host = rawHost.replace(/:\d+$/, '');
+    const port = portRaw ? Number(portRaw) : NaN;
+    let ip: string | undefined;
+    const ipOutput = await this.runDnsSd(['-G', 'v4', host], timeoutMs);
+    const ipMatch = ipOutput.match(/A\s+(\d+\.\d+\.\d+\.\d+)/);
+    if (ipMatch) {
+      ip = ipMatch[1];
+    }
+    return { host, ip, port: Number.isFinite(port) ? port : undefined };
+  }
+
+  private normalizeAndroidTvRemoteKeycode(rawKeycode: any): number | null {
+    if (typeof rawKeycode === 'number') {
+      return rawKeycode;
+    }
+    const keycode = String(rawKeycode).trim();
+    if (!keycode) {
+      return null;
+    }
+    if (/^\d+$/.test(keycode)) {
+      return Number(keycode);
+    }
+    const normalized = keycode.startsWith('KEYCODE_') ? keycode : `KEYCODE_${keycode}`;
+    return AndroidTvRemote.RemoteKeyCode[normalized as keyof typeof AndroidTvRemote.RemoteKeyCode] ?? null;
+  }
+
+  private buildAndroidTvRemoteTextKeycodes(text: string): number[] {
+    const keycodes: number[] = [];
+    for (const char of text) {
+      if (char === ' ') {
+        keycodes.push(AndroidTvRemote.RemoteKeyCode.KEYCODE_SPACE);
+        continue;
+      }
+      if (char >= '0' && char <= '9') {
+        keycodes.push(
+          AndroidTvRemote.RemoteKeyCode[`KEYCODE_${char}` as keyof typeof AndroidTvRemote.RemoteKeyCode]
+        );
+        continue;
+      }
+      const upper = char.toUpperCase();
+      if (upper >= 'A' && upper <= 'Z') {
+        keycodes.push(
+          AndroidTvRemote.RemoteKeyCode[`KEYCODE_${upper}` as keyof typeof AndroidTvRemote.RemoteKeyCode]
+        );
+      }
+    }
+    return keycodes;
+  }
+
+  private parseDnsSdBrowse(output: string, type: string): string[] {
+    const instances: string[] = [];
+    const lines = output.split(/\r?\n/);
+    for (const line of lines) {
+      if (!line.includes(type)) {
+        continue;
+      }
+      if (!/\bAdd\b/.test(line)) {
+        continue;
+      }
+      const typeIndex = line.indexOf(type);
+      if (typeIndex === -1) {
+        continue;
+      }
+      const instanceRaw = line.slice(typeIndex + type.length).trim();
+      if (!instanceRaw) {
+        continue;
+      }
+      const instance = instanceRaw.replace(/^\./, '').replace(/\.local\.?$/, '').trim();
+      if (instance) {
+        instances.push(instance);
+      }
+    }
+    return Array.from(new Set(instances));
+  }
+
+  private async runDnsSd(args: string[], timeoutMs: number): Promise<string> {
+    return new Promise(resolve => {
+      const child = spawn('dns-sd', args);
+      let stdout = '';
+      let stderr = '';
+      const timeout = setTimeout(() => {
+        child.kill('SIGTERM');
+      }, timeoutMs);
+
+      child.stdout.on('data', chunk => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+      child.on('close', () => {
+        clearTimeout(timeout);
+        resolve(stdout || stderr);
+      });
+      child.on('error', () => {
+        clearTimeout(timeout);
+        resolve('');
+      });
+    });
   }
 
   private parseIpPort(value: string): { ip: string; port: number } | null {

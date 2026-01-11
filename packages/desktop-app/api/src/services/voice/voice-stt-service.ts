@@ -41,6 +41,16 @@ import {
   isNoiseSuppressionAvailable,
   stopNoiseSuppression,
 } from '../noise-suppression-bridge';
+export {
+  VAD_SEGMENT_CONFIG,
+  VADSpeechSegmenterService,
+  FixedWindowSpeechSegmenterService,
+  type VADSpeechSegmenterConfig,
+  type FixedWindowSegmenterConfig,
+  type SpeechSegment,
+  type SpeechSegmenter,
+  type SpeechSegmenterState,
+} from './segmenters';
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
@@ -72,33 +82,6 @@ export const VAD_CONFIG = {
   sampleRate: 16000,
   /** Bytes per sample (16-bit PCM) */
   bytesPerSample: 2,
-} as const;
-
-/**
- * Conservative VAD config with hysteresis for segment-based processing.
- * Key principles:
- * - VAD controls segment boundaries, NOT audio flow (no hard gating)
- * - Include pre-roll and post-roll with each segment
- * - Bias toward false positives (missed speech = worse than extra noise)
- * - Use hysteresis to prevent chatter (different on/off thresholds)
- */
-export const VAD_SEGMENT_CONFIG = {
-  /** Energy threshold to ENTER speech state (higher) */
-  speechOnThreshold: Number(process.env.AGLIT_VAD_SPEECH_ON_THRESHOLD) || 0.006,
-  /** Energy threshold to EXIT speech state (lower = hysteresis) */
-  speechOffThreshold: Number(process.env.AGLIT_VAD_SPEECH_OFF_THRESHOLD) || 0.003,
-  /** Hangover frames - continue buffering after energy drops below off threshold */
-  hangoverFrames: Number(process.env.AGLIT_VAD_HANGOVER_FRAMES) || 10, // ~250ms at 4096 samples/frame
-  /** Pre-roll duration (ms) - audio to include BEFORE speech detected */
-  preRollMs: Number(process.env.AGLIT_VAD_PRE_ROLL_MS) || 200,
-  /** Post-roll duration (ms) - audio to include AFTER speech ends */
-  postRollMs: Number(process.env.AGLIT_VAD_POST_ROLL_MS) || 300,
-  /** Minimum segment duration (ms) to emit */
-  minSegmentMs: Number(process.env.AGLIT_VAD_MIN_SEGMENT_MS) || 300,
-  /** Maximum segment duration (ms) before forced flush */
-  maxSegmentMs: Number(process.env.AGLIT_VAD_MAX_SEGMENT_MS) || 15000,
-  /** Pre-roll for wake word (seconds) - audio before wake word detected */
-  wakeWordPreRollSeconds: Number(process.env.AGLIT_WAKE_WORD_PRE_ROLL_S) || 2,
 } as const;
 
 /** VAD timing configuration */
@@ -212,195 +195,6 @@ export function calculateVADEnergy(audioBuffer: Buffer): VADEnergyResult {
     isSpeech: energy >= VAD_CONFIG.speechThreshold,
     isSilence: energy < VAD_CONFIG.silenceThreshold,
   };
-}
-
-// ─── VAD Segment Controller ──────────────────────────────────────────────────
-
-/**
- * VAD Segment Controller with hysteresis.
- *
- * Key principles:
- * - Always buffer audio in a rolling window (no hard muting)
- * - VAD decides when to emit segments, not when to drop audio
- * - Include pre-roll and post-roll with each segment
- * - Use hysteresis (different on/off thresholds) to prevent chatter
- * - Bias toward false positives (missed speech = worse than extra noise)
- */
-export type VADState = 'idle' | 'speech' | 'post_speech';
-
-export interface VADSegmentResult {
-  /** Complete audio segment with pre-roll and post-roll */
-  segment: Buffer;
-  /** Duration of segment in ms */
-  durationMs: number;
-  /** Was this a forced flush (max duration) */
-  forcedFlush: boolean;
-}
-
-export class VADSegmentController {
-  private state: VADState = 'idle';
-  private rollingBuffer: Buffer[] = [];
-  private speechBuffer: Buffer[] = [];
-  private preRollBuffer: Buffer[] = [];
-  private speechStartTime: number | null = null;
-  private hangoverCounter = 0;
-  private postRollCounter = 0;
-
-  // Frame timing constants (assuming 4096 samples/frame at 16kHz = 256ms/frame)
-  private readonly frameDurationMs: number;
-  private readonly preRollFrames: number;
-  private readonly postRollFrames: number;
-  private readonly hangoverFrames: number;
-  private readonly minSegmentFrames: number;
-  private readonly maxSegmentFrames: number;
-
-  constructor(private readonly sampleRate: number = 16000, private readonly samplesPerFrame: number = 4096) {
-    this.frameDurationMs = (this.samplesPerFrame / this.sampleRate) * 1000;
-    this.preRollFrames = Math.ceil(VAD_SEGMENT_CONFIG.preRollMs / this.frameDurationMs);
-    this.postRollFrames = Math.ceil(VAD_SEGMENT_CONFIG.postRollMs / this.frameDurationMs);
-    this.hangoverFrames = VAD_SEGMENT_CONFIG.hangoverFrames;
-    this.minSegmentFrames = Math.ceil(VAD_SEGMENT_CONFIG.minSegmentMs / this.frameDurationMs);
-    this.maxSegmentFrames = Math.ceil(VAD_SEGMENT_CONFIG.maxSegmentMs / this.frameDurationMs);
-  }
-
-  /**
-   * Process an audio frame with hysteresis-based VAD.
-   * Returns a segment when speech ends (with pre-roll and post-roll).
-   */
-  processFrame(frame: Buffer, energy: number): VADSegmentResult | null {
-    // Always maintain pre-roll buffer (rolling window)
-    this.preRollBuffer.push(frame);
-    if (this.preRollBuffer.length > this.preRollFrames) {
-      this.preRollBuffer.shift();
-    }
-
-    const isAboveOnThreshold = energy >= VAD_SEGMENT_CONFIG.speechOnThreshold;
-    const isAboveOffThreshold = energy >= VAD_SEGMENT_CONFIG.speechOffThreshold;
-
-    switch (this.state) {
-      case 'idle':
-        if (isAboveOnThreshold) {
-          // Speech started - transition to speech state
-          this.state = 'speech';
-          this.speechStartTime = Date.now();
-          // Include pre-roll buffer at start of speech
-          this.speechBuffer = [...this.preRollBuffer];
-          this.speechBuffer.push(frame);
-          this.hangoverCounter = 0;
-          sttLog(`[VADSegment] Speech started, energy=${energy.toFixed(4)}`);
-        }
-        break;
-
-      case 'speech':
-        this.speechBuffer.push(frame);
-
-        if (isAboveOffThreshold) {
-          // Still speaking - reset hangover
-          this.hangoverCounter = 0;
-        } else {
-          // Energy dropped below off threshold - start hangover
-          this.hangoverCounter++;
-          if (this.hangoverCounter >= this.hangoverFrames) {
-            // Hangover expired - transition to post_speech
-            this.state = 'post_speech';
-            this.postRollCounter = 0;
-            sttLog(`[VADSegment] Hangover expired, entering post_speech`);
-          }
-        }
-
-        // Check for forced flush (max duration)
-        if (this.speechBuffer.length >= this.maxSegmentFrames) {
-          sttLog(`[VADSegment] Max duration reached, forced flush`);
-          return this.emitSegment(true);
-        }
-        break;
-
-      case 'post_speech':
-        // Continue capturing post-roll
-        this.speechBuffer.push(frame);
-        this.postRollCounter++;
-
-        if (isAboveOnThreshold) {
-          // Speech resumed during post-roll - go back to speech
-          this.state = 'speech';
-          this.hangoverCounter = 0;
-          sttLog(`[VADSegment] Speech resumed during post-roll`);
-        } else if (this.postRollCounter >= this.postRollFrames) {
-          // Post-roll complete - emit segment
-          return this.emitSegment(false);
-        }
-        break;
-    }
-
-    return null;
-  }
-
-  /**
-   * Emit the current segment and reset state.
-   */
-  private emitSegment(forcedFlush: boolean): VADSegmentResult | null {
-    if (this.speechBuffer.length < this.minSegmentFrames) {
-      // Segment too short - discard
-      sttLog(`[VADSegment] Segment too short (${this.speechBuffer.length} frames), discarding`);
-      this.reset();
-      return null;
-    }
-
-    const segment = Buffer.concat(this.speechBuffer);
-    const durationMs = (segment.length / 2 / this.sampleRate) * 1000;
-
-    sttLog(`[VADSegment] Emitting segment: ${durationMs.toFixed(0)}ms, forcedFlush=${forcedFlush}`);
-
-    this.reset();
-
-    return {
-      segment,
-      durationMs,
-      forcedFlush,
-    };
-  }
-
-  /**
-   * Force emit current segment (for external triggers like wake word detection).
-   */
-  forceEmit(): VADSegmentResult | null {
-    if (this.speechBuffer.length === 0) return null;
-    return this.emitSegment(true);
-  }
-
-  /**
-   * Reset the controller state.
-   */
-  reset(): void {
-    this.state = 'idle';
-    this.speechBuffer = [];
-    this.speechStartTime = null;
-    this.hangoverCounter = 0;
-    this.postRollCounter = 0;
-    // Keep pre-roll buffer for next segment
-  }
-
-  /**
-   * Check if currently in speech state.
-   */
-  isSpeaking(): boolean {
-    return this.state === 'speech' || this.state === 'post_speech';
-  }
-
-  /**
-   * Get current state.
-   */
-  getState(): VADState {
-    return this.state;
-  }
-
-  /**
-   * Get current speech duration in ms.
-   */
-  getSpeechDurationMs(): number {
-    if (!this.speechStartTime) return 0;
-    return Date.now() - this.speechStartTime;
-  }
 }
 
 /**

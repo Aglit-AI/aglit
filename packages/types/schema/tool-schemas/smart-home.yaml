@@ -39,6 +39,21 @@ p1_smart_home:
         required: [action]
       - properties:
           action:
+            const: list_providers
+        required: [action]
+      - properties:
+          action:
+            const: start_integration
+          providerId:
+            type: string
+            description: Home Assistant integration domain (e.g. govee).
+        required: [action, providerId]
+      - properties:
+          action:
+            const: diagnose_govee
+        required: [action]
+      - properties:
+          action:
             const: call_service
           domain:
             type: string
@@ -126,6 +141,42 @@ p1_smart_home:
         required: [action, success, baseUrl, discoveredFlows]
       - properties:
           action:
+            const: list_providers
+          success:
+            type: boolean
+          baseUrl:
+            type: string
+          providers:
+            type: array
+            items:
+              $ref: '#/$defs/SmartHomeProvider'
+        required: [action, success, baseUrl, providers]
+      - properties:
+          action:
+            const: start_integration
+          success:
+            type: boolean
+          baseUrl:
+            type: string
+          providerId:
+            type: string
+          flow:
+            type: object
+            additionalProperties: true
+        required: [action, success, baseUrl, providerId, flow]
+      - properties:
+          action:
+            const: diagnose_govee
+          success:
+            type: boolean
+          baseUrl:
+            type: string
+          diagnostics:
+            type: object
+            additionalProperties: true
+        required: [action, success, baseUrl, diagnostics]
+      - properties:
+          action:
             const: call_service
           success:
             type: boolean
@@ -205,3 +256,15 @@ p1_smart_home:
           items:
             type: string
       required: [domain, service, fields]
+    SmartHomeProvider:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        domain:
+          type: string
+      required: [id, name]

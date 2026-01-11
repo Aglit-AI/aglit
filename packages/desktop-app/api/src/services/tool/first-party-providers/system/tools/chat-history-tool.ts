@@ -244,39 +244,21 @@ export class ChatHistoryTool extends BaseTool {
         : 50;
     const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
 
-    // Filter function to exclude empty sessions with placeholder titles
-    const shouldIncludeSession = (summary: {
-      id: string;
-      title: string;
-      messageCount: number;
-      toolExecutionCount: number;
-      status: string;
-      hasPendingApproval?: boolean;
-    }): boolean => {
-      const idSuffix = summary.id.split('-').pop();
-      const placeholderTitle =
-        idSuffix && summary.title.trim() === `Session ${idSuffix}` && summary.title.length > 8;
-      const isEmpty = summary.messageCount === 0 && summary.toolExecutionCount === 0;
-      const isCompleted = summary.status === 'completed';
-      const hasPendingApproval = summary.hasPendingApproval === true;
-
-      return !(placeholderTitle && isEmpty && isCompleted && !hasPendingApproval);
+    // Filter function - use preview as indicator of content
+    const shouldIncludeSession = (summary: any): boolean => {
+      const included = !!summary.preview || summary.messageCount > 0 || summary.toolExecutionCount > 0;
+      if (!included) {
+        console.log(`[chat-history-tool] Filtering out session:`, {
+          id: summary.id,
+          title: summary.title,
+          preview: summary.preview,
+          messageCount: summary.messageCount,
+          toolExecutionCount: summary.toolExecutionCount,
+          status: summary.status,
+        });
+      }
+      return included;
     };
-
-    // Oversample to account for filtering - fetch up to 5x the requested limit
-    // to ensure we have enough results after filtering empty sessions
-    const oversampleLimit = Math.min(requestedLimit * 5, 500);
-
-    const query = {
-      agentId,
-      limit: oversampleLimit,
-      sortBy: 'lastActivity',
-      sortOrder: 'desc',
-      includeMessages: false,
-      includeToolExecutions: false,
-    } as const;
-
-    const result = await this.chatHistoryService.getRecentConversations(query);
 
     const activeSessions = getActiveProviderInvocations();
     const activeSessionMap = new Map<
@@ -292,21 +274,66 @@ export class ChatHistoryTool extends BaseTool {
       }
     }
 
-    const summaries = result.conversations.map(summary =>
-      normalizeSummary(summary as ConversationSummary, activeSessionMap.get(summary.id))
-    );
+    // Fetch sessions until we have enough non-empty ones
+    const allSummaries: any[] = [];
+    const seenIds = new Set<string>();
+    let fetchedTotal = 0;
+    let lastScanTime = new Date();
+    const maxAttempts = 5;
+    let attempts = 0;
+    let totalProcessed = 0;
+    let totalFiltered = 0;
 
-    // Filter and limit to requested amount
-    const filteredSummaries = summaries.filter(shouldIncludeSession).slice(0, requestedLimit);
+    while (allSummaries.length < requestedLimit && attempts < maxAttempts) {
+      attempts++;
+      const batchSize = Math.min(requestedLimit * (1 + attempts), 250); // Increase batch size on each attempt
 
-    // Calculate accurate total count by checking if we found enough valid sessions
-    // If we got fewer filtered results than requested and fewer than we fetched,
-    // we've exhausted the available sessions
-    const fetchedValidCount = summaries.filter(shouldIncludeSession).length;
-    const hasMore = fetchedValidCount > requestedLimit || result.conversations.length === oversampleLimit;
-    const estimatedTotal = hasMore
-      ? Math.max(result.totalCount, filteredSummaries.length + 1)
-      : filteredSummaries.length;
+      const query = {
+        agentId,
+        limit: batchSize,
+        sortBy: 'lastActivity',
+        sortOrder: 'desc',
+        includeMessages: false,
+        includeToolExecutions: false,
+      } as const;
+
+      const result = await this.chatHistoryService.getRecentConversations(query);
+      fetchedTotal = result.totalCount;
+      lastScanTime = result.lastScanTime;
+
+      console.log(`[chat-history-tool] Attempt ${attempts}: fetched ${result.conversations.length} conversations (totalCount: ${fetchedTotal})`);
+
+      // Normalize and filter new sessions
+      for (const conversation of result.conversations) {
+        const id = (conversation as any).id;
+        if (seenIds.has(id)) {
+          continue; // Skip duplicates
+        }
+        seenIds.add(id);
+        totalProcessed++;
+
+        const summary = normalizeSummary(conversation as ConversationSummary, activeSessionMap.get(id));
+        if (shouldIncludeSession(summary)) {
+          allSummaries.push(summary);
+          if (allSummaries.length >= requestedLimit) {
+            break;
+          }
+        } else {
+          totalFiltered++;
+        }
+      }
+
+      // Stop if we've fetched all available or have enough
+      if (result.conversations.length < batchSize || allSummaries.length >= requestedLimit) {
+        break;
+      }
+    }
+
+    console.log(`[chat-history-tool] Summary: Processed ${totalProcessed}, Filtered ${totalFiltered}, Returned ${allSummaries.length}`);
+
+    const filteredSummaries = allSummaries.slice(0, requestedLimit);
+    const hasMore = seenIds.size < fetchedTotal;
+    const estimatedTotal = fetchedTotal;
 
     return this.createSuccessResult(
       {
@@ -314,7 +341,7 @@ export class ChatHistoryTool extends BaseTool {
         action: 'list',
         summaries: filteredSummaries,
         totalCount: estimatedTotal,
-        lastScanTime: toIsoString(result.lastScanTime),
+        lastScanTime: toIsoString(lastScanTime),
       },
       'system',
       `Loaded ${filteredSummaries.length} conversation summaries.`

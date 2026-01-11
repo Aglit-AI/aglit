@@ -18,6 +18,7 @@ const TEST_AGENT_ID = 'test-tv-tool';
 
 const shouldRunE2E = process.env.RUN_TV_E2E === 'true';
 const describeTv = shouldRunE2E ? describe : describe.skip;
+const shouldRunAirplay = process.env.RUN_TV_AIRPLAY_E2E === 'true';
 
 const parsePayloadFromText = (response: string): Record<string, any> | null => {
   const start = response.indexOf('{');
@@ -88,6 +89,24 @@ describeTv('TV tool (p1_tv) E2E', () => {
     async () => {
       if (!serverAvailable || !agentId) return;
 
+      const tvsResult = await harness.executeTool(
+        'p1_tv',
+        { action: 'list_tvs', includeOffline: true, includePackages: false },
+        agentId,
+        { sessionId: `tv-list-${Date.now().toString(36)}` }
+      );
+      if (!tvsResult.success) {
+        console.log('⚠️ list_tvs failed:', tvsResult.response);
+      } else {
+        const tvsPayload = extractPayload(tvsResult);
+        const tvs = Array.isArray(tvsPayload?.tvs) ? tvsPayload.tvs : [];
+        console.log(
+          `TVs discovered: ${tvs.length} -> ${tvs
+            .map((tv: any) => tv.name || tv.id)
+            .join(', ')}`
+        );
+      }
+
       const listResult = await harness.executeTool(
         'p1_tv',
         { action: 'list_devices' },
@@ -95,6 +114,9 @@ describeTv('TV tool (p1_tv) E2E', () => {
         { sessionId: `tv-list-${Date.now().toString(36)}` }
       );
 
+      if (!listResult.success) {
+        console.log('⚠️ list_devices failed:', listResult.response);
+      }
       if (!listResult.success && listResult.response.includes('adb not found')) {
         console.log('⚠️ adb not available - skipping TV e2e');
         return;
@@ -123,6 +145,9 @@ describeTv('TV tool (p1_tv) E2E', () => {
         { sessionId: `tv-shell-${Date.now().toString(36)}` }
       );
 
+      if (!shellResult.success) {
+        console.log('⚠️ shell failed:', shellResult.response);
+      }
       expect(shellResult.success).toBe(true);
       const shellPayload = extractPayload(shellResult);
       if (shellPayload) {
@@ -142,6 +167,74 @@ describeTv('TV tool (p1_tv) E2E', () => {
         );
         expect(launchResult.success).toBe(true);
       }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'tries AirPlay mirroring (macOS only)',
+    async () => {
+      if (!shouldRunAirplay) return;
+      if (!serverAvailable || !agentId) return;
+      if (process.platform !== 'darwin') return;
+
+      const listResult = await harness.executeTool(
+        'p1_tv',
+        { action: 'list_tvs', includeOffline: true, includePackages: false },
+        agentId,
+        { sessionId: `tv-airplay-list-${Date.now().toString(36)}` }
+      );
+
+      if (!listResult.success) {
+        console.log('⚠️ list_tvs failed:', listResult.response);
+      }
+
+      const listPayload = extractPayload(listResult);
+      const tvs = Array.isArray(listPayload?.tvs) ? listPayload.tvs : [];
+      const defaultTarget = tvs.find((tv: any) =>
+        String(tv.name || '').toLowerCase().includes('roku')
+      );
+      const targetName = process.env.AGLIT_TV_AIRPLAY_TARGET || defaultTarget?.name;
+
+      if (!targetName) {
+        console.log('⚠️ No AirPlay target found - skipping AirPlay test');
+        return;
+      }
+
+      const airplayResult = await harness.executeTool(
+        'p1_tv',
+        { action: 'airplay_mirror', targetName },
+        agentId,
+        { sessionId: `tv-airplay-${Date.now().toString(36)}` }
+      );
+
+      if (!airplayResult.success) {
+        console.log('⚠️ airplay_mirror failed:', airplayResult.response);
+      }
+      expect(airplayResult.success).toBe(true);
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'runs mDNS debug scan (macOS only)',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+      if (process.platform !== 'darwin') return;
+
+      const mdnsResult = await harness.executeTool(
+        'p1_tv',
+        { action: 'debug_mdns' },
+        agentId,
+        { sessionId: `tv-mdns-${Date.now().toString(36)}` }
+      );
+
+      if (!mdnsResult.success) {
+        console.log('⚠️ debug_mdns failed:', mdnsResult.response);
+      }
+      expect(mdnsResult.success).toBe(true);
+      const mdnsPayload = extractPayload(mdnsResult);
+      expect(mdnsPayload?.action).toBe('debug_mdns');
     },
     TEST_TIMEOUT_MS
   );

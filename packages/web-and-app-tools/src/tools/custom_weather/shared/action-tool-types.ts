@@ -804,9 +804,13 @@ export interface YahooToolOutput {
 
 export interface YoutubeToolInput {
   /** Action to perform on YouTube. */
-  action: "open" | "search" | "play";
+  action: "open" | "search" | "play" | "get_transcription";
   /** Query string for search/play actions. */
   query?: string;
+  /** Direct YouTube video URL (e.g., https://www.youtube.com/watch?v=VIDEO_ID) */
+  videoUrl?: string;
+  /** YouTube video ID (e.g., pHJIhxZEoxg) */
+  videoId?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -834,7 +838,19 @@ export interface YoutubeToolOutput {
   indexUri?: string;
   windowId?: string;
 };
-  data?: Record<string, string>;
+  data?: Record<string, unknown> & {
+  /** For play action: whether the first video was clicked */
+  clicked?: boolean;
+  /** Video title */
+  title?: string;
+  /** Array of caption entries with timestamps */
+  transcription?: {
+  /** Timestamp in HH:MM:SS format */
+  timestamp?: string;
+  /** Caption text for this timestamp */
+  text?: string;
+}[];
+};
   error?: string;
 }
 

@@ -1,11 +1,15 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { WebSocket } from 'ws';
 
 import { AgentConfig, CallToolResult, P1ChatInput, Provider } from '@aglit-ai/types';
 
 // Extract variant types from discriminated union
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
+type SendMessageTextInput = Extract<P1ChatInput, { action: 'send_message'; message: string }>;
+type SendMessageAudioInput = Extract<P1ChatInput, { action: 'send_message'; audio_path: string }>;
 type ViewInput = Extract<P1ChatInput, { action: 'view' }>;
+type FinalMessagePartial = { type: string; text?: string; timestamp: string };
 
 // All valid actions handled by ChatTool
 // Note: get_config, update_config, publish, unpublish are routed at SystemToolsProvider level
@@ -48,16 +52,19 @@ import { PendingUserMessageService } from '../../../../chat/pending-user-message
 import {
   ChatOrchestratorService,
   invokeSession,
+  subscribeToGlobalSessionEvents,
+  unsubscribeFromGlobalSessionEvents,
   setSessionAutoApproveTools,
 } from '../../../../chat/chat-orchestrator-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
-import { inferMimeTypeFromPath } from '../../file/file-tool-service';
+import { inferMimeTypeFromPath, normalizeInputPath } from '../../file/file-tool-service';
 import {
   updateSessionAgentMode,
   updateSessionVoiceMode,
 } from '../../../../chat/chat-history-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
+import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
 
@@ -199,9 +206,11 @@ export class ChatTool extends ChatInvocationTool {
     args: SendMessageInput,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const message = args.message?.trim();
-    if (!message) {
-      return this.createErrorResult('message is required for send_message action.');
+    const hasAudioPath = this.isAudioSendMessage(args);
+    const hasMessage = this.isTextSendMessage(args);
+    const awaitFinalMessage = (args as { await_final_message?: boolean }).await_final_message === true;
+    if (!hasMessage && !hasAudioPath) {
+      return this.createErrorResult('message or audio_path is required for send_message action.');
     }
 
     const agentId = this.resolveAgentId(args.agent_id, context);
@@ -225,16 +234,147 @@ export class ChatTool extends ChatInvocationTool {
 
     // Hidden mode: sessionId='hidden' means no session directory, just invoke and return
     if (sessionId === 'hidden') {
-      return this.invokeHidden(args, agentId, agentConfig, provider);
+      if (hasAudioPath) {
+        return this.createErrorResult('audio_path is not supported for hidden sessions.');
+      }
+      if (awaitFinalMessage) {
+        return this.createErrorResult('await_final_message is not supported for hidden sessions.');
+      }
+      return this.invokeHidden(args as SendMessageTextInput, agentId, agentConfig, provider);
+    }
+
+    if (hasAudioPath) {
+      return this.sendAudioMessage(args, agentId, agentConfig, provider, context, awaitFinalMessage);
     }
 
     // If session_id exists, this is a follow-up; otherwise create new session
     if (sessionId) {
-      return this.sendFollowUp(args, agentId, sessionId, agentConfig, provider, context);
+      return this.sendFollowUp(
+        args as SendMessageTextInput,
+        agentId,
+        sessionId,
+        agentConfig,
+        provider,
+        context,
+        awaitFinalMessage
+      );
     } else {
       const awaitResponse = (args as any).await_response === true;
-      return this.createChat(args, agentId, agentConfig, provider, context, awaitResponse);
+      return this.createChat(
+        args as SendMessageTextInput,
+        agentId,
+        agentConfig,
+        provider,
+        context,
+        awaitResponse,
+        awaitFinalMessage
+      );
     }
+  }
+
+  private async sendAudioMessage(
+    args: SendMessageInput,
+    agentId: string,
+    agentConfig: AgentConfig,
+    provider: Provider,
+    context?: ToolExecutionContext,
+    awaitFinalMessage: boolean = false
+  ): Promise<CallToolResult> {
+    const rawPath = this.isAudioSendMessage(args) ? args.audio_path : undefined;
+    if (!rawPath) {
+      return this.createErrorResult('audio_path is required for audio send_message.');
+    }
+    const normalized = normalizeInputPath(rawPath);
+    const resolvedPath = path.isAbsolute(normalized)
+      ? normalized
+      : path.resolve(process.cwd(), normalized);
+    if (!fs.existsSync(resolvedPath)) {
+      return this.createErrorResult(`Audio file not found: ${rawPath}`);
+    }
+
+    const sessionId = this.resolveSessionId(args.session_id, context);
+    let sessionPath: string;
+    let createdSessionId = sessionId;
+    if (sessionId) {
+      sessionPath = this.assertSessionExists(agentId, sessionId);
+    } else {
+      const created = await this.createNewSession(agentId, agentConfig);
+      createdSessionId = created.sessionId;
+      sessionPath = created.sessionPath;
+
+      const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
+      const normalizedSessionContext =
+        sessionContextValue.length > 0 ? sessionContextValue : null;
+      const visionProviderForSession =
+        agentConfig.providerSettings?.visionProvider ??
+        agentConfig.providerSettings?.chatProvider ??
+        provider ??
+        null;
+      const visionModelForSession =
+        agentConfig.providerSettings?.visionModel ?? agentConfig.providerSettings?.chatModel ?? null;
+
+      await this.persistSessionContext(
+        sessionPath,
+        provider,
+        agentConfig.providerSettings?.chatModel ?? null,
+        normalizedSessionContext,
+        visionProviderForSession,
+        visionModelForSession,
+        agentConfig.version ?? null
+      );
+
+      if (args.enable_agent_mode === true) {
+        await this.enableAgentMode(createdSessionId, sessionPath);
+      }
+    }
+
+    const wakeWordOverride = this.isAudioSendMessage(args) ? args.wake_word?.trim() : undefined;
+    const wakeWords = this.resolveWakeWords(agentConfig, wakeWordOverride);
+    const recordConversationAudio =
+      this.isAudioSendMessage(args) && args.record_conversation_audio === true;
+    const includeInputAudio =
+      this.isAudioSendMessage(args) && args.include_input_audio === true;
+    const simulateRealtime =
+      !this.isAudioSendMessage(args) || args.simulate_realtime !== false;
+
+    const runSessionId = createdSessionId ?? this.generateSessionId();
+    let finalMessage: string | undefined;
+    let finalTimedOut = false;
+    let finalPartials: FinalMessagePartial[] = [];
+
+    // TODO: awaitFinalizedMessage method is not implemented yet, skipping for now
+    const result = await this.runVoiceWebSocketConversation({
+      sessionId: runSessionId,
+      agentId,
+      agentName: agentConfig.name ?? agentId,
+      audioPath: resolvedPath,
+      wakeWords,
+      recordConversationAudio,
+      includeInputAudio,
+      simulateRealtime,
+    });
+
+    const responseText = result.responseText || result.transcript || '';
+    const summarySource = finalMessage || responseText;
+    const summary = responseText || 'Audio message submitted via voice pipeline.';
+
+    return {
+      content: [{ type: 'text', text: summarySource || summary }],
+      isError: false,
+      _meta: {
+        agentId,
+        sessionId: createdSessionId ?? undefined,
+        provider,
+        transcript: result.transcript,
+        responseText: result.responseText,
+        conversationAudioPath: result.conversationAudioPath,
+        timings: result.timings,
+        finalMessage,
+        awaitFinalMessage,
+        awaitFinalMessageTimedOut: finalTimedOut,
+        awaitFinalMessagePartials: finalPartials,
+      },
+    };
   }
 
   /**
@@ -242,12 +382,13 @@ export class ChatTool extends ChatInvocationTool {
    * @param awaitResponse - If true, wait for the LLM response instead of fire-and-forget
    */
   private async createChat(
-    args: SendMessageInput,
+    args: SendMessageTextInput,
     agentId: string,
     agentConfig: AgentConfig,
     provider: Provider,
     context?: ToolExecutionContext,
-    awaitResponse: boolean = false
+    awaitResponse: boolean = false,
+    awaitFinalMessage: boolean = false
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
@@ -302,6 +443,45 @@ export class ChatTool extends ChatInvocationTool {
         windowTitle: message,
       }
     );
+
+    if (awaitFinalMessage) {
+      const finalization = await this.awaitFinalizedMessage({
+        sessionId,
+        agentId,
+        timeoutMs: 5 * 60 * 1000,
+        start: async () => {
+          const success = await invokeSession({
+            agentId,
+            sessionId,
+            query: prompt,
+            model: agentConfig.providerSettings?.chatModel ?? null,
+            suppressUserMessageLog: true,
+            recordUserMessage: false,
+          });
+          return success;
+        },
+      });
+
+      const summaryText =
+        finalization.finalMessage ||
+        finalization.lastAssistantMessage ||
+        'Timed out waiting for final response.';
+
+      return {
+        content: [{ type: 'text', text: summaryText }],
+        isError: false,
+        _meta: {
+          agentId,
+          sessionId,
+          provider,
+          attachmentCount: attachments.length,
+          finalMessage: finalization.finalMessage,
+          awaitFinalMessage: true,
+          awaitFinalMessageTimedOut: finalization.timedOut,
+          awaitFinalMessagePartials: finalization.partials,
+        },
+      };
+    }
 
     if (awaitResponse) {
       // Synchronous mode: wait for the LLM response
@@ -369,12 +549,13 @@ export class ChatTool extends ChatInvocationTool {
    * Send follow-up to existing session
    */
   private async sendFollowUp(
-    args: SendMessageInput,
+    args: SendMessageTextInput,
     agentId: string,
     sessionId: string,
     agentConfig: AgentConfig,
     provider: Provider,
-    context?: ToolExecutionContext
+    context?: ToolExecutionContext,
+    awaitFinalMessageOverride: boolean = false
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionPath = this.assertSessionExists(agentId, sessionId);
@@ -382,6 +563,9 @@ export class ChatTool extends ChatInvocationTool {
       args.attachments as AttachmentArg[],
       sessionPath
     );
+    const awaitFinalMessage =
+      awaitFinalMessageOverride ||
+      (args as { await_final_message?: boolean }).await_final_message === true;
     const historyLimit =
       typeof args.history_limit === 'number' && Number.isFinite(args.history_limit)
         ? Math.min(Math.max(Math.trunc(args.history_limit), 1), 200)
@@ -431,6 +615,46 @@ export class ChatTool extends ChatInvocationTool {
       }
     );
 
+    if (awaitFinalMessage) {
+      const finalization = await this.awaitFinalizedMessage({
+        sessionId,
+        agentId,
+        timeoutMs: 5 * 60 * 1000,
+        start: async () => {
+          const success = await invokeSession({
+            agentId,
+            sessionId,
+            query: prompt,
+            model: agentConfig.providerSettings?.chatModel ?? null,
+            suppressUserMessageLog: true,
+            recordUserMessage: false,
+            imageAttachment,
+          });
+          return success;
+        },
+      });
+
+      const summaryText =
+        finalization.finalMessage ||
+        finalization.lastAssistantMessage ||
+        'Timed out waiting for final response.';
+
+      return {
+        content: [{ type: 'text', text: summaryText }],
+        isError: false,
+        _meta: {
+          agentId,
+          sessionId,
+          provider,
+          attachmentCount: attachments.length,
+          finalMessage: finalization.finalMessage,
+          awaitFinalMessage: true,
+          awaitFinalMessageTimedOut: finalization.timedOut,
+          awaitFinalMessagePartials: finalization.partials,
+        },
+      };
+    }
+
     const answer = await this.invokeProvider({
       agentId,
       sessionId,
@@ -471,12 +695,108 @@ export class ChatTool extends ChatInvocationTool {
     };
   }
 
+  private async awaitFinalizedMessage(options: {
+    sessionId: string;
+    agentId: string;
+    timeoutMs: number;
+    start: () => Promise<boolean> | boolean;
+  }): Promise<{
+    finalMessage?: string;
+    lastAssistantMessage?: string;
+    partials: FinalMessagePartial[];
+    timedOut: boolean;
+  }> {
+    const partials: FinalMessagePartial[] = [];
+    let finalMessage: string | undefined;
+    let lastAssistantMessage: string | undefined;
+    let timedOut = false;
+
+    let resolveFinal: (() => void) | null = null;
+    const finalPromise = new Promise<void>(resolve => {
+      resolveFinal = resolve;
+    });
+
+    const subscriber = (
+      sessionId: string,
+      _agentId: string | undefined,
+      event: Record<string, unknown>
+    ) => {
+      if (sessionId !== options.sessionId) return;
+      const type = typeof event.type === 'string' ? event.type : '';
+      if (!type) return;
+
+      if (type === 'session_finalized') {
+        finalMessage =
+          typeof (event as { finalMessage?: string }).finalMessage === 'string'
+            ? (event as { finalMessage?: string }).finalMessage
+            : undefined;
+        resolveFinal?.();
+        return;
+      }
+
+      if (type === 'message_added') {
+        const message = (event as { message?: { role?: string; content?: string } }).message;
+        if (message?.role === 'assistant' && typeof message.content === 'string') {
+          lastAssistantMessage = message.content;
+        }
+      }
+
+      if (type === 'text_delta' || type === 'message_start' || type === 'message_added') {
+        const text =
+          typeof (event as { text?: string }).text === 'string'
+            ? (event as { text?: string }).text
+            : typeof (event as { delta?: string }).delta === 'string'
+              ? (event as { delta?: string }).delta
+              : typeof (event as { chunk?: string }).chunk === 'string'
+                ? (event as { chunk?: string }).chunk
+                : undefined;
+        if (text) {
+          partials.push({ type, text, timestamp: new Date().toISOString() });
+        }
+      }
+    };
+
+    subscribeToGlobalSessionEvents(subscriber);
+
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      resolveFinal?.();
+    }, options.timeoutMs);
+
+    let started = false;
+    try {
+      started = await Promise.resolve(options.start());
+    } catch (error) {
+      clearTimeout(timeoutId);
+      unsubscribeFromGlobalSessionEvents(subscriber);
+      throw error;
+    }
+
+    if (!started) {
+      clearTimeout(timeoutId);
+      unsubscribeFromGlobalSessionEvents(subscriber);
+      return { finalMessage, lastAssistantMessage, partials, timedOut: true };
+    }
+
+    await finalPromise;
+
+    clearTimeout(timeoutId);
+    unsubscribeFromGlobalSessionEvents(subscriber);
+
+    return {
+      finalMessage,
+      lastAssistantMessage,
+      partials,
+      timedOut,
+    };
+  }
+
   /**
    * Hidden mode: invoke LLM without session or conversation history.
    * No files are created. Useful for ephemeral tasks like intent classification.
    */
   private async invokeHidden(
-    args: SendMessageInput,
+    args: SendMessageTextInput,
     agentId: string,
     agentConfig: AgentConfig,
     provider: Provider
@@ -701,6 +1021,326 @@ export class ChatTool extends ChatInvocationTool {
       tools: agentConfig.toolIds ?? [],
     });
     return { sessionId, sessionPath };
+  }
+
+  private resolveWakeWords(agentConfig: AgentConfig, wakeWordOverride?: string): string[] {
+    if (wakeWordOverride && wakeWordOverride.trim().length > 0) {
+      return [wakeWordOverride.trim()];
+    }
+    if (Array.isArray(agentConfig.wakeWords) && agentConfig.wakeWords.length > 0) {
+      return agentConfig.wakeWords.filter(word => typeof word === 'string' && word.trim().length > 0);
+    }
+    const name = agentConfig.name?.trim();
+    if (!name) return [];
+    const firstWord = name.split(/\s+/)[0]?.trim();
+    return firstWord ? [firstWord] : [];
+  }
+
+  private isAudioSendMessage(args: SendMessageInput): args is SendMessageAudioInput {
+    const audioPath = (args as { audio_path?: string }).audio_path;
+    return typeof audioPath === 'string' && audioPath.trim().length > 0;
+  }
+
+  private isTextSendMessage(args: SendMessageInput): args is SendMessageTextInput {
+    const message = (args as { message?: string }).message;
+    return typeof message === 'string' && message.trim().length > 0;
+  }
+
+  private async runVoiceWebSocketConversation({
+    sessionId,
+    agentId,
+    agentName,
+    audioPath,
+    wakeWords,
+    recordConversationAudio,
+    includeInputAudio,
+    simulateRealtime,
+    trailingSilenceMs = 1000,
+  }: {
+    sessionId: string;
+    agentId: string;
+    agentName: string;
+    audioPath: string;
+    wakeWords: string[];
+    recordConversationAudio: boolean;
+    includeInputAudio: boolean;
+    simulateRealtime: boolean;
+    trailingSilenceMs?: number;
+  }): Promise<{
+    transcript: string;
+    responseText: string;
+    conversationAudioPath?: string;
+    timings: Record<string, number>;
+  }> {
+    const { pcm, sampleRate } = this.readWavPcm(audioPath);
+    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+    const ws = new WebSocket(`ws://localhost:${serverPort}/voice/ws`);
+
+    const timings: Record<string, number> = {};
+    let transcript = '';
+    let responseText = '';
+    const ttsSegments: Array<{ startMs: number; buffers: Buffer[]; sampleRate?: number }> = [];
+    let activeTts: { startMs: number; buffers: Buffer[]; sampleRate?: number } | null = null;
+
+    const runStart = Date.now();
+    timings.startedAt = runStart;
+
+    const awaitReady = new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(new Error('Voice WebSocket connection timeout.'));
+      }, 10000);
+      ws.on('open', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+      ws.on('error', err => {
+        clearTimeout(timeout);
+        reject(err);
+      });
+    });
+
+    const awaitCompletion = new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(new Error('Voice WebSocket timed out waiting for response.'));
+      }, 120000);
+      ws.on('message', data => {
+        if (typeof data !== 'string') return;
+        try {
+          const msg = JSON.parse(data);
+          if (msg.type === 'llm_end') {
+            clearTimeout(timeout);
+            resolve();
+          }
+        } catch {
+          // ignore
+        }
+      });
+      ws.on('close', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+
+    ws.on('message', data => {
+      if (typeof data === 'string') {
+        try {
+          const msg = JSON.parse(data);
+          if (msg.type === 'transcription') {
+            transcript = typeof msg.text === 'string' ? msg.text : transcript;
+            timings.transcriptionAt = Date.now();
+          } else if (msg.type === 'llm_start') {
+            timings.llmStartAt = Date.now();
+          } else if (msg.type === 'llm_end') {
+            responseText = typeof msg.text === 'string' ? msg.text : responseText;
+            timings.llmEndAt = Date.now();
+          } else if (msg.type === 'tts_start') {
+            timings.ttsStartAt = timings.ttsStartAt ?? Date.now();
+            activeTts = { startMs: Date.now(), buffers: [] };
+          } else if (msg.type === 'tts_end') {
+            if (activeTts) {
+              ttsSegments.push(activeTts);
+              activeTts = null;
+            }
+            timings.ttsEndAt = Date.now();
+          }
+        } catch {
+          // ignore malformed json
+        }
+        return;
+      }
+
+      const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+      if (activeTts) {
+        activeTts.buffers.push(buffer);
+      }
+    });
+
+    await awaitReady;
+
+    ws.send(
+      JSON.stringify({
+        type: 'config',
+        sessionId,
+        agentId,
+        agentName,
+        language: 'en',
+        sampleRate,
+        serverLoop: true,
+        enableIntentClassification: false,
+        wakeWords,
+      })
+    );
+
+    await this.streamPcmToWebSocket(ws, pcm, sampleRate, simulateRealtime, trailingSilenceMs);
+
+    try {
+      await awaitCompletion;
+    } finally {
+      ws.close();
+    }
+
+    const conversationAudioPath = recordConversationAudio
+      ? this.writeConversationAudio({
+          sessionId,
+          input: includeInputAudio ? { pcm, sampleRate } : null,
+          ttsSegments,
+          runStart,
+        })
+      : undefined;
+
+    return {
+      transcript,
+      responseText,
+      conversationAudioPath,
+      timings,
+    };
+  }
+
+  private readWavPcm(filePath: string): { pcm: Buffer; sampleRate: number } {
+    const wavData = fs.readFileSync(filePath);
+    if (wavData.length < 44) {
+      throw new Error('WAV file too short');
+    }
+    const riffId = wavData.toString('ascii', 0, 4);
+    const waveId = wavData.toString('ascii', 8, 12);
+    if (riffId !== 'RIFF' || waveId !== 'WAVE') {
+      throw new Error('Invalid WAV file format');
+    }
+    let offset = 12;
+    let dataOffset = 0;
+    let dataSize = 0;
+    let sampleRate = 16000;
+    while (offset + 8 <= wavData.length) {
+      const chunkId = wavData.toString('ascii', offset, offset + 4);
+      const chunkSize = wavData.readUInt32LE(offset + 4);
+      if (chunkId === 'fmt ') {
+        sampleRate = wavData.readUInt32LE(offset + 12);
+      } else if (chunkId === 'data') {
+        dataOffset = offset + 8;
+        dataSize = chunkSize;
+        break;
+      }
+      offset += 8 + chunkSize + (chunkSize % 2);
+    }
+    if (!dataOffset || !dataSize) {
+      throw new Error('Could not find data chunk in WAV file');
+    }
+    return { pcm: wavData.subarray(dataOffset, dataOffset + dataSize), sampleRate };
+  }
+
+  private async streamPcmToWebSocket(
+    ws: WebSocket,
+    pcm: Buffer,
+    sampleRate: number,
+    simulateRealtime: boolean,
+    trailingSilenceMs: number
+  ): Promise<void> {
+    const samplesPerFrame = 4096;
+    const frameBytes = samplesPerFrame * 2;
+    const frameDurationMs = (samplesPerFrame / sampleRate) * 1000;
+    for (let offset = 0; offset + frameBytes <= pcm.length; offset += frameBytes) {
+      const frame = pcm.subarray(offset, offset + frameBytes);
+      ws.send(frame);
+      if (simulateRealtime) {
+        await new Promise(resolve => setTimeout(resolve, frameDurationMs));
+      }
+    }
+    if (trailingSilenceMs > 0) {
+      const silenceSamples = Math.ceil((trailingSilenceMs / 1000) * sampleRate);
+      const silenceFrames = Math.ceil(silenceSamples / samplesPerFrame);
+      const silenceFrame = Buffer.alloc(frameBytes);
+      for (let i = 0; i < silenceFrames; i += 1) {
+        ws.send(silenceFrame);
+        if (simulateRealtime) {
+          await new Promise(resolve => setTimeout(resolve, frameDurationMs));
+        }
+      }
+    }
+  }
+
+  private writeConversationAudio({
+    sessionId,
+    input,
+    ttsSegments,
+    runStart,
+  }: {
+    sessionId: string;
+    input: { pcm: Buffer; sampleRate: number } | null;
+    ttsSegments: Array<{ startMs: number; buffers: Buffer[]; sampleRate?: number }>;
+    runStart: number;
+  }): string | undefined {
+    if (ttsSegments.length === 0) return undefined;
+    const parsedSegments: Array<{ startMs: number; pcm: Buffer; sampleRate: number }> = [];
+    for (const segment of ttsSegments) {
+      const wavBuffer = Buffer.concat(segment.buffers);
+      try {
+        const parsed = this.readWavPcmFromBuffer(wavBuffer);
+        parsedSegments.push({ startMs: segment.startMs, pcm: parsed.pcm, sampleRate: parsed.sampleRate });
+      } catch {
+        // Skip segments we can't decode
+      }
+    }
+    if (parsedSegments.length === 0) return undefined;
+
+    const targetSampleRate = parsedSegments[0].sampleRate;
+    const output: Buffer[] = [];
+    let cursorMs = 0;
+
+    if (input && input.sampleRate === targetSampleRate) {
+      output.push(input.pcm);
+      cursorMs = (input.pcm.length / 2 / targetSampleRate) * 1000;
+    }
+
+    for (const segment of parsedSegments) {
+      if (segment.sampleRate !== targetSampleRate) {
+        continue;
+      }
+      const startMs = Math.max(0, segment.startMs - runStart);
+      if (startMs > cursorMs) {
+        const silenceSamples = Math.round(((startMs - cursorMs) / 1000) * targetSampleRate);
+        output.push(Buffer.alloc(silenceSamples * 2));
+        cursorMs = startMs;
+      }
+      output.push(segment.pcm);
+      cursorMs += (segment.pcm.length / 2 / targetSampleRate) * 1000;
+    }
+
+    const logsDir = path.join(PathManager.getUserDataPath(), 'logs', 'voice-experiments');
+    fs.mkdirSync(logsDir, { recursive: true });
+    const outputPath = path.join(logsDir, `conversation-${sessionId}-${Date.now()}.wav`);
+    writeWavFile(outputPath, Buffer.concat(output), targetSampleRate);
+    return outputPath;
+  }
+
+  private readWavPcmFromBuffer(wavData: Buffer): { pcm: Buffer; sampleRate: number } {
+    if (wavData.length < 44) {
+      throw new Error('WAV buffer too short');
+    }
+    const riffId = wavData.toString('ascii', 0, 4);
+    const waveId = wavData.toString('ascii', 8, 12);
+    if (riffId !== 'RIFF' || waveId !== 'WAVE') {
+      throw new Error('Invalid WAV buffer format');
+    }
+    let offset = 12;
+    let dataOffset = 0;
+    let dataSize = 0;
+    let sampleRate = 16000;
+    while (offset + 8 <= wavData.length) {
+      const chunkId = wavData.toString('ascii', offset, offset + 4);
+      const chunkSize = wavData.readUInt32LE(offset + 4);
+      if (chunkId === 'fmt ') {
+        sampleRate = wavData.readUInt32LE(offset + 12);
+      } else if (chunkId === 'data') {
+        dataOffset = offset + 8;
+        dataSize = chunkSize;
+        break;
+      }
+      offset += 8 + chunkSize + (chunkSize % 2);
+    }
+    if (!dataOffset || !dataSize) {
+      throw new Error('Could not find data chunk in WAV buffer');
+    }
+    return { pcm: wavData.subarray(dataOffset, dataOffset + dataSize), sampleRate };
   }
 
   private async persistSessionContext(

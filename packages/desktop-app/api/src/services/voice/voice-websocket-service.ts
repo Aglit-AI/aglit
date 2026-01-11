@@ -62,7 +62,6 @@ import {
   voiceSTTService,
   VAD_CONFIG,
   VAD_TIMING_CONFIG,
-  VAD_SEGMENT_CONFIG,
   MAX_AUDIO_BUFFER_BYTES,
   WHISPER_MODEL,
   STREAMING_STT_ENABLED,
@@ -217,6 +216,7 @@ interface VoiceSession {
   id: string;
   ws: WebSocket;
   config: VoiceWebSocketConfig;
+  interactiveLearningEnabled: boolean;
   audioBuffer: Buffer[];
   totalAudioBytes: number;
   isSpeaking: boolean;
@@ -250,6 +250,11 @@ interface VoiceSession {
   streamSubscriber?: (event: Record<string, unknown>) => void;
   /** Buffered LLM output for chunked TTS */
   ttsBuffer?: string;
+  /** Latest rolling-audio clip path for interactive learning */
+  lastRollingAudioPath?: string;
+  /** Rolling clip time range (ms since epoch) */
+  lastRollingWindowStart?: number;
+  lastRollingWindowEnd?: number;
   /** Pending TTS segments */
   ttsQueue?: string[];
   /** TTS worker active flag */
@@ -562,6 +567,7 @@ class VoiceWebSocketService {
         sampleRate: SAMPLE_RATE,
         diarize: false, // Disabled by default for faster response
       },
+      interactiveLearningEnabled: false,
       audioBuffer: [],
       totalAudioBytes: 0,
       isSpeaking: false,
@@ -754,6 +760,18 @@ class VoiceWebSocketService {
           ttsVoice,
           ttsSpeed,
         };
+
+        if (typeof msg.interactiveLearningEnabled === 'boolean') {
+          session.interactiveLearningEnabled = msg.interactiveLearningEnabled === true;
+        } else {
+          try {
+            const SystemSettingsService = container.resolve('SystemSettingsService') as any;
+            const settings = await SystemSettingsService.getSettings();
+            session.interactiveLearningEnabled = settings?.interactiveLearningEnabled === true;
+          } catch (err) {
+            console.warn('⚠️ [VoiceWS] Failed to load interactive learning setting:', err);
+          }
+        }
 
         // ─── Wake Word Mode (always on for voice) ─────────────────────────────
         // Voice mode always uses wake word detection to filter noise
@@ -2189,6 +2207,9 @@ class VoiceWebSocketService {
               `👂 [WakeWord] Session has ${pendingApprovals.length} pending approval(s) - routing to intent classifier`
             );
             void this.handlePendingApprovalUtterance(session, text, chatSessionId);
+            if (debugAudioPath) {
+              this.appendLearningFrame(session, rawText, debugAudioPath, 'wake_word');
+            }
             session.isProcessing = false;
             return;
           }
@@ -2209,6 +2230,9 @@ class VoiceWebSocketService {
             text,
             wakeWordResult.matchIndex || 0
           );
+          if (debugAudioPath) {
+            this.appendLearningFrame(session, rawText, debugAudioPath, 'wake_word');
+          }
           session.isProcessing = false;
           return;
         }
@@ -2225,6 +2249,9 @@ class VoiceWebSocketService {
             fallbackDetection.combinedText,
             0
           );
+          if (debugAudioPath) {
+            this.appendLearningFrame(session, rawText, debugAudioPath, 'wake_word');
+          }
           session.isProcessing = false;
           return;
         }
@@ -2232,6 +2259,9 @@ class VoiceWebSocketService {
         // No wake word detected while awaiting - ignore
         if (session.awaitingWakeWord) {
           console.log(`👂 [WakeWord] No wake word found in: "${rawText.slice(0, 50)}..."`);
+          if (debugAudioPath) {
+            this.appendLearningFrame(session, rawText, debugAudioPath, 'wake_word');
+          }
           session.isProcessing = false;
           return;
         }
@@ -3169,17 +3199,23 @@ class VoiceWebSocketService {
       session.wakeWordRollingBuffer.length > 0
     ) {
       try {
-        const baseDir = isDev ? '.aglit-ai-dev' : '.aglit-ai';
-        const debugAudioDir = path.join(os.homedir(), baseDir, 'logs', 'voice-debug');
+        const logsDir = this.resolveLogsRoot();
+        const debugAudioDir = path.join(logsDir, 'voice-debug');
         fs.mkdirSync(debugAudioDir, { recursive: true });
         const chatSessionId = session.config.sessionId || 'unknown';
         const rollingAudio = Buffer.concat(session.wakeWordRollingBuffer);
+        const rollingDurationMs =
+          (rollingAudio.length / BYTES_PER_SAMPLE / SAMPLE_RATE) * 1000;
         const debugPath = path.join(
           debugAudioDir,
           `rolling-voice-${chatSessionId}-${Date.now()}.wav`
         );
         writeWavFile(debugPath, rollingAudio, session.config.sampleRate || SAMPLE_RATE);
         voiceLog(`🎤 [VoiceWS] Saved rolling wake word audio: ${debugPath}`);
+        const endTime = Date.now();
+        session.lastRollingAudioPath = debugPath;
+        session.lastRollingWindowEnd = endTime;
+        session.lastRollingWindowStart = endTime - rollingDurationMs;
       } catch (error) {
         console.warn('⚠️ [VoiceWS] Failed to save rolling wake word audio:', error);
       }
@@ -3284,8 +3320,8 @@ class VoiceWebSocketService {
     if (!saveDebugAudio) return null;
 
     try {
-      const baseDir = isDev ? '.aglit-ai-dev' : '.aglit-ai';
-      const debugAudioDir = path.join(os.homedir(), baseDir, 'logs', 'voice-debug');
+      const logsDir = this.resolveLogsRoot();
+      const debugAudioDir = path.join(logsDir, 'voice-debug');
       fs.mkdirSync(debugAudioDir, { recursive: true });
       const chatSessionId = session.config.sessionId || 'unknown';
       const debugPath = path.join(debugAudioDir, `voice-${chatSessionId}-${Date.now()}.wav`);
@@ -3301,23 +3337,36 @@ class VoiceWebSocketService {
   private appendLearningFrame(
     session: VoiceSession,
     transcription: string,
-    audioPath: string
+    audioPath: string,
+    sourceOverride?: 'wake_word' | 'voice'
   ): void {
     try {
-      const baseDir = process.env.AGLIT_USER_DATA_PATH
-        ? this.expandUserPath(process.env.AGLIT_USER_DATA_PATH)
-        : path.join(os.homedir(), process.env.NODE_ENV !== 'production' ? '.aglit-ai-dev' : '.aglit-ai');
-      const framesDir = path.join(baseDir, 'logs', 'voice-learning');
+      const logsDir = this.resolveLogsRoot();
+      const framesDir = path.join(logsDir, 'voice-learning');
       fs.mkdirSync(framesDir, { recursive: true });
       const framesPath = path.join(framesDir, 'frames.jsonl');
+      const rollingAudioPath =
+        sourceOverride === 'wake_word' ? session.lastRollingAudioPath : undefined;
+      const rollingStart =
+        sourceOverride === 'wake_word' ? session.lastRollingWindowStart : undefined;
+      const rollingEnd =
+        sourceOverride === 'wake_word' ? session.lastRollingWindowEnd : undefined;
       const payload = {
         timestamp: Date.now(),
         sessionId: session.config.sessionId || 'unknown',
         transcript: transcription,
         audioPath,
-        source: session.wakeWordPendingCheck ? 'wake_word' : 'voice',
+        rollingAudioPath,
+        source: sourceOverride ?? (session.wakeWordPendingCheck ? 'wake_word' : 'voice'),
+        rangeStart: rollingStart,
+        rangeEnd: rollingEnd,
       };
       fs.appendFileSync(framesPath, `${JSON.stringify(payload)}\n`, 'utf8');
+      if (rollingAudioPath) {
+        session.lastRollingAudioPath = undefined;
+        session.lastRollingWindowStart = undefined;
+        session.lastRollingWindowEnd = undefined;
+      }
     } catch (error) {
       console.warn('⚠️ [VoiceWS] Failed to append learning frame:', error);
     }
@@ -3328,6 +3377,19 @@ class VoiceWebSocketService {
       return path.join(os.homedir(), inputPath.slice(2));
     }
     return inputPath;
+  }
+
+  private resolveLogsRoot(): string {
+    const baseDir = process.env.AGLIT_USER_DATA_PATH
+      ? this.expandUserPath(process.env.AGLIT_USER_DATA_PATH)
+      : path.join(
+          os.homedir(),
+          process.env.NODE_ENV !== 'production' ? '.aglit-ai-dev' : '.aglit-ai'
+        );
+    if (path.basename(baseDir) === 'logs') {
+      return baseDir;
+    }
+    return path.join(baseDir, 'logs');
   }
 
   /**

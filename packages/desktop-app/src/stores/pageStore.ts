@@ -8,6 +8,7 @@ export type View =
   | 'tools-custom'
   | 'tools-mcp'
   | 'devices'
+  | 'devices-smart-home'
   | 'security-sessions'
   | 'apps'
   | 'browser'

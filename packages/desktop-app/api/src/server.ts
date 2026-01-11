@@ -1,0 +1,409 @@
+/**
+ * server.ts
+ *
+ * Standalone Express server entry point for the API.
+ * This can run independently of Electron with Vite HMR support.
+ *
+ * Usage:
+ *   Development (with HMR): vite-node --watch src/server.ts
+ *   Production: node dist/server.js
+ */
+
+import express, { type Express, type Request, type Response, type NextFunction } from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import { WebSocketServer } from 'ws';
+import http from 'http';
+
+import { bootstrapServices, type BootstrapResult } from './bootstrap';
+import { setupCSRFMiddleware } from './middleware/csrf-middleware';
+import { BaseRouter } from './utils/base-router';
+
+// Router imports
+import { createAgentRouter } from './routers/agent-router';
+import { createUserToolsRouter as createUserRouter } from './routers/user-tools-router';
+import { createToolProvidersRouter } from './routers/tool-providers-router';
+import { createUserOAuthRouter } from './routers/user-oauth-router';
+import { createSubscriptionRouter } from './routers/subscription-router';
+import { createUserSettingsRouter } from './routers/user-settings-router';
+import { createPublicApiRouter } from './routers/public-api-router';
+import { createRemoteUserAccessRouter } from './routers/remote-user-access-router';
+import { createPushNotificationRouter } from './routers/push-notification-router';
+import { createSystemRouter } from './routers/system-router';
+import { createRemoteAccessManagementRouter } from './routers/remote-access-management-router';
+import { createSetupRouter } from './routers/setup-router';
+import { createDesktopSessionRouter } from './routers/desktop-session-router';
+import { createChatsRouter } from './routers/chats-router';
+import { createBugReportRouter } from './routers/bug-report-router';
+import { createSessionAssetsRouter } from './routers/session-assets-router';
+import { createSessionLiveStreamRouter } from './routers/session-live-stream-router';
+import { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
+import { createGeminiRouter } from './routers/gemini-router';
+import { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
+
+import { voiceWebSocketService } from './services/voice/voice-websocket-service';
+import { container } from 'tsyringe';
+import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
+import { StreamStateRepository } from './services/live-stream/stream-state-repository';
+import { BugReportService } from './services/bug/bug-report-service';
+import { ChatOrchestratorService } from './services/chat/chat-orchestrator-service';
+
+const DEFAULT_SERVER_PORT = 49117;
+
+export interface ServerOptions {
+  port?: number;
+  host?: string;
+  skipWarmup?: boolean;
+  electronBridgeUrl?: string;
+}
+
+export interface ServerInstance {
+  app: Express;
+  httpServer: http.Server;
+  services: BootstrapResult;
+  close: () => Promise<void>;
+}
+
+/**
+ * Create and configure the Express application.
+ */
+export async function createApp(services: BootstrapResult): Promise<Express> {
+  const app = express();
+
+  const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true';
+
+  // Request logging middleware
+  if (DEBUG_LOGS) {
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      const startTime = Date.now();
+      res.on('finish', () => {
+        const duration = Date.now() - startTime;
+        console.log(`[API] ${req.method} ${req.path} ${res.statusCode} ${duration}ms`);
+      });
+      next();
+    });
+  }
+
+  // Security middleware
+  const desktopAppPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
+  const webAppPort = process.env.VITE_APP_PORT || '6173';
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const csp = [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https://*.aglit.ai",
+      "connect-src 'self' https://*.aglit.ai wss://*.aglit.ai",
+      "form-action 'self' https://*.aglit.ai https://*.trycloudflare.com",
+    ].join('; ');
+    res.setHeader('Content-Security-Policy', csp);
+    next();
+  });
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      frameguard: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    })
+  );
+
+  app.use(
+    cors({
+      origin: [
+        `http://localhost:${desktopAppPort}`,
+        `http://localhost:${webAppPort}`,
+        'http://localhost:5173',
+        'http://localhost:3000',
+        'https://playground.ai.cloudflare.com',
+      ],
+      credentials: true,
+    })
+  );
+
+  app.use(express.json({ limit: '50mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+  // CSRF middleware
+  setupCSRFMiddleware(app);
+
+  // Health check endpoint
+  app.get('/health', (req: Request, res: Response) => {
+    res.json({
+      status: 'ok',
+      timestamp: new Date().toISOString(),
+      mode: 'standalone',
+      services: ['agents', 'chat', 'tools'],
+    });
+  });
+
+  // Create routers with services
+  const {
+    agentManagementService,
+    toolsProviderService,
+    toolMetricsService,
+    oauthManager,
+    storageManager,
+    remoteAccessService,
+    chatHistoryService,
+    conversationSearchService,
+    userInformationService,
+    pushNotificationService,
+    desktopService,
+    desktopCapturerService,
+    terminalService,
+  } = services;
+
+  // Resolve additional services from container
+  const sessionOrchestratorService = container.resolve(ChatOrchestratorService);
+  const liveStreamEventStore = container.resolve<LiveStreamEventStore>(LiveStreamEventStore);
+  const liveStreamStateService = container.resolve<StreamStateRepository>('StreamStateRepository');
+  const bugReportService = container.resolve(BugReportService);
+
+  // Create routers
+  const agentRouter = createAgentRouter(
+    { agentManagementService },
+    { prefix: 'agents' }
+  );
+
+  const userRouter = createUserRouter(
+    { oauthManager, toolsProviderService, toolMetricsService },
+    { prefix: 'user' }
+  );
+
+  const toolProvidersRouter = createToolProvidersRouter(
+    { toolsProviderService },
+    { prefix: 'tool-providers' }
+  );
+
+  const oauthRouter = createUserOAuthRouter({ storageManager });
+  const subscriptionRouter = createSubscriptionRouter({ storageManager });
+
+  const userSettingsRouter = createUserSettingsRouter({
+    userService: userInformationService,
+    storageManager,
+  });
+
+  const publicApiRouter = createPublicApiRouter({
+    agentManagementService,
+    sessionsService: chatHistoryService,
+    conversationSearchService,
+    userService: userInformationService,
+    storageManager,
+    remoteAccessService,
+  });
+
+  const remoteUserAccessRouter = createRemoteUserAccessRouter({
+    agentManagementService,
+    sessionsService: chatHistoryService,
+    userService: userInformationService,
+    storageManager,
+    remoteAccessService,
+  });
+
+  const pushNotificationRouter = createPushNotificationRouter({
+    userService: userInformationService,
+    storageManager,
+    pushNotificationService,
+  });
+
+  const systemRouter = createSystemRouter({ storageManager });
+  const remoteAccessRouter = createRemoteAccessManagementRouter();
+  const setupRouter = createSetupRouter({ enableSetupAPI: true });
+
+  const desktopSessionRouter = createDesktopSessionRouter({
+    desktopService,
+    desktopCapturerService,
+  });
+
+  const chatsRouter = createChatsRouter();
+
+  const bugReportRouter = createBugReportRouter({
+    bugReportService,
+    storageManager,
+  });
+
+  const sessionAssetsRouter = createSessionAssetsRouter(
+    { storageManager },
+    { prefix: 'session-assets' }
+  );
+
+  const sessionLiveStreamRouter = createSessionLiveStreamRouter(
+    {
+      liveStreamEventStore,
+      liveStreamStateService,
+      terminalService,
+    },
+    { prefix: 'session-live-streams' }
+  );
+
+  const terminalSessionsRouter = createTerminalSessionsRouter({ terminalService });
+  const geminiRouter = createGeminiRouter();
+  const performanceMetricsRouter = createPerformanceMetricsRouter();
+
+  // Helper to mount routers with validation
+  const mountRouter = (path: string, router: any, name: string) => {
+    if (typeof router === 'function') {
+      app.use(path, router);
+      console.log(`[API] Mounted ${name} router at ${path}`);
+    } else {
+      console.error(`[API] Invalid ${name} router - not a function`);
+      throw new Error(`${name} router is not a valid Express router function`);
+    }
+  };
+
+  // Mount all routers
+  mountRouter('/agents', agentRouter, 'Agents');
+  mountRouter('/api/agents', agentRouter, 'Agents (API compat)');
+  mountRouter('/user/settings', userSettingsRouter, 'User Settings');
+  mountRouter('/user', userRouter, 'User');
+  mountRouter('/oauth', oauthRouter, 'OAuth');
+  mountRouter('/subscriptions', subscriptionRouter, 'Subscription');
+  mountRouter('/public', publicApiRouter, 'Public API');
+  mountRouter('/remote-user-access', remoteUserAccessRouter, 'Remote User Access');
+  mountRouter('/me/push', pushNotificationRouter, 'Push Notifications');
+  mountRouter('/system/setup', setupRouter, 'Setup');
+  mountRouter('/setup', setupRouter, 'Setup (Legacy)');
+  mountRouter('/system', systemRouter, 'System');
+  mountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
+  mountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
+  mountRouter('/chats', chatsRouter, 'Chats');
+  mountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
+  mountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
+  mountRouter('/session-live-streams', sessionLiveStreamRouter, 'Session Live Streams');
+  mountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
+  mountRouter('/gemini', geminiRouter, 'Gemini');
+  mountRouter('/terminal/sessions', terminalSessionsRouter, 'Terminal Sessions');
+  mountRouter('/performance', performanceMetricsRouter, 'Performance Metrics');
+
+  // Register global IPC handler (for compatibility with existing code)
+  BaseRouter.registerGlobalIPCHandler();
+
+  return app;
+}
+
+/**
+ * Start the standalone API server.
+ */
+export async function startServer(options: ServerOptions = {}): Promise<ServerInstance> {
+  const {
+    port = Number.parseInt(process.env.SERVER_PORT || `${DEFAULT_SERVER_PORT}`, 10),
+    host = process.env.SERVER_HOST || '127.0.0.1',
+    skipWarmup = false,
+    electronBridgeUrl,
+  } = options;
+
+  console.log('[API Server] Starting standalone server...');
+
+  // Bootstrap services
+  const services = await bootstrapServices({
+    skipWarmup,
+    electronBridgeUrl,
+  });
+
+  // Create Express app
+  const app = await createApp(services);
+
+  // Create HTTP server
+  const httpServer = http.createServer(app);
+
+  // Set up WebSocket server for voice
+  const wss = new WebSocketServer({ noServer: true });
+  voiceWebSocketService.initialize(wss);
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    const url = new URL(request.url || '', `http://${request.headers.host}`);
+    const pathname = url.pathname;
+
+    if (pathname === '/voice/ws') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
+
+  // Start listening
+  await new Promise<void>((resolve, reject) => {
+    httpServer.listen(port, host, () => {
+      console.log(`[API Server] Running on http://${host}:${port}`);
+      console.log(`[API Server] Health check: http://${host}:${port}/health`);
+      resolve();
+    });
+    httpServer.on('error', reject);
+  });
+
+  // Prewarm TTS/STT in background
+  if (!skipWarmup) {
+    try {
+      const { warmupKokoroEnvironment } = await import(
+        './services/tool/first-party-providers/system/tools/kokoro-bridge'
+      );
+      warmupKokoroEnvironment();
+    } catch (err) {
+      console.warn('[API Server] Kokoro warmup failed:', err);
+    }
+
+    try {
+      const { prewarmWhisper } = await import('./services/stt-bridge');
+      prewarmWhisper().catch((err: any) => {
+        console.warn('[API Server] STT prewarm failed:', err.message);
+      });
+
+      const { prewarmStreamingSTT } = await import('./services/streaming-stt-bridge');
+      prewarmStreamingSTT().catch((err: any) => {
+        console.warn('[API Server] Streaming STT prewarm failed:', err.message);
+      });
+    } catch (err) {
+      console.warn('[API Server] Failed to import STT bridges:', err);
+    }
+  }
+
+  const close = async () => {
+    console.log('[API Server] Shutting down...');
+
+    // Stop task scheduler
+    services.taskScheduler.stop();
+
+    // Close HTTP server
+    await new Promise<void>((resolve) => {
+      httpServer.close(() => resolve());
+    });
+
+    console.log('[API Server] Shutdown complete');
+  };
+
+  return {
+    app,
+    httpServer,
+    services,
+    close,
+  };
+}
+
+// Support both ESM and CommonJS
+export default startServer;
+
+// Auto-start if run directly (not when required by dev-server.ts or other modules)
+const isRunDirectly = require.main === module ||
+  (process.argv[1]?.endsWith('server.ts') && !process.argv[1]?.includes('dev-server'));
+if (isRunDirectly) {
+  startServer()
+    .then((server) => {
+      // Handle graceful shutdown
+      process.on('SIGTERM', async () => {
+        await server.close();
+        process.exit(0);
+      });
+      process.on('SIGINT', async () => {
+        await server.close();
+        process.exit(0);
+      });
+    })
+    .catch((err) => {
+      console.error('[API Server] Failed to start:', err);
+      process.exit(1);
+    });
+}

@@ -83,9 +83,55 @@ p1_chat:
           await_response:
             type: boolean
             description: Wait for the LLM response instead of fire-and-forget (default false for new sessions, true for follow-ups)
+          await_final_message:
+            type: boolean
+            description: Wait for p1_system_finalize_message (up to 5 minutes) and return the final response
           hidden:
             type: boolean
             description: Hidden mode - no session directory or conversation history created. Requires await_response=true. Returns raw LLM response.
+      - type: object
+        additionalProperties: false
+        required: [action, agent_id, audio_path]
+        properties:
+          action:
+            type: string
+            const: send_message
+          audio_path:
+            type: string
+            description: Local WAV file path to stream through the voice pipeline
+          wake_word:
+            type: string
+            description: Optional wake word expected in the audio
+          record_conversation_audio:
+            type: boolean
+            description: Record assistant audio response and save a stitched conversation WAV
+          include_input_audio:
+            type: boolean
+            description: Include the input audio clip in the stitched conversation audio
+          simulate_realtime:
+            type: boolean
+            description: Stream audio frames in real-time (default true)
+          agent_id:
+            type: string
+            description: Agent ID
+          session_id:
+            type: string
+            description: Session ID (omit to create new, provide to send follow-up)
+          provider:
+            type: string
+            description: Provider override
+          context:
+            type: string
+            description: Hidden context for new sessions
+          enable_agent_mode:
+            type: boolean
+            description: Enable agent mode for new sessions
+          await_response:
+            type: boolean
+            description: Wait for the LLM response instead of fire-and-forget (default true for audio runs)
+          await_final_message:
+            type: boolean
+            description: Wait for p1_system_finalize_message (up to 5 minutes) and return the final response
       - type: object
         additionalProperties: false
         required: [action, session_id, message]
@@ -848,4 +894,3 @@ $defs:
           metadata:
             type: object
             additionalProperties: true
-

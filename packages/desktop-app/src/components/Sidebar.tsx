@@ -368,7 +368,7 @@ export const Sidebar = memo(function Sidebar({
     },
   ];
 
-  const devicesGroupViews: View[] = ['devices'];
+  const devicesGroupViews: View[] = ['devices', 'devices-smart-home'];
   const isDevicesSectionActive = devicesGroupViews.includes(currentView);
   const [devicesExpanded, setDevicesExpanded] = React.useState<boolean>(
     () => isDevicesSectionActive
@@ -391,6 +391,12 @@ export const Sidebar = memo(function Sidebar({
       label: 'TVs',
       Icon: Tv,
       title: 'Connected TVs and setup',
+    },
+    {
+      view: 'devices-smart-home',
+      label: 'Smart Home',
+      Icon: Home,
+      title: 'Home Assistant devices',
     },
   ];
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { chatAPI } from '../api/chat-api';
 import { getRemoteSessionToken, getAccessTokenFromCookie } from '../config/api';
+import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { encryptBinary, decryptBinary, isE2EEncryptionReady } from '../utils/requestEncryption';
 
 /**
@@ -249,6 +250,9 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const [speakerSegments, setSpeakerSegments] = useState<SpeakerSegment[]>([]);
   const [isWebSocketConnected, setIsWebSocketConnected] = useState<boolean>(false);
   const [isWebSocketTTSPlaying, setIsWebSocketTTSPlaying] = useState<boolean>(false);
+  const interactiveLearningEnabled = useProviderSettingsStore(
+    state => state.interactiveLearningEnabled
+  );
 
   // Refs for cleanup
   const wsRef = useRef<WebSocket | null>(null);
@@ -292,6 +296,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     sampleRate,
     enableIntentClassification,
     serverLoop,
+    interactiveLearningEnabled,
   });
   // Keep refs updated with latest values
   configRef.current = {
@@ -303,6 +308,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     sampleRate,
     enableIntentClassification,
     serverLoop,
+    interactiveLearningEnabled,
   };
   // Track if E2E encryption is enabled for this session
   const e2eEnabledRef = useRef<boolean>(false);
@@ -398,6 +404,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         serverLoop,
         wakeWords,
         introViaClient: true,
+        interactiveLearningEnabled,
       })
     );
   }, [
@@ -409,6 +416,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     enableIntentClassification,
     serverLoop,
     wakeWords,
+    interactiveLearningEnabled,
   ]);
 
   // Log helper
@@ -903,6 +911,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           serverLoop: cfg.serverLoop,
           wakeWords: cfg.wakeWords,
           introViaClient: true,
+          interactiveLearningEnabled: cfg.interactiveLearningEnabled,
         })
       );
 

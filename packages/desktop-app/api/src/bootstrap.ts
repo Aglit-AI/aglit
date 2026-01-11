@@ -1,0 +1,448 @@
+/**
+ * bootstrap.ts
+ *
+ * Centralized service initialization for the API server.
+ * This module can run independently of Electron, enabling Vite HMR for the backend.
+ */
+
+import 'reflect-metadata';
+import { container } from 'tsyringe';
+
+// Service imports - using correct paths from index.ts
+import { ApiKeyService } from './services/auth/api-key-service';
+import { OAuthManager } from './services/tool/auth/oauth-manager';
+import { OAuthCredentialService } from './services/remote/oauth-credential-service';
+import { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
+import { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
+
+import { FileStorageManager } from './services/core/file-storage-manager';
+import { SessionManager } from './services/core/session-manager';
+import { BrowserProfileService } from './services/profile/browser-profile-service';
+import { TerminalProfileService } from './services/profile/terminal-profile-service';
+import { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
+import { SystemSettingsService } from './services/system-settings-service';
+import { DesktopService } from './services/core/desktop-automation-service';
+import { BrowserService } from './services/core/browser/browser-automation-service';
+import { BrowserProvider } from './services/tool/first-party-providers/browser/browser-provider';
+import { WindowRecordingService } from './services/core/window';
+import { TerminalService } from './services/core/terminal/terminal-automation-service';
+import { HomeAssistantService } from './services/core/home-assistant-service';
+import { ContainerBackendManager } from './services/core/container-service';
+import { WarmSessionManager } from './services/core/warm-session-manager';
+import { DesktopAppSecurityService } from './services/core/desktop/desktop-app-security-service';
+
+import { ChatHistoryService } from './services/chat/chat-history-service';
+import { ConversationSearchService } from './services/chat/conversation-search-service';
+
+import { AgentManagementService } from './services/agent/agent-management-service';
+import { EvaluationStorageService } from './services/agent/evaluation-storage-service';
+import { PdfConversionService } from './services/asset/pdf-conversion-service';
+
+import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
+import { StreamStateRepository } from './services/live-stream/stream-state-repository';
+import { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
+
+import { PausedToolService } from './services/agent/paused-tool-service';
+import { ToolsProviderService } from './services/tool/tools-provider-service';
+import { ToolMetricsService } from './services/tool/tool-metrics-service';
+
+import { ProviderProcessManagerService } from './services/provider/provider-process-manager-service';
+
+import { RemoteAccessService } from './services/remote/remote-access-service';
+import { RemoteSessionService } from './services/remote/remote-session-service';
+import { RSAKeyManagerService } from './services/remote/rsa-key-manager-service';
+
+import { UserInformationService } from './services/user/user-information-service';
+import { PushNotificationService } from './services/remote/push-notification-service';
+import { SubscriptionProxyService as SubscriptionService } from './services/subscription/subscription-proxy-service';
+
+import { DefaultConfigurationService } from './services/default-configuration-service';
+import { BugReportService } from './services/bug/bug-report-service';
+import { TaskService } from './services/task/task-service';
+import { TaskSchedulerService } from './services/task/task-scheduler-service';
+
+export interface BootstrapOptions {
+  /**
+   * URL for the Electron bridge server (for calling Electron-only APIs)
+   * If not provided, Electron features will be stubbed/disabled
+   */
+  electronBridgeUrl?: string;
+
+  /**
+   * Skip warmup tasks (tool cache, TTS, STT) for faster startup
+   */
+  skipWarmup?: boolean;
+
+  /**
+   * Callback when services are ready
+   */
+  onReady?: () => void;
+}
+
+export interface BootstrapResult {
+  storageManager: FileStorageManager;
+  sessionManager: SessionManager;
+  agentManagementService: AgentManagementService;
+  toolsProviderService: ToolsProviderService;
+  systemSettingsService: SystemSettingsService;
+  remoteAccessService: RemoteAccessService;
+  oauthManager: OAuthManager;
+  terminalService: TerminalService;
+  browserService: BrowserService;
+  desktopService: DesktopService;
+  liveStreamControllerService: LiveStreamControllerService;
+  chatHistoryService: ChatHistoryService;
+  conversationSearchService: ConversationSearchService;
+  userInformationService: UserInformationService;
+  pushNotificationService: PushNotificationService;
+  providerProcessManager: ProviderProcessManagerService;
+  toolMetricsService: ToolMetricsService;
+  desktopCapturerService: WindowRecordingService;
+  taskService: TaskService;
+  taskScheduler: TaskSchedulerService;
+}
+
+let bootstrapResult: BootstrapResult | null = null;
+let isInitialized = false;
+
+/**
+ * Initialize all API services.
+ * This function is idempotent - calling it multiple times returns the same result.
+ */
+export async function bootstrapServices(
+  options: BootstrapOptions = {}
+): Promise<BootstrapResult> {
+  if (isInitialized && bootstrapResult) {
+    console.log('[Bootstrap] Services already initialized, returning cached result');
+    return bootstrapResult;
+  }
+
+  console.log('[Bootstrap] Initializing services...');
+  const startTime = Date.now();
+
+  // Initialize default configurations
+  DefaultConfigurationService.initializeDefaults();
+
+  // Create and register StorageManager first (required by all other services)
+  const storageManager = new FileStorageManager();
+  container.registerInstance('StorageManager', storageManager);
+  container.registerInstance('StorageInterface', storageManager);
+  container.registerInstance('FileStorageManager', storageManager);
+  console.log('[Bootstrap] StorageManager registered');
+
+  // Initialize SessionManager
+  const sessionManager = container.resolve<SessionManager>(SessionManager);
+  container.registerInstance('SessionManager', sessionManager);
+
+  // Initialize container and warm session managers
+  const containerBackendManager = container.resolve(ContainerBackendManager);
+  container.registerInstance('ContainerBackendManager', containerBackendManager);
+  const warmSessionManager = container.resolve(WarmSessionManager);
+  container.registerInstance('WarmSessionManager', warmSessionManager);
+
+  // Initialize chat services
+  const chatHistoryService = container.resolve<ChatHistoryService>(ChatHistoryService);
+  container.registerInstance('SessionService', chatHistoryService);
+  container.registerInstance('ChatHistoryService', chatHistoryService);
+
+  const conversationSearchService = container.resolve<ConversationSearchService>(
+    ConversationSearchService
+  );
+  container.registerInstance('ConversationSearchService', conversationSearchService);
+
+  // Initialize profile services
+  const browserProfileService = container.resolve<BrowserProfileService>(BrowserProfileService);
+  container.registerInstance('BrowserProfileService', browserProfileService);
+
+  // Initialize live stream services
+  const liveStreamEventStore = container.resolve(LiveStreamEventStore);
+  if (!container.isRegistered(LiveStreamEventStore)) {
+    container.registerInstance(LiveStreamEventStore, liveStreamEventStore);
+  }
+
+  const liveStreamStateService = container.isRegistered('StreamStateRepository')
+    ? container.resolve<StreamStateRepository>('StreamStateRepository')
+    : container.resolve(StreamStateRepository);
+
+  if (!container.isRegistered('StreamStateRepository')) {
+    container.registerInstance('StreamStateRepository', liveStreamStateService);
+  }
+  if (!container.isRegistered(StreamStateRepository)) {
+    container.registerInstance(StreamStateRepository, liveStreamStateService);
+  }
+
+  const liveStreamControllerService = container.isRegistered('LiveStreamControllerService')
+    ? container.resolve<LiveStreamControllerService>('LiveStreamControllerService')
+    : container.resolve(LiveStreamControllerService);
+
+  if (!container.isRegistered('LiveStreamControllerService')) {
+    container.registerInstance('LiveStreamControllerService', liveStreamControllerService);
+  }
+  if (!container.isRegistered(LiveStreamControllerService)) {
+    container.registerInstance(LiveStreamControllerService, liveStreamControllerService);
+  }
+
+  // Initialize desktop services
+  const desktopService = new DesktopService(storageManager, liveStreamControllerService);
+  container.registerInstance('DesktopService', desktopService);
+
+  const browserService = container.resolve<BrowserService>(BrowserService);
+  container.registerInstance('BrowserService', browserService);
+
+  const desktopAppProfileService = container.resolve<DesktopAppProfileService>(
+    DesktopAppProfileService
+  );
+  container.registerInstance('DesktopAppProfileService', desktopAppProfileService);
+
+  const desktopCapturerService = container.resolve<WindowRecordingService>(WindowRecordingService);
+  container.registerInstance('WindowRecordingService', desktopCapturerService);
+
+  if (!options.skipWarmup) {
+    desktopCapturerService.warmScreenshotWorker();
+  }
+
+  // Initialize auth services
+  const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
+  container.registerInstance('ApiKeyService', apiKeyService);
+
+  const oauthManager = container.resolve<OAuthManager>(OAuthManager);
+  const terminalProfileService = container.resolve<TerminalProfileService>(TerminalProfileService);
+
+  // Initialize terminal support services
+  const { TerminalSecurityService } = await import(
+    './services/core/terminal/terminal-security-service'
+  );
+  const { TerminalBacklogService } = await import(
+    './services/core/terminal/terminal-backlog-service'
+  );
+  const terminalSecurityService =
+    container.resolve<InstanceType<typeof TerminalSecurityService>>(TerminalSecurityService);
+  const terminalBacklogService =
+    container.resolve<InstanceType<typeof TerminalBacklogService>>(TerminalBacklogService);
+  container.registerInstance('TerminalSecurityService', terminalSecurityService);
+  container.registerInstance('TerminalBacklogService', terminalBacklogService);
+
+  const terminalService = container.resolve<TerminalService>(TerminalService);
+  const systemSettingsService = container.resolve<SystemSettingsService>(SystemSettingsService);
+
+  container.registerInstance('OAuthManager', oauthManager);
+  container.registerInstance('TerminalProfileService', terminalProfileService);
+  container.registerInstance('TerminalService', terminalService);
+  container.registerInstance('SystemSettingsService', systemSettingsService);
+  container.registerInstance(SystemSettingsService, systemSettingsService);
+
+  // Initialize Home Assistant
+  const homeAssistantService = container.resolve<HomeAssistantService>(HomeAssistantService);
+  container.registerInstance('HomeAssistantService', homeAssistantService);
+  container.registerInstance(HomeAssistantService, homeAssistantService);
+
+  try {
+    const settings = await systemSettingsService.getSettings();
+    await homeAssistantService.ensureRunning(settings?.smartHomeSettings?.baseUrl);
+    console.log('[Bootstrap] Home Assistant service initialized');
+  } catch (error) {
+    console.warn('[Bootstrap] Failed to start Home Assistant:', error);
+  }
+
+  // Initialize browser provider
+  const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
+  container.registerInstance('BrowserProvider', browserProvider);
+
+  // Initialize tool approval service
+  const toolApprovalService = new PausedToolService(storageManager);
+  container.registerInstance('PausedToolService', toolApprovalService);
+  container.registerInstance(PausedToolService, toolApprovalService);
+
+  // Initialize dynamic client registry
+  const dynamicClientRegistry = container.resolve<DynamicClientRegistry>(DynamicClientRegistry);
+  container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
+
+  // Initialize OAuth provider
+  const oauthProvider = new ApiKeyOAuthProvider(
+    apiKeyService,
+    dynamicClientRegistry,
+    storageManager
+  );
+  await oauthProvider.initialize();
+  container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
+
+  // Initialize remote access services
+  const remoteAccessService = container.resolve<RemoteAccessService>(RemoteAccessService);
+  container.registerInstance('RemoteAccessService', remoteAccessService);
+
+  const remoteSessionService = container.resolve(RemoteSessionService);
+  container.registerInstance('RemoteSessionService', remoteSessionService);
+  container.registerInstance(RemoteSessionService, remoteSessionService);
+
+  // Initialize agent management service
+  const agentManagementService = new AgentManagementService(
+    null as any,
+    storageManager,
+    toolApprovalService,
+    liveStreamControllerService,
+    remoteAccessService,
+    sessionManager,
+    systemSettingsService
+  );
+  await agentManagementService.initializeAsync();
+  container.registerInstance('AgentManagementService', agentManagementService);
+  container.registerInstance(AgentManagementService, agentManagementService);
+  console.log('[Bootstrap] Agent management service initialized');
+
+  const desktopAppSecurityService =
+    container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
+  container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
+
+  // Prewarm containers for agents
+  const allAgentIds = agentManagementService.getAllAgentIds();
+  if (allAgentIds.length > 0 && !options.skipWarmup) {
+    console.log(`[Bootstrap] Scheduling warm containers for ${allAgentIds.length} agent(s)`);
+    void warmSessionManager.prewarmAgents(allAgentIds);
+  }
+
+  // Initialize evaluation and PDF services
+  const evaluationStorageService = new EvaluationStorageService(storageManager);
+  container.registerInstance('EvaluationStorageService', evaluationStorageService);
+
+  const pdfConversionService = new PdfConversionService();
+  container.registerInstance('PdfConversionService', pdfConversionService);
+
+  // Initialize RSA key manager
+  const rsaKeyManager = new RSAKeyManagerService(storageManager as any);
+  container.registerInstance('RSAKeyManagerService', rsaKeyManager);
+
+  // Configure remote access worker mode
+  try {
+    const settings = await systemSettingsService.getSettings();
+    const workerEnabled = settings?.vmExecutionConfig?.workerMode !== false;
+    await remoteAccessService.setWorkerModeEnabled(workerEnabled);
+  } catch (error) {
+    console.warn('[Bootstrap] Failed to configure remote access worker mode:', error);
+  }
+
+  // Initialize OAuth credential service
+  const oauthCredentialService = container.resolve<OAuthCredentialService>(OAuthCredentialService);
+  container.registerInstance('OAuthCredentialService', oauthCredentialService);
+
+  // Initialize tools provider service
+  console.log('[Bootstrap] Preparing ToolsProviderService...');
+  const toolsProviderService = container.resolve<ToolsProviderService>(ToolsProviderService);
+  container.registerInstance('ToolsProviderService', toolsProviderService);
+  agentManagementService.setToolsProviderService(toolsProviderService);
+
+  const toolMetricsService = container.resolve<ToolMetricsService>(ToolMetricsService);
+  container.registerInstance('ToolMetricsService', toolMetricsService);
+
+  const providerProcessManager = container.resolve<ProviderProcessManagerService>(
+    ProviderProcessManagerService
+  );
+  container.registerInstance('ProviderProcessManagerService', providerProcessManager);
+  container.registerInstance('ProviderInvocationService', providerProcessManager);
+  container.registerInstance(ProviderProcessManagerService, providerProcessManager);
+
+  // Refresh tool cache (can be slow)
+  if (!options.skipWarmup) {
+    console.log('[Bootstrap] Refreshing tools provider cache...');
+    await toolsProviderService.refreshToolCache();
+    console.log('[Bootstrap] Tools provider cache primed');
+  }
+
+  // Initialize agent learning service
+  const { AgentLearningService } = await import('./services/agent/agent-learning-service');
+  const agentLearningService = container.resolve<InstanceType<typeof AgentLearningService>>(
+    AgentLearningService
+  );
+  container.registerInstance('AgentLearningService', agentLearningService);
+  agentLearningService.start();
+  if (agentManagementService?.setAgentLearningService) {
+    agentManagementService.setAgentLearningService(agentLearningService);
+  }
+
+  // Initialize user information service
+  const userInformationService = container.resolve<UserInformationService>(UserInformationService);
+  container.registerInstance('UserInformationService', userInformationService);
+  if (agentManagementService?.setUserInformationService) {
+    agentManagementService.setUserInformationService(userInformationService);
+  }
+
+  // Initialize push notification service
+  const pushNotificationService = container.resolve<PushNotificationService>(PushNotificationService);
+  container.registerInstance('PushNotificationService', pushNotificationService);
+  if (agentManagementService?.setPushNotificationService) {
+    agentManagementService.setPushNotificationService(pushNotificationService);
+  }
+
+  // Initialize subscription service
+  const subscriptionProxyService = container.resolve<SubscriptionService>(SubscriptionService);
+  container.registerInstance('SubscriptionProxyService', subscriptionProxyService);
+
+  // Initialize task services
+  const taskService = container.resolve<TaskService>(TaskService);
+  const taskScheduler = container.resolve(TaskSchedulerService);
+
+  // Start evaluation publisher
+  try {
+    const { EvaluationPublishService } = await import('./services/agent/evaluation-publish-service');
+    const evalPublisher = container.resolve(EvaluationPublishService);
+    evalPublisher.start();
+  } catch (error) {
+    console.warn('[Bootstrap] Failed to start evaluation publisher:', error);
+  }
+
+  taskScheduler.start();
+
+  const elapsed = Date.now() - startTime;
+  console.log(`[Bootstrap] Services initialized in ${elapsed}ms`);
+
+  isInitialized = true;
+  bootstrapResult = {
+    storageManager,
+    sessionManager,
+    agentManagementService,
+    toolsProviderService,
+    systemSettingsService,
+    remoteAccessService,
+    oauthManager,
+    terminalService,
+    browserService,
+    desktopService,
+    liveStreamControllerService,
+    chatHistoryService,
+    conversationSearchService,
+    userInformationService,
+    pushNotificationService,
+    providerProcessManager,
+    toolMetricsService,
+    desktopCapturerService,
+    taskService,
+    taskScheduler,
+  };
+
+  options.onReady?.();
+
+  return bootstrapResult;
+}
+
+/**
+ * Get the current bootstrap result.
+ * Returns null if services haven't been initialized yet.
+ */
+export function getBootstrapResult(): BootstrapResult | null {
+  return bootstrapResult;
+}
+
+/**
+ * Check if services have been initialized.
+ */
+export function isBootstrapped(): boolean {
+  return isInitialized;
+}
+
+/**
+ * Reset bootstrap state (for HMR).
+ * This allows re-initialization when modules are hot-reloaded.
+ */
+export function resetBootstrap(): void {
+  isInitialized = false;
+  bootstrapResult = null;
+}

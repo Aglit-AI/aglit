@@ -31,11 +31,13 @@ import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
 import { DevicesPage } from './pages/devices/DevicesPage';
+import { DevicesSmartHomePage } from './pages/devices/DevicesSmartHomePage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { View, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
+import { useTvStore } from './stores/tvStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import './utils/debugHelpers';
 import {
@@ -92,6 +94,7 @@ export default function App() {
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const trafficLightRef = useRef<HTMLDivElement>(null);
+  const loadTvs = useTvStore(state => state.loadTvs);
 
   const hasUnsavedChanges = useUnsavedChangesStore(state => state.hasUnsavedChanges());
   const unsavedChangesMessage = useUnsavedChangesStore(state => state.getWarningMessage());
@@ -162,6 +165,10 @@ export default function App() {
       }
     }
   }, [isBootstrapping]);
+
+  useEffect(() => {
+    void loadTvs({ includePackages: false, includeMdns: true, mdnsTimeoutMs: 600 });
+  }, [loadTvs]);
 
 
   // Clean up Chrome JS polling on unmount
@@ -1023,6 +1030,11 @@ export default function App() {
                     {currentView === 'devices' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <DevicesPage />
+                      </div>
+                    )}
+                    {currentView === 'devices-smart-home' && (
+                      <div className="absolute inset-0 animate-page-transition">
+                        <DevicesSmartHomePage />
                       </div>
                     )}
                     {currentView === 'security-sessions' && (

@@ -232,18 +232,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     { path: '/:agentId/sessions/init', method: 'POST', handler: initializeSessionHandler },
   ]);
 
-  restRouter.registerRoutes([
-    // Tool execution endpoints (HTTP)
-    { path: '/:agentId/tools/execute', method: 'POST', handler: executeToolHandler },
-    {
-      path: '/:agentId/v:version/tools/execute',
-      method: 'POST',
-      handler: executeVersionedToolHandler,
-    },
-    { path: '/:agentId/latest/tools/execute', method: 'POST', handler: executeLatestToolHandler },
-    // Session initialization (HTTP-only)
-    { path: '/:agentId/sessions/init', method: 'POST', handler: initializeSessionHandler },
-  ]);
+  // NOTE: Tool execution and session initialization are IPC-only.
+  // REST routes are deliberately not registered to catch any remaining code that needs migration.
+  // If you see "404 not found" errors for these endpoints, update the code to use IPC via
+  // window.electronAPI.invoke('api', { method: 'POST', path, body })
 
   return restRouter.getRouter();
 }

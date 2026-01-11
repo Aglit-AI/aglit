@@ -16,13 +16,22 @@
         "enum": [
           "open",
           "search",
-          "play"
+          "play",
+          "get_transcription"
         ],
         "description": "Action to perform on YouTube."
       },
       "query": {
         "type": "string",
-        "description": "Query string for search/play actions."
+        "description": "Query string for search/play/get_transcription actions."
+      },
+      "videoUrl": {
+        "type": "string",
+        "description": "Direct YouTube video URL for get_transcription action."
+      },
+      "videoId": {
+        "type": "string",
+        "description": "YouTube video ID for get_transcription action."
       },
       "windowId": {
         "type": "string",

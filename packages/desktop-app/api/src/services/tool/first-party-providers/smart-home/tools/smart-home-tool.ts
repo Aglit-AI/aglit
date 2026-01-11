@@ -1,3 +1,7 @@
+import fs from 'fs';
+import path from 'path';
+import { spawnSync } from 'child_process';
+
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import WebSocket from 'ws';
@@ -5,6 +9,7 @@ import WebSocket from 'ws';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { HomeAssistantService } from '../../../../core/home-assistant-service';
 import { SmartHomeCredentialStore } from '../../../../core/smart-home-credential-store';
+import { PathManager } from '../../../../../utils/path-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
 type SmartHomeSettings = {
@@ -38,7 +43,22 @@ type HomeAssistantEntityRegistryEntry = {
   original_name?: string | null;
 };
 
+type HomeAssistantFlowHandler = {
+  handler?: string;
+  domain?: string;
+  name?: string;
+};
+
+type SmartHomeProvider = {
+  id: string;
+  name: string;
+  description: string;
+  domain?: string;
+};
+
 const DEFAULT_BASE_URL = 'http://localhost:8123';
+
+const TOOL_NAME = 'p1_smart_home';
 
 const buildTextResponse = (summary: string, payload: Record<string, unknown>): CallToolResult => ({
   content: [
@@ -47,6 +67,10 @@ const buildTextResponse = (summary: string, payload: Record<string, unknown>): C
       text: `${summary}\n\n${JSON.stringify(payload, null, 2)}`,
     },
   ],
+  _meta: {
+    toolName: TOOL_NAME,
+    result: payload,
+  },
 });
 
 const buildErrorResponse = (summary: string, details?: Record<string, unknown>): CallToolResult => ({
@@ -57,6 +81,11 @@ const buildErrorResponse = (summary: string, details?: Record<string, unknown>):
     },
   ],
   isError: true,
+  _meta: {
+    toolName: TOOL_NAME,
+    error: summary,
+    ...(details ? { result: details } : {}),
+  },
 });
 
 export class SmartHomeTool {
@@ -109,6 +138,12 @@ export class SmartHomeTool {
           return await this.listDevices(args);
         case 'list_discovered':
           return await this.listDiscovered();
+        case 'list_providers':
+          return await this.listProviders();
+        case 'start_integration':
+          return await this.startIntegration(args);
+        case 'diagnose_govee':
+          return await this.diagnoseGovee();
         case 'call_service':
           return await this.callService(args);
         default:
@@ -291,6 +326,269 @@ export class SmartHomeTool {
     });
   }
 
+  private async listProviders(): Promise<CallToolResult> {
+    const settings = await this.resolveSettings();
+    const baseUrl = settings.baseUrl || DEFAULT_BASE_URL;
+    const hasToken = Boolean(settings.accessToken);
+
+    let flowHandlersResult: PromiseSettledResult<any>;
+    let descriptionsResult: PromiseSettledResult<any>;
+
+    if (hasToken) {
+      [flowHandlersResult, descriptionsResult] = await Promise.allSettled([
+        this.requestHomeAssistant('/api/config/config_entries/flow_handlers', 'GET'),
+        this.requestHomeAssistantWebsocket('integration/descriptions'),
+      ]);
+    } else {
+      const error = new Error('Home Assistant access token not configured.');
+      flowHandlersResult = { status: 'rejected', reason: error };
+      descriptionsResult = { status: 'rejected', reason: error };
+    }
+
+    const flowHandlers =
+      flowHandlersResult.status === 'fulfilled' ? flowHandlersResult.value : [];
+    const integrationDescriptions =
+      descriptionsResult.status === 'fulfilled' ? descriptionsResult.value : {};
+
+    const handlerList = Array.isArray(flowHandlers)
+      ? (flowHandlers as HomeAssistantFlowHandler[])
+      : [];
+
+    const descriptions =
+      integrationDescriptions && typeof integrationDescriptions === 'object'
+        ? (integrationDescriptions as Record<string, any>)
+        : {};
+
+    const providers: SmartHomeProvider[] = [];
+    const seenDomains = new Set<string>();
+
+    for (const handler of handlerList) {
+      const domain = handler.handler || handler.domain;
+      if (!domain || domain === 'homeassistant') {
+        continue;
+      }
+      const description = descriptions[domain]?.description || descriptions[domain]?.name;
+      providers.push({
+        id: domain,
+        name: handler.name || descriptions[domain]?.name || domain,
+        description: description ? String(description) : '',
+        domain,
+      });
+      seenDomains.add(domain);
+    }
+
+    if (descriptions && typeof descriptions === 'object') {
+      for (const [domain, meta] of Object.entries(descriptions)) {
+        if (!domain || domain === 'homeassistant' || seenDomains.has(domain)) {
+          continue;
+        }
+        const name = meta?.name || domain;
+        const description = meta?.description || meta?.name || '';
+        providers.push({
+          id: domain,
+          name: String(name),
+          description: description ? String(description) : '',
+          domain,
+        });
+        seenDomains.add(domain);
+      }
+    }
+
+    const manifestProviders = this.loadProviderCatalogFromDisk();
+    for (const provider of manifestProviders) {
+      if (!provider.domain || seenDomains.has(provider.domain)) {
+        continue;
+      }
+      providers.push(provider);
+      seenDomains.add(provider.domain);
+    }
+
+    if (providers.length === 0) {
+      const flowError =
+        flowHandlersResult.status === 'rejected'
+          ? String(flowHandlersResult.reason || 'flow_handlers failed')
+          : 'flow_handlers returned 0 entries';
+      const descriptionError =
+        descriptionsResult.status === 'rejected'
+          ? String(descriptionsResult.reason || 'integration/descriptions failed')
+          : 'integration/descriptions returned 0 entries';
+      throw new Error(`Home Assistant providers unavailable: ${flowError}; ${descriptionError}`);
+    }
+
+    providers.sort((a, b) => a.name.localeCompare(b.name));
+
+    return buildTextResponse('Providers fetched.', {
+      action: 'list_providers',
+      success: true,
+      baseUrl,
+      providers,
+    });
+  }
+
+  private async startIntegration(args: Record<string, any>): Promise<CallToolResult> {
+    const providerId = args.providerId ? String(args.providerId).trim() : '';
+    if (!providerId) {
+      return buildErrorResponse('providerId is required for start_integration.');
+    }
+
+    const { baseUrl } = await this.ensureConfig();
+    await this.ensureHomeAssistantRunning(baseUrl);
+
+    const flow = await this.requestHomeAssistant('/api/config/config_entries/flow', 'POST', {
+      handler: providerId,
+    });
+
+    return buildTextResponse('Integration flow started.', {
+      action: 'start_integration',
+      success: true,
+      baseUrl,
+      providerId,
+      flow,
+    });
+  }
+
+  private async diagnoseGovee(): Promise<CallToolResult> {
+    const { baseUrl } = await this.ensureConfig();
+    await this.ensureHomeAssistantRunning(baseUrl);
+
+    const venvPython = path.join(
+      PathManager.getUserDataPath(),
+      'python-venvs',
+      'home-assistant',
+      'bin',
+      'python3'
+    );
+
+    if (!fs.existsSync(venvPython)) {
+      return buildErrorResponse('Home Assistant Python environment not found.', {
+        action: 'diagnose_govee',
+        success: false,
+        baseUrl,
+        error: 'venv_missing',
+      });
+    }
+
+    const script = `
+import asyncio
+import json
+
+from bleak import BleakScanner
+from govee_local_api.controller import GoveeController
+
+TARGET_PREFIXES = ("Govee", "GVH5", "B5178")
+TARGET_UUIDS = {
+    "0000ec88-0000-1000-8000-00805f9b34fb",
+    "00008451-0000-1000-8000-00805f9b34fb",
+    "00008351-0000-1000-8000-00805f9b34fb",
+    "00008551-0000-1000-8000-00805f9b34fb",
+    "00008151-0000-1000-8000-00805f9b34fb",
+    "00008251-0000-1000-8000-00805f9b34fb",
+    "00001801-0000-1000-8000-00805f9b34fb",
+}
+TARGET_MFG_IDS = {1, 6966, 63391, 26589, 57391, 18994, 818, 53579, 43682, 59970, 63585, 14474, 10032, 19506}
+
+async def scan_ble():
+    matches = []
+    named = []
+
+    def callback(device, adv):
+        name = adv.local_name or device.name or ""
+        uuids = set(adv.service_uuids or [])
+        mfg = set((adv.manufacturer_data or {}).keys())
+        match_name = any(name.startswith(prefix) for prefix in TARGET_PREFIXES)
+        match_uuid = bool(uuids & TARGET_UUIDS)
+        match_mfg = bool(mfg & TARGET_MFG_IDS)
+        if name:
+            named.append({
+                "name": name,
+                "address": device.address,
+                "service_uuids": list(uuids),
+                "manufacturer_ids": list(mfg),
+            })
+        if match_name or match_uuid or match_mfg:
+            matches.append({
+                "name": name,
+                "address": device.address,
+                "service_uuids": list(uuids),
+                "manufacturer_ids": list(mfg),
+            })
+
+    scanner = BleakScanner(detection_callback=callback)
+    await scanner.start()
+    await asyncio.sleep(8.0)
+    await scanner.stop()
+
+    return {
+        "matches": matches,
+        "named_devices": named[:20],
+    }
+
+async def scan_lan():
+    controller = GoveeController(discovery_enabled=True, update_enabled=False)
+    try:
+        await controller.start()
+    except Exception as exc:
+        return {"error": str(exc)}
+
+    await asyncio.sleep(6.0)
+    devices = []
+    for device in controller.devices:
+        devices.append({
+            "ip": getattr(device, "ip", None),
+            "sku": getattr(device, "sku", None),
+            "fingerprint": getattr(device, "fingerprint", None),
+        })
+    controller.cleanup()
+    return {"devices": devices}
+
+async def main():
+    ble = await scan_ble()
+    lan = await scan_lan()
+    payload = {
+        "ble": ble,
+        "lan": lan,
+    }
+    print(json.dumps(payload))
+
+asyncio.run(main())
+`;
+
+    const result = spawnSync(venvPython, ['-c', script], {
+      encoding: 'utf8',
+      timeout: 20000,
+    });
+
+    if (result.status !== 0) {
+      return buildErrorResponse('Govee diagnostics failed.', {
+        action: 'diagnose_govee',
+        success: false,
+        baseUrl,
+        error: result.stderr || result.stdout || 'unknown_error',
+      });
+    }
+
+    const stdout = (result.stdout || '').trim();
+    const lastLine = stdout.split(/\r?\n/).filter(Boolean).pop() || '';
+    let payload: Record<string, unknown> | null = null;
+    try {
+      payload = JSON.parse(lastLine);
+    } catch {
+      return buildErrorResponse('Govee diagnostics returned invalid JSON.', {
+        action: 'diagnose_govee',
+        success: false,
+        baseUrl,
+        raw: stdout,
+      });
+    }
+
+    return buildTextResponse('Govee diagnostics completed.', {
+      action: 'diagnose_govee',
+      success: true,
+      baseUrl,
+      diagnostics: payload,
+    });
+  }
+
   private buildEntitySummary(
     entry: HomeAssistantEntityRegistryEntry,
     entityStateMap: Map<string, HomeAssistantEntityState>
@@ -412,8 +710,72 @@ export class SmartHomeTool {
     });
   }
 
+  private loadProviderCatalogFromDisk(): SmartHomeProvider[] {
+    const componentsDir = this.findHomeAssistantComponentsDir();
+    if (!componentsDir) {
+      return [];
+    }
+
+    const providers: SmartHomeProvider[] = [];
+    const entries = fs.readdirSync(componentsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      const manifestPath = path.join(componentsDir, entry.name, 'manifest.json');
+      if (!fs.existsSync(manifestPath)) {
+        continue;
+      }
+      try {
+        const raw = fs.readFileSync(manifestPath, 'utf8');
+        const manifest = JSON.parse(raw) as Record<string, unknown>;
+        const domain = String(manifest.domain || entry.name);
+        if (!domain || domain === 'homeassistant') {
+          continue;
+        }
+        const name = String(manifest.name || domain);
+        const description = String(manifest.description || manifest.documentation || '');
+        providers.push({ id: domain, name, description, domain });
+      } catch {
+        // Skip malformed manifest.
+      }
+    }
+
+    return providers;
+  }
+
+  private findHomeAssistantComponentsDir(): string | null {
+    const venvDir = path.join(PathManager.getUserDataPath(), 'python-venvs', 'home-assistant');
+    const libDir = path.join(venvDir, 'lib');
+    if (!fs.existsSync(libDir)) {
+      return null;
+    }
+    const pythonDirs = fs
+      .readdirSync(libDir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name.startsWith('python'))
+      .map(entry => entry.name);
+
+    for (const pythonDir of pythonDirs) {
+      const candidate = path.join(
+        libDir,
+        pythonDir,
+        'site-packages',
+        'homeassistant',
+        'components'
+      );
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
   private async ensureConfig(): Promise<SmartHomeSettings> {
-    const settings = await this.resolveSettings();
+    let settings = await this.resolveSettings();
+    if (!settings.accessToken) {
+      await this.getHomeAssistantService().ensureAccessToken();
+      settings = await this.resolveSettings();
+    }
     if (!settings.accessToken) {
       throw new Error(
         'Home Assistant access token not configured. Use action=configure or set AGLIT_HOME_ASSISTANT_TOKEN.'
@@ -433,7 +795,8 @@ export class SmartHomeTool {
     path: string,
     method: 'GET' | 'POST',
     body?: Record<string, unknown>,
-    authRequired = true
+    authRequired = true,
+    allowRetry = true
   ): Promise<any> {
     const settings = authRequired ? await this.ensureConfig() : await this.resolveSettings();
     const baseUrl = this.normalizeBaseUrl(settings.baseUrl || DEFAULT_BASE_URL);
@@ -453,6 +816,11 @@ export class SmartHomeTool {
     });
 
     if (!response.ok) {
+      if (authRequired && response.status === 401 && allowRetry) {
+        await this.getCredentialStore().clearToken();
+        await this.getHomeAssistantService().ensureAccessToken();
+        return this.requestHomeAssistant(path, method, body, authRequired, false);
+      }
       if (!authRequired && response.status === 401) {
         const payload = await response.text();
         try {
@@ -468,7 +836,7 @@ export class SmartHomeTool {
     return response.json();
   }
 
-  private async requestHomeAssistantWebsocket(commandType: string): Promise<any> {
+  private async requestHomeAssistantWebsocket(commandType: string, allowRetry = true): Promise<any> {
     const settings = await this.ensureConfig();
     const baseUrl = this.normalizeBaseUrl(settings.baseUrl || DEFAULT_BASE_URL);
     const wsUrl = baseUrl.replace(/^http/i, 'ws') + '/api/websocket';
@@ -477,15 +845,32 @@ export class SmartHomeTool {
       const ws = new WebSocket(wsUrl);
       const requestId = 1;
       let hasAuthed = false;
+      let settled = false;
 
       const cleanup = (): void => {
         ws.removeAllListeners();
         ws.close();
       };
 
+      const settleReject = (error: Error): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(error);
+      };
+
+      const settleResolve = (payload: any): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        resolve(payload);
+      };
+
       const timeout = setTimeout(() => {
         cleanup();
-        reject(new Error('Home Assistant websocket timeout.'));
+        settleReject(new Error('Home Assistant websocket timeout.'));
       }, 10000);
 
       ws.on('message', data => {
@@ -510,7 +895,18 @@ export class SmartHomeTool {
         if (message.type === 'auth_invalid') {
           clearTimeout(timeout);
           cleanup();
-          reject(new Error('Home Assistant websocket auth failed.'));
+          if (allowRetry) {
+            this.getCredentialStore()
+              .clearToken()
+              .then(() => this.getHomeAssistantService().ensureAccessToken())
+              .then(() => this.requestHomeAssistantWebsocket(commandType, false))
+              .then(result => settleResolve(result))
+              .catch(error =>
+                settleReject(error instanceof Error ? error : new Error(String(error)))
+              );
+          } else {
+            settleReject(new Error('Home Assistant websocket auth failed.'));
+          }
           return;
         }
 
@@ -529,10 +925,10 @@ export class SmartHomeTool {
           clearTimeout(timeout);
           cleanup();
           if (message.success) {
-            resolve(message.result);
+            settleResolve(message.result);
           } else {
             const errorMessage = message.error?.message || 'Home Assistant websocket error.';
-            reject(new Error(errorMessage));
+            settleReject(new Error(errorMessage));
           }
         }
       });
@@ -540,7 +936,7 @@ export class SmartHomeTool {
       ws.on('error', err => {
         clearTimeout(timeout);
         cleanup();
-        reject(err);
+        settleReject(err);
       });
     });
   }

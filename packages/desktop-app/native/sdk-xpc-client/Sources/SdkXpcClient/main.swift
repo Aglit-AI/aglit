@@ -237,6 +237,16 @@ private func exitWithError(_ message: String) -> Never {
   exit(1)
 }
 
+private func isRetryableError(_ message: String) -> Bool {
+  let retryable: Set<String> = [
+    "socket_connect_failed",
+    "handshake_failed",
+    "ipc_timeout",
+    "xpc_timeout",
+  ]
+  return retryable.contains(message)
+}
+
 private func main() {
   if ProcessInfo.processInfo.environment["AGLIT_SDK_HELPER_REQUIRE_SIGNED"] == "1" {
     guard isParentAllowed() else {
@@ -262,60 +272,83 @@ private func main() {
     ProcessInfo.processInfo.environment["AGLIT_SDK_XPC_SERVICE_NAME"],
     config: config
   )
-  let connection = NSXPCConnection(machServiceName: serviceName, options: [])
-  connection.remoteObjectInterface = NSXPCInterface(with: SdkXpcBrokerProtocol.self)
-  connection.resume()
-
   let payload = BrokerInput(request: input.request, timeoutMs: input.timeoutMs, callerPid: getppid())
   guard let payloadData = try? JSONEncoder().encode(payload) else {
     exitWithError("encode_request_failed")
   }
 
-  let semaphore = DispatchSemaphore(value: 0)
-  var responseData: Data?
-  var responseError: String?
+  let maxAttempts = 5
+  for attempt in 1...maxAttempts {
+    let connection = NSXPCConnection(machServiceName: serviceName, options: [])
+    connection.remoteObjectInterface = NSXPCInterface(with: SdkXpcBrokerProtocol.self)
+    connection.resume()
 
-  let proxy = connection.remoteObjectProxyWithErrorHandler { error in
-    responseError = error.localizedDescription
-    semaphore.signal()
-  } as? SdkXpcBrokerProtocol
+    let semaphore = DispatchSemaphore(value: 0)
+    var responseData: Data?
+    var responseError: String?
 
-  guard let brokerProxy = proxy else {
-    exitWithError("xpc_proxy_unavailable")
-  }
+    let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+      responseError = error.localizedDescription
+      semaphore.signal()
+    } as? SdkXpcBrokerProtocol
 
-  brokerProxy.handle(payloadData) { data in
-    responseData = data
-    semaphore.signal()
-  }
-
-  let timeoutMs = input.timeoutMs ?? 30_000
-  let waitResult = semaphore.wait(timeout: .now() + .milliseconds(timeoutMs))
-  connection.invalidate()
-
-  if waitResult == .timedOut {
-    exitWithError("xpc_timeout")
-  }
-
-  if let responseError = responseError {
-    exitWithError(responseError)
-  }
-
-  guard let responseData = responseData,
-        let output = try? JSONDecoder().decode(BrokerOutput.self, from: responseData) else {
-    exitWithError("invalid_response")
-  }
-
-  if output.ok {
-    if let encoded = try? JSONEncoder().encode(output),
-       let json = String(data: encoded, encoding: .utf8) {
-      FileHandle.standardOutput.write(Data((json + "\n").utf8))
-      exit(0)
+    guard let brokerProxy = proxy else {
+      connection.invalidate()
+      exitWithError("xpc_proxy_unavailable")
     }
-    exitWithError("encode_response_failed")
+
+    brokerProxy.handle(payloadData) { data in
+      responseData = data
+      semaphore.signal()
+    }
+
+    let timeoutMs = input.timeoutMs ?? 30_000
+    let waitResult = semaphore.wait(timeout: .now() + .milliseconds(timeoutMs))
+    connection.invalidate()
+
+    if waitResult == .timedOut {
+      if attempt < maxAttempts {
+        usleep(useconds_t(300_000 * attempt))
+        continue
+      }
+      exitWithError("xpc_timeout")
+    }
+
+    if let responseError = responseError {
+      if attempt < maxAttempts && isRetryableError(responseError) {
+        usleep(useconds_t(300_000 * attempt))
+        continue
+      }
+      exitWithError(responseError)
+    }
+
+    guard let responseData = responseData,
+          let output = try? JSONDecoder().decode(BrokerOutput.self, from: responseData) else {
+      if attempt < maxAttempts {
+        usleep(useconds_t(300_000 * attempt))
+        continue
+      }
+      exitWithError("invalid_response")
+    }
+
+    if output.ok {
+      if let encoded = try? JSONEncoder().encode(output),
+         let json = String(data: encoded, encoding: .utf8) {
+        FileHandle.standardOutput.write(Data((json + "\n").utf8))
+        exit(0)
+      }
+      exitWithError("encode_response_failed")
+    }
+
+    let errorMessage = output.error ?? "broker_error"
+    if attempt < maxAttempts && isRetryableError(errorMessage) {
+      usleep(useconds_t(300_000 * attempt))
+      continue
+    }
+    exitWithError(errorMessage)
   }
 
-  exitWithError(output.error ?? "broker_error")
+  exitWithError("xpc_retry_exhausted")
 }
 
 main()

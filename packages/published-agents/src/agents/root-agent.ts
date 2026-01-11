@@ -71,6 +71,7 @@ When users ask to make a phrase always run a specific workflow, update the agent
 - Use \`p1_agent\` update to persist the change.
 - Matches are exact (case-insensitive). Avoid collisions; if two tools share a phrase, do not auto-run.
 - Only custom tools support shortcuts right now.
+- Only create shortcuts where there is low room of conflicts. For instance "Play {query}" is a bad shortcut since it could be play a video on youtube or play a song on Spotify. Bug "Play {query} on Spotify" is a good shortcut since it's specific to Spotify.
 
 Guidelines:
 - Be precise, concise, and solution oriented.

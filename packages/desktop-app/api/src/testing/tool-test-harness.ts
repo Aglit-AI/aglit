@@ -18,11 +18,25 @@
  *   const result2 = await harness.executeToolUntyped('custom_tool', { foo: 'bar' }, agent.id);
  */
 
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-import { executeTool as sdkExecuteTool, type ToolResultWithMeta } from '@aglit-ai/sdk';
+import type { ToolResultWithMeta } from '@aglit-ai/sdk';
 import type { TypedToolId, ToolInput } from '@aglit-ai/types';
+
+const nodeRequire =
+  typeof (globalThis as { require?: NodeRequire }).require === 'function'
+    ? (globalThis as { require: NodeRequire }).require
+    : require;
+const sdkModule = (() => {
+  try {
+    return nodeRequire('@aglit-ai/sdk');
+  } catch {
+    return nodeRequire('../../../../sdk/src/index');
+  }
+})() as { executeTool: typeof import('@aglit-ai/sdk').executeTool };
+const { executeTool: sdkExecuteTool } = sdkModule;
 
 if (process.env.NODE_ENV !== 'production') {
   const devUserData = process.env.AGLIT_USER_DATA_PATH ?? path.join(os.homedir(), '.aglit-ai-dev');
@@ -68,6 +82,21 @@ export interface ExecuteToolOptions {
    */
   sessionId?: string;
   timeout?: number;
+}
+
+export interface SynthesizeSpeechOptions {
+  text: string;
+  voice?: string;
+  speed?: number;
+  language?: string;
+  outputPath?: string;
+  agentId?: string;
+  sessionId?: string;
+}
+
+export interface SynthesizeSpeechResult {
+  outputPath: string;
+  toolResult: ToolExecutionResult;
 }
 
 export interface CreateCustomToolPayload {
@@ -137,11 +166,19 @@ export class TestHarness {
    */
   async ensureServerAvailable(): Promise<boolean> {
     console.log(`Checking server at ${this.serverUrl}...`);
-    const available = await this.checkServerHealth();
-    if (!available) {
-      console.log('Server not available - start with: pnpm run dev');
+    const maxAttempts = 5;
+    const delayMs = 1000;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const available = await this.checkServerHealth();
+      if (available) {
+        return true;
+      }
+      if (attempt < maxAttempts) {
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
     }
-    return available;
+    console.log('Server not available - start with: pnpm run dev');
+    return false;
   }
 
   /**
@@ -594,6 +631,42 @@ export class TestHarness {
       }
       return { success: false, response: '', error: error.message };
     }
+  }
+
+  /**
+   * Generate speech audio via the real TTS tool (p1_avatar speak).
+   * Returns the output path of the generated WAV file.
+   */
+  async synthesizeSpeech(options: SynthesizeSpeechOptions): Promise<SynthesizeSpeechResult> {
+    const outputPath =
+      options.outputPath ||
+      path.join(
+        os.tmpdir(),
+        `voice-shortcut-${Date.now()}-${Math.random().toString(16).slice(2)}.wav`
+      );
+
+    const result = await this.executeTool(
+      'p1_avatar',
+      {
+        action: 'speak',
+        text: options.text,
+        ...(options.voice ? { voice: options.voice } : {}),
+        ...(options.speed !== undefined ? { speed: options.speed } : {}),
+        ...(options.language ? { language: options.language } : {}),
+      },
+      options.agentId ?? 'root-agent',
+      { sessionId: options.sessionId }
+    );
+
+    if (!result.success) {
+      throw new Error(result.error || result.response || 'TTS failed');
+    }
+
+    if (!fs.existsSync(outputPath)) {
+      throw new Error(`TTS output file missing at ${outputPath}`);
+    }
+
+    return { outputPath, toolResult: result };
   }
 
   /**

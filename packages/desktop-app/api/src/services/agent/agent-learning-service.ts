@@ -125,7 +125,7 @@ export class AgentLearningService {
 
   constructor(
     @inject(delay(() => AgentManagementService)) private agentService: AgentManagementService,
-    @inject(ChatHistoryService) private chatHistoryService: ChatHistoryService,
+    @inject(delay(() => ChatHistoryService)) private chatHistoryService: ChatHistoryService,
     @inject(delay(() => ToolsProviderService)) private toolsProvider: ToolsProviderService,
     @inject(delay(() => LocalToolsProviderService))
     private localToolsProvider: LocalToolsProviderService,

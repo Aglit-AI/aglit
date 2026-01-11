@@ -4,6 +4,17 @@ import 'reflect-metadata';
  * Core API services and routers for Aglit AI
  */
 
+// Export standalone server and bootstrap
+export { startServer, createApp, type ServerOptions, type ServerInstance } from './server';
+export {
+  bootstrapServices,
+  getBootstrapResult,
+  isBootstrapped,
+  resetBootstrap,
+  type BootstrapOptions,
+  type BootstrapResult,
+} from './bootstrap';
+
 // Export main routers
 export { createAgentRouter } from './routers/agent-router';
 // Note: browser-profile-router, terminal-profile-router, desktop-app-profile-router removed

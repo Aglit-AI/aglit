@@ -36,6 +36,12 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         x_aglit_tool_reason: 'UI: Load recent conversations',
       });
 
+      console.log('📋 [sessionHistoryStore] p1_chat result:', {
+        success: result.success,
+        hasData: !!result.data,
+        dataKeys: result.data ? Object.keys(result.data) : []
+      });
+
       if (result.success && result.data) {
         // Cast to the list action output type
         const data = result.data as {
@@ -43,6 +49,13 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           totalCount: number;
           lastScanTime?: string;
         };
+        console.log('✅ [sessionHistoryStore] Loaded conversations:', {
+          count: data.summaries?.length ?? 0,
+          totalCount: data.totalCount,
+          lastScanTime: data.lastScanTime,
+          summariesType: typeof data.summaries,
+          summariesIsArray: Array.isArray(data.summaries)
+        });
         set({
           summaries: data.summaries ?? [],
           totalCount: data.totalCount ?? 0,
@@ -50,11 +63,16 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           loading: false,
         });
       } else {
-        console.error('Failed to load recent conversations:', result);
+        console.error('❌ [sessionHistoryStore] Failed to load recent conversations:', {
+          success: result.success,
+          hasData: !!result.data,
+          error: result.error,
+          isError: result.isError
+        });
         set({ loading: false });
       }
     } catch (error) {
-      console.error('Failed to load recent conversations:', error);
+      console.error('❌ [sessionHistoryStore] Exception loading recent conversations:', error);
       set({ loading: false });
     }
   },

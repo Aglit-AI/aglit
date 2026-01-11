@@ -213,16 +213,30 @@ export async function executeTool<
 
   try {
     // Use ChatAPI for remote contexts (handles encryption, signing, correct paths)
-    // Use typedApi for desktop context (direct IPC, no encryption needed)
-    const response = isRemoteChatMode
-      ? ((await getChatAPI().executeTool(request, agentId)) as ToolExecutionResponse<
-          ToolOutput<TToolId>
-        >)
-      : ((await typedApi.post('/agents/{agentId}/tools/execute', request as any, {
-          params: { agentId },
-        })) as unknown as ToolExecutionResponse<ToolOutput<TToolId>>);
+    // Use IPC for desktop context (REST endpoints are disabled)
+    let response: ToolExecutionResponse<ToolOutput<TToolId>>;
+
+    if (isRemoteChatMode) {
+      response = (await getChatAPI().executeTool(request, agentId)) as ToolExecutionResponse<
+        ToolOutput<TToolId>
+      >;
+    } else if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
+      const ipcResponse = await window.electronAPI.invoke('api', {
+        method: 'POST',
+        path: `/agents/${agentId}/tools/execute`,
+        body: request,
+      });
+      console.log(`🔧 [executeTool] Raw IPC response for ${toolName}:`, ipcResponse);
+      response = ipcResponse as ToolExecutionResponse<ToolOutput<TToolId>>;
+    } else {
+      // Fallback to REST for non-desktop contexts (should not happen in normal usage)
+      response = (await typedApi.post('/agents/{agentId}/tools/execute', request as any, {
+        params: { agentId },
+      })) as unknown as ToolExecutionResponse<ToolOutput<TToolId>>;
+    }
 
     if (response.error) {
+      console.error(`❌ [executeTool] JSON-RPC error for ${toolName}:`, response.error);
       return {
         success: false,
         error: response.error.message,
@@ -234,13 +248,27 @@ export async function executeTool<
     // Most tools place their payload in _meta.result, but some legacy/system
     // tools still return the data directly on _meta. Support both shapes.
     const toolResult = response.result as any;
-    const isError = toolResult?.isError === true;
     const meta = toolResult?._meta;
+    const hasAgentToolError = meta?.agentToolError === true;
+    const isError = toolResult?.isError === true || hasAgentToolError;
     const actualData =
       meta && typeof meta === 'object' && 'result' in meta ? (meta as any).result : meta;
 
+    if (toolName === 'p1_chat') {
+      console.log(`🔧 [executeTool] Data extraction for ${toolName}:`, {
+        hasToolResult: !!toolResult,
+        toolResultKeys: toolResult ? Object.keys(toolResult) : [],
+        hasMeta: !!meta,
+        metaKeys: meta ? Object.keys(meta) : [],
+        hasMetaResult: meta && 'result' in meta,
+        actualDataKeys: actualData ? Object.keys(actualData) : [],
+        actualData: actualData
+      });
+    }
+
     if (isError) {
       const errorText = toolResult?.content?.[0]?.text || 'Tool execution failed';
+      console.error(`❌ [executeTool] Tool error for ${toolName}:`, errorText);
       return {
         success: false,
         error: errorText,

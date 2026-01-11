@@ -1,11 +1,11 @@
 /**
  * Voice Shortcut E2E (TTS -> STT -> Chat)
  *
- * Uses Piper TTS to generate audio, transcribes via p1_system_transcribe_speech,
+ * Uses avatar TTS (Kokoro) to generate audio, transcribes via p1_system_transcribe_speech,
  * then feeds the transcript into a chat stream to verify shortcut execution.
  *
  * Prerequisites:
- *   - Piper TTS environment: node scripts/setup-python-deps.js --env piper-tts
+ *   - Kokoro TTS environment: node scripts/setup-python-deps.js --env kokoro
  *   - Whisper environment: node scripts/setup-python-deps.js --env whisper
  *
  * Run with:
@@ -18,7 +18,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
-import { speak, AVAILABLE_VOICES } from '../tool/first-party-providers/system/tools/piper-bridge';
+import { AVAILABLE_VOICES } from '../tool/first-party-providers/system/tools/kokoro-bridge';
 import { TestHarness } from '../../testing/tool-test-harness';
 
 const ROOT_AGENT_ID = 'root-agent';
@@ -31,8 +31,20 @@ const phrases = [
     requiredTokens: ['spotify', 'black', 'pink'],
   },
   {
+    label: 'youtube play',
+    text: 'play black pink on youtube',
+    expectedTool: 'custom_youtube',
+    requiredTokens: ['youtube', 'black', 'pink'],
+  },
+  {
     label: 'yahoo open',
     text: 'go to yahoo.com',
+    expectedTool: 'custom_yahoo',
+    requiredTokens: ['yahoo'],
+  },
+  {
+    label: 'yahoo open alt',
+    text: 'open yahoo',
     expectedTool: 'custom_yahoo',
     requiredTokens: ['yahoo'],
   },
@@ -122,7 +134,7 @@ async function invokeChatStream(
 async function main() {
   console.log('🧪 Voice Shortcut E2E (TTS -> STT -> Chat)\n');
 
-  const harness = new TestHarness({ mode: 'sandboxed' });
+  const harness = new TestHarness();
   const tempFiles: string[] = [];
   const results: { name: string; passed: boolean; skipped?: boolean; error?: string }[] = [];
 
@@ -146,12 +158,6 @@ async function main() {
     process.exit(1);
   }
 
-  if (!AVAILABLE_VOICES['en-US-male']) {
-    console.error('❌ Piper voices not available. Run: node scripts/setup-python-deps.js --env piper-tts');
-    await cleanup();
-    process.exit(1);
-  }
-
   if (!isWhisperAvailable()) {
     console.log('⚠️ Whisper not available. Run: node scripts/setup-python-deps.js --env whisper');
     console.log('Skipping voice shortcut tests.');
@@ -159,73 +165,77 @@ async function main() {
     process.exit(0);
   }
 
-  for (const phrase of phrases) {
-    const label = `voice shortcut: ${phrase.label}`;
-    try {
-      const outputPath = path.join(
-        os.tmpdir(),
-        `voice-shortcut-${phrase.label}-${Date.now()}.wav`
-      );
-      tempFiles.push(outputPath);
+  const voiceVariants = (
+    process.env.VOICE_SHORTCUT_VOICES?.split(',').map(v => v.trim()).filter(Boolean) || [
+      AVAILABLE_VOICES['en-US-female'],
+      AVAILABLE_VOICES['en-US-male'],
+    ]
+  ).filter(Boolean);
 
-      const speakResult = await speak({
-        text: phrase.text,
-        voice: 'en-US-male',
-        outputPath,
-      });
+  for (const voice of voiceVariants) {
+    for (const phrase of phrases) {
+      const label = `voice shortcut: ${phrase.label} (${voice})`;
+      try {
+        const outputPath = path.join(
+          os.tmpdir(),
+          `voice-shortcut-${phrase.label}-${Date.now()}.wav`
+        );
+        tempFiles.push(outputPath);
 
-      if (speakResult.error) {
-        throw new Error(speakResult.error);
-      }
-      if (!fs.existsSync(speakResult.outputPath)) {
-        throw new Error('TTS output file missing');
-      }
+        const speakResult = await harness.synthesizeSpeech({
+          text: phrase.text,
+          voice,
+          outputPath,
+          agentId: ROOT_AGENT_ID,
+          sessionId: `voice-shortcut-tts-${Date.now()}`,
+        });
 
-      const transcript = await transcribeAudio(harness, speakResult.outputPath);
-      const transcriptLower = transcript.toLowerCase();
-      for (const token of phrase.requiredTokens) {
-        if (!transcriptLower.includes(token)) {
-          throw new Error(`Transcript missing token "${token}" (${transcript})`);
+        const transcript = await transcribeAudio(harness, speakResult.outputPath);
+        const transcriptLower = transcript.toLowerCase();
+        for (const token of phrase.requiredTokens) {
+          if (!transcriptLower.includes(token)) {
+            throw new Error(`Transcript missing token "${token}" (${transcript})`);
+          }
         }
-      }
 
-      const sessionId = `voice-shortcut-${phrase.label}-${Date.now()}`;
-      const events = await invokeChatStream(harness, transcript, sessionId);
+        const sessionId = `voice-shortcut-${phrase.label}-${Date.now()}`;
+        const events = await invokeChatStream(harness, transcript, sessionId);
 
-      const toolEvent = events.find(
-        e =>
-          (e.type === 'tool_start' || e.type === 'tool_complete') &&
-          (e.toolName === phrase.expectedTool || e.toolId === phrase.expectedTool)
-      );
-      if (!toolEvent) {
-        throw new Error(`Tool event not found for ${phrase.expectedTool}`);
-      }
-
-      const chat = await harness.getChat(sessionId, { agentId: ROOT_AGENT_ID });
-      const toolExecution = chat.conversation.toolExecutions.find(
-        entry => entry.toolName === phrase.expectedTool
-      );
-      if (!toolExecution) {
-        throw new Error(`Tool execution not found for ${phrase.expectedTool}`);
-      }
-
-      if (phrase.expectedTool === 'custom_spotify') {
-        const errorText = JSON.stringify(toolExecution.result || {});
-        if (toolExecution.isError && errorText.includes('not installed')) {
-          console.log('⚠️ Spotify not installed, skipping playback assertion.');
-          results.push({ name: label, passed: true, skipped: true });
-          continue;
+        const toolEvent = events.find(
+          e =>
+            (e.type === 'tool_start' || e.type === 'tool_complete') &&
+            (e.toolName === phrase.expectedTool || e.toolId === phrase.expectedTool)
+        );
+        if (!toolEvent) {
+          throw new Error(`Tool event not found for ${phrase.expectedTool}`);
         }
-        if (toolExecution.isError) {
-          throw new Error(`Spotify tool failed: ${errorText}`);
-        }
-      } else if (toolExecution.isError) {
-        throw new Error(`Tool failed: ${JSON.stringify(toolExecution.result || {})}`);
-      }
 
-      results.push({ name: label, passed: true });
-    } catch (error: any) {
-      results.push({ name: label, passed: false, error: error.message });
+        const chat = await harness.getChat(sessionId, { agentId: ROOT_AGENT_ID });
+        const toolExecution = chat.conversation.toolExecutions.find(
+          entry => entry.toolName === phrase.expectedTool
+        );
+        if (!toolExecution) {
+          throw new Error(`Tool execution not found for ${phrase.expectedTool}`);
+        }
+
+        if (phrase.expectedTool === 'custom_spotify') {
+          const errorText = JSON.stringify(toolExecution.result || {});
+          if (toolExecution.isError && errorText.includes('not installed')) {
+            console.log('⚠️ Spotify not installed, skipping playback assertion.');
+            results.push({ name: label, passed: true, skipped: true });
+            continue;
+          }
+          if (toolExecution.isError) {
+            throw new Error(`Spotify tool failed: ${errorText}`);
+          }
+        } else if (toolExecution.isError) {
+          throw new Error(`Tool failed: ${JSON.stringify(toolExecution.result || {})}`);
+        }
+
+        results.push({ name: label, passed: true });
+      } catch (error: any) {
+        results.push({ name: label, passed: false, error: error.message });
+      }
     }
   }
 

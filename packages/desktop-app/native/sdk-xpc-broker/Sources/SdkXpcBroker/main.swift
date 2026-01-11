@@ -563,10 +563,29 @@ private func isCallerAllowed(startPid: Int32) -> Bool {
 final class BrokerService: NSObject, SdkXpcBrokerProtocol {
   private let endpoint: String
   private let token: String
+  private let retryableErrors: Set<String> = [
+    "socket_connect_failed",
+    "handshake_failed",
+    "ipc_timeout",
+  ]
+  private let maxAttempts = 5
 
   init(endpoint: String, token: String) {
     self.endpoint = endpoint
     self.token = token
+  }
+
+  private func waitForSocketIfNeeded() {
+    if FileManager.default.fileExists(atPath: endpoint) {
+      return
+    }
+    let deadline = Date().addingTimeInterval(3.0)
+    while Date() < deadline {
+      usleep(200_000)
+      if FileManager.default.fileExists(atPath: endpoint) {
+        break
+      }
+    }
   }
 
   func handle(_ payload: Data, withReply reply: @escaping (Data) -> Void) {
@@ -587,19 +606,36 @@ final class BrokerService: NSObject, SdkXpcBrokerProtocol {
     }
 
     let timeoutMs = input.timeoutMs ?? 30_000
-    do {
-      logError("[sdk-xpc-broker] Forwarding request to local SDK socket.")
-      let result = try connectAndSend(request: input.request, timeoutMs: timeoutMs, endpoint: endpoint, token: token)
-      let output = BrokerOutput(ok: true, result: result, error: nil)
-      let data = try JSONEncoder().encode(output)
-      logError("[sdk-xpc-broker] Request completed successfully.")
-      reply(data)
-    } catch {
-      logError("[sdk-xpc-broker] Request failed: \((error as NSError).localizedDescription)")
-      let output = BrokerOutput(ok: false, result: nil, error: (error as NSError).localizedDescription)
-      let data = (try? JSONEncoder().encode(output)) ?? Data()
-      reply(data)
+    var lastError: NSError? = nil
+
+    for attempt in 1...maxAttempts {
+      do {
+        waitForSocketIfNeeded()
+        logError("[sdk-xpc-broker] Forwarding request to local SDK socket (attempt \(attempt)/\(maxAttempts)).")
+        let result = try connectAndSend(request: input.request, timeoutMs: timeoutMs, endpoint: endpoint, token: token)
+        let output = BrokerOutput(ok: true, result: result, error: nil)
+        let data = try JSONEncoder().encode(output)
+        logError("[sdk-xpc-broker] Request completed successfully.")
+        reply(data)
+        return
+      } catch {
+        let nsError = error as NSError
+        lastError = nsError
+        let message = nsError.localizedDescription
+        logError("[sdk-xpc-broker] Request failed: \(message)")
+        if attempt < maxAttempts && retryableErrors.contains(message) {
+          let backoffMs = 500 * attempt
+          usleep(useconds_t(backoffMs * 1000))
+          continue
+        }
+        break
+      }
     }
+
+    let errorMessage = lastError?.localizedDescription ?? "unknown_error"
+    let output = BrokerOutput(ok: false, result: nil, error: errorMessage)
+    let data = (try? JSONEncoder().encode(output)) ?? Data()
+    reply(data)
   }
 }
 
