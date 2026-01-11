@@ -1,0 +1,382 @@
+/**
+ * useVoiceService Hook
+ *
+ * A React hook that wraps the singleton voiceServiceStore, providing
+ * the same API as useAudioRecorder but using the shared voice service.
+ *
+ * This ensures all components share a single WebSocket connection for
+ * voice functionality.
+ *
+ * IMPORTANT: This hook is LAZY - it doesn't connect until startRecording()
+ * or connectWebSocket() is called. This allows it to be used in ChatDialog
+ * without affecting text mode.
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useVoiceServiceStore, type VoiceEvent } from '../stores/voiceServiceStore';
+import type { SpeakerSegment } from './useAudioRecorder';
+
+type RecordingState = 'idle' | 'connecting' | 'recording' | 'processing' | 'error';
+
+interface UseVoiceServiceOptions {
+  /** Agent ID for this voice session */
+  agentId: string;
+  /** Chat session ID */
+  sessionId: string;
+  /** Agent name for context */
+  agentName?: string;
+  /** Wake words for this agent */
+  wakeWords?: string[];
+  /** Enable server-side LLM loop */
+  serverLoop?: boolean;
+  /** Disable this subscription (e.g., when overlay handles audio) */
+  disabled?: boolean;
+  /** Whether TTS is currently playing */
+  isTTSPlaying?: boolean;
+  /** Specific audio input device ID */
+  deviceId?: string;
+  /** Enable debug logging */
+  debug?: boolean;
+  /** Callback when transcription is received */
+  onTranscription?: (text: string, speakers?: SpeakerSegment[]) => void;
+  /** Callback when partial transcription is received */
+  onPartialTranscription?: (text: string) => void;
+  /** Callback when transcription was filtered (noise/background) */
+  onTranscriptionFiltered?: (event: VoiceEvent) => void;
+  /** Callback for TTS audio */
+  onTTSAudio?: (audioData: ArrayBuffer) => void;
+  /** Callback when LLM response is received */
+  onLLMResponse?: (text: string) => void;
+  /** Callback for all voice events */
+  onEvent?: (event: VoiceEvent) => void;
+  /** Callback when barge-in is detected */
+  onBargeIn?: () => void;
+}
+
+interface UseVoiceServiceResult {
+  /** Recording state */
+  recordingState: RecordingState;
+  /** Audio level (0-1) */
+  audioLevel: number;
+  /** Start recording */
+  startRecording: () => Promise<void>;
+  /** Stop recording */
+  stopRecording: () => Promise<null>;
+  /** Cancel recording */
+  cancelRecording: () => void;
+  /** Set state to processing */
+  setProcessing: () => void;
+  /** Set state to idle */
+  setIdle: () => void;
+  /** Error message if any */
+  error: string | null;
+  /** Whether speech is being detected */
+  isSpeaking: boolean;
+  /** Current transcription text */
+  transcription: string | null;
+  /** Speaker segments from diarization */
+  speakerSegments: SpeakerSegment[];
+  /** LLM response text */
+  llmResponse: string | null;
+  /** Whether WebSocket is connected */
+  isWebSocketConnected: boolean;
+  /** Whether TTS is streaming via WebSocket */
+  isWebSocketTTSPlaying: boolean;
+  /** Connect WebSocket */
+  connectWebSocket: () => Promise<void>;
+  /** Disconnect WebSocket */
+  disconnectWebSocket: () => void;
+  /** Send text message */
+  sendTextMessage: (text: string) => void;
+}
+
+export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServiceResult {
+  const {
+    agentId,
+    sessionId,
+    agentName,
+    wakeWords = [],
+    serverLoop = false,
+    disabled = false,
+    isTTSPlaying = false,
+    deviceId,
+    debug = false,
+    onTranscription,
+    onPartialTranscription,
+    onTranscriptionFiltered,
+    onTTSAudio,
+    onLLMResponse,
+    onEvent,
+    onBargeIn,
+  } = options;
+
+  // Store actions
+  const connect = useVoiceServiceStore(state => state.connect);
+  const startCapture = useVoiceServiceStore(state => state.startCapture);
+  const stopCapture = useVoiceServiceStore(state => state.stopCapture);
+  const subscribe = useVoiceServiceStore(state => state.subscribe);
+  const setActiveAgent = useVoiceServiceStore(state => state.setActiveAgent);
+  const clearActiveAgent = useVoiceServiceStore(state => state.clearActiveAgent);
+  const setTTSPlaying = useVoiceServiceStore(state => state.setTTSPlaying);
+  const sendTextMessageToStore = useVoiceServiceStore(state => state.sendTextMessage);
+  const registerConnectionReason = useVoiceServiceStore(state => state.registerConnectionReason);
+  const unregisterConnectionReason = useVoiceServiceStore(state => state.unregisterConnectionReason);
+
+  // Store state
+  const connectionState = useVoiceServiceStore(state => state.connectionState);
+  const isCapturing = useVoiceServiceStore(state => state.isCapturing);
+  const audioLevel = useVoiceServiceStore(state => state.audioLevel);
+  const isSpeaking = useVoiceServiceStore(state => state.isSpeaking);
+  const storeError = useVoiceServiceStore(state => state.error);
+  const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
+  const storeTTSPlaying = useVoiceServiceStore(state => state.isTTSPlaying);
+
+  // Local state for event-derived values
+  const [localRecordingState, setLocalRecordingState] = useState<RecordingState>('idle');
+  const [transcription, setTranscription] = useState<string | null>(null);
+  const [speakerSegments, setSpeakerSegments] = useState<SpeakerSegment[]>([]);
+  const [llmResponse, setLlmResponse] = useState<string | null>(null);
+  const [isWebSocketTTSPlaying, setIsWebSocketTTSPlaying] = useState(false);
+
+  // Track if this hook has activated voice mode
+  const isActiveRef = useRef(false);
+  const unsubscribeRef = useRef<(() => void) | null>(null);
+
+  // Track if this subscription is active (this agent is the active one)
+  const isActiveAgent = activeAgentId === agentId;
+
+  // Refs for callbacks (avoid stale closures)
+  const callbacksRef = useRef({
+    onTranscription,
+    onPartialTranscription,
+    onTranscriptionFiltered,
+    onTTSAudio,
+    onLLMResponse,
+    onEvent,
+    onBargeIn,
+  });
+  callbacksRef.current = {
+    onTranscription,
+    onPartialTranscription,
+    onTranscriptionFiltered,
+    onTTSAudio,
+    onLLMResponse,
+    onEvent,
+    onBargeIn,
+  };
+
+  // Debug logging
+  const log = useCallback(
+    (...args: unknown[]) => {
+      if (debug) {
+        console.log('🎤 [useVoiceService]', ...args);
+      }
+    },
+    [debug]
+  );
+
+  // Refs for subscription options
+  const optionsRef = useRef({ agentId, sessionId, agentName, wakeWords, serverLoop });
+  optionsRef.current = { agentId, sessionId, agentName, wakeWords, serverLoop };
+
+  // Activate voice mode (subscribe + register connection reason)
+  const activate = useCallback(() => {
+    if (disabled || isActiveRef.current) return;
+
+    log('Activating voice mode for agent:', agentId);
+    isActiveRef.current = true;
+
+    // Register connection reason
+    registerConnectionReason('voiceChat');
+
+    // Subscribe to voice service
+    const opts = optionsRef.current;
+    unsubscribeRef.current = subscribe({
+      agentId: opts.agentId,
+      sessionId: opts.sessionId,
+      agentName: opts.agentName,
+      wakeWords: opts.wakeWords,
+      serverLoop: opts.serverLoop,
+      onTranscription: (text, speakers) => {
+        setTranscription(text);
+        if (speakers) {
+          setSpeakerSegments(speakers);
+        }
+        callbacksRef.current.onTranscription?.(text, speakers);
+      },
+      onTTSAudio: audioData => {
+        callbacksRef.current.onTTSAudio?.(audioData);
+      },
+      onEvent: event => {
+        switch (event.type) {
+          case 'transcription_partial':
+            callbacksRef.current.onPartialTranscription?.(event.text || '');
+            break;
+          case 'transcription_filtered':
+            callbacksRef.current.onTranscriptionFiltered?.(event);
+            break;
+          case 'llm_start':
+            setLlmResponse('');
+            break;
+          case 'llm_chunk':
+            setLlmResponse(prev => (prev || '') + (event.text || ''));
+            callbacksRef.current.onLLMResponse?.(event.text || '');
+            break;
+          case 'tts_start':
+            setIsWebSocketTTSPlaying(true);
+            break;
+          case 'tts_end':
+            setIsWebSocketTTSPlaying(false);
+            break;
+          case 'interrupt':
+            callbacksRef.current.onBargeIn?.();
+            break;
+          case 'processing':
+            setLocalRecordingState('processing');
+            break;
+        }
+        callbacksRef.current.onEvent?.(event);
+      },
+    });
+  }, [disabled, agentId, registerConnectionReason, subscribe, log]);
+
+  // Deactivate voice mode (unsubscribe + unregister connection reason)
+  const deactivate = useCallback(() => {
+    if (!isActiveRef.current) return;
+
+    log('Deactivating voice mode');
+    isActiveRef.current = false;
+
+    // Unsubscribe
+    if (unsubscribeRef.current) {
+      unsubscribeRef.current();
+      unsubscribeRef.current = null;
+    }
+
+    // Unregister connection reason
+    unregisterConnectionReason('voiceChat');
+  }, [unregisterConnectionReason, log]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      deactivate();
+    };
+  }, [deactivate]);
+
+  // Sync TTS playing state to store when active
+  useEffect(() => {
+    if (isActiveRef.current) {
+      setTTSPlaying(isTTSPlaying);
+    }
+  }, [isTTSPlaying, setTTSPlaying]);
+
+  // Derive recording state from store state
+  useEffect(() => {
+    if (disabled || !isActiveRef.current) {
+      setLocalRecordingState('idle');
+      return;
+    }
+
+    if (storeError) {
+      setLocalRecordingState('error');
+    } else if (connectionState === 'connecting') {
+      setLocalRecordingState('connecting');
+    } else if (connectionState === 'connected' && isCapturing && isActiveAgent) {
+      setLocalRecordingState('recording');
+    } else if (localRecordingState !== 'processing') {
+      setLocalRecordingState('idle');
+    }
+  }, [connectionState, isCapturing, isActiveAgent, storeError, disabled, localRecordingState]);
+
+  // Connect WebSocket (activates voice mode)
+  const connectWebSocket = useCallback(async () => {
+    if (disabled) return;
+    log('Connecting WebSocket');
+    activate();
+    await connect();
+  }, [connect, disabled, activate, log]);
+
+  // Disconnect WebSocket (deactivates voice mode)
+  const disconnectWebSocket = useCallback(() => {
+    log('Disconnecting WebSocket');
+    stopCapture();
+    clearActiveAgent();
+    deactivate();
+  }, [stopCapture, clearActiveAgent, deactivate, log]);
+
+  // Start recording (activates voice mode if needed)
+  const startRecording = useCallback(async () => {
+    if (disabled) return;
+
+    log('Starting recording for agent:', agentId);
+
+    // Activate voice mode if not already active
+    activate();
+
+    // Set this agent as active
+    setActiveAgent(agentId, sessionId);
+
+    // Connect if needed
+    if (connectionState === 'disconnected') {
+      await connect();
+    }
+
+    // Start capture with optional device ID
+    await startCapture(deviceId);
+  }, [disabled, agentId, sessionId, activate, setActiveAgent, connectionState, connect, startCapture, deviceId, log]);
+
+  // Stop recording
+  const stopRecording = useCallback(async (): Promise<null> => {
+    log('Stopping recording');
+    stopCapture();
+    return null;
+  }, [stopCapture, log]);
+
+  // Cancel recording
+  const cancelRecording = useCallback(() => {
+    log('Cancelling recording');
+    stopCapture();
+  }, [stopCapture, log]);
+
+  // Set state to processing
+  const setProcessing = useCallback(() => {
+    setLocalRecordingState('processing');
+  }, []);
+
+  // Set state to idle
+  const setIdle = useCallback(() => {
+    setLocalRecordingState('idle');
+  }, []);
+
+  // Send text message
+  const sendTextMessage = useCallback(
+    (text: string) => {
+      log('Sending text message:', text);
+      // Activate if not already (for text-only voice mode)
+      activate();
+      sendTextMessageToStore(text, agentId, sessionId);
+    },
+    [sendTextMessageToStore, agentId, sessionId, activate, log]
+  );
+
+  return {
+    recordingState: localRecordingState,
+    audioLevel: isActiveAgent ? audioLevel : 0,
+    startRecording,
+    stopRecording,
+    cancelRecording,
+    setProcessing,
+    setIdle,
+    error: storeError,
+    isSpeaking: isActiveAgent ? isSpeaking : false,
+    transcription,
+    speakerSegments,
+    llmResponse,
+    isWebSocketConnected: connectionState === 'connected',
+    isWebSocketTTSPlaying: isActiveAgent ? (isWebSocketTTSPlaying || storeTTSPlaying) : false,
+    connectWebSocket,
+    disconnectWebSocket,
+    sendTextMessage,
+  };
+}

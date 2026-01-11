@@ -410,6 +410,12 @@ export class WindowRecordingService {
       );
   }
 
+  async restartScreenCaptureHelper(): Promise<void> {
+    const worker = this.screenCaptureKitWorker ?? new ScreenCaptureKitWorker();
+    await worker.restart();
+    this.screenCaptureKitWorker = null;
+  }
+
   private async captureFrameViaScreenCaptureKit(
     session: CaptureSession
   ): Promise<{ buffer: Buffer; windowStatus: WindowCaptureStatus } | null> {
@@ -1611,6 +1617,7 @@ export class WindowRecordingService {
       allowFocus?: boolean;
     }
   ): Promise<void> {
+    this.assertScreenRecordingPermission('window screenshot');
     const format = options?.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options?.quality ?? 85);
     const captureSize = this.resolveWindowCaptureDimensions(windowInfo, {
@@ -1637,15 +1644,15 @@ export class WindowRecordingService {
       throw new Error('Unable to resolve numeric window identifier for screenshot');
     }
 
-    try {
-      const sessionKey = `screenshot-window-${numericId}`;
+    const sessionKey = `screenshot-window-${numericId}`;
+    const attemptCapture = async (timeoutMs: number): Promise<void> => {
       const captureStart = Date.now();
       const result = await worker.capture({
         target: 'window',
         windowNumber: numericId,
         width,
         height,
-        timeoutMs: 5000, // Reasonable timeout for window capture
+        timeoutMs,
         keepAlive: true,
         sessionKey,
       });
@@ -1673,9 +1680,15 @@ export class WindowRecordingService {
       verboseLog(
         `✅ [WindowRecordingService] ScreenCaptureKit window screenshot saved: ${outputPath} (${buffer.length} bytes, capture=${captureMs}ms, convert=${convertMs}ms)`
       );
+    };
+
+    try {
+      await attemptCapture(5000);
     } catch (error) {
-      console.error(`❌ [WindowRecordingService] Screenshot capture failed:`, error);
-      throw error;
+      this.throwPermissionAwareCaptureError('window screenshot', error);
+      console.warn('⚠️ [WindowRecordingService] Retrying window screenshot after helper restart...');
+      await this.restartScreenCaptureHelper();
+      await attemptCapture(15000);
     }
   }
 
@@ -1693,6 +1706,7 @@ export class WindowRecordingService {
       height?: number;
     }
   ): Promise<void> {
+    this.assertScreenRecordingPermission('display screenshot');
     const format = options?.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options?.quality ?? 85);
     const width = options?.width && options.width > 0 ? Math.round(options.width) : undefined;
@@ -1720,15 +1734,15 @@ export class WindowRecordingService {
       throw new Error(`Invalid display identifier: ${String(displayId)}`);
     }
 
-    try {
-      const sessionKey = `screenshot-display-${normalizedDisplayId}`;
+    const sessionKey = `screenshot-display-${normalizedDisplayId}`;
+    const attemptCapture = async (timeoutMs: number): Promise<void> => {
       const captureStart = Date.now();
       const result = await worker.capture({
         target: 'display',
         displayId: normalizedDisplayId,
         width,
         height,
-        timeoutMs: 5000, // Reasonable timeout for display capture
+        timeoutMs,
         keepAlive: true,
         sessionKey,
       });
@@ -1751,9 +1765,15 @@ export class WindowRecordingService {
       verboseLog(
         `✅ [WindowRecordingService] ScreenCaptureKit display screenshot saved: ${outputPath} (${buffer.length} bytes, capture=${captureMs}ms)`
       );
+    };
+
+    try {
+      await attemptCapture(5000);
     } catch (error) {
-      console.error(`❌ [WindowRecordingService] Screenshot capture failed:`, error);
-      throw error;
+      this.throwPermissionAwareCaptureError('display screenshot', error);
+      console.warn('⚠️ [WindowRecordingService] Retrying display screenshot after helper restart...');
+      await this.restartScreenCaptureHelper();
+      await attemptCapture(20000);
     }
   }
 
@@ -1876,6 +1896,34 @@ export class WindowRecordingService {
       return currentStatus;
     } catch {
       return 'unknown';
+    }
+  }
+
+  private assertScreenRecordingPermission(context: string): void {
+    const status = this.getScreenRecordingStatus();
+    if (status === 'unknown' || status === 'granted') {
+      return;
+    }
+    void this.requestScreenRecordingPermission();
+    throw new Error(
+      `Screen recording permission is "${status}" (required for ${context}). ` +
+        'Open System Settings → Privacy & Security → Screen Recording, enable "Aglit AI", then restart the desktop app.'
+    );
+  }
+
+  private throwPermissionAwareCaptureError(context: string, error: unknown): void {
+    const status = this.getScreenRecordingStatus();
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      status !== 'unknown' &&
+      status !== 'granted' &&
+      /screen capture helper timed out|capture timed out/i.test(message)
+    ) {
+      void this.requestScreenRecordingPermission();
+      throw new Error(
+        `Screen recording permission is "${status}" (required for ${context}). ` +
+          'Open System Settings → Privacy & Security → Screen Recording, enable "Aglit AI", then restart the desktop app.'
+      );
     }
   }
 

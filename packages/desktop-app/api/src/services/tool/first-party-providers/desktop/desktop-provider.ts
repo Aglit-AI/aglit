@@ -16,10 +16,7 @@ import { buildDefaultToolReason } from '../../tool-reason';
 import { DesktopTool } from './types';
 import { GlobalToolLock } from './utils/app-focus-lock';
 // Import desktop-level tools (not app-specific)
-import { DesktopAppTool } from './tools/app';
-import { DesktopInputTool } from './tools/input';
 import { DesktopWindowTool } from './tools/window';
-import { DesktopAccessibilityTreeTool } from './tools/get-accessibility-tree';
 import { ScreenVisionService } from '../../../vision/screen-vision-service';
 
 /**
@@ -96,10 +93,7 @@ const resolveDisplayOrdinalFromCandidates = (...candidates: unknown[]): number |
   return null;
 };
 
-const DESKTOP_SURFACE_TOOL_IDS = new Set<string>([
-  'p1_desktop_input',
-  'p1_desktop_window',
-]);
+const DESKTOP_SURFACE_TOOL_IDS = new Set<string>(['p1_desktop']);
 
 @singleton()
 export class DesktopProvider {
@@ -118,8 +112,8 @@ export class DesktopProvider {
     // Use the singleton DesktopService from the container
     this.desktopService = desktopService;
 
-    // Register desktop + app-level tools (single provider handles both)
-    this.registerTools([DesktopAppTool, DesktopWindowTool, DesktopInputTool, DesktopAccessibilityTreeTool]);
+    // Register the consolidated desktop tool (single entry point for all actions)
+    this.registerTools([DesktopWindowTool]);
 
     this.prewarmVisionWorker();
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
@@ -804,7 +798,7 @@ export class DesktopProvider {
       const action = typeof args?.action === 'string' ? args.action : undefined;
 
       // Register app resource when opening an application
-      if (toolName === 'p1_desktop_app' && action === 'open') {
+      if (toolName === 'p1_desktop' && action === 'open') {
         const appId =
           (meta.appId as string) || (meta.desktopAppleBundleId as string) || args?.appId;
         const windowId = meta.windowId ?? meta.windowId ?? args?.windowId;
@@ -836,10 +830,9 @@ export class DesktopProvider {
 
       // Register app resource when interacting with an app (view, click, type, etc.)
       // This ensures we track apps even if they were already open
-      const isWindowInteraction =
-        toolName === 'p1_desktop_window' && ['view', 'screenshot'].includes(action ?? '');
-      const isInputInteraction =
-        toolName === 'p1_desktop_input' &&
+      const isWindowInteraction = toolName === 'p1_desktop' &&
+        ['view', 'screenshot'].includes(action ?? '');
+      const isInputInteraction = toolName === 'p1_desktop' &&
         ['click', 'type', 'scroll', 'drag', 'move_cursor'].includes(action ?? '');
       if (isWindowInteraction || isInputInteraction) {
         const appId =
@@ -877,10 +870,7 @@ export class DesktopProvider {
       }
 
       // Unregister app resource when closing
-      if (
-        (toolName === 'p1_desktop_app' && action === 'close') ||
-        (toolName === 'p1_desktop_window' && action === 'close')
-      ) {
+      if (toolName === 'p1_desktop' && action === 'close') {
         const appId =
           (meta.appId as string) || (meta.desktopAppleBundleId as string) || args?.appId;
         const windowId = meta.windowId ?? meta.windowId ?? args?.windowId;

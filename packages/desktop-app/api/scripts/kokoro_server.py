@@ -455,8 +455,19 @@ def calculate_animation_times(animations: list[dict], audio_duration: float) -> 
     return result
 
 
-def log(msg: str) -> None:
-    """Log to stderr (stdout is reserved for responses)."""
+# Enable verbose logging with AGLIT_KOKORO_DEBUG=1
+VERBOSE_LOG = os.environ.get('AGLIT_KOKORO_DEBUG', '0') == '1'
+
+
+def log(msg: str, verbose: bool = False) -> None:
+    """Log to stderr (stdout is reserved for responses).
+
+    Args:
+        msg: Message to log
+        verbose: If True, only log when AGLIT_KOKORO_DEBUG=1
+    """
+    if verbose and not VERBOSE_LOG:
+        return
     print(f"[KokoroServer] {msg}", file=sys.stderr, flush=True)
 
 
@@ -629,21 +640,21 @@ def synthesize(
         knowledge = markers.get(MARKER_NAMESPACE_KNOWLEDGE, [])
         emotions = markers.get(MARKER_NAMESPACE_EMOTION, [])
 
-        # Debug: Log the cleaned text to verify markers are stripped
-        log(f"Original text: '{text[:60]}...' " if len(text) > 60 else f"Original text: '{text}'")
-        log(f"Cleaned text: '{text_no_markers[:60]}...' " if len(text_no_markers) > 60 else f"Cleaned text: '{text_no_markers}'")
+        # Debug: Log the cleaned text to verify markers are stripped (verbose mode only)
+        log(f"Original text: '{text[:60]}...' " if len(text) > 60 else f"Original text: '{text}'", verbose=True)
+        log(f"Cleaned text: '{text_no_markers[:60]}...' " if len(text_no_markers) > 60 else f"Cleaned text: '{text_no_markers}'", verbose=True)
 
         if actions:
-            log(f"Actions: {[a['name'] for a in actions]}")
+            log(f"Actions: {[a['name'] for a in actions]}", verbose=True)
         if knowledge:
-            log(f"Knowledge: {[k['topic'] for k in knowledge]}")
+            log(f"Knowledge: {[k['topic'] for k in knowledge]}", verbose=True)
         if emotions:
-            log(f"Emotions: {[e['name'] for e in emotions]}")
+            log(f"Emotions: {[e['name'] for e in emotions]}", verbose=True)
 
         # Step 2: Convert SSML to Misaki syntax (if SSML present)
         preprocessed = preprocess_ssml(text_no_markers)
         if preprocessed != text_no_markers:
-            log(f"SSML preprocessed: '{text_no_markers[:40]}...' -> '{preprocessed[:40]}...'")
+            log(f"SSML preprocessed: '{text_no_markers[:40]}...' -> '{preprocessed[:40]}...'", verbose=True)
 
         # Step 3: Process Misaki G2P for pronunciation control [word](/phonemes/)
         processed_text, is_phonemes = preprocess_with_misaki(preprocessed, lang)
@@ -656,7 +667,7 @@ def synthesize(
         duration = len(samples) / sr
         elapsed = time.time() - start
 
-        log(f"Synthesized {duration:.1f}s audio in {elapsed:.2f}s: '{text[:50]}...' " if len(text) > 50 else f"Synthesized {duration:.1f}s audio in {elapsed:.2f}s: '{text}'")
+        log(f"Synthesized {duration:.1f}s audio in {elapsed:.2f}s: '{text[:50]}...' " if len(text) > 50 else f"Synthesized {duration:.1f}s audio in {elapsed:.2f}s: '{text}'", verbose=True)
 
         result = {
             "output_path": output_path,
@@ -667,7 +678,7 @@ def synthesize(
         # Step 4: Calculate marker times based on actual audio duration
         if actions:
             result["animations"] = calculate_animation_times(actions, duration)
-            log(f"Animation timeline: {result['animations']}")
+            log(f"Animation timeline: {result['animations']}", verbose=True)
 
         # Include knowledge markers for upstream processing (e.g., LLM context injection)
         if knowledge:
@@ -688,7 +699,7 @@ def synthesize(
         phoneme_timing = get_phoneme_timing(text_no_markers, duration, lang)
         if phoneme_timing:
             result["phonemes"] = phoneme_timing
-            log(f"Phoneme timing: {len(phoneme_timing)} phonemes")
+            log(f"Phoneme timing: {len(phoneme_timing)} phonemes", verbose=True)
 
         return result
     except Exception as e:

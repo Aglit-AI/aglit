@@ -137,8 +137,9 @@ const UTTERANCE_TIMEOUT_MS = VAD_TIMING_CONFIG.utteranceTimeoutMs;
 const UTTERANCE_MAX_DURATION_MS = VAD_TIMING_CONFIG.utteranceMaxDurationMs;
 const VOICE_WHISPER_MODEL = WHISPER_MODEL;
 // Wake word VAD should allow longer pauses before cutting off.
-const WAKE_WORD_SILENCE_MS = Math.max(VAD_SILENCE_DURATION_MS, 1200);
-const WAKE_WORD_MIN_SUSTAINED_DROP_MS = 1200;
+// Increased from 1200ms to 1800ms to reduce mid-sentence cutoffs (e.g. "roku" -> "ro-")
+const WAKE_WORD_SILENCE_MS = Math.max(VAD_SILENCE_DURATION_MS, 1500);
+const WAKE_WORD_MIN_SUSTAINED_DROP_MS = 1800;
 
 // E2E encryption constants (must match client)
 const AES_GCM_NONCE_LENGTH = 12;
@@ -189,6 +190,8 @@ export interface VoiceWebSocketConfig {
   ttsVoice?: string;
   /** TTS speed from agent settings */
   ttsSpeed?: number;
+  /** Disable wake word gating for this session (used by offline tools/tests). */
+  disableWakeWord?: boolean;
 }
 
 /** Speaker segment from transcription */
@@ -355,6 +358,7 @@ class VoiceWebSocketService {
   private chatSessionIndex = new Map<string, string>();
   private activeTtsStreams = new Set<string>();
   private wss: WebSocketServer | null = null;
+  private warmupsStarted = false;
   private _debugSampleCount = 0;
   private _voiceIntentHandler: VoiceIntentHandler | null = null;
   private _voiceInterruptHandler: VoiceInterruptHandler | null = null;
@@ -447,24 +451,28 @@ class VoiceWebSocketService {
       this.handleConnection(ws, req);
     });
 
-    // Prewarm streaming STT worker for faster first response
-    if (STREAMING_STT_ENABLED) {
-      prewarmStreamingSTT().catch(err => {
-        console.warn('⚠️ [VoiceWS] Failed to prewarm streaming STT:', err.message);
-      });
+    if (!this.warmupsStarted) {
+      this.warmupsStarted = true;
+
+      // Prewarm streaming STT worker for faster first response
+      if (STREAMING_STT_ENABLED) {
+        prewarmStreamingSTT().catch(err => {
+          console.warn('⚠️ [VoiceWS] Failed to prewarm streaming STT:', err.message);
+        });
+      }
+
+      // Prewarm TTS and STT environments in background (installs if needed)
+      warmupKokoroEnvironment();
+      void prewarmWhisper();
+
+      // Prewarm TTS cache for filler phrases after Kokoro is ready (reduces first-speak latency)
+      // Delay slightly to let Kokoro server start
+      setTimeout(() => {
+        prewarmTTSCache().catch(err => {
+          console.warn('⚠️ [VoiceWS] Failed to prewarm TTS cache:', err.message);
+        });
+      }, 5000);
     }
-
-    // Prewarm TTS and STT environments in background (installs if needed)
-    warmupKokoroEnvironment();
-    void prewarmWhisper();
-
-    // Prewarm TTS cache for filler phrases after Kokoro is ready (reduces first-speak latency)
-    // Delay slightly to let Kokoro server start
-    setTimeout(() => {
-      prewarmTTSCache().catch(err => {
-        console.warn('⚠️ [VoiceWS] Failed to prewarm TTS cache:', err.message);
-      });
-    }, 5000);
 
     console.log('🎤 [VoiceWS] WebSocket service initialized');
   }
@@ -720,6 +728,29 @@ class VoiceWebSocketService {
           this.chatSessionIndex.delete(newSessionId);
         }
 
+        // PRIORITY DEDUPLICATION: When a serverLoop=true session connects,
+        // close the wake-word-listener session to prevent audio capture conflicts.
+        // A real voice session takes priority over the passive listener.
+        if (msg.serverLoop === true) {
+          const listenerSessionId = this.chatSessionIndex.get('wake-word-summon-listener');
+          if (listenerSessionId && listenerSessionId !== session.id) {
+            const listenerSession = this.sessions.get(listenerSessionId);
+            if (listenerSession) {
+              console.log(
+                `🎤 [VoiceWS] Closing wake-word-listener session ${listenerSessionId} - voice session taking priority`
+              );
+              this.cleanupStreamingSession(listenerSession);
+              if (listenerSession.globalSessionSubscriber) {
+                unsubscribeFromGlobalSessionEvents(listenerSession.globalSessionSubscriber);
+                listenerSession.globalSessionSubscriber = undefined;
+              }
+              listenerSession.ws.close(4001, 'Voice session taking priority');
+              this.sessions.delete(listenerSessionId);
+            }
+            this.chatSessionIndex.delete('wake-word-summon-listener');
+          }
+        }
+
         // Clean up old session mapping if changing sessionId
         if (session.config.sessionId && session.config.sessionId !== newSessionId) {
           const mapped = this.chatSessionIndex.get(session.config.sessionId);
@@ -728,16 +759,17 @@ class VoiceWebSocketService {
           }
         }
         // Get agent's TTS settings if not provided in config
+        // Skip for wake-word-summon-listener since it's not a real agent
         let ttsVoice = msg.ttsVoice;
         let ttsSpeed = msg.ttsSpeed;
-        if ((!ttsVoice || !ttsSpeed) && msg.agentId) {
+        if ((!ttsVoice || !ttsSpeed) && msg.agentId && msg.agentId !== 'wake-word-summon-listener') {
           try {
             const agentService = container.resolve(AgentManagementService);
             const agent = await agentService.getAgent(msg.agentId);
             if (agent?.providerSettings) {
               ttsVoice = ttsVoice || agent.providerSettings.ttsVoice;
               ttsSpeed = ttsSpeed ?? agent.providerSettings.ttsSpeed;
-              console.log(`🎤 [VoiceWS] Agent TTS config: voice=${ttsVoice}, speed=${ttsSpeed}`);
+              voiceLog(`🎤 [VoiceWS] Agent TTS config: voice=${ttsVoice}, speed=${ttsSpeed}`);
             }
           } catch (err) {
             console.warn(`⚠️ [VoiceWS] Failed to get agent TTS settings:`, err);
@@ -773,28 +805,47 @@ class VoiceWebSocketService {
           }
         }
 
-        // ─── Wake Word Mode (always on for voice) ─────────────────────────────
-        // Voice mode always uses wake word detection to filter noise
-        // Use wake words from config - this should be set by the UI from agent settings
-        const newWakeWords = session.config.wakeWords?.length
-          ? session.config.wakeWords
-          : this.buildDefaultWakeWords(session.config.agentName);
-        const wakeWordsChanged = JSON.stringify(session.wakeWords) !== JSON.stringify(newWakeWords);
-        session.wakeWordEnabled = true; // Always enabled for voice mode
-        session.wakeWords = newWakeWords;
-        session.awaitingWakeWord = true; // Start awaiting wake word - ignore speech until wake word detected
-
-        if (wakeWordsChanged || !session.wakeWordTranscribeInterval) {
-          // Start/restart wake word listening
+        // ─── Wake Word Mode (always on for voice unless disabled) ──────────────
+        const disableWakeWord = msg.disableWakeWord === true;
+        if (disableWakeWord) {
           console.log(
-            `👂 [VoiceWS] Voice mode active - awaitingWakeWord: ${session.awaitingWakeWord}, agentName: "${session.config.agentName}", wakeWords: ${session.wakeWords.join(', ')}`
+            `🎤 [VoiceWS] Config: disableWakeWord=true, agentName="${session.config.agentName ?? ''}", wakeWords=none`
           );
-          this.startWakeWordListening(session);
+          session.wakeWordEnabled = false;
+          session.awaitingWakeWord = false;
+          session.wakeWords = [];
+          this.stopWakeWordListening(session);
           this.sendJson(session.ws, {
             type: 'wake_word_listening',
-            active: true,
-            wakeWords: session.wakeWords,
+            active: false,
+            wakeWords: [],
           });
+        } else {
+          // Voice mode always uses wake word detection to filter noise
+          // Use wake words from config - this should be set by the UI from agent settings
+          const newWakeWords = session.config.wakeWords?.length
+            ? session.config.wakeWords
+            : this.buildDefaultWakeWords(session.config.agentName);
+          const wakeWordsChanged = JSON.stringify(session.wakeWords) !== JSON.stringify(newWakeWords);
+          voiceLog(
+            `🎤 [VoiceWS] Config: disableWakeWord=false, agentName="${session.config.agentName ?? ''}", wakeWords=${newWakeWords.join(', ')}`
+          );
+          session.wakeWordEnabled = true; // Always enabled for voice mode
+          session.wakeWords = newWakeWords;
+          session.awaitingWakeWord = true; // Start awaiting wake word - ignore speech until wake word detected
+
+          if (wakeWordsChanged || !session.wakeWordTranscribeInterval) {
+            // Start/restart wake word listening
+            voiceLog(
+              `👂 [VoiceWS] Voice mode active - awaitingWakeWord: ${session.awaitingWakeWord}, agentName: "${session.config.agentName}", wakeWords: ${session.wakeWords.join(', ')}`
+            );
+            this.startWakeWordListening(session);
+            this.sendJson(session.ws, {
+              type: 'wake_word_listening',
+              active: true,
+              wakeWords: session.wakeWords,
+            });
+          }
         }
 
         this.chatSessionIndex.set(session.config.sessionId, session.id);
@@ -1222,6 +1273,28 @@ class VoiceWebSocketService {
       }
     }
 
+    const now = Date.now();
+
+    // ─── Standard VAD (no wake word) ────────────────────────────────────────
+    if (!session.wakeWordEnabled) {
+      if (isSpeech) {
+        if (!session.isSpeaking) {
+          session.isSpeaking = true;
+          session.speechStartTime = now;
+          session.lastSpeechTime = now;
+          session.peakEnergy = energy;
+          session.audioBuffer = [];
+          session.totalAudioBytes = 0;
+          this.startSilenceCheck(session);
+          this.sendJson(session.ws, { type: 'vad_start', timestamp: Date.now() });
+        }
+        session.audioBuffer.push(decryptedData);
+        session.totalAudioBytes += decryptedData.length;
+        session.lastSpeechTime = now;
+      }
+      return;
+    }
+
     // ─── VAD-based Wake Word Detection ──────────────────────────────────────
     // Instead of fixed intervals, use VAD to detect complete utterances:
     // 1. Keep a pre-speech buffer (last ~250ms before speech)
@@ -1229,8 +1302,6 @@ class VoiceWebSocketService {
     // 3. When silence detected after speech, transcribe complete utterance
     // 4. Check for wake word in transcription
     // 5. After processing, pause listening briefly to avoid continuous TV transcription
-    const now = Date.now();
-
     // Debug logging for wake word state (every 50 frames = ~3.2 seconds)
     if (session.frameCount && session.frameCount % 50 === 0) {
       const canCapture =
@@ -1368,7 +1439,7 @@ class VoiceWebSocketService {
         // Require 85% drop (ratio < 0.15) instead of 70% for less aggressive cutoff
         const energyDropRatio =
           session.wakeWordPeakEnergy > 0 ? energy / session.wakeWordPeakEnergy : 1;
-        const ENERGY_DROP_THRESHOLD = 0.15; // Require 85% energy drop (was 0.3 = 70%)
+        const ENERGY_DROP_THRESHOLD = 0.08; // Require 92% energy drop for more conservative cutoff
         const MIN_SUSTAINED_DROP_MS = WAKE_WORD_MIN_SUSTAINED_DROP_MS;
 
         const isDropped = energyDropRatio < ENERGY_DROP_THRESHOLD && session.wakeWordPeakEnergy > 0.01;
@@ -1480,7 +1551,7 @@ class VoiceWebSocketService {
       // Require 85% drop (ratio < 0.15) instead of 70% for less aggressive cutoff
       const currentEnergy = session.lastEnergy ?? 0;
       const energyDropRatio = session.peakEnergy > 0 ? currentEnergy / session.peakEnergy : 1;
-      const ENERGY_DROP_THRESHOLD = 0.15; // Require 85% energy drop (was 0.3 = 70%)
+      const ENERGY_DROP_THRESHOLD = 0.08; // Require 92% energy drop for more conservative cutoff
       const MIN_SUSTAINED_DROP_MS = 1000; // Drop must persist for 1s
 
       const isDropped = energyDropRatio < ENERGY_DROP_THRESHOLD && session.peakEnergy > 0.01;
@@ -2121,9 +2192,37 @@ class VoiceWebSocketService {
         if (result.data?.text) {
           transcription = result.data.text.trim();
         } else if (result.error) {
-          this.sendJson(session.ws, { type: 'error', message: result.error });
-          session.isProcessing = false;
-          return;
+          const shouldFallback =
+            result.error.includes('timeout') ||
+            result.error.includes('Server process exited') ||
+            result.error.includes('Failed to send request');
+          if (shouldFallback) {
+            const tempDir = os.tmpdir();
+            const timestamp = Date.now();
+            const chatSessionId = session.config.sessionId || session.id;
+            const fallbackPath = path.join(
+              tempDir,
+              `voice-ws-fallback-${chatSessionId}-${timestamp}.wav`
+            );
+            writeWavFile(fallbackPath, normalizedAudio, session.config.sampleRate || SAMPLE_RATE);
+            const fallbackResult = await transcribeAudio(fallbackPath, transcribeOptions);
+            if (fallbackResult.data?.text) {
+              transcription = fallbackResult.data.text.trim();
+            } else if (fallbackResult.error) {
+              this.sendJson(session.ws, { type: 'error', message: fallbackResult.error });
+              session.isProcessing = false;
+              return;
+            }
+            try {
+              fs.unlinkSync(fallbackPath);
+            } catch {
+              // Ignore cleanup failures.
+            }
+          } else {
+            this.sendJson(session.ws, { type: 'error', message: result.error });
+            session.isProcessing = false;
+            return;
+          }
         }
       }
 
@@ -2993,7 +3092,6 @@ class VoiceWebSocketService {
     session.wakeWordSpeechStartTime = null;
     session.wakeWordPreSpeechBuffer = [];
 
-    console.log(`👂 [WakeWord] Started VAD-based listening for: ${session.wakeWords.join(', ')}`);
     voiceLog(`👂 [WakeWord] Started listening for: ${session.wakeWords.join(', ')}`);
   }
 

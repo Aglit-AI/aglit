@@ -79,13 +79,11 @@ const normalizeSummary = (
   activeEntry?: { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
 ) => {
   const pausedAction = normalizePausedAction(conversation.pausedAction ?? undefined);
-  const hasPendingApproval = activeEntry?.hasPendingApproval ?? conversation.hasPendingApproval ?? false;
+  const hasPendingApproval = activeEntry?.hasPendingApproval ?? false;
 
   let status: 'active' | 'paused' | 'completed' = 'completed';
   if (activeEntry?.status === 'active') {
     status = hasPendingApproval ? 'paused' : 'active';
-  } else if (conversation.status) {
-    status = conversation.status;
   }
 
   const sanitizedTitle =
@@ -98,6 +96,9 @@ const normalizeSummary = (
 
   // Extract toolExecutionCount from toolExecutions array
   const toolExecutionCount = conversation.toolExecutions?.length ?? 0;
+
+  // Check if any tool execution has an error
+  const hasErrors = (conversation.toolExecutions ?? []).some((te: any) => te.isError === true);
 
   // Extract preview from first user message
   const preview = conversation.messages
@@ -112,7 +113,7 @@ const normalizeSummary = (
     lastActivity: toIsoString(conversation.lastActivity) ?? new Date().toISOString(),
     messageCount,
     toolExecutionCount,
-    hasErrors: conversation.hasErrors ?? false,
+    hasErrors,
     ...(hasPendingApproval ? { hasPendingApproval } : {}),
     ...(pausedAction ? { pausedAction } : {}),
     ...(preview ? { preview } : {}),
@@ -255,8 +256,10 @@ export class ChatHistoryTool extends BaseTool {
         : 50;
     const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
 
-    // Debug: Collect summaries and log what we're getting
-    const debugSummaries: Array<{ id: string; title: string; messageCount: number; toolExecutionCount: number; preview?: string }> = [];
+    // Filter function - remove truly empty sessions
+    const shouldIncludeSession = (summary: any): boolean => {
+      return summary.messageCount > 0 || summary.toolExecutionCount > 0;
+    };
 
     const activeSessions = getActiveProviderInvocations();
     const activeSessionMap = new Map<
@@ -297,7 +300,7 @@ export class ChatHistoryTool extends BaseTool {
       fetchedTotal = result.totalCount;
       lastScanTime = result.lastScanTime;
 
-      // Normalize without filtering - just collect everything
+      // Normalize and filter out empty sessions
       for (const conversation of result.conversations) {
         const id = (conversation as any).id;
         if (seenIds.has(id)) {
@@ -306,17 +309,13 @@ export class ChatHistoryTool extends BaseTool {
         seenIds.add(id);
 
         const summary = normalizeSummary(conversation as SessionConversation, activeSessionMap.get(id));
-        allSummaries.push(summary);
-        debugSummaries.push({
-          id: summary.id,
-          title: summary.title,
-          messageCount: summary.messageCount,
-          toolExecutionCount: summary.toolExecutionCount,
-          preview: summary.preview,
-        });
 
-        if (allSummaries.length >= requestedLimit) {
-          break;
+        // Only include sessions that have messages or tool executions
+        if (shouldIncludeSession(summary)) {
+          allSummaries.push(summary);
+          if (allSummaries.length >= requestedLimit) {
+            break;
+          }
         }
       }
 
@@ -326,7 +325,7 @@ export class ChatHistoryTool extends BaseTool {
       }
     }
 
-    console.log(`[chat-history-tool] Loaded ${allSummaries.length} summaries:`, debugSummaries);
+    console.log(`[chat-history-tool] Loaded ${allSummaries.length} summaries`);
 
     const filteredSummaries = allSummaries.slice(0, requestedLimit);
     const hasMore = seenIds.size < fetchedTotal;

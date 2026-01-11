@@ -1073,7 +1073,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         break;
       case 'typescript':
       case 'ts':
-        shellCommand = `npx ts-node ${escapeArg(normalizedRelativePath)}`;
+        shellCommand = `node --experimental-strip-types ${escapeArg(normalizedRelativePath)}`;
         break;
       default: {
         const defaultTarget = normalizedRelativePath.startsWith('.')

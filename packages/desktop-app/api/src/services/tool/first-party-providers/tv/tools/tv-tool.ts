@@ -203,29 +203,43 @@ const buildControlCenterSelectScript = (sectionLabel: string, targetName: string
         end if
         delay 0.2
         set targetFound to false
+        set targetElement to missing value
         repeat with winItem in windows
-          if exists (first UI element of winItem whose title contains "${escapedTarget}") then
-            click (first UI element of winItem whose title contains "${escapedTarget}")
-            set targetFound to true
-            exit repeat
-          end if
-          if exists (first UI element of winItem whose description contains "${escapedTarget}") then
-            click (first UI element of winItem whose description contains "${escapedTarget}")
-            set targetFound to true
-            exit repeat
-          end if
           if exists (first checkbox of winItem whose title contains "${escapedTarget}") then
-            click (first checkbox of winItem whose title contains "${escapedTarget}")
+            set targetElement to (first checkbox of winItem whose title contains "${escapedTarget}")
+            set targetFound to true
+            exit repeat
+          end if
+          if exists (first checkbox of winItem whose description contains "${escapedTarget}") then
+            set targetElement to (first checkbox of winItem whose description contains "${escapedTarget}")
             set targetFound to true
             exit repeat
           end if
           if exists (first button of winItem whose title contains "${escapedTarget}") then
-            click (first button of winItem whose title contains "${escapedTarget}")
+            set targetElement to (first button of winItem whose title contains "${escapedTarget}")
+            set targetFound to true
+            exit repeat
+          end if
+          if exists (first button of winItem whose description contains "${escapedTarget}") then
+            set targetElement to (first button of winItem whose description contains "${escapedTarget}")
+            set targetFound to true
+            exit repeat
+          end if
+          if exists (first UI element of winItem whose title contains "${escapedTarget}") then
+            set targetElement to (first UI element of winItem whose title contains "${escapedTarget}")
+            set targetFound to true
+            exit repeat
+          end if
+          if exists (first UI element of winItem whose description contains "${escapedTarget}") then
+            set targetElement to (first UI element of winItem whose description contains "${escapedTarget}")
             set targetFound to true
             exit repeat
           end if
         end repeat
         if targetFound is false then error "AirPlay target not found"
+        if targetElement is not missing value then
+          click targetElement
+        end if
         key code 53
       end tell
     end tell
@@ -1241,16 +1255,19 @@ export class TvTool {
     if (!targetName) {
       return buildErrorResponse('targetName is required for airplay_mirror.');
     }
+    const resolved = await this.resolveAirplayTarget(targetName);
     const mode = args.mode ? String(args.mode).toLowerCase() : 'toggle';
     const result = await this.runAppleScript(
-      buildControlCenterSelectScript('Screen Mirroring', targetName)
+      buildControlCenterSelectScript('Screen Mirroring', resolved.targetName)
     );
-    return buildTextResponse(`AirPlay mirroring toggled for ${targetName}.`, {
+    return buildTextResponse(`AirPlay mirroring toggled for ${resolved.targetName}.`, {
       action: 'airplay_mirror',
       success: true,
-      targetName,
+      targetName: resolved.targetName,
       mode,
       message: result,
+      candidates: resolved.candidates,
+      match: resolved.match,
     });
   }
 
@@ -1263,21 +1280,25 @@ export class TvTool {
       return buildErrorResponse('url is required for airplay_media.');
     }
     const targetName = args.targetName ? String(args.targetName).trim() : '';
+    const resolved = targetName ? await this.resolveAirplayTarget(targetName) : null;
 
     await execFileAsync('open', [url]);
 
     let routeResult: string | undefined;
-    if (targetName) {
-      routeResult = await this.runAppleScript(buildControlCenterSelectScript('Sound', targetName));
+    if (resolved) {
+      routeResult = await this.runAppleScript(
+        buildControlCenterSelectScript('Sound', resolved.targetName)
+      );
     }
 
     return buildTextResponse('AirPlay media launch attempted.', {
       action: 'airplay_media',
       success: true,
       url,
-      targetName: targetName || undefined,
+      targetName: resolved?.targetName || undefined,
       message: routeResult,
       note: 'AirPlay routing uses Control Center UI automation and may require Accessibility permissions.',
+      ...(resolved ? { candidates: resolved.candidates, match: resolved.match } : {}),
     });
   }
 
@@ -1286,6 +1307,34 @@ export class TvTool {
       timeout: 10000,
     });
     return (result.stdout || result.stderr || '').trim();
+  }
+
+  private async resolveAirplayTarget(targetName: string): Promise<{
+    targetName: string;
+    candidates: string[];
+    match: 'exact' | 'contains' | 'fallback' | 'none';
+  }> {
+    const trimmed = targetName.trim();
+    const candidates = await this.discoverAirplayMdns(800);
+    const names = Array.from(
+      new Set(
+        candidates
+          .map(device => device.airplayName || device.name)
+          .filter((name): name is string => Boolean(name && name.trim()))
+      )
+    );
+    if (names.length === 0) {
+      return { targetName: trimmed, candidates: [], match: 'none' };
+    }
+    const exact = names.find(name => name.toLowerCase() === trimmed.toLowerCase());
+    if (exact) {
+      return { targetName: exact, candidates: names, match: 'exact' };
+    }
+    const contains = names.find(name => name.toLowerCase().includes(trimmed.toLowerCase()));
+    if (contains) {
+      return { targetName: contains, candidates: names, match: 'contains' };
+    }
+    return { targetName: trimmed, candidates: names, match: 'fallback' };
   }
 
   private async debugMdns(): Promise<CallToolResult> {

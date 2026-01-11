@@ -64,3 +64,8 @@ pnpm run lint
 # Run tests
 pnpm run test
 ```
+
+## Dev Workflow Notes (Agents)
+
+- **Avoid full Electron restarts for types-only changes**: `pnpm --filter @aglit-ai/types run build` (or `build:watch`) refreshes types for editors/TS without restarting the app.
+- **API HMR scope**: router and tool module changes hot-swap; changes under `api/src/services/**` now trigger a services reboot (no full Electron restart).

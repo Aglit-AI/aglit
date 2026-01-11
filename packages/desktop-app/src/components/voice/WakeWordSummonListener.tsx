@@ -1,13 +1,22 @@
+/**
+ * WakeWordSummonListener
+ *
+ * Listens for wake words via the singleton voice service and summons
+ * the appropriate agent overlay when a wake word is detected.
+ *
+ * Uses the centralized voiceServiceStore for audio capture - does NOT
+ * create its own WebSocket connection.
+ */
+
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { typedApi } from '@/api/desktop-api';
-import { useAudioRecorder, type VoiceEvent } from '@/hooks/useAudioRecorder';
 import { useToast } from '@/hooks/useToast';
 import { useAgentStore, type Agent } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useVoiceSessionStore } from '@/stores/voiceSessionStore';
+import { useVoiceServiceStore, type VoiceEvent } from '@/stores/voiceServiceStore';
 
-const LISTENER_SESSION_ID = 'wake-word-summon-listener';
 const SUMMON_COOLDOWN_MS = 8000;
 
 const LUCAS_FUZZY_PATTERNS = new Set([
@@ -90,6 +99,27 @@ export function WakeWordSummonListener() {
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
 
+  // Voice service store
+  const startCapture = useVoiceServiceStore(state => state.startCapture);
+  const stopCapture = useVoiceServiceStore(state => state.stopCapture);
+  const subscribe = useVoiceServiceStore(state => state.subscribe);
+  const connectionState = useVoiceServiceStore(state => state.connectionState);
+  const isCapturing = useVoiceServiceStore(state => state.isCapturing);
+  const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
+  const setInteractiveLearningEnabled = useVoiceServiceStore(
+    state => state.setInteractiveLearningEnabled
+  );
+  const registerConnectionReason = useVoiceServiceStore(
+    state => state.registerConnectionReason
+  );
+  const unregisterConnectionReason = useVoiceServiceStore(
+    state => state.unregisterConnectionReason
+  );
+
+  // Check if a real voice session is active (not this listener)
+  const hasActiveVoiceSession = activeAgentId !== null && activeAgentId !== 'wake-word-summon-listener';
+
+  // Build wake word data from agents
   const wakeWordData = useMemo(() => {
     const wakeWordToAgents = new Map<string, WakeWordAgent[]>();
     const lucasAgents: WakeWordAgent[] = [];
@@ -212,7 +242,6 @@ export function WakeWordSummonListener() {
         }
 
         // Set dispatched flag to prevent intro phrase from playing
-        // Note: The message is now passed directly via IPC instead of store sync
         if (summonMessage) {
           const voiceSessionStore = useVoiceSessionStore.getState();
           voiceSessionStore.setWakeWordMessageDispatched(init.sessionId, true);
@@ -222,9 +251,7 @@ export function WakeWordSummonListener() {
         if (avatarMode?.enable) {
           const result = await avatarMode.enable(target.id, init.sessionId, 'voice', {
             agentName: target.name ?? undefined,
-            // Skip intro phrase when there's a summon message - user already spoke
             skipIntroPhrase: Boolean(summonMessage),
-            // Pass message directly via IPC to avoid store sync timing issues
             summonMessage: summonMessage || undefined,
           });
           if (result?.success !== true) {
@@ -248,62 +275,132 @@ export function WakeWordSummonListener() {
     [debugEnabled, isDesktop, isOverlayWindow, resolveAgentForWakeWord, showErrorToast, wakeWordSummonEnabled]
   );
 
-  const {
-    recordingState,
-    startRecording,
-    stopRecording,
-    disconnectWebSocket,
-    isWebSocketConnected,
-    error,
-  } = useAudioRecorder({
-    sessionId: LISTENER_SESSION_ID,
-    agentId: 'root-agent',
-    agentName: undefined, // Don't set - canonical wake word comes from wakeWords list
-    serverLoop: false,
-    enableIntentClassification: false,
-    wakeWords: wakeWordData.wakeWords,
-    disabled:
-      (!wakeWordSummonEnabled && !interactiveLearningEnabled) || !isDesktop || isOverlayWindow,
-    onEvent: (event: VoiceEvent) => {
-      if (event.type === 'wake_word_detected') {
-        void handleWakeWordDetected(event.wakeWord, event.text);
-      } else if (event.type === 'wake_word_listening' && debugEnabled) {
-        console.log('[WakeWordSummon] Listening for wake words:', event.wakeWords);
-      }
-    },
-  });
-
-  const shouldListen =
-    (wakeWordSummonEnabled || interactiveLearningEnabled) &&
-    isDesktop &&
-    !isOverlayWindow &&
-    (interactiveLearningEnabled || wakeWordData.wakeWords.length > 0);
-
+  // Register connection reasons based on enabled features
+  // This auto-connects/disconnects the voice service based on active reasons
   useEffect(() => {
-    if (!shouldListen) {
-      if (recordingState !== 'idle') {
-        void stopRecording();
+    if (!isDesktop || isOverlayWindow) return;
+
+    // Register wake word summon reason if enabled and we have wake words
+    const shouldRegister = wakeWordSummonEnabled && wakeWordData.wakeWords.length > 0;
+    if (shouldRegister) {
+      registerConnectionReason('wakeWordSummon');
+    }
+
+    return () => {
+      // Only unregister if we registered
+      if (shouldRegister) {
+        unregisterConnectionReason('wakeWordSummon');
       }
-      if (isWebSocketConnected) {
-        disconnectWebSocket();
+    };
+  }, [wakeWordSummonEnabled, wakeWordData.wakeWords.length, isDesktop, isOverlayWindow, registerConnectionReason, unregisterConnectionReason]);
+
+  // Register interactive learning connection reason separately
+  useEffect(() => {
+    if (!isDesktop || isOverlayWindow) return;
+
+    const shouldRegister = interactiveLearningEnabled;
+    if (shouldRegister) {
+      registerConnectionReason('interactiveLearning');
+    }
+
+    return () => {
+      // Only unregister if we registered
+      if (shouldRegister) {
+        unregisterConnectionReason('interactiveLearning');
+      }
+    };
+  }, [interactiveLearningEnabled, isDesktop, isOverlayWindow, registerConnectionReason, unregisterConnectionReason]);
+
+  // Subscribe to voice service for wake word events
+  useEffect(() => {
+    const shouldListen =
+      (wakeWordSummonEnabled || interactiveLearningEnabled) &&
+      isDesktop &&
+      !isOverlayWindow &&
+      (interactiveLearningEnabled || wakeWordData.wakeWords.length > 0);
+
+    if (!shouldListen) {
+      return;
+    }
+
+    // Update interactive learning setting in voice service
+    setInteractiveLearningEnabled(interactiveLearningEnabled);
+
+    // Subscribe this component as a "summon listener" - not a full agent session
+    // Wake words are aggregated from all agents
+    const unsubscribe = subscribe({
+      agentId: 'wake-word-summon-listener',
+      sessionId: 'wake-word-summon-listener',
+      wakeWords: wakeWordData.wakeWords,
+      serverLoop: false, // Don't process - just detect and summon
+      onEvent: (event: VoiceEvent) => {
+        if (event.type === 'wake_word_detected') {
+          void handleWakeWordDetected(event.wakeWord, event.text);
+        } else if (event.type === 'wake_word_listening' && debugEnabled) {
+          console.log('[WakeWordSummon] Listening for wake words:', event.wakeWords);
+        }
+      },
+    });
+
+    return unsubscribe;
+  }, [
+    wakeWordSummonEnabled,
+    interactiveLearningEnabled,
+    isDesktop,
+    isOverlayWindow,
+    wakeWordData.wakeWords,
+    subscribe,
+    setInteractiveLearningEnabled,
+    handleWakeWordDetected,
+    debugEnabled,
+  ]);
+
+  // Start/stop audio capture based on connection state and active voice sessions
+  // Note: Connection is now handled by connection reasons (auto-connect when reason registered)
+  useEffect(() => {
+    const shouldListen =
+      (wakeWordSummonEnabled || interactiveLearningEnabled) &&
+      isDesktop &&
+      !isOverlayWindow &&
+      (interactiveLearningEnabled || wakeWordData.wakeWords.length > 0);
+
+    if (!shouldListen) {
+      return;
+    }
+
+    // If there's an active voice session (overlay is handling audio), pause our capture
+    // The active session will handle audio capture and we'll just listen for events
+    if (hasActiveVoiceSession) {
+      if (isCapturing) {
+        console.log('[WakeWordSummon] Pausing capture - voice session active:', activeAgentId);
+        stopCapture();
       }
       return;
     }
 
-    if (recordingState === 'idle') {
-      startRecording().catch(err => {
-        console.warn('[WakeWordSummon] Failed to start recording:', err);
+    // Start capture when connected (connection happens automatically via connection reasons)
+    if (connectionState === 'connected' && !isCapturing) {
+      console.log('[WakeWordSummon] Starting capture - no active voice session');
+      startCapture().catch(err => {
+        console.warn('[WakeWordSummon] Failed to start capture:', err);
       });
     }
   }, [
-    shouldListen,
-    recordingState,
-    startRecording,
-    stopRecording,
-    disconnectWebSocket,
-    isWebSocketConnected,
+    wakeWordSummonEnabled,
+    interactiveLearningEnabled,
+    isDesktop,
+    isOverlayWindow,
+    wakeWordData.wakeWords.length,
+    connectionState,
+    isCapturing,
+    hasActiveVoiceSession,
+    activeAgentId,
+    startCapture,
+    stopCapture,
   ]);
 
+  // Show errors
+  const error = useVoiceServiceStore(state => state.error);
   useEffect(() => {
     if (!error || (!wakeWordSummonEnabled && !interactiveLearningEnabled)) {
       return;

@@ -1,0 +1,909 @@
+/**
+ * Singleton Voice Service Store
+ *
+ * Manages a SINGLE WebSocket connection for the entire app.
+ * All voice functionality (wake word detection, transcription, TTS)
+ * flows through this single connection.
+ *
+ * Routing logic:
+ * 1. Wake word detected → find matching agent(s)
+ * 2. If multiple agents match → route to frontmost window's agent
+ * 3. Route transcription to that agent's session
+ */
+
+import { create } from 'zustand';
+import { subscribeWithSelector } from 'zustand/middleware';
+import { chatAPI } from '../api/chat-api';
+import { getRemoteSessionToken, getAccessTokenFromCookie } from '../config/api';
+import { encryptBinary, decryptBinary, isE2EEncryptionReady } from '../utils/requestEncryption';
+
+// Re-export types for consumers
+export type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
+import type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
+
+/**
+ * Reasons why the voice service should be connected.
+ * The service connects when any reason is active, disconnects when none are.
+ */
+export type ConnectionReason = 'interactiveLearning' | 'wakeWordSummon' | 'voiceChat';
+
+interface AgentSubscription {
+  agentId: string;
+  agentName?: string;
+  sessionId: string;
+  wakeWords: string[];
+  serverLoop: boolean;
+  /** Callback when this agent should handle a transcription */
+  onTranscription?: (text: string, speakers?: SpeakerSegment[]) => void;
+  /** Callback for voice events routed to this agent */
+  onEvent?: (event: VoiceEvent) => void;
+  /** Callback for TTS audio */
+  onTTSAudio?: (audioData: ArrayBuffer) => void;
+}
+
+interface VoiceServiceState {
+  // Connection state
+  connectionState: ConnectionState;
+  error: string | null;
+
+  // Connection reasons - service connects when any reason is active
+  connectionReasons: Set<ConnectionReason>;
+
+  // Audio state
+  isCapturing: boolean;
+  audioLevel: number;
+  isSpeaking: boolean;
+  isTTSPlaying: boolean;
+
+  // Current active session (which agent is handling commands)
+  activeAgentId: string | null;
+  activeSessionId: string | null;
+
+  // Subscribed agents (multiple can subscribe, routing determines which handles)
+  subscriptions: Map<string, AgentSubscription>;
+
+  // Settings
+  interactiveLearningEnabled: boolean;
+  sampleRate: number;
+
+  // Actions
+  connect: () => Promise<void>;
+  disconnect: () => void;
+  startCapture: (deviceId?: string) => Promise<void>;
+  stopCapture: () => void;
+  subscribe: (subscription: AgentSubscription) => () => void;
+  unsubscribe: (agentId: string) => void;
+  setActiveAgent: (agentId: string, sessionId: string) => void;
+  clearActiveAgent: () => void;
+  sendTextMessage: (text: string, agentId: string, sessionId: string) => void;
+  setTTSPlaying: (playing: boolean) => void;
+  setInteractiveLearningEnabled: (enabled: boolean) => void;
+
+  // Connection reason management - auto connects/disconnects based on active reasons
+  registerConnectionReason: (reason: ConnectionReason) => void;
+  unregisterConnectionReason: (reason: ConnectionReason) => void;
+  hasConnectionReason: (reason: ConnectionReason) => boolean;
+
+  // Internal
+  _ws: WebSocket | null;
+  _mediaStream: MediaStream | null;
+  _audioContext: AudioContext | null;
+  _workletNode: AudioWorkletNode | null;
+  _analyser: AnalyserNode | null;
+  _animationFrame: number | null;
+  _workletBlobUrl: string | null;
+  _e2eEnabled: boolean;
+  _shouldReconnect: boolean;
+  _reconnectAttempts: number;
+  _reconnectTimeout: NodeJS.Timeout | null;
+  _ttsStartTime: number;
+  _ttsEndTime: number;
+  _ttsNoiseFloor: number;
+  _bargeInSent: boolean;
+  _bargeInSpeechStart: number | null;
+  _handleVoiceEvent: (msg: VoiceEvent) => void;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const MAX_RECONNECT_ATTEMPTS = 5;
+const RECONNECT_DELAY_MS = 1000;
+const BARGE_IN_GRACE_PERIOD_MS = 400;
+const BARGE_IN_MIN_ENERGY = 0.012;
+const BARGE_IN_MIN_SUSTAIN_MS = 450;
+const TTS_SEND_MIN_ENERGY = 0.003;
+const TTS_NOISE_FLOOR_ALPHA = 0.08;
+const TTS_NOISE_FLOOR_HEADROOM = 0.002;
+const TTS_SEND_NOISE_MARGIN = 0.0035;
+const BARGE_IN_NOISE_MARGIN = 0.006;
+const POST_TTS_SILENCE_MIN_ENERGY = 0.008;
+const POST_TTS_SILENCE_MS = 400;
+
+// Audio worklet processor code
+const AUDIO_WORKLET_CODE = `
+class PCMProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.bufferSize = 2048;
+    this.buffer = new Float32Array(this.bufferSize);
+    this.bufferIndex = 0;
+  }
+
+  process(inputs, outputs, parameters) {
+    const input = inputs[0];
+    if (!input || !input[0]) return true;
+
+    const inputChannel = input[0];
+
+    for (let i = 0; i < inputChannel.length; i++) {
+      this.buffer[this.bufferIndex++] = inputChannel[i];
+
+      if (this.bufferIndex >= this.bufferSize) {
+        const pcmData = new Int16Array(this.bufferSize);
+        for (let j = 0; j < this.bufferSize; j++) {
+          const s = Math.max(-1, Math.min(1, this.buffer[j]));
+          pcmData[j] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+        }
+
+        this.port.postMessage(pcmData.buffer, [pcmData.buffer]);
+        this.buffer = new Float32Array(this.bufferSize);
+        this.bufferIndex = 0;
+      }
+    }
+
+    return true;
+  }
+}
+
+registerProcessor('pcm-processor', PCMProcessor);
+`;
+
+// Lucas fuzzy patterns for wake word matching
+const LUCAS_FUZZY_PATTERNS = new Set([
+  'lucas', 'lukas', 'luke', 'luca', 'hey lucas', 'hey lukas', 'hey luke',
+  'look us', 'look as', 'lucas,', 'can you kiss', 'dukka', 'duka',
+  'nuka', 'ducas', 'lookas',
+]);
+
+// ─── Helper Functions ─────────────────────────────────────────────────────────
+
+function computePcmEnergy(pcmData: Int16Array): number {
+  let sumSquares = 0;
+  for (let i = 0; i < pcmData.length; i++) {
+    const sample = pcmData[i] / 32768;
+    sumSquares += sample * sample;
+  }
+  return Math.sqrt(sumSquares / pcmData.length);
+}
+
+function getWebSocketUrl(): string {
+  const context = chatAPI.getContext();
+  const streamUrl = chatAPI.getActiveSessionsStreamUrl();
+
+  const baseUrl = streamUrl.startsWith('http')
+    ? new URL(streamUrl)
+    : new URL(streamUrl, window.location.origin);
+
+  const protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+
+  let wsPath = '/voice/ws';
+  if (context === 'user-remote') {
+    wsPath = '/remote-access/user/api/voice/ws';
+  } else if (context === 'public-remote') {
+    wsPath = '/remote-access/public/api/voice/ws';
+  }
+
+  const queryParams = new URLSearchParams();
+  if (context === 'user-remote' || context === 'public-remote') {
+    const sessionToken = getRemoteSessionToken();
+    if (sessionToken) {
+      queryParams.set('remoteSession', sessionToken);
+    }
+    const accessToken = getAccessTokenFromCookie();
+    if (accessToken) {
+      queryParams.set('token', accessToken);
+    }
+  }
+
+  const queryString = queryParams.toString();
+  return `${protocol}//${baseUrl.host}${wsPath}${queryString ? '?' + queryString : ''}`;
+}
+
+function normalizeWakeWord(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function matchWakeWord(text: string, wakeWords: string[]): string | null {
+  const lowerText = text.toLowerCase();
+
+  for (const wakeWord of wakeWords) {
+    const normalized = normalizeWakeWord(wakeWord);
+    if (lowerText.includes(normalized)) {
+      return wakeWord;
+    }
+  }
+
+  // Check Lucas fuzzy patterns if any wake word contains "lucas"
+  const hasLucasWakeWord = wakeWords.some(w => normalizeWakeWord(w).includes('lucas'));
+  if (hasLucasWakeWord) {
+    for (const pattern of LUCAS_FUZZY_PATTERNS) {
+      if (lowerText.includes(pattern)) {
+        return pattern;
+      }
+    }
+  }
+
+  return null;
+}
+
+// ─── Store ────────────────────────────────────────────────────────────────────
+
+export const useVoiceServiceStore = create<VoiceServiceState>()(
+  subscribeWithSelector((set, get) => ({
+    // Initial state
+    connectionState: 'disconnected',
+    error: null,
+    connectionReasons: new Set<ConnectionReason>(),
+    isCapturing: false,
+    audioLevel: 0,
+    isSpeaking: false,
+    isTTSPlaying: false,
+    activeAgentId: null,
+    activeSessionId: null,
+    subscriptions: new Map(),
+    interactiveLearningEnabled: false,
+    sampleRate: 16000,
+
+    // Internal refs (not reactive)
+    _ws: null,
+    _mediaStream: null,
+    _audioContext: null,
+    _workletNode: null,
+    _analyser: null,
+    _animationFrame: null,
+    _workletBlobUrl: null,
+    _e2eEnabled: false,
+    _shouldReconnect: false,
+    _reconnectAttempts: 0,
+    _reconnectTimeout: null,
+    _ttsStartTime: 0,
+    _ttsEndTime: 0,
+    _ttsNoiseFloor: 0,
+    _bargeInSent: false,
+    _bargeInSpeechStart: null,
+
+    // ─── Actions ──────────────────────────────────────────────────────────────
+
+    connect: async () => {
+      const state = get();
+      if (state._ws?.readyState === WebSocket.OPEN) {
+        console.log('🎤 [VoiceService] Already connected');
+        return;
+      }
+      if (state._ws?.readyState === WebSocket.CONNECTING) {
+        console.log('🎤 [VoiceService] Already connecting');
+        return;
+      }
+
+      set({ connectionState: 'connecting', error: null });
+
+      try {
+        // Check E2E encryption
+        const context = chatAPI.getContext();
+        let e2eEnabled = false;
+        if (context === 'user-remote' || context === 'public-remote') {
+          e2eEnabled = await isE2EEncryptionReady();
+        }
+
+        const wsUrl = getWebSocketUrl();
+        console.log('🎤 [VoiceService] Connecting to:', wsUrl);
+
+        const ws = new WebSocket(wsUrl);
+        ws.binaryType = 'arraybuffer';
+
+        await new Promise<void>((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            ws.close();
+            reject(new Error('Connection timeout'));
+          }, 5000);
+
+          ws.onopen = () => {
+            clearTimeout(timeout);
+            resolve();
+          };
+
+          ws.onerror = () => {
+            clearTimeout(timeout);
+            reject(new Error('Connection failed'));
+          };
+        });
+
+        // Don't send initial config here - wait for subscribe() to send it
+        // This ensures config is sent with proper wake words from subscriptions
+        // If there are existing subscriptions, send config now
+        if (state.subscriptions.size > 0) {
+          const allWakeWords = Array.from(state.subscriptions.values())
+            .flatMap(sub => sub.wakeWords);
+          const uniqueWakeWords = [...new Set(allWakeWords)];
+
+          // Find the primary subscription (prefer serverLoop=true)
+          const primarySub = Array.from(state.subscriptions.values())
+            .find(s => s.serverLoop) || state.subscriptions.values().next().value;
+
+          if (primarySub) {
+            ws.send(JSON.stringify({
+              type: 'config',
+              sessionId: primarySub.sessionId,
+              agentId: primarySub.agentId,
+              agentName: primarySub.agentName,
+              wakeWords: uniqueWakeWords,
+              serverLoop: primarySub.serverLoop,
+              interactiveLearningEnabled: state.interactiveLearningEnabled,
+              sampleRate: state.sampleRate,
+            }));
+          }
+        }
+
+        ws.onmessage = (event) => {
+          const currentState = get();
+
+          // Binary = TTS audio
+          if (event.data instanceof ArrayBuffer || event.data instanceof Blob) {
+            const processAudio = async (buffer: ArrayBuffer) => {
+              let audioData = buffer;
+              if (currentState._e2eEnabled) {
+                try {
+                  audioData = await decryptBinary(buffer);
+                } catch (err) {
+                  console.error('❌ [VoiceService] Failed to decrypt audio:', err);
+                  return;
+                }
+              }
+
+              // Route to active agent
+              if (currentState.activeAgentId) {
+                const sub = currentState.subscriptions.get(currentState.activeAgentId);
+                sub?.onTTSAudio?.(audioData);
+              }
+            };
+
+            if (event.data instanceof Blob) {
+              event.data.arrayBuffer().then(processAudio);
+            } else {
+              processAudio(event.data);
+            }
+            return;
+          }
+
+          // JSON message
+          try {
+            const msg = JSON.parse(event.data) as VoiceEvent;
+            get()._handleVoiceEvent(msg);
+          } catch (e) {
+            console.warn('🎤 [VoiceService] Failed to parse message:', e);
+          }
+        };
+
+        ws.onclose = (event) => {
+          console.log('🎤 [VoiceService] WebSocket closed:', event.code);
+          set({ connectionState: 'disconnected', _ws: null });
+
+          // Server close codes 4000-4001 indicate intentional replacement:
+          // - 4000: Connection replaced by new connection with same sessionId
+          // - 4001: Wake-word-listener closed because voice session took priority
+          // Do NOT reconnect in these cases - it would cause an infinite loop.
+          if (event.code === 4000 || event.code === 4001) {
+            console.log(`🎤 [VoiceService] Connection closed by server (code ${event.code}), not reconnecting`);
+            set({ _shouldReconnect: false });
+            return;
+          }
+
+          const currentState = get();
+          if (currentState._shouldReconnect && currentState._reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+            set({ _reconnectAttempts: currentState._reconnectAttempts + 1 });
+            const timeout = setTimeout(() => {
+              if (get()._shouldReconnect) {
+                get().connect();
+              }
+            }, RECONNECT_DELAY_MS);
+            set({ _reconnectTimeout: timeout });
+          }
+        };
+
+        ws.onerror = () => {
+          set({ error: 'WebSocket error', connectionState: 'error' });
+        };
+
+        set({
+          _ws: ws,
+          _e2eEnabled: e2eEnabled,
+          connectionState: 'connected',
+          _shouldReconnect: true,
+          _reconnectAttempts: 0,
+        });
+
+        console.log('🎤 [VoiceService] Connected');
+      } catch (err: any) {
+        console.error('❌ [VoiceService] Connection failed:', err);
+        set({ error: err.message, connectionState: 'error' });
+      }
+    },
+
+    disconnect: () => {
+      const state = get();
+      console.log('🎤 [VoiceService] Disconnecting');
+
+      set({ _shouldReconnect: false });
+
+      if (state._reconnectTimeout) {
+        clearTimeout(state._reconnectTimeout);
+      }
+
+      if (state._ws) {
+        state._ws.close();
+      }
+
+      // Stop capture
+      get().stopCapture();
+
+      set({
+        _ws: null,
+        connectionState: 'disconnected',
+        _reconnectTimeout: null,
+      });
+    },
+
+    startCapture: async (deviceId?: string) => {
+      const state = get();
+      if (state.isCapturing) {
+        console.log('🎤 [VoiceService] Already capturing');
+        return;
+      }
+
+      if (state.connectionState !== 'connected') {
+        await get().connect();
+      }
+
+      const ws = get()._ws;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        console.error('🎤 [VoiceService] WebSocket not connected');
+        return;
+      }
+
+      try {
+        console.log('🎤 [VoiceService] Starting audio capture');
+
+        // Get microphone
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            deviceId: deviceId ? { exact: deviceId } : undefined,
+            channelCount: 1,
+            sampleRate: state.sampleRate,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+
+        const audioContext = new AudioContext({ sampleRate: state.sampleRate });
+        const analyser = audioContext.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.12;
+
+        const source = audioContext.createMediaStreamSource(stream);
+        source.connect(analyser);
+
+        // Setup AudioWorklet
+        const blob = new Blob([AUDIO_WORKLET_CODE], { type: 'application/javascript' });
+        const workletUrl = URL.createObjectURL(blob);
+
+        await audioContext.audioWorklet.addModule(workletUrl);
+        const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor');
+
+        workletNode.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
+          const currentState = get();
+          const currentWs = currentState._ws;
+          if (!currentWs || currentWs.readyState !== WebSocket.OPEN) return;
+
+          const pcmData = new Int16Array(e.data);
+          const energy = computePcmEnergy(pcmData);
+          const now = Date.now();
+          let shouldSend = true;
+
+          // Filter during TTS
+          if (currentState.isTTSPlaying) {
+            const timeSinceTTSStart = now - currentState._ttsStartTime;
+            const baseline = currentState._ttsNoiseFloor;
+            const baselineBargeThreshold = Math.max(BARGE_IN_MIN_ENERGY, baseline + BARGE_IN_NOISE_MARGIN);
+
+            if (energy <= baselineBargeThreshold + TTS_NOISE_FLOOR_HEADROOM) {
+              const blended = baseline === 0
+                ? energy
+                : baseline + (energy - baseline) * TTS_NOISE_FLOOR_ALPHA;
+              set({ _ttsNoiseFloor: blended });
+            }
+
+            const updatedBaseline = get()._ttsNoiseFloor;
+            const bargeInThreshold = Math.max(BARGE_IN_MIN_ENERGY, updatedBaseline + BARGE_IN_NOISE_MARGIN);
+            const sendThreshold = Math.max(TTS_SEND_MIN_ENERGY, updatedBaseline + TTS_SEND_NOISE_MARGIN);
+
+            if (timeSinceTTSStart >= BARGE_IN_GRACE_PERIOD_MS && energy >= bargeInThreshold) {
+              // Barge-in detection
+              const state = get();
+              if (!state._bargeInSent) {
+                if (state._bargeInSpeechStart === null) {
+                  set({ _bargeInSpeechStart: now });
+                } else if (now - state._bargeInSpeechStart >= BARGE_IN_MIN_SUSTAIN_MS) {
+                  set({ _bargeInSent: true, _bargeInSpeechStart: null });
+                  // Notify active agent of barge-in
+                  if (state.activeAgentId) {
+                    const sub = state.subscriptions.get(state.activeAgentId);
+                    sub?.onEvent?.({ type: 'interrupt', timestamp: now });
+                  }
+                }
+              }
+            }
+
+            if (energy < sendThreshold) {
+              shouldSend = false;
+            }
+          }
+
+          // Filter echo tail after TTS
+          const ttsEnd = get()._ttsEndTime;
+          if (ttsEnd > 0) {
+            const timeSinceTTSEnd = now - ttsEnd;
+            if (timeSinceTTSEnd < POST_TTS_SILENCE_MS) {
+              if (energy < POST_TTS_SILENCE_MIN_ENERGY) {
+                shouldSend = false;
+              }
+            } else {
+              set({ _ttsEndTime: 0 });
+            }
+          }
+
+          if (!shouldSend) return;
+
+          // Send audio
+          if (currentState._e2eEnabled) {
+            encryptBinary(pcmData.buffer)
+              .then(encrypted => {
+                if (currentWs.readyState === WebSocket.OPEN) {
+                  currentWs.send(encrypted);
+                }
+              })
+              .catch(() => {});
+          } else {
+            currentWs.send(pcmData.buffer);
+          }
+        };
+
+        source.connect(workletNode);
+
+        // Start audio level visualization
+        const updateLevel = () => {
+          const currentAnalyser = get()._analyser;
+          if (!currentAnalyser) {
+            set({ audioLevel: 0 });
+            return;
+          }
+
+          const dataArray = new Uint8Array(currentAnalyser.fftSize);
+          currentAnalyser.getByteTimeDomainData(dataArray);
+
+          let sumSquares = 0;
+          for (let i = 0; i < dataArray.length; i++) {
+            const normalized = (dataArray[i] - 128) / 128;
+            sumSquares += normalized * normalized;
+          }
+          const rms = Math.sqrt(sumSquares / dataArray.length);
+          set({ audioLevel: Math.min(1, rms * 2.5) });
+
+          if (get().isCapturing) {
+            const frame = requestAnimationFrame(updateLevel);
+            set({ _animationFrame: frame });
+          }
+        };
+
+        const frame = requestAnimationFrame(updateLevel);
+
+        set({
+          _mediaStream: stream,
+          _audioContext: audioContext,
+          _workletNode: workletNode,
+          _analyser: analyser,
+          _workletBlobUrl: workletUrl,
+          _animationFrame: frame,
+          isCapturing: true,
+        });
+
+        console.log('🎤 [VoiceService] Audio capture started');
+      } catch (err: any) {
+        console.error('❌ [VoiceService] Failed to start capture:', err);
+        set({ error: err.message });
+      }
+    },
+
+    stopCapture: () => {
+      const state = get();
+      console.log('🎤 [VoiceService] Stopping audio capture');
+
+      if (state._animationFrame) {
+        cancelAnimationFrame(state._animationFrame);
+      }
+
+      if (state._workletNode) {
+        state._workletNode.disconnect();
+      }
+
+      if (state._mediaStream) {
+        state._mediaStream.getTracks().forEach(track => track.stop());
+      }
+
+      if (state._audioContext) {
+        state._audioContext.close().catch(() => {});
+      }
+
+      if (state._workletBlobUrl) {
+        URL.revokeObjectURL(state._workletBlobUrl);
+      }
+
+      set({
+        _mediaStream: null,
+        _audioContext: null,
+        _workletNode: null,
+        _analyser: null,
+        _animationFrame: null,
+        _workletBlobUrl: null,
+        isCapturing: false,
+        audioLevel: 0,
+      });
+    },
+
+    subscribe: (subscription: AgentSubscription) => {
+      const state = get();
+      console.log('🎤 [VoiceService] Agent subscribed:', subscription.agentId, 'wakeWords:', subscription.wakeWords);
+
+      const newSubs = new Map(state.subscriptions);
+      newSubs.set(subscription.agentId, subscription);
+      set({ subscriptions: newSubs });
+
+      // Send config with aggregated wake words from all subscriptions
+      // This ensures backend has correct wake words for detection
+      const ws = state._ws;
+      if (ws?.readyState === WebSocket.OPEN) {
+        const allWakeWords = Array.from(newSubs.values()).flatMap(sub => sub.wakeWords);
+        const uniqueWakeWords = [...new Set(allWakeWords)];
+
+        // Use the first subscription's sessionId or a global ID
+        // Wake word listener uses 'wake-word-summon-listener', voice chat uses actual session
+        const primarySub = subscription.serverLoop
+          ? subscription  // Voice chat takes priority
+          : Array.from(newSubs.values()).find(s => s.serverLoop) || subscription;
+
+        ws.send(JSON.stringify({
+          type: 'config',
+          sessionId: primarySub.sessionId,
+          agentId: primarySub.agentId,
+          agentName: primarySub.agentName,
+          wakeWords: uniqueWakeWords,
+          serverLoop: primarySub.serverLoop,
+          interactiveLearningEnabled: state.interactiveLearningEnabled,
+          sampleRate: state.sampleRate,
+        }));
+      }
+
+      // Return unsubscribe function
+      return () => get().unsubscribe(subscription.agentId);
+    },
+
+    unsubscribe: (agentId: string) => {
+      const state = get();
+      console.log('🎤 [VoiceService] Agent unsubscribed:', agentId);
+
+      const newSubs = new Map(state.subscriptions);
+      newSubs.delete(agentId);
+      set({ subscriptions: newSubs });
+
+      // Clear active agent if it was this one
+      if (state.activeAgentId === agentId) {
+        set({ activeAgentId: null, activeSessionId: null });
+      }
+    },
+
+    setActiveAgent: (agentId: string, sessionId: string) => {
+      console.log('🎤 [VoiceService] Setting active agent:', agentId);
+      set({ activeAgentId: agentId, activeSessionId: sessionId });
+
+      // Update WebSocket config for this agent
+      const state = get();
+      const ws = state._ws;
+      const sub = state.subscriptions.get(agentId);
+
+      if (ws?.readyState === WebSocket.OPEN && sub) {
+        ws.send(JSON.stringify({
+          type: 'config',
+          sessionId: sub.sessionId,
+          agentId: sub.agentId,
+          agentName: sub.agentName,
+          wakeWords: sub.wakeWords,
+          serverLoop: sub.serverLoop,
+          interactiveLearningEnabled: state.interactiveLearningEnabled,
+          sampleRate: state.sampleRate,
+        }));
+      }
+    },
+
+    sendTextMessage: (text: string, agentId: string, sessionId: string) => {
+      const state = get();
+      const ws = state._ws;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        console.warn('🎤 [VoiceService] WebSocket not connected');
+        return;
+      }
+
+      ws.send(JSON.stringify({
+        type: 'text_message',
+        text,
+        agentId,
+        sessionId,
+      }));
+    },
+
+    setTTSPlaying: (playing: boolean) => {
+      const state = get();
+      const wasTTSPlaying = state.isTTSPlaying;
+
+      if (playing && !wasTTSPlaying) {
+        set({
+          isTTSPlaying: true,
+          _ttsStartTime: Date.now(),
+          _ttsEndTime: 0,
+          _ttsNoiseFloor: 0,
+          _bargeInSent: false,
+          _bargeInSpeechStart: null,
+        });
+
+        const ws = state._ws;
+        if (ws?.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'tts_start' }));
+        }
+      } else if (!playing && wasTTSPlaying) {
+        set({
+          isTTSPlaying: false,
+          _ttsEndTime: Date.now(),
+          _ttsStartTime: 0,
+          _ttsNoiseFloor: 0,
+          _bargeInSent: false,
+          _bargeInSpeechStart: null,
+        });
+
+        const ws = state._ws;
+        if (ws?.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'tts_stop' }));
+        }
+      }
+    },
+
+    setInteractiveLearningEnabled: (enabled: boolean) => {
+      set({ interactiveLearningEnabled: enabled });
+    },
+
+    clearActiveAgent: () => {
+      console.log('🎤 [VoiceService] Clearing active agent');
+      set({ activeAgentId: null, activeSessionId: null });
+    },
+
+    // ─── Connection Reason Management ────────────────────────────────────────────
+    // The service auto-connects when any reason is registered
+    // and auto-disconnects when all reasons are unregistered
+
+    registerConnectionReason: (reason: ConnectionReason) => {
+      const state = get();
+      const newReasons = new Set(state.connectionReasons);
+      const wasEmpty = newReasons.size === 0;
+      newReasons.add(reason);
+      set({ connectionReasons: newReasons });
+
+      console.log('🎤 [VoiceService] Registered connection reason:', reason, 'total:', newReasons.size);
+
+      // Auto-connect if this is the first reason and not already connected
+      if (wasEmpty && state.connectionState === 'disconnected') {
+        console.log('🎤 [VoiceService] Auto-connecting (first reason registered)');
+        get().connect().catch(err => {
+          console.error('❌ [VoiceService] Auto-connect failed:', err);
+        });
+      }
+    },
+
+    unregisterConnectionReason: (reason: ConnectionReason) => {
+      const state = get();
+      const newReasons = new Set(state.connectionReasons);
+      newReasons.delete(reason);
+      set({ connectionReasons: newReasons });
+
+      console.log('🎤 [VoiceService] Unregistered connection reason:', reason, 'remaining:', newReasons.size);
+
+      // Auto-disconnect if no reasons remain
+      if (newReasons.size === 0 && state.connectionState !== 'disconnected') {
+        console.log('🎤 [VoiceService] Auto-disconnecting (no reasons remaining)');
+        get().disconnect();
+      }
+    },
+
+    hasConnectionReason: (reason: ConnectionReason) => {
+      return get().connectionReasons.has(reason);
+    },
+
+    // ─── Internal: Handle Voice Events ────────────────────────────────────────
+
+    _handleVoiceEvent: (msg: VoiceEvent) => {
+      const state = get();
+
+      switch (msg.type) {
+        case 'vad_start':
+          set({ isSpeaking: true });
+          break;
+
+        case 'vad_end':
+          set({ isSpeaking: false });
+          break;
+
+        case 'wake_word_detected': {
+          // Broadcast wake_word_detected to ALL subscriptions
+          // Each subscriber can decide if it's relevant based on their wake words
+          // This ensures WakeWordSummonListener always receives the event
+          const wakeWord = msg.wakeWord || '';
+          const text = msg.text || '';
+
+          console.log('🎤 [VoiceService] Wake word detected:', wakeWord, 'text:', text);
+
+          // Broadcast to all subscriptions that have matching wake words
+          for (const sub of state.subscriptions.values()) {
+            if (matchWakeWord(wakeWord, sub.wakeWords) || matchWakeWord(text, sub.wakeWords)) {
+              console.log('🎤 [VoiceService] Routing wake word to subscription:', sub.agentId);
+              sub.onEvent?.(msg);
+            }
+          }
+          break;
+        }
+
+        case 'transcription': {
+          // Route to active agent
+          const activeAgent = state.subscriptions.get(state.activeAgentId || '');
+          if (activeAgent) {
+            activeAgent.onTranscription?.(msg.text || '', msg.speakers);
+            activeAgent.onEvent?.(msg);
+          }
+          break;
+        }
+
+        default:
+          // Route other events to active agent
+          if (state.activeAgentId) {
+            const sub = state.subscriptions.get(state.activeAgentId);
+            sub?.onEvent?.(msg);
+          }
+          break;
+      }
+    },
+  }))
+);
+
+// ─── Selectors ────────────────────────────────────────────────────────────────
+
+export const selectIsConnected = (state: VoiceServiceState) =>
+  state.connectionState === 'connected';
+
+export const selectIsCapturing = (state: VoiceServiceState) =>
+  state.isCapturing;
+
+export const selectAudioLevel = (state: VoiceServiceState) =>
+  state.audioLevel;
+
+export const selectActiveAgentId = (state: VoiceServiceState) =>
+  state.activeAgentId;

@@ -119,8 +119,8 @@
       }
     }
   },
-  "entryPoint": "main.js",
-  "language": "javascript",
+  "entryPoint": "main.ts",
+  "language": "typescript",
   "sampleUtterances": [
     {
       "utterance": "play {query} on youtube",

@@ -588,7 +588,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       return this.createErrorResult('agentId is required for get action');
     }
 
-    this.logExecution('Getting agent', { agentId });
+    // Don't log simple get operations - they're too frequent
     const agent = await this.agentManagementService!.getAgent(agentId);
 
     const result = { agent, found: !!agent };
@@ -615,7 +615,7 @@ export class AgentTool extends BaseAgentBuilderTool {
   private async listAgents(args: AgentToolInput): Promise<CallToolResult> {
     const { includeUserCreated = true } = args;
 
-    this.logExecution('Listing agents', { includeUserCreated });
+    // Don't log list operations - they're too frequent
     const agents = await this.agentManagementService!.getAllAgents();
 
     // Debug: Log root agent example phrases

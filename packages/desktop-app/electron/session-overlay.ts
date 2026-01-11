@@ -1780,6 +1780,18 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     }
   });
 
+  // Get focused agent ID (for voice routing when multiple agents match wake word)
+  ipcMain.handle('session-overlay:get-focused-agent', () => {
+    try {
+      const agentId = getFocusedAgentId();
+      const sessionId = getFocusedSessionId();
+      return { agentId, sessionId };
+    } catch (error) {
+      console.error('[SessionOverlay] IPC session-overlay:get-focused-agent error:', error);
+      return { agentId: null, sessionId: null };
+    }
+  });
+
   // Forward user message from overlay to main window
   // Now includes agentId for pending sessions
   ipcMain.on(

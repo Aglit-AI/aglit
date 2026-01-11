@@ -406,8 +406,15 @@ export class DesktopViewTool extends BaseDesktopTool {
     const reason: string = extractReasonFromArgs(args, '');
     const toolReason = reason || 'View desktop';
 
+    const reuseStart = performance.now();
     const reusedFrames = await this.collectLiveStreamFrames(context);
-    const accessibilityTree = await this.fetchFrontmostAccessibilityTree().catch(() => null);
+    const reuseMs = performance.now() - reuseStart;
+    if (reuseMs > 200) {
+      console.log(`[Perf] collectLiveStreamFrames took ${reuseMs.toFixed(0)}ms`);
+    }
+
+    // Avoid accessibility tree in desktop view; it can stall and is available via p1_desktop accessibility action.
+    const accessibilityTree = null;
     if (reusedFrames.length > 0) {
       const lines: string[] = [];
       lines.push(
@@ -450,7 +457,6 @@ export class DesktopViewTool extends BaseDesktopTool {
         timestamp: timestampIso,
         streamLabel,
         visualTarget: 'desktop',
-        accessibilityTree,
         appId: 'desktop',
         desktopAppleBundleId: 'desktop',
       };
@@ -494,7 +500,6 @@ export class DesktopViewTool extends BaseDesktopTool {
         display: displayIds[0],
         appId: 'desktop',
         desktopAppleBundleId: 'desktop',
-        accessibilityTree,
       };
 
       const finalResult = {
@@ -531,7 +536,16 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
 
     const format: 'webp' | 'png' | 'jpg' = args?.format || 'webp';
-    const displays = await this.desktopService.getDisplays();
+    const displaysStart = performance.now();
+    const displays = await this.withTimeout(
+      () => this.desktopService.getDisplays(),
+      4000,
+      'getDisplays'
+    );
+    const displaysMs = performance.now() - displaysStart;
+    if (displaysMs > 200) {
+      console.log(`[Perf] getDisplays took ${displaysMs.toFixed(0)}ms`);
+    }
 
     if (!Array.isArray(displays) || displays.length === 0) {
       return this.formatErrorResult('No connected displays were detected.');
@@ -553,10 +567,16 @@ export class DesktopViewTool extends BaseDesktopTool {
 
     for (const display of displays) {
       try {
+        const captureStart = performance.now();
         const capture = await this.captureDisplayScreenshot(display, context, {
           format,
           recordLatest: Boolean(display.primary),
         });
+        const captureMs = performance.now() - captureStart;
+        if (captureMs > 500) {
+          console.log(`[Perf] captureDisplayScreenshot took ${captureMs.toFixed(0)}ms`);
+        }
+        const visionStart = performance.now();
         const vision = await this.generateVisionIndex({
           screenshotPath: capture.screenshotPath,
           artifactPath: capture.artifactPath,
@@ -565,6 +585,10 @@ export class DesktopViewTool extends BaseDesktopTool {
             bounds: display.bounds,
           },
         });
+        const visionMs = performance.now() - visionStart;
+        if (visionMs > 500) {
+          console.log(`[Perf] generateVisionIndex took ${visionMs.toFixed(0)}ms`);
+        }
 
         captures.push({
           displayId: display.id,
@@ -621,27 +645,26 @@ export class DesktopViewTool extends BaseDesktopTool {
     const timestampIso = captureTimestamp.toISOString();
     const streamLabel = `Desktop ${timestampIso.substring(11, 19)}`;
 
-    const metadata = {
-      displays: captures.map(capture => ({
-        displayId: capture.displayId,
-        primary: capture.primary,
-        bounds: capture.bounds,
-        screenshot: capture.screenshot,
-        vision: capture.vision
-          ? this.formatVisionPayload(capture.vision)
-          : null,
-      })),
-      format,
-      timestamp: timestampIso,
-      streamLabel,
-      visualTarget: 'desktop',
-      accessibilityTree,
-      appId: 'desktop',
-      desktopAppleBundleId: 'desktop',
-      ...(primaryDisplayId !== undefined
-        ? { displayId: primaryDisplayId, screenId: primaryDisplayId }
-        : {}),
-    };
+      const metadata = {
+        displays: captures.map(capture => ({
+          displayId: capture.displayId,
+          primary: capture.primary,
+          bounds: capture.bounds,
+          screenshot: capture.screenshot,
+          vision: capture.vision
+            ? this.formatVisionPayload(capture.vision)
+            : null,
+        })),
+        format,
+        timestamp: timestampIso,
+        streamLabel,
+        visualTarget: 'desktop',
+        appId: 'desktop',
+        desktopAppleBundleId: 'desktop',
+        ...(primaryDisplayId !== undefined
+          ? { displayId: primaryDisplayId, screenId: primaryDisplayId }
+          : {}),
+      };
 
     const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
       action: 'view_desktop',
@@ -671,7 +694,6 @@ export class DesktopViewTool extends BaseDesktopTool {
       displayIds,
       appId: 'desktop',
       desktopAppleBundleId: 'desktop',
-      accessibilityTree,
     };
     if (primaryDisplayId !== undefined) {
       finalMeta.displayId = primaryDisplayId;
@@ -989,9 +1011,15 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
   }
 
-  private async fetchFrontmostAccessibilityTree(): Promise<Record<string, unknown> | null> {
+  private async fetchFrontmostAccessibilityTree(
+    timeoutMs = 4000
+  ): Promise<Record<string, unknown> | null> {
     try {
-      const windows = await this.desktopService.getWindows();
+      const windows = await this.withTimeout(
+        () => this.desktopService.getWindows(),
+        timeoutMs,
+        'getWindows'
+      );
       if (!Array.isArray(windows) || windows.length === 0) {
         return null;
       }
@@ -1008,12 +1036,17 @@ export class DesktopViewTool extends BaseDesktopTool {
       if (windowId === null) {
         return null;
       }
-      const treeResult = await this.desktopService.getAccessibilityTree({
-        appId: frontmost.appId,
-        windowId,
-        maxDepth: 3,
-        includeAttributes: true,
-      });
+      const treeResult = await this.withTimeout(
+        () =>
+          this.desktopService.getAccessibilityTree({
+            appId: frontmost.appId,
+            windowId,
+            maxDepth: 3,
+            includeAttributes: true,
+          }),
+        timeoutMs,
+        'getAccessibilityTree'
+      );
       if (treeResult?.success) {
         return treeResult.tree
           ? (JSON.parse(JSON.stringify(treeResult.tree)) as Record<string, unknown>)
@@ -1056,6 +1089,29 @@ export class DesktopViewTool extends BaseDesktopTool {
     });
 
     return normalized;
+  }
+
+  private async withTimeout<T>(
+    action: () => Promise<T>,
+    timeoutMs: number,
+    label: string
+  ): Promise<T | null> {
+    let timeoutHandle: NodeJS.Timeout | null = null;
+    try {
+      const timeoutPromise = new Promise<null>(resolve => {
+        timeoutHandle = setTimeout(() => resolve(null), timeoutMs);
+        timeoutHandle.unref?.();
+      });
+      const result = await Promise.race([action(), timeoutPromise]);
+      if (result === null) {
+        console.warn(`⚠️ [DesktopView] ${label} timed out after ${timeoutMs}ms`);
+      }
+      return result as T | null;
+    } finally {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+    }
   }
 
   private async prepareWindowForCapture({

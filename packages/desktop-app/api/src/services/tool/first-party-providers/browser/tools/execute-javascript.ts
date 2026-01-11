@@ -74,39 +74,44 @@ function transformAsyncScript(script: string, timeoutMs: number = 30000): Transf
     innerBody = body.slice(1, -1);
   }
 
+  // The desktop provider wraps our code in: (function() { const __userResult = (function() { CODE })(); ... })()
+  // We need to return our IIFE's result so it becomes __userResult.
+  // Using explicit 'return' at the start ensures it works regardless of ensureFinalExpressionReturns.
   const initScript = `
-(async () => {
-  window.__scriptState = { status: 'pending', startTime: Date.now() };
+return (() => {
+  (async () => {
+    window.__scriptState = { status: 'pending', startTime: Date.now() };
 
-  try {
-    const result = await (async () => {
-      ${innerBody}
-    })();
+    try {
+      const result = await (async () => {
+        ${innerBody}
+      })();
 
-    window.__scriptState = {
-      status: 'complete',
-      data: result,
-      error: null,
-      completionTime: Date.now(),
-      duration: Date.now() - window.__scriptState.startTime
-    };
-  } catch (error) {
-    window.__scriptState = {
-      status: 'error',
-      data: null,
-      error: error instanceof Error ? error.message : String(error),
-      errorType: error instanceof Error ? error.constructor.name : 'unknown',
-      completionTime: Date.now(),
-      duration: Date.now() - window.__scriptState.startTime
-    };
-  }
+      window.__scriptState = {
+        status: 'complete',
+        data: result,
+        error: null,
+        completionTime: Date.now(),
+        duration: Date.now() - window.__scriptState.startTime
+      };
+    } catch (error) {
+      window.__scriptState = {
+        status: 'error',
+        data: null,
+        error: error instanceof Error ? error.message : String(error),
+        errorType: error instanceof Error ? error.constructor.name : 'unknown',
+        completionTime: Date.now(),
+        duration: Date.now() - window.__scriptState.startTime
+      };
+    }
+  })();
+
+  return { status: 'async_pending' };
 })();
-
-return { status: 'async_pending' };
   `.trim();
 
   const pollScript = `
-(() => {
+return (() => {
   const state = window.__scriptState;
   if (!state) {
     return { status: 'not-started' };
@@ -184,8 +189,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     await this.browserService.executeJavaScript(windowId, transformed.initScript);
 
     // Poll for completion
+    // Note: AppleScript execution has ~3-5s overhead per call, so use a longer interval
     const startTime = Date.now();
-    const pollIntervalMs = 100;
+    const pollIntervalMs = 2000;
 
     while (Date.now() - startTime < maxWaitMs) {
       const pollResult = await this.browserService.executeJavaScript(windowId, transformed.pollScript);

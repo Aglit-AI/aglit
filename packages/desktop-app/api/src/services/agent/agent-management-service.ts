@@ -362,6 +362,8 @@ export class AgentManagementService {
   private sseResponseRegistry: Map<string, Response> = new Map();
   private toolExecutionFileMap: Map<string, string> = new Map();
   private activeToolExecutions: Map<string, Map<string, AbortController>> = new Map();
+  private agentsReloadInFlight: Promise<void> | null = null;
+  private lastAgentsReloadAt = 0;
   private deferredAutoContinueRequests = new Map<
     string,
     { agentId: string; sessionId: string; sessionPath: string; resumeMessage: string }
@@ -781,6 +783,30 @@ export class AgentManagementService {
     } catch (error) {
       console.error('⚠️ [AgentManagement] Failed to load agents from storage:', error);
     }
+  }
+
+  private async reloadAgentsFromDiskIfStale(reason: string): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastAgentsReloadAt < 2000) {
+      return;
+    }
+    if (this.agentsReloadInFlight) {
+      await this.agentsReloadInFlight;
+      return;
+    }
+    // Reduce log noise - only log if DEBUG_AGENT_RELOAD is set
+    if (process.env.DEBUG_AGENT_RELOAD) {
+      console.warn(`🔄 [AgentManagement] Reloading agents from disk (${reason})`);
+    }
+    this.agentsReloadInFlight = this.loadAgentsFromDisk()
+      .catch(error => {
+        console.warn('⚠️ [AgentManagement] Reload from disk failed:', error);
+      })
+      .finally(() => {
+        this.lastAgentsReloadAt = Date.now();
+        this.agentsReloadInFlight = null;
+      });
+    await this.agentsReloadInFlight;
   }
 
   /**
@@ -1292,7 +1318,7 @@ export class AgentManagementService {
   }
 
   // Get agent data (includes hidden agents)
-  async getAgent(agentId: string): Promise<AgentConfig | null> {
+  async getAgent(agentId: string, options?: { skipReload?: boolean }): Promise<AgentConfig | null> {
     const ephemeral = this.getEphemeralAgent(agentId);
     if (ephemeral) {
       const agentWithContext = {
@@ -1338,6 +1364,10 @@ export class AgentManagementService {
       );
       const withScenarios = await this.mergeAgentScenarios(hydrated);
       return this.ensureAlwaysEnabledTools(withScenarios);
+    }
+    if (!options?.skipReload) {
+      await this.reloadAgentsFromDiskIfStale(`getAgent:${agentId}`);
+      return this.getAgent(agentId, { skipReload: true });
     }
     return null;
   }
@@ -2442,9 +2472,19 @@ export class AgentManagementService {
 
       // Handle versioned agent lookup
       const requestedVersion = _meta.agentVersion;
-      const agentConfig = requestedVersion
+      let agentConfig = requestedVersion
         ? await this.getAgentByVersion(agentId, String(requestedVersion))
         : await this.getAgent(agentId);
+
+      if (!agentConfig) {
+        console.warn(
+          `⚠️ [AgentManagementService] Agent not found in cache: ${agentId}. Reloading from disk.`
+        );
+        await this.reloadAgentsFromDiskIfStale(`executeAgentTool:${agentId}`);
+        agentConfig = requestedVersion
+          ? await this.getAgentByVersion(agentId, String(requestedVersion))
+          : await this.getAgent(agentId);
+      }
 
       if (!agentConfig) {
         const versionInfo = requestedVersion ? ` version ${requestedVersion}` : '';
@@ -2616,56 +2656,23 @@ export class AgentManagementService {
         const cachedAutoApprove = getSessionAutoApproveTools(requestSessionId);
         if (cachedAutoApprove === true) {
           sessionAutoApprove = true;
-          console.log(
-            `🤖 [AgentManagementService] Agent mode enabled (from cache) - bypassing approval for tool: ${toolName}`
-          );
         } else if (sessionPath && cachedSessionConfig) {
           // Use cached session config instead of re-reading from disk
-          console.log(`🤖 [AgentManagementService] Tool approval check for: ${toolName}`, {
-            sessionPath,
-            requiresApproval,
-          });
           if (cachedSessionConfig.autoApproveTools === true) {
             sessionAutoApprove = true;
-            console.log(
-              `🤖 [AgentManagementService] Agent mode enabled (from disk) - bypassing approval for tool: ${toolName}`
-            );
           }
         }
       } else if (sessionPath && cachedSessionConfig) {
         // No sessionId but have sessionPath - use cached config
-        console.log(`🤖 [AgentManagementService] Tool approval check for: ${toolName}`, {
-          sessionPath,
-          autoApproveTools: cachedSessionConfig.autoApproveTools,
-          requiresApproval,
-        });
         if (cachedSessionConfig.autoApproveTools === true) {
           sessionAutoApprove = true;
-          console.log(
-            `🤖 [AgentManagementService] Agent mode enabled (from disk) - bypassing approval for tool: ${toolName}`
-          );
         }
-      } else {
-        console.log(
-          `🤖 [AgentManagementService] No sessionId/sessionPath for tool approval check: ${toolName}`
-        );
       }
 
       let pendingToolExecutionIdFromApproval: string | null = null;
       // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
       const userInitiated = args.__userInitiated === true;
-      if (userInitiated) {
-        console.log(
-          `✅ [AgentManagementService] Bypassing approval for user-initiated tool: ${toolName}`
-        );
-      }
       if (requiresApproval && enableDesktopApprovals && !sessionAutoApprove && !userInitiated) {
-        console.log(`⏸️ [AgentManagementService] Entering approval flow for: ${toolName}`, {
-          requiresApproval,
-          enableDesktopApprovals,
-          sessionAutoApprove,
-          userInitiated,
-        });
         const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
         const toolDisplayName = tool.displayName || toolName;
         const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({

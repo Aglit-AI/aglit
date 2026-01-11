@@ -28,12 +28,69 @@ function isUsableNodeBinary(candidatePath: string): boolean {
   }
 }
 
+function resolveCommandPath(command: string): string | null {
+  try {
+    const resolver = process.platform === 'win32' ? 'where' : 'which';
+    const { status, stdout } = spawnSync(resolver, [command], {
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (status !== 0) {
+      return null;
+    }
+    const line = stdout.split('\n')[0]?.trim();
+    return line || null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveUserBinaryPath(command: string): string | null {
+  const home = os.homedir();
+  const directCandidates = [
+    path.join(home, 'bin', command),
+    path.join(home, '.local', 'bin', command),
+    path.join(home, '.volta', 'bin', command),
+    path.join(home, '.asdf', 'shims', command),
+  ];
+
+  for (const candidate of directCandidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  const nvmRoot = process.env.NVM_DIR || path.join(home, '.nvm');
+  const nvmVersionsDir = path.join(nvmRoot, 'versions', 'node');
+  if (fs.existsSync(nvmVersionsDir)) {
+    try {
+      const versionDirs = fs
+        .readdirSync(nvmVersionsDir)
+        .filter(entry => entry.startsWith('v'))
+        .sort()
+        .reverse();
+      for (const versionDir of versionDirs) {
+        const candidate = path.join(nvmVersionsDir, versionDir, 'bin', command);
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      }
+    } catch {
+      // Ignore and fall through.
+    }
+  }
+
+  return null;
+}
+
 type ProviderCliConfig = {
   providerId: string;
   providerName: string;
   packageSegments: string[];
   legacyRelatives: string[][];
   packageRelatives?: string[][];
+  binaryNames?: string[];
   installationHint?: string;
 };
 
@@ -420,6 +477,7 @@ export class PathManager {
       packageSegments: ['@anthropic-ai', 'claude-code'],
       legacyRelatives: [['cli.js'], ['bin', 'claude']],
       packageRelatives: [['cli.js']],
+      binaryNames: ['claude'],
     });
   }
 
@@ -430,6 +488,7 @@ export class PathManager {
       packageSegments: ['@openai', 'codex'],
       legacyRelatives: [['bin', 'codex.js'], ['codex.js']],
       packageRelatives: [['bin', 'codex.js']],
+      binaryNames: ['codex'],
     });
   }
 
@@ -449,6 +508,7 @@ export class PathManager {
         ['dist', 'index.js'],
         ['dist', 'cli.js'],
       ],
+      binaryNames: ['gemini'],
     });
   }
 
@@ -459,11 +519,34 @@ export class PathManager {
       packageSegments: ['@qwen-code', 'qwen-code'],
       legacyRelatives: [['cli.js'], ['bin', 'qwen'], ['index.js'], ['dist', 'cli.js']],
       packageRelatives: [['cli.js']],
+      binaryNames: ['qwen'],
     });
   }
 
   private static resolveProviderCliPath(config: ProviderCliConfig): string {
     // We no longer use ~/.aglit-ai/provider-modules; only bundled node_modules.
+    const envOverrideKey = `AGLIT_${config.providerId.toUpperCase()}_CLI_PATH`;
+    const envOverride = process.env[envOverrideKey];
+    if (envOverride && envOverride.trim()) {
+      const resolved = path.resolve(envOverride.trim());
+      if (fs.existsSync(resolved)) {
+        return resolved;
+      }
+    }
+    if (config.binaryNames?.length) {
+      for (const binary of config.binaryNames) {
+        const resolved = resolveCommandPath(binary);
+        if (resolved && fs.existsSync(resolved)) {
+          return resolved;
+        }
+      }
+      for (const binary of config.binaryNames) {
+        const resolved = resolveUserBinaryPath(binary);
+        if (resolved && fs.existsSync(resolved)) {
+          return resolved;
+        }
+      }
+    }
     const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
 
     const bundledCandidates = this.getBundledResourceCandidates(

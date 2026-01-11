@@ -357,7 +357,8 @@ class MoonshineServer {
 
       this.process.stderr?.on('data', data => {
         const msg = data.toString().trim();
-        if (msg) {
+        // Only log actual errors
+        if (msg && msg.toLowerCase().includes('error')) {
           console.log(`🎤 [STTServer] ${msg}`);
         }
       });
@@ -421,8 +422,9 @@ class MoonshineServer {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(id);
+        void this.shutdown();
         reject(new Error('Transcription request timeout'));
-      }, 300000); // 5 minutes per request // 1 minute per request
+      }, STT_REQUEST_TIMEOUT_MS);
 
       this.pendingRequests.set(id, { resolve, reject, timeout });
 
@@ -465,8 +467,9 @@ class MoonshineServer {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(id);
+        void this.shutdown();
         reject(new Error('Transcription request timeout'));
-      }, 300000); // 5 minutes per request
+      }, STT_REQUEST_TIMEOUT_MS);
 
       this.pendingRequests.set(id, { resolve, reject, timeout });
 
@@ -672,6 +675,10 @@ function setServerStartupErrorLogged(): void {
 
 // Use persistent server for both Moonshine and Whisper transcription
 const USE_PERSISTENT_SERVER = true;
+const STT_REQUEST_TIMEOUT_MS = parseInt(
+  process.env.AGLIT_STT_REQUEST_TIMEOUT_MS || '45000',
+  10
+);
 
 function resolveWhisperScriptPath(): string {
   const dir = __dirname;
@@ -752,7 +759,7 @@ function resolveInstaller(): string | null {
 /**
  * Check if Python environment is ready using async spawn (non-blocking)
  */
-async function isPythonEnvReady(): Promise<boolean> {
+async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
   if (!fs.existsSync(getVenvPython())) {
     return false;
   }
@@ -769,9 +776,16 @@ async function isPythonEnvReady(): Promise<boolean> {
   };
   const checkCommand = checkCommands[STT_BACKEND] || checkCommands.whisper;
 
+  const effectiveTimeoutMs =
+    typeof timeoutMs === 'number'
+      ? timeoutMs
+      : STT_BACKEND === 'whisper'
+        ? 15000
+        : 5000;
+
   return new Promise(resolve => {
     const proc = spawn(getVenvPython(), ['-c', checkCommand], {
-      timeout: 5000,
+      timeout: effectiveTimeoutMs,
     });
 
     let resolved = false;
@@ -786,13 +800,59 @@ async function isPythonEnvReady(): Promise<boolean> {
     proc.on('error', () => cleanup(false));
 
     // Fallback timeout
-    setTimeout(() => cleanup(false), 6000);
+    setTimeout(() => cleanup(false), effectiveTimeoutMs + 1000);
   });
 }
 
 // Track installation failures to prevent infinite retries
 function getInstallFailureMarker(): string {
   return path.join(getVenvDir(), '.install-failed');
+}
+
+function getInstallLockPath(): string {
+  return path.join(getVenvDir(), '.install-lock');
+}
+
+function acquireInstallLock(maxWaitMs: number = 2 * 60 * 1000): () => void {
+  const lockPath = getInstallLockPath();
+  const start = Date.now();
+
+  while (true) {
+    try {
+      fs.mkdirSync(getVenvDir(), { recursive: true });
+      const fd = fs.openSync(lockPath, 'wx');
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+      fs.closeSync(fd);
+      return () => {
+        try {
+          if (fs.existsSync(lockPath)) {
+            fs.unlinkSync(lockPath);
+          }
+        } catch {
+          // Ignore cleanup errors
+        }
+      };
+    } catch {
+      // Lock exists. If it's stale, remove it.
+      try {
+        const stat = fs.statSync(lockPath);
+        const ageMs = Date.now() - stat.mtimeMs;
+        if (ageMs > maxWaitMs) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        // Ignore and keep waiting
+      }
+
+      if (Date.now() - start > maxWaitMs) {
+        throw new Error('Timed out waiting for STT install lock.');
+      }
+
+      // Small sleep before retrying.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    }
+  }
 }
 
 function hasInstallationFailed(): boolean {
@@ -808,6 +868,20 @@ function hasInstallationFailed(): boolean {
     return ageMs < oneDayMs;
   } catch {
     return false;
+  }
+}
+
+function readInstallationFailureDetails(): { error?: string; timestamp?: string } | null {
+  const marker = getInstallFailureMarker();
+  if (!fs.existsSync(marker)) {
+    return null;
+  }
+  try {
+    const raw = fs.readFileSync(marker, 'utf8');
+    const parsed = JSON.parse(raw) as { error?: string; timestamp?: string };
+    return parsed;
+  } catch {
+    return null;
   }
 }
 
@@ -849,6 +923,17 @@ async function ensurePythonEnvironment(): Promise<void> {
 
   // Check if installation previously failed (don't retry for 24 hours)
   if (hasInstallationFailed()) {
+    // One more readiness check with a longer timeout before giving up.
+    if (await isPythonEnvReady(20000)) {
+      clearInstallationFailure();
+      return;
+    }
+    const details = readInstallationFailureDetails();
+    if (details?.error) {
+      console.warn(
+        `⚠️ [STTBridge] Previous ${STT_BACKEND} install failed: ${details.error} (${details.timestamp ?? 'unknown time'})`
+      );
+    }
     console.warn(
       `⚠️ [STTBridge] ${STT_BACKEND} installation previously failed. ` +
         `Delete ${getInstallFailureMarker()} to retry.`
@@ -864,6 +949,7 @@ async function ensurePythonEnvironment(): Promise<void> {
 
   // Create the setup promise
   setupPromise = (async () => {
+    const releaseLock = acquireInstallLock();
     try {
       console.log(`🔧 Setting up ${backendName} environment...`);
 
@@ -899,6 +985,8 @@ async function ensurePythonEnvironment(): Promise<void> {
           `Will not retry for 24 hours. Set AGLIT_STT_BACKEND=moonshine as fallback.`
       );
       throw error;
+    } finally {
+      releaseLock();
     }
   })();
 
@@ -935,15 +1023,29 @@ async function manualInstallation(): Promise<void> {
   // Create venv directory
   fs.mkdirSync(getVenvDir(), { recursive: true });
 
-  // Create virtual environment
-  console.log('📦 Creating virtual environment...');
-  const venvResult = spawnSync(systemPython, ['-m', 'venv', getVenvDir()], {
-    encoding: 'utf8',
-    timeout: 30000,
-  });
+  const venvPython = getVenvPython();
+  if (!fs.existsSync(venvPython)) {
+    // Create virtual environment
+    console.log('📦 Creating virtual environment...');
+    const venvResult = spawnSync(systemPython, ['-m', 'venv', getVenvDir()], {
+      encoding: 'utf8',
+      timeout: 30000,
+    });
 
-  if (venvResult.status !== 0) {
-    throw new Error(`Failed to create virtual environment: ${venvResult.stderr}`);
+    if (venvResult.status !== 0) {
+      const stderr = venvResult.stderr?.trim();
+      const stdout = venvResult.stdout?.trim();
+      const errorMessage = [
+        'Failed to create virtual environment.',
+        stderr ? `stderr: ${stderr}` : null,
+        stdout ? `stdout: ${stdout}` : null,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      throw new Error(errorMessage);
+    }
+  } else {
+    console.log(`📦 Using existing virtual environment at ${getVenvDir()}`);
   }
 
   if (STT_BACKEND === 'moonshine') {
@@ -965,7 +1067,13 @@ async function manualInstallation(): Promise<void> {
     );
 
     if (installResult.status !== 0) {
-      throw new Error(`Failed to install moonshine-onnx: ${installResult.stderr}`);
+      const stderr = installResult.stderr?.trim();
+      const stdout = installResult.stdout?.trim();
+      throw new Error(
+        `Failed to install moonshine-onnx.` +
+          (stderr ? ` stderr: ${stderr}` : '') +
+          (stdout ? ` stdout: ${stdout}` : '')
+      );
     }
 
     // Verify installation
@@ -975,7 +1083,13 @@ async function manualInstallation(): Promise<void> {
     });
 
     if (verifyResult.status !== 0) {
-      throw new Error(`Failed to verify moonshine-onnx installation: ${verifyResult.stderr}`);
+      const stderr = verifyResult.stderr?.trim();
+      const stdout = verifyResult.stdout?.trim();
+      throw new Error(
+        `Failed to verify moonshine-onnx installation.` +
+          (stderr ? ` stderr: ${stderr}` : '') +
+          (stdout ? ` stdout: ${stdout}` : '')
+      );
     }
 
     console.log('✅ Moonshine ONNX Python environment ready');
@@ -992,7 +1106,13 @@ async function manualInstallation(): Promise<void> {
     );
 
     if (installResult.status !== 0) {
-      throw new Error(`Failed to install mlx-whisper: ${installResult.stderr}`);
+      const stderr = installResult.stderr?.trim();
+      const stdout = installResult.stdout?.trim();
+      throw new Error(
+        `Failed to install mlx-whisper.` +
+          (stderr ? ` stderr: ${stderr}` : '') +
+          (stdout ? ` stdout: ${stdout}` : '')
+      );
     }
 
     // Verify installation
@@ -1006,7 +1126,13 @@ async function manualInstallation(): Promise<void> {
     );
 
     if (verifyResult.status !== 0) {
-      throw new Error(`Failed to verify mlx-whisper installation: ${verifyResult.stderr}`);
+      const stderr = verifyResult.stderr?.trim();
+      const stdout = verifyResult.stdout?.trim();
+      throw new Error(
+        `Failed to verify mlx-whisper installation.` +
+          (stderr ? ` stderr: ${stderr}` : '') +
+          (stdout ? ` stdout: ${stdout}` : '')
+      );
     }
 
     console.log('✅ MLX-Whisper Python environment ready (Apple Silicon GPU)');
@@ -1159,10 +1285,6 @@ async function runPythonScript<T>(
     python.stderr.setEncoding('utf8');
     python.stderr.on('data', chunk => {
       stderr += chunk;
-      // Log Moonshine debug output in real-time
-      if (chunk.includes('[Moonshine]')) {
-        console.log(`[STT] ${chunk.trim()}`);
-      }
     });
 
     python.on('close', code => {
@@ -1181,25 +1303,7 @@ async function runPythonScript<T>(
         return;
       }
 
-      // Success case - log stderr for debugging (filter out progress bars)
-      if (stderr.trim().length > 0) {
-        const stderrLines = stderr
-          .trim()
-          .split('\n')
-          .filter(
-            line =>
-              !line.includes('%|') && // Filter progress bars
-              line.trim().length > 0
-          );
-        if (stderrLines.length > 0) {
-          console.log('ℹ️ [STT] Python output:', stderrLines.join('\n'));
-        }
-      }
-
       const trimmed = stdout.trim();
-      console.log(
-        `🐍 [STTBridge] Raw stdout (${trimmed.length} chars): ${trimmed.substring(0, 500)}`
-      );
 
       if (!trimmed) {
         resolve({ error: 'Python helper returned no data' });
@@ -1384,8 +1488,6 @@ export async function transcribeAudio(
   audioPath: string,
   options: TranscribeOptions = {}
 ): Promise<WhisperInvocationResult<WhisperTranscriptionResult>> {
-  console.log(`🎤 [STTBridge] transcribeAudio (${STT_BACKEND}) path: ${audioPath}`);
-
   // Use persistent server for faster Moonshine transcription
   if (USE_PERSISTENT_SERVER) {
     try {
@@ -1412,9 +1514,6 @@ export async function transcribeAudio(
       // Apply quality filtering to remove hallucinations
       const result = filterTranscriptionResult(rawResult, response.language_probability);
 
-      console.log(
-        `🎤 [STTBridge] transcribeAudio result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`
-      );
       return { data: result };
     } catch (error: any) {
       // Only log the error once to avoid spam
@@ -1437,9 +1536,7 @@ export async function transcribeAudio(
     args.push('--language', options.language);
   }
 
-  const result = await runPythonScript<WhisperTranscriptionResult>({ args });
-  console.log(`🎤 [STTBridge] transcribeAudio result:`, JSON.stringify(result));
-  return result;
+  return await runPythonScript<WhisperTranscriptionResult>({ args });
 }
 
 /**
@@ -1450,8 +1547,6 @@ export async function transcribeAudioBuffer(
   audioBuffer: Buffer,
   options: TranscribeOptions = {}
 ): Promise<WhisperInvocationResult<WhisperTranscriptionResult>> {
-  console.log(`🎤 [STTBridge] transcribeAudioBuffer (direct) size: ${audioBuffer.length} bytes`);
-
   if (!USE_PERSISTENT_SERVER) {
     return { error: 'Buffer transcription requires persistent Moonshine server' };
   }
@@ -1639,8 +1734,13 @@ export async function isWhisperAvailable(): Promise<boolean> {
 // Periodic warmup interval (30 seconds) to keep model hot
 const WARMUP_INTERVAL_MS = 30_000;
 let warmupIntervalId: NodeJS.Timeout | null = null;
+let prewarmStarted = false;
 
 export async function prewarmWhisper(): Promise<void> {
+  if (prewarmStarted) {
+    return;
+  }
+  prewarmStarted = true;
   const backendNames: Record<string, string> = {
     moonshine: 'Moonshine',
     whisper: 'Whisper',

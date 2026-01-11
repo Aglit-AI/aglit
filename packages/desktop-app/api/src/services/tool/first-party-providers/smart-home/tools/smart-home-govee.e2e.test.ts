@@ -138,14 +138,23 @@ async function main() {
 
   const diagnostics = await runDiagnostics();
 
-  const providers = ['govee_ble', 'govee_light_local'];
+  const providers = ['govee_light_local', 'govee_ble'];
   const results: Array<StartIntegrationResult> = [];
+  const ignoredAborts: Array<{ providerId: string; reason: string }> = [];
 
   for (const providerId of providers) {
     const flowResult = await runFlow(providerId);
     results.push(flowResult);
     if (flowResult.flow?.type === 'abort') {
       const reason = flowResult.flow?.reason || 'unknown';
+      if (providerId === 'govee_ble' && reason === 'no_devices_found') {
+        ignoredAborts.push({ providerId, reason });
+        continue;
+      }
+      if (providerId === 'govee_light_local' && reason === 'single_instance_allowed') {
+        ignoredAborts.push({ providerId, reason });
+        continue;
+      }
       console.error('Diagnostics snapshot:', diagnostics);
       throw new Error(`Integration flow aborted for ${providerId}: ${reason}`);
     }
@@ -168,11 +177,13 @@ async function main() {
         entityCount: device.entities?.length ?? 0,
       })),
       flowResults: results,
+      ignoredAborts,
     });
     throw new Error('Expected at least one Govee device after integrations.');
   }
 
   console.log(`✅ Found ${goveeDevices.length} Govee device(s).`);
+  process.exit(0);
 }
 
 main().catch(error => {

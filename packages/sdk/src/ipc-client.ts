@@ -364,6 +364,14 @@ const allowSocketFallback = (): boolean => {
   return process.env.NODE_ENV === 'development';
 };
 
+const SOCKET_RETRYABLE_PATTERNS = [
+  /Local SDK IPC connection closed/i,
+  /Local SDK IPC timeout/i,
+];
+
+const shouldRetrySocket = (message: string): boolean =>
+  SOCKET_RETRYABLE_PATTERNS.some(pattern => pattern.test(message));
+
 const isHelperMissingError = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') {
     return false;
@@ -587,7 +595,16 @@ export async function callLocalSdkIpc(
       ? crypto.randomUUID()
       : crypto.randomBytes(16).toString('hex');
   const payload: IpcEnvelope = { id: requestId, request };
-  return connection.send(payload, timeoutMs);
+  try {
+    return await connection.send(payload, timeoutMs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (shouldRetrySocket(message)) {
+      await delay(300);
+      return await connection.send(payload, timeoutMs);
+    }
+    throw error;
+  }
 }
 
 export function createLocalClient(options?: IpcClientOptions) {

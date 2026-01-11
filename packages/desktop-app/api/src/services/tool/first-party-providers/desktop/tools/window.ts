@@ -24,6 +24,7 @@ import { StartRecordingTool } from './start-recording';
 import { StopRecordingTool } from './stop-recording';
 import { DesktopTypeTool } from './type';
 import { DesktopViewTool } from './view-application';
+import { DesktopAccessibilityTreeTool } from './get-accessibility-tree';
 
 /**
  * Check for macOS Gatekeeper dialogs (e.g., "App downloaded from Internet" prompts)
@@ -139,10 +140,12 @@ type DesktopWindowAction =
   | 'get_menu'
   | 'select_menu'
   | 'get_displays'
+  | 'accessibility'
   | 'start_recording'
   | 'stop_recording'
   | 'start_live_stream'
   | 'stop_live_stream'
+  | 'restart_capture_helper'
   // Input actions (merged from p1_desktop_input)
   | 'click'
   | 'type'
@@ -210,6 +213,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   private readonly getDisplaysTool: GetDisplaysTool;
   private readonly startRecordingTool: StartRecordingTool;
   private readonly stopRecordingTool: StopRecordingTool;
+  private readonly accessibilityTool: DesktopAccessibilityTreeTool;
   // Input tools (merged from p1_desktop_input)
   private readonly clickTool: DesktopClickTool;
   private readonly typeTool: DesktopTypeTool;
@@ -233,6 +237,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
     this.getDisplaysTool = new GetDisplaysTool(desktopService);
     this.startRecordingTool = new StartRecordingTool(desktopService);
     this.stopRecordingTool = new StopRecordingTool(desktopService);
+    this.accessibilityTool = new DesktopAccessibilityTreeTool(desktopService);
     // Input tools
     this.clickTool = new DesktopClickTool(desktopService);
     this.typeTool = new DesktopTypeTool(desktopService);
@@ -259,7 +264,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, start_recording, stop_recording, start_live_stream, stop_live_stream, click, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps.';
+    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, start_live_stream, stop_live_stream, restart_capture_helper, click, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps.';
   }
 
   get categories(): string[] {
@@ -453,6 +458,10 @@ export class DesktopWindowTool extends BaseDesktopTool {
         });
       }
 
+      case 'accessibility': {
+        return this.accessibilityTool.execute({ ...args, action: undefined }, context);
+      }
+
       case 'start_recording': {
         const startResult = await this.startRecordingTool.execute(
           { ...args, action: undefined },
@@ -550,6 +559,17 @@ export class DesktopWindowTool extends BaseDesktopTool {
           operation: 'live_stream_stopped',
           windowId: windowId ?? undefined,
           displayId: isDesktop ? displayId : undefined,
+        });
+      }
+
+      case 'restart_capture_helper': {
+        if (!this.desktopService.desktopCapturerService) {
+          return this.createErrorResult('Screen capture helper not available.');
+        }
+        await this.desktopService.desktopCapturerService.restartScreenCaptureHelper();
+        return this.createSuccessResult({
+          success: true,
+          operation: 'restart_capture_helper',
         });
       }
 

@@ -474,6 +474,9 @@ export interface RemoteConversationSummary {
   title: string;
   lastActivity: Date;
   messageCount?: number;
+  toolExecutionCount?: number;
+  hasErrors?: boolean;
+  preview?: string; // First user message preview
   hasPendingApproval?: boolean;
   status?: 'active' | 'paused' | 'completed';
   sessionContext?: SanitizedSessionContext;

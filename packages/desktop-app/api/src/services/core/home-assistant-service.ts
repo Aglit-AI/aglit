@@ -53,7 +53,8 @@ export class HomeAssistantService {
         await this.ensureInstalled();
         await this.maybeAutoProvisionAdmin();
 
-        const { host } = this.resolveHostPort(baseUrl);
+        const { host, port } = this.resolveHostPort(baseUrl);
+        await this.stopExternalProcess(port);
         const hassExecutable = this.getHassExecutable();
         const helperExecutable = this.getHomeAssistantHelper();
         const logPath = this.getLogPath();
@@ -505,7 +506,7 @@ export class HomeAssistantService {
       }
 
       const current = fs.readFileSync(controllerPath, 'utf8');
-      if (current.includes('AGLIT_GOVEE_PORT_FALLBACK')) {
+      if (current.includes('AGLIT_GOVEE_PORT_FALLBACK') && current.includes('AGLIT_GOVEE_BROADCAST_FALLBACK')) {
         return;
       }
 
@@ -541,12 +542,71 @@ export class HomeAssistantService {
             self.send_update_message()
 `;
 
-      if (!current.includes(target)) {
-        return;
+      let updated = current;
+      if (current.includes(target)) {
+        updated = updated.replace(target, replacement);
       }
 
-      const updated = current.replace(target, replacement);
-      fs.writeFileSync(controllerPath, updated, 'utf8');
+      if (!updated.includes('AGLIT_GOVEE_BROADCAST_FALLBACK')) {
+        const discoveryTarget = `    def send_discovery_message(self) -> None:
+        message: ScanMessage = ScanMessage()
+        if self._transport:
+            self._transport.sendto(
+                bytes(message), (self._broadcast_address, self._broadcast_port)
+            )
+
+            if self._discovery_enabled:
+                self._discovery_handle = self._loop.call_later(
+                    self._discovery_interval, self.send_discovery_message
+                )
+`;
+
+        const discoveryReplacement = `    def send_discovery_message(self) -> None:
+        # AGLIT_GOVEE_BROADCAST_FALLBACK: send discovery to multicast + broadcast.
+        message: ScanMessage = ScanMessage()
+        if self._transport:
+            try:
+                sock = self._transport.get_extra_info("socket")
+                if sock:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            except OSError:
+                pass
+
+            targets = {
+                (self._broadcast_address, self._broadcast_port),
+                ("255.255.255.255", self._broadcast_port),
+            }
+
+            try:
+                local_ip = self._listening_address
+                if local_ip and local_ip not in ("0.0.0.0", "127.0.0.1") and "." in local_ip:
+                    parts = local_ip.split(".")
+                    if len(parts) == 4:
+                        subnet_broadcast = ".".join(parts[:3] + ["255"])
+                        targets.add((subnet_broadcast, self._broadcast_port))
+            except Exception:
+                pass
+
+            for target in targets:
+                try:
+                    self._transport.sendto(bytes(message), target)
+                except OSError:
+                    continue
+
+            if self._discovery_enabled:
+                self._discovery_handle = self._loop.call_later(
+                    self._discovery_interval, self.send_discovery_message
+                )
+`;
+
+        if (updated.includes(discoveryTarget)) {
+          updated = updated.replace(discoveryTarget, discoveryReplacement);
+        }
+      }
+
+      if (updated !== current) {
+        fs.writeFileSync(controllerPath, updated, 'utf8');
+      }
     } catch {
       // Best-effort patch; ignore failures.
     }

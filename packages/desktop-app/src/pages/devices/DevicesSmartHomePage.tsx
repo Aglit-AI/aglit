@@ -319,43 +319,101 @@ export function DevicesSmartHomePage() {
       {
         id: 'details',
         label: 'Details',
-        component: ({ item }: { item: ProviderListItem }) => (
-          <div className="space-y-6 py-6">
-            <DetailSectionCard
-              title="Integration steps"
-              description="Complete these steps in Home Assistant."
-            >
-              <ul className="space-y-1 text-sm text-slate-300">
-                {item.provider.steps.map(step => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ul>
-            </DetailSectionCard>
-            {flowResponse && (
+        component: ({ item }: { item: ProviderListItem }) => {
+          const flowType = typeof flowResponse?.type === 'string' ? flowResponse.type : null;
+          const flowReason =
+            flowResponse?.reason || flowResponse?.flow?.reason
+              ? String(flowResponse?.reason || flowResponse?.flow?.reason)
+              : null;
+
+          let statusLabel = 'Not started';
+          let statusDescription = 'Start the integration to begin linking this provider.';
+          let statusTone = 'border-slate-700/60 bg-slate-900/60 text-slate-200';
+
+          if (flowResponse) {
+            if (flowType === 'abort') {
+              statusLabel = 'Needs attention';
+              statusDescription =
+                flowReason === 'single_instance_allowed'
+                  ? 'Already connected. Refresh devices to sync the latest list.'
+                  : flowReason
+                    ? `Flow stopped: ${flowReason.replace(/_/g, ' ')}.`
+                    : 'Home Assistant stopped the flow.';
+              statusTone = 'border-amber-500/40 bg-amber-500/10 text-amber-100';
+            } else if (flowType === 'create_entry') {
+              statusLabel = 'Connected';
+              statusDescription = 'Integration finished. Refresh to sync devices.';
+              statusTone = 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100';
+            } else {
+              statusLabel = 'Action required';
+              statusDescription = 'Complete the flow in Home Assistant to finish setup.';
+              statusTone = 'border-sky-500/40 bg-sky-500/10 text-sky-100';
+            }
+          }
+
+          return (
+            <div className="space-y-6 py-6">
               <DetailSectionCard
-                title="Home Assistant flow"
-                description="Complete the flow in Home Assistant."
+                title="Integration status"
+                description="Track the current setup state for this provider."
               >
-                {typeof flowResponse?.url === 'string' && flowResponse.url.length > 0 && (
-                  <a
-                    href={flowResponse.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mb-3 inline-flex items-center justify-center rounded-xl border border-sky-400/40 px-3 py-2 text-xs font-semibold text-sky-100 transition hover:border-sky-300/70 hover:text-sky-50"
-                  >
-                    Open authentication
-                  </a>
-                )}
-                <pre className="whitespace-pre-wrap rounded-xl border border-slate-800/70 bg-slate-950/60 p-3 text-xs text-slate-300">
-                  {JSON.stringify(flowResponse, null, 2)}
-                </pre>
+                <div className={`rounded-xl border px-4 py-3 text-sm ${statusTone}`}>
+                  <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Status</p>
+                  <p className="mt-1 text-base font-semibold">{statusLabel}</p>
+                  <p className="mt-2 text-xs text-slate-300">{statusDescription}</p>
+                </div>
               </DetailSectionCard>
-            )}
-            <DetailSectionCard title="About" description="Provider details.">
-              <p className="text-sm text-slate-300">{item.provider.summary}</p>
-            </DetailSectionCard>
-          </div>
-        ),
+
+              <DetailSectionCard
+                title="Integration steps"
+                description="Complete these steps in Home Assistant."
+              >
+                <ol className="space-y-3 text-sm text-slate-300">
+                  {item.provider.steps.map((step, index) => (
+                    <li key={step} className="flex items-start gap-3">
+                      <span className="mt-0.5 flex h-6 w-6 items-center justify-center rounded-full border border-slate-700/70 bg-slate-950/80 text-xs font-semibold text-slate-200">
+                        {index + 1}
+                      </span>
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              </DetailSectionCard>
+
+              {flowResponse && (
+                <DetailSectionCard
+                  title="Home Assistant flow"
+                  description="Review the raw flow response from Home Assistant."
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    {typeof flowResponse?.url === 'string' && flowResponse.url.length > 0 && (
+                      <a
+                        href={flowResponse.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center justify-center rounded-xl border border-sky-400/40 bg-sky-500/20 px-3 py-2 text-xs font-semibold text-sky-100 transition hover:border-sky-300/70 hover:text-sky-50"
+                      >
+                        Open authentication
+                      </a>
+                    )}
+                    {flowReason && (
+                      <span className="rounded-full border border-slate-700/70 px-2 py-1 text-[11px] uppercase tracking-[0.2em] text-slate-400">
+                        {flowReason.replace(/_/g, ' ')}
+                      </span>
+                    )}
+                  </div>
+                  <pre className="mt-3 whitespace-pre-wrap rounded-xl border border-slate-800/70 bg-slate-950/60 p-3 text-xs text-slate-300">
+                    {JSON.stringify(flowResponse, null, 2)}
+                  </pre>
+                </DetailSectionCard>
+              )}
+
+              <DetailSectionCard title="About" description="Provider details.">
+                <p className="text-sm text-slate-300">{item.provider.summary}</p>
+              </DetailSectionCard>
+            </div>
+          );
+        },
       },
     ];
   }, [flowResponse, selectedProviderItem]);
@@ -471,59 +529,75 @@ export function DevicesSmartHomePage() {
         showHeaderIcon={false}
         maxWidth="5xl"
       >
-        <SearchListLayout
-          selectedId={selectedProviderId}
-          onBack={() => setSelectedProviderId(null)}
-        >
-          <SearchList<ProviderListItem>
-            items={pagedProviderItems}
-            selectedId={selectedProviderId ?? undefined}
-            onSelect={setSelectedProviderId}
-            loading={providerLoading}
-            error={providerError}
-            searchQuery={providerSearch}
-            onSearchChange={query => {
-              setProviderSearch(query);
-              setProviderPage(1);
-            }}
-            searchPlaceholder="Search providers (e.g., Govee)"
-            pageTitle="Providers"
-            pageDescription="Choose a provider to see integration steps."
-            emptyStateTitle="No providers"
-            emptyStateDescription="Try another search."
-            noResultsTitle="No matching providers"
-            noResultsDescription="Try another search term."
-            footerActions={[
-              {
-                id: 'providers-prev',
-                label: 'Previous',
-                variant: 'secondary',
-                disabled: clampedProviderPage <= 1,
-                onClick: () => setProviderPage(page => Math.max(1, page - 1)),
-              },
-              {
-                id: 'providers-next',
-                label: `Next (${clampedProviderPage}/${totalProviderPages})`,
-                variant: 'secondary',
-                disabled: clampedProviderPage >= totalProviderPages,
-                onClick: () =>
-                  setProviderPage(page => Math.min(totalProviderPages, page + 1)),
-              },
-            ]}
-          />
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-800/70 bg-slate-950/70 px-5 py-4">
+            <div className="flex items-start gap-3">
+              <div className="mt-1 rounded-xl border border-sky-400/30 bg-sky-500/10 p-2 text-sky-100">
+                <PlugZap className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-slate-100">Connect Home Assistant providers</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Pick an integration, then complete the setup in Home Assistant to unlock devices.
+                </p>
+              </div>
+            </div>
+          </div>
 
-          <DetailView<ProviderListItem>
-            item={selectedProviderItem}
-            tabs={providerDetailTabs}
-            actions={[]}
-            title={selectedProviderItem?.name}
-            subtitle={selectedProviderItem?.description}
-            emptyStateTitle="Select a provider"
-            emptyStateDescription="Choose a provider to view integration steps."
+          <SearchListLayout
+            selectedId={selectedProviderId}
             onBack={() => setSelectedProviderId(null)}
-            footerRightActions={providerFooterActions}
-          />
-        </SearchListLayout>
+          >
+            <SearchList<ProviderListItem>
+              items={pagedProviderItems}
+              selectedId={selectedProviderId ?? undefined}
+              onSelect={setSelectedProviderId}
+              loading={providerLoading}
+              error={providerError}
+              searchQuery={providerSearch}
+              onSearchChange={query => {
+                setProviderSearch(query);
+                setProviderPage(1);
+              }}
+              searchPlaceholder="Search providers (e.g., Govee)"
+              pageTitle="Providers"
+              pageDescription="Choose a provider to see integration steps."
+              emptyStateTitle="No providers"
+              emptyStateDescription="Try another search."
+              noResultsTitle="No matching providers"
+              noResultsDescription="Try another search term."
+              footerActions={[
+                {
+                  id: 'providers-prev',
+                  label: 'Previous',
+                  variant: 'secondary',
+                  disabled: clampedProviderPage <= 1,
+                  onClick: () => setProviderPage(page => Math.max(1, page - 1)),
+                },
+                {
+                  id: 'providers-next',
+                  label: `Next (${clampedProviderPage}/${totalProviderPages})`,
+                  variant: 'secondary',
+                  disabled: clampedProviderPage >= totalProviderPages,
+                  onClick: () =>
+                    setProviderPage(page => Math.min(totalProviderPages, page + 1)),
+                },
+              ]}
+            />
+
+            <DetailView<ProviderListItem>
+              item={selectedProviderItem}
+              tabs={providerDetailTabs}
+              actions={[]}
+              title={selectedProviderItem?.name}
+              subtitle={selectedProviderItem?.description}
+              emptyStateTitle="Select a provider"
+              emptyStateDescription="Choose a provider to view integration steps."
+              onBack={() => setSelectedProviderId(null)}
+              footerRightActions={providerFooterActions}
+            />
+          </SearchListLayout>
+        </div>
       </Dialog>
 
       <Dialog

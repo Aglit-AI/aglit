@@ -1389,7 +1389,8 @@ export class TerminalService {
     command: string,
     options: TerminalSecurityOptions = {}
   ): Promise<TerminalExecutionResult> {
-    const timeoutMs = 20000; // Universal 20-second timeout
+    // 60-second timeout for custom tools that may do browser automation with async operations
+    const timeoutMs = 60000;
 
     const resolvedWorkingDirectory = options.workingDirectory
       ? this.normalizePath(options.workingDirectory)
@@ -1497,7 +1498,8 @@ export class TerminalService {
     options: TerminalSecurityOptions
   ): Promise<TerminalExecutionResult> {
     const { workingDirectory } = options;
-    const timeoutMs = 20000; // Universal 20-second timeout
+    // 60-second timeout for custom tools that may do browser automation with async operations
+    const timeoutMs = 60000;
 
     console.log(`⚠️ [TerminalService] Executing basic command (no sandboxing): ${command}`);
     console.log(`🔍 [TerminalService] Working directory: ${workingDirectory}`);

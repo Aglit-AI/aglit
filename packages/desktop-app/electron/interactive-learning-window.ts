@@ -46,8 +46,6 @@ const CSV_HEADERS = [
   'range_end',
   'mode',
 ];
-const FRAME_WINDOW_SECONDS = Number(process.env.AGLIT_LEARNING_FRAME_WINDOW_S) || 30;
-
 let interactiveLearningWindow: BrowserWindow | null = null;
 let handlersRegistered = false;
 let allowClose = false;
@@ -88,11 +86,11 @@ export function setupInteractiveLearningHandlers(): void {
     }
   );
 
-  ipcMain.handle('interactive-learning:list-frames', () => {
-    return {
-      windowSeconds: FRAME_WINDOW_SECONDS,
-      frames: listLearningFrames(FRAME_WINDOW_SECONDS),
-    };
+  ipcMain.handle('interactive-learning:list-frames', (_event, args?: { limit?: number; offset?: number; tail?: boolean }) => {
+    const limit = typeof args?.limit === 'number' ? args.limit : DEFAULT_LIMIT;
+    const offset = typeof args?.offset === 'number' ? args.offset : 0;
+    const tail = args?.tail === true;
+    return listLearningFrames(limit, offset, tail);
   });
 
   ipcMain.handle(
@@ -144,7 +142,7 @@ export function setupInteractiveLearningHandlers(): void {
         transcript: args?.transcript,
         tags,
         expectedText,
-        notes: args.notes ?? '',
+        notes: args?.notes ?? '',
         rangeStart: typeof args?.rangeStart === 'number' ? args.rangeStart : undefined,
         rangeEnd: typeof args?.rangeEnd === 'number' ? args.rangeEnd : undefined,
         mode: args?.mode === 'range' ? 'range' : args?.mode === 'live' ? 'live' : undefined,
@@ -397,18 +395,20 @@ function getAnnotationsPath(): string {
   return path.join(logsDir, 'voice-learning', 'annotations.csv');
 }
 
-function listLearningFrames(windowSeconds: number): LearningFrame[] {
+function listLearningFrames(
+  limit: number,
+  offset: number,
+  tail: boolean
+): { total: number; frames: LearningFrame[] } {
   const framesPath = getFramesPath();
-  if (!fs.existsSync(framesPath)) return [];
+  if (!fs.existsSync(framesPath)) return { total: 0, frames: [] };
   const raw = fs.readFileSync(framesPath, 'utf8');
-  const cutoff = Date.now() - windowSeconds * 1000;
   const frames: LearningFrame[] = [];
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
       const parsed = JSON.parse(line);
       if (typeof parsed.timestamp !== 'number') continue;
-      if (parsed.timestamp < cutoff) continue;
       if (typeof parsed.audioPath !== 'string') continue;
       frames.push({
         timestamp: parsed.timestamp,
@@ -420,7 +420,15 @@ function listLearningFrames(windowSeconds: number): LearningFrame[] {
       // Ignore malformed entries
     }
   }
-  return frames.sort((a, b) => a.timestamp - b.timestamp).slice(-DEFAULT_LIMIT);
+  const sorted = frames.sort((a, b) => a.timestamp - b.timestamp);
+  const total = sorted.length;
+  if (total === 0) return { total: 0, frames: [] };
+  if (tail) {
+    const start = Math.max(0, total - limit);
+    return { total, frames: sorted.slice(start) };
+  }
+  const safeOffset = Math.max(0, Math.min(offset, total));
+  return { total, frames: sorted.slice(safeOffset, safeOffset + limit) };
 }
 
 function getFramesPath(): string {

@@ -1,16 +1,26 @@
 import {
   type ChildProcessWithoutNullStreams,
+  execFile,
   spawn,
 } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as readline from 'readline';
+import { promisify } from 'util';
 
 import { PathManager } from '../../utils/path-manager';
 
 export const SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE = 'SCREEN_CAPTURE_WINDOW_NOT_FOUND';
 
 const HELPER_WINDOW_NOT_FOUND_REGEX = /HelperError\s+error\s+1|missing\s+window/i;
+const SCK_DEBUG = process.env.AGLIT_SCK_DEBUG === '1';
+
+const debugLog = (...args: Array<string | number | Record<string, unknown>>): void => {
+  if (!SCK_DEBUG) {
+    return;
+  }
+  console.log('[ScreenCaptureKitWorker]', ...args);
+};
 
 export type ScreenCaptureKitTarget = 'window' | 'display';
 
@@ -94,19 +104,22 @@ export class ScreenCaptureKitWorker {
           resolve: (value: ScreenCaptureKitCaptureResult) => void;
           reject: (reason?: unknown) => void;
           timer: NodeJS.Timeout;
-        }
+          startMs: number;
+      }
       | {
           kind: 'command';
           resolve: () => void;
           reject: (reason?: unknown) => void;
           timer: NodeJS.Timeout;
-        }
+          startMs: number;
+      }
       | {
           kind: 'list_windows';
           resolve: (value: SCKListWindowsResult) => void;
           reject: (reason?: unknown) => void;
           timer: NodeJS.Timeout;
-        }
+          startMs: number;
+      }
     )
   >();
   private startPromise: Promise<void> | null = null;
@@ -121,6 +134,7 @@ export class ScreenCaptureKitWorker {
     for (const candidate of candidates) {
       if (fs.existsSync(candidate)) {
         this.helperPath = candidate;
+        debugLog('Resolved helper path', this.helperPath);
         return candidate;
       }
     }
@@ -171,15 +185,14 @@ export class ScreenCaptureKitWorker {
         return;
       }
 
+      const startMs = Date.now();
       const timer = setTimeout(() => {
-        this.rejectPendingRequest(
-          requestId,
-          new Error('Screen capture helper timed out before responding')
-        );
+        this.rejectPendingRequest(requestId, this.buildTimeoutError('list windows'));
+        void this.scheduleRestartAfterTimeout();
       }, options.timeoutMs);
       timer.unref?.();
 
-      this.pendingRequests.set(requestId, { kind: 'list_windows', resolve, reject, timer });
+      this.pendingRequests.set(requestId, { kind: 'list_windows', resolve, reject, timer, startMs });
 
       try {
         child.stdin.write(`${payload}\n`);
@@ -198,6 +211,13 @@ export class ScreenCaptureKitWorker {
     }
 
     await this.ensureProcess();
+    debugLog('Capture request', {
+      target: request.target,
+      windowNumber: request.windowNumber,
+      displayId: request.displayId,
+      width: request.width,
+      height: request.height,
+    });
 
     const requestId = randomUUID();
     const payload = JSON.stringify({
@@ -220,26 +240,28 @@ export class ScreenCaptureKitWorker {
         return;
       }
 
+      const startMs = Date.now();
       // Increase tolerance for slow capture; live streams were timing out at 5-7s
       const timeoutMs = Math.max(15000, (request.timeoutMs ?? 5000) + 10000);
       const timer = setTimeout(() => {
         console.warn(
           '[ScreenCaptureKitWorker] Capture timed out',
           JSON.stringify({
+            requestId,
             target: request.target,
             windowNumber: request.windowNumber,
             displayId: request.displayId,
             timeoutMs,
+            pendingRequests: this.pendingRequests.size,
+            helperPid: this.child?.pid ?? null,
           })
         );
-        this.rejectPendingRequest(
-          requestId,
-          new Error('Screen capture helper timed out before responding')
-        );
+        this.rejectPendingRequest(requestId, this.buildTimeoutError('capture'));
+        void this.scheduleRestartAfterTimeout();
       }, timeoutMs);
       timer.unref?.();
 
-      this.pendingRequests.set(requestId, { kind: 'capture', resolve, reject, timer });
+      this.pendingRequests.set(requestId, { kind: 'capture', resolve, reject, timer, startMs });
 
       try {
         child.stdin.write(`${payload}\n`);
@@ -272,10 +294,11 @@ export class ScreenCaptureKitWorker {
         return;
       }
 
+      const startMs = Date.now();
       const timer = setTimeout(() => {
         console.warn(
           '[ScreenCaptureKitWorker] Release timed out',
-          JSON.stringify({ sessionKey })
+          JSON.stringify({ sessionKey, requestId, pendingRequests: this.pendingRequests.size })
         );
         this.rejectPendingRequest(
           requestId,
@@ -284,7 +307,7 @@ export class ScreenCaptureKitWorker {
       }, 5000);
       timer.unref?.();
 
-      this.pendingRequests.set(requestId, { kind: 'command', resolve, reject, timer });
+      this.pendingRequests.set(requestId, { kind: 'command', resolve, reject, timer, startMs });
 
       try {
         child.stdin.write(`${payload}\n`);
@@ -308,6 +331,7 @@ export class ScreenCaptureKitWorker {
     if (ensureTime > 50) {
       console.log(`⏱️ [SCKWorker] ensureProcess took ${ensureTime}ms`);
     }
+    debugLog('List windows request', { includeOffScreen: options?.includeOffScreen ?? false });
 
     const requestId = randomUUID();
     const payload = JSON.stringify({
@@ -323,15 +347,14 @@ export class ScreenCaptureKitWorker {
         return;
       }
 
+      const startMs = Date.now();
       const timer = setTimeout(() => {
-        this.rejectPendingRequest(
-          requestId,
-          new Error('Screen capture helper timed out before responding')
-        );
+        this.rejectPendingRequest(requestId, this.buildTimeoutError('list windows'));
+        void this.scheduleRestartAfterTimeout();
       }, 10000);
       timer.unref?.();
 
-      this.pendingRequests.set(requestId, { kind: 'list_windows', resolve, reject, timer });
+      this.pendingRequests.set(requestId, { kind: 'list_windows', resolve, reject, timer, startMs });
 
       try {
         child.stdin.write(`${payload}\n`);
@@ -357,6 +380,7 @@ export class ScreenCaptureKitWorker {
     const child = this.child;
     this.child = null;
     if (!child) {
+      this.isDisposing = false;
       return;
     }
 
@@ -384,6 +408,11 @@ export class ScreenCaptureKitWorker {
     this.isDisposing = false;
   }
 
+  async restart(): Promise<void> {
+    await this.killOrphanHelpers();
+    await this.dispose();
+  }
+
   private async ensureProcess(): Promise<void> {
     if (this.child && !this.child.killed) {
       return;
@@ -397,7 +426,9 @@ export class ScreenCaptureKitWorker {
 
     this.startPromise = new Promise<void>((resolve, reject) => {
       try {
+        void this.killOrphanHelpers();
         const helperPath = this.resolveHelperPath();
+        debugLog('Spawning helper', helperPath);
         const child = spawn(helperPath, [], {
           stdio: ['pipe', 'pipe', 'pipe'],
           env: {
@@ -407,6 +438,7 @@ export class ScreenCaptureKitWorker {
         });
 
         this.child = child;
+        debugLog('Helper spawned', { pid: child.pid });
         if (child.stdin?.setDefaultEncoding) {
           child.stdin.setDefaultEncoding('utf8');
         }
@@ -414,6 +446,9 @@ export class ScreenCaptureKitWorker {
         const rl = readline.createInterface({ input: child.stdout });
         this.rl = rl;
         rl.on('line', line => {
+          if (SCK_DEBUG && line) {
+            debugLog('Helper stdout', line.slice(0, 400));
+          }
           this.handleHelperLine(line);
         });
 
@@ -432,7 +467,11 @@ export class ScreenCaptureKitWorker {
           }
         });
 
-        child.once('exit', () => {
+        child.once('exit', (code, signal) => {
+          console.warn(
+            '[ScreenCaptureKitWorker] helper exited',
+            JSON.stringify({ pid: child.pid, code, signal })
+          );
           this.handleProcessExit();
         });
 
@@ -455,6 +494,9 @@ export class ScreenCaptureKitWorker {
       parsed = JSON.parse(line) as HelperResponse;
     } catch (error) {
       console.warn('[ScreenCaptureKitWorker] Failed to parse helper output:', error);
+      if (SCK_DEBUG) {
+        debugLog('Unparsed helper output', line.slice(0, 400));
+      }
       return;
     }
 
@@ -468,6 +510,17 @@ export class ScreenCaptureKitWorker {
     }
     this.pendingRequests.delete(parsed.requestId);
     clearTimeout(pending.timer);
+    const elapsedMs = Date.now() - pending.startMs;
+    if (elapsedMs > 500) {
+      console.warn(
+        '[ScreenCaptureKitWorker] Request slow',
+        JSON.stringify({
+          requestId: parsed.requestId,
+          kind: pending.kind,
+          elapsedMs,
+        })
+      );
+    }
 
     if (parsed.type === 'error') {
       pending.reject(this.normalizeHelperError(parsed.error?.message));
@@ -546,6 +599,67 @@ export class ScreenCaptureKitWorker {
     return error;
   }
 
+  private buildTimeoutError(context: string): Error {
+    return new Error(
+      `Screen capture helper timed out before responding (${context}). ` +
+        'Check macOS Screen Recording permission for "Aglit AI" in System Settings > Privacy & Security > Screen Recording, then restart the app.'
+    );
+  }
+
+  private async killOrphanHelpers(): Promise<void> {
+    if (process.platform !== 'darwin') {
+      return;
+    }
+    const execFileAsync = promisify(execFile);
+    try {
+      const helperPath = this.resolveHelperPath();
+      const { stdout } = await execFileAsync('/bin/ps', ['-ax', '-o', 'pid=,command=']);
+      const lines = (stdout || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      let killedCount = 0;
+      for (const line of lines) {
+        const spaceIndex = line.indexOf(' ');
+        if (spaceIndex === -1) {
+          continue;
+        }
+        const pidRaw = line.slice(0, spaceIndex).trim();
+        const command = line.slice(spaceIndex + 1).trim();
+        const pid = Number(pidRaw);
+        if (!Number.isFinite(pid) || pid <= 0) {
+          continue;
+        }
+        if (this.child?.pid && pid === this.child.pid) {
+          continue;
+        }
+        if (command.includes(helperPath) || command.includes('screen-capture-helper')) {
+          try {
+            process.kill(pid, 'SIGTERM');
+            killedCount += 1;
+          } catch {
+            // Ignore failures; process may already be gone.
+          }
+        }
+      }
+      if (killedCount > 0) {
+        debugLog('Killed orphan helpers', { count: killedCount });
+      }
+    } catch {
+      // Best-effort cleanup only.
+    }
+  }
+
+  private async scheduleRestartAfterTimeout(): Promise<void> {
+    if (!this.child || this.isDisposing) {
+      return;
+    }
+    try {
+      debugLog('Restarting helper after timeout');
+      await this.killOrphanHelpers();
+      await this.dispose();
+    } catch {
+      // Ignore dispose failures; next capture will try to respawn.
+    }
+  }
+
   private handleProcessExit(processError?: Error): void {
     if (this.rl) {
       this.rl.removeAllListeners();
@@ -563,5 +677,6 @@ export class ScreenCaptureKitWorker {
       this.child.removeAllListeners();
       this.child = null;
     }
+    debugLog('Helper process exited', processError ? processError.message : 'unknown');
   }
 }

@@ -34,6 +34,7 @@ type IpcRequest = {
 const IPC_VERSION = 1;
 const IPC_DIR_NAME = 'ipc';
 const IPC_CONFIG_NAME = 'sdk-ipc.json';
+const IPC_TOKEN_NAME = 'sdk-token.json';
 const XPC_ENDPOINT_NAME = 'sdk-xpc.endpoint';
 const HANDSHAKE_TYPE = 'handshake';
 
@@ -48,6 +49,8 @@ const resolveConfigPath = (): string => {
   }
   return path.join(resolveIpcDir(), IPC_CONFIG_NAME);
 };
+
+const resolveTokenPath = (ipcDir: string): string => path.join(ipcDir, IPC_TOKEN_NAME);
 
 const resolveXpcEndpointPath = (ipcDir: string): string => path.join(ipcDir, XPC_ENDPOINT_NAME);
 
@@ -114,6 +117,34 @@ const loadConfig = (configPath: string): LocalSdkIpcConfig | null => {
   }
 };
 
+const loadToken = (tokenPath: string): string | null => {
+  try {
+    if (!fs.existsSync(tokenPath)) {
+      return null;
+    }
+    const raw = fs.readFileSync(tokenPath, 'utf8');
+    const parsed = JSON.parse(raw) as { token?: string };
+    if (typeof parsed?.token === 'string' && parsed.token.trim()) {
+      return parsed.token.trim();
+    }
+    return null;
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to read IPC token file:', error);
+    return null;
+  }
+};
+
+const writeToken = (tokenPath: string, token: string): void => {
+  try {
+    fs.writeFileSync(tokenPath, JSON.stringify({ token }, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to write IPC token file:', error);
+  }
+};
+
 const writeConfig = (configPath: string, config: LocalSdkIpcConfig): void => {
   try {
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2), {
@@ -144,6 +175,7 @@ const loadOrCreateConfig = (): LocalSdkIpcConfig => {
   const ipcDir = resolveIpcDir();
   ensureIpcDir(ipcDir);
   const configPath = resolveConfigPath();
+  const tokenPath = resolveTokenPath(ipcDir);
   const xpcEndpointPath = resolveXpcEndpointPath(ipcDir);
   const xpcServiceName = resolveXpcServiceName();
   const existing = loadConfig(configPath);
@@ -183,11 +215,16 @@ const loadOrCreateConfig = (): LocalSdkIpcConfig => {
   }
 
   const { transport, endpoint } = resolveEndpoint(ipcDir);
+  const existingToken = loadToken(tokenPath);
+  const token = existingToken || crypto.randomBytes(32).toString('hex');
+  if (!existingToken) {
+    writeToken(tokenPath, token);
+  }
   const config: LocalSdkIpcConfig = {
     version: IPC_VERSION,
     transport,
     endpoint,
-    token: crypto.randomBytes(32).toString('hex'),
+    token,
     helperPath,
     xpcEndpointPath: isXpcOnly() ? xpcEndpointPath : undefined,
     createdAt: now,

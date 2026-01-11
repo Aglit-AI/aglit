@@ -19,6 +19,9 @@ const TEST_AGENT_ID = 'test-tv-tool';
 const shouldRunE2E = process.env.RUN_TV_E2E === 'true';
 const describeTv = shouldRunE2E ? describe : describe.skip;
 const shouldRunAirplay = process.env.RUN_TV_AIRPLAY_E2E === 'true';
+const shouldRunAirplayMedia = process.env.RUN_TV_AIRPLAY_MEDIA_E2E === 'true';
+const defaultAirplayMediaUrl =
+  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
 
 const parsePayloadFromText = (response: string): Record<string, any> | null => {
   const start = response.indexOf('{');
@@ -212,6 +215,23 @@ describeTv('TV tool (p1_tv) E2E', () => {
         console.log('⚠️ airplay_mirror failed:', airplayResult.response);
       }
       expect(airplayResult.success).toBe(true);
+
+      if (!shouldRunAirplayMedia) {
+        return;
+      }
+
+      const mediaUrl = process.env.AGLIT_TV_AIRPLAY_MEDIA_URL || defaultAirplayMediaUrl;
+      const mediaResult = await harness.executeTool(
+        'p1_tv',
+        { action: 'airplay_media', targetName, url: mediaUrl },
+        agentId,
+        { sessionId: `tv-airplay-media-${Date.now().toString(36)}` }
+      );
+
+      if (!mediaResult.success) {
+        console.log('⚠️ airplay_media failed:', mediaResult.response);
+      }
+      expect(mediaResult.success).toBe(true);
     },
     TEST_TIMEOUT_MS
   );

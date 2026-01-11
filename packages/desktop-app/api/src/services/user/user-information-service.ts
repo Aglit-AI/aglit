@@ -353,7 +353,7 @@ export class UserInformationService {
           );
         }
       }
-      console.log('ℹ️ [UserInformationService] No providerSettings.chatProvider set; leaving provider unset');
+      // No provider set - this is a normal state, don't log to reduce noise
       return null;
     } catch (error) {
       console.error('❌ [UserInformationService] Failed to get default provider:', error);

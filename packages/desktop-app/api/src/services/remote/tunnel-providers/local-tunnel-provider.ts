@@ -1,7 +1,6 @@
 import type { ChildProcess } from 'child_process';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
-import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import type { TunnelProviderId } from '../../../config/remote-config';
@@ -214,18 +213,30 @@ export class LocalTunnelProvider implements TunnelProvider {
         return port;
       }
     }
-    // Fallback to a random port in a higher range
-    return 49200 + Math.floor(Math.random() * 800);
+    // Fallback to random ports in a higher range
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const port = 49200 + Math.floor(Math.random() * 800);
+      if (!portToAgentRegistry.has(port) && this.isPortAvailable(port)) {
+        return port;
+      }
+    }
+    return basePort;
   }
 
   private isPortAvailable(port: number): boolean {
     try {
-      const server = net.createServer();
-      server.listen(port);
-      server.close();
+      const result = spawnSync(
+        'lsof',
+        ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN'],
+        { encoding: 'utf8' }
+      );
+      if (result.status === 0 && result.stdout.trim().length > 0) {
+        return false;
+      }
       return true;
     } catch {
-      return false;
+      // Fallback: assume available if we can't check
+      return true;
     }
   }
 

@@ -28,6 +28,8 @@ p1_desktop:
     - stop_recording: Stop screen recording
     - start_live_stream: Start high-frequency capture for interaction
     - stop_live_stream: Return to normal capture rate
+    - restart_capture_helper: Restart the ScreenCaptureKit helper
+    - accessibility: Get accessibility tree (slow)
     - click: Click at coordinates. Use dragToX/dragToY for drag operations.
     - type: Type text into the focused element
     - scroll: Scroll within an application
@@ -54,6 +56,8 @@ p1_desktop:
             stop_recording,
             start_live_stream,
             stop_live_stream,
+            restart_capture_helper,
+            accessibility,
             click,
             type,
             scroll,

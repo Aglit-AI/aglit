@@ -17,6 +17,7 @@ const TAG_OPTIONS = [
 ];
 
 const REFRESH_INTERVAL_MS = 1000;
+const PAGE_SIZE = 10;
 
 export function InteractiveLearningApp() {
   const dragStyle = useMemo(() => ({ WebkitAppRegion: 'drag' }) as CSSProperties, []);
@@ -25,24 +26,31 @@ export function InteractiveLearningApp() {
   const [selectedFrame, setSelectedFrame] = useState<LearningFrame | null>(null);
   const [selectionMode, setSelectionMode] = useState<'live' | 'range'>('live');
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
-  const [windowSeconds, setWindowSeconds] = useState(30);
   const [status, setStatus] = useState<string | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [pageIndex, setPageIndex] = useState<number>(-1);
+  const [totalFrames, setTotalFrames] = useState(0);
   const saveTimeoutRef = useRef<number | null>(null);
   const framesScrollRef = useRef<HTMLDivElement | null>(null);
 
   const fetchFrames = useCallback(async () => {
     const invoke = window.electronAPI?.invoke;
     if (!invoke) return;
-    const response = await invoke('interactive-learning:list-frames');
+    const isLivePage = pageIndex < 0;
+    const offset = Math.max(0, pageIndex) * PAGE_SIZE;
+    const response = await invoke('interactive-learning:list-frames', {
+      limit: PAGE_SIZE,
+      offset,
+      tail: isLivePage,
+    });
     if (response?.frames && Array.isArray(response.frames)) {
       setFrames(response.frames);
-      setWindowSeconds(response.windowSeconds ?? 30);
+      setTotalFrames(typeof response.total === 'number' ? response.total : 0);
       if (selectionMode === 'live' && response.frames.length > 0) {
         setSelectedFrame(response.frames[response.frames.length - 1]);
       }
     }
-  }, [selectionMode]);
+  }, [pageIndex, selectionMode]);
 
   const loadAudio = useCallback(async (audioPath: string) => {
     const invoke = window.electronAPI?.invoke;
@@ -71,6 +79,8 @@ export function InteractiveLearningApp() {
   }, [selectedFrame, loadAudio]);
 
   const latestFrame = frames[frames.length - 1] ?? null;
+  const totalPages = Math.max(1, Math.ceil(totalFrames / PAGE_SIZE));
+  const effectivePageIndex = pageIndex < 0 ? totalPages - 1 : pageIndex;
   const selectionRange = useMemo(() => {
     if (!selectedFrame || !latestFrame) return null;
     const start = selectionMode === 'range' ? selectedFrame.timestamp : latestFrame.timestamp;
@@ -152,6 +162,25 @@ export function InteractiveLearningApp() {
       ).toLocaleTimeString()}`
     : 'Waiting for audio…';
 
+  const handlePrevPage = () => {
+    if (effectivePageIndex <= 0) return;
+    const nextIndex = Math.max(0, effectivePageIndex - 1);
+    setSelectionMode('range');
+    setPageIndex(nextIndex);
+  };
+
+  const handleNextPage = () => {
+    if (effectivePageIndex >= totalPages - 1) return;
+    const nextIndex = Math.min(totalPages - 1, effectivePageIndex + 1);
+    setSelectionMode('range');
+    setPageIndex(nextIndex);
+  };
+
+  const handleNewestPage = () => {
+    setSelectionMode('live');
+    setPageIndex(-1);
+  };
+
   return (
     <div className="h-full w-full bg-slate-950 text-slate-100">
       <div className="flex h-full flex-col">
@@ -165,11 +194,40 @@ export function InteractiveLearningApp() {
                 Interactive Learning
               </div>
               <div className="text-[10px] text-slate-500">
-                {selectionMode === 'live' ? 'Live' : 'Range'} · Last {windowSeconds}s · {rangeLabel}
+                {selectionMode === 'live' ? 'Live' : 'Range'} · Page {effectivePageIndex + 1}/
+                {totalPages} · {rangeLabel}
               </div>
             </div>
             <div className="flex items-center gap-2" style={noDragStyle}>
               {status && <span className="text-[10px] text-amber-300">{status}</span>}
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={handlePrevPage}
+                  className="rounded border border-slate-700 px-2 py-0.5 text-[9px] text-slate-300 hover:border-slate-500 hover:text-slate-100 disabled:opacity-40 disabled:hover:border-slate-700 disabled:hover:text-slate-300"
+                  aria-label="Previous page"
+                  title="Previous"
+                  disabled={effectivePageIndex <= 0}
+                >
+                  Prev
+                </button>
+                <button
+                  onClick={handleNextPage}
+                  className="rounded border border-slate-700 px-2 py-0.5 text-[9px] text-slate-300 hover:border-slate-500 hover:text-slate-100 disabled:opacity-40 disabled:hover:border-slate-700 disabled:hover:text-slate-300"
+                  aria-label="Next page"
+                  title="Next"
+                  disabled={effectivePageIndex >= totalPages - 1}
+                >
+                  Next
+                </button>
+                <button
+                  onClick={handleNewestPage}
+                  className="rounded border border-slate-700 px-2 py-0.5 text-[9px] text-slate-300 hover:border-slate-500 hover:text-slate-100"
+                  aria-label="Newest page"
+                  title="Newest"
+                >
+                  Newest
+                </button>
+              </div>
               <button
                 onClick={async () => {
                   await window.electronAPI?.invoke?.('interactive-learning:close', {});
@@ -184,23 +242,23 @@ export function InteractiveLearningApp() {
           </div>
         </header>
 
-        <main className="flex-1 min-h-0 px-3 py-2 space-y-2">
-          <div className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2">
+        <main className="flex-1 min-h-0 px-3 py-2">
+          <div className="flex h-full flex-col rounded-lg border border-slate-800/80 bg-slate-900/60 p-2">
             <div className="flex items-center justify-between gap-2">
               <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500">
                 Annotate
               </div>
               <audio
-                className="h-6 w-[120px]"
+                className="h-5 w-[90px]"
                 controls
                 controlsList="nodownload noplaybackrate"
                 src={audioSrc ?? undefined}
               />
             </div>
-            <div className="mt-1 text-[10px] text-slate-400 line-clamp-1">
+            <div className="mt-2 flex-1 min-h-0 text-[10px] text-slate-300 whitespace-pre-wrap overflow-y-auto">
               {selectedFrame?.transcript || 'No transcript available yet.'}
             </div>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-nowrap gap-2 overflow-x-auto pb-1">
               {TAG_OPTIONS.map(option => (
                 <button
                   key={option.id}
@@ -208,6 +266,7 @@ export function InteractiveLearningApp() {
                   className={`rounded-full border px-2 py-1 text-[10px] transition-colors ${
                     'border-slate-700 bg-slate-950/40 text-slate-300 hover:border-slate-500'
                   }`}
+                  style={{ flex: '0 0 auto' }}
                 >
                   {option.label}
                 </button>

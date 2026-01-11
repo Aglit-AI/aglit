@@ -201,7 +201,6 @@ class KokoroServer {
     string,
     {
       resolve: (response: KokoroResponse) => void;
-      reject: (error: Error) => void;
       timeout: NodeJS.Timeout;
     }
   > = new Map();
@@ -314,9 +313,9 @@ class KokoroServer {
         this.cleanup();
 
         // Reject any pending requests
-        for (const [, pending] of this.pendingRequests) {
+        for (const [id, pending] of this.pendingRequests) {
           clearTimeout(pending.timeout);
-          pending.reject(new Error('Server process exited'));
+          pending.resolve({ id, error: 'Server process exited' });
         }
         this.pendingRequests.clear();
 
@@ -353,9 +352,7 @@ class KokoroServer {
     const dedupeKey = `${text}::${voice}`;
     const existingRequest = this.pendingByTextVoice.get(dedupeKey);
     if (existingRequest) {
-      console.log(
-        `🔊 [KokoroServer] Deduplicating TTS request for: "${text.slice(0, 30)}${text.length > 30 ? '...' : ''}"`
-      );
+      // Silently return existing request - deduplication is expected behavior
       return existingRequest;
     }
 
@@ -373,13 +370,13 @@ class KokoroServer {
       lang,
     };
 
-    const promise = new Promise<KokoroResponse>((resolve, reject) => {
+    const promise = new Promise<KokoroResponse>((resolve) => {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(id);
-        reject(new Error('TTS request timeout'));
+        resolve({ id, error: 'TTS request timeout' });
       }, 15000); // 15 seconds per request (reduced from 60s)
 
-      this.pendingRequests.set(id, { resolve, reject, timeout });
+      this.pendingRequests.set(id, { resolve, timeout });
 
       try {
         this.process!.stdin!.write(JSON.stringify(request) + '\n');
@@ -387,14 +384,13 @@ class KokoroServer {
       } catch (e: any) {
         clearTimeout(timeout);
         this.pendingRequests.delete(id);
-        reject(new Error(`Failed to send request: ${e.message}`));
+        resolve({ id, error: `Failed to send request: ${e.message}` });
       }
     });
 
     // Track pending request by text+voice for deduplication
     this.pendingByTextVoice.set(dedupeKey, promise);
     promise.finally(() => this.pendingByTextVoice.delete(dedupeKey));
-
     return promise;
   }
 
@@ -933,6 +929,7 @@ let setupPromise: Promise<void> | null = null;
 let pythonEnsurePromise: Promise<boolean> | null = null;
 let backgroundWarmupScheduled = false;
 let environmentVerified = false; // Cache: environment already verified as ready
+const INSTALL_LOCK_MAX_WAIT_MS = 2 * 60 * 1000;
 
 interface PythonCommand {
   executable: string;
@@ -1062,6 +1059,93 @@ async function findPythonCommand(): Promise<PythonCommand | null> {
   return null;
 }
 
+function getKokoroInstallLockPath(): string {
+  return path.join(getVenvDir(), '.install-lock');
+}
+
+function acquireKokoroInstallLock(maxWaitMs: number = INSTALL_LOCK_MAX_WAIT_MS): () => void {
+  const lockPath = getKokoroInstallLockPath();
+  const start = Date.now();
+
+  while (true) {
+    try {
+      fs.mkdirSync(getVenvDir(), { recursive: true });
+      const fd = fs.openSync(lockPath, 'wx');
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+      fs.closeSync(fd);
+      return () => {
+        try {
+          if (fs.existsSync(lockPath)) {
+            fs.unlinkSync(lockPath);
+          }
+        } catch {
+          // Ignore cleanup errors
+        }
+      };
+    } catch {
+      // Lock exists. If it's stale, remove it.
+      try {
+        const stat = fs.statSync(lockPath);
+        const ageMs = Date.now() - stat.mtimeMs;
+        if (ageMs > maxWaitMs) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        // Ignore and keep waiting
+      }
+
+      if (Date.now() - start > maxWaitMs) {
+        throw new Error('Timed out waiting for Kokoro install lock.');
+      }
+
+      // Small sleep before retrying.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    }
+  }
+}
+
+async function checkKokoroEnvironment(): Promise<{ ready: boolean; needsReinstall: boolean }> {
+  if (!fs.existsSync(getVenvPython())) {
+    return { ready: false, needsReinstall: false };
+  }
+
+  const checkResult = await runCommand(getVenvPython(), ['-c', 'import kokoro_onnx']);
+  if (!checkResult.success) {
+    return { ready: false, needsReinstall: false };
+  }
+
+  // Verify model files exist - they may have been deleted
+  const modelPath = path.join(getModelDir(), 'kokoro-v1.0.onnx');
+  const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
+  if (!fs.existsSync(modelPath) || !fs.existsSync(voicesPath)) {
+    console.log('📥 Kokoro model files missing, downloading...');
+    await downloadKokoroModels();
+  }
+
+  // Also verify espeak works (Python 3.13+ breaks espeakng-loader)
+  const espeakCheck = await runCommand(
+    getVenvPython(),
+    ['-c', `
+import os
+try:
+    import espeakng_loader
+    os.environ['PHONEMIZER_ESPEAK_LIBRARY'] = espeakng_loader.get_library_path()
+    os.environ['PHONEMIZER_ESPEAK_DATA_PATH'] = espeakng_loader.get_data_path()
+except ImportError:
+    pass
+from phonemizer import phonemize
+result = phonemize('hello', language='en-us', backend='espeak')
+print('OK' if result else 'FAIL')
+`],
+    30000
+  );
+  if (espeakCheck.success && espeakCheck.stdout.includes('OK')) {
+    return { ready: true, needsReinstall: false };
+  }
+  return { ready: false, needsReinstall: true };
+}
+
 async function ensureKokoroEnvironment(): Promise<void> {
   // Return immediately if already verified
   if (environmentVerified) {
@@ -1074,51 +1158,32 @@ async function ensureKokoroEnvironment(): Promise<void> {
   }
 
   // Check if environment already exists and is ready (only once)
-  if (fs.existsSync(getVenvPython())) {
-    const checkResult = await runCommand(getVenvPython(), ['-c', 'import kokoro_onnx']);
-    if (checkResult.success) {
-      // Verify model files exist - they may have been deleted
-      const modelPath = path.join(getModelDir(), 'kokoro-v1.0.onnx');
-      const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
-      if (!fs.existsSync(modelPath) || !fs.existsSync(voicesPath)) {
-        console.log('📥 Kokoro model files missing, downloading...');
-        await downloadKokoroModels();
-      }
-
-      // Also verify espeak works (Python 3.13+ breaks espeakng-loader)
-      const espeakCheck = await runCommand(
-        getVenvPython(),
-        ['-c', `
-import os
-try:
-    import espeakng_loader
-    os.environ['PHONEMIZER_ESPEAK_LIBRARY'] = espeakng_loader.get_library_path()
-    os.environ['PHONEMIZER_ESPEAK_DATA_PATH'] = espeakng_loader.get_data_path()
-except ImportError:
-    pass
-from phonemizer import phonemize
-result = phonemize('hello', language='en-us', backend='espeak')
-print('OK' if result else 'FAIL')
-`],
-        30000
-      );
-      if (espeakCheck.success && espeakCheck.stdout.includes('OK')) {
-        environmentVerified = true; // Cache success to avoid repeat checks
-        return; // Environment is ready
-      }
-      // Espeak broken - delete venv and reinstall
-      console.warn('⚠️ Kokoro espeak check failed, reinstalling environment...');
-      try {
-        fs.rmSync(getVenvDir(), { recursive: true, force: true });
-      } catch (e) {
-        console.error('Failed to remove broken venv:', e);
-      }
-    }
+  const initialCheck = await checkKokoroEnvironment();
+  if (initialCheck.ready) {
+    environmentVerified = true; // Cache success to avoid repeat checks
+    return;
   }
 
   // Create the setup promise
   setupPromise = (async () => {
+    const releaseLock = acquireKokoroInstallLock();
     try {
+      const recheck = await checkKokoroEnvironment();
+      if (recheck.ready) {
+        environmentVerified = true;
+        return;
+      }
+
+      if (recheck.needsReinstall) {
+        // Espeak broken - delete venv and reinstall
+        console.warn('⚠️ Kokoro espeak check failed, reinstalling environment...');
+        try {
+          fs.rmSync(getVenvDir(), { recursive: true, force: true });
+        } catch (error) {
+          console.error('Failed to remove broken venv:', error);
+        }
+      }
+
       console.log('🔧 Setting up Kokoro TTS environment...');
 
       let pythonCommand = await findPythonCommand();
@@ -1197,6 +1262,8 @@ print('OK' if result else 'FAIL')
     } catch (error) {
       setupPromise = null; // Reset so it can be retried
       throw error;
+    } finally {
+      releaseLock();
     }
   })();
 
@@ -1955,7 +2022,6 @@ export async function primeAgentVoice(options: {
   const { voice = DEFAULT_VOICE, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
 
   try {
-    console.log(`🔊 [KokoroBridge] Priming voice: ${voice.slice(0, 30)}...`);
     const startTime = Date.now();
 
     // Synthesize a short phrase to warm up the voice-specific pipeline
@@ -1965,7 +2031,10 @@ export async function primeAgentVoice(options: {
     const elapsed = Date.now() - startTime;
 
     if (result.success) {
-      console.log(`✅ [KokoroBridge] Voice primed in ${elapsed}ms`);
+      // Only log if priming was slow (> 1 second) to reduce log noise
+      if (elapsed > 1000) {
+        console.log(`✅ [KokoroBridge] Voice primed in ${elapsed}ms`);
+      }
       // Clean up temp file
       try {
         fs.unlinkSync(tempPath);

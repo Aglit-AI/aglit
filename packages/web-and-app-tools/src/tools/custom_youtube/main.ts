@@ -1,4 +1,4 @@
-#!/usr/bin/env -S npx ts-node
+#!/usr/bin/env -S npx tsx
 import type { YoutubeToolInput, YoutubeToolOutput } from './shared/action-tool-types.js';
 import { resolveToolInput } from './shared/args.js';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
@@ -121,9 +121,21 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
       reason,
     });
     console.error(`[runBrowserScript] Response received`);
+
+    // Log the raw response for debugging
+    fs.writeFileSync('/tmp/youtube-raw-response.log', JSON.stringify(response, null, 2).substring(0, 5000));
+
     const result = unwrapToolResult(response);
-    console.error(`[runBrowserScript] Unwrapped result:`, JSON.stringify(result).substring(0, 200));
-    return result?.result ?? result;
+    console.error(`[runBrowserScript] Unwrapped result:`, JSON.stringify(result).substring(0, 500));
+
+    // Log the unwrapped result
+    fs.writeFileSync('/tmp/youtube-unwrapped-result.log', JSON.stringify(result, null, 2).substring(0, 5000));
+
+    // execute_javascript puts the JS return value in returnValue (from _meta) or structuredResponse.result
+    const returnVal = result?.returnValue ?? result?.structuredResponse?.result ?? result?.result ?? result;
+    console.error(`[runBrowserScript] Return value type:`, typeof returnVal);
+
+    return returnVal;
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     console.error(`[runBrowserScript] Error: ${msg}`);
@@ -205,9 +217,10 @@ const formatSeconds = (seconds: number): string => {
 
 const extractTranscription = async (windowId: string): Promise<CaptionEntry[] | { _debug: any }> => {
   // Use natural async/await syntax - will be automatically transformed to polling by execute-javascript
+  // Strategy: First try to use ytInitialPlayerResponse (already in page), fallback to Innertube API
   const script = `
 (async () => {
-  let debug = { method: 'innertube-api' };
+  let debug = { method: 'unknown' };
 
   const decodeHtmlEntities = (text) => {
     let decoded = text
@@ -218,7 +231,7 @@ const extractTranscription = async (windowId: string): Promise<CaptionEntry[] | 
       .replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>')
       .replace(/&nbsp;/g, ' ');
-    decoded = decoded.replace(/&#+([0-9]+);/g, (match, code) => {
+    decoded = decoded.replace(/&#([0-9]+);/g, (match, code) => {
       return String.fromCharCode(parseInt(code, 10));
     });
     decoded = decoded.replace(/&#x([0-9A-Fa-f]+);/g, (match, code) => {
@@ -227,76 +240,113 @@ const extractTranscription = async (windowId: string): Promise<CaptionEntry[] | 
     return decoded;
   };
 
+  const parseCaptionXml = (captionText) => {
+    const captions = [];
+    const textRegex = /<text[^>]*start="([^"]*)"[^>]*>([\\s\\S]*?)<\\/text>/gi;
+    let match;
+
+    while ((match = textRegex.exec(captionText)) !== null) {
+      const startSeconds = parseFloat(match[1]);
+      if (!Number.isFinite(startSeconds)) continue;
+
+      let text = match[2]?.trim();
+      if (text) {
+        text = decodeHtmlEntities(text).replace(/\\n/g, ' ').trim();
+        if (text) {
+          const h = Math.floor(startSeconds / 3600);
+          const m = Math.floor((startSeconds % 3600) / 60);
+          const s = Math.floor(startSeconds % 60);
+          const timestamp = [h, m, s].map(v => String(v).padStart(2, '0')).join(':');
+          captions.push({ timestamp, text });
+        }
+      }
+    }
+    return captions;
+  };
+
   const extractCaptions = async () => {
     try {
-      // Step 1: Find the API key in page HTML
-      const pageHtml = document.documentElement.innerHTML;
-      const apiKeyMatch = pageHtml.match(/"INNERTUBE_API_KEY":"([a-zA-Z0-9_-]+)"/);
+      // Method 1: Try to get caption tracks from ytInitialPlayerResponse (already in page)
+      debug.method = 'ytInitialPlayerResponse';
+      let captionTracks = null;
 
-      if (!apiKeyMatch?.[1]) {
-        return { captions: [], _debug: { ...debug, error: 'No INNERTUBE_API_KEY found', pageLength: pageHtml.length } };
+      if (typeof ytInitialPlayerResponse !== 'undefined' && ytInitialPlayerResponse?.captions) {
+        captionTracks = ytInitialPlayerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+        debug.foundYtInitialPlayerResponse = true;
       }
 
-      const apiKey = apiKeyMatch[1];
-      debug.apiKeyFound = true;
-
-      // Step 2: Extract video ID from current URL
-      const currentUrl = window.location.href;
-      debug.currentUrl = currentUrl;
-      const videoIdMatch = currentUrl.match(/(?:youtube\\.com\\/watch\\?v=|youtu\\.be\\/)([a-zA-Z0-9_-]{11})/);
-
-      if (!videoIdMatch?.[1]) {
-        return { captions: [], _debug: { ...debug, error: 'Could not extract video ID from URL' } };
+      // Method 2: Try to extract from page HTML if ytInitialPlayerResponse not available
+      if (!captionTracks?.length) {
+        debug.method = 'html-extraction';
+        const pageHtml = document.documentElement.innerHTML;
+        const playerResponseMatch = pageHtml.match(/ytInitialPlayerResponse\\s*=\\s*(\\{.+?\\});/);
+        if (playerResponseMatch?.[1]) {
+          try {
+            const parsed = JSON.parse(playerResponseMatch[1]);
+            captionTracks = parsed?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+            debug.parsedFromHtml = true;
+          } catch (e) {
+            debug.htmlParseError = e.message;
+          }
+        }
       }
 
-      const videoId = videoIdMatch[1];
-      debug.videoId = videoId;
+      // Method 3: Fall back to Innertube API if still no tracks
+      if (!captionTracks?.length) {
+        debug.method = 'innertube-api';
 
-      // Step 3: Call Innertube API to get player response
-      const url = 'https://www.youtube.com/youtubei/v1/player?key=' + apiKey;
-      let response;
-      try {
-        response = await fetch(url, {
+        const pageHtml = document.documentElement.innerHTML;
+        const apiKeyMatch = pageHtml.match(/"INNERTUBE_API_KEY":"([a-zA-Z0-9_-]+)"/);
+        if (!apiKeyMatch?.[1]) {
+          return { captions: [], _debug: { ...debug, error: 'No INNERTUBE_API_KEY found' } };
+        }
+
+        const apiKey = apiKeyMatch[1];
+        const videoIdMatch = window.location.href.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
+        if (!videoIdMatch?.[1]) {
+          return { captions: [], _debug: { ...debug, error: 'Could not extract video ID' } };
+        }
+
+        const videoId = videoIdMatch[1];
+        debug.videoId = videoId;
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+        const response = await fetch('https://www.youtube.com/youtubei/v1/player?key=' + apiKey, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': 'Mozilla/5.0'
-          },
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
-            context: {
-              client: {
-                clientName: 'WEB',
-                clientVersion: '2.20250101.00.00'
-              }
-            },
+            context: { client: { clientName: 'WEB', clientVersion: '2.20241230.00.00', hl: 'en' } },
             videoId: videoId
           })
         });
-      } catch (fetchErr) {
-        return { captions: [], _debug: { ...debug, error: 'Fetch error: ' + (fetchErr instanceof Error ? fetchErr.message : String(fetchErr)), fetchErrorType: typeof fetchErr } };
+        clearTimeout(timeoutId);
+
+        if (!response.ok) {
+          return { captions: [], _debug: { ...debug, error: 'API failed: ' + response.status } };
+        }
+
+        const playerResponse = await response.json();
+        captionTracks = playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+        debug.apiCallSuccess = true;
       }
-
-      if (!response.ok) {
-        const responseText = await response.text().catch(() => '');
-        return { captions: [], _debug: { ...debug, error: 'Innertube API failed: ' + response.status, responseText: responseText.substring(0, 200) } };
-      }
-
-      const playerResponse = await response.json();
-      debug.apiCallSuccess = true;
-
-      // Step 4: Extract caption tracks
-      const captionTracks = playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
 
       if (!captionTracks?.length) {
-        return { captions: [], _debug: { ...debug, error: 'No caption tracks found', hasCaption: !!playerResponse?.captions } };
+        return { captions: [], _debug: { ...debug, error: 'No caption tracks available', noCaptions: true } };
       }
 
       debug.captionTracksFound = captionTracks.length;
 
-      // Step 5: Fetch the caption XML/VTT data
-      const captionUrl = captionTracks[0].baseUrl;
-      const captionResponse = await fetch(captionUrl);
+      // Prefer English captions, fall back to first available
+      let selectedTrack = captionTracks.find(t => t.languageCode === 'en' || t.languageCode?.startsWith('en'));
+      if (!selectedTrack) selectedTrack = captionTracks[0];
 
+      debug.selectedLanguage = selectedTrack.languageCode;
+      const captionUrl = selectedTrack.baseUrl;
+
+      const captionResponse = await fetch(captionUrl);
       if (!captionResponse.ok) {
         return { captions: [], _debug: { ...debug, error: 'Caption fetch failed: ' + captionResponse.status } };
       }
@@ -304,29 +354,9 @@ const extractTranscription = async (windowId: string): Promise<CaptionEntry[] | 
       const captionText = await captionResponse.text();
       debug.captionDataReceived = true;
 
-      // Step 6: Parse XML captions into timestamp + text format
-      const captions = [];
-      const textRegex = /<text[^>]*start="([^"]*)"[^>]*>([^<]*)<\\/text>/gi;
-      let match;
-
-      while ((match = textRegex.exec(captionText)) !== null) {
-        const startSeconds = parseFloat(match[1]);
-        if (!Number.isFinite(startSeconds)) continue;
-
-        const startMs = startSeconds * 1000;
-        let text = match[2]?.trim();
-
-        if (text) {
-          text = decodeHtmlEntities(text);
-          const h = Math.floor(startMs / 3600000);
-          const m = Math.floor((startMs % 3600000) / 60000);
-          const s = Math.floor((startMs % 60000) / 1000);
-          const timestamp = [h, m, s].map(v => String(v).padStart(2, '0')).join(':');
-          captions.push({ timestamp, text });
-        }
-      }
-
+      const captions = parseCaptionXml(captionText);
       debug.captionsParsed = captions.length;
+
       return { captions, _debug: debug };
 
     } catch (error) {
@@ -335,8 +365,7 @@ const extractTranscription = async (windowId: string): Promise<CaptionEntry[] | 
         _debug: {
           ...debug,
           error: error instanceof Error ? error.message : String(error),
-          errorType: error?.constructor?.name,
-          errorStack: error instanceof Error ? error.stack?.substring(0, 200) : undefined
+          errorType: error?.constructor?.name
         }
       };
     }

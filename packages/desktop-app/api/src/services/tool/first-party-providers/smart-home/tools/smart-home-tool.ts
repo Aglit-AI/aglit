@@ -471,6 +471,8 @@ export class SmartHomeTool {
     const script = `
 import asyncio
 import json
+import socket
+import time
 
 from bleak import BleakScanner
 from govee_local_api.controller import GoveeController
@@ -523,12 +525,80 @@ async def scan_ble():
         "named_devices": named[:20],
     }
 
+def _get_local_ip():
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("8.8.8.8", 80))
+        local_ip = sock.getsockname()[0]
+        sock.close()
+        return local_ip
+    except Exception:
+        return None
+
+def _build_broadcast_targets(local_ip):
+    targets = {
+        ("239.255.255.250", 4001),
+        ("255.255.255.255", 4001),
+    }
+    if local_ip and local_ip not in ("0.0.0.0", "127.0.0.1") and "." in local_ip:
+        parts = local_ip.split(".")
+        if len(parts) == 4:
+            subnet_broadcast = ".".join(parts[:3] + ["255"])
+            targets.add((subnet_broadcast, 4001))
+    return sorted(targets)
+
+def _raw_udp_scan(local_ip, duration=6.0):
+    from govee_local_api.message import ScanMessage
+
+    scan = bytes(ScanMessage())
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+
+    bind_ip = local_ip or ""
+    try:
+        sock.bind((bind_ip, 4002))
+        bound_port = 4002
+    except Exception:
+        sock.bind((bind_ip, 0))
+        bound_port = sock.getsockname()[1]
+
+    sock.settimeout(0.25)
+    targets = _build_broadcast_targets(local_ip)
+    for target in targets:
+        try:
+            sock.sendto(scan, target)
+        except Exception:
+            pass
+
+    responses = []
+    start = time.monotonic()
+    while (time.monotonic() - start) < duration:
+        try:
+            data, addr = sock.recvfrom(4096)
+            responses.append({
+                "addr": addr[0],
+                "port": addr[1],
+                "payload_prefix": data[:120].decode("utf-8", errors="ignore"),
+            })
+        except socket.timeout:
+            pass
+        except Exception:
+            break
+    sock.close()
+    return {
+        "bound_port": bound_port,
+        "targets": targets,
+        "responses": responses,
+    }
+
 async def scan_lan():
-    controller = GoveeController(discovery_enabled=True, update_enabled=False)
+    local_ip = _get_local_ip()
+    controller = GoveeController(discovery_enabled=True, update_enabled=False, listening_address=local_ip or "0.0.0.0")
     try:
         await controller.start()
     except Exception as exc:
-        return {"error": str(exc)}
+        return {"error": str(exc), "local_ip": local_ip}
 
     await asyncio.sleep(6.0)
     devices = []
@@ -539,31 +609,56 @@ async def scan_lan():
             "fingerprint": getattr(device, "fingerprint", None),
         })
     controller.cleanup()
-    return {"devices": devices}
+    return {
+        "devices": devices,
+        "local_ip": local_ip,
+        "broadcast_targets": _build_broadcast_targets(local_ip),
+        "raw_udp_scan": _raw_udp_scan(local_ip),
+    }
 
 async def main():
-    ble = await scan_ble()
-    lan = await scan_lan()
+    try:
+        ble = await scan_ble()
+    except Exception as exc:
+        ble = {"error": str(exc)}
+
+    try:
+        lan = await scan_lan()
+    except Exception as exc:
+        lan = {"error": str(exc)}
+
     payload = {
         "ble": ble,
         "lan": lan,
     }
     print(json.dumps(payload))
 
-asyncio.run(main())
+try:
+    asyncio.run(main())
+except Exception as exc:
+    print(json.dumps({"error": str(exc)}))
 `;
 
     const result = spawnSync(venvPython, ['-c', script], {
       encoding: 'utf8',
-      timeout: 20000,
+      timeout: 40000,
     });
 
     if (result.status !== 0) {
+      const stderr = (result.stderr || '').trim();
+      const stdout = (result.stdout || '').trim();
       return buildErrorResponse('Govee diagnostics failed.', {
         action: 'diagnose_govee',
         success: false,
         baseUrl,
-        error: result.stderr || result.stdout || 'unknown_error',
+        error: stderr || stdout || result.error?.message || 'unknown_error',
+        details: {
+          status: result.status,
+          signal: result.signal,
+          errorMessage: result.error?.message,
+          stderr: stderr ? stderr.slice(0, 2000) : undefined,
+          stdout: stdout ? stdout.slice(0, 2000) : undefined,
+        },
       });
     }
 
@@ -788,7 +883,26 @@ asyncio.run(main())
     if (!baseUrl) {
       return;
     }
-    await this.getHomeAssistantService().ensureRunning(baseUrl);
+    await this.withTimeout(
+      this.getHomeAssistantService().ensureRunning(baseUrl),
+      20000,
+      'Home Assistant startup timed out.'
+    );
+  }
+
+  private async withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+    let timeoutId: NodeJS.Timeout | null = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error(message)), timeoutMs);
+    });
+
+    try {
+      return await Promise.race([promise, timeoutPromise]);
+    } finally {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
+    }
   }
 
   private async requestHomeAssistant(
@@ -796,7 +910,8 @@ asyncio.run(main())
     method: 'GET' | 'POST',
     body?: Record<string, unknown>,
     authRequired = true,
-    allowRetry = true
+    allowRetry = true,
+    timeoutMs = 12000
   ): Promise<any> {
     const settings = authRequired ? await this.ensureConfig() : await this.resolveSettings();
     const baseUrl = this.normalizeBaseUrl(settings.baseUrl || DEFAULT_BASE_URL);
@@ -809,11 +924,24 @@ asyncio.run(main())
       headers.Authorization = `Bearer ${settings.accessToken}`;
     }
 
-    const response = await fetch(url.toString(), {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(url.toString(), {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new Error('Home Assistant request timed out.');
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
 
     if (!response.ok) {
       if (authRequired && response.status === 401 && allowRetry) {

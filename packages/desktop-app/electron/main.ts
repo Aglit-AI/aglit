@@ -1045,6 +1045,10 @@ if (!envLoaded) {
   console.warn('⚠️ [Env] No environment file could be loaded. Using defaults.');
 }
 
+if (envPreset === 'development' && !process.env.AGLIT_SDK_XPC_ONLY) {
+  process.env.AGLIT_SDK_XPC_ONLY = '0';
+}
+
 // Reset remote config cache to pick up newly loaded env vars
 // This must happen BEFORE any code calls getManagementApiBaseUrl()
 resetRemoteInfraConfigCache();
@@ -1833,8 +1837,15 @@ const resolveApiSdkIpcConfigPath = () => {
   if (override && override.trim()) {
     return path.resolve(override.trim());
   }
+
+  const ipcDirOverride =
+    process.env.AGLIT_API_SDK_IPC_DIR?.trim() || process.env.AGLIT_SDK_IPC_DIR?.trim();
+  if (ipcDirOverride) {
+    return path.join(path.resolve(ipcDirOverride), 'sdk-ipc.json');
+  }
+
   const userDataPath = process.env.AGLIT_USER_DATA_PATH || getUserDataPathEarly();
-  return path.join(userDataPath, 'ipc-api', 'sdk-ipc.json');
+  return path.join(userDataPath, 'ipc', 'sdk-ipc.json');
 };
 
 const resolveApiPath = (path: string, params?: Record<string, string>) => {
@@ -3942,11 +3953,16 @@ async function initializeServices() {
       BaseRouter.registerGlobalIPCHandler();
 
       try {
-        const sdkHandle = startLocalSdkServer();
-        localSdkServer = sdkHandle?.server ?? null;
-        localSdkServerConfig = sdkHandle?.config ?? null;
-        startSdkConsentServer();
-        startSdkXpcBroker();
+        if (isSeparateAPI) {
+          process.env.AGLIT_DISABLE_LOCAL_SDK_IPC = '1';
+          console.log('🔐 [LocalSDK] Skipping local SDK IPC server in separate API mode');
+        } else {
+          const sdkHandle = startLocalSdkServer();
+          localSdkServer = sdkHandle?.server ?? null;
+          localSdkServerConfig = sdkHandle?.config ?? null;
+          startSdkConsentServer();
+          startSdkXpcBroker();
+        }
       } catch (error) {
         console.warn('⚠️ [LocalSDK] Failed to start local SDK IPC server:', error);
       }
@@ -4074,14 +4090,18 @@ async function initializeServices() {
 
           // Prewarm TTS immediately on server start (before WebSocket setup)
           // This is the earliest point where we can safely import the module
-          try {
-            const {
-              warmupKokoroEnvironment,
-            } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
-            console.log('🔊 [Main] Starting Kokoro TTS warmup early...');
-            warmupKokoroEnvironment();
-          } catch (kokoroErr) {
-            console.warn('⚠️ [Main] Early Kokoro warmup failed:', kokoroErr);
+          if (!isSeparateAPI) {
+            try {
+              const {
+                warmupKokoroEnvironment,
+              } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
+              console.log('🔊 [Main] Starting Kokoro TTS warmup early...');
+              warmupKokoroEnvironment();
+            } catch (kokoroErr) {
+              console.warn('⚠️ [Main] Early Kokoro warmup failed:', kokoroErr);
+            }
+          } else {
+            console.log('🔊 [Main] Skipping Kokoro warmup in separate API mode');
           }
 
           // Set up WebSocket server for voice streaming
@@ -4114,19 +4134,23 @@ async function initializeServices() {
 
             // Prewarm STT environments in background (don't block startup)
             // Note: Kokoro TTS warmup is called earlier, right after server starts
-            try {
-              const { prewarmWhisper } = require('../api/src/services/stt-bridge');
-              prewarmWhisper().catch((err: any) => {
-                console.warn('⚠️ STT prewarm failed:', err.message);
-              });
+            if (!isSeparateAPI) {
+              try {
+                const { prewarmWhisper } = require('../api/src/services/stt-bridge');
+                prewarmWhisper().catch((err: any) => {
+                  console.warn('⚠️ STT prewarm failed:', err.message);
+                });
 
-              // Also start the streaming STT worker for real-time partials
-              const { prewarmStreamingSTT } = require('../api/src/services/streaming-stt-bridge');
-              prewarmStreamingSTT().catch((err: any) => {
-                console.warn('⚠️ Streaming STT prewarm failed:', err.message);
-              });
-            } catch (preWarmError) {
-              console.warn('⚠️ Failed to import STT bridges for prewarming:', preWarmError);
+                // Also start the streaming STT worker for real-time partials
+                const { prewarmStreamingSTT } = require('../api/src/services/streaming-stt-bridge');
+                prewarmStreamingSTT().catch((err: any) => {
+                  console.warn('⚠️ Streaming STT prewarm failed:', err.message);
+                });
+              } catch (preWarmError) {
+                console.warn('⚠️ Failed to import STT bridges for prewarming:', preWarmError);
+              }
+            } else {
+              console.log('🎤 [Main] Skipping STT prewarm in separate API mode');
             }
           } catch (wsError) {
             console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);

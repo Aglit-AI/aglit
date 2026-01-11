@@ -31,15 +31,15 @@ const SERVER_HOST = '0.0.0.0';
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 const API_SRC_DIR = path.resolve(__dirname, 'src');
 const userDataPath = process.env.AGLIT_USER_DATA_PATH || path.join(os.homedir(), '.aglit-ai-dev');
-const apiIpcDir = process.env.AGLIT_API_SDK_IPC_DIR || path.join(userDataPath, 'ipc-api');
+const baseIpcDir = process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(userDataPath, 'ipc');
+const apiIpcDir = process.env.AGLIT_API_SDK_IPC_DIR?.trim() || baseIpcDir;
 const apiIpcConfigPath =
-  process.env.AGLIT_API_SDK_IPC_CONFIG_PATH || path.join(apiIpcDir, 'sdk-ipc.json');
+  process.env.AGLIT_API_SDK_IPC_CONFIG_PATH?.trim() || path.join(apiIpcDir, 'sdk-ipc.json');
 
 process.env.AGLIT_API_SDK_IPC_DIR = apiIpcDir;
 process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = apiIpcConfigPath;
-process.env.AGLIT_SDK_IPC_DIR = process.env.AGLIT_SDK_IPC_DIR || apiIpcDir;
-process.env.AGLIT_SDK_IPC_CONFIG_PATH =
-  process.env.AGLIT_SDK_IPC_CONFIG_PATH || apiIpcConfigPath;
+process.env.AGLIT_SDK_IPC_DIR = apiIpcDir;
+process.env.AGLIT_SDK_IPC_CONFIG_PATH = apiIpcConfigPath;
 if (process.platform === 'darwin' && process.env.AGLIT_API_SDK_USE_XPC !== '1') {
   process.env.AGLIT_SDK_XPC_ONLY = '0';
 }
@@ -388,8 +388,59 @@ async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
   return false;
 }
 
+async function reloadServices(changedFiles: string[]): Promise<boolean> {
+  const serviceFiles = changedFiles.filter(
+    file =>
+      file.includes('/services/') && !file.includes('/services/tool/first-party-providers/')
+  );
+  if (!serviceFiles.length) {
+    return false;
+  }
+
+  const startTime = Date.now();
+  const skipWarmup = process.env.AGLIT_API_HMR_SKIP_WARMUP !== 'false';
+  const relativeServices = serviceFiles.map(file =>
+    path.relative(API_SRC_DIR, file.replace(/\\/g, '/'))
+  );
+  console.log(
+    `[HMR] 🔄 Services changed (${serviceFiles.length}) - rebooting services: ${relativeServices.join(
+      ', '
+    )}`
+  );
+
+  if (cachedServices?.taskScheduler) {
+    cachedServices.taskScheduler.stop();
+  }
+
+  const cleared = clearApiCache();
+  console.log(`[HMR] Cleared ${cleared} cached modules for service reload`);
+
+  try {
+    const { bootstrapServices } = require('./src/bootstrap');
+    cachedServices = await bootstrapServices({ skipWarmup });
+
+    const { createApp } = require('./src/server');
+    innerApp = await createApp(cachedServices, { hotSwap: routerHotSwap });
+
+    const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
+    voiceWebSocketService.initialize(wss);
+
+    const duration = Date.now() - startTime;
+    console.log(`[HMR] ✅ Services reloaded in ${duration}ms`);
+    return true;
+  } catch (error) {
+    console.error('[HMR] ❌ Service reload failed:', error);
+    return false;
+  }
+}
+
 async function reloadFromChanges(changedFiles: string[]) {
   const startTime = Date.now();
+
+  const serviceHandled = await reloadServices(changedFiles);
+  if (serviceHandled) {
+    return;
+  }
 
   const routerHandled = await reloadRouters(changedFiles);
   const toolHandled = await reloadFirstPartyTools(changedFiles);
@@ -397,7 +448,8 @@ async function reloadFromChanges(changedFiles: string[]) {
   const unhandled = changedFiles.filter(file => {
     const isRouter = file.includes('/routers/');
     const isTool = file.includes('/services/tool/first-party-providers/');
-    return !isRouter && !isTool;
+    const isService = file.includes('/services/');
+    return !isRouter && !isTool && !isService;
   });
 
   if (unhandled.length > 0) {
@@ -427,6 +479,15 @@ async function shutdown() {
 
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
+process.on('uncaughtException', (error) => {
+  console.error('[HMR Dev] ❌ Uncaught exception:', error);
+});
+process.on('unhandledRejection', (error) => {
+  console.error('[HMR Dev] ❌ Unhandled rejection:', error);
+});
+process.on('exit', (code) => {
+  console.log(`[HMR Dev] 🧹 Process exit (${code ?? 0})`);
+});
 
 startDevServer().catch((err) => {
   console.error('[HMR Dev] Failed:', err);

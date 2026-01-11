@@ -384,6 +384,44 @@ p1_tv:
           message:
             type: string
         required: [action, success]
+      - properties:
+          action:
+            const: airplay_mirror
+          success:
+            type: boolean
+          targetName:
+            type: string
+          mode:
+            type: string
+          message:
+            type: string
+          candidates:
+            type: array
+            items:
+              type: string
+          match:
+            type: string
+        required: [action, success, targetName]
+      - properties:
+          action:
+            const: airplay_media
+          success:
+            type: boolean
+          url:
+            type: string
+          targetName:
+            type: string
+          message:
+            type: string
+          note:
+            type: string
+          candidates:
+            type: array
+            items:
+              type: string
+          match:
+            type: string
+        required: [action, success, url]
     discriminator:
       propertyName: action
   $defs:

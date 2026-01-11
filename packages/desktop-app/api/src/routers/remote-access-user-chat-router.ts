@@ -1810,8 +1810,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           limit,
           sortBy: 'lastActivity',
           sortOrder: 'desc',
-          includeMessages: false,
-          includeToolExecutions: false,
+          includeMessages: true,
+          includeToolExecutions: true,
         };
 
         const sessionHistoryService = container.resolve(ChatHistoryService);
@@ -1826,38 +1826,55 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           }
         }
 
-        const summaries: RemoteConversationSummary[] = result.conversations.map(conv => {
-          const fullConv = conv as any;
-          const sessionContext = fullConv?.sessionContext;
-          // hasPendingApproval from active sessions (SSOT), not from disk
-          const hasPendingApproval = activeSessionMap.get(conv.id) ?? false;
+        const summaries: RemoteConversationSummary[] = result.conversations
+          .map(conv => {
+            const fullConv = conv as any;
+            const sessionContext = fullConv?.sessionContext;
+            // hasPendingApproval from active sessions (SSOT), not from disk
+            const hasPendingApproval = activeSessionMap.get(conv.id) ?? false;
 
-          // Strip sensitive data from sessionContext for list view
-          const sanitizedSessionContext: SanitizedSessionContext | undefined = sessionContext
-            ? {
-                providerSettings: sessionContext.providerSettings,
-                hasPendingApproval, // Use active sessions value
-                hasError: sessionContext.hasError,
-                channel: sessionContext.channel,
-              }
-            : undefined;
+            // Strip sensitive data from sessionContext for list view
+            const sanitizedSessionContext: SanitizedSessionContext | undefined = sessionContext
+              ? {
+                  providerSettings: sessionContext.providerSettings,
+                  hasPendingApproval, // Use active sessions value
+                  hasError: sessionContext.hasError,
+                  channel: sessionContext.channel,
+                }
+              : undefined;
 
-          // messageCount may come from ConversationSummary or be derived from SessionConversation.messages
-          const messageCount =
-            fullConv.messageCount ??
-            (Array.isArray(fullConv.messages) ? fullConv.messages.length : 0);
+            // Extract counts from actual arrays
+            const messageCount = Array.isArray(fullConv.messages) ? fullConv.messages.length : 0;
+            const toolExecutionCount = Array.isArray(fullConv.toolExecutions) ? fullConv.toolExecutions.length : 0;
 
-          return {
-            id: conv.id,
-            agentId: conv.agentId,
-            agentName: conv.agentName,
-            title: conv.title,
-            lastActivity: conv.lastActivity,
-            messageCount,
-            hasPendingApproval,
-            sessionContext: sanitizedSessionContext,
-          };
-        });
+            // Extract preview from first user message
+            const preview = fullConv.messages
+              ?.find((m: any) => m.role === 'user')
+              ?.content?.substring(0, 200);
+
+            // Check if any tool execution has an error
+            const hasErrors = (fullConv.toolExecutions ?? []).some((te: any) => te.isError === true);
+
+            // Return summary data without the full message/tool arrays to keep response lean
+            const status: 'active' | 'paused' | 'completed' = hasPendingApproval ? 'paused' : 'completed';
+
+            return {
+              id: conv.id,
+              agentId: conv.agentId,
+              agentName: conv.agentName,
+              title: conv.title,
+              lastActivity: conv.lastActivity,
+              messageCount,
+              toolExecutionCount,
+              hasErrors,
+              hasPendingApproval,
+              status,
+              sessionContext: sanitizedSessionContext,
+              ...(preview ? { preview } : {}),
+            };
+          })
+          // Filter out empty sessions
+          .filter(summary => summary.messageCount > 0 || summary.toolExecutionCount > 0);
 
         res.json({
           success: true,

@@ -27,7 +27,7 @@ import {
 } from '@aglit-ai/types';
 import { GripVertical, Settings, Volume2, X } from 'lucide-react';
 
-import { useAudioRecorder } from '../../../hooks/useAudioRecorder';
+import { useVoiceService } from '../../../hooks/useVoiceService';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
@@ -1037,7 +1037,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isWebSocketTTSPlaying, // TTS streaming via WebSocket (separate from file-based TTS)
     connectWebSocket,
     disconnectWebSocket,
-  } = useAudioRecorder({
+  } = useVoiceService({
     sessionId: voiceSessionId, // Always has a value now (fallback generated if needed)
     agentId, // Required prop - validation is done before starting voice mode
     agentName: agent?.name ?? agentId, // For intent classification context
@@ -1046,7 +1046,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // Disable audio in main window when overlay handles it
     disabled: !windowed && hasElectronOverlay,
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
-    enableIntentClassification: isVoiceMode, // ASR correction + noise filtering in avatar mode
     serverLoop: voiceServerLoopEnabled,
     wakeWords: agent?.wakeWords, // Wake words from agent config for voice activation
     onTranscription: text => {
@@ -1258,7 +1257,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setShowReasoningDialog,
   } = useVoiceSessionStore.getState();
 
-  // Sync recording state (map from useAudioRecorder states to store states)
+  // Sync recording state (map from useVoiceService states to store states)
   useEffect(() => {
     if (!voiceSessionId) return;
     const mappedState =
@@ -2567,7 +2566,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
 
   // Simple mic toggle for windowed mode - currently unused but may be needed later
-  // See useAudioRecorder for mic control
+  // See useVoiceService for mic control
 
   useEffect(() => {
     if (!isOpen) {

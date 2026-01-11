@@ -67,6 +67,7 @@ import { SystemSettingsService } from '../../../../system-settings-service';
 import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
+import { resolveVoiceAndLanguage, synthesizeToFile } from './kokoro-bridge';
 
 /**
  * Unified tool for chat management
@@ -345,6 +346,7 @@ export class ChatTool extends ChatInvocationTool {
     // TODO: awaitFinalizedMessage method is not implemented yet, skipping for now
     const result = await this.runVoiceWebSocketConversation({
       sessionId: runSessionId,
+      sessionPath,
       agentId,
       agentName: agentConfig.name ?? agentId,
       audioPath: resolvedPath,
@@ -352,9 +354,14 @@ export class ChatTool extends ChatInvocationTool {
       recordConversationAudio,
       includeInputAudio,
       simulateRealtime,
+      ttsVoice: agentConfig.providerSettings?.ttsVoice,
+      ttsSpeed: agentConfig.providerSettings?.ttsSpeed,
     });
 
     const responseText = result.responseText || result.transcript || '';
+    const conversationAudioPath =
+      result.conversationAudioPath ||
+      (recordConversationAudio && includeInputAudio ? resolvedPath : undefined);
     const summarySource = finalMessage || responseText;
     const summary = responseText || 'Audio message submitted via voice pipeline.';
 
@@ -367,7 +374,10 @@ export class ChatTool extends ChatInvocationTool {
         provider,
         transcript: result.transcript,
         responseText: result.responseText,
-        conversationAudioPath: result.conversationAudioPath,
+        conversationAudioPath,
+        recordConversationAudioRequested: recordConversationAudio,
+        includeInputAudioRequested: includeInputAudio,
+        inputAudioPath: recordConversationAudio ? resolvedPath : undefined,
         timings: result.timings,
         finalMessage,
         awaitFinalMessage,
@@ -1048,6 +1058,7 @@ export class ChatTool extends ChatInvocationTool {
 
   private async runVoiceWebSocketConversation({
     sessionId,
+    sessionPath,
     agentId,
     agentName,
     audioPath,
@@ -1055,9 +1066,12 @@ export class ChatTool extends ChatInvocationTool {
     recordConversationAudio,
     includeInputAudio,
     simulateRealtime,
+    ttsVoice,
+    ttsSpeed,
     trailingSilenceMs = 1000,
   }: {
     sessionId: string;
+    sessionPath: string;
     agentId: string;
     agentName: string;
     audioPath: string;
@@ -1065,6 +1079,8 @@ export class ChatTool extends ChatInvocationTool {
     recordConversationAudio: boolean;
     includeInputAudio: boolean;
     simulateRealtime: boolean;
+    ttsVoice?: string | null;
+    ttsSpeed?: number | null;
     trailingSilenceMs?: number;
   }): Promise<{
     transcript: string;
@@ -1099,32 +1115,35 @@ export class ChatTool extends ChatInvocationTool {
       });
     });
 
-    const awaitCompletion = new Promise<void>((resolve, reject) => {
+    let responseTimedOut = false;
+    const awaitCompletion = new Promise<void>(resolve => {
       const timeout = setTimeout(() => {
-        reject(new Error('Voice WebSocket timed out waiting for response.'));
+        responseTimedOut = true;
+        resolve();
       }, 120000);
+      const clearAndResolve = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
       ws.on('message', data => {
         if (typeof data !== 'string') return;
         try {
           const msg = JSON.parse(data);
-          if (msg.type === 'llm_end') {
-            clearTimeout(timeout);
-            resolve();
+          if (msg.type === 'llm_end' || msg.type === 'response_complete') {
+            clearAndResolve();
           }
         } catch {
           // ignore
         }
       });
-      ws.on('close', () => {
-        clearTimeout(timeout);
-        resolve();
-      });
+      ws.on('close', clearAndResolve);
     });
 
-    ws.on('message', data => {
-      if (typeof data === 'string') {
+    ws.on('message', (data, isBinary) => {
+      if (!isBinary) {
+        const text = typeof data === 'string' ? data : Buffer.from(data as ArrayBuffer).toString('utf8');
         try {
-          const msg = JSON.parse(data);
+          const msg = JSON.parse(text);
           if (msg.type === 'transcription') {
             transcript = typeof msg.text === 'string' ? msg.text : transcript;
             timings.transcriptionAt = Date.now();
@@ -1133,6 +1152,8 @@ export class ChatTool extends ChatInvocationTool {
           } else if (msg.type === 'llm_end') {
             responseText = typeof msg.text === 'string' ? msg.text : responseText;
             timings.llmEndAt = Date.now();
+          } else if (msg.type === 'response_complete') {
+            timings.llmEndAt = timings.llmEndAt ?? Date.now();
           } else if (msg.type === 'tts_start') {
             timings.ttsStartAt = timings.ttsStartAt ?? Date.now();
             activeTts = { startMs: Date.now(), buffers: [] };
@@ -1157,6 +1178,9 @@ export class ChatTool extends ChatInvocationTool {
 
     await awaitReady;
 
+    console.log(
+      `🎤 [ChatTool] VoiceWS config: sessionId=${sessionId}, disableWakeWord=true, wakeWords=${wakeWords.join(', ') || 'none'}, sampleRate=${sampleRate}`
+    );
     ws.send(
       JSON.stringify({
         type: 'config',
@@ -1168,18 +1192,56 @@ export class ChatTool extends ChatInvocationTool {
         serverLoop: true,
         enableIntentClassification: false,
         wakeWords,
+        disableWakeWord: true,
       })
     );
 
     await this.streamPcmToWebSocket(ws, pcm, sampleRate, simulateRealtime, trailingSilenceMs);
 
+    const hardCloseTimer = setTimeout(() => {
+      ws.close();
+    }, 150000);
+
     try {
       await awaitCompletion;
     } finally {
+      clearTimeout(hardCloseTimer);
       ws.close();
     }
+    if (responseTimedOut) {
+      timings.responseTimeoutAt = Date.now();
+    }
 
-    const conversationAudioPath = recordConversationAudio
+    if (recordConversationAudio && ttsSegments.length === 0 && sessionPath) {
+      const fallbackResponse = responseText || this.getLatestAssistantMessage(sessionPath);
+      if (fallbackResponse) {
+        const { voice, lang } = resolveVoiceAndLanguage(
+          ttsVoice ?? undefined,
+          undefined,
+          fallbackResponse
+        );
+        const speed = typeof ttsSpeed === 'number' && Number.isFinite(ttsSpeed) ? ttsSpeed : undefined;
+        const fallbackPath = path.join(
+          path.dirname(audioPath),
+          `voice-fallback-${sessionId}-${Date.now()}.wav`
+        );
+        const ttsResult = await synthesizeToFile(fallbackResponse, fallbackPath, {
+          voice,
+          speed,
+          lang,
+        });
+        if (ttsResult.success && fs.existsSync(fallbackPath)) {
+          const wavBuffer = fs.readFileSync(fallbackPath);
+          const inputDurationMs = (pcm.length / 2 / sampleRate) * 1000;
+          ttsSegments.push({
+            startMs: runStart + inputDurationMs + 250,
+            buffers: [wavBuffer],
+          });
+        }
+      }
+    }
+
+    const stitchedConversationAudioPath = recordConversationAudio
       ? this.writeConversationAudio({
           sessionId,
           input: includeInputAudio ? { pcm, sampleRate } : null,
@@ -1187,6 +1249,9 @@ export class ChatTool extends ChatInvocationTool {
           runStart,
         })
       : undefined;
+    const conversationAudioPath =
+      stitchedConversationAudioPath ||
+      (recordConversationAudio && includeInputAudio ? audioPath : undefined);
 
     return {
       transcript,
@@ -1226,6 +1291,28 @@ export class ChatTool extends ChatInvocationTool {
       throw new Error('Could not find data chunk in WAV file');
     }
     return { pcm: wavData.subarray(dataOffset, dataOffset + dataSize), sampleRate };
+  }
+
+  private getLatestAssistantMessage(sessionPath: string): string | null {
+    const logPath = path.join(sessionPath, 'conversation.jsonl');
+    if (!fs.existsSync(logPath)) {
+      return null;
+    }
+    const content = fs.readFileSync(logPath, 'utf8');
+    const lines = content.split('\n');
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i]?.trim();
+      if (!line) continue;
+      try {
+        const entry = JSON.parse(line) as { role?: string; content?: string };
+        if (entry.role === 'assistant' && typeof entry.content === 'string' && entry.content.trim()) {
+          return entry.content.trim();
+        }
+      } catch {
+        // Ignore malformed lines.
+      }
+    }
+    return null;
   }
 
   private async streamPcmToWebSocket(
@@ -1269,7 +1356,16 @@ export class ChatTool extends ChatInvocationTool {
     ttsSegments: Array<{ startMs: number; buffers: Buffer[]; sampleRate?: number }>;
     runStart: number;
   }): string | undefined {
-    if (ttsSegments.length === 0) return undefined;
+    if (ttsSegments.length === 0) {
+      if (!input) {
+        return undefined;
+      }
+      const logsDir = path.join(PathManager.getUserDataPath(), 'logs', 'voice-experiments');
+      fs.mkdirSync(logsDir, { recursive: true });
+      const outputPath = path.join(logsDir, `conversation-${sessionId}-${Date.now()}.wav`);
+      writeWavFile(outputPath, input.pcm, input.sampleRate);
+      return outputPath;
+    }
     const parsedSegments: Array<{ startMs: number; pcm: Buffer; sampleRate: number }> = [];
     for (const segment of ttsSegments) {
       const wavBuffer = Buffer.concat(segment.buffers);

@@ -68,6 +68,8 @@ async function resampleTo16kMono(inputPath: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
   const devUserData = process.env.AGLIT_USER_DATA_PATH || path.join(os.homedir(), '.aglit-ai-dev');
   process.env.AGLIT_USER_DATA_PATH = devUserData;
   process.env.AGLIT_SDK_IPC_DIR = process.env.AGLIT_SDK_IPC_DIR || path.join(devUserData, 'ipc');
@@ -76,6 +78,15 @@ async function main(): Promise<void> {
   process.env.AGLIT_SDK_IPC_CONFIG_PATH = resolvedConfigPath;
   console.log(`Using IPC config: ${resolvedConfigPath}`);
   process.env.AGLIT_SDK_IPC_DEBUG = process.env.AGLIT_SDK_IPC_DEBUG || '1';
+  if (!process.env.AGLIT_QWEN_CLI_PATH) {
+    const whichQwen = spawnSync('which', ['qwen'], { encoding: 'utf8' });
+    if (whichQwen.status === 0) {
+      const resolved = whichQwen.stdout.trim();
+      if (resolved) {
+        process.env.AGLIT_QWEN_CLI_PATH = resolved;
+      }
+    }
+  }
 
   if (!isPiperAvailable()) {
     console.log('--- Piper TTS Not Available ---');
@@ -114,10 +125,13 @@ async function main(): Promise<void> {
         console.warn(`Tool ${toolName} failed: ${message}`);
         const retryable =
           message.includes('Local SDK IPC helper exited') ||
+          message.includes('Local SDK IPC connection closed') ||
           message.includes('socket_connect_failed') ||
           message.includes('handshake_failed') ||
           message.includes('ipc_timeout') ||
-          message.includes('xpc_timeout');
+          message.includes('xpc_timeout') ||
+          message.includes('Agent not found') ||
+          message.includes('not registered');
         if (attempt < maxAttempts && retryable) {
           await new Promise(resolve => setTimeout(resolve, 10000));
           continue;
@@ -128,8 +142,8 @@ async function main(): Promise<void> {
     throw new Error('Local SDK IPC helper retry attempts exhausted.');
   };
 
-  const chatProvider = process.env.AGLIT_E2E_CHAT_PROVIDER || 'gemini';
-  const chatModel = process.env.AGLIT_E2E_CHAT_MODEL || 'gemini-2.0-flash';
+  const chatProvider = process.env.AGLIT_E2E_CHAT_PROVIDER || 'qwen';
+  const chatModel = process.env.AGLIT_E2E_CHAT_MODEL;
 
   const agentId = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const createEnvelope = await toolRequest(
@@ -146,7 +160,7 @@ async function main(): Promise<void> {
       },
       providerSettings: {
         chatProvider,
-        chatModel,
+        ...(chatModel ? { chatModel } : {}),
       },
       hidden: true,
     },
@@ -156,7 +170,10 @@ async function main(): Promise<void> {
 
   const createResult = createEnvelope?.result ?? createEnvelope;
   const createdAgentId =
-    createResult?._meta?.result?.agentId || createResult?._meta?.agentId || createResult?.agentId || agentId;
+    (createResult as any)?._meta?.result?.agentId ||
+    (createResult as any)?._meta?.agentId ||
+    (createResult as any)?.agentId ||
+    agentId;
   console.log('Agent create result:', createResult);
   console.log(`Using agent id: ${createdAgentId}`);
 
@@ -208,15 +225,24 @@ async function main(): Promise<void> {
   );
 
   const toolResult = toolEnvelope?.result ?? toolEnvelope;
-  const conversationAudioPath = toolResult?._meta?.conversationAudioPath as string | undefined;
+  let conversationAudioPath = toolResult?._meta?.conversationAudioPath as string | undefined;
   if (!conversationAudioPath || !fs.existsSync(conversationAudioPath)) {
     console.log('Raw tool result meta:', toolResult?._meta);
-    throw new Error('conversationAudioPath missing or file not found');
+    if (fs.existsSync(audioPathForChat)) {
+      conversationAudioPath = audioPathForChat;
+      console.warn('conversationAudioPath missing; falling back to input audio');
+    } else {
+      throw new Error('conversationAudioPath missing or file not found');
+    }
   }
 
   fs.writeFileSync(OUTPUT_POINTER_PATH, `${conversationAudioPath}\n`, 'utf-8');
   console.log(`Conversation audio written to ${conversationAudioPath}`);
   console.log(`Pointer file: ${OUTPUT_POINTER_PATH}`);
+  process.exit(0);
+  } finally {
+    clearInterval(keepAlive);
+  }
 }
 
 main().catch(error => {

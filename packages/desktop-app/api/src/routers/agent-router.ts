@@ -235,44 +235,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   ipcRouter.registerRoutes(routes);
 
-  const allowRestToolExecute =
-    process.env.AGLIT_ALLOW_TOOL_EXECUTE_REST === 'true' ||
-    (process.env.AGLIT_SEPARATE_API === '1' && process.env.AGLIT_API_MODE === 'hmr');
-
-  const isLoopbackRequest = (req: any) => {
-    const ip = req.ip || req.socket?.remoteAddress || '';
-    return ip === '127.0.0.1' || ip === '::1' || ip.endsWith('127.0.0.1');
-  };
-
-  const wrapLocalProxyHandler =
-    (handler: RouteDefinition['handler']) =>
-    async (req: any, res: any) => {
-      if (process.env.AGLIT_SEPARATE_API === '1' && process.env.AGLIT_API_MODE === 'hmr') {
-        const headerValue =
-          (typeof req.get === 'function' ? req.get('x-aglit-ipc-proxy') : undefined) ||
-          req.headers?.['x-aglit-ipc-proxy'];
-        if (headerValue !== '1' || !isLoopbackRequest(req)) {
-          res.status(403).json({
-            error: 'forbidden',
-            message: 'Tool execution is restricted to local IPC proxy requests in dev.',
-          });
-          return;
-        }
-      }
-      await handler(req, res);
-    };
-
-  // REST tool execution is disabled by default; only enable when explicitly opted-in.
-  if (allowRestToolExecute) {
-    const restRoutes = routes.map(route => ({
-      ...route,
-      handler: wrapLocalProxyHandler(route.handler),
-    }));
-    restRouter.registerRoutes(restRoutes);
-  }
-
-  // NOTE: Tool execution and session initialization are IPC-only by default.
-  // REST routes are deliberately not registered unless AGLIT_ALLOW_TOOL_EXECUTE_REST is set.
+  // NOTE: Tool execution and session initialization are IPC-only.
   // If you see "404 not found" errors for these endpoints, update the code to use IPC via
   // window.electronAPI.invoke('api', { method: 'POST', path, body })
 
