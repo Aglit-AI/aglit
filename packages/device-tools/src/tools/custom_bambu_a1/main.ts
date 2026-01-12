@@ -44,6 +44,8 @@ type ToolInput = {
   streamId?: string;
   streamType?: string;
   streamStatus?: 'running' | 'ended' | 'error';
+  agentId?: string;
+  sessionId?: string;
   appId?: string;
   appName?: string;
   windowId?: string;
@@ -534,6 +536,8 @@ const emitLiveStream = async (input: ToolInput): Promise<{
   const streamId = parseString(input.streamId);
   const streamType = parseString(input.streamType);
   const status = parseString(input.streamStatus) as 'running' | 'ended' | 'error' | undefined;
+  const agentId = parseString(input.agentId);
+  const sessionId = parseString(input.sessionId);
 
   const response = await runTool({
     toolName: 'p1_system_emit_live_stream',
@@ -549,6 +553,8 @@ const emitLiveStream = async (input: ToolInput): Promise<{
       frameFormat: snapshot.format,
     },
     reason: 'Emit Bambu live stream frame',
+    agentId,
+    sessionId,
   });
 
   const result = unwrapToolResult(response) || {};

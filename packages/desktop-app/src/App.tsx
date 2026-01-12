@@ -153,6 +153,10 @@ export default function App() {
   const [chromeJsPolling, setChromeJsPolling] = useState(false);
   const chromeJsCheckDoneRef = useRef(false);
   const chromeJsPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [showChromeExtensionSetupDialog, setShowChromeExtensionSetupDialog] = useState(false);
+  const [chromeExtensionPolling, setChromeExtensionPolling] = useState(false);
+  const chromeExtensionCheckDoneRef = useRef(false);
+  const chromeExtensionPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const proactiveCaptureInFlightRef = useRef(false);
   const proactivePendingActionRef = useRef<'click' | 'type' | 'scroll' | null>(null);
   const proactiveLastCaptureRef = useRef(0);
@@ -185,6 +189,9 @@ export default function App() {
     return () => {
       if (chromeJsPollingRef.current) {
         clearInterval(chromeJsPollingRef.current);
+      }
+      if (chromeExtensionPollingRef.current) {
+        clearInterval(chromeExtensionPollingRef.current);
       }
     };
   }, []);
@@ -573,6 +580,27 @@ export default function App() {
 
     // Delay to not compete with critical startup
     const timer = setTimeout(checkChromeJsAccess, 2000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Check Chrome extension install status on startup (macOS only)
+  useEffect(() => {
+    if (chromeExtensionCheckDoneRef.current) return;
+    chromeExtensionCheckDoneRef.current = true;
+
+    const checkChromeExtensionStatus = async () => {
+      try {
+        await typedApi.post('/system/chrome-extension-ensure', undefined as never);
+        const response = await typedApi.get('/system/chrome-extension-status');
+        if (response.chromeInstalled && !response.extensionInstalled) {
+          setShowChromeExtensionSetupDialog(true);
+        }
+      } catch (error) {
+        console.warn('⚠️ [App] Chrome extension status check failed:', error);
+      }
+    };
+
+    const timer = setTimeout(checkChromeExtensionStatus, 2500);
     return () => clearTimeout(timer);
   }, []);
 
@@ -1105,6 +1133,40 @@ export default function App() {
     setShowChromeJsSetupDialog(false);
   }, []);
 
+  const handleChromeExtensionSetup = useCallback(async () => {
+    try {
+      await typedApi.post('/system/chrome-extension-install', undefined as never);
+      setChromeExtensionPolling(true);
+
+      chromeExtensionPollingRef.current = setInterval(async () => {
+        try {
+          const response = await typedApi.get('/system/chrome-extension-status');
+          if (response.extensionInstalled) {
+            if (chromeExtensionPollingRef.current) {
+              clearInterval(chromeExtensionPollingRef.current);
+              chromeExtensionPollingRef.current = null;
+            }
+            setChromeExtensionPolling(false);
+            setShowChromeExtensionSetupDialog(false);
+          }
+        } catch (error) {
+          console.warn('⚠️ [App] Chrome extension polling check failed:', error);
+        }
+      }, 2000);
+    } catch (error) {
+      console.warn('⚠️ [App] Chrome extension setup failed:', error);
+    }
+  }, []);
+
+  const handleCloseChromeExtensionSetup = useCallback(() => {
+    if (chromeExtensionPollingRef.current) {
+      clearInterval(chromeExtensionPollingRef.current);
+      chromeExtensionPollingRef.current = null;
+    }
+    setChromeExtensionPolling(false);
+    setShowChromeExtensionSetupDialog(false);
+  }, []);
+
   const handleGeminiAutoTerminalFinished = useCallback(async () => {
     try {
       const credentialsResponse = await typedApi.get('/system/setup/providers/gemini/credentials');
@@ -1473,6 +1535,41 @@ export default function App() {
             </div>
           </div>
         </Dialog>
+
+        {/* Temporarily disable the Chrome extension setup dialog. */}
+        {false && (
+          <Dialog
+            isOpen={showChromeExtensionSetupDialog}
+            onClose={handleCloseChromeExtensionSetup}
+            title={t('dialogs.chromeExtension.title')}
+            maxWidth="lg"
+          >
+            <div className="space-y-4">
+              <p className="text-sm text-blue-100/80 leading-relaxed">
+                {t('dialogs.chromeExtension.instructions')}
+              </p>
+              <p className="text-sm text-blue-100/80 leading-relaxed">
+                {t('dialogs.chromeExtension.pressSetup')}
+              </p>
+              <div className="flex items-center justify-between pt-4 border-t border-blue-400/20">
+                {chromeExtensionPolling && (
+                  <p className="text-xs text-blue-100/60">{t('dialogs.chromeExtension.waiting')}</p>
+                )}
+                <div className="flex-1" />
+                <button
+                  type="button"
+                  onClick={handleChromeExtensionSetup}
+                  disabled={chromeExtensionPolling}
+                  className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {chromeExtensionPolling
+                    ? t('common.status.checking')
+                    : t('dialogs.chromeExtension.install')}
+                </button>
+              </div>
+            </div>
+          </Dialog>
+        )}
       </div>
     </>
   );

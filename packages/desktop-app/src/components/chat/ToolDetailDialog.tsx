@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useEffect, useMemo, useState } from 'react';
 
-import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import { getToolSchema, LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { Code2, FileText, Image, Wrench, X } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
@@ -141,6 +141,11 @@ function ToolDetailDialogComponent({
     // Fall back to pending approval's display name
     if (pendingApproval?.tool?.displayName) {
       return pendingApproval.tool.displayName;
+    }
+    // Fall back to schema displayName for the tool
+    const schema = getToolSchema(rawToolName);
+    if (schema?.displayName && typeof schema.displayName === 'string') {
+      return schema.displayName.trim();
     }
     // Fall back to raw tool name
     return rawToolName;

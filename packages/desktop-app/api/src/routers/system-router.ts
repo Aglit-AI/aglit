@@ -69,6 +69,13 @@ const OAUTH_RESOLUTION_LOG_INTERVAL_MS = 60 * 1000;
 let lastOAuthResolutionUser: string | null = null;
 let lastOAuthResolutionEmail: string | null = null;
 let lastOAuthResolutionLoggedAt = 0;
+const CHROME_EXTENSION_NAME = 'Aglit AI';
+const CHROME_EXTENSION_FOLDER_NAME = 'chrome-extension';
+const CHROME_APP_PATH = '/Applications/Google Chrome.app';
+const CHROME_EXTENSION_TARGET_PATH = path.join(
+  PathManager.getUserDataPath(),
+  CHROME_EXTENSION_FOLDER_NAME
+);
 
 const logResolvedOAuthUser = (userId: string, email?: string | null) => {
   const now = Date.now();
@@ -85,6 +92,109 @@ const logResolvedOAuthUser = (userId: string, email?: string | null) => {
   lastOAuthResolutionUser = userId;
   lastOAuthResolutionEmail = email ?? null;
   lastOAuthResolutionLoggedAt = now;
+};
+
+const getChromeExtensionPathCandidates = (): string[] => {
+  const installRoot = PathManager.getAppInstallationPath();
+  return [
+    path.join(installRoot, 'packages', CHROME_EXTENSION_FOLDER_NAME),
+    path.join(installRoot, 'packages', 'desktop-app', CHROME_EXTENSION_FOLDER_NAME),
+    path.join(installRoot, CHROME_EXTENSION_FOLDER_NAME),
+  ];
+};
+
+const resolveChromeExtensionPath = (): string | null => {
+  for (const candidate of getChromeExtensionPathCandidates()) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+};
+
+const readExtensionVersion = (extensionPath: string): string | null => {
+  try {
+    const manifestPath = path.join(extensionPath, 'manifest.json');
+    if (!fs.existsSync(manifestPath)) {
+      return null;
+    }
+    const raw = fs.readFileSync(manifestPath, 'utf8');
+    const manifest = JSON.parse(raw) as { version?: string };
+    return typeof manifest.version === 'string' ? manifest.version : null;
+  } catch {
+    return null;
+  }
+};
+
+const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; path?: string } => {
+  const sourcePath = resolveChromeExtensionPath();
+  if (!sourcePath) {
+    return { success: false, updated: false };
+  }
+
+  try {
+    const sourceVersion = readExtensionVersion(sourcePath);
+    const targetVersion = readExtensionVersion(CHROME_EXTENSION_TARGET_PATH);
+    const shouldCopy =
+      !fs.existsSync(CHROME_EXTENSION_TARGET_PATH) || sourceVersion !== targetVersion;
+
+    if (shouldCopy) {
+      fs.rmSync(CHROME_EXTENSION_TARGET_PATH, { recursive: true, force: true });
+      fs.mkdirSync(CHROME_EXTENSION_TARGET_PATH, { recursive: true });
+      fs.cpSync(sourcePath, CHROME_EXTENSION_TARGET_PATH, { recursive: true });
+    }
+
+    return { success: true, updated: shouldCopy, path: CHROME_EXTENSION_TARGET_PATH };
+  } catch (error) {
+    console.warn('⚠️ [SystemRouter] Failed to prepare Chrome extension bundle:', error);
+    return { success: false, updated: false };
+  }
+};
+
+const getChromePreferencesPaths = (): string[] => {
+  const basePath = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
+  return [
+    path.join(basePath, 'Default', 'Preferences'),
+    path.join(basePath, 'Profile 1', 'Preferences'),
+    path.join(basePath, 'Profile 2', 'Preferences'),
+    path.join(basePath, 'Profile 3', 'Preferences'),
+  ];
+};
+
+const findExtensionInPreferences = (
+  preferences: Record<string, any>
+): { id: string; enabled: boolean; path?: string } | null => {
+  const settings = preferences?.extensions?.settings;
+  if (!settings || typeof settings !== 'object') {
+    return null;
+  }
+
+  for (const [extensionId, extensionData] of Object.entries(settings)) {
+    if (!extensionData || typeof extensionData !== 'object') {
+      continue;
+    }
+    const extensionRecord = extensionData as Record<string, any>;
+    const manifestName = extensionRecord.manifest?.name;
+    const extensionPath = extensionRecord.path;
+    const isNameMatch = typeof manifestName === 'string' && manifestName === CHROME_EXTENSION_NAME;
+    const isPathMatch =
+      typeof extensionPath === 'string' &&
+      extensionPath.includes(CHROME_EXTENSION_FOLDER_NAME);
+
+    if (!isNameMatch && !isPathMatch) {
+      continue;
+    }
+
+    const state = extensionRecord.state;
+    const enabled = typeof state === 'number' ? state === 1 : Boolean(extensionRecord.enabled);
+    return {
+      id: extensionId,
+      enabled,
+      path: typeof extensionPath === 'string' ? extensionPath : undefined,
+    };
+  }
+
+  return null;
 };
 
 export function createSystemRouter(
@@ -3167,6 +3277,129 @@ export function createSystemRouter(
     path: '/chrome-js-access-setup',
     method: 'POST',
     handler: chromeJsAccessSetupHandler,
+  });
+
+  // Chrome Extension status check (macOS only, best-effort)
+  const chromeExtensionStatusHandler = async (_req: Request, res: Response) => {
+    if (process.platform !== 'darwin') {
+      return res.json({
+        chromeInstalled: false,
+        extensionInstalled: false,
+        extensionEnabled: false,
+        status: 'not_applicable',
+      });
+    }
+
+    const chromeInstalled = fs.existsSync(CHROME_APP_PATH);
+    if (!chromeInstalled) {
+      return res.json({
+        chromeInstalled: false,
+        extensionInstalled: false,
+        extensionEnabled: false,
+        status: 'not_installed',
+      });
+    }
+
+    const extensionPath = fs.existsSync(CHROME_EXTENSION_TARGET_PATH)
+      ? CHROME_EXTENSION_TARGET_PATH
+      : resolveChromeExtensionPath();
+    let match: { id: string; enabled: boolean; path?: string } | null = null;
+
+    for (const prefsPath of getChromePreferencesPaths()) {
+      if (!fs.existsSync(prefsPath)) {
+        continue;
+      }
+      try {
+        const raw = fs.readFileSync(prefsPath, 'utf8');
+        const sanitized = stripJsonComments(raw);
+        const preferences = JSON.parse(sanitized);
+        const result = findExtensionInPreferences(preferences);
+        if (result) {
+          match = result;
+          break;
+        }
+      } catch (error) {
+        console.warn('⚠️ [SystemRouter] Failed to read Chrome preferences:', error);
+      }
+    }
+
+    if (match) {
+      return res.json({
+        chromeInstalled: true,
+        extensionInstalled: true,
+        extensionEnabled: match.enabled,
+        extensionId: match.id,
+        extensionPath: match.path ?? extensionPath,
+        status: match.enabled ? 'installed' : 'disabled',
+      });
+    }
+
+    return res.json({
+      chromeInstalled: true,
+      extensionInstalled: false,
+      extensionEnabled: false,
+      extensionPath,
+      status: 'not_installed',
+    });
+  };
+
+  baseRouter.registerRoute({
+    path: '/chrome-extension-status',
+    method: 'GET',
+    handler: chromeExtensionStatusHandler,
+  });
+
+  const chromeExtensionEnsureHandler = async (_req: Request, res: Response) => {
+    if (process.platform !== 'darwin') {
+      return res.json({ success: false, error: 'macOS only' });
+    }
+
+    const result = ensureChromeExtensionBundle();
+    if (!result.success) {
+      return res.json({ success: false, error: 'Extension bundle not found' });
+    }
+    return res.json({
+      success: true,
+      updated: result.updated,
+      extensionPath: result.path,
+    });
+  };
+
+  baseRouter.registerRoute({
+    path: '/chrome-extension-ensure',
+    method: 'POST',
+    handler: chromeExtensionEnsureHandler,
+  });
+
+  // Chrome Extension install helper (opens extensions page + extension folder)
+  const chromeExtensionInstallHandler = async (_req: Request, res: Response) => {
+    if (process.platform !== 'darwin') {
+      return res.json({ success: false, error: 'macOS only' });
+    }
+
+    const bundleResult = ensureChromeExtensionBundle();
+    const extensionPath = bundleResult.path;
+    if (!bundleResult.success || !extensionPath) {
+      return res.json({
+        success: false,
+        error: 'Extension bundle not found',
+      });
+    }
+
+    try {
+      execSync(`open -a "Google Chrome" "chrome://extensions"`, { timeout: 10000 });
+      execSync(`open "${extensionPath.replace(/"/g, '\\"')}"`, { timeout: 5000 });
+      return res.json({ success: true });
+    } catch (error) {
+      console.warn('⚠️ [SystemRouter] Chrome extension install helper failed:', error);
+      return res.json({ success: false, error: 'Failed to open Chrome extension setup' });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/chrome-extension-install',
+    method: 'POST',
+    handler: chromeExtensionInstallHandler,
   });
 
   // TTS Preview - synthesize text and return audio file path

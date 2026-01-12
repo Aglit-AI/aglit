@@ -601,12 +601,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
   // Store reads - session data
   // ============================================================================
-  // Use stable selector to get the function, then call it in useMemo
-  // This ensures proper Zustand subscription and re-renders on store updates
-  const getConversation = useSessionConversationStore(state => state.getConversation);
-  const storeConversation = useMemo(
-    () => (sessionId ? getConversation(sessionId) : null),
-    [sessionId, getConversation]
+  // Select directly from conversations to ensure proper Zustand subscription
+  const storeConversation = useSessionConversationStore(state =>
+    sessionId ? state.conversations[sessionId] ?? null : null
   );
 
   // Use sessionProp if provided (for backward compatibility), otherwise use store
@@ -1515,15 +1512,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     );
   }
 
-  // Show pending approval banner at bottom when there's a pending tool (regardless of streaming state)
-  const pendingApprovalBannerElement =
-    pendingToolApproval && onOpenApprovalDialog ? (
-      <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
-        <div className="w-full max-w-[720px] flex items-center gap-3 rounded-xl border border-blue-400/40 bg-slate-900/95 px-4 py-3 shadow-lg">
-          <div>
-            <p className="text-sm font-semibold text-white">Tool approval pending</p>
-            <p className="text-xs text-slate-300/80">Review the request to approve or reject.</p>
-          </div>
+  // Show pending approval banner at bottom when there's a pending tool
+  // Shows even when approval dialog is open (visible behind the dialog)
+  const pendingApprovalBannerElement = pendingToolApproval ? (
+    <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
+      <div className="w-full max-w-[720px] flex items-center gap-3 rounded-xl border border-blue-400/40 bg-slate-900/95 px-4 py-3 shadow-lg">
+        <div>
+          <p className="text-sm font-semibold text-white">Tool approval pending</p>
+          <p className="text-xs text-slate-300/80">Review the request to approve or reject.</p>
+        </div>
+        {onOpenApprovalDialog ? (
           <button
             type="button"
             className="ml-auto rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
@@ -1531,9 +1529,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           >
             Review
           </button>
-        </div>
+        ) : null}
       </div>
-    ) : null;
+    </div>
+  ) : null;
 
   // Check if we have meaningful streaming text to display
   const hasStreamingText = Boolean(
@@ -1543,46 +1542,41 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     !streamingText.trim().startsWith('[')
   );
 
-  // Streaming text element - compact single-line display for interim thoughts
-  // Shows truncated streaming text to indicate activity without taking up space
-  // Full message will appear when finalized
-  const streamingTextElement =
-    hasStreamingText && !pendingToolApproval ? (
+  // Check if the last timeline item is already an assistant message with content
+  // If so, don't show the streaming text element (it would duplicate the message)
+  const lastDisplayItem = displayItems[displayItems.length - 1];
+  const lastItemIsAssistantWithContent =
+    lastDisplayItem?.type === 'message' &&
+    lastDisplayItem?.data?.role === 'assistant' &&
+    (lastDisplayItem?.data as any)?.content?.trim?.().length > 0;
+
+  // Streaming text element - styled to match regular assistant messages
+  // Shows at most 3 lines of streaming text, no animated dots
+  // Only show if we don't already have an assistant message displayed
+  const streamingTextElement = hasStreamingText && !lastItemIsAssistantWithContent ? (
       <div className="pb-4 last:pb-0">
         <div className="flex justify-start px-1 sm:px-3">
-          <div className="w-full max-w-[720px] rounded-2xl border border-slate-800/60 bg-slate-900/70 px-4 py-3 relative overflow-hidden transition-all duration-150">
-            <div className="relative z-10 flex items-center gap-2">
-              <Bot size={14} className="text-sky-300 flex-shrink-0" />
-              <span className="text-slate-200 font-semibold text-xs uppercase">{derivedAgentName}</span>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm text-slate-300 truncate italic assistant-text-glow">
+          <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
+            <div className="relative z-10">
+              <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
+                <Bot size={16} className="text-sky-300" />
+                <span className="text-slate-200 font-semibold">{derivedAgentName}</span>
+              </div>
+              <div className="relative break-words">
+                <div className="text-sm text-slate-200 whitespace-pre-wrap break-words italic assistant-text-glow transition-opacity duration-100 line-clamp-3">
                   {streamingText}
                 </div>
               </div>
-              <span className="flex gap-1 flex-shrink-0">
-                <span
-                  className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
-                  style={{ animationDelay: '0ms' }}
-                />
-                <span
-                  className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
-                  style={{ animationDelay: '200ms' }}
-                />
-                <span
-                  className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
-                  style={{ animationDelay: '400ms' }}
-                />
-              </span>
             </div>
           </div>
         </div>
       </div>
     ) : null;
 
-  // Thinking banner shown at bottom of timeline when session is active and no streaming text
-  // Shows even when there's a pending approval (with different text) so user knows session is still active
-  const showThinkingBanner = showStreamingBanner && !hasStreamingText;
-  const thinkingText = pendingToolApproval ? 'waiting for approval…' : 'thinking…';
+  // Thinking banner shown at bottom of timeline when session is active
+  // Don't show thinking banner when there's a pending approval (show approval banner instead)
+  const showThinkingBanner = showStreamingBanner && !pendingToolApproval;
+  const thinkingText = 'thinking…';
   const thinkingBannerElement = showThinkingBanner ? (
       <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
         <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
@@ -1620,7 +1614,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         <div className="flex flex-col justify-end min-h-full">
           {renderedItems}
           {streamingTextElement}
-          {pendingApprovalBannerElement || thinkingBannerElement}
+          {thinkingBannerElement}
+          {pendingApprovalBannerElement}
         </div>
       </div>
 

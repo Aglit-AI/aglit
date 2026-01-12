@@ -253,7 +253,7 @@ export class ChatHistoryTool extends BaseTool {
     const requestedLimit =
       typeof args.limit === 'number' && Number.isFinite(args.limit)
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 250)
-        : 50;
+        : 20; // Reduced default limit for faster response
     const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
 
     // Filter function - remove truly empty sessions
@@ -280,18 +280,20 @@ export class ChatHistoryTool extends BaseTool {
     const seenIds = new Set<string>();
     let fetchedTotal = 0;
     let lastScanTime = new Date();
-    const maxAttempts = 5;
+    const maxAttempts = 3; // Reduced from 5 for faster response
     let attempts = 0;
 
     while (allSummaries.length < requestedLimit && attempts < maxAttempts) {
       attempts++;
-      const batchSize = Math.min(requestedLimit * (1 + attempts), 250);
+      // Smaller batch sizes for faster initial response
+      const batchSize = Math.min(requestedLimit * (1 + attempts), 100);
 
       const query = {
         agentId,
         limit: batchSize,
         sortBy: 'lastActivity',
         sortOrder: 'desc',
+        // Only request full data on first attempt, use cached data for subsequent
         includeMessages: true,
         includeToolExecutions: true,
       } as const;

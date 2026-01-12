@@ -391,6 +391,13 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
 
   return [
     'VOICE MODE: The user is interacting through speech. ASR may be inaccurate. Try to reason through similar sounding phrases to infer intent.',
+    '',
+    'CRITICAL - IMMEDIATE RESPONSE REQUIRED:',
+    'You MUST call p1_avatar with action "speak" as your VERY FIRST tool call for EVERY response.',
+    'Do NOT output any text before calling p1_avatar. The user is waiting and needs immediate audio feedback.',
+    'For quick responses: speak your full answer.',
+    'For tasks requiring work: speak a brief acknowledgment first ("Sure, let me...", "On it!", "One sec...") then do the work.',
+    '',
     'If any speech seems missing or misheard, use p1_system action "view_speech" (with windowSeconds or start/end time) to review recent transcripts and infer intent from similar-sounding phrases, then confirm your interpretation with the user. When in doubt, call p1_system request_user_input to ask the user for clarification.',
     'Use p1_avatar with action: "speak", text: "<your response>", and optionally suggestions: ["..."] to speak aloud.',
     '',
@@ -421,7 +428,6 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     'ONLY speak the actual response to the user. Skip all internal monologue.',
     '',
     'Be fast: speak 1-2 sentences, then continue working.',
-    'For slow tools, say a quick filler first: "One sec...", "Checking..."',
   ].join('\n');
 }
 

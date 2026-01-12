@@ -219,6 +219,174 @@ type HelperRunResult = {
   exitCode?: number | null;
 };
 
+// Persistent helper singleton - spawns once, reuses for all requests
+class PersistentHelper {
+  private child: ReturnType<typeof spawn> | null = null;
+  private pendingRequests = new Map<
+    string,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
+  >();
+  private buffer = '';
+  private readyPromise: Promise<void> | null = null;
+  private readyResolve?: () => void;
+  private readyReject?: (error: Error) => void;
+  private helperPath: string;
+  private configPath: string;
+  private maxStartAttempts = 3;
+
+  constructor(helperPath: string, configPath: string) {
+    this.helperPath = helperPath;
+    this.configPath = configPath;
+  }
+
+  private ensureStarted(): Promise<void> {
+    if (this.readyPromise) {
+      return this.readyPromise;
+    }
+
+    this.readyPromise = new Promise((resolve, reject) => {
+      this.readyResolve = resolve;
+      this.readyReject = reject;
+
+      this.child = spawn(this.helperPath, ['--persistent'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+
+      this.child.stdout?.setEncoding('utf8');
+      this.child.stdout?.on('data', (chunk: string) => this.handleData(chunk));
+      this.child.stderr?.on('data', () => {
+        // Ignore stderr - errors are handled via exit/close
+      });
+      this.child.on('error', (error: Error) => {
+        this.handleError(error);
+      });
+      this.child.on('close', (code: number | null) => {
+        this.handleClose(code);
+      });
+    });
+
+    return this.readyPromise;
+  }
+
+  private handleData(chunk: string) {
+    this.buffer += chunk;
+    const lines = this.buffer.split('\n');
+    this.buffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      if (!line.trim()) continue;
+
+      try {
+        const parsed = JSON.parse(line);
+
+        // Check for ready signal
+        if (parsed.ready === true) {
+          this.readyResolve?.();
+          continue;
+        }
+
+        // Handle response with ID
+        const requestId = parsed.id;
+        if (!requestId) continue;
+
+        const pending = this.pendingRequests.get(requestId);
+        if (!pending) continue;
+
+        clearTimeout(pending.timer);
+        this.pendingRequests.delete(requestId);
+
+        if (parsed.ok === false) {
+          pending.reject(new Error(parsed.error || 'Persistent helper error'));
+        } else {
+          pending.resolve(parsed.result);
+        }
+      } catch {
+        // Ignore parse errors
+      }
+    }
+  }
+
+  private handleError(error: Error) {
+    this.cleanup(error);
+  }
+
+  private handleClose(code: number | null) {
+    this.cleanup(new Error(`Persistent helper exited with code ${code}`));
+  }
+
+  private cleanup(error: Error) {
+    this.readyReject?.(error);
+    this.readyPromise = null;
+    this.readyResolve = undefined;
+    this.readyReject = undefined;
+
+    for (const pending of this.pendingRequests.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pendingRequests.clear();
+
+    if (this.child) {
+      this.child.kill();
+      this.child = null;
+    }
+  }
+
+  async send(request: IpcEnvelope['request'], timeoutMs: number): Promise<unknown> {
+    // Try to start/restart if needed
+    for (let attempt = 0; attempt < this.maxStartAttempts; attempt++) {
+      try {
+        await this.ensureStarted();
+        break;
+      } catch (error) {
+        if (attempt === this.maxStartAttempts - 1) {
+          throw error;
+        }
+        await delay(100 * (attempt + 1));
+      }
+    }
+
+    if (!this.child?.stdin) {
+      throw new Error('Persistent helper not available');
+    }
+
+    const requestId = crypto.randomUUID();
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingRequests.delete(requestId);
+        reject(new Error(`Persistent helper timeout after ${timeoutMs}ms`));
+      }, timeoutMs);
+
+      this.pendingRequests.set(requestId, { resolve, reject, timer });
+
+      const payload = JSON.stringify({
+        id: requestId,
+        configPath: this.configPath,
+        timeoutMs,
+        request,
+      });
+
+      this.child!.stdin!.write(payload + '\n');
+    });
+  }
+
+  destroy() {
+    this.cleanup(new Error('Helper destroyed'));
+  }
+}
+
+// Global persistent helper instance (singleton per config path)
+const persistentHelpers = new Map<string, PersistentHelper>();
+
+const getPersistentHelper = (helperPath: string, configPath: string): PersistentHelper => {
+  const key = `${helperPath}:${configPath}`;
+  if (!persistentHelpers.has(key)) {
+    persistentHelpers.set(key, new PersistentHelper(helperPath, configPath));
+  }
+  return persistentHelpers.get(key)!;
+};
+
 const runHelperOnce = async (
   helperPath: string,
   payload: string,
@@ -305,32 +473,40 @@ const runHelperOnce = async (
   });
 };
 
+// Check if persistent mode is enabled (default: true for performance)
+const usePersistentHelper = (): boolean => {
+  const raw = `${process.env.AGLIT_SDK_PERSISTENT_HELPER ?? '1'}`.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+};
+
 const callViaHelper = async (
   request: IpcEnvelope['request'],
   configPath: string,
   timeoutMs: number
 ): Promise<unknown> => {
+  let config: LocalSdkIpcConfig;
+  try {
+    config = loadConfig(configPath);
+  } catch (error) {
+    throw error;
+  }
+
+  const helperPath = resolveHelperPath(config);
+  if (!helperPath || !fs.existsSync(helperPath)) {
+    throw new Error('Local SDK IPC helper not available');
+  }
+
+  // Use persistent helper for better performance (eliminates process spawn overhead)
+  if (usePersistentHelper()) {
+    const helper = getPersistentHelper(helperPath, configPath);
+    return helper.send(request, timeoutMs);
+  }
+
+  // Fallback to one-shot mode
   const maxAttempts = 5;
   const payload = JSON.stringify({ configPath, timeoutMs, request });
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    let config: LocalSdkIpcConfig;
-    try {
-      config = loadConfig(configPath);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (attempt < maxAttempts && message.includes('config')) {
-        await delay(200 * attempt);
-        continue;
-      }
-      throw error;
-    }
-
-    const helperPath = resolveHelperPath(config);
-    if (!helperPath || !fs.existsSync(helperPath)) {
-      throw new Error('Local SDK IPC helper not available');
-    }
-
     const result = await runHelperOnce(helperPath, payload, timeoutMs);
     if (result.ok) {
       return result.result;

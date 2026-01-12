@@ -2326,6 +2326,15 @@ export const en = {
         imageAlt: 'Chrome Developer menu showing Allow JavaScript from Apple Events option',
         waiting: 'Waiting for setting to be enabled...',
       },
+      chromeExtension: {
+        title: 'Chrome Extension Setup',
+        instructions:
+          'Install the Aglit AI Chrome extension to enable in-browser automation and network capture.',
+        pressSetup:
+          'Press "Install Extension" to open Chrome Extensions and the extension folder. Then click "Load unpacked" and select the folder.',
+        waiting: 'Waiting for extension to be enabled...',
+        install: 'Install Extension',
+      },
       apiKeyLogin: {
         title: 'API Key Required',
         description: 'This chat requires an API key to access. Please enter your API key below.',

@@ -104,9 +104,12 @@ let logStream: fs.WriteStream | null = null;
 if (enableFileLogging) {
   try {
     fs.mkdirSync(logDirectory, { recursive: true });
-    logStream = fs.createWriteStream(path.join(logDirectory, 'mcp-stdio.log'), {
+    const logFilePath = path.join(logDirectory, 'mcp-stdio.log');
+    logStream = fs.createWriteStream(logFilePath, {
       flags: 'a',
     });
+    // Immediately write to log to confirm stream is working
+    logStream.write(`[${new Date().toISOString()}] 📝 [MCP Stdio] Log stream initialized at ${logFilePath}\n`);
   } catch (error) {
     originalStderrWrite(
       `⚠️  [MCP Stdio] Failed to initialize log file: ${
@@ -353,15 +356,22 @@ function makeHttpRequest(pathOrUrl: string, options: any = {}): Promise<any> {
 // Get agent configuration for proper naming
 let agentName = 'Aglit AI';
 
+// Cached agent config to avoid duplicate fetches in list_tools
+let cachedAgentConfig: any = null;
+let agentConfigPromise: Promise<any> | null = null;
+
 async function getAgentConfig() {
   try {
     // Fetch agent config via p1_agent tool using SDK (type-safe)
     const effectiveSessionPath = await ensureSessionPath();
     process.stderr.write(`📡 [MCP Stdio] Fetching agent name via SDK p1_agent tool...\n`);
+    process.stderr.write(`📡 [MCP Stdio] AGLIT_USER_DATA_PATH: ${process.env.AGLIT_USER_DATA_PATH || 'NOT SET'}\n`);
+    process.stderr.write(`📡 [MCP Stdio] AGLIT_SDK_IPC_DIR: ${process.env.AGLIT_SDK_IPC_DIR || 'NOT SET'}\n`);
     const reqStart = Date.now();
 
     // Always use root-agent for SDK calls - custom agents may not have permission to execute p1_agent tool
     const sdkAgentId = 'root-agent';
+    process.stderr.write(`📡 [MCP Stdio] Calling executeTool with agentId: ${sdkAgentId}...\n`);
     const { data: toolResponse } = await executeTool({
       agentId: sdkAgentId,
       timeoutMs: SDK_TOOL_TIMEOUT_MS,
@@ -391,8 +401,12 @@ async function getAgentConfig() {
       | { _meta?: { result?: unknown } }
       | undefined;
     const toolResult = callToolResult?._meta?.result as P1Agent_GetOutput | undefined;
-    agentName = toolResult?.agent?.name || 'Executive Assistant';
-    process.stderr.write(`✅ [MCP Stdio] Loaded agent config: ${agentName}\n`);
+    const agentResponse = toolResult?.agent ?? {};
+    agentName = agentResponse.name || 'Executive Assistant';
+    // Cache the full agent config for list_tools handler
+    cachedAgentConfig = agentResponse;
+    process.stderr.write(`✅ [MCP Stdio] Loaded and cached agent config: ${agentName}\n`);
+    return agentResponse;
   } catch (error) {
     process.stderr.write(
       `⚠️  [MCP Stdio] Could not load agent config, using default name: ${error}\n`
@@ -400,6 +414,7 @@ async function getAgentConfig() {
     process.stderr.write(
       `⚠️  [MCP Stdio] Error details: ${error instanceof Error ? error.stack : 'N/A'}\n`
     );
+    return null;
   }
 }
 
@@ -465,47 +480,38 @@ function setupMCPHandlers(server: Server) {
       );
       process.stderr.write(`🔍 [MCP Stdio] Backend URL: ${API_BASE_DISPLAY}\n`);
 
-      // Get agent details by executing the p1_agent tool with action: "get" via SDK
+      // Use agent config from env var (fastest), cache, or fetch via SDK
       const agentConfigStart = Date.now();
-      const effectiveSessionPath = await ensureSessionPath();
-      process.stderr.write(`📡 [MCP Stdio] Fetching agent config via SDK p1_agent tool\n`);
+      let agentResponse = cachedAgentConfig;
 
-      // Always use root-agent for SDK calls - custom agents may not have permission to execute p1_agent tool
-      const sdkAgentId = 'root-agent';
-      const { data: toolResponse } = await executeTool({
-        agentId: sdkAgentId,
-        timeoutMs: SDK_TOOL_TIMEOUT_MS,
-        request: {
-          params: {
-            name: 'p1_agent',
-            arguments: {
-              action: 'get',
-              agentId,
-              x_aglit_tool_reason: 'MCP: Fetching agent config for tool listing',
-            },
-          },
-          _meta: {
-            sessionId: mcpSessionId,
-            sessionPath: effectiveSessionPath,
-            hiddenFromConversation: true, // Don't log internal MCP initialization calls
-          },
-        },
-      });
+      // Check if agent config was passed via environment variable (saves ~1 second)
+      const envAgentConfig = process.env.AGLIT_AGENT_CONFIG;
+      if (!agentResponse && envAgentConfig) {
+        try {
+          agentResponse = JSON.parse(envAgentConfig);
+          cachedAgentConfig = agentResponse; // Cache for subsequent calls
+          agentName = agentResponse.displayName || agentName;
+          process.stderr.write(`✅ [MCP Stdio] Using agent config from env var (${agentName})\n`);
+        } catch (e) {
+          process.stderr.write(`⚠️ [MCP Stdio] Failed to parse AGLIT_AGENT_CONFIG: ${e}\n`);
+        }
+      }
 
-      // Extract agent config from tool result
-      // MCP CallToolResult has the typed output in _meta.result, not directly in result
-      // result = { content: [...], _meta: { result: { agent: {...} } } }
-      const callToolResult = toolResponse?.result as
-        | { _meta?: { result?: unknown } }
-        | undefined;
-      const toolResult = callToolResult?._meta?.result as P1Agent_GetOutput | undefined;
-      // AgentConfigDef has toolIds, toolIdToAgentSpecificToolContext, etc.
-      const agentResponse = toolResult?.agent ?? {};
+      if (!agentResponse) {
+        // Wait for any in-progress fetch, or trigger a new one if needed
+        if (agentConfigPromise) {
+          process.stderr.write(`📡 [MCP Stdio] Waiting for in-progress agent config fetch...\n`);
+          agentResponse = await agentConfigPromise;
+        }
+        if (!agentResponse) {
+          process.stderr.write(`📡 [MCP Stdio] Cache miss - fetching agent config via SDK...\n`);
+          agentResponse = await getAgentConfig() || {};
+        }
+      } else if (cachedAgentConfig && !envAgentConfig) {
+        process.stderr.write(`✅ [MCP Stdio] Using cached agent config (${agentName})\n`);
+      }
       process.stderr.write(
-        `⏱️  [MCP Stdio] Agent config fetch took ${Date.now() - agentConfigStart}ms\n`
-      );
-      process.stderr.write(
-        `✅ [MCP Stdio] Agent config received: ${JSON.stringify(agentResponse).substring(0, 200)}...\n`
+        `⏱️  [MCP Stdio] Agent config resolution took ${Date.now() - agentConfigStart}ms\n`
       );
 
       // Extract tools from agent configuration and include always-enabled tools
@@ -538,8 +544,15 @@ function setupMCPHandlers(server: Server) {
       );
 
       // Fetch full tool metadata from the tools registry
-      const toolsUrl = resolveTargetUrl('/user/tools').toString();
-      process.stderr.write(`📡 [MCP Stdio] Fetching tool metadata from: ${toolsUrl}\n`);
+      // Pass toolIds as query param to reduce payload from ~350KB to ~10-50KB (major speedup)
+      // minimalSchema=true returns only id, name, description, inputSchema (what LLM needs)
+      const toolsUrlBase = resolveTargetUrl('/user/tools');
+      toolsUrlBase.searchParams.set('minimalSchema', 'true');
+      if (toolIds.length > 0) {
+        toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
+      }
+      const toolsUrl = toolsUrlBase.toString();
+      process.stderr.write(`📡 [MCP Stdio] Fetching ${toolIds.length} tools from: ${toolsUrl.substring(0, 100)}...\n`);
       const toolsFetchStart = Date.now();
       const allToolsResponse = await makeHttpRequest(toolsUrl);
       const standardTools = allToolsResponse.tools || [];
@@ -768,67 +781,40 @@ async function main() {
     updateApiBaseAfterDiscovery();
     process.stderr.write(`🔗 [MCP Stdio] Backend URL: ${API_BASE_DISPLAY}\n`);
 
-    // Test connection to backend (with retries)
-    try {
-      process.stderr.write(`🔍 [MCP Stdio] Testing backend connection...\n`);
-      const healthUrl = resolveTargetUrl('/health').toString();
-      const maxAttemptsEnv = Number.parseInt(process.env.MCP_HEALTHCHECK_RETRIES ?? '', 10);
-      const baseDelayEnv = Number.parseInt(process.env.MCP_HEALTHCHECK_RETRY_DELAY_MS ?? '', 10);
-      const maxAttempts =
-        Number.isFinite(maxAttemptsEnv) && maxAttemptsEnv > 0 ? maxAttemptsEnv : 3;
-      const baseDelayMs = Number.isFinite(baseDelayEnv) && baseDelayEnv > 0 ? baseDelayEnv : 500;
+    // Load agent configuration - check env var first (fastest), then fetch in background
+    // Use agent ID as default name, update later if fetch succeeds
+    process.stderr.write(`🔍 [MCP Stdio] Loading agent configuration...\n`);
+    agentName = agentId.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase()); // Convert agent-id to Agent Id
 
-      let attempt = 0;
-      let lastError: unknown;
-      while (attempt < maxAttempts) {
-        attempt += 1;
-        const attemptLabel = `attempt ${attempt}/${maxAttempts}`;
-        try {
-          const healthStart = Date.now();
-          await makeHttpRequest(healthUrl);
-          const duration = Date.now() - healthStart;
-          const retrySuffix = attempt > 1 ? ` after ${attemptLabel}` : '';
-          process.stderr.write(
-            `✅ [MCP Stdio] Backend health check passed (${duration}ms)${retrySuffix}\n`
-          );
-          lastError = undefined;
-          break;
-        } catch (error) {
-          lastError = error;
-          if (attempt >= maxAttempts) {
-            break;
-          }
-          const delayMs = baseDelayMs * attempt;
-          process.stderr.write(
-            `⚠️  [MCP Stdio] Backend health check failed (${attemptLabel}), retrying in ${delayMs}ms...\n`
-          );
-          await delay(delayMs);
-        }
+    // Check for agent config in env var first (set by chat-orchestrator-service)
+    const startupEnvConfig = process.env.AGLIT_AGENT_CONFIG;
+    if (startupEnvConfig) {
+      try {
+        const parsed = JSON.parse(startupEnvConfig);
+        cachedAgentConfig = parsed;
+        agentName = parsed.displayName || agentName;
+        process.stderr.write(`✅ [MCP Stdio] Loaded agent config from env var at startup (${agentName})\n`);
+      } catch (e) {
+        process.stderr.write(`⚠️ [MCP Stdio] Failed to parse AGLIT_AGENT_CONFIG at startup: ${e}\n`);
       }
-
-      if (lastError) {
-        process.stderr.write(
-          `⚠️  [MCP Stdio] Backend health check failed after ${maxAttempts} attempts, but continuing: ${lastError}\n`
-        );
-        process.stderr.write(
-          `⚠️  [MCP Stdio] Error stack: ${lastError instanceof Error ? lastError.stack : 'N/A'}\n`
-        );
-      }
-    } catch (error) {
-      process.stderr.write(
-        `⚠️  [MCP Stdio] Unexpected error while verifying backend health: ${error}\n`
-      );
-      process.stderr.write(
-        `⚠️  [MCP Stdio] Error stack: ${error instanceof Error ? error.stack : 'N/A'}\n`
-      );
     }
 
-    // Load agent configuration
-    process.stderr.write(`🔍 [MCP Stdio] Loading agent configuration...\n`);
-    const configStart = Date.now();
-    await getAgentConfig();
-    const configDuration = Date.now() - configStart;
-    process.stderr.write(`✅ [MCP Stdio] Agent config loaded (${configDuration}ms)\n`);
+    // Only fetch from SDK if env var wasn't available
+    if (!cachedAgentConfig) {
+      process.stderr.write(`🔍 [MCP Stdio] No env config, fetching agent config (non-blocking)...\n`);
+      agentConfigPromise = Promise.race([
+        getAgentConfig(),
+        new Promise<any>(resolve => setTimeout(() => {
+          process.stderr.write(`⚠️  [MCP Stdio] Agent config fetch timeout (2s), using default name\n`);
+          resolve(null);
+        }, 2000))
+      ]).catch(err => {
+        process.stderr.write(`⚠️  [MCP Stdio] Agent config fetch failed: ${err}\n`);
+        return null;
+      });
+      // Don't await - let it run in background, but list_tools can wait for it
+      void agentConfigPromise;
+    }
 
     // Validate version if specified
     if (agentVersion && agentVersion !== 'latest') {

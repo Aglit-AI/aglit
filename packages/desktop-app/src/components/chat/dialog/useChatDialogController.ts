@@ -4404,6 +4404,10 @@ export function useChatDialogController({
       attachments?: AttachmentPayload[] | null;
       voiceMode?: boolean;
     }) => {
+      // E2E Frontend timing
+      const feTimingStart = performance.now();
+      console.log(`⏱️ [FE:TIMING] handleStream started at ${new Date().toISOString()}`);
+
       const {
         message: userMessage,
         suppressUserMessageLog = false,
@@ -4460,6 +4464,7 @@ export function useChatDialogController({
             model?: string | null;
           };
 
+          const initStart = performance.now();
           if (isRemoteChat) {
             // Remote chat uses chatAPI which includes signing headers
             init = await chatAPI.initSession({
@@ -4475,6 +4480,7 @@ export function useChatDialogController({
               { params: { agentId } }
             );
           }
+          console.log(`⏱️ [FE:TIMING] Session init API: ${(performance.now() - initStart).toFixed(0)}ms`);
 
           if (!(init?.success && typeof init.sessionId === 'string' && init.sessionId.trim())) {
             console.error('❌ [ChatDialog] Session init failed:', init);
@@ -4482,6 +4488,13 @@ export function useChatDialogController({
           }
 
           resolvedSessionId = init.sessionId.trim();
+
+          // Use provider/model from init response (backend determines from system/agent settings)
+          // Fall back to locally derived values only if init response is missing them
+          const sessionProvider =
+            (init.provider ? normalizeProviderInput(init.provider) : null) ??
+            invocationProvider;
+          const sessionModel = init.model ?? effectiveModel ?? undefined;
 
           sourceSession = {
             id: resolvedSessionId,
@@ -4495,8 +4508,8 @@ export function useChatDialogController({
             toolExecutions: [],
             sessionContext: {
               providerSettings: {
-                chatProvider: invocationProvider,
-                chatModel: effectiveModel ?? undefined,
+                chatProvider: sessionProvider,
+                chatModel: sessionModel,
                 visionProvider: agentVisionProvider,
                 visionModel: agentVisionModel,
               },
@@ -4532,8 +4545,8 @@ export function useChatDialogController({
               pausedAction: null,
               sessionContext: {
                 providerSettings: {
-                  chatProvider: invocationProvider,
-                  chatModel: effectiveModel ?? undefined,
+                  chatProvider: sessionProvider,
+                  chatModel: sessionModel,
                   visionProvider: agentVisionProvider,
                   visionModel: agentVisionModel,
                 },
@@ -4707,6 +4720,9 @@ export function useChatDialogController({
       // No cleanup needed - backend manages session lifecycle via SSE
       const invokeProvider = async () => {
         const shouldEnableDesktopStream = streamPreferences.app || streamPreferences.desktop;
+        let firstEventReceived = false;
+        const streamStartTime = performance.now();
+        console.log(`⏱️ [FE:TIMING] Pre-stream setup: ${(streamStartTime - feTimingStart).toFixed(0)}ms`);
 
         await streamProviderInvocation({
           agentId,
@@ -4741,9 +4757,44 @@ export function useChatDialogController({
           signal: controller.signal,
           onStart: streamId => {
             activeStreamIdRef.current = streamId;
+            console.log(`⏱️ [FE:TIMING] Stream connection opened: ${(performance.now() - streamStartTime).toFixed(0)}ms`);
           },
-          onEvent: processEventWrapper,
+          onEvent: event => {
+            if (!firstEventReceived) {
+              firstEventReceived = true;
+              const now = performance.now();
+              console.log(`⏱️ [FE:TIMING] First SSE event (${event?.type}): ${(now - streamStartTime).toFixed(0)}ms`);
+              console.log(`⏱️ [FE:TIMING] Total TTFT (from handleStream start): ${(now - feTimingStart).toFixed(0)}ms`);
+              // Calculate total time from button press if available
+              const sendPressedAt = (window as any).__lastSendPressedAt;
+              if (sendPressedAt) {
+                console.log(`⏱️ [FE:TIMING] Total TTFT (from button press): ${(now - sendPressedAt).toFixed(0)}ms`);
+              }
+            }
+            // Track first raw output event (includes JSON metadata from Claude)
+            if (event?.type === 'output' && !(window as any).__firstOutputLogged) {
+              (window as any).__firstOutputLogged = true;
+              const now = performance.now();
+              const sendPressedAt = (window as any).__lastSendPressedAt;
+              console.log(`⏱️ [FE:TIMING] First OUTPUT event (raw stdout): ${(now - streamStartTime).toFixed(0)}ms from stream start`);
+              if (sendPressedAt) {
+                console.log(`⏱️ [FE:TIMING] First OUTPUT (from button press): ${(now - sendPressedAt).toFixed(0)}ms`);
+              }
+            }
+            // Track first text_delta event - this is actual visible text!
+            if (event?.type === 'text_delta' && !(window as any).__firstTextDeltaLogged) {
+              (window as any).__firstTextDeltaLogged = true;
+              const now = performance.now();
+              const sendPressedAt = (window as any).__lastSendPressedAt;
+              console.log(`⏱️ [FE:TIMING] 🔤 First TEXT_DELTA (visible text): ${(now - streamStartTime).toFixed(0)}ms from stream start`);
+              if (sendPressedAt) {
+                console.log(`⏱️ [FE:TIMING] 🔤 First TEXT_DELTA (from button press): ${(now - sendPressedAt).toFixed(0)}ms`);
+              }
+            }
+            processEventWrapper(event);
+          },
         });
+        console.log(`⏱️ [FE:TIMING] Stream complete: ${(performance.now() - streamStartTime).toFixed(0)}ms`);
       };
 
       try {
@@ -5194,6 +5245,13 @@ export function useChatDialogController({
 
   const handleExamplePhraseClick = useCallback(
     (phrase: string) => {
+      // E2E Frontend timing - mark the exact moment user clicks an example phrase
+      const clickedAt = performance.now();
+      console.log(`⏱️ [FE:TIMING] Example phrase clicked at ${new Date().toISOString()}`);
+      (window as any).__lastSendPressedAt = clickedAt;
+      (window as any).__firstOutputLogged = false;
+      (window as any).__firstTextDeltaLogged = false;
+
       const trimmed = phrase.trim();
       if (!trimmed) {
         return;

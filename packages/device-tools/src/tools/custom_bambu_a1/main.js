@@ -375,6 +375,8 @@ const emitLiveStream = async (input) => {
     const streamId = parseString(input.streamId);
     const streamType = parseString(input.streamType);
     const status = parseString(input.streamStatus);
+    const agentId = parseString(input.agentId);
+    const sessionId = parseString(input.sessionId);
     const response = await runTool({
         toolName: 'p1_system_emit_live_stream',
         args: {
@@ -389,6 +391,8 @@ const emitLiveStream = async (input) => {
             frameFormat: snapshot.format,
         },
         reason: 'Emit Bambu live stream frame',
+        agentId,
+        sessionId,
     });
     const result = unwrapToolResult(response) || {};
     return { stream: result, request: snapshot.request };

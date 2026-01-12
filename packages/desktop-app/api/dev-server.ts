@@ -308,8 +308,18 @@ async function reloadRouters(changedFiles: string[]): Promise<boolean> {
     return false;
   }
 
-  const clearCount = clearApiCacheForPaths(routerFiles);
-  console.log(`[HMR] Cleared ${clearCount} cached router modules`);
+  // Clear cache for router files - use basename matching for tsx compatibility
+  const routerBasenames = routerFiles.map(f => path.basename(f).replace(/\.ts$/, ''));
+  const toDelete: string[] = [];
+  for (const key of Object.keys(require.cache)) {
+    if (routerBasenames.some(basename => key.includes(basename))) {
+      toDelete.push(key);
+    }
+  }
+  for (const key of toDelete) {
+    delete require.cache[key];
+  }
+  console.log(`[HMR] Cleared ${toDelete.length} cached router modules`);
 
   try {
     const { buildRouterFactories } = require('./src/server');

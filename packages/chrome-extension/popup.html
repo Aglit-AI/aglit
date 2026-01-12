@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aglit AI</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div id="app">
+      <h1>Aglit AI</h1>
+      <p class="subheading">Chrome control bridge (dev).</p>
+
+      <div class="status" id="status">Checking status...</div>
+
+      <div class="row">
+        <button id="attach">Attach Debugger</button>
+        <button id="detach">Detach</button>
+      </div>
+
+      <label for="code">JavaScript</label>
+      <textarea id="code" rows="6" spellcheck="false">return document.title;</textarea>
+
+      <div class="row">
+        <button id="run">Run JS (scripting)</button>
+        <button id="runDebugger">Run JS (debugger)</button>
+      </div>
+
+      <div class="row">
+        <button id="logs">Fetch Network Logs</button>
+      </div>
+
+      <pre id="output"></pre>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

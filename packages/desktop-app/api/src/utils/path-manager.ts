@@ -9,6 +9,24 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
+// Global cache for expensive path lookups (survives HMR)
+interface PathManagerCache {
+  nodeExecutablePath: string | null;
+  appInstallationPath: string | null;
+  initialized: boolean;
+}
+const PATH_CACHE_KEY = '__pathManagerCache__';
+function getPathCache(): PathManagerCache {
+  if (!(globalThis as any)[PATH_CACHE_KEY]) {
+    (globalThis as any)[PATH_CACHE_KEY] = {
+      nodeExecutablePath: null,
+      appInstallationPath: null,
+      initialized: false,
+    };
+  }
+  return (globalThis as any)[PATH_CACHE_KEY];
+}
+
 function isUsableNodeBinary(candidatePath: string): boolean {
   try {
     const stats = fs.statSync(candidatePath);

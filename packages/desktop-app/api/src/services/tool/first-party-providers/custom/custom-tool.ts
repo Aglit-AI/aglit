@@ -125,13 +125,15 @@ export class CustomTool {
   /**
    * Handle describe action - returns descriptions of custom tools with pagination
    * Tools are sorted by most recently used first (based on lastInvocation from metrics)
+   * Default limit is 10 to keep payload minimal for LLM context
    */
   private async handleDescribe(args: Record<string, any>): Promise<CallToolResult> {
     const category = args.category as string | undefined;
     const search = args.search as string | undefined;
-    const limit = Math.min(Math.max((args.limit as number) || 15, 1), 100);
+    const limit = Math.min(Math.max((args.limit as number) || 10, 1), 100);
     const offset = Math.max((args.offset as number) || 0, 0);
-    const verbose = args.verbose as boolean | undefined;
+    // verbose is false by default - only include full schemas when explicitly requested
+    const verbose = args.verbose === true;
 
     try {
       const customTools = await this.localToolsProviderService.getCustomTools();

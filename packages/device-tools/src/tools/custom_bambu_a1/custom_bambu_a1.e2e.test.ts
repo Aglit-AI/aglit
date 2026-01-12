@@ -10,6 +10,7 @@
  * Optional env:
  *   RUN_BAMBU_E2E=true
  *   RUN_BAMBU_PRINT=true
+ *   RUN_BAMBU_LIVE_STREAM=true
  *   BAMBU_PRINT_FILE=/path/to/file.gcode (or .3mf)
  *   BAMBU_SUBMIT_URL=https://<printer-or-gateway>/...
  *   BAMBU_PRINTER_ID=<system printer name> (fallback if no submit URL)
@@ -18,6 +19,9 @@
  *   BAMBU_CAMERA_SNAPSHOT_URL=http://...
  *   BAMBU_ACCESS_CODE=<lan access code>
  *   RUN_BAMBU_CONTROL=true
+ *   BAMBU_AGENT_ID=root-agent
+ *   BAMBU_SESSION_ID=<optional session id>
+ *   BAMBU_STREAM_WINDOW_ID=<optional window id>
  */
 
 import fs from 'node:fs';
@@ -40,6 +44,20 @@ const envValue = (key: string): string | undefined => {
   return trimmed ? trimmed : undefined;
 };
 
+const parseJsonEnv = (key: string): Record<string, string> | undefined => {
+  const raw = envValue(key);
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, string>;
+    }
+  } catch (error) {
+    console.warn(`Failed to parse ${key} as JSON; ignoring.`);
+  }
+  return undefined;
+};
+
 const fileExists = (filePath?: string): boolean => {
   if (!filePath) return false;
   try {
@@ -48,6 +66,8 @@ const fileExists = (filePath?: string): boolean => {
     return false;
   }
 };
+
+const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 const isBlenderAvailable = (): boolean => {
   const envPath = envValue('BLENDER_PATH');
@@ -227,6 +247,78 @@ const run = async (): Promise<void> => {
         console.warn('light_off failed:', lightOff.error || lightOff.response);
       } else {
         console.log('light_off ok');
+      }
+    }
+  }
+
+  if (envFlag('RUN_BAMBU_LIVE_STREAM')) {
+    const snapshotUrl = envValue('BAMBU_CAMERA_SNAPSHOT_URL');
+    if (!snapshotUrl) {
+      console.warn('BAMBU_CAMERA_SNAPSHOT_URL missing; skipping live stream test.');
+    } else {
+      const agentId = envValue('BAMBU_AGENT_ID') || 'root-agent';
+      const sessionId =
+        envValue('BAMBU_SESSION_ID') || `bambu-live-${Date.now().toString(36)}`;
+      const windowId =
+        envValue('BAMBU_STREAM_WINDOW_ID') ||
+        `bambu-camera-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
+
+      const emitResult = await harness.executeCustomTool(
+        'custom_bambu_a1',
+        {
+          action: 'emit_live_stream',
+          cameraSnapshotUrl: snapshotUrl,
+          accessToken: envValue('BAMBU_ACCESS_TOKEN'),
+          cameraHeaders: parseJsonEnv('BAMBU_CAMERA_HEADERS'),
+          agentId,
+          sessionId,
+          appId: 'custom_bambu_a1',
+          appName: 'Bambu A1',
+          windowId,
+          windowName: 'Bambu A1 Camera',
+          x_aglit_tool_reason: 'E2E: emit live stream frame',
+        },
+        agentId,
+        { sessionId, timeout: 60000 }
+      );
+
+      if (!emitResult.success) {
+        console.warn('emit_live_stream failed:', emitResult.error || emitResult.response);
+      } else {
+        console.log('emit_live_stream ok');
+      }
+
+      let foundStream = false;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const viewResult = await harness.executeCustomTool(
+          'p1_system_view_live_streams',
+          {},
+          agentId,
+          { sessionId, timeout: 20000 }
+        );
+
+        const streams =
+          viewResult.rawResult?._meta?.result?.streams ??
+          viewResult.rawResult?.result?.streams ??
+          [];
+        if (Array.isArray(streams)) {
+          foundStream = streams.some(
+            (stream: any) =>
+              stream?.streamType === 'custom_bambu_a1' ||
+              stream?.title?.toLowerCase?.().includes('bambu')
+          );
+        }
+
+        if (foundStream) {
+          console.log('live stream verified via p1_system_view_live_streams');
+          break;
+        }
+
+        await delay(750);
+      }
+
+      if (!foundStream) {
+        console.warn('live stream not found in view_live_streams output.');
       }
     }
   }

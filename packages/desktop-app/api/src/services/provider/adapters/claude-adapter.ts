@@ -36,6 +36,68 @@ function timeStart(label: string): () => void {
   };
 }
 
+// Global caches that persist across HMR reloads
+// Using globalThis to survive module reloads during development
+interface ClaudeAdapterGlobalCache {
+  cliPath: string | null;
+  keychain: { json: string; fetchedAt: number } | null;
+  initialized: boolean;
+}
+const GLOBAL_CACHE_KEY = '__claudeAdapterCache__';
+function getGlobalCache(): ClaudeAdapterGlobalCache {
+  if (!(globalThis as any)[GLOBAL_CACHE_KEY]) {
+    (globalThis as any)[GLOBAL_CACHE_KEY] = { cliPath: null, keychain: null, initialized: false };
+  }
+  return (globalThis as any)[GLOBAL_CACHE_KEY];
+}
+
+/**
+ * Pre-warm the Claude adapter caches during app startup.
+ * This avoids ~500ms+ latency on the first chat request.
+ * Should be called early in the app initialization.
+ */
+export async function initializeClaudeAdapterCache(): Promise<void> {
+  const cache = getGlobalCache();
+  if (cache.initialized) {
+    console.log(`⏱️ [ClaudeAdapter] Cache already initialized, skipping`);
+    return;
+  }
+
+  const startTime = performance.now();
+  console.log(`⏱️ [ClaudeAdapter] Pre-warming caches at startup...`);
+
+  // Pre-fetch CLI path (async to not block startup)
+  try {
+    if (!cache.cliPath) {
+      cache.cliPath = PathManager.getClaudeCliPath();
+      console.log(`⏱️ [ClaudeAdapter] CLI path cached: ${cache.cliPath}`);
+    }
+  } catch (error) {
+    console.warn(`⚠️ [ClaudeAdapter] Failed to pre-cache CLI path:`, error);
+  }
+
+  // Pre-fetch keychain credentials
+  try {
+    if (!cache.keychain) {
+      const { execSync } = require('child_process');
+      const username = os.userInfo().username;
+      const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
+      const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
+      if (credentialsJson) {
+        cache.keychain = { json: credentialsJson, fetchedAt: Date.now() };
+        console.log(`⏱️ [ClaudeAdapter] Keychain credentials cached`);
+      }
+    }
+  } catch (error) {
+    // Expected to fail if user hasn't logged in yet
+    verboseLog(`[ClaudeAdapter] Keychain pre-fetch failed (may not be logged in):`, error);
+  }
+
+  cache.initialized = true;
+  const elapsed = performance.now() - startTime;
+  console.log(`⏱️ [ClaudeAdapter] Cache pre-warming complete: ${elapsed.toFixed(0)}ms`);
+}
+
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, 'utf8');
@@ -44,7 +106,6 @@ function ensureFileWithContent(target: string, content: string) {
 export class ClaudeAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'claude';
   readonly displayName = 'Claude';
-  private _cliPath: string | null = null;
   private readonly streamSessions = new Map<
     string,
     {
@@ -54,14 +115,57 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   >();
 
+  // TTL for keychain cache
+  private static readonly KEYCHAIN_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
   /**
-   * Lazy-load the CLI path to ensure provider modules are installed first
+   * Lazy-load the CLI path with global caching that survives HMR
    */
   private get cliPath(): string {
-    if (!this._cliPath) {
-      this._cliPath = PathManager.getClaudeCliPath();
+    const cache = getGlobalCache();
+    if (!cache.cliPath) {
+      console.log(`⏱️ [ClaudeAdapter] CLI path cache MISS - resolving PathManager.getClaudeCliPath()`);
+      cache.cliPath = PathManager.getClaudeCliPath();
+    } else {
+      console.log(`⏱️ [ClaudeAdapter] CLI path cache HIT`);
     }
-    return this._cliPath;
+    return cache.cliPath;
+  }
+
+  /**
+   * Get keychain credentials with global caching that survives HMR.
+   * Returns cached value if within TTL, otherwise fetches fresh from Keychain.
+   */
+  private getKeychainCredentials(): string | null {
+    const now = Date.now();
+    const cache = getGlobalCache();
+
+    // Return cached if valid
+    if (
+      cache.keychain &&
+      now - cache.keychain.fetchedAt < ClaudeAdapter.KEYCHAIN_CACHE_TTL_MS
+    ) {
+      console.log(`⏱️ [ClaudeAdapter] Keychain cache HIT (age: ${now - cache.keychain.fetchedAt}ms)`);
+      return cache.keychain.json;
+    }
+    console.log(`⏱️ [ClaudeAdapter] Keychain cache MISS - fetching from Keychain`);
+
+    // Fetch from Keychain
+    try {
+      const { execSync } = require('child_process');
+      const username = os.userInfo().username;
+      const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
+      const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
+
+      if (credentialsJson) {
+        cache.keychain = { json: credentialsJson, fetchedAt: now };
+        return credentialsJson;
+      }
+    } catch (error) {
+      verboseLog('[ClaudeAdapter] Keychain fetch failed:', error);
+    }
+
+    return null;
   }
 
   // Claude context window limits (conservative character estimates)
@@ -472,6 +576,11 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
     }
 
+    // Debug: verify AGLIT_AGENT_CONFIG is set in MCP server env
+    if (env.AGLIT_AGENT_CONFIG) {
+      console.log(`⏱️ [ClaudeAdapter:TIMING] AGLIT_AGENT_CONFIG set in MCP config (${env.AGLIT_AGENT_CONFIG.length} chars)`);
+    }
+
     const nodeExecutable = PathManager.getNodeExecutablePath();
     projectEntry.mcpServers = projectEntry.mcpServers ?? {};
     projectEntry.mcpServers[serverName] = {
@@ -616,10 +725,10 @@ export class ClaudeAdapter implements ProviderAdapter {
       );
 
       // Copy OAuth credentials from macOS Keychain to .credentials.json
-      // Also clean up any stale hashed credential entries that Claude Code creates per-project
+      // Uses cached keychain lookup to avoid 500ms+ penalty on every request
       const endKeychainSync = timeStart('keychainCredentialsSync');
       try {
-        const { execSync } = require('child_process');
+        const { exec } = require('child_process');
         const username = os.userInfo().username;
 
         const extractExpiry = (content: string): number | null => {
@@ -632,9 +741,8 @@ export class ClaudeAdapter implements ProviderAdapter {
           }
         };
 
-        // Get the main (freshest) credentials from Keychain
-        const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
-        const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
+        // Get credentials from cache (fast) or Keychain (slow, ~500ms)
+        const credentialsJson = this.getKeychainCredentials();
 
         if (credentialsJson) {
           const credentialsPath = path.join(configDir, '.credentials.json');
@@ -680,28 +788,30 @@ export class ClaudeAdapter implements ProviderAdapter {
           // Claude Code creates per-project hashed keychain entries like "Claude Code-credentials-f8564f9b"
           // that don't get refreshed when the main token refreshes. These can become stale.
           // We update all hashed entries with fresh credentials from the main entry.
-          // Note: dump-keychain (no -d) and add-generic-password -U don't prompt for authorization.
-          try {
-            // Find existing hashed entries for this user and update them with fresh creds
+          // RUN THIS ASYNCHRONOUSLY to avoid blocking startup (dump-keychain is slow ~1-2s)
+          const updateHashedEntriesAsync = () => {
             const dumpCmd = `security dump-keychain 2>/dev/null | grep -B5 '"Claude Code-credentials-' | grep 'svce' | grep -o '"Claude Code-credentials-[a-f0-9]*"' | tr -d '"' | sort -u || true`;
-            const hashedServices = execSync(dumpCmd, { stdio: 'pipe', encoding: 'utf8' })
-              .trim()
-              .split('\n')
-              .filter((s: string) => s.startsWith('Claude Code-credentials-'));
-
-            for (const serviceName of hashedServices) {
-              try {
-                // Update the hashed keychain entry with fresh credentials (doesn't prompt)
-                const updateCmd = `security add-generic-password -U -s "${serviceName}" -a "${username}" -w '${credentialsJson.replace(/'/g, "'\\''")}'`;
-                execSync(updateCmd, { stdio: 'pipe' });
-                verboseLog(`✅ [ClaudeAdapter] Updated keychain entry: ${serviceName}`);
-              } catch {
-                // Entry might not exist or other error - ignore
+            exec(dumpCmd, { encoding: 'utf8' }, (error: Error | null, stdout: string) => {
+              if (error) {
+                verboseLog(`[ClaudeAdapter] Async keychain dump failed:`, error);
+                return;
               }
-            }
-          } catch (updateError) {
-            verboseLog(`[ClaudeAdapter] Keychain update skipped:`, updateError);
-          }
+              const hashedServices = stdout
+                .trim()
+                .split('\n')
+                .filter((s: string) => s.startsWith('Claude Code-credentials-'));
+
+              for (const serviceName of hashedServices) {
+                const updateCmd = `security add-generic-password -U -s "${serviceName}" -a "${username}" -w '${credentialsJson.replace(/'/g, "'\\''")}'`;
+                exec(updateCmd, { stdio: 'pipe' }, () => {
+                  verboseLog(`✅ [ClaudeAdapter] Async updated keychain entry: ${serviceName}`);
+                });
+              }
+            });
+          };
+
+          // Fire and forget - don't wait for this
+          setImmediate(updateHashedEntriesAsync);
         }
       } catch (error) {
         console.warn(`⚠️ [ClaudeAdapter] Failed to copy credentials from Keychain:`, error);

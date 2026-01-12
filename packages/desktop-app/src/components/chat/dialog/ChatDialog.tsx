@@ -546,18 +546,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => (sessionTitle ? `Chat settings for ${sessionTitle}` : 'Chat settings'),
     [sessionTitle]
   );
-  // Settings should target an actual session; avoid falling back to agentId to prevent "root-agent" IDs
+  // Settings can target a session or fall back to agent-level settings (prefixed with "agent:")
+  // This allows opening settings before any message is sent
   const settingsSessionId = useMemo(
-    () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
-    [currentSession?.id, initialSession?.id, sessionId]
+    () => currentSession?.id ?? sessionId ?? initialSession?.id ?? (agentId ? `agent:${agentId}` : null),
+    [currentSession?.id, initialSession?.id, sessionId, agentId]
   );
   const updateSettingsSession = useChatSettingsStore(state => state.updateSession);
   const clearSettingsSession = useChatSettingsStore(state => state.clearSession);
   const openSettings = useChatSettingsStore(state => state.openSettings);
   const handleOpenSettings = useCallback(() => {
-    if (!settingsSessionId || !allowSessionActions) return;
+    // Allow opening settings even without a real session (agent-only mode)
+    if (!settingsSessionId) return;
     openSettings(settingsSessionId);
-  }, [allowSessionActions, openSettings, settingsSessionId]);
+  }, [openSettings, settingsSessionId]);
 
   // Chat title rename logic - extracted to dedicated hook
   const effectiveSessionIdForRename = currentSession?.id ?? sessionId ?? null;
@@ -1364,6 +1366,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Cleanup session store and audio on unmount (avoid re-clearing on every re-render)
   const cleanupVoiceSessionIdRef = useRef(voiceSessionId);
   const stopTTSPlaybackRef = useRef(stopTTSPlayback);
+  const isVoiceModeRef = useRef(isVoiceMode);
   useEffect(() => {
     cleanupVoiceSessionIdRef.current = voiceSessionId;
   }, [voiceSessionId]);
@@ -1371,7 +1374,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     stopTTSPlaybackRef.current = stopTTSPlayback;
   }, [stopTTSPlayback]);
   useEffect(() => {
+    isVoiceModeRef.current = isVoiceMode;
+  }, [isVoiceMode]);
+  useEffect(() => {
     return () => {
+      // Persist current mode on unmount so reopening restores the same mode
+      const currentMode = isVoiceModeRef.current ? 'voice' : 'text';
+      setPreferredUIMode(currentMode).catch(() => {
+        // Ignore errors during cleanup
+      });
       // Stop audio playback when component unmounts (e.g., overlay window closes)
       stopTTSPlaybackRef.current();
       const id = cleanupVoiceSessionIdRef.current;
@@ -1379,7 +1390,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         clearVoiceSession(id);
       }
     };
-  }, [clearVoiceSession]);
+  }, [clearVoiceSession, setPreferredUIMode]);
 
   // Register TTS player for VoiceChatContainer to use
   useEffect(() => {
@@ -1532,20 +1543,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Skip reset - recent override
     } else {
       voiceModeOverrideRef.current = null;
-      // Don't auto-restore voice mode from session context - only enable on explicit user action
-      // Reset to text mode when switching sessions (unless explicitly in voice mode)
-      if (
-        previousSessionId &&
-        previousSessionId !== activeSessionId &&
-        isVoiceMode &&
-        mode !== 'voice'
-      ) {
+      // Restore voice mode from session context when switching sessions
+      // This preserves the user's last toggled mode for each session
+      const storedVoiceMode = currentSession?.sessionContext?.voiceMode;
+      if (typeof storedVoiceMode === 'boolean') {
+        setIsVoiceMode(storedVoiceMode);
+      } else if (previousSessionId && previousSessionId !== activeSessionId && mode !== 'voice') {
+        // No stored mode - default to text mode when switching sessions
         setIsVoiceMode(false);
       }
     }
 
     prevVoiceModeSessionRef.current = activeSessionId;
-  }, [currentSession?.id, currentSession?.sessionContext?.voiceMode, isVoiceMode]);
+  }, [currentSession?.id, currentSession?.sessionContext?.voiceMode, isVoiceMode, mode]);
 
   // Voice WebSocket and recording management for avatar mode
   // Consolidated into a single effect to avoid race conditions
@@ -2502,6 +2512,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [timelineItems, hasStreamingOutput, loading]);
 
   const handleSend = useCallback(async () => {
+    // E2E Frontend timing - mark the exact moment user clicks Send/presses Enter
+    const sendButtonPressedAt = performance.now();
+    console.log(`⏱️ [FE:TIMING] Send button pressed at ${new Date().toISOString()}`);
+    // Store in window for downstream timing comparisons
+    (window as any).__lastSendPressedAt = sendButtonPressedAt;
+    (window as any).__firstOutputLogged = false; // Reset for new message
+    (window as any).__firstTextDeltaLogged = false; // Reset text delta timing
+
     if (!canSend) {
       return;
     }
@@ -2535,6 +2553,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     // Show user message briefly in avatar mode (like voice transcription)
     if (isVoiceMode && trimmedMessage) {
+      // Interrupt any ongoing TTS playback when user sends a text message
+      stopTTSPlayback();
       // Clear any existing timer
       if (lastUserMessageTimerRef.current) {
         clearTimeout(lastUserMessageTimerRef.current);
@@ -2549,17 +2569,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setUserMessageSentCounter(prev => prev + 1);
     // Clear attachment immediately for responsive UI feedback - payload is already captured
     clearPendingAttachment(attachmentSessionId);
-    await handleSendMessage(attachmentPayload ? { attachment: attachmentPayload } : undefined);
+
+    console.log(`⏱️ [FE:TIMING] Pre-send setup: ${(performance.now() - sendButtonPressedAt).toFixed(0)}ms`);
+
+    // In voice mode, use sendVoiceMessage to trigger TTS response
+    if (isVoiceMode && trimmedMessage && !attachmentPayload) {
+      setMessage('');
+      await sendVoiceMessage(trimmedMessage);
+    } else {
+      await handleSendMessage(attachmentPayload ? { attachment: attachmentPayload } : undefined);
+    }
   }, [
     canSend,
     message,
     handleSendMessage,
+    sendVoiceMessage,
     attachmentSessionId,
     clearPendingAttachment,
     getPendingAttachment,
     readAttachmentAsBase64,
     showError,
     isVoiceMode,
+    stopTTSPlayback,
   ]);
 
   const handleQueue = useCallback(async () => {
@@ -2991,7 +3022,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           loadPublishAgent={loadPublishAgent}
           docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
           sessionId={effectiveSessionId}
+          settingsSessionId={settingsSessionId}
           settingsHandlers={settingsHandlers}
+          onOpenSettings={handleOpenSettings}
         />
       ) : null}
 
@@ -3605,47 +3638,49 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
             {isVoiceMode ? (
-              <VoiceMicControl
-                isVoiceMode={isVoiceMode}
-                isMicMuted={isMicMuted}
-                recordingState={recordingState}
-                micAudioLevel={micAudioLevel}
-                isWakeWordListening={isWakeWordListening}
-                isApprovalListening={isApprovalListening}
-                selectedAudioDeviceId={selectedAudioDeviceId}
-                onSelectDevice={handleAudioDeviceSelect}
-                onToggle={handleHeaderMicToggle}
-                enableDeviceMenu
-              />
-            ) : null}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setWindowedVolumeOpen(open => !open)}
-                className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white border border-slate-600/60 transition-colors"
-                title="Avatar volume"
-                aria-label="Avatar volume"
-              >
-                <Volume2 size={14} />
-              </button>
-              {windowedVolumeOpen ? (
-                <div className="absolute right-0 mt-2 w-48 rounded-lg border border-slate-700 bg-slate-900/95 px-3 py-2 shadow-xl z-50">
-                  <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-200">
-                    <span>Avatar volume</span>
-                    <span>{Math.round(ttsVolume * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={Math.round(ttsVolume * 100)}
-                    onChange={event => setTTSVolume(Number(event.target.value) / 100)}
-                    className="w-full accent-sky-400"
-                  />
+              <>
+                <VoiceMicControl
+                  isVoiceMode={isVoiceMode}
+                  isMicMuted={isMicMuted}
+                  recordingState={recordingState}
+                  micAudioLevel={micAudioLevel}
+                  isWakeWordListening={isWakeWordListening}
+                  isApprovalListening={isApprovalListening}
+                  selectedAudioDeviceId={selectedAudioDeviceId}
+                  onSelectDevice={handleAudioDeviceSelect}
+                  onToggle={handleHeaderMicToggle}
+                  enableDeviceMenu
+                />
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setWindowedVolumeOpen(open => !open)}
+                    className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white border border-slate-600/60 transition-colors"
+                    title="Avatar volume"
+                    aria-label="Avatar volume"
+                  >
+                    <Volume2 size={14} />
+                  </button>
+                  {windowedVolumeOpen ? (
+                    <div className="absolute right-0 mt-2 w-48 rounded-lg border border-slate-700 bg-slate-900/95 px-3 py-2 shadow-xl z-50">
+                      <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-200">
+                        <span>Avatar volume</span>
+                        <span>{Math.round(ttsVolume * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={Math.round(ttsVolume * 100)}
+                        onChange={event => setTTSVolume(Number(event.target.value) / 100)}
+                        className="w-full accent-sky-400"
+                      />
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
-            </div>
+              </>
+            ) : null}
             {allowSessionActions ? (
               <button
                 type="button"

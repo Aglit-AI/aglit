@@ -1089,6 +1089,81 @@
                   error:
                     type: string
 
+  /system/chrome-extension-status:
+    get:
+      operationId: getChromeExtensionStatus
+      summary: Check if the Aglit AI Chrome extension is installed
+      tags: [System]
+      responses:
+        '200':
+          description: Chrome extension status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chromeInstalled, extensionInstalled, extensionEnabled, status]
+                properties:
+                  chromeInstalled:
+                    type: boolean
+                    description: Whether Chrome is installed
+                  extensionInstalled:
+                    type: boolean
+                    description: Whether the extension is installed
+                  extensionEnabled:
+                    type: boolean
+                    description: Whether the extension is enabled
+                  status:
+                    type: string
+                    description: Status summary
+                  extensionId:
+                    type: string
+                    description: Extension ID if detected
+                  extensionPath:
+                    type: string
+                    description: Extension path if detected
+
+  /system/chrome-extension-install:
+    post:
+      operationId: installChromeExtension
+      summary: Open Chrome Extensions and the extension folder to install
+      tags: [System]
+      responses:
+        '200':
+          description: Install helper result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  error:
+                    type: string
+
+  /system/chrome-extension-ensure:
+    post:
+      operationId: ensureChromeExtensionBundle
+      summary: Ensure the bundled Chrome extension is available on disk
+      tags: [System]
+      responses:
+        '200':
+          description: Ensure helper result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  updated:
+                    type: boolean
+                  extensionPath:
+                    type: string
+                  error:
+                    type: string
+
   /system/backups/{provider}/restore-from-content:
     post:
       operationId: restoreBackupFromContent

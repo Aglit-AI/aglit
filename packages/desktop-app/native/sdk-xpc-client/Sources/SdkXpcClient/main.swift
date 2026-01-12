@@ -247,7 +247,185 @@ private func isRetryableError(_ message: String) -> Bool {
   return retryable.contains(message)
 }
 
-private func main() {
+// Extended input format for persistent mode - includes request ID
+private struct PersistentHelperInput: Codable {
+  let id: String
+  let configPath: String?
+  let timeoutMs: Int?
+  let request: IpcRequest
+}
+
+// Extended output format for persistent mode - includes request ID
+private struct PersistentBrokerOutput: Codable {
+  let id: String
+  let ok: Bool
+  let result: AnyCodable?
+  let error: String?
+}
+
+// Persistent XPC connection manager - reuses connection across requests
+private class PersistentXpcConnection {
+  private var connection: NSXPCConnection?
+  private var proxy: SdkXpcBrokerProtocol?
+  private let serviceName: String
+  private let lock = NSLock()
+
+  init(serviceName: String) {
+    self.serviceName = serviceName
+  }
+
+  private func ensureConnection() -> SdkXpcBrokerProtocol? {
+    lock.lock()
+    defer { lock.unlock() }
+
+    if let proxy = proxy {
+      return proxy
+    }
+
+    let conn = NSXPCConnection(machServiceName: serviceName, options: [])
+    conn.remoteObjectInterface = NSXPCInterface(with: SdkXpcBrokerProtocol.self)
+    conn.invalidationHandler = { [weak self] in
+      self?.lock.lock()
+      self?.connection = nil
+      self?.proxy = nil
+      self?.lock.unlock()
+    }
+    conn.resume()
+
+    let newProxy = conn.remoteObjectProxyWithErrorHandler { [weak self] _ in
+      self?.lock.lock()
+      self?.connection?.invalidate()
+      self?.connection = nil
+      self?.proxy = nil
+      self?.lock.unlock()
+    } as? SdkXpcBrokerProtocol
+
+    connection = conn
+    proxy = newProxy
+    return newProxy
+  }
+
+  func send(_ payloadData: Data, timeoutMs: Int) -> (Data?, String?) {
+    guard let brokerProxy = ensureConnection() else {
+      return (nil, "xpc_proxy_unavailable")
+    }
+
+    let semaphore = DispatchSemaphore(value: 0)
+    var responseData: Data?
+    var responseError: String?
+
+    brokerProxy.handle(payloadData) { data in
+      responseData = data
+      semaphore.signal()
+    }
+
+    let waitResult = semaphore.wait(timeout: .now() + .milliseconds(timeoutMs))
+
+    if waitResult == .timedOut {
+      return (nil, "xpc_timeout")
+    }
+
+    return (responseData, responseError)
+  }
+}
+
+private func runPersistentMode() {
+  if ProcessInfo.processInfo.environment["AGLIT_SDK_HELPER_REQUIRE_SIGNED"] == "1" {
+    guard isParentAllowed() else {
+      exitWithError("unauthorized_parent")
+    }
+  }
+
+  // Signal ready for persistent mode
+  FileHandle.standardOutput.write(Data("{\"ready\":true}\n".utf8))
+
+  // Cache config and connection
+  var cachedConfig: IpcConfig?
+  var cachedConfigPath: String?
+  var xpcConnection: PersistentXpcConnection?
+
+  // Read lines from stdin continuously
+  while let line = readLine() {
+    guard !line.isEmpty,
+          let lineData = line.data(using: .utf8),
+          let input = try? JSONDecoder().decode(PersistentHelperInput.self, from: lineData) else {
+      continue
+    }
+
+    let requestId = input.id
+    let configPath = input.configPath ?? ""
+
+    // Load config if needed (cache it)
+    if cachedConfig == nil || cachedConfigPath != configPath {
+      do {
+        cachedConfig = try loadConfig(configPath)
+        cachedConfigPath = configPath
+
+        let serviceName = resolveXpcServiceName(
+          ProcessInfo.processInfo.environment["AGLIT_SDK_XPC_SERVICE_NAME"],
+          config: cachedConfig
+        )
+        xpcConnection = PersistentXpcConnection(serviceName: serviceName)
+      } catch {
+        let output = PersistentBrokerOutput(id: requestId, ok: false, result: nil, error: "missing_config")
+        if let encoded = try? JSONEncoder().encode(output),
+           let json = String(data: encoded, encoding: .utf8) {
+          FileHandle.standardOutput.write(Data((json + "\n").utf8))
+        }
+        continue
+      }
+    }
+
+    guard let conn = xpcConnection else {
+      let output = PersistentBrokerOutput(id: requestId, ok: false, result: nil, error: "no_connection")
+      if let encoded = try? JSONEncoder().encode(output),
+         let json = String(data: encoded, encoding: .utf8) {
+        FileHandle.standardOutput.write(Data((json + "\n").utf8))
+      }
+      continue
+    }
+
+    let payload = BrokerInput(request: input.request, timeoutMs: input.timeoutMs, callerPid: getppid())
+    guard let payloadData = try? JSONEncoder().encode(payload) else {
+      let output = PersistentBrokerOutput(id: requestId, ok: false, result: nil, error: "encode_request_failed")
+      if let encoded = try? JSONEncoder().encode(output),
+         let json = String(data: encoded, encoding: .utf8) {
+        FileHandle.standardOutput.write(Data((json + "\n").utf8))
+      }
+      continue
+    }
+
+    let timeoutMs = input.timeoutMs ?? 30_000
+    let (responseData, responseError) = conn.send(payloadData, timeoutMs: timeoutMs)
+
+    if let responseError = responseError {
+      let output = PersistentBrokerOutput(id: requestId, ok: false, result: nil, error: responseError)
+      if let encoded = try? JSONEncoder().encode(output),
+         let json = String(data: encoded, encoding: .utf8) {
+        FileHandle.standardOutput.write(Data((json + "\n").utf8))
+      }
+      continue
+    }
+
+    guard let responseData = responseData,
+          let brokerOutput = try? JSONDecoder().decode(BrokerOutput.self, from: responseData) else {
+      let output = PersistentBrokerOutput(id: requestId, ok: false, result: nil, error: "invalid_response")
+      if let encoded = try? JSONEncoder().encode(output),
+         let json = String(data: encoded, encoding: .utf8) {
+        FileHandle.standardOutput.write(Data((json + "\n").utf8))
+      }
+      continue
+    }
+
+    let output = PersistentBrokerOutput(id: requestId, ok: brokerOutput.ok, result: brokerOutput.result, error: brokerOutput.error)
+    if let encoded = try? JSONEncoder().encode(output),
+       let json = String(data: encoded, encoding: .utf8) {
+      FileHandle.standardOutput.write(Data((json + "\n").utf8))
+    }
+  }
+}
+
+private func runOneShotMode() {
   if ProcessInfo.processInfo.environment["AGLIT_SDK_HELPER_REQUIRE_SIGNED"] == "1" {
     guard isParentAllowed() else {
       exitWithError("unauthorized_parent")
@@ -349,6 +527,15 @@ private func main() {
   }
 
   exitWithError("xpc_retry_exhausted")
+}
+
+private func main() {
+  // Check for persistent mode flag
+  if CommandLine.arguments.contains("--persistent") {
+    runPersistentMode()
+  } else {
+    runOneShotMode()
+  }
 }
 
 main()

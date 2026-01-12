@@ -58,6 +58,10 @@ export interface BambuToolInput {
   streamType?: string;
   /** Stream status for emit_live_stream. */
   streamStatus?: "running" | "ended" | "error";
+  /** Agent ID override for emit_live_stream. */
+  agentId?: string;
+  /** Session ID override for emit_live_stream. */
+  sessionId?: string;
   /** Override appId for emit_live_stream. */
   appId?: string;
   /** Override appName for emit_live_stream. */

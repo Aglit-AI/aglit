@@ -74,6 +74,14 @@
         ],
         "description": "Stream status for emit_live_stream."
       },
+      "agentId": {
+        "type": "string",
+        "description": "Agent ID override for emit_live_stream."
+      },
+      "sessionId": {
+        "type": "string",
+        "description": "Session ID override for emit_live_stream."
+      },
       "appId": {
         "type": "string",
         "description": "Override appId for emit_live_stream."

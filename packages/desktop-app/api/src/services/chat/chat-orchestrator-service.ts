@@ -133,20 +133,55 @@ interface ProviderInvocationRegistryEntry {
   toolsUsedCount?: number;
 }
 
-const activeProviderInvocations = new Map<string, ProviderInvocationRegistryEntry>();
-const lastToolEventSignature = new Map<string, string>();
+// ============================================================================
+// HMR-SAFE STATE STORAGE
+// ============================================================================
+// These Maps/Sets must survive Vite HMR reloads. When HMR occurs, this module
+// re-executes and would normally create fresh empty containers, losing all
+// registered sessions. By storing on globalThis, we preserve state across reloads.
+// ============================================================================
+interface ChatOrchestratorHMRState {
+  activeProviderInvocations: Map<string, ProviderInvocationRegistryEntry>;
+  lastToolEventSignature: Map<string, string>;
+  userCancelledSessions: Set<string>;
+  finalizedSessions: Set<string>;
+  sessionRestartAttempts: Map<string, number>;
+}
+
+const HMR_STATE_KEY = '__aglit_chat_orchestrator_hmr_state__';
+const globalAny = globalThis as unknown as { [HMR_STATE_KEY]?: ChatOrchestratorHMRState };
+
+// Reuse existing state from globalThis or create fresh containers
+if (!globalAny[HMR_STATE_KEY]) {
+  console.log('[ChatOrchestrator] Creating fresh HMR state (first load or server restart)');
+  globalAny[HMR_STATE_KEY] = {
+    activeProviderInvocations: new Map<string, ProviderInvocationRegistryEntry>(),
+    lastToolEventSignature: new Map<string, string>(),
+    userCancelledSessions: new Set<string>(),
+    finalizedSessions: new Set<string>(),
+    sessionRestartAttempts: new Map<string, number>(),
+  };
+} else {
+  console.log(
+    `[ChatOrchestrator] HMR reload: preserving ${globalAny[HMR_STATE_KEY].activeProviderInvocations.size} active sessions`
+  );
+}
+
+const hmrState = globalAny[HMR_STATE_KEY];
+const activeProviderInvocations = hmrState.activeProviderInvocations;
+const lastToolEventSignature = hmrState.lastToolEventSignature;
 
 // Track sessions that were cancelled by user action (not natural completion)
 // These should not trigger push notifications
-const userCancelledSessions = new Set<string>();
+const userCancelledSessions = hmrState.userCancelledSessions;
 
 // Track sessions that were properly finalized (called p1_system_finalize_message)
 // If a session exits without finalizing, we should restart it
-const finalizedSessions = new Set<string>();
+const finalizedSessions = hmrState.finalizedSessions;
 
 // Track how many times we've restarted a session to steer it to finalize
 // Max 3 attempts before giving up
-const sessionRestartAttempts = new Map<string, number>();
+const sessionRestartAttempts = hmrState.sessionRestartAttempts;
 const MAX_FINALIZE_RESTART_ATTEMPTS = 3;
 
 // Maximum entries to keep in userCancelledSessions to prevent memory leaks
@@ -585,6 +620,10 @@ export function registerProviderInvocation(
     return;
   }
 
+  console.log(
+    `📝 [ProviderInvocationRegistry] Registering: streamId=${streamId}, sessionId=${entry.sessionId}, agentId=${entry.agentId}`
+  );
+
   const existing = activeProviderInvocations.get(streamId);
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
 
@@ -610,6 +649,12 @@ export function registerProviderInvocation(
   };
   activeProviderInvocations.set(streamId, entryWithStatus);
 
+  // Debug: log registry state after registration
+  const allSessions = Array.from(activeProviderInvocations.keys());
+  console.log(
+    `📝 [ProviderInvocationRegistry] After set: Map size=${activeProviderInvocations.size}, keys=[${allSessions.join(', ')}]`
+  );
+
   if (options.persist !== false) {
     persistActiveInvocationRecord(streamId, entryWithStatus);
   }
@@ -624,6 +669,12 @@ export function unregisterProviderInvocation(
   if (!streamId) {
     return;
   }
+
+  const entry = activeProviderInvocations.get(streamId);
+  console.log(
+    `🗑️ [ProviderInvocationRegistry] Unregistering: streamId=${streamId}, sessionId=${entry?.sessionId ?? 'unknown'}`,
+    new Error().stack?.split('\n').slice(1, 5).join('\n')
+  );
   const existing = activeProviderInvocations.get(streamId);
   activeProviderInvocations.delete(streamId);
   lastToolEventSignature.delete(streamId);
@@ -1382,6 +1433,14 @@ export function emitEventToSession(
       return emitEventToProcess(streamId, event);
     }
   }
+
+  // Debug: log registered sessions when lookup fails
+  const registeredSessions = Array.from(activeProviderInvocations.entries()).map(
+    ([sid, e]) => `${sid} (sessionId=${e.sessionId})`
+  );
+  console.log(
+    `🔍 [emitEventToSession] Session ${sessionId} not found. Registered: [${registeredSessions.join(', ')}]`
+  );
 
   return false;
 }
@@ -2254,6 +2313,21 @@ export class ChatOrchestratorService {
     }
     if (terminalProfileSummary) {
       configEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
+    }
+    // Pass agent config to MCP server to skip ~1 second SDK fetch
+    if (agentConfig) {
+      try {
+        const minimalConfig = {
+          id: agentConfig.id,
+          displayName: agentConfig.name,
+          toolIds: agentConfig.toolIds,
+          toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext,
+        };
+        configEnv.AGLIT_AGENT_CONFIG = JSON.stringify(minimalConfig);
+        console.log(`⏱️ [ChatOrchestratorService:TIMING] AGLIT_AGENT_CONFIG set (${configEnv.AGLIT_AGENT_CONFIG.length} chars, ${minimalConfig.toolIds?.length ?? 0} tools)`);
+      } catch (e) {
+        console.warn('⚠️ [ChatOrchestratorService] Failed to serialize agent config:', e);
+      }
     }
     if (requestedModel) {
       configEnv.AGLIT_MODEL = requestedModel;

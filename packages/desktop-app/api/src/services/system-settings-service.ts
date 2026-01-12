@@ -69,46 +69,31 @@ export interface SystemSettings {
  */
 @singleton()
 export class SystemSettingsService {
-  private settings: SystemSettings | null = null;
-  private initialized = false;
-
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
 
   /**
-   * Initialize and load settings from storage
-   */
-  private async initialize(): Promise<void> {
-    if (this.initialized) {
-      return;
-    }
-
-    this.settings =
-      (await this.storageManager.get<SystemSettings>('systemSettings', 'settings')) || {};
-
-    this.initialized = true;
-  }
-
-  /**
-   * Get all system settings
+   * Get all system settings - always reads fresh from disk
    */
   async getSettings(): Promise<SystemSettings> {
-    await this.initialize();
-    return { ...this.settings };
+    return (
+      (await this.storageManager.get<SystemSettings>('systemSettings', 'settings')) || {}
+    );
   }
 
   /**
    * Get a specific setting value
    */
   async getSetting<T = any>(key: keyof SystemSettings): Promise<T | undefined> {
-    await this.initialize();
-    return this.settings?.[key] as T | undefined;
+    const settings = await this.getSettings();
+    return settings?.[key] as T | undefined;
   }
 
   /**
    * Update one or more settings
    */
   async updateSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
-    await this.initialize();
+    // Read current settings fresh from disk
+    const currentSettings = await this.getSettings();
 
     const sanitizedUpdates = this.sanitizeUpdates(updates);
     if (process.env.NODE_ENV !== 'production') {
@@ -117,7 +102,7 @@ export class SystemSettingsService {
     }
 
     const providerSettings = {
-      ...(this.settings?.providerSettings ?? {}),
+      ...(currentSettings?.providerSettings ?? {}),
       ...(sanitizedUpdates.providerSettings ?? {}),
     };
 
@@ -143,16 +128,16 @@ export class SystemSettingsService {
       providerSettings.visionModel = undefined;
     }
 
-    this.settings = {
-      ...this.settings,
+    const newSettings: SystemSettings = {
+      ...currentSettings,
       ...sanitizedUpdates,
       providerSettings,
       updatedAt: new Date().toISOString(),
     };
 
-    await this.storageManager.put('systemSettings', 'settings', this.settings);
+    await this.storageManager.put('systemSettings', 'settings', newSettings);
 
-    return { ...this.settings };
+    return { ...newSettings };
   }
 
   /**

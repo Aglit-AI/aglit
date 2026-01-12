@@ -11,6 +11,14 @@ import { TestHarness } from '@aglit-ai/types/testing/tool-test-harness';
 
 const harness = new TestHarness();
 
+function stripExecutionIdSuffix(text: string): string {
+  return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+}
+
+function parseToolResponse(result: { response: string }): any {
+  return JSON.parse(stripExecutionIdSuffix(result.response));
+}
+
 async function main() {
   console.log('🎥 Testing YouTube transcription extraction...\n');
 
@@ -44,8 +52,16 @@ async function main() {
 
     console.log('Response status:', result.success ? '✅ Success' : '❌ Failed');
 
-    if (result.success && result.data) {
-      const data = result.data as any;
+    if (result.success) {
+      let data: any;
+      try {
+        data = parseToolResponse(result);
+      } catch (error) {
+        console.error('\n❌ Failed to parse tool response JSON:');
+        console.error(error instanceof Error ? error.message : String(error));
+        console.error('Raw response:', result.response?.substring(0, 1000));
+        process.exit(1);
+      }
       console.log('Video title:', data.title);
       console.log('Action:', data.action);
       console.log('URL:', data.url);

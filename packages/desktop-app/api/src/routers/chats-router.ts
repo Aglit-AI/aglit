@@ -212,26 +212,24 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const browserProfileService = container.resolve(BrowserProfileService);
   const terminalProfileService = container.resolve(TerminalProfileService);
 
-  const { handler: executeInvocationHandler, processQueuedMessages } = createProviderRequestHandler(
-    {
-      agentManagementService,
-      sessionOrchestratorService,
-      storageManager,
-      toolApprovalService,
-      toolsProviderService,
-      browserService,
-      desktopService,
-      terminalService,
-      desktopCapturerService,
-      apiKeyService,
-      liveStreamStateService,
-      liveStreamEventStore,
-      sessionTodoService,
-      systemSettingsService,
-      browserProfileService,
-      terminalProfileService,
-    }
-  );
+  const { handler: executeInvocationHandler, processQueuedMessages } = createProviderRequestHandler({
+    agentManagementService,
+    sessionOrchestratorService,
+    storageManager,
+    toolApprovalService,
+    toolsProviderService,
+    browserService,
+    desktopService,
+    terminalService,
+    desktopCapturerService,
+    apiKeyService,
+    liveStreamStateService,
+    liveStreamEventStore,
+    sessionTodoService,
+    systemSettingsService,
+    browserProfileService,
+    terminalProfileService,
+  });
 
   // Active sessions stream subscribers
   const activeSessionsStreamSubscribers = new Set<

@@ -68,6 +68,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const initializeSessionHandler = createTypedHandler<'/agents/{agentId}/sessions/init', 'post'>(
     async (req, res) => {
       try {
+        const sessionInitStart = performance.now();
         const { agentId } = req.params;
         const { provider, model, context } = req.body ?? {};
 
@@ -80,18 +81,17 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           sessionContext = trimmed.length > 0 ? trimmed : null;
         }
 
-        // Load agent config to determine provider and model
-        let agentConfig: any = null;
-        let agentVersion: number | null = null;
-        try {
-          agentConfig = await agentManagementService.getAgent(agentId);
-          agentVersion = agentConfig?.version ?? null;
-        } catch (versionError) {
-          console.warn(
-            `⚠️ [AgentRouter] Failed to resolve agent version for ${agentId}:`,
-            versionError
-          );
-        }
+        // Load agent config and system settings in parallel to reduce latency
+        const fetchStart = performance.now();
+        const [agentConfig, systemSettings] = await Promise.all([
+          agentManagementService.getAgent(agentId).catch((err: any) => {
+            console.warn(`⚠️ [AgentRouter] Failed to resolve agent for ${agentId}:`, err);
+            return null;
+          }),
+          systemSettingsService.getSettings().catch(() => null),
+        ]);
+        console.log(`⏱️ [AgentRouter:TIMING] Session init: agent+settings fetch: ${(performance.now() - fetchStart).toFixed(0)}ms`);
+        let agentVersion: number | null = agentConfig?.version ?? null;
 
         // Determine provider: request > agent config > system settings > error
         let normalizedProvider: Provider;
@@ -104,45 +104,28 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
             agentConfig.providerSettings.chatProvider
           ) as Provider;
           providerSource = 'agent';
+        } else if (systemSettings?.providerSettings?.chatProvider) {
+          normalizedProvider = normalizeProvider(systemSettings.providerSettings.chatProvider) as Provider;
+          providerSource = 'system';
         } else {
-          // Try system settings
-          try {
-            const systemSettings = await systemSettingsService.getSettings();
-            const systemProvider = systemSettings.providerSettings?.chatProvider;
-            if (systemProvider) {
-              normalizedProvider = normalizeProvider(systemProvider) as Provider;
-              providerSource = 'system';
-            } else {
-              return res.status(400).json({
-                error:
-                  'No provider configured. Please configure a provider in agent settings or system settings.',
-              });
-            }
-          } catch {
-            return res.status(400).json({
-              error:
-                'No provider configured. Please configure a provider in agent settings or system settings.',
-            });
-          }
+          return res.status(400).json({
+            error:
+              'No provider configured. Please configure a provider in agent settings or system settings.',
+          });
         }
 
-        // Determine model: agent config > system settings > null
+        // Determine model: request > agent config > system settings > null
         let normalizedModel: string | null = null;
         if (model && model.trim()) {
           normalizedModel = model.trim();
         } else if (agentConfig?.providerSettings?.chatModel) {
           normalizedModel = agentConfig.providerSettings.chatModel;
         } else {
-          // Try system settings
-          try {
-            const systemSettings = await systemSettingsService.getSettings();
-            normalizedModel = systemSettings.providerSettings?.chatModel ?? null;
-          } catch {
-            normalizedModel = null;
-          }
+          normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
         }
 
         let warmRecord: any = null;
+        const warmStart = performance.now();
         try {
           warmRecord = await warmSessionManager.reserveWarmSession(
             agentId,
@@ -158,6 +141,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
             warmError
           );
         }
+        console.log(`⏱️ [AgentRouter:TIMING] Session init: warm session check: ${(performance.now() - warmStart).toFixed(0)}ms (${warmRecord ? 'HIT' : 'MISS'})`);
+        console.log(`⏱️ [AgentRouter:TIMING] Session init: TOTAL: ${(performance.now() - sessionInitStart).toFixed(0)}ms`);
 
         if (warmRecord) {
           if (warmRecord.agentVersion !== undefined) {

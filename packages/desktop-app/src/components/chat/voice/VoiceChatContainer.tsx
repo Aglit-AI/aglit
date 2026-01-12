@@ -848,24 +848,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   if (approvalJustCleared) {
     lastDisplayedTextRef.current = '';
   }
-  // Clear the ref when a new user message arrives (new conversation turn)
-  // This allows the dialog to show a clean state while waiting for the new response
+  // Track when a new user message arrives for transition handling
   const hasNewUserMessage =
     effectiveIsProcessing || effectiveIsLoading || userMessageQueue.length > 0;
   const prevHasNewUserMessageRef = useRef(false);
-  if (hasNewUserMessage && !prevHasNewUserMessageRef.current) {
-    // New user message just arrived - clear the last displayed text
-    // so we don't show stale content while processing
-    lastDisplayedTextRef.current = '';
-  }
   prevHasNewUserMessageRef.current = hasNewUserMessage;
 
   // Use current text if available, otherwise fall back to last displayed text
-  // Keep showing last text until a new conversation turn begins (user sends message)
-  // Skip fallback if approval just cleared (prevents flash of old intro text)
+  // Keep showing last phrase even while processing new messages (user can see previous response)
+  // Skip fallback only if approval just cleared (prevents flash of old intro text)
   const effectiveDialogText =
     displayDialogText ||
-    (!approvalJustCleared && !hasNewUserMessage ? lastDisplayedTextRef.current : '');
+    (!approvalJustCleared ? lastDisplayedTextRef.current : '');
 
   const shouldRenderDialog = Boolean(effectiveDialogText || showApprovalActions);
   // Always allow dialog click to open reasoning; handler is optional but usually provided

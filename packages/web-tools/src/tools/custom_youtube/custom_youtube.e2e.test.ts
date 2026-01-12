@@ -33,6 +33,14 @@ function defineTest(name: string, tags: string[], fn: () => Promise<boolean>) {
   tests.push({ name, tags, fn });
 }
 
+function stripExecutionIdSuffix(text: string): string {
+  return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+}
+
+function parseToolResponse(result: { response: string }): any {
+  return JSON.parse(stripExecutionIdSuffix(result.response));
+}
+
 // ============================================================================
 // Test Definitions
 // ============================================================================
@@ -62,7 +70,20 @@ defineTest(
 
       console.log('   📊 Raw toolResult:', JSON.stringify(toolResult, null, 2).substring(0, 2000));
 
-      const result = toolResult?.data;
+      if (!toolResult?.success) {
+        console.error(`\n   ❌ Tool execution failed: ${toolResult?.error || 'Unknown error'}`);
+        return false;
+      }
+
+      let result: any;
+      try {
+        result = parseToolResponse(toolResult);
+      } catch (error) {
+        console.error(`\n   ❌ Failed to parse tool response JSON`);
+        console.error(error instanceof Error ? error.message : String(error));
+        console.error('   Raw response:', toolResult.response?.substring(0, 1000));
+        return false;
+      }
 
       // Track the window ID so we can close it later
       if (result?.windowId) {
@@ -85,7 +106,7 @@ defineTest(
       console.log(`   📄 Title: ${result?.title || 'Unknown'}`);
       console.log(`   🔗 URL: ${result?.url || 'N/A'}`);
 
-      const transcription = result?.transcription as any[];
+      const transcription = result?.data?.transcription as any[];
       if (transcription && Array.isArray(transcription) && transcription.length > 0) {
         console.log(`   📝 Transcription: ${transcription.length} entries\n`);
         console.log('   First 10 captions:');
@@ -131,7 +152,20 @@ defineTest(
         'root-agent'
       );
 
-      const result = toolResult?.data;
+      if (!toolResult?.success) {
+        console.error(`   ❌ Tool execution failed: ${toolResult?.error || 'Unknown error'}`);
+        return false;
+      }
+
+      let result: any;
+      try {
+        result = parseToolResponse(toolResult);
+      } catch (error) {
+        console.error(`\n   ❌ Failed to parse tool response JSON`);
+        console.error(error instanceof Error ? error.message : String(error));
+        console.error('   Raw response:', toolResult.response?.substring(0, 1000));
+        return false;
+      }
 
       if (!result?.success) {
         console.error(`   ❌ Failed: ${result?.error || toolResult.error || 'Unknown error'}`);
@@ -141,7 +175,7 @@ defineTest(
       console.log(`   ✅ Success`);
       console.log(`   📄 Title: ${result?.title || 'Unknown'}`);
 
-      const transcription = result?.transcription as any[];
+      const transcription = result?.data?.transcription as any[];
       if (transcription && Array.isArray(transcription) && transcription.length > 0) {
         console.log(`   📝 Transcription: ${transcription.length} entries`);
         console.log('   ✅ TEST 2 PASSED\n');
@@ -181,7 +215,20 @@ defineTest(
         'root-agent'
       );
 
-      const result = toolResult?.data;
+      if (!toolResult?.success) {
+        console.error(`   ❌ Tool execution failed: ${toolResult?.error || 'Unknown error'}`);
+        return false;
+      }
+
+      let result: any;
+      try {
+        result = parseToolResponse(toolResult);
+      } catch (error) {
+        console.error(`\n   ❌ Failed to parse tool response JSON`);
+        console.error(error instanceof Error ? error.message : String(error));
+        console.error('   Raw response:', toolResult.response?.substring(0, 1000));
+        return false;
+      }
 
       if (!result?.success) {
         console.error(`   ❌ Failed: ${result?.error || toolResult.error || 'Unknown error'}`);
@@ -191,7 +238,7 @@ defineTest(
       console.log(`   ✅ Success`);
       console.log(`   📄 Title: ${result?.title || 'Unknown'}`);
 
-      const transcription = result?.transcription as any[];
+      const transcription = result?.data?.transcription as any[];
       if (transcription && Array.isArray(transcription) && transcription.length > 0) {
         console.log(`   📝 Transcription: ${transcription.length} entries`);
         console.log('   ✅ TEST 3 PASSED - CAPTIONS EXTRACTED!\n');

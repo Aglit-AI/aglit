@@ -30,13 +30,40 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
     deps.toolMetricsService || container.resolve<ToolMetricsService>(ToolMetricsService);
 
   // Get all available tools - using typed handler
+  // Supports optional ?toolIds=id1,id2,id3 query param to filter results (reduces payload from ~350KB to ~10KB)
   const getUserToolsHandler = createTypedHandler<'/user/tools', 'get'>(
-    async (_req, res) => {
+    async (req, res) => {
       try {
         // Note: For OAuth-required tools, we still check userId for OAuth connections
         const userId = 'default-user'; // Used only for OAuth connection lookups
 
+        // Parse optional toolIds filter from query params
+        const toolIdsParam = req.query.toolIds as string | undefined;
+        const requestedToolIds = toolIdsParam
+          ? new Set(toolIdsParam.split(',').map(id => id.trim()).filter(Boolean))
+          : null;
+
+        // Parse minimalSchema flag - returns only name, description, inputSchema (for MCP/LLM calls)
+        // This reduces payload from ~185KB to ~140KB by stripping metadata fields
+        const minimalSchema = req.query.minimalSchema === 'true';
+
+        const isFiltered = requestedToolIds !== null && requestedToolIds.size > 0;
+        if (isFiltered) {
+          console.log(`[user-tools-router] Filtering to ${requestedToolIds.size} requested tools`);
+        }
+
         const allTools = await toolsProviderService.getAllProviderTools();
+
+        // Helper to return minimal schema (only what MCP/LLM needs)
+        const toMinimalSchema = (tool: any): any => {
+          if (!minimalSchema) return tool;
+          return {
+            id: tool.id,
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          };
+        };
 
         const availableTools: any[] = [];
         const unavailableTools: Array<any & { reason: string }> = [];
@@ -44,6 +71,13 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
         for (const tool of allTools) {
           const toolProviderId = (tool.providerId || '').toLowerCase();
           const toolId = typeof tool.id === 'string' ? tool.id : '';
+          const toolName = tool.name || '';
+
+          // If filtering, skip tools not in the requested set
+          if (isFiltered && !requestedToolIds.has(toolId) && !requestedToolIds.has(toolName)) {
+            continue;
+          }
+
           const isLocalCustomTool =
             toolProviderId === LOCAL_TOOLS_PROVIDER_ID ||
             tool.providerType === 'local' ||
@@ -60,23 +94,35 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
               : null;
 
             if (connection) {
-              availableTools.push(tool);
+              availableTools.push(toMinimalSchema(tool));
             } else {
-              unavailableTools.push({ ...tool, reason: 'Authentication required' });
+              unavailableTools.push({ ...toMinimalSchema(tool), reason: 'Authentication required' });
             }
           } else {
-            availableTools.push(tool);
+            availableTools.push(toMinimalSchema(tool));
           }
         }
 
-        // Also include custom tools in the main response
-        const customTools = await userToolsService.getCustomTools();
+        // Custom tools: skip entirely for minimalSchema (p1_custom handles discovery)
+        // This saves ~83KB in MCP payload
+        let customToolsResponse: any[] = [];
+        if (!minimalSchema) {
+          let customTools = await userToolsService.getCustomTools();
+          if (isFiltered) {
+            customTools = customTools.filter((ct: any) => {
+              const ctId = ct.id || ct.tool?.id || '';
+              const ctName = ct.tool?.name || ct.name || '';
+              return requestedToolIds.has(ctId) || requestedToolIds.has(ctName);
+            });
+          }
+          customToolsResponse = customTools;
+        }
 
         // Response type is checked against OpenAPI schema
         res.json({
           tools: availableTools,
           unavailableTools,
-          customTools,
+          customTools: customToolsResponse as any,
           total: availableTools.length + unavailableTools.length,
           available: availableTools.length,
           unavailable: unavailableTools.length,

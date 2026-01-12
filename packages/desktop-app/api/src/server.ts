@@ -331,8 +331,32 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     httpServer.on('error', reject);
   });
 
-  // Prewarm TTS/STT in background
+  // Prewarm TTS/STT and provider caches in background
   if (!skipWarmup) {
+    // Pre-warm tool cache to avoid cold start latency on first request
+    // This saves ~500ms+ on the first chat request
+    try {
+      services.toolsProviderService.getAllProviderTools().catch((err: any) => {
+        console.warn('[API Server] Tool cache warmup failed:', err.message);
+      });
+      console.log('[API Server] Tool cache warmup started');
+    } catch (err) {
+      console.warn('[API Server] Failed to warm tool cache:', err);
+    }
+
+    // Pre-warm Claude adapter caches (CLI path, keychain credentials)
+    // This saves ~500ms+ on the first chat request
+    try {
+      const { initializeClaudeAdapterCache } = await import(
+        './services/provider/adapters/claude-adapter'
+      );
+      initializeClaudeAdapterCache().catch((err: any) => {
+        console.warn('[API Server] Claude adapter cache warmup failed:', err.message);
+      });
+    } catch (err) {
+      console.warn('[API Server] Failed to import Claude adapter:', err);
+    }
+
     try {
       const { warmupKokoroEnvironment } = await import(
         './services/tool/first-party-providers/system/tools/kokoro-bridge'

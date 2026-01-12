@@ -264,9 +264,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private actionToolDirectories: Map<string, string> = new Map();
   private actionToolsInitialized = false;
 
-  // Cache for app installation checks to avoid repeated mdfind calls
-  private appInstalledCache: Map<string, { installed: boolean; timestamp: number }> = new Map();
-  private readonly APP_INSTALLED_CACHE_TTL_MS = 60000; // 1 minute TTL
+  // Cache for app installation checks - populated by background refresh
+  private appInstalledCache: Map<string, boolean> = new Map();
+  private appCacheRefreshInterval: NodeJS.Timeout | null = null;
+  private readonly APP_CACHE_REFRESH_INTERVAL_MS = 60000; // Refresh every 60 seconds
+  private isRefreshingAppCache = false;
 
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
@@ -278,6 +280,79 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     this.toolStorageRoot = path.join(this.userData, CUSTOM_TOOL_STORAGE_DIR);
     this.ensureDirectory(this.toolStorageRoot);
     this.initializeActionToolsPath();
+    // Start background app cache refresh (fire and forget)
+    this.startAppCacheRefresh();
+  }
+
+  /**
+   * Start periodic background refresh of app installation cache.
+   * Runs immediately then every APP_CACHE_REFRESH_INTERVAL_MS.
+   */
+  private startAppCacheRefresh(): void {
+    // Initial refresh after action tools are loaded
+    setTimeout(() => {
+      void this.refreshAppInstalledCache();
+    }, 1000);
+
+    // Periodic refresh
+    this.appCacheRefreshInterval = setInterval(() => {
+      void this.refreshAppInstalledCache();
+    }, this.APP_CACHE_REFRESH_INTERVAL_MS);
+  }
+
+  /**
+   * Background refresh of app installation cache.
+   * Checks all known appIds from action tools in parallel.
+   */
+  private async refreshAppInstalledCache(): Promise<void> {
+    if (this.isRefreshingAppCache || process.platform !== 'darwin') {
+      return;
+    }
+    this.isRefreshingAppCache = true;
+
+    try {
+      await this.loadActionTools();
+
+      // Collect unique appIds
+      const appIds = new Set<string>();
+      for (const metadata of this.actionToolsCache.values()) {
+        if (metadata.appId) {
+          appIds.add(metadata.appId);
+        }
+      }
+
+      if (appIds.size === 0) {
+        return;
+      }
+
+      const start = performance.now();
+      // Check all apps in parallel
+      const results = await Promise.all(
+        Array.from(appIds).map(async (appId) => {
+          try {
+            const { stdout } = await execAsync(
+              `mdfind "kMDItemCFBundleIdentifier == '${appId}'" | head -1`,
+              { timeout: 5000 }
+            );
+            return { appId, installed: stdout.trim().length > 0 };
+          } catch {
+            return { appId, installed: false };
+          }
+        })
+      );
+
+      // Update cache
+      for (const { appId, installed } of results) {
+        this.appInstalledCache.set(appId, installed);
+      }
+
+      const elapsed = performance.now() - start;
+      console.log(`[PERF] Background app cache refresh: ${elapsed.toFixed(0)}ms (${appIds.size} apps)`);
+    } catch (error) {
+      console.warn('[LocalToolsProvider] Background app cache refresh failed:', error);
+    } finally {
+      this.isRefreshingAppCache = false;
+    }
   }
 
   /**
@@ -441,39 +516,15 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   /**
    * Check if an app is installed (macOS only)
-   * Results are cached for APP_INSTALLED_CACHE_TTL_MS to avoid repeated mdfind calls
+   * Returns from background-populated cache. If not cached, assumes uninstalled.
    */
-  private async isAppInstalled(appId: string): Promise<boolean> {
+  private isAppInstalled(appId: string): boolean {
     if (process.platform !== 'darwin') {
       return true; // Can't check on non-macOS, assume installed
     }
 
-    // Check cache first
-    const cached = this.appInstalledCache.get(appId);
-    if (cached && Date.now() - cached.timestamp < this.APP_INSTALLED_CACHE_TTL_MS) {
-      return cached.installed;
-    }
-
-    const start = performance.now();
-    try {
-      const { stdout } = await execAsync(
-        `mdfind "kMDItemCFBundleIdentifier == '${appId}'" | head -1`
-      );
-      const elapsed = performance.now() - start;
-      const installed = stdout.trim().length > 0;
-
-      // Cache the result
-      this.appInstalledCache.set(appId, { installed, timestamp: Date.now() });
-
-      console.log(`[PERF] isAppInstalled(${appId}): ${elapsed.toFixed(1)}ms (cached)`);
-      return installed;
-    } catch {
-      const elapsed = performance.now() - start;
-      // Cache failures as "not installed"
-      this.appInstalledCache.set(appId, { installed: false, timestamp: Date.now() });
-      console.log(`[PERF] isAppInstalled(${appId}) FAILED: ${elapsed.toFixed(1)}ms`);
-      return false;
-    }
+    // Return from cache, or false if not yet cached (conservative)
+    return this.appInstalledCache.get(appId) ?? false;
   }
 
   /**
@@ -483,38 +534,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const totalStart = performance.now();
     await this.loadActionTools();
 
-    // Collect unique appIds that need checking
-    const appIdsToCheck = new Set<string>();
-    for (const metadata of this.actionToolsCache.values()) {
-      if (metadata.appId) {
-        appIdsToCheck.add(metadata.appId);
-      }
-    }
-
-    // Check all app installations in parallel
-    const appCheckStart = performance.now();
-    const appCheckResults = new Map<string, boolean>();
-    if (appIdsToCheck.size > 0) {
-      const checkPromises = Array.from(appIdsToCheck).map(async (appId) => {
-        const installed = await this.isAppInstalled(appId);
-        return { appId, installed };
-      });
-      const results = await Promise.all(checkPromises);
-      for (const { appId, installed } of results) {
-        appCheckResults.set(appId, installed);
-      }
-    }
-    const appCheckElapsed = performance.now() - appCheckStart;
-
-    // Build tools list using cached results
+    // Build tools list - app installation checks are synchronous from cache
     const tools: CustomToolApiModel[] = [];
     for (const [toolId, metadata] of this.actionToolsCache.entries()) {
-      // Skip app tools if the app isn't installed
-      if (metadata.appId) {
-        const installed = appCheckResults.get(metadata.appId) ?? false;
-        if (!installed) {
-          continue;
-        }
+      // Skip app tools if the app isn't installed (reads from background-refreshed cache)
+      if (metadata.appId && !this.isAppInstalled(metadata.appId)) {
+        continue;
       }
 
       const now = new Date().toISOString();
@@ -548,7 +573,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
 
     const totalElapsed = performance.now() - totalStart;
-    console.log(`[PERF] getActionToolsAsCustomTools: ${totalElapsed.toFixed(1)}ms (${appIdsToCheck.size} app checks in ${appCheckElapsed.toFixed(1)}ms parallel, ${tools.length} tools)`);
+    console.log(`[PERF] getActionToolsAsCustomTools: ${totalElapsed.toFixed(1)}ms (${tools.length} tools, app checks from cache)`);
     return tools;
   }
 

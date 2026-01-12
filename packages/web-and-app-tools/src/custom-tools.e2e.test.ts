@@ -77,6 +77,17 @@ async function testDescribeAction(tools: any[]): Promise<boolean> {
   return true;
 }
 
+async function testBambuListed(tools: any[]): Promise<boolean> {
+  console.log('\n🧩 Checking custom_bambu_a1 in p1_custom describe...');
+  const exists = tools.some((t: any) => t.id === 'custom_bambu_a1');
+  if (!exists) {
+    console.error('❌ custom_bambu_a1 not found in p1_custom describe output');
+    return false;
+  }
+  console.log('✅ custom_bambu_a1 listed');
+  return true;
+}
+
 async function testGetSchemaAction(tools: any[]): Promise<boolean> {
   console.log('\n📄 Testing p1_custom get_schema action...');
 
@@ -256,6 +267,14 @@ async function main() {
   } catch (error) {
     console.error('❌ describe action threw:', error);
     results.push({ name: 'describe action', passed: false });
+  }
+
+  try {
+    const passed = await testBambuListed(tools);
+    results.push({ name: 'bambu listed', passed });
+  } catch (error) {
+    console.error('❌ bambu listed threw:', error);
+    results.push({ name: 'bambu listed', passed: false });
   }
 
   try {

@@ -301,7 +301,11 @@ type ChatDialogHeaderProps = Omit<
   loadPublishAgent: () => Promise<ApiAgent | null>;
   docsBaseUrl?: string | null;
   sessionId?: string | null;
+  /** Session ID for settings dialog (may be agent-prefixed for pre-session settings) */
+  settingsSessionId?: string | null;
   settingsHandlers?: SettingsHandlerProps;
+  /** External handler for opening settings - allows opening before session exists */
+  onOpenSettings?: () => void;
 };
 
 export function ChatDialogHeader({
@@ -322,7 +326,9 @@ export function ChatDialogHeader({
   loadPublishAgent,
   docsBaseUrl,
   sessionId,
+  settingsSessionId,
   settingsHandlers,
+  onOpenSettings: externalOpenSettings,
 }: ChatDialogHeaderProps) {
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishApiAgent, setPublishApiAgent] = useState<ApiAgent | null>(null);
@@ -345,11 +351,15 @@ export function ChatDialogHeader({
     }
   }, [allowSessionActions, loadPublishAgent]);
 
-  const handleOpenSettings = useCallback(() => {
-    if (!sessionId) return; // No-op if session not yet created
+  // Use external handler if provided (allows opening before session exists)
+  // Otherwise fall back to internal handler that requires a real session
+  const internalOpenSettings = useCallback(() => {
+    if (!sessionId) return;
     if (!allowSessionActions) return;
     openSettings(sessionId);
   }, [allowSessionActions, openSettings, sessionId]);
+
+  const handleOpenSettings = externalOpenSettings ?? internalOpenSettings;
 
   return (
     <>
@@ -365,7 +375,7 @@ export function ChatDialogHeader({
         variant={variant}
         onBack={onBack ?? undefined}
         chatTitle={chatTitle}
-        onOpenSettings={allowSessionActions ? handleOpenSettings : undefined}
+        onOpenSettings={externalOpenSettings ?? (allowSessionActions ? handleOpenSettings : undefined)}
         onExpand={onExpand}
         isMicMuted={isMicMuted}
         onMicClick={onMicClick}
@@ -389,7 +399,7 @@ export function ChatDialogHeader({
       ) : null}
 
       <ChatSettingsDialogPortal
-        sessionId={sessionId}
+        sessionId={settingsSessionId ?? sessionId}
         onCloseResources={settingsHandlers?.onCloseResources}
         onSaveChatTitle={settingsHandlers?.onSaveChatTitle}
         onDeleteChat={settingsHandlers?.onDeleteChat}
