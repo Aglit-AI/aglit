@@ -36,8 +36,14 @@ except ImportError:
         return {"available": False}
 
 
-def log(msg: str) -> None:
+# Enable verbose logging with AGLIT_STT_DEBUG=1
+VERBOSE_LOG = os.environ.get('AGLIT_STT_DEBUG', '0') == '1'
+
+
+def log(msg: str, verbose: bool = False) -> None:
     """Log to stderr (stdout is reserved for responses)."""
+    if verbose and not VERBOSE_LOG:
+        return
     print(f"[WhisperServer] {msg}", file=sys.stderr, flush=True)
 
 
@@ -216,9 +222,9 @@ def transcribe_buffer(
                 seg_data["avg_logprob"] = seg["avg_logprob"]
             segments.append(seg_data)
 
-        log(f"Buffer transcribed {duration:.1f}s audio in {elapsed:.2f}s: lang={detected_lang}")
+        log(f"Buffer transcribed {duration:.1f}s audio in {elapsed:.2f}s: lang={detected_lang}", verbose=True)
         if len(text) > 50:
-            log(f"  Text: '{text[:50]}...'")
+            log(f"  Text: '{text[:50]}...'", verbose=True)
 
         return {
             "text": text,
@@ -387,7 +393,6 @@ def main() -> int:
         if request.get("cmd") == "warmup":
             # Keep model warm by transcribing tiny silent audio
             # This prevents the first real transcription from being slow after idle
-            log("Warmup requested - running quick inference")
             warmup_start = time.time()
             try:
                 # Create tiny silent audio (0.1s) and transcribe
@@ -398,7 +403,7 @@ def main() -> int:
                 model = request.get("model") or os.environ.get("AGLIT_STT_MODEL", "small")
                 transcribe_buffer(audio_b64, model, "en", 16000, True)
                 warmup_elapsed = time.time() - warmup_start
-                log(f"Warmup complete in {warmup_elapsed:.2f}s")
+                log(f"Warmup complete in {warmup_elapsed:.2f}s", verbose=True)
                 print(json.dumps({"id": request_id, "warmup": True, "elapsed": warmup_elapsed}), flush=True)
             except Exception as e:
                 log(f"Warmup failed: {e}")

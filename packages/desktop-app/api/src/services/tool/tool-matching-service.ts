@@ -63,9 +63,7 @@ export class ToolMatchingService {
       : null;
 
     for (const tool of params.allTools) {
-      if (tool.providerType !== 'local') {
-        continue;
-      }
+      // Allow all tools to participate in sample utterance matching (custom, first-party, MCP, etc.)
       const toolId = tool.id || tool.name;
       if (!toolId) {
         continue;

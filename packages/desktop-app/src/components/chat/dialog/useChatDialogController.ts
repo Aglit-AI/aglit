@@ -1320,6 +1320,7 @@ type ChatDialogController = {
     manualActionIdOverride?: string
   ) => Promise<boolean>;
   handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
+  sendTextMessage: (text: string) => Promise<void>;
   sendVoiceMessage: (text: string) => Promise<void>;
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
@@ -1961,7 +1962,12 @@ export function useChatDialogController({
         title: conversation.title,
         liveStreamSnapshots: conversation.liveStreamSnapshots,
       };
+      // Always sync to cross-window store for overlay windows and cross-window consumers
+      // This must happen unconditionally so components reading from the store get updates
+      useSessionConversationStore.getState().updateConversation(targetSessionId, conversation);
+
       // Backend manages session state via SSE
+      // Only update local state if this is the currently active session in this controller
       if (sessionIdRef.current === targetSessionId) {
         // Merge tool executions: preserve existing local tools that may not have been persisted yet
         // This prevents tool pills from disappearing when session is stopped before tools are fully persisted
@@ -1998,9 +2004,6 @@ export function useChatDialogController({
         });
         // Don't restore pending approvals from saved state - they should only come from SSE events
         // Restoring them causes duplicate notifications when the conversation is rebuilt (e.g., after sending a follow-up message)
-
-        // Sync to cross-window store for overlay windows
-        useSessionConversationStore.getState().updateConversation(targetSessionId, conversation);
       }
       const end =
         typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -4138,8 +4141,15 @@ export function useChatDialogController({
             ? event.delta.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
             : '';
         if (delta) {
-          // Accumulate in buffer
-          streamingBufferRef.current += delta;
+          // Accumulate in buffer, but guard against streams that send full text snapshots
+          const currentBuffer = streamingBufferRef.current;
+          if (currentBuffer && delta.startsWith(currentBuffer)) {
+            streamingBufferRef.current = delta;
+          } else if (currentBuffer && currentBuffer.endsWith(delta)) {
+            // Ignore duplicate tail chunks
+          } else {
+            streamingBufferRef.current += delta;
+          }
 
           // Throttle UI updates to reduce flashing
           if (!streamingThrottleRef.current) {
@@ -4816,6 +4826,18 @@ export function useChatDialogController({
     [resolvedAgent?.name, agentId, handleStream, message]
   );
 
+  const sendTextMessage = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
+      });
+    },
+    [resolvedAgent?.name, agentId, handleStream]
+  );
+
   // Send a voice transcription as a chat message (bypasses message state)
   // Passes voiceMode: true so the LLM knows to use the speak tool
   const sendVoiceMessage = useCallback(
@@ -5354,6 +5376,7 @@ export function useChatDialogController({
     handleApproveTool,
     handleRejectTool,
     handleSendMessage,
+    sendTextMessage,
     sendVoiceMessage,
     handleExamplePhraseClick,
     resetAndClose,

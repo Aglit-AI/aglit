@@ -345,6 +345,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
     cancelExecuteOneShot: (streamId: string) => {
       ipcRenderer.send('provider-invocations:stream:cancel', { streamId });
     },
+    streamActiveSessions: (streamId: string) =>
+      ipcRenderer.invoke('provider-invocations:active-sessions-stream', { streamId }),
+    onActiveSessionsStream: (streamId: string, callback: (data: unknown) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);
+      ipcRenderer.on(streamId, listener);
+      return () => ipcRenderer.removeListener(streamId, listener);
+    },
+    removeActiveSessionsStreamListeners: (streamId: string) => {
+      ipcRenderer.removeAllListeners(streamId);
+    },
+    streamSessionEvents: (sessionId: string) =>
+      ipcRenderer.invoke('provider-invocations:session-events-stream', { sessionId }),
+    onSessionEventsStream: (sessionId: string, callback: (data: unknown) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => callback(payload);
+      ipcRenderer.on(sessionId, listener);
+      return () => ipcRenderer.removeListener(sessionId, listener);
+    },
+    removeSessionEventsStreamListeners: (sessionId: string) => {
+      ipcRenderer.removeAllListeners(sessionId);
+    },
   },
 });
 

@@ -94,6 +94,11 @@ export type ChatDialogProps = {
    */
   skipIntroPhrase?: boolean;
   /**
+   * Wake word summon message to dispatch immediately when windowed mode opens.
+   * Used when summoned via wake word - bypasses store to avoid timing issues.
+   */
+  summonMessage?: string;
+  /**
    * Stream ID to expand when dialog opens.
    * Used when opening from overlay stream click.
    */

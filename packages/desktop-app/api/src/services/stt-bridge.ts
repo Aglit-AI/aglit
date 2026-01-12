@@ -1,5 +1,6 @@
 import { spawn, spawnSync, ChildProcess } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../utils/path-manager';
 import { randomUUID } from 'crypto';
@@ -11,6 +12,25 @@ import * as readline from 'readline';
  * - 'moonshine': Faster but less accurate, not recommended for wake word detection
  */
 const STT_BACKEND = (process.env.AGLIT_STT_BACKEND || 'whisper') as 'moonshine' | 'whisper';
+const STT_LOG_ENABLED = false;
+
+function sttLog(...args: unknown[]): void {
+  if (!STT_LOG_ENABLED) return;
+  console.log(...args);
+}
+
+function logResourceSnapshot(context: string): void {
+  const usage = process.memoryUsage();
+  const snapshot = {
+    rssMb: Math.round(usage.rss / 1024 / 1024),
+    heapUsedMb: Math.round(usage.heapUsed / 1024 / 1024),
+    heapTotalMb: Math.round(usage.heapTotal / 1024 / 1024),
+    externalMb: Math.round(usage.external / 1024 / 1024),
+    freeMemMb: Math.round(os.freemem() / 1024 / 1024),
+    totalMemMb: Math.round(os.totalmem() / 1024 / 1024),
+  };
+  console.warn(`⚠️ [STTServer] Resource snapshot (${context}):`, snapshot);
+}
 
 // Default STT model - must match Python server preload to avoid cold starts
 // Use AGLIT_STT_MODEL env var to override (same as Python server)
@@ -21,12 +41,80 @@ const DEFAULT_STT_MODEL = (process.env.AGLIT_STT_MODEL || 'small') as
   | 'medium'
   | 'large'
   | 'turbo';
+const REQUIRE_STT_OWNER = process.env.AGLIT_SEPARATE_API === '1';
+const IS_STT_OWNER = process.env.AGLIT_STT_OWNER === '1';
 
 function getScriptPath(): string {
   if (STT_BACKEND === 'moonshine') {
     return process.env.MOONSHINE_SCRIPT || resolveMoonshineScriptPath();
   }
   return process.env.WHISPER_SCRIPT || resolveWhisperScriptPath();
+}
+
+function getSttPidFilePath(): string {
+  return path.join(PathManager.getUserDataPath(), 'stt-server.pid');
+}
+
+function readSttPid(): number | null {
+  try {
+    const raw = fs.readFileSync(getSttPidFilePath(), 'utf8').trim();
+    const pid = Number(raw);
+    return Number.isFinite(pid) ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSttPid(pid: number): void {
+  try {
+    fs.writeFileSync(getSttPidFilePath(), `${pid}\n`, 'utf8');
+  } catch (err) {
+    console.warn('⚠️ [STTServer] Failed to write pid file:', err);
+  }
+}
+
+function clearSttPid(expectedPid?: number): void {
+  try {
+    const current = readSttPid();
+    if (expectedPid && current && current !== expectedPid) return;
+    fs.unlinkSync(getSttPidFilePath());
+  } catch {
+    // Ignore if missing.
+  }
+}
+
+function isPidRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function killOtherServerProcesses(serverScript: string, keepPid?: number): void {
+  try {
+    const { spawnSync } = require('child_process');
+    const result = spawnSync('pgrep', ['-f', serverScript], { encoding: 'utf8' });
+    if (result.status !== 0 || !result.stdout) return;
+    const pids = result.stdout
+      .split(/\s+/)
+      .map((value: string) => Number(value))
+      .filter((value: number) => Number.isFinite(value) && value > 0 && value !== keepPid);
+    if (pids.length === 0) return;
+    for (const pid of pids) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Ignore if it already exited.
+      }
+    }
+    if (pids.length > 0) {
+      console.warn(`⚠️ [STTServer] Killed stale server PIDs: ${pids.join(', ')}`);
+    }
+  } catch (err) {
+    console.warn('⚠️ [STTServer] Failed to check for stale server processes:', err);
+  }
 }
 
 function getVenvDir(): string {
@@ -42,6 +130,55 @@ function getVenvDir(): string {
 }
 function getVenvPython(): string {
   return path.join(getVenvDir(), 'bin', 'python3');
+}
+
+function isDiarizeVenvReady(pythonPath: string): boolean {
+  try {
+    const result = spawnSync(
+      pythonPath,
+      ['-c', 'import numpy, faster_whisper, resemblyzer, librosa, sklearn'],
+      { encoding: 'utf8', timeout: 5000 }
+    );
+    return result.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+function getVenvPythonForInvocation(args: string[]): string {
+  if (STT_BACKEND === 'whisper' && args.includes('--diarize-local')) {
+    const diarizeDir = path.join(
+      PathManager.getUserDataPath(),
+      'python-venvs',
+      'whisper-diarize-local'
+    );
+    const diarizePython = path.join(diarizeDir, 'bin', 'python3');
+    if (fsExists(diarizePython) && isDiarizeVenvReady(diarizePython)) {
+      return diarizePython;
+    }
+  }
+  return getVenvPython();
+}
+
+function getDiarizeLocalPython(): string | null {
+  const diarizeDir = path.join(
+    PathManager.getUserDataPath(),
+    'python-venvs',
+    'whisper-diarize-local'
+  );
+  const diarizePython = path.join(diarizeDir, 'bin', 'python3');
+  if (!fsExists(diarizePython)) {
+    return null;
+  }
+  return diarizePython;
+}
+
+function isDiarizeLocalReady(): boolean {
+  const diarizePython = getDiarizeLocalPython();
+  if (!diarizePython) {
+    return false;
+  }
+  return isDiarizeVenvReady(diarizePython);
 }
 
 /**
@@ -102,7 +239,7 @@ function findPreferredPython(): string | null {
       });
       if (result.status === 0 && result.stdout) {
         const version = result.stdout.trim();
-        console.log(`🐍 [STTBridge] Found Python: ${candidate} (${version})`);
+        sttLog(`🐍 [STTBridge] Found Python: ${candidate} (${version})`);
         return candidate;
       }
     } catch {
@@ -267,6 +404,10 @@ interface MoonshineResponse {
 class MoonshineServer {
   private process: ChildProcess | null = null;
   private rl: readline.Interface | null = null;
+  private stderrLines: string[] = [];
+  private readonly maxStderrLines = 30;
+  private consecutiveTimeouts = 0;
+  private readonly maxConsecutiveTimeouts = 2;
   private pendingRequests: Map<
     string,
     {
@@ -290,6 +431,12 @@ class MoonshineServer {
   }
 
   private async _start(): Promise<void> {
+    if (REQUIRE_STT_OWNER && !IS_STT_OWNER) {
+      throw new Error(
+        'STT server start blocked: AGLIT_SEPARATE_API is enabled and this process is not the STT owner.'
+      );
+    }
+
     // Kill any orphaned server processes from previous runs
     try {
       const { execSync } = require('child_process');
@@ -300,6 +447,17 @@ class MoonshineServer {
       // Ignore errors - no orphans to kill
     }
 
+    const existingPid = readSttPid();
+    if (existingPid && isPidRunning(existingPid)) {
+      console.warn(`⚠️ [STTServer] Found existing pid ${existingPid}; killing it.`);
+      try {
+        process.kill(existingPid, 'SIGKILL');
+      } catch {
+        // Ignore if it already exited.
+      }
+      clearSttPid(existingPid);
+    }
+
     // Ensure Python environment is ready
     await ensurePythonEnvironment();
 
@@ -308,13 +466,21 @@ class MoonshineServer {
       throw new Error(`STT server script not found at ${serverPath}`);
     }
 
-    console.log(`🎤 [STTServer] Starting persistent ${STT_BACKEND} server...`);
+    sttLog(`🎤 [STTServer] Starting persistent ${STT_BACKEND} server...`);
+    console.log(
+      `🎤 [STTServer] Spawn: ${getVenvPython()} ${serverPath} (backend=${STT_BACKEND})`
+    );
 
     return new Promise((resolve, reject) => {
       this.process = spawn(getVenvPython(), [serverPath], {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env },
       });
+      console.log(`🎤 [STTServer] PID ${this.process.pid}`);
+      if (this.process.pid) {
+        writeSttPid(this.process.pid);
+        killOtherServerProcesses(path.basename(serverPath), this.process.pid);
+      }
 
       this.rl = readline.createInterface({
         input: this.process.stdout!,
@@ -328,7 +494,7 @@ class MoonshineServer {
           const response: MoonshineResponse = JSON.parse(sanitizedLine);
 
           if (response.ready) {
-            console.log(
+            sttLog(
               `✅ [STTServer] Ready (preload: ${response.pong ? 'cached' : `${(response as any).preload_time?.toFixed(1)}s`})`
             );
             this.isReady = true;
@@ -348,6 +514,7 @@ class MoonshineServer {
           if (pending) {
             clearTimeout(pending.timeout);
             this.pendingRequests.delete(response.id);
+            this.consecutiveTimeouts = 0;
             pending.resolve(response);
           }
         } catch (e) {
@@ -355,11 +522,26 @@ class MoonshineServer {
         }
       });
 
-      this.process.stderr?.on('data', data => {
-        const msg = data.toString().trim();
-        // Only log actual errors
-        if (msg && msg.toLowerCase().includes('error')) {
-          console.log(`🎤 [STTServer] ${msg}`);
+      this.process.stderr?.on('data', (data: Buffer) => {
+        const lines = data
+          .toString()
+          .split(/\r?\n/)
+          .map(line => line.trim())
+          .filter((line): line is string => Boolean(line));
+        for (const line of lines) {
+          this.stderrLines.push(line);
+          if (/killed|oom|out of memory/i.test(line)) {
+            console.warn(`⚠️ [STTServer] ${line}`);
+          }
+        }
+        if (this.stderrLines.length > this.maxStderrLines) {
+          this.stderrLines = this.stderrLines.slice(-this.maxStderrLines);
+        }
+        // Only log actual errors by default to keep logs lean.
+        for (const line of lines) {
+          if (line.toLowerCase().includes('error')) {
+            sttLog(`🎤 [STTServer] ${line}`);
+          }
         }
       });
 
@@ -370,7 +552,20 @@ class MoonshineServer {
       });
 
       this.process.on('exit', (code, signal) => {
-        console.log(`🎤 [STTServer] Process exited (code=${code}, signal=${signal})`);
+        sttLog(`🎤 [STTServer] Process exited (code=${code}, signal=${signal})`);
+        if (signal === 'SIGKILL' || code === 137) {
+          console.warn('⚠️ [STTServer] Process killed (possible OOM or OS kill).');
+        }
+        logResourceSnapshot('server-exit');
+        clearSttPid(this.process?.pid || undefined);
+        if (this.pendingRequests.size > 0) {
+          console.warn(`⚠️ [STTServer] Pending requests: ${this.pendingRequests.size}`);
+        }
+        if (this.stderrLines.length > 0) {
+          console.warn(
+            `⚠️ [STTServer] Last stderr lines:\n${this.stderrLines.join('\n')}`
+          );
+        }
         this.cleanup();
 
         // Reject any pending requests
@@ -383,7 +578,7 @@ class MoonshineServer {
         // Try to restart if not shutting down
         if (this.restartCount < this.maxRestarts && !signal) {
           this.restartCount++;
-          console.log(
+          sttLog(
             `🎤 [STTServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`
           );
           this.startPromise = null;
@@ -391,14 +586,16 @@ class MoonshineServer {
         }
       });
 
-      // Timeout for initial startup
+      // Timeout for initial startup - 3 minutes to allow for slow model downloads
+      const startupTimeoutMs = parseInt(process.env.AGLIT_STT_STARTUP_TIMEOUT_MS || '300000', 10);
       setTimeout(() => {
         if (!this.isReady) {
-          console.error('❌ [STTServer] Startup timeout');
+          console.error(`❌ [STTServer] Startup timeout after ${startupTimeoutMs}ms`);
+          logResourceSnapshot('startup-timeout');
           this.cleanup();
           reject(new Error('Server startup timeout'));
         }
-      }, 120000); // 2 minutes for initial model load
+      }, startupTimeoutMs);
     });
   }
 
@@ -422,7 +619,11 @@ class MoonshineServer {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(id);
-        void this.shutdown();
+        this.consecutiveTimeouts += 1;
+        logResourceSnapshot('request-timeout');
+        if (this.consecutiveTimeouts >= this.maxConsecutiveTimeouts) {
+          void this.shutdown();
+        }
         reject(new Error('Transcription request timeout'));
       }, STT_REQUEST_TIMEOUT_MS);
 
@@ -467,7 +668,11 @@ class MoonshineServer {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(id);
-        void this.shutdown();
+        this.consecutiveTimeouts += 1;
+        logResourceSnapshot('request-timeout-buffer');
+        if (this.consecutiveTimeouts >= this.maxConsecutiveTimeouts) {
+          void this.shutdown();
+        }
         reject(new Error('Transcription request timeout'));
       }, STT_REQUEST_TIMEOUT_MS);
 
@@ -570,9 +775,6 @@ class MoonshineServer {
         this.pendingRequests.set(id, {
           resolve: response => {
             const success = !!(response as any).warmup;
-            if (success) {
-              console.log(`🎤 [STTServer] Warmup complete in ${(response as any).elapsed?.toFixed(2)}s`);
-            }
             resolve(success);
           },
           reject: () => resolve(false),
@@ -602,6 +804,8 @@ class MoonshineServer {
   private cleanup(): void {
     this.isReady = false;
     this.startPromise = null;
+    this.stderrLines = [];
+    this.consecutiveTimeouts = 0;
 
     if (this.rl) {
       this.rl.close();
@@ -647,7 +851,7 @@ if (!global.__moonshineExitHandlerRegistered) {
 
   const cleanup = () => {
     if (global.__moonshineServer) {
-      console.log('🎤 [STTServer] Shutting down on process exit...');
+      sttLog('🎤 [STTServer] Shutting down on process exit...');
       global.__moonshineServer.shutdown().catch(() => {});
     }
   };
@@ -679,6 +883,31 @@ const STT_REQUEST_TIMEOUT_MS = parseInt(
   process.env.AGLIT_STT_REQUEST_TIMEOUT_MS || '45000',
   10
 );
+const RETRYABLE_SERVER_ERRORS = [
+  'Server process exited',
+  'Transcription request timeout',
+  'Failed to send request',
+  'Server startup timeout',
+];
+
+function isRetryableServerError(error: string | undefined): boolean {
+  if (!error) return false;
+  return RETRYABLE_SERVER_ERRORS.some(fragment => error.includes(fragment));
+}
+
+function getBufferDurationMs(audioBuffer: Buffer, sampleRate = 16000, bytesPerSample = 2): number {
+  const frames = Math.floor(audioBuffer.length / bytesPerSample);
+  return Math.round((frames / sampleRate) * 1000);
+}
+
+function getAudioPathInfo(audioPath: string): { sizeBytes: number } | null {
+  try {
+    const stats = fs.statSync(audioPath);
+    return { sizeBytes: stats.size };
+  } catch {
+    return null;
+  }
+}
 
 function resolveWhisperScriptPath(): string {
   const dir = __dirname;
@@ -951,12 +1180,12 @@ async function ensurePythonEnvironment(): Promise<void> {
   setupPromise = (async () => {
     const releaseLock = acquireInstallLock();
     try {
-      console.log(`🔧 Setting up ${backendName} environment...`);
+      sttLog(`🔧 Setting up ${backendName} environment...`);
 
       // Try to use the installer script if available
       const installerPath = resolveInstaller();
       if (installerPath) {
-        console.log(`📦 Using ${backendName} installer script...`);
+        sttLog(`📦 Using ${backendName} installer script...`);
         const timeoutMs = 600000; // 10 minutes for installation
         const installResult = spawnSync('node', [installerPath], {
           encoding: 'utf8',
@@ -965,13 +1194,13 @@ async function ensurePythonEnvironment(): Promise<void> {
         });
 
         if (installResult.status === 0) {
-          console.log(`✅ ${backendName} installed successfully via installer script`);
+          sttLog(`✅ ${backendName} installed successfully via installer script`);
           return;
         } else {
           console.warn('⚠️ Installer script failed, falling back to manual installation');
         }
       } else {
-        console.log('⚠️ Installer script not found, using manual installation');
+        sttLog('⚠️ Installer script not found, using manual installation');
       }
 
       // Fallback to manual installation
@@ -999,7 +1228,7 @@ async function manualInstallation(): Promise<void> {
     whisper: 'Whisper',
   };
   const backendName = backendNames[STT_BACKEND] || 'Whisper';
-  console.log(`🔧 Manual ${backendName} installation...`);
+  sttLog(`🔧 Manual ${backendName} installation...`);
 
   // Find Python 3.11 or 3.12 (preferred for compatibility)
   // Python 3.13+ has issues with some dependencies (e.g., espeakng-loader for Kokoro)
@@ -1018,7 +1247,7 @@ async function manualInstallation(): Promise<void> {
   if (pythonCheck.status !== 0) {
     throw new Error(`Python not found. Please install Python 3.11 or 3.12 (tried: ${systemPython})`);
   }
-  console.log(`🐍 [STTBridge] Using Python: ${systemPython} (${pythonCheck.stdout?.trim()})`)
+  sttLog(`🐍 [STTBridge] Using Python: ${systemPython} (${pythonCheck.stdout?.trim()})`)
 
   // Create venv directory
   fs.mkdirSync(getVenvDir(), { recursive: true });
@@ -1026,7 +1255,7 @@ async function manualInstallation(): Promise<void> {
   const venvPython = getVenvPython();
   if (!fs.existsSync(venvPython)) {
     // Create virtual environment
-    console.log('📦 Creating virtual environment...');
+    sttLog('📦 Creating virtual environment...');
     const venvResult = spawnSync(systemPython, ['-m', 'venv', getVenvDir()], {
       encoding: 'utf8',
       timeout: 30000,
@@ -1045,12 +1274,12 @@ async function manualInstallation(): Promise<void> {
       throw new Error(errorMessage);
     }
   } else {
-    console.log(`📦 Using existing virtual environment at ${getVenvDir()}`);
+    sttLog(`📦 Using existing virtual environment at ${getVenvDir()}`);
   }
 
   if (STT_BACKEND === 'moonshine') {
     // Install moonshine-onnx (5-15x faster than Whisper, lower memory)
-    console.log('📥 Installing Moonshine ONNX (this may take a minute)...');
+    sttLog('📥 Installing Moonshine ONNX (this may take a minute)...');
     const installResult = spawnSync(
       getVenvPython(),
       [
@@ -1092,10 +1321,10 @@ async function manualInstallation(): Promise<void> {
       );
     }
 
-    console.log('✅ Moonshine ONNX Python environment ready');
+    sttLog('✅ Moonshine ONNX Python environment ready');
   } else {
     // Install mlx-whisper (Apple Silicon GPU acceleration)
-    console.log('📥 Installing mlx-whisper (this may take a few minutes)...');
+    sttLog('📥 Installing mlx-whisper (this may take a few minutes)...');
     const installResult = spawnSync(
       getVenvPython(),
       ['-m', 'pip', 'install', '--quiet', 'mlx-whisper'],
@@ -1115,13 +1344,13 @@ async function manualInstallation(): Promise<void> {
       );
     }
 
-    // Verify installation
+    // Verify installation (mlx_whisper import can take 4-5s on first load)
     const verifyResult = spawnSync(
       getVenvPython(),
       ['-c', 'import mlx_whisper; print("ok")'],
       {
         encoding: 'utf8',
-        timeout: 5000,
+        timeout: 15000,
       }
     );
 
@@ -1135,7 +1364,7 @@ async function manualInstallation(): Promise<void> {
       );
     }
 
-    console.log('✅ MLX-Whisper Python environment ready (Apple Silicon GPU)');
+    sttLog('✅ MLX-Whisper Python environment ready (Apple Silicon GPU)');
   }
 }
 
@@ -1179,7 +1408,12 @@ async function runPythonScriptStreaming<T>(
     let stderr = '';
     let killed = false;
     let buffer = '';
-    const timeoutMs = Number(process.env.AGLIT_WHISPER_TIMEOUT_MS) || 120000; // 2 minutes for first load
+    const baseTimeoutMs = Number(process.env.AGLIT_WHISPER_TIMEOUT_MS) || 120000; // 2 minutes for first load
+    const diarizeTimeoutMs =
+      Number(process.env.AGLIT_WHISPER_DIARIZE_TIMEOUT_MS) || 300000; // 5 minutes for diarization
+    const timeoutMs = options.args.includes('--diarize-local')
+      ? diarizeTimeoutMs
+      : baseTimeoutMs;
     const timeout = setTimeout(() => {
       if (!killed) {
         killed = true;
@@ -1211,7 +1445,7 @@ async function runPythonScriptStreaming<T>(
       stderr += chunk;
       // Log stderr in real-time for debugging
       if (chunk.trim()) {
-        console.log(`[STT:stderr] ${chunk.trim()}`);
+        sttLog(`[STT:stderr] ${chunk.trim()}`);
       }
     });
 
@@ -1247,9 +1481,9 @@ async function runPythonScript<T>(
 
   return new Promise(resolve => {
     const scriptPath = getScriptPath();
-    const pythonPath = getVenvPython();
+    const pythonPath = getVenvPythonForInvocation(options.args);
 
-    console.log(`🐍 [STTBridge] Running: ${pythonPath} ${scriptPath} ${options.args.join(' ')}`);
+    sttLog(`🐍 [STTBridge] Running: ${pythonPath} ${scriptPath} ${options.args.join(' ')}`);
 
     if (!fsExists(scriptPath)) {
       resolve({ error: `Whisper helper script not found at ${scriptPath}` });
@@ -1266,7 +1500,12 @@ async function runPythonScript<T>(
     let stderr = '';
     let killed = false;
 
-    const timeoutMs = Number(process.env.AGLIT_WHISPER_TIMEOUT_MS) || 120000; // 2 minutes for first load
+    const baseTimeoutMs = Number(process.env.AGLIT_WHISPER_TIMEOUT_MS) || 120000; // 2 minutes for first load
+    const diarizeTimeoutMs =
+      Number(process.env.AGLIT_WHISPER_DIARIZE_TIMEOUT_MS) || 300000; // 5 minutes for diarization
+    const timeoutMs = options.args.includes('--diarize-local')
+      ? diarizeTimeoutMs
+      : baseTimeoutMs;
     // Timeout after configured interval to prevent hanging
     const timeout = setTimeout(() => {
       if (!killed) {
@@ -1297,6 +1536,18 @@ async function runPythonScript<T>(
         console.warn(`⚠️ [WhisperBridge] Python exited with code ${code}`);
         if (stderr.trim().length > 0) {
           console.warn('⚠️ [WhisperBridge] Python stderr:', stderr.trim());
+        }
+        const trimmedStdout = stdout.trim();
+        if (trimmedStdout) {
+          try {
+            const parsed = JSON.parse(trimmedStdout) as { error?: string };
+            if (parsed?.error) {
+              resolve({ error: parsed.error });
+              return;
+            }
+          } catch {
+            // Ignore parse failures; fall back to stderr message.
+          }
         }
         const message = stderr.trim() || `Python exited with code ${code}`;
         resolve({ error: message });
@@ -1382,7 +1633,7 @@ function filterTranscriptionResult(
   const confidence = languageProbability ?? result.language_probability ?? 1.0;
 
   if (confidence < MIN_LANGUAGE_CONFIDENCE) {
-    console.log(
+    sttLog(
       `⚠️ [STTBridge] Low language confidence (${(confidence * 100).toFixed(0)}%) - rejecting`
     );
     return {
@@ -1416,7 +1667,7 @@ function filterTranscriptionResult(
       const avgLogprob = totalAvgLogprob / segments.length;
 
       if (avgNoSpeechProb > MAX_NO_SPEECH_PROB) {
-        console.log(
+        sttLog(
           `⚠️ [STTBridge] High no_speech_prob (${(avgNoSpeechProb * 100).toFixed(0)}%) - rejecting: "${result.text.slice(0, 50)}..."`
         );
         return {
@@ -1427,7 +1678,7 @@ function filterTranscriptionResult(
       }
 
       if (avgLogprob < MIN_AVG_LOGPROB) {
-        console.log(
+        sttLog(
           `⚠️ [STTBridge] Low avg_logprob (${avgLogprob.toFixed(2)}) - rejecting: "${result.text.slice(0, 50)}..."`
         );
         return {
@@ -1474,6 +1725,7 @@ export interface WhisperDiarizedResult {
   speakers: string[]; // List of unique speakers
   speaker_count: number;
   segments: WhisperSpeakerSegment[];
+  speaker_embeddings?: Record<string, number[]>;
   diarization_backend?: string;
 }
 
@@ -1493,14 +1745,35 @@ export async function transcribeAudio(
     try {
       // Use Moonshine persistent server
       const server = getMoonshineServer();
-      const response = await server.transcribe(
+      let response = await server.transcribe(
         audioPath,
         resolveModelForBackend(options.model),
         options.language
       );
 
+      if (response.error && isRetryableServerError(response.error)) {
+        const info = getAudioPathInfo(audioPath);
+        console.warn(
+          `⚠️ [STTBridge] Retrying after server error: ${response.error} (file=${path.basename(
+            audioPath
+          )}, size=${info?.sizeBytes ?? 'unknown'} bytes, model=${options.model ?? 'default'})`
+        );
+        await server.shutdown().catch(() => {});
+        await server.start();
+        response = await server.transcribe(
+          audioPath,
+          resolveModelForBackend(options.model),
+          options.language
+        );
+      }
+
       if (response.error) {
-        console.warn(`⚠️ [STTBridge] Moonshine error: ${response.error}`);
+        const info = getAudioPathInfo(audioPath);
+        console.warn(
+          `⚠️ [STTBridge] Moonshine error: ${response.error} (file=${path.basename(
+            audioPath
+          )}, size=${info?.sizeBytes ?? 'unknown'} bytes, model=${options.model ?? 'default'})`
+        );
         return { error: response.error };
       }
 
@@ -1520,6 +1793,38 @@ export async function transcribeAudio(
       if (!isServerStartupErrorLogged()) {
         setServerStartupErrorLogged();
         console.error(`❌ [STTBridge] Persistent server error: ${error.message}`);
+      }
+      if (isRetryableServerError(error?.message)) {
+        try {
+          const server = getMoonshineServer();
+          const info = getAudioPathInfo(audioPath);
+          console.warn(
+            `⚠️ [STTBridge] Retrying after server error: ${error.message} (file=${path.basename(
+              audioPath
+            )}, size=${info?.sizeBytes ?? 'unknown'} bytes, model=${options.model ?? 'default'})`
+          );
+          await server.shutdown().catch(() => {});
+          await server.start();
+          const response = await server.transcribe(
+            audioPath,
+            resolveModelForBackend(options.model),
+            options.language
+          );
+          if (response.error) {
+            console.warn(`⚠️ [STTBridge] Moonshine error after retry: ${response.error}`);
+            return { error: response.error };
+          }
+          const rawResult: WhisperTranscriptionResult = {
+            text: response.text || '',
+            language: response.language,
+            language_probability: response.language_probability,
+            segments: response.segments || [],
+          };
+          const result = filterTranscriptionResult(rawResult, response.language_probability);
+          return { data: result };
+        } catch (retryError: any) {
+          console.error(`❌ [STTBridge] Retry failed: ${retryError.message}`);
+        }
       }
       // Fall back to spawning a new process
     }
@@ -1556,7 +1861,7 @@ export async function transcribeAudioBuffer(
     // Disable Whisper's internal VAD since the caller (voice-websocket-service)
     // has already done VAD/speech detection before sending audio here.
     // This prevents Whisper from rejecting audio that we've already determined has speech.
-    const response = await server.transcribeBuffer(
+    let response = await server.transcribeBuffer(
       audioBuffer,
       resolveModelForBackend(options.model),
       options.language,
@@ -1564,8 +1869,27 @@ export async function transcribeAudioBuffer(
       true // disableVad - caller already did VAD
     );
 
+    if (response.error && isRetryableServerError(response.error)) {
+      const durationMs = getBufferDurationMs(audioBuffer, 16000, 2);
+      console.warn(
+        `⚠️ [STTBridge] Retrying after server error: ${response.error} (buffer=${audioBuffer.length} bytes, ~${durationMs}ms, model=${options.model ?? 'default'})`
+      );
+      await server.shutdown().catch(() => {});
+      await server.start();
+      response = await server.transcribeBuffer(
+        audioBuffer,
+        resolveModelForBackend(options.model),
+        options.language,
+        16000,
+        true
+      );
+    }
+
     if (response.error) {
-      console.warn(`⚠️ [STTBridge] Moonshine buffer error: ${response.error}`);
+      const durationMs = getBufferDurationMs(audioBuffer, 16000, 2);
+      console.warn(
+        `⚠️ [STTBridge] Moonshine buffer error: ${response.error} (buffer=${audioBuffer.length} bytes, ~${durationMs}ms, model=${options.model ?? 'default'})`
+      );
       return { error: response.error };
     }
 
@@ -1581,12 +1905,45 @@ export async function transcribeAudioBuffer(
       ? rawResult
       : filterTranscriptionResult(rawResult, response.language_probability);
 
-    console.log(
-      `🎤 [STTBridge] transcribeAudioBuffer result: "${result.text}" (${response.elapsed?.toFixed(2)}s)`
-    );
     return { data: result };
   } catch (error: any) {
-    console.error(`❌ [STTBridge] Buffer transcription error: ${error.message}`);
+    const durationMs = getBufferDurationMs(audioBuffer, 16000, 2);
+    console.error(
+      `❌ [STTBridge] Buffer transcription error: ${error.message} (buffer=${audioBuffer.length} bytes, ~${durationMs}ms, model=${options.model ?? 'default'})`
+    );
+    if (isRetryableServerError(error?.message)) {
+      try {
+        const server = getMoonshineServer();
+        console.warn(
+          `⚠️ [STTBridge] Retrying after server error: ${error.message} (buffer=${audioBuffer.length} bytes, ~${durationMs}ms, model=${options.model ?? 'default'})`
+        );
+        await server.shutdown().catch(() => {});
+        await server.start();
+        const response = await server.transcribeBuffer(
+          audioBuffer,
+          resolveModelForBackend(options.model),
+          options.language,
+          16000,
+          true
+        );
+        if (response.error) {
+          console.warn(`⚠️ [STTBridge] Moonshine buffer error after retry: ${response.error}`);
+          return { error: response.error };
+        }
+        const rawResult: WhisperTranscriptionResult = {
+          text: response.text || '',
+          language: response.language,
+          language_probability: response.language_probability,
+          segments: response.segments || [],
+        };
+        const result = options.skipConfidenceFilter
+          ? rawResult
+          : filterTranscriptionResult(rawResult, response.language_probability);
+        return { data: result };
+      } catch (retryError: any) {
+        console.error(`❌ [STTBridge] Buffer retry failed: ${retryError.message}`);
+      }
+    }
     return { error: error.message };
   }
 }
@@ -1604,7 +1961,7 @@ export async function transcribeAudioStreaming(
     onDone?: () => void;
   }
 ): Promise<WhisperInvocationResult<null>> {
-  console.log(
+  sttLog(
     `🎤 [STTBridge] transcribeAudioStreaming (persistent) path: ${audioPath}, options:`,
     options
   );
@@ -1644,7 +2001,7 @@ export async function transcribeAudioStreaming(
   }
 
   // Fallback: spawn a new Python process (slower)
-  console.log(`🎤 [STTBridge] Falling back to spawned process for streaming`);
+  sttLog(`🎤 [STTBridge] Falling back to spawned process for streaming`);
   const args = [audioPath, '--streaming'];
   if (options.model) {
     args.push('--model', options.model);
@@ -1693,6 +2050,13 @@ export async function transcribeAudioWithDiarization(
   audioPath: string,
   options: TranscribeOptions = {}
 ): Promise<WhisperInvocationResult<WhisperDiarizedResult>> {
+  if (!isDiarizeLocalReady()) {
+    return {
+      error:
+        'Local diarization dependencies are not installed. Run: AGLIT_USER_DATA_PATH=~/.aglit-ai-dev node packages/desktop-app/api/scripts/setup-python-deps.js --env whisper-diarize-local',
+    };
+  }
+
   const args = [audioPath, '--diarize-local']; // Use local diarization (no API needed)
 
   if (options.model) {
@@ -1732,9 +2096,11 @@ export async function isWhisperAvailable(): Promise<boolean> {
  * blocking delays when the user first uses voice chat.
  */
 // Periodic warmup interval (30 seconds) to keep model hot
-const WARMUP_INTERVAL_MS = 30_000;
+const WARMUP_INTERVAL_MS = 60_000; // 1 minute
 let warmupIntervalId: NodeJS.Timeout | null = null;
 let prewarmStarted = false;
+let warmupFailureCount = 0;
+const MAX_WARMUP_FAILURES = 2;
 
 export async function prewarmWhisper(): Promise<void> {
   if (prewarmStarted) {
@@ -1746,7 +2112,7 @@ export async function prewarmWhisper(): Promise<void> {
     whisper: 'Whisper',
   };
   const backendName = backendNames[STT_BACKEND] || 'Whisper';
-  console.log(
+  sttLog(
     `🎤 [STTBridge] Prewarming ${backendName} environment (selected backend: ${STT_BACKEND})...`
   );
 
@@ -1755,21 +2121,47 @@ export async function prewarmWhisper(): Promise<void> {
       // Moonshine persistent server
       const server = getMoonshineServer();
       await server.start();
-      console.log(`✅ [STTBridge] ${backendName} persistent server ready`);
+      sttLog(`✅ [STTBridge] ${backendName} persistent server ready`);
 
       // Start periodic warmup to keep model hot
       if (!warmupIntervalId) {
         warmupIntervalId = setInterval(() => {
-          server.warmup().catch(() => {
-            // Ignore warmup errors - best effort
-          });
+          void (async () => {
+            try {
+              const ok = await server.warmup();
+              if (!ok) {
+                warmupFailureCount += 1;
+                console.warn(
+                  `⚠️ [STTBridge] Warmup failed (${warmupFailureCount}/${MAX_WARMUP_FAILURES})`
+                );
+              } else {
+                warmupFailureCount = 0;
+              }
+            } catch (err) {
+              warmupFailureCount += 1;
+              console.warn(
+                `⚠️ [STTBridge] Warmup error (${warmupFailureCount}/${MAX_WARMUP_FAILURES}):`,
+                err
+              );
+            }
+
+            if (warmupFailureCount >= MAX_WARMUP_FAILURES) {
+              warmupFailureCount = 0;
+              console.warn('⚠️ [STTBridge] Warmup watchdog restarting STT server');
+              try {
+                await server.shutdown();
+                await server.start();
+              } catch (err) {
+                console.warn('⚠️ [STTBridge] Warmup watchdog restart failed:', err);
+              }
+            }
+          })();
         }, WARMUP_INTERVAL_MS);
-        console.log(`🔥 [STTBridge] Periodic warmup started (every ${WARMUP_INTERVAL_MS / 1000}s)`);
       }
     } else {
       // For Whisper, just ensure the environment is set up
       await ensurePythonEnvironment();
-      console.log(`✅ [STTBridge] ${backendName} environment ready`);
+      sttLog(`✅ [STTBridge] ${backendName} environment ready`);
     }
 
     // Install audio preprocessing deps in background (for existing installations)
@@ -1826,18 +2218,18 @@ export async function ensurePreprocessingDeps(): Promise<void> {
 
   // Check if already installed
   if (await isPreprocessingAvailable()) {
-    console.log('✅ [STTBridge] Audio preprocessing deps already available');
+    sttLog('✅ [STTBridge] Audio preprocessing deps already available');
     return;
   }
 
   // Check if venv exists
   if (!fs.existsSync(getVenvPython())) {
-    console.log('⚠️ [STTBridge] Skipping preprocessing deps - venv not ready yet');
+    sttLog('⚠️ [STTBridge] Skipping preprocessing deps - venv not ready yet');
     return;
   }
 
   preprocessingDepsPromise = (async () => {
-    console.log('📥 [STTBridge] Installing audio preprocessing deps (scipy, noisereduce)...');
+    sttLog('📥 [STTBridge] Installing audio preprocessing deps (scipy, noisereduce)...');
 
     const packages =
       STT_BACKEND === 'whisper' ? ['scipy', 'noisereduce', 'librosa'] : ['scipy', 'noisereduce'];
@@ -1856,7 +2248,7 @@ export async function ensurePreprocessingDeps(): Promise<void> {
 
       proc.on('close', code => {
         if (code === 0) {
-          console.log('✅ [STTBridge] Audio preprocessing deps installed');
+          sttLog('✅ [STTBridge] Audio preprocessing deps installed');
           resolve();
         } else {
           console.warn(`⚠️ [STTBridge] Failed to install preprocessing deps: ${stderr}`);

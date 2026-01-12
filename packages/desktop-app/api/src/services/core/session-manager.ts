@@ -1,8 +1,7 @@
-import { inject, singleton, container } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './file-storage-manager';
 import * as fs from 'fs';
 import * as path from 'path';
-import { DesktopService } from './desktop-service';
 
 export interface SessionInitializationOptions {
   agentId: string;
@@ -15,8 +14,7 @@ export interface SessionInitializationOptions {
 @singleton()
 export class SessionManager {
   constructor(
-    @inject('StorageManager') private storageManager: FileStorageManager,
-    @inject(DesktopService) private desktopService: DesktopService
+    @inject('StorageManager') private storageManager: FileStorageManager
   ) {
     console.log('🔧 [SessionManager] Initialized for managing agent session folders');
   }

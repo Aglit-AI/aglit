@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 
 type LearningFrame = {
   timestamp: number;
   transcript: string;
   audioPath: string;
+  speakers?: Array<{ speaker: string; text: string; start: number; end: number }>;
   source?: string;
+  staleAgeMs?: number;
+  audioDurationMs?: number;
 };
 
 const TAG_OPTIONS = [
@@ -28,10 +31,12 @@ export function InteractiveLearningApp() {
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
-  const [pageIndex, setPageIndex] = useState<number>(-1);
-  const [totalFrames, setTotalFrames] = useState(0);
+  const [pageIndex] = useState<number>(-1);
+  const [, setTotalFrames] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
   const saveTimeoutRef = useRef<number | null>(null);
   const framesScrollRef = useRef<HTMLDivElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const fetchFrames = useCallback(async () => {
     const invoke = window.electronAPI?.invoke;
@@ -79,8 +84,6 @@ export function InteractiveLearningApp() {
   }, [selectedFrame, loadAudio]);
 
   const latestFrame = frames[frames.length - 1] ?? null;
-  const totalPages = Math.max(1, Math.ceil(totalFrames / PAGE_SIZE));
-  const effectivePageIndex = pageIndex < 0 ? totalPages - 1 : pageIndex;
   const selectionRange = useMemo(() => {
     if (!selectedFrame || !latestFrame) return null;
     const start = selectionMode === 'range' ? selectedFrame.timestamp : latestFrame.timestamp;
@@ -156,83 +159,112 @@ export function InteractiveLearningApp() {
     setAutoScroll(atEnd);
   };
 
+  const formatTimeWithMs = (ts: number) => {
+    const d = new Date(ts);
+    return `${d.toLocaleTimeString()}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+  };
+
   const rangeLabel = selectionRange
-    ? `${new Date(selectionRange.rangeStart).toLocaleTimeString()} → ${new Date(
-        selectionRange.rangeEnd
-      ).toLocaleTimeString()}`
+    ? selectionMode === 'live'
+      ? formatTimeWithMs(selectionRange.rangeEnd)
+      : `${formatTimeWithMs(selectionRange.rangeStart)} → ${formatTimeWithMs(selectionRange.rangeEnd)}`
     : 'Waiting for audio…';
 
-  const handlePrevPage = () => {
-    if (effectivePageIndex <= 0) return;
-    const nextIndex = Math.max(0, effectivePageIndex - 1);
-    setSelectionMode('range');
-    setPageIndex(nextIndex);
+  // Format: "1.2s audio, 150ms stale" or just stale if no duration
+  const timingLabel = useMemo(() => {
+    if (!selectedFrame) return null;
+    const parts: string[] = [];
+    if (selectedFrame.audioDurationMs !== undefined) {
+      parts.push(`${(selectedFrame.audioDurationMs / 1000).toFixed(1)}s`);
+    }
+    if (selectedFrame.staleAgeMs !== undefined) {
+      parts.push(`+${selectedFrame.staleAgeMs}ms`);
+    }
+    return parts.length > 0 ? parts.join(' ') : null;
+  }, [selectedFrame]);
+
+  const diarizedSegments = useMemo(() => {
+    if (!selectedFrame?.speakers || selectedFrame.speakers.length === 0) {
+      return null;
+    }
+    const speakerIndex = new Map<string, number>();
+    let nextIndex = 1;
+    return selectedFrame.speakers
+      .map(segment => {
+        const key = segment.speaker || 'SPEAKER_00';
+        if (!speakerIndex.has(key)) {
+          speakerIndex.set(key, nextIndex);
+          nextIndex += 1;
+        }
+        const label = `User ${speakerIndex.get(key)}`;
+        const text = segment.text?.trim() ?? '';
+        return { label, text };
+      })
+      .filter(segment => segment.text.length > 0);
+  }, [selectedFrame]);
+
+  const handlePlayPause = (e: ReactMouseEvent) => {
+    e.stopPropagation();
+    const audio = audioRef.current;
+    if (!audio || !audioSrc) return;
+    if (isPlaying) {
+      audio.pause();
+    } else {
+      audio.currentTime = 0;
+      void audio.play();
+    }
   };
 
-  const handleNextPage = () => {
-    if (effectivePageIndex >= totalPages - 1) return;
-    const nextIndex = Math.min(totalPages - 1, effectivePageIndex + 1);
-    setSelectionMode('range');
-    setPageIndex(nextIndex);
-  };
+  // Sync audio element when audioSrc changes
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
 
-  const handleNewestPage = () => {
-    setSelectionMode('live');
-    setPageIndex(-1);
-  };
+    const handlePlay = () => setIsPlaying(true);
+    const handlePause = () => setIsPlaying(false);
+    const handleEnded = () => setIsPlaying(false);
+
+    audio.addEventListener('play', handlePlay);
+    audio.addEventListener('pause', handlePause);
+    audio.addEventListener('ended', handleEnded);
+
+    return () => {
+      audio.removeEventListener('play', handlePlay);
+      audio.removeEventListener('pause', handlePause);
+      audio.removeEventListener('ended', handleEnded);
+    };
+  }, []);
 
   return (
     <div className="h-full w-full bg-slate-950 text-slate-100">
       <div className="flex h-full flex-col">
         <header
-          className="border-b border-slate-800/70 bg-gradient-to-r from-slate-950 via-slate-900/90 to-slate-950 px-3 py-2"
+          className="border-b border-slate-800/70 bg-gradient-to-r from-slate-950 via-slate-900/90 to-slate-950 px-3 py-1.5"
           style={dragStyle}
         >
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-xs font-semibold text-slate-100">
-                Interactive Learning
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-semibold text-slate-100">
+                  {selectionMode === 'live' ? 'Live' : 'Range'}
+                </span>
+                {timingLabel && (
+                  <span className={`text-[9px] ${selectedFrame?.staleAgeMs && selectedFrame.staleAgeMs > 500 ? 'text-amber-400' : 'text-slate-400'}`}>
+                    {timingLabel}
+                  </span>
+                )}
+                {status && <span className="text-[9px] text-amber-300">{status}</span>}
               </div>
-              <div className="text-[10px] text-slate-500">
-                {selectionMode === 'live' ? 'Live' : 'Range'} · Page {effectivePageIndex + 1}/
-                {totalPages} · {rangeLabel}
+              <div className="text-[8px] text-slate-500 truncate">
+                {rangeLabel}
               </div>
             </div>
             <div className="flex items-center gap-2" style={noDragStyle}>
-              {status && <span className="text-[10px] text-amber-300">{status}</span>}
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={handlePrevPage}
-                  className="rounded border border-slate-700 px-2 py-0.5 text-[9px] text-slate-300 hover:border-slate-500 hover:text-slate-100 disabled:opacity-40 disabled:hover:border-slate-700 disabled:hover:text-slate-300"
-                  aria-label="Previous page"
-                  title="Previous"
-                  disabled={effectivePageIndex <= 0}
-                >
-                  Prev
-                </button>
-                <button
-                  onClick={handleNextPage}
-                  className="rounded border border-slate-700 px-2 py-0.5 text-[9px] text-slate-300 hover:border-slate-500 hover:text-slate-100 disabled:opacity-40 disabled:hover:border-slate-700 disabled:hover:text-slate-300"
-                  aria-label="Next page"
-                  title="Next"
-                  disabled={effectivePageIndex >= totalPages - 1}
-                >
-                  Next
-                </button>
-                <button
-                  onClick={handleNewestPage}
-                  className="rounded border border-slate-700 px-2 py-0.5 text-[9px] text-slate-300 hover:border-slate-500 hover:text-slate-100"
-                  aria-label="Newest page"
-                  title="Newest"
-                >
-                  Newest
-                </button>
-              </div>
               <button
                 onClick={async () => {
                   await window.electronAPI?.invoke?.('interactive-learning:close', {});
                 }}
-                className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-700 text-[11px] text-slate-300 hover:border-slate-500 hover:text-slate-100"
+                className="flex h-5 w-5 items-center justify-center rounded-full border border-slate-700 text-[10px] text-slate-300 hover:border-slate-500 hover:text-slate-100"
                 aria-label="Close interactive learning"
                 title="Close"
               >
@@ -243,20 +275,47 @@ export function InteractiveLearningApp() {
         </header>
 
         <main className="flex-1 min-h-0 px-3 py-2">
+          {/* Hidden audio element for playback */}
+          <audio ref={audioRef} src={audioSrc ?? undefined} className="hidden" />
           <div className="flex h-full flex-col rounded-lg border border-slate-800/80 bg-slate-900/60 p-2">
             <div className="flex items-center justify-between gap-2">
               <div className="text-[10px] uppercase tracking-[0.2em] text-slate-500">
                 Annotate
               </div>
-              <audio
-                className="h-5 w-[90px]"
-                controls
-                controlsList="nodownload noplaybackrate"
-                src={audioSrc ?? undefined}
-              />
+              <button
+                onClick={handlePlayPause}
+                disabled={!audioSrc}
+                className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-600 bg-slate-800 text-slate-200 hover:border-slate-500 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
+                title={isPlaying ? 'Pause' : 'Play'}
+              >
+                {isPlaying ? (
+                  <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 24 24">
+                    <rect x="6" y="4" width="4" height="16" />
+                    <rect x="14" y="4" width="4" height="16" />
+                  </svg>
+                ) : (
+                  <svg className="h-3 w-3 ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M8 5v14l11-7z" />
+                  </svg>
+                )}
+              </button>
             </div>
-            <div className="mt-2 flex-1 min-h-0 text-[10px] text-slate-300 whitespace-pre-wrap overflow-y-auto">
-              {selectedFrame?.transcript || 'No transcript available yet.'}
+            <div className="mt-2 flex-1 min-h-0 text-[10px] text-slate-300 overflow-y-auto">
+              {diarizedSegments ? (
+                <div className="space-y-1">
+                  {diarizedSegments.map((segment, idx) => (
+                    <div key={`${segment.label}-${idx}`}>
+                      <span className="font-semibold text-slate-100">{segment.label}:</span>{' '}
+                      <span className="text-slate-200 whitespace-pre-wrap">{segment.text}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="whitespace-pre-wrap">
+                  {selectedFrame?.transcript || 'No transcript available yet.'}
+                </div>
+              )}
             </div>
             <div className="mt-2 flex flex-nowrap gap-2 overflow-x-auto pb-1">
               {TAG_OPTIONS.map(option => (
@@ -277,12 +336,9 @@ export function InteractiveLearningApp() {
         </main>
 
         <footer className="border-t border-slate-800/80 bg-slate-950/80 px-3 py-1.5 h-24">
-          <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.2em] text-slate-500 mb-1">
-            <span>Live Frames</span>
-            {selectionMode === 'range' && selectionRange && (
-              <span className="text-[9px] text-slate-400">Range selected</span>
-            )}
-          </div>
+          {selectionMode === 'range' && selectionRange && (
+            <div className="text-[9px] text-slate-400 mb-1">Range selected</div>
+          )}
           <div
             ref={framesScrollRef}
             className="flex gap-2 overflow-x-auto pb-0.5"
@@ -298,8 +354,12 @@ export function InteractiveLearningApp() {
                     : 'border-slate-800/70 bg-slate-900/60 hover:border-slate-700'
                 }`}
               >
-                <div className="text-[9px] uppercase tracking-[0.2em] text-slate-500">
-                  {new Date(frame.timestamp).toLocaleTimeString()}
+                <div className="flex items-center justify-between text-[9px] uppercase tracking-[0.2em] text-slate-500">
+                  <span>{new Date(frame.timestamp).toLocaleTimeString()}</span>
+                  <span className={frame.staleAgeMs !== undefined && frame.staleAgeMs > 500 ? 'text-amber-400' : 'text-slate-500'}>
+                    {frame.audioDurationMs !== undefined && `${(frame.audioDurationMs / 1000).toFixed(1)}s`}
+                    {frame.staleAgeMs !== undefined && ` +${frame.staleAgeMs}ms`}
+                  </span>
                 </div>
                 <div className="text-[11px] text-slate-200 line-clamp-2">
                   {frame.transcript || 'Transcribing…'}

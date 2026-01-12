@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useVoiceSessionStore } from '../../stores/voiceSessionStore';
+import { sseSubscriptionManager } from '../../hooks/internal/sseSubscriptionManager';
 import { ChatDialog } from '../chat/dialog/ChatDialog';
 import type { ChatUIMode } from '../chat/dialog/types';
 
@@ -62,9 +63,18 @@ export function WindowedChatApp() {
   const [skipIntroPhrase, setSkipIntroPhrase] = useState(false);
   const [summonMessage, setSummonMessage] = useState<string | undefined>();
   const summonMessageDispatchedRef = useRef(false);
+  const sessionIdGeneratedRef = useRef(false); // Track if we've already generated a session ID
 
   // Get store action to queue wake word message
   const queueWakeWordMessage = useVoiceSessionStore(state => state.queueWakeWordMessage);
+
+  useEffect(() => {
+    // Ensure overlay connects to SSE when main window is closed or not syncing.
+    const unsubscribe = sseSubscriptionManager.subscribe(() => {});
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   // Set the pending wake word message in the store when we have both sessionId and summonMessage
   // This triggers the existing dispatch logic in ChatDialog
@@ -73,7 +83,7 @@ export function WindowedChatApp() {
       return;
     }
     summonMessageDispatchedRef.current = true;
-    console.log('[WindowedChat] Setting pending wake word message:', summonMessage);
+    console.log('[WindowedChat] Queueing wake word message for session', sessionId, ':', summonMessage);
     queueWakeWordMessage(sessionId, summonMessage);
   }, [sessionId, summonMessage, queueWakeWordMessage]);
 
@@ -130,16 +140,20 @@ export function WindowedChatApp() {
 
       // If we have a summon message but no session ID, generate one immediately
       // This ensures the message can be queued and dispatched
+      // Use ref to prevent race condition between onInit and getState generating different UUIDs
       let effectiveSessionId = state.sessionId;
-      if (!effectiveSessionId && state.summonMessage) {
+      if (!effectiveSessionId && state.summonMessage && !sessionIdGeneratedRef.current) {
+        sessionIdGeneratedRef.current = true;
         effectiveSessionId = crypto.randomUUID();
         console.log(
-          '[WindowedChat] Generated temporary session ID for summon:',
+          '[WindowedChat] Generated temporary session ID for summon (onInit):',
           effectiveSessionId
         );
         api.updateSession(state.agentId, effectiveSessionId).catch(console.warn);
       }
-      setSessionId(effectiveSessionId);
+      if (effectiveSessionId) {
+        setSessionId(effectiveSessionId);
+      }
 
       if (state.mode) {
         setMode(state.mode);
@@ -152,6 +166,10 @@ export function WindowedChatApp() {
         setSkipIntroPhrase(true);
       }
       if (state.summonMessage) {
+        // Reset dispatch ref when receiving a new summon message via onInit
+        // This handles preloaded window reuse where ref might still be true from previous summon
+        summonMessageDispatchedRef.current = false;
+        sessionIdGeneratedRef.current = false;
         setSummonMessage(state.summonMessage);
       }
     });
@@ -172,10 +190,12 @@ export function WindowedChatApp() {
       }
       
       // If we have a summon message but no session ID, generate one immediately
+      // Use ref to prevent race condition between onInit and getState generating different UUIDs
       let effectiveSessionId = state.sessionId;
-      if (!effectiveSessionId && state.summonMessage && state.agentId) {
-         effectiveSessionId = crypto.randomUUID();
-         console.log(
+      if (!effectiveSessionId && state.summonMessage && state.agentId && !sessionIdGeneratedRef.current) {
+        sessionIdGeneratedRef.current = true;
+        effectiveSessionId = crypto.randomUUID();
+        console.log(
           '[WindowedChat] Generated temporary session ID for summon (getState):',
           effectiveSessionId
         );
@@ -194,6 +214,10 @@ export function WindowedChatApp() {
         setSkipIntroPhrase(true);
       }
       if (state.summonMessage) {
+        // Reset dispatch ref when receiving a new summon message via getState
+        // This handles preloaded window reuse where ref might still be true from previous summon
+        summonMessageDispatchedRef.current = false;
+        sessionIdGeneratedRef.current = false;
         setSummonMessage(state.summonMessage);
       }
     });
@@ -230,9 +254,13 @@ export function WindowedChatApp() {
 
   // Render ChatDialog in windowed mode
   // ChatDialog handles everything - voice, session, tools, avatar vs chat, etc.
+  // Use key based on summonMessage to force remount when summon arrives
+  // This ensures the dispatch effect runs with fresh state
+  const chatKey = summonMessage ? `summon-${summonMessage.slice(0, 20)}` : 'no-summon';
   return (
     <div className="w-full h-full">
       <ChatDialog
+        key={chatKey}
         isOpen={true}
         onClose={handleMinimize}
         agentId={agentId}
@@ -243,6 +271,7 @@ export function WindowedChatApp() {
         hideHeader={true}
         examplePhraseTagFilter={examplePhraseTagFilter}
         skipIntroPhrase={skipIntroPhrase}
+        summonMessage={summonMessage}
         onSessionIdChange={handleSessionIdChange}
       />
     </div>

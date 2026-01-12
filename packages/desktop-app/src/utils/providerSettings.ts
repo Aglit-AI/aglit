@@ -18,6 +18,7 @@ type ProviderSettings = ProviderModelSettings & {
   proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
   interactiveLearningEnabled?: boolean;
+  interactiveLearningDiarizationEnabled?: boolean;
 };
 
 const DEFAULT_PROVIDER: Provider = 'gemini';
@@ -157,6 +158,8 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       const wakeWordSummonEnabled = response.settings.wakeWordSummonEnabled === true;
       const interactiveLearningEnabled =
         response.settings.interactiveLearningEnabled === true;
+      const interactiveLearningDiarizationEnabled =
+        response.settings.interactiveLearningDiarizationEnabled === true;
 
       return {
         chatProvider: normalized,
@@ -169,6 +172,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         proactiveAgentModeEnabled,
         wakeWordSummonEnabled,
         interactiveLearningEnabled,
+        interactiveLearningDiarizationEnabled,
       };
     }
   } catch (error) {
@@ -184,5 +188,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     proactiveAgentModeEnabled: false,
     wakeWordSummonEnabled: false,
     interactiveLearningEnabled: false,
+    interactiveLearningDiarizationEnabled: false,
   };
 }

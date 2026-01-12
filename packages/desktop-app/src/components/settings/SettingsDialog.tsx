@@ -79,6 +79,8 @@ export const SettingsDialog = memo(function SettingsDialog({
     setWakeWordSummonEnabled,
     interactiveLearningEnabled,
     setInteractiveLearningEnabled,
+    interactiveLearningDiarizationEnabled,
+    setInteractiveLearningDiarizationEnabled,
     ttsModel,
   } = useProviderSettingsStore();
 
@@ -505,7 +507,17 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
     const result = await requireTouchId(reason);
     if (!result.success) {
-      alert('Touch ID is required to change system model settings.');
+      // If not supported on this device, allow through
+      if (!result.supported) {
+        return true;
+      }
+      // User cancelled the authentication prompt
+      if (result.error?.toLowerCase().includes('cancel')) {
+        return false;
+      }
+      // Some other error occurred - show it to the user
+      const errorMsg = result.error || 'Authentication failed';
+      alert(`Authentication required: ${errorMsg}`);
       return false;
     }
     return true;
@@ -927,44 +939,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                   </div>
                 </div>
 
-                {/* Proactive Agent Mode Card */}
-                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-                  <div className="flex items-center gap-2.5 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
-                      <Sparkles size={16} className="text-amber-400" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">
-                        {t('settings.proactiveAgentMode')}
-                      </p>
-                      <p className="text-[11px] text-slate-400">
-                        {t('settings.proactiveAgentModeDescription')}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex-1">
-                      <p className="text-[11px] text-amber-300">
-                        {t('settings.proactiveAgentModeWarning')}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setProactiveAgentModeEnabled(!proactiveAgentModeEnabled)}
-                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                        proactiveAgentModeEnabled ? 'bg-amber-500' : 'bg-slate-600/50'
-                      }`}
-                      title={t('settings.proactiveAgentModeDescription')}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                          proactiveAgentModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-
                 {/* Wake Word Summon Card */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">
@@ -1377,6 +1351,78 @@ export const SettingsDialog = memo(function SettingsDialog({
                   >
                     Open Review Window
                   </button>
+                </div>
+
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-medium text-amber-100">
+                          Diarization
+                        </p>
+                        <span className="rounded-full border border-amber-400/50 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-200">
+                          Experimental
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-amber-200/80">
+                        Splits speakers in Interactive Learning. This is experimental and can make
+                        voice transcription extremely slow.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInteractiveLearningDiarizationEnabled(
+                          !interactiveLearningDiarizationEnabled
+                        )
+                      }
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                        ${interactiveLearningDiarizationEnabled ? 'bg-amber-500' : 'bg-slate-600/50'}`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          interactiveLearningDiarizationEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
+                      <Sparkles size={16} className="text-amber-400" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settings.proactiveAgentMode')}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {t('settings.proactiveAgentModeDescription')}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex-1">
+                      <p className="text-[11px] text-amber-300">
+                        {t('settings.proactiveAgentModeWarning')}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setProactiveAgentModeEnabled(!proactiveAgentModeEnabled)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                        proactiveAgentModeEnabled ? 'bg-amber-500' : 'bg-slate-600/50'
+                      }`}
+                      title={t('settings.proactiveAgentModeDescription')}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          proactiveAgentModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

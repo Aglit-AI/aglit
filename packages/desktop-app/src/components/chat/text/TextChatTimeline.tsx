@@ -601,7 +601,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
   // Store reads - session data
   // ============================================================================
-  const storeConversation = useSessionConversationStore(state => state.getConversation(sessionId));
+  // Use stable selector to get the function, then call it in useMemo
+  // This ensures proper Zustand subscription and re-renders on store updates
+  const getConversation = useSessionConversationStore(state => state.getConversation);
+  const storeConversation = useMemo(
+    () => (sessionId ? getConversation(sessionId) : null),
+    [sessionId, getConversation]
+  );
 
   // Use sessionProp if provided (for backward compatibility), otherwise use store
   const session = useMemo((): SessionConversation => {

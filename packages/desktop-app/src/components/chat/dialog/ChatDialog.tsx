@@ -446,6 +446,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     examplePhraseTagFilter = null,
     skipAutoOverlay = false,
     skipIntroPhrase = false,
+    summonMessage,
     onModeChange,
     initialActiveStreamId = null,
   } = props;
@@ -475,6 +476,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleApproveTool,
     handleRejectTool,
     handleSendMessage,
+    sendTextMessage,
     sendVoiceMessage,
     handleExamplePhraseClick,
     resetAndClose,
@@ -1011,7 +1013,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const fallbackVoiceSessionId = useMemo(() => crypto.randomUUID(), []);
 
   // Effective session ID for voice recording - MUST always have a value
-  const voiceSessionId = currentSession?.id ?? sessionId ?? fallbackVoiceSessionId;
+  // Include initialSession?.id for windowed chat where only initialSession is passed
+  const voiceSessionId = currentSession?.id ?? sessionId ?? initialSession?.id ?? fallbackVoiceSessionId;
   const voiceServerLoopEnabled = ENABLE_VOICE_SERVER_LOOP;
 
   // Selected audio input device for voice recording
@@ -1403,6 +1406,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // ChatDialog listens and handles them, then clears the trigger.
   // ============================================================================
   const voiceSessionState = useVoiceSession(voiceSessionId ?? '');
+
+  // Direct selector for pending wake word message - ensures re-render when message changes
+  const pendingWakeWordMessageDirect = useVoiceSessionStore(
+    state => state.sessions[voiceSessionId ?? '']?.pendingWakeWordMessage ?? null
+  );
 
   // Handle stream click trigger from VoiceChatContainer
   useEffect(() => {
@@ -1913,16 +1921,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     examplePhrases,
   ]);
 
-  const sessionForTimeline = useMemo(
-    () =>
+  const sessionForTimeline = useMemo(() => {
+    // Prefer the session with more messages/data to handle race conditions
+    // where store updates arrive before local state updates
+    const currentMsgCount = currentSession?.messages?.length ?? 0;
+    const storeMsgCount = conversationFromStore?.messages?.length ?? 0;
+    const currentToolCount = currentSession?.toolExecutions?.length ?? 0;
+    const storeToolCount = conversationFromStore?.toolExecutions?.length ?? 0;
+
+    // Use store data if it has more content, otherwise prefer local state
+    if (conversationFromStore && (storeMsgCount + storeToolCount) > (currentMsgCount + currentToolCount)) {
+      return conversationFromStore;
+    }
+
+    return (
       currentSession ??
       conversationFromStore ??
       createPlaceholderSession({
         agentId,
         agentName: resolvedAgentName,
-      }),
-    [agentId, conversationFromStore, currentSession, resolvedAgentName]
-  );
+      })
+    );
+  }, [agentId, conversationFromStore, currentSession, resolvedAgentName]);
 
   const agentVersion = useMemo(() => {
     if (agent?.version != null) return agent.version;
@@ -2054,8 +2074,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // But if we ARE the overlay window (windowed=true), we should dispatch
     if (avatarOverlayActive && !windowed) return;
 
-    const pendingMessage = voiceSessionState.pendingWakeWordMessage;
+    // Use direct selector for more reliable reactivity
+    const pendingMessage = pendingWakeWordMessageDirect;
     if (!voiceSessionId || !pendingMessage) return;
+
+    console.log(`[ChatDialog] Store-based wake word dispatch firing: "${pendingMessage}"`);
     const trimmed = pendingMessage.trim();
     if (!trimmed) {
       clearWakeWordMessage(voiceSessionId);
@@ -2081,11 +2104,57 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     avatarOverlayActive,
     windowed,
     voiceSessionId,
-    voiceSessionState.pendingWakeWordMessage,
+    pendingWakeWordMessageDirect,
     clearWakeWordMessage,
     isVoiceMode,
     sendVoiceMessage,
   ]);
+
+  // Handle summonMessage prop directly (bypasses store for reliability in windowed mode)
+  // Track which session+message combo was dispatched to handle HMR and window reuse
+  const dispatchedSummonKeyRef = useRef<string | null>(null);
+  // Use ref for sendVoiceMessage to avoid effect re-runs when function reference changes
+  const sendVoiceMessageRef = useRef(sendVoiceMessage);
+  const sendTextMessageRef = useRef(sendTextMessage);
+  sendVoiceMessageRef.current = sendVoiceMessage;
+  sendTextMessageRef.current = sendTextMessage;
+
+  useEffect(() => {
+    // Only dispatch in windowed mode with a summonMessage
+    if (!windowed || !summonMessage) return;
+
+    const trimmed = summonMessage.trim();
+    if (!trimmed) return;
+
+    // Create a unique key for this session + message combo
+    const summonKey = `${voiceSessionId}:${trimmed}`;
+
+    // Skip if this exact session+message was already dispatched
+    if (dispatchedSummonKeyRef.current === summonKey) {
+      return;
+    }
+
+    // Mark this session+message as dispatched
+    dispatchedSummonKeyRef.current = summonKey;
+
+    console.log(`[ChatDialog] Dispatching summon: "${trimmed}", session=${voiceSessionId}, voiceMode=${isVoiceMode}`);
+
+    if (isVoiceMode) {
+      if (lastUserMessageTimerRef.current) {
+        clearTimeout(lastUserMessageTimerRef.current);
+      }
+      setLastUserMessage(trimmed);
+      lastUserMessageTimerRef.current = setTimeout(() => {
+        setLastUserMessage(null);
+      }, 5000);
+    }
+
+    // Send via HTTP API using ref to avoid dependency on sendVoiceMessage
+    const sendFn = isVoiceMode ? sendVoiceMessageRef.current : sendTextMessageRef.current;
+    sendFn(trimmed)
+      .then(() => console.log(`[ChatDialog] sendSummonMessage completed`))
+      .catch((err) => console.error(`[ChatDialog] sendSummonMessage failed:`, err));
+  }, [windowed, summonMessage, voiceSessionId, isVoiceMode]);
 
   const handleAvatarApproveTool = useCallback(() => {
     if (!effectivePendingApproval) {

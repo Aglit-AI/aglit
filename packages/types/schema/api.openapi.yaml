@@ -497,6 +497,8 @@ paths:
                         type: boolean
                       interactiveLearningEnabled:
                         type: boolean
+                      interactiveLearningDiarizationEnabled:
+                        type: boolean
 
     put:
       operationId: updateSystemSettings
@@ -517,6 +519,8 @@ paths:
                 wakeWordSummonEnabled:
                   type: boolean
                 interactiveLearningEnabled:
+                  type: boolean
+                interactiveLearningDiarizationEnabled:
                   type: boolean
                 providerSettings:
                   type: object
@@ -542,6 +546,8 @@ paths:
                       wakeWordSummonEnabled:
                         type: boolean
                       interactiveLearningEnabled:
+                        type: boolean
+                      interactiveLearningDiarizationEnabled:
                         type: boolean
                       providerSettings:
                         type: object
@@ -666,6 +672,8 @@ paths:
                         type: boolean
                       interactiveLearningEnabled:
                         type: boolean
+                      interactiveLearningDiarizationEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -709,6 +717,8 @@ paths:
                       wakeWordSummonEnabled:
                         type: boolean
                       interactiveLearningEnabled:
+                        type: boolean
+                      interactiveLearningDiarizationEnabled:
                         type: boolean
                       updatedAt:
                         type: string
@@ -5363,6 +5373,8 @@ components:
         wakeWordSummonEnabled:
           type: boolean
         interactiveLearningEnabled:
+          type: boolean
+        interactiveLearningDiarizationEnabled:
           type: boolean
         notifications:
           type: object

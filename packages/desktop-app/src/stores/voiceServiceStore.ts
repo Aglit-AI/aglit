@@ -68,6 +68,7 @@ interface VoiceServiceState {
 
   // Settings
   interactiveLearningEnabled: boolean;
+  interactiveLearningDiarizationEnabled: boolean;
   sampleRate: number;
 
   // Actions
@@ -82,6 +83,7 @@ interface VoiceServiceState {
   sendTextMessage: (text: string, agentId: string, sessionId: string) => void;
   setTTSPlaying: (playing: boolean) => void;
   setInteractiveLearningEnabled: (enabled: boolean) => void;
+  setInteractiveLearningDiarizationEnabled: (enabled: boolean) => void;
 
   // Connection reason management - auto connects/disconnects based on active reasons
   registerConnectionReason: (reason: ConnectionReason) => void;
@@ -256,6 +258,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     activeSessionId: null,
     subscriptions: new Map(),
     interactiveLearningEnabled: false,
+    interactiveLearningDiarizationEnabled: false,
     sampleRate: 16000,
 
     // Internal refs (not reactive)
@@ -343,6 +346,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               wakeWords: uniqueWakeWords,
               serverLoop: primarySub.serverLoop,
               interactiveLearningEnabled: state.interactiveLearningEnabled,
+              diarize: state.interactiveLearningDiarizationEnabled,
               sampleRate: state.sampleRate,
             }));
           }
@@ -392,17 +396,29 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           console.log('🎤 [VoiceService] WebSocket closed:', event.code);
           set({ connectionState: 'disconnected', _ws: null });
 
+          const currentState = get();
+
           // Server close codes 4000-4001 indicate intentional replacement:
           // - 4000: Connection replaced by new connection with same sessionId
           // - 4001: Wake-word-listener closed because voice session took priority
-          // Do NOT reconnect in these cases - it would cause an infinite loop.
+          // Use a longer delay before reconnecting to avoid fighting with the active session.
+          // After 5 seconds, the voice session is likely done or stable.
           if (event.code === 4000 || event.code === 4001) {
-            console.log(`🎤 [VoiceService] Connection closed by server (code ${event.code}), not reconnecting`);
-            set({ _shouldReconnect: false });
+            // Only reconnect if we still have connection reasons (e.g., wake word listener)
+            if (currentState.connectionReasons.size > 0) {
+              console.log(`🎤 [VoiceService] Connection closed by server (code ${event.code}), will retry in 5s`);
+              const timeout = setTimeout(() => {
+                const state = get();
+                // Only reconnect if still disconnected and have reasons
+                if (state.connectionState === 'disconnected' && state.connectionReasons.size > 0) {
+                  get().connect();
+                }
+              }, 5000); // 5 second delay to let voice session stabilize
+              set({ _reconnectTimeout: timeout });
+            }
             return;
           }
 
-          const currentState = get();
           if (currentState._shouldReconnect && currentState._reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             set({ _reconnectAttempts: currentState._reconnectAttempts + 1 });
             const timeout = setTimeout(() => {
@@ -693,6 +709,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           wakeWords: uniqueWakeWords,
           serverLoop: primarySub.serverLoop,
           interactiveLearningEnabled: state.interactiveLearningEnabled,
+          diarize: state.interactiveLearningDiarizationEnabled,
           sampleRate: state.sampleRate,
         }));
       }
@@ -733,6 +750,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           wakeWords: sub.wakeWords,
           serverLoop: sub.serverLoop,
           interactiveLearningEnabled: state.interactiveLearningEnabled,
+          diarize: state.interactiveLearningDiarizationEnabled,
           sampleRate: state.sampleRate,
         }));
       }
@@ -791,6 +809,36 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
     setInteractiveLearningEnabled: (enabled: boolean) => {
       set({ interactiveLearningEnabled: enabled });
+    },
+
+    setInteractiveLearningDiarizationEnabled: (enabled: boolean) => {
+      set({ interactiveLearningDiarizationEnabled: enabled });
+      const state = get();
+      const ws = state._ws;
+      if (!ws || ws.readyState !== WebSocket.OPEN || state.subscriptions.size === 0) {
+        return;
+      }
+
+      const allWakeWords = Array.from(state.subscriptions.values()).flatMap(sub => sub.wakeWords);
+      const uniqueWakeWords = [...new Set(allWakeWords)];
+      const primarySub = Array.from(state.subscriptions.values()).find(s => s.serverLoop)
+        || state.subscriptions.values().next().value;
+
+      if (!primarySub) {
+        return;
+      }
+
+      ws.send(JSON.stringify({
+        type: 'config',
+        sessionId: primarySub.sessionId,
+        agentId: primarySub.agentId,
+        agentName: primarySub.agentName,
+        wakeWords: uniqueWakeWords,
+        serverLoop: primarySub.serverLoop,
+        interactiveLearningEnabled: state.interactiveLearningEnabled,
+        diarize: enabled,
+        sampleRate: state.sampleRate,
+      }));
     },
 
     clearActiveAgent: () => {

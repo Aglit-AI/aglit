@@ -447,6 +447,7 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
     },
 
     queueWakeWordMessage: (sessionId, message) => {
+      console.log(`[VoiceSessionStore] Queueing wake word message for session ${sessionId}: "${message}"`);
       set(store => ({
         sessions: {
           ...store.sessions,
@@ -456,6 +457,9 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
           },
         },
       }));
+      // Verify it was set
+      const state = get();
+      console.log(`[VoiceSessionStore] After queue, session ${sessionId} pending: ${state.sessions[sessionId]?.pendingWakeWordMessage ?? 'null'}`);
     },
 
     clearSummonGreeting: sessionId => {

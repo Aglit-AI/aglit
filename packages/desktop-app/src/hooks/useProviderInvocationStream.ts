@@ -76,9 +76,23 @@ export async function streamProviderInvocation(
     const streamId = crypto.randomUUID();
     notifyStart(streamId);
 
+    let loggedCount = 0;
     const listener = (payload: any) => {
       try {
         const event = typeof payload === 'string' ? JSON.parse(payload) : payload;
+        if (
+          typeof window !== 'undefined' &&
+          (window as any).avatarOverlayAPI &&
+          loggedCount < 5
+        ) {
+          loggedCount += 1;
+          console.log('[ProviderInvocationStream] Overlay event', {
+            type:
+              event && typeof event === 'object'
+                ? (event as { type?: string }).type
+                : undefined,
+          });
+        }
         onEvent(event);
       } catch (error) {
         console.warn('⚠️ [ProviderInvocationStream] IPC event parse failed:', error);

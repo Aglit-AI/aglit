@@ -120,6 +120,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     const totalStart = performance.now();
     this.checkMacOS();
     this.validateArgs(args);
+    const skipFocus = Boolean((args as { skipFocus?: boolean })?.skipFocus);
 
     // Auto-generate session context if not provided
     const normalizedContext = this.normalizeContext(context);
@@ -198,6 +199,7 @@ export class DesktopViewTool extends BaseDesktopTool {
             appId,
             appName,
             window,
+            skipFocus,
           });
           console.log(`[Perf] prepareWindowForCapture took ${(performance.now() - prepareStart).toFixed(0)}ms`);
 
@@ -452,6 +454,7 @@ export class DesktopViewTool extends BaseDesktopTool {
           bounds: frame.bounds,
           reusedFromLiveStream: true,
           screenshotPath: frame.screenshotPath ?? null,
+          visionMs: 0,
         })),
         reusedFromLiveStream: true,
         timestamp: timestampIso,
@@ -459,6 +462,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         visualTarget: 'desktop',
         appId: 'desktop',
         desktopAppleBundleId: 'desktop',
+        visionTotalMs: 0,
       };
 
       const displayIds = reusedFrames
@@ -563,7 +567,10 @@ export class DesktopViewTool extends BaseDesktopTool {
         screenshotSessionAssetUri?: string;
       };
       vision?: ScreenVisionAttachment;
+      visionMs?: number;
     }>;
+
+    let totalVisionMs = 0;
 
     for (const display of displays) {
       try {
@@ -577,6 +584,7 @@ export class DesktopViewTool extends BaseDesktopTool {
           console.log(`[Perf] captureDisplayScreenshot took ${captureMs.toFixed(0)}ms`);
         }
         const visionStart = performance.now();
+        const targetWidth = Math.min(1920, display.bounds.width || 1920);
         const vision = await this.generateVisionIndex({
           screenshotPath: capture.screenshotPath,
           artifactPath: capture.artifactPath,
@@ -584,8 +592,10 @@ export class DesktopViewTool extends BaseDesktopTool {
             displayId: display.id,
             bounds: display.bounds,
           },
+          downscaleWidth: targetWidth > 0 ? targetWidth : undefined,
         });
         const visionMs = performance.now() - visionStart;
+        totalVisionMs += visionMs;
         if (visionMs > 500) {
           console.log(`[Perf] generateVisionIndex took ${visionMs.toFixed(0)}ms`);
         }
@@ -602,6 +612,7 @@ export class DesktopViewTool extends BaseDesktopTool {
             screenshotSessionAssetUri: capture.screenshotSessionAssetUri,
           },
           vision: vision ?? undefined,
+          visionMs: Number.isFinite(visionMs) ? Math.round(visionMs) : undefined,
         });
       } catch (error: any) {
         return this.formatErrorResult(
@@ -654,6 +665,7 @@ export class DesktopViewTool extends BaseDesktopTool {
           vision: capture.vision
             ? this.formatVisionPayload(capture.vision)
             : null,
+          visionMs: capture.visionMs,
         })),
         format,
         timestamp: timestampIso,
@@ -661,6 +673,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         visualTarget: 'desktop',
         appId: 'desktop',
         desktopAppleBundleId: 'desktop',
+        visionTotalMs: Number.isFinite(totalVisionMs) ? Math.round(totalVisionMs) : undefined,
         ...(primaryDisplayId !== undefined
           ? { displayId: primaryDisplayId, screenId: primaryDisplayId }
           : {}),
@@ -694,6 +707,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       displayIds,
       appId: 'desktop',
       desktopAppleBundleId: 'desktop',
+      visionTotalMs: Number.isFinite(totalVisionMs) ? Math.round(totalVisionMs) : undefined,
     };
     if (primaryDisplayId !== undefined) {
       finalMeta.displayId = primaryDisplayId;
@@ -1118,6 +1132,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     appId,
     appName,
     window,
+    skipFocus,
   }: {
     appId: string;
     appName?: string | null;
@@ -1126,25 +1141,34 @@ export class DesktopViewTool extends BaseDesktopTool {
       ownerName?: string;
       bounds?: { x: number; y: number; width: number; height: number };
     };
+    skipFocus?: boolean;
   }): Promise<void> {
     if (!window || typeof window.id !== 'number') {
       return;
     }
 
-    try {
-      await this.desktopService.focusWindow(appId, window.id, window.ownerName || appName || appId);
-    } catch (error: any) {
-      console.warn(
-        `⚠️ [DesktopView] Failed to focus window ${window.id} for ${appId}:`,
-        error?.message || error
-      );
+    if (!skipFocus) {
+      try {
+        await this.desktopService.focusWindow(
+          appId,
+          window.id,
+          window.ownerName || appName || appId
+        );
+      } catch (error: any) {
+        console.warn(
+          `⚠️ [DesktopView] Failed to focus window ${window.id} for ${appId}:`,
+          error?.message || error
+        );
+      }
     }
 
     // Note: We intentionally do NOT resize/reposition windows here.
     // View Application should capture windows as-is without modifying their state.
 
     // Allow the OS a brief moment to settle after focus before capture
-    await new Promise(resolve => setTimeout(resolve, 80));
+    if (!skipFocus) {
+      await new Promise(resolve => setTimeout(resolve, 80));
+    }
   }
 
   private async annotateLiveStreams(
@@ -1265,6 +1289,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       screenshotPath: string;
       artifactPath: string;
       metadata?: Record<string, unknown>;
+      downscaleWidth?: number | null;
     },
     options?: { defer?: boolean }
   ): Promise<ScreenVisionAttachment> {
@@ -1297,6 +1322,7 @@ export class DesktopViewTool extends BaseDesktopTool {
           imagePath: params.screenshotPath,
           outputDir: params.artifactPath,
           metadata: params.metadata,
+          downscaleWidth: params.downscaleWidth,
         });
         if (!result) {
           return null;

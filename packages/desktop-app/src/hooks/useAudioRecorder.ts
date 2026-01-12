@@ -253,6 +253,9 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   const interactiveLearningEnabled = useProviderSettingsStore(
     state => state.interactiveLearningEnabled
   );
+  const interactiveLearningDiarizationEnabled = useProviderSettingsStore(
+    state => state.interactiveLearningDiarizationEnabled
+  );
 
   // Refs for cleanup
   const wsRef = useRef<WebSocket | null>(null);
@@ -297,6 +300,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     enableIntentClassification,
     serverLoop,
     interactiveLearningEnabled,
+    interactiveLearningDiarizationEnabled,
   });
   // Keep refs updated with latest values
   configRef.current = {
@@ -309,6 +313,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     enableIntentClassification,
     serverLoop,
     interactiveLearningEnabled,
+    interactiveLearningDiarizationEnabled,
   };
   // Track if E2E encryption is enabled for this session
   const e2eEnabledRef = useRef<boolean>(false);
@@ -405,6 +410,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         wakeWords,
         introViaClient: true,
         interactiveLearningEnabled,
+        diarize: interactiveLearningDiarizationEnabled,
       })
     );
   }, [
@@ -417,6 +423,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     serverLoop,
     wakeWords,
     interactiveLearningEnabled,
+    interactiveLearningDiarizationEnabled,
   ]);
 
   // Log helper
@@ -912,6 +919,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
           wakeWords: cfg.wakeWords,
           introViaClient: true,
           interactiveLearningEnabled: cfg.interactiveLearningEnabled,
+          diarize: cfg.interactiveLearningDiarizationEnabled,
         })
       );
 

@@ -184,6 +184,7 @@ export default defineConfig(async ({ mode }) => {
           'screen-overlay': path.resolve(__dirname, 'screen-overlay.html'),
           'stream-dock': path.resolve(__dirname, 'stream-dock.html'),
           'interactive-learning': path.resolve(__dirname, 'interactive-learning.html'),
+          'proactive-learning': path.resolve(__dirname, 'proactive-learning.html'),
         },
         output: {
           // Obfuscate chunk names in production

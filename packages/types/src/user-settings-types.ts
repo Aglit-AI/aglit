@@ -16,5 +16,6 @@ export interface UpdateUserSettingsRequest {
   proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
   interactiveLearningEnabled?: boolean;
+  interactiveLearningDiarizationEnabled?: boolean;
   providerSettings?: NullableProviderModelSettings;
 }

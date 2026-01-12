@@ -104,6 +104,8 @@
                         type: boolean
                       interactiveLearningEnabled:
                         type: boolean
+                      interactiveLearningDiarizationEnabled:
+                        type: boolean
 
     put:
       operationId: updateSystemSettings
@@ -124,6 +126,8 @@
                 wakeWordSummonEnabled:
                   type: boolean
                 interactiveLearningEnabled:
+                  type: boolean
+                interactiveLearningDiarizationEnabled:
                   type: boolean
                 providerSettings:
                   type: object
@@ -149,6 +153,8 @@
                       wakeWordSummonEnabled:
                         type: boolean
                       interactiveLearningEnabled:
+                        type: boolean
+                      interactiveLearningDiarizationEnabled:
                         type: boolean
                       providerSettings:
                         type: object
@@ -273,6 +279,8 @@
                         type: boolean
                       interactiveLearningEnabled:
                         type: boolean
+                      interactiveLearningDiarizationEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -316,6 +324,8 @@
                       wakeWordSummonEnabled:
                         type: boolean
                       interactiveLearningEnabled:
+                        type: boolean
+                      interactiveLearningDiarizationEnabled:
                         type: boolean
                       updatedAt:
                         type: string

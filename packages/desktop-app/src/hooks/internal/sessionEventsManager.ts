@@ -335,7 +335,7 @@ class SessionEventsManager {
    */
   async subscribeToSession(sessionId: string, agentId: string): Promise<void> {
     // Already subscribed
-    if (this.subscriptions.has(sessionId)) {
+    if (this.subscriptions.has(sessionId) || this.electronUnsubscribes.has(sessionId)) {
       sessionEventsDebugLog(
         `📡 [SessionEventsManager] Already subscribed to session: ${sessionId}`
       );
@@ -714,25 +714,37 @@ class SessionEventsManager {
         : undefined;
     const isOverlay =
       typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
-    if (
-      isOverlay &&
-      (normalizedType === 'live_stream_event' || normalizedType === 'live_stream_snapshot')
-    ) {
-      const payload = (event as Record<string, unknown>).event;
-      const streamId =
-        payload && typeof payload === 'object'
-          ? ((payload as Record<string, unknown>).streamId as string | undefined)
-          : undefined;
-      const frameCount =
-        payload && typeof payload === 'object'
-          ? ((payload as Record<string, unknown>).frames as unknown[])
-          : undefined;
-      console.log('[SessionEventsManager] Overlay event', {
-        sessionId,
-        type: normalizedType,
-        streamId,
-        frames: Array.isArray(frameCount) ? frameCount.length : undefined,
-      });
+    if (isOverlay) {
+      if (normalizedType === 'live_stream_event' || normalizedType === 'live_stream_snapshot') {
+        const payload = (event as Record<string, unknown>).event;
+        const streamId =
+          payload && typeof payload === 'object'
+            ? ((payload as Record<string, unknown>).streamId as string | undefined)
+            : undefined;
+        const frameCount =
+          payload && typeof payload === 'object'
+            ? ((payload as Record<string, unknown>).frames as unknown[])
+            : undefined;
+        console.log('[SessionEventsManager] Overlay event', {
+          sessionId,
+          type: normalizedType,
+          streamId,
+          frames: Array.isArray(frameCount) ? frameCount.length : undefined,
+        });
+      } else if (
+        normalizedType === 'message_added' ||
+        normalizedType === 'text_delta' ||
+        normalizedType === 'message_stream_end' ||
+        normalizedType === 'session_stop' ||
+        normalizedType === 'session_finalized' ||
+        normalizedType === 'provider_error' ||
+        normalizedType === 'provider_quota_exceeded'
+      ) {
+        console.log('[SessionEventsManager] Overlay message event', {
+          sessionId,
+          type: normalizedType,
+        });
+      }
     }
 
     // Handle completion or explicit stop - unsubscribe but keep events for replay

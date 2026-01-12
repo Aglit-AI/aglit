@@ -16,6 +16,7 @@ import {
   synthesizeToFile,
   KokoroLangCode,
 } from '../tool/first-party-providers/system/tools/kokoro-bridge';
+import { substituteVariables } from '../tool/first-party-providers/system/tools/avatar-tool';
 import { ROOT_AGENT_FILLER_PHRASES } from '../agent/system/root-agent';
 import { container } from 'tsyringe';
 
@@ -301,8 +302,15 @@ class VoiceTTSService {
       }
 
       try {
+        let processedText = item.text;
+        try {
+          processedText = await substituteVariables(item.text);
+        } catch (error) {
+          ttsLog(`⚠️ [TTS] Failed to substitute variables: ${error}`);
+        }
+
         // Strip parentheticals before TTS
-        const cleanedText = stripParentheticals(item.text);
+        const cleanedText = stripParentheticals(processedText);
         if (!cleanedText) {
           item.resolve();
           continue;

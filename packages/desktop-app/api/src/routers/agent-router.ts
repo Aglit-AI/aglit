@@ -182,6 +182,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         ]);
         await fs.mkdir(sessionPath, { recursive: true });
 
+        // Create empty conversation.jsonl so the session is recognized as valid
+        const conversationPath = path.join(sessionPath, 'conversation.jsonl');
+        await fs.writeFile(conversationPath, '', 'utf-8');
+
         const sessionConfigPath = path.join(sessionPath, 'session-config.json');
         const now = new Date().toISOString();
         const sessionConfig = {

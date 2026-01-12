@@ -50,6 +50,11 @@ export interface SystemSettings {
    * Default: false
    */
   interactiveLearningEnabled?: boolean;
+  /**
+   * When enabled, interactive learning uses diarization for voice processing.
+   * Default: false
+   */
+  interactiveLearningDiarizationEnabled?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   updatedAt?: string;
@@ -207,6 +212,15 @@ export class SystemSettingsService {
     return setting === true;
   }
 
+  /**
+   * Check if interactive learning diarization is enabled.
+   * Default: false
+   */
+  async isInteractiveLearningDiarizationEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('interactiveLearningDiarizationEnabled');
+    return setting === true;
+  }
+
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
 
@@ -328,6 +342,11 @@ export class SystemSettingsService {
       result.interactiveLearningEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
+    if ('interactiveLearningDiarizationEnabled' in updates) {
+      const val = updates.interactiveLearningDiarizationEnabled;
+      result.interactiveLearningDiarizationEnabled = typeof val === 'boolean' ? val : undefined;
+    }
+
     if ('wakeWordSummonEnabled' in updates) {
       const val = updates.wakeWordSummonEnabled;
       result.wakeWordSummonEnabled = typeof val === 'boolean' ? val : undefined;
@@ -387,6 +406,15 @@ export class SystemSettingsService {
         result.interactiveLearningEnabled = result.interactiveLearningEnabled === true;
       } else {
         result.interactiveLearningEnabled = undefined;
+      }
+    }
+
+    if ('interactiveLearningDiarizationEnabled' in result) {
+      if (typeof result.interactiveLearningDiarizationEnabled === 'boolean') {
+        result.interactiveLearningDiarizationEnabled =
+          result.interactiveLearningDiarizationEnabled === true;
+      } else {
+        result.interactiveLearningDiarizationEnabled = undefined;
       }
     }
 

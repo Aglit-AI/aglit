@@ -215,10 +215,10 @@ class KokoroServer {
   /** Cached keepalive audio path - generated once, reused for all keepalives */
   private static keepaliveAudioPath: string | null = null;
 
-  // Keepalive interval (30 seconds) - JIT cache evicts quickly, need frequent warmup
-  private static readonly KEEPALIVE_INTERVAL_MS = 30000;
-  // Only send keepalive if no synthesis in last 25 seconds
-  private static readonly KEEPALIVE_IDLE_THRESHOLD_MS = 25000;
+  // Keepalive interval (60 seconds)
+  private static readonly KEEPALIVE_INTERVAL_MS = 60000;
+  // Only send keepalive if no synthesis in last 55 seconds
+  private static readonly KEEPALIVE_IDLE_THRESHOLD_MS = 55000;
 
   async start(): Promise<void> {
     if (this.startPromise) {
@@ -405,8 +405,6 @@ class KokoroServer {
     this.keepaliveInterval = setInterval(() => {
       this.sendKeepalive();
     }, KokoroServer.KEEPALIVE_INTERVAL_MS);
-
-    console.log('🔊 [KokoroServer] Keepalive timer started (60s interval)');
   }
 
   /**

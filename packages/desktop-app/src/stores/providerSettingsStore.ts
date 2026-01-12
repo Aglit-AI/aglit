@@ -47,6 +47,7 @@ interface ProviderSettingsState {
 
   // Interactive learning (voice annotation window)
   interactiveLearningEnabled: boolean;
+  interactiveLearningDiarizationEnabled: boolean;
 
   // Preferred UI mode (text or voice) - persisted preference
   preferredUIMode: 'text' | 'voice';
@@ -77,6 +78,8 @@ interface ProviderSettingsState {
 
   /** Update interactive learning setting */
   setInteractiveLearningEnabled: (enabled: boolean) => Promise<void>;
+  /** Update interactive learning diarization setting */
+  setInteractiveLearningDiarizationEnabled: (enabled: boolean) => Promise<void>;
 
   /** Update preferred UI mode setting */
   setPreferredUIMode: (mode: 'text' | 'voice') => Promise<void>;
@@ -93,6 +96,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'setProactiveAgentModeEnabled',
       'setWakeWordSummonEnabled',
       'setInteractiveLearningEnabled',
+      'setInteractiveLearningDiarizationEnabled',
       'setPreferredUIMode',
       'isLoading',
       'error',
@@ -138,6 +142,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 
     // Interactive learning - default off
     interactiveLearningEnabled: false,
+    interactiveLearningDiarizationEnabled: false,
 
     // Preferred UI mode - default to voice mode
     preferredUIMode: 'voice',
@@ -185,6 +190,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           wakeWordSummonEnabled: (settings as any).wakeWordSummonEnabled ?? false,
           // Interactive learning setting
           interactiveLearningEnabled: (settings as any).interactiveLearningEnabled ?? false,
+          interactiveLearningDiarizationEnabled:
+            (settings as any).interactiveLearningDiarizationEnabled ?? false,
           // Preferred UI mode setting (migrate old values)
           preferredUIMode: (() => {
             const stored = (settings as any).preferredUIMode ?? (settings as any).preferredChatMode;
@@ -287,6 +294,24 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       } catch (err) {
         console.error('[ProviderSettingsStore] Failed to update interactive learning setting:', err);
         set({ interactiveLearningEnabled: !enabled });
+      }
+    },
+
+    setInteractiveLearningDiarizationEnabled: async (enabled: boolean) => {
+      try {
+        set({ interactiveLearningDiarizationEnabled: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          interactiveLearningDiarizationEnabled: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save interactive learning diarization setting');
+        }
+      } catch (err) {
+        console.error(
+          '[ProviderSettingsStore] Failed to update interactive learning diarization setting:',
+          err
+        );
+        set({ interactiveLearningDiarizationEnabled: !enabled });
       }
     },
 

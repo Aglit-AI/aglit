@@ -41,6 +41,31 @@ except ModuleNotFoundError as exc:
     sys.stdout.flush()
     sys.exit(1)
 
+# Decode tuning (quality vs speed). Defaults are left to faster-whisper unless env overrides.
+def get_decode_options() -> dict:
+    options = {}
+    beam_size = os.getenv("AGLIT_STT_BEAM_SIZE")
+    best_of = os.getenv("AGLIT_STT_BEST_OF")
+    temperature = os.getenv("AGLIT_STT_TEMPERATURE")
+    try:
+        if beam_size:
+            options["beam_size"] = int(beam_size)
+    except ValueError:
+        pass
+    try:
+        if best_of:
+            options["best_of"] = int(best_of)
+    except ValueError:
+        pass
+    try:
+        if temperature:
+            options["temperature"] = float(temperature)
+    except ValueError:
+        pass
+    return options
+
+NO_SPEECH_PROB_MAX = float(os.getenv("AGLIT_WHISPER_NO_SPEECH_PROB_MAX", "0.7"))
+
 # Optional diarization backends
 WHISPERX_AVAILABLE = False
 RESEMBLYZER_AVAILABLE = False
@@ -58,6 +83,12 @@ try:
     RESEMBLYZER_AVAILABLE = True
 except ModuleNotFoundError:
     pass
+
+# Local diarization tuning (env overrides are optional for quick experiments)
+DIARIZE_THRESHOLD = float(os.environ.get("AGLIT_DIARIZE_THRESHOLD", "1.1"))
+DIARIZE_WINDOW_S = float(os.environ.get("AGLIT_DIARIZE_WINDOW_S", "1.5"))
+DIARIZE_MIN_SEGMENT_S = float(os.environ.get("AGLIT_DIARIZE_MIN_SEGMENT_S", "0.3"))
+DIARIZE_FALLBACK_SPEAKERS = int(os.environ.get("AGLIT_DIARIZE_FALLBACK_SPEAKERS", "2"))
 
 
 # Whisper supported languages (99 languages)
@@ -236,7 +267,7 @@ def transcribe_with_local_diarization(
     model_name: str = "base",
     language: Optional[str] = None,
     num_speakers: Optional[int] = None,
-    threshold: float = 1.5,
+    threshold: float = DIARIZE_THRESHOLD,
 ) -> dict:
     """
     Transcribe audio with LOCAL speaker diarization (no API/token needed).
@@ -268,6 +299,7 @@ def transcribe_with_local_diarization(
         language=language,
         vad_filter=True,
         word_timestamps=True,
+        **get_decode_options(),
     )
 
     # Collect all segments
@@ -295,6 +327,43 @@ def transcribe_with_local_diarization(
             "diarization_backend": "resemblyzer (local)",
         }
 
+    # Split segments into smaller windows to improve speaker separation
+    diarization_segments = []
+    for seg in whisper_segments:
+        words = seg.get("words") or []
+        if not words:
+            diarization_segments.append({
+                "start": seg["start"],
+                "end": seg["end"],
+                "text": seg["text"],
+                "words": [],
+            })
+            continue
+
+        chunk_words = []
+        chunk_start = None
+        for word in words:
+            if chunk_start is None:
+                chunk_start = word["start"]
+            chunk_words.append(word)
+            if word["end"] - chunk_start >= DIARIZE_WINDOW_S:
+                diarization_segments.append({
+                    "start": chunk_start,
+                    "end": word["end"],
+                    "text": "".join(w["word"] for w in chunk_words).strip(),
+                    "words": chunk_words,
+                })
+                chunk_words = []
+                chunk_start = None
+
+        if chunk_words:
+            diarization_segments.append({
+                "start": chunk_start if chunk_start is not None else seg["start"],
+                "end": chunk_words[-1]["end"],
+                "text": "".join(w["word"] for w in chunk_words).strip(),
+                "words": chunk_words,
+            })
+
     # Load audio and get embeddings for each segment
     encoder = get_voice_encoder()
 
@@ -305,13 +374,13 @@ def transcribe_with_local_diarization(
     embeddings = []
     valid_segments = []
 
-    for seg in whisper_segments:
+    for seg in diarization_segments:
         start_sample = int(seg["start"] * sr)
         end_sample = int(seg["end"] * sr)
         segment_wav = wav[start_sample:end_sample]
 
         # Skip very short segments
-        if len(segment_wav) < sr * 0.5:  # Less than 0.5 seconds
+        if len(segment_wav) < sr * DIARIZE_MIN_SEGMENT_S:
             embeddings.append(None)
             continue
 
@@ -332,7 +401,7 @@ def transcribe_with_local_diarization(
 
     if len(valid_embeddings) < 2:
         # Not enough segments for clustering, assign all to speaker 0
-        speaker_labels = [0] * len(whisper_segments)
+        speaker_labels = [0] * len(diarization_segments)
     else:
         # Cluster embeddings
         embedding_matrix = np.array(valid_embeddings)
@@ -353,6 +422,20 @@ def transcribe_with_local_diarization(
 
         cluster_labels = clustering.fit_predict(embedding_matrix)
 
+        # If auto-threshold collapses to one speaker, optionally retry with fallback count.
+        if (
+            num_speakers is None
+            and DIARIZE_FALLBACK_SPEAKERS >= 2
+            and len(set(cluster_labels)) < 2
+            and len(valid_embeddings) >= DIARIZE_FALLBACK_SPEAKERS
+        ):
+            fallback_clustering = AgglomerativeClustering(
+                n_clusters=DIARIZE_FALLBACK_SPEAKERS,
+                metric='cosine',
+                linkage='average'
+            )
+            cluster_labels = fallback_clustering.fit_predict(embedding_matrix)
+
         # Map back to all segments
         speaker_labels = []
         valid_idx = 0
@@ -368,7 +451,7 @@ def transcribe_with_local_diarization(
     speakers_seen = set()
     result_segments = []
 
-    for i, seg in enumerate(whisper_segments):
+    for i, seg in enumerate(diarization_segments):
         speaker_id = speaker_labels[i] if i < len(speaker_labels) else 0
         speaker = f"SPEAKER_{speaker_id:02d}"
         speakers_seen.add(speaker)
@@ -380,6 +463,30 @@ def transcribe_with_local_diarization(
             "speaker": speaker,
             "words": seg.get("words", []),
         })
+
+    # Build per-speaker embedding centroids for cross-utterance matching
+    speaker_embeddings = {}
+    speaker_counts = {}
+    for i, emb in enumerate(embeddings):
+        if emb is None:
+            continue
+        speaker_id = speaker_labels[i] if i < len(speaker_labels) else 0
+        speaker = f"SPEAKER_{speaker_id:02d}"
+        if speaker not in speaker_embeddings:
+            speaker_embeddings[speaker] = emb.copy()
+            speaker_counts[speaker] = 1
+        else:
+            speaker_embeddings[speaker] += emb
+            speaker_counts[speaker] += 1
+
+    # Normalize and convert to lists
+    for speaker, vec in speaker_embeddings.items():
+        count = speaker_counts.get(speaker, 1)
+        avg = vec / float(count)
+        norm = np.linalg.norm(avg)
+        if norm > 0:
+            avg = avg / norm
+        speaker_embeddings[speaker] = avg.tolist()
 
     # Build full text with speaker labels
     full_text_parts = []
@@ -406,6 +513,7 @@ def transcribe_with_local_diarization(
         "speakers": sorted(list(speakers_seen)),
         "speaker_count": len(speakers_seen),
         "segments": result_segments,
+        "speaker_embeddings": speaker_embeddings,
         "diarization_backend": "resemblyzer (local)",
     }
 
@@ -430,6 +538,7 @@ def transcribe_audio(
         task=task,
         vad_filter=vad_filter,
         word_timestamps=word_timestamps,
+        **get_decode_options(),
     )
 
     result_segments = []
@@ -437,7 +546,7 @@ def transcribe_audio(
 
     for segment in segments:
         # Skip segments with high no_speech probability (likely noise)
-        if hasattr(segment, 'no_speech_prob') and segment.no_speech_prob > 0.7:
+        if hasattr(segment, 'no_speech_prob') and segment.no_speech_prob > NO_SPEECH_PROB_MAX:
             continue
 
         seg_data = {
@@ -596,6 +705,7 @@ def transcribe_streaming(
         language=language,
         vad_filter=vad_filter,
         word_timestamps=True,
+        **get_decode_options(),
     )
 
     yield {

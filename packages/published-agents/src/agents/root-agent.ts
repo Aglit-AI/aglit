@@ -615,7 +615,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 62,
+  version: 64,
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
@@ -639,7 +639,16 @@ export const ROOT_AGENT: AgentConfig = {
     'you kiss',
     'wake',
     'bad kiss',
-    'Bad kiss'
+    'Bad kiss',
+    'lulukis',
+    'lulukiss',
+    "Do you guess",
+    "So guess",
+    "so guess",
+    'lillie guess',
+    'lillie, guess',
+    'look, guess',
+    'look guess',
   ],
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,

@@ -23,6 +23,8 @@ interface AvatarWindowState {
   position: { x: number; y: number };
   size: { width: number; height: number };
   mode: OverlayMode;
+  summonMessage?: string; // Wake word message to dispatch (stored for getState fallback)
+  skipIntroPhrase?: boolean; // Skip intro phrase on load
   streamDockWindow?: BrowserWindow | null; // Companion window for live streams (right side)
   streamDockPayload?: {
     streams: Array<{ streamId: string; type: string; title?: string }>;
@@ -507,6 +509,8 @@ export async function enableSessionOverlay(
       position: { x, y },
       size: { width, height },
       mode,
+      summonMessage,
+      skipIntroPhrase,
     });
 
     // Load content only if not using preloaded window
@@ -1240,6 +1244,8 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
   position: { x: number; y: number };
   isFocused: boolean;
   windowCount: number;
+  summonMessage?: string;
+  skipIntroPhrase?: boolean;
 } {
   if (sessionIdOrKey) {
     const windowState = findWindowState(sessionIdOrKey);
@@ -1252,6 +1258,8 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
         position: windowState.position,
         isFocused: state.focusedWindowKey === windowState.windowKey,
         windowCount: state.windows.size,
+        summonMessage: windowState.summonMessage,
+        skipIntroPhrase: windowState.skipIntroPhrase,
       };
     }
   }
@@ -1260,12 +1268,16 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
   let focusedAgentId: string | null = null;
   let focusedSessionId: string | null = null;
   let focusedMode: 'text' | 'voice' | undefined;
+  let focusedSummonMessage: string | undefined;
+  let focusedSkipIntroPhrase: boolean | undefined;
   if (state.focusedWindowKey) {
     const focused = state.windows.get(state.focusedWindowKey);
     if (focused) {
       focusedAgentId = focused.agentId;
       focusedSessionId = focused.sessionId;
       focusedMode = focused.mode;
+      focusedSummonMessage = focused.summonMessage;
+      focusedSkipIntroPhrase = focused.skipIntroPhrase;
     }
   }
 
@@ -1277,6 +1289,8 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
     position: { x: -1, y: -1 },
     isFocused: false,
     windowCount: state.windows.size,
+    summonMessage: focusedSummonMessage,
+    skipIntroPhrase: focusedSkipIntroPhrase,
   };
 }
 

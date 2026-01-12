@@ -152,6 +152,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     removeActiveSessionsStreamListeners: (streamId: string) => {
       ipcRenderer.removeAllListeners(streamId);
     },
+
+    streamSessionEvents: (sessionId: string) =>
+      ipcRenderer.invoke('provider-invocations:session-events-stream', { sessionId }),
+
+    onSessionEventsStream: (sessionId: string, callback: (data: any) => void) => {
+      const listener = (_event: any, payload: any) => callback(payload);
+      ipcRenderer.on(sessionId, listener);
+      return () => ipcRenderer.removeListener(sessionId, listener);
+    },
+
+    removeSessionEventsStreamListeners: (sessionId: string) => {
+      ipcRenderer.removeAllListeners(sessionId);
+    },
   },
 
   checkOllamaStatus: () => ipcRenderer.invoke('models:check-ollama'),

@@ -182,7 +182,7 @@ const resolveFrontmostApp = async (desktopService: DesktopService): Promise<stri
  * If a variable doesn't exist and no fallback is provided, it's removed from the text.
  * Handles cleanup of surrounding whitespace/punctuation gracefully.
  */
-async function substituteVariables(text: string): Promise<string> {
+export async function substituteVariables(text: string): Promise<string> {
   // Check if text contains any variable patterns
   if (!text.includes('${')) {
     return text;

@@ -24,11 +24,16 @@ import { callLocalSdkIpc } from '@aglit-ai/sdk/dist/ipc-client';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 import { setupSessionOverlayHandlers } from './session-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
+import { setupProactiveLearningHandlers } from './proactive-learning-window';
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_LOG_RETENTION_DAYS = 7;
+let proactiveUserActivityListenerRegistered = false;
+let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
+let proactiveIdleLastValue: number | null = null;
+let proactiveIdleLastSentAt = 0;
 // Get user data path with tilde expansion (env may not be loaded yet)
 function getUserDataPathEarly(): string {
   const override = process.env.AGLIT_USER_DATA_PATH;
@@ -277,7 +282,8 @@ let BrowserWindow: any,
   BrowserView: any,
   protocol: any,
   systemPreferences: any,
-  powerSaveBlocker: any;
+  powerSaveBlocker: any,
+  powerMonitor: any;
 
 try {
   // Only import Electron if we're in an Electron context
@@ -292,6 +298,7 @@ try {
   ipcMain = electron.ipcMain;
   BrowserView = electron.BrowserView;
   protocol = electron.protocol;
+  powerMonitor = electron.powerMonitor;
   if (protocol?.registerSchemesAsPrivileged) {
     try {
       protocol.registerSchemesAsPrivileged([
@@ -1979,6 +1986,7 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
         streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
 
       let streamBuffer = '';
+      let parsedCount = 0;
       const controller = new AbortController();
 
       const sendToRenderer = (payload: any) => {
@@ -2025,7 +2033,18 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
           }
           const payload = trimmed.slice(6);
           try {
-            sendToRenderer(JSON.parse(payload));
+            const parsedPayload = JSON.parse(payload);
+            if (parsedCount < 5) {
+              parsedCount += 1;
+              console.log('📨 [IPC] Provider stream payload (external)', {
+                streamId: resolvedStreamId,
+                type:
+                  parsedPayload && typeof parsedPayload === 'object'
+                    ? (parsedPayload as { type?: string }).type
+                    : undefined,
+              });
+            }
+            sendToRenderer(parsedPayload);
           } catch (parseError) {
             console.warn(
               '⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:',
@@ -2090,6 +2109,11 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(requestBody),
           signal: controller.signal,
+        });
+        console.log('✅ [IPC] Provider stream response (external)', {
+          streamId: resolvedStreamId,
+          status: response.status,
+          ok: response.ok,
         });
 
         if (!response.ok) {
@@ -2242,6 +2266,117 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
       }
     }
   );
+
+  ipcMain.removeHandler('provider-invocations:session-events-stream');
+  ipcMain.handle(
+    'provider-invocations:session-events-stream',
+    async (ipcEvent: any, args: { sessionId: string }) => {
+      console.log('🔌 [IPC] Session events stream requested (external API mode)');
+      const { sessionId } = args || {};
+      if (!sessionId) {
+        throw new Error('sessionId is required');
+      }
+
+      const webContents = ipcEvent.sender;
+      let streamBuffer = '';
+      const controller = new AbortController();
+      let parsedCount = 0;
+
+      const sendToRenderer = (payload: any) => {
+        if (!sessionId) {
+          return;
+        }
+        if (webContents?.isDestroyed?.()) {
+          return;
+        }
+        const mainFrame = webContents?.mainFrame;
+        const frameDestroyed =
+          !mainFrame ||
+          (typeof (mainFrame as any).isDestroyed === 'function'
+            ? (mainFrame as any).isDestroyed()
+            : (mainFrame as any)?.destroyed === true);
+        if (frameDestroyed) {
+          return;
+        }
+
+        try {
+          webContents.send(sessionId, payload);
+        } catch (sendError) {
+          console.warn('⚠️ [IPC] Failed to deliver session events payload:', sendError);
+        }
+      };
+
+      const flushStreamBuffer = () => {
+        if (!streamBuffer) {
+          return;
+        }
+        const segments = streamBuffer.split('\n\n');
+        streamBuffer = segments.pop() || '';
+
+        for (const segment of segments) {
+          const trimmed = segment.trim();
+          if (!trimmed || !trimmed.startsWith('data: ')) {
+            continue;
+          }
+          const payload = trimmed.slice(6);
+          try {
+            sendToRenderer(JSON.parse(payload));
+          } catch (parseError) {
+            console.warn('⚠️ [IPC] Failed to parse session events event:', parseError);
+          }
+        }
+      };
+
+      try {
+        const fetch = await getFetch();
+        const response = await fetch(
+          `${apiBaseUrl}/chats/${encodeURIComponent(sessionId)}/events/stream`,
+          {
+            method: 'GET',
+            signal: controller.signal,
+          }
+        );
+        console.log('✅ [IPC] Session events stream response', {
+          sessionId,
+          status: response.status,
+          ok: response.ok,
+        });
+
+        if (!response.ok) {
+          const errorBody = await response.text().catch(() => '');
+          throw new Error(
+            `HTTP ${response.status}${errorBody ? ` - ${errorBody.substring(0, 200)}` : ''}`
+          );
+        }
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+          throw new Error('No response body for session events stream');
+        }
+
+        const decoder = new TextDecoder();
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) {
+            break;
+          }
+          streamBuffer += decoder.decode(value, { stream: true });
+          flushStreamBuffer();
+        }
+        if (streamBuffer) {
+          streamBuffer += '\n\n';
+          flushStreamBuffer();
+        }
+      } catch (error) {
+        console.error('❌ [IPC] Session events stream error:', error);
+        sendToRenderer({
+          type: 'error',
+          error: error instanceof Error ? error.message : 'Unknown error',
+        });
+      }
+    }
+  );
+  console.log('✅ [IPC] Session events stream handler registered (external API mode)');
 };
 
 function checkRemoteHealthOnce(localPort: number): Promise<void> {
@@ -3036,6 +3171,7 @@ async function initializeServices() {
         const apiBaseUrl = buildExternalApiBaseUrl();
         registerExternalApiIpcHandlers();
         registerExternalProviderInvocationHandlers(apiBaseUrl);
+        setupSystemAuthHandlers();
         setupAutoUpdaterHandlers();
 
         // Store bridge server for cleanup
@@ -3415,7 +3551,11 @@ async function initializeServices() {
         console.warn('⚠️ [App] Failed to start evaluation publisher:', error);
       }
       taskScheduler.start();
-      app?.on?.('before-quit', async () => {
+  app?.on?.('before-quit', async () => {
+      if (proactiveIdlePollInterval) {
+        clearInterval(proactiveIdlePollInterval);
+        proactiveIdlePollInterval = null;
+      }
         console.log('🛑 [App] Shutting down services...');
         taskScheduler.stop();
         try {
@@ -4132,26 +4272,7 @@ async function initializeServices() {
 
             console.log('✅ Voice WebSocket server initialized');
 
-            // Prewarm STT environments in background (don't block startup)
-            // Note: Kokoro TTS warmup is called earlier, right after server starts
-            if (!isSeparateAPI) {
-              try {
-                const { prewarmWhisper } = require('../api/src/services/stt-bridge');
-                prewarmWhisper().catch((err: any) => {
-                  console.warn('⚠️ STT prewarm failed:', err.message);
-                });
-
-                // Also start the streaming STT worker for real-time partials
-                const { prewarmStreamingSTT } = require('../api/src/services/streaming-stt-bridge');
-                prewarmStreamingSTT().catch((err: any) => {
-                  console.warn('⚠️ Streaming STT prewarm failed:', err.message);
-                });
-              } catch (preWarmError) {
-                console.warn('⚠️ Failed to import STT bridges for prewarming:', preWarmError);
-              }
-            } else {
-              console.log('🎤 [Main] Skipping STT prewarm in separate API mode');
-            }
+            // STT warmup is handled by the API server startup to avoid duplicate prewarm calls.
           } catch (wsError) {
             console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);
           }
@@ -4389,6 +4510,7 @@ async function initializeServices() {
               let headersSent = false;
               let writableEnded = false;
               let streamBuffer = '';
+              let parsedCount = 0;
 
               const sendToRenderer = (payload: any) => {
                 if (!resolvedStreamId) {
@@ -4439,7 +4561,18 @@ async function initializeServices() {
                   const payload = trimmed.slice(6);
 
                   try {
-                    sendToRenderer(JSON.parse(payload));
+                    const parsedPayload = JSON.parse(payload);
+                    if (parsedCount < 5) {
+                      parsedCount += 1;
+                      console.log('📨 [IPC] Provider stream payload (local)', {
+                        streamId: resolvedStreamId,
+                        type:
+                          parsedPayload && typeof parsedPayload === 'object'
+                            ? (parsedPayload as { type?: string }).type
+                            : undefined,
+                      });
+                    }
+                    sendToRenderer(parsedPayload);
                   } catch (parseError) {
                     console.warn(
                       '⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:',
@@ -4731,6 +4864,165 @@ async function initializeServices() {
             }
           );
 
+          // Add session events stream handler
+          ipcMain.removeHandler('provider-invocations:session-events-stream');
+          ipcMain.handle(
+            'provider-invocations:session-events-stream',
+            async (ipcEvent: any, args: { sessionId: string }) => {
+              const { sessionId } = args || {};
+              if (!sessionId) {
+                throw new Error('sessionId is required');
+              }
+
+              const routePath = `/chats/${encodeURIComponent(sessionId)}/events/stream`;
+              const registry = RouteRegistry.getInstance();
+              const routeMatch = registry.getRouteWithParams('GET', routePath);
+
+              if (!routeMatch) {
+                throw new Error(`session events stream route not found for ${routePath}`);
+              }
+
+              const { route, params } = routeMatch;
+              const webContents = ipcEvent.sender;
+
+              const requestEmitter = new EventEmitter();
+              const responseEmitter = new EventEmitter();
+
+              let streamBuffer = '';
+              let writableEnded = false;
+
+              const sendToRenderer = (payload: any) => {
+                if (!sessionId) {
+                  return;
+                }
+
+                if (webContents?.isDestroyed?.()) {
+                  return;
+                }
+
+                const mainFrame = webContents?.mainFrame;
+                const frameDestroyed =
+                  !mainFrame ||
+                  (typeof (mainFrame as any).isDestroyed === 'function'
+                    ? (mainFrame as any).isDestroyed()
+                    : (mainFrame as any)?.destroyed === true);
+                if (frameDestroyed) {
+                  return;
+                }
+
+                try {
+                  webContents.send(sessionId, payload);
+                } catch (sendError) {
+                  console.warn(
+                    '⚠️ [IPC] Failed to deliver session events stream payload:',
+                    sendError
+                  );
+                }
+              };
+
+              const flushStreamBuffer = () => {
+                if (!streamBuffer) {
+                  return;
+                }
+
+                const segments = streamBuffer.split('\n\n');
+                streamBuffer = segments.pop() || '';
+
+                for (const segment of segments) {
+                  const trimmed = segment.trim();
+                  if (!trimmed || !trimmed.startsWith('data: ')) {
+                    continue;
+                  }
+
+                  const payload = trimmed.slice(6);
+
+                  try {
+                    const parsedPayload = JSON.parse(payload);
+                    if (parsedCount < 5) {
+                      parsedCount += 1;
+                      console.log('📨 [IPC] Session events payload', {
+                        sessionId,
+                        type:
+                          parsedPayload && typeof parsedPayload === 'object'
+                            ? (parsedPayload as { type?: string }).type
+                            : undefined,
+                      });
+                    }
+                    sendToRenderer(parsedPayload);
+                  } catch (parseError) {
+                    console.warn(
+                      '⚠️ [IPC] Failed to parse session events stream event:',
+                      parseError
+                    );
+                  }
+                }
+              };
+
+              const mockRequest: any = {
+                ...requestEmitter,
+                method: 'GET',
+                url: routePath,
+                params,
+                query: {},
+                body: {},
+                headers: {},
+                get: (headerName: string) => '',
+                on: (event: string, handler: (...args: any[]) => void) => {
+                  requestEmitter.on(event, handler);
+                  return mockRequest;
+                },
+              };
+
+              const mockResponse: any = {
+                ...responseEmitter,
+                statusCode: 200,
+                headersSent: false,
+                writableEnded: false,
+                setHeader: (name: string, value: string | number | readonly string[]) => {
+                  return mockResponse;
+                },
+                flushHeaders: () => {},
+                write: (chunk: string) => {
+                  if (writableEnded) {
+                    return false;
+                  }
+                  streamBuffer += chunk;
+                  flushStreamBuffer();
+                  return true;
+                },
+                end: (chunk?: string) => {
+                  writableEnded = true;
+                  if (chunk) {
+                    streamBuffer += chunk;
+                    flushStreamBuffer();
+                  }
+                  if (streamBuffer) {
+                    flushStreamBuffer();
+                  }
+                  mockResponse.emit('finish');
+                },
+                on: (event: string, handler: (...args: any[]) => void) => {
+                  responseEmitter.on(event, handler);
+                  return mockResponse;
+                },
+                emit: (event: string, ...args: any[]) => {
+                  responseEmitter.emit(event, ...args);
+                },
+              };
+
+              try {
+                await route.handler(mockRequest, mockResponse);
+              } catch (error) {
+                console.error('❌ [IPC] Session events stream error:', error);
+                sendToRenderer({
+                  type: 'error',
+                  error: error instanceof Error ? error.message : 'Unknown error',
+                });
+              }
+            }
+          );
+          console.log('✅ [IPC] Session events stream handler registered (local API mode)');
+
           // Add app focus handler for OAuth success page
           ipcMain.handle('app:focus', async (event: any) => {
             try {
@@ -4756,37 +5048,6 @@ async function initializeServices() {
               return {
                 success: false,
                 error: error instanceof Error ? error.message : 'Unknown error',
-              };
-            }
-          });
-
-          ipcMain.handle('app:require-touch-id', async (_event: any, args: any) => {
-            if (process.platform !== 'darwin' || !systemPreferences) {
-              return { success: true, supported: false };
-            }
-
-            if (typeof systemPreferences.canPromptTouchID !== 'function') {
-              return { success: true, supported: false };
-            }
-
-            const promptCheck = systemPreferences.canPromptTouchID();
-            if (promptCheck instanceof Error) {
-              return { success: false, supported: false, error: promptCheck.message };
-            }
-
-            const reason =
-              typeof args?.reason === 'string' && args.reason.trim().length > 0
-                ? args.reason.trim()
-                : 'Authenticate to continue';
-
-            try {
-              await systemPreferences.promptTouchID(reason);
-              return { success: true, supported: true };
-            } catch (error) {
-              return {
-                success: false,
-                supported: true,
-                error: error instanceof Error ? error.message : 'Touch ID failed',
               };
             }
           });
@@ -4844,6 +5105,9 @@ async function initializeServices() {
 
           // Note: Avatar Overlay mode handlers are initialized earlier in createWindow()
           // to ensure they're available before the renderer tries to use them
+
+          // Initialize system auth IPC handlers (Touch ID, etc.)
+          setupSystemAuthHandlers();
 
           // Initialize auto-updater IPC handlers
           setupAutoUpdaterHandlers();
@@ -5023,6 +5287,35 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   // Initialize Avatar Overlay mode handlers before the renderer loads (so invoke calls don't race)
   setupSessionOverlayHandlers(mainWindow);
   setupInteractiveLearningHandlers();
+  setupProactiveLearningHandlers();
+  if (powerMonitor && !proactiveUserActivityListenerRegistered) {
+    proactiveUserActivityListenerRegistered = true;
+    powerMonitor.on('user-did-something', (_event: any, details: any) => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        return;
+      }
+      mainWindow.webContents.send('proactive-learning:user-activity', details ?? {});
+    });
+    if (typeof powerMonitor.getSystemIdleTime === 'function') {
+      proactiveIdleLastValue = powerMonitor.getSystemIdleTime();
+      proactiveIdlePollInterval = setInterval(() => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          return;
+        }
+        const current = powerMonitor.getSystemIdleTime();
+        const now = Date.now();
+        if (
+          proactiveIdleLastValue !== null &&
+          current < proactiveIdleLastValue &&
+          now - proactiveIdleLastSentAt > 400
+        ) {
+          proactiveIdleLastSentAt = now;
+          mainWindow.webContents.send('proactive-learning:user-activity', { inputType: 'unknown' });
+        }
+        proactiveIdleLastValue = current;
+      }, 500);
+    }
+  }
 
   if (mode === 'remote') {
     const targetUrl = options?.remoteUrl;
@@ -5056,7 +5349,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     };
 
     await waitForFrontend(devURL);
-    mainWindow.webContents.openDevTools({ mode: 'detach' });
+    if (process.env.AGLIT_OPEN_DEVTOOLS === '1') {
+      mainWindow.webContents.openDevTools({ mode: 'detach' });
+    }
   } else {
     // Load from Express server (avoids file:// protocol CSP issues)
     const serverPort = parseInt(process.env.SERVER_PORT || '49117');
@@ -5639,6 +5934,53 @@ if (isElectronContext) {
     }
   });
 } // End of isElectronContext conditional block
+
+/**
+ * Setup system authentication IPC handlers (Touch ID, etc.)
+ * These handlers don't depend on the API server and should be registered early.
+ */
+function setupSystemAuthHandlers() {
+  console.log('🔐 Setting up system auth IPC handlers...');
+  try {
+    ipcMain.removeHandler('app:require-touch-id');
+  } catch {
+    // Ignore if handler was not registered
+  }
+
+  ipcMain.handle('app:require-touch-id', async (_event: any, args: any) => {
+    if (process.platform !== 'darwin' || !systemPreferences) {
+      return { success: true, supported: false };
+    }
+
+    if (typeof systemPreferences.canPromptTouchID !== 'function') {
+      return { success: true, supported: false };
+    }
+
+    const canPrompt = systemPreferences.canPromptTouchID();
+    if (!canPrompt) {
+      // Touch ID not available on this device - allow through
+      return { success: true, supported: false };
+    }
+
+    const reason =
+      typeof args?.reason === 'string' && args.reason.trim().length > 0
+        ? args.reason.trim()
+        : 'Authenticate to continue';
+
+    try {
+      await systemPreferences.promptTouchID(reason);
+      return { success: true, supported: true };
+    } catch (error) {
+      return {
+        success: false,
+        supported: true,
+        error: error instanceof Error ? error.message : 'Touch ID failed',
+      };
+    }
+  });
+
+  console.log('✅ System auth IPC handlers registered');
+}
 
 /**
  * Setup AutoUpdater IPC handlers

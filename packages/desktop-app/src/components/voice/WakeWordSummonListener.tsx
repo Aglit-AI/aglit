@@ -8,7 +8,7 @@
  * create its own WebSocket connection.
  */
 
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { typedApi } from '@/api/desktop-api';
 import { useToast } from '@/hooks/useToast';
@@ -92,12 +92,16 @@ export function WakeWordSummonListener() {
   const interactiveLearningEnabled = useProviderSettingsStore(
     state => state.interactiveLearningEnabled
   );
+  const interactiveLearningDiarizationEnabled = useProviderSettingsStore(
+    state => state.interactiveLearningDiarizationEnabled
+  );
   const debugEnabled = import.meta.env.DEV;
 
   const isDesktop =
     typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
   const isOverlayWindow =
     typeof window !== 'undefined' && Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
+  const [overlayVoiceActive, setOverlayVoiceActive] = useState(false);
 
   // Voice service store
   const startCapture = useVoiceServiceStore(state => state.startCapture);
@@ -108,6 +112,9 @@ export function WakeWordSummonListener() {
   const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const setInteractiveLearningEnabled = useVoiceServiceStore(
     state => state.setInteractiveLearningEnabled
+  );
+  const setInteractiveLearningDiarizationEnabled = useVoiceServiceStore(
+    state => state.setInteractiveLearningDiarizationEnabled
   );
   const registerConnectionReason = useVoiceServiceStore(
     state => state.registerConnectionReason
@@ -275,6 +282,45 @@ export function WakeWordSummonListener() {
     [debugEnabled, isDesktop, isOverlayWindow, resolveAgentForWakeWord, showErrorToast, wakeWordSummonEnabled]
   );
 
+  // Track overlay state so the main window doesn't capture audio while voice overlay is active.
+  useEffect(() => {
+    if (!isDesktop || isOverlayWindow) {
+      return;
+    }
+
+    let dispose: (() => void) | undefined;
+    let isMounted = true;
+
+    const fetchOverlayState = async () => {
+      const avatarMode = (window as any).electronAPI?.avatarMode;
+      if (!avatarMode?.getState) {
+        return;
+      }
+      try {
+        const state = await avatarMode.getState();
+        if (!isMounted) return;
+        setOverlayVoiceActive(Boolean(state?.isActive && state?.mode === 'voice'));
+      } catch {
+        if (!isMounted) return;
+        setOverlayVoiceActive(false);
+      }
+    };
+
+    fetchOverlayState();
+
+    const avatarMode = (window as any).electronAPI?.avatarMode;
+    if (avatarMode?.onStateChange) {
+      dispose = avatarMode.onStateChange(() => {
+        fetchOverlayState();
+      });
+    }
+
+    return () => {
+      isMounted = false;
+      dispose?.();
+    };
+  }, [isDesktop, isOverlayWindow]);
+
   // Register connection reasons based on enabled features
   // This auto-connects/disconnects the voice service based on active reasons
   useEffect(() => {
@@ -325,6 +371,7 @@ export function WakeWordSummonListener() {
 
     // Update interactive learning setting in voice service
     setInteractiveLearningEnabled(interactiveLearningEnabled);
+    setInteractiveLearningDiarizationEnabled(interactiveLearningDiarizationEnabled);
 
     // Subscribe this component as a "summon listener" - not a full agent session
     // Wake words are aggregated from all agents
@@ -346,11 +393,13 @@ export function WakeWordSummonListener() {
   }, [
     wakeWordSummonEnabled,
     interactiveLearningEnabled,
+    interactiveLearningDiarizationEnabled,
     isDesktop,
     isOverlayWindow,
     wakeWordData.wakeWords,
     subscribe,
     setInteractiveLearningEnabled,
+    setInteractiveLearningDiarizationEnabled,
     handleWakeWordDetected,
     debugEnabled,
   ]);
@@ -365,6 +414,14 @@ export function WakeWordSummonListener() {
       (interactiveLearningEnabled || wakeWordData.wakeWords.length > 0);
 
     if (!shouldListen) {
+      return;
+    }
+
+    if (overlayVoiceActive) {
+      if (isCapturing) {
+        console.log('[WakeWordSummon] Pausing capture - voice overlay active');
+        stopCapture();
+      }
       return;
     }
 
@@ -395,6 +452,7 @@ export function WakeWordSummonListener() {
     isCapturing,
     hasActiveVoiceSession,
     activeAgentId,
+    overlayVoiceActive,
     startCapture,
     stopCapture,
   ]);

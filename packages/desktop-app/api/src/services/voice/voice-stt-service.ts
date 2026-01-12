@@ -54,7 +54,7 @@ export {
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
-const VOICE_DEBUG_ENABLED = process.env.AGLIT_VOICE_DEBUG !== '0';
+const VOICE_DEBUG_ENABLED = false;
 const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-stt.log');
 
 function sttLog(...args: unknown[]): void {

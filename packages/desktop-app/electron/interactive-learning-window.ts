@@ -30,7 +30,10 @@ type LearningFrame = {
   timestamp: number;
   transcript: string;
   audioPath: string;
+  speakers?: Array<{ speaker: string; text: string; start: number; end: number }>;
   source?: string;
+  staleAgeMs?: number;
+  audioDurationMs?: number;
 };
 
 const DEFAULT_LIMIT = 200;
@@ -410,11 +413,24 @@ function listLearningFrames(
       const parsed = JSON.parse(line);
       if (typeof parsed.timestamp !== 'number') continue;
       if (typeof parsed.audioPath !== 'string') continue;
+      const speakers = Array.isArray(parsed.speakers)
+        ? parsed.speakers
+            .map((seg: any) => ({
+              speaker: typeof seg?.speaker === 'string' ? seg.speaker : 'SPEAKER_00',
+              text: typeof seg?.text === 'string' ? seg.text : '',
+              start: typeof seg?.start === 'number' ? seg.start : 0,
+              end: typeof seg?.end === 'number' ? seg.end : 0,
+            }))
+            .filter(seg => seg.text.trim().length > 0)
+        : undefined;
       frames.push({
         timestamp: parsed.timestamp,
         transcript: typeof parsed.transcript === 'string' ? parsed.transcript : '',
         audioPath: parsed.audioPath,
+        speakers: speakers && speakers.length > 0 ? speakers : undefined,
         source: typeof parsed.source === 'string' ? parsed.source : undefined,
+        staleAgeMs: typeof parsed.staleAgeMs === 'number' ? parsed.staleAgeMs : undefined,
+        audioDurationMs: typeof parsed.audioDurationMs === 'number' ? parsed.audioDurationMs : undefined,
       });
     } catch {
       // Ignore malformed entries

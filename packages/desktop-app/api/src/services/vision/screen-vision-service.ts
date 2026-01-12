@@ -71,14 +71,18 @@ export class ScreenVisionService {
     imagePath: string;
     outputDir: string;
     metadata?: Record<string, unknown>;
+    downscaleWidth?: number | null;
   }): Promise<ScreenVisionResult> {
     const analyzeStart = performance.now();
     console.log(
       `[Vision] analyzeScreenshot start (image=${params.imagePath}, outputDir=${params.outputDir})`
     );
     const originalSize = await this.getImageSize(params.imagePath);
+    const envDownscale = Number(process.env.AGLIT_VISION_DOWNSCALE_WIDTH ?? '');
     const downscaleTarget =
-      Number(process.env.AGLIT_VISION_DOWNSCALE_WIDTH ?? '') || 1280;
+      typeof params.downscaleWidth === 'number'
+        ? params.downscaleWidth
+        : (Number.isFinite(envDownscale) && envDownscale > 0 ? envDownscale : 1280);
     const { sourceImagePath, resizedSize } = await this.prepareSourceImage(
       params.imagePath,
       params.outputDir,

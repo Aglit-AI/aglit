@@ -145,7 +145,7 @@ async function main() {
     };
     container.registerInstance(DesktopService, desktopService as any);
 
-    const sessionManager = new SessionManager(storageManager as any, desktopService as any);
+    const sessionManager = new SessionManager(storageManager as any);
     container.registerInstance(SessionManager, sessionManager);
     container.registerInstance('SessionManager', sessionManager);
 

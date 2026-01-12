@@ -97,6 +97,16 @@ function formatSpeakerLabel(speakerId: string): string {
   return speakerId;
 }
 
+function formatSpeakerTags(text: string): string {
+  return text.replace(/\[SPEAKER_(\d+)\]:/g, (_match, idx) => {
+    const number = Number.parseInt(idx, 10);
+    if (Number.isNaN(number)) {
+      return '[SPEAKER_00]:';
+    }
+    return `User ${number + 1}:`;
+  });
+}
+
 /** Check if there are multiple unique speakers */
 function hasMultipleSpeakers(segments: SpeakerSegment[]): boolean {
   if (segments.length === 0) return false;
@@ -1340,7 +1350,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Also add voice transcriptions to the queue
   const lastQueuedTranscriptionRef = useRef<string | null>(null);
   useEffect(() => {
-    const text = effectiveVoiceTranscription?.trim();
+    const text = effectiveVoiceTranscription ? formatSpeakerTags(effectiveVoiceTranscription).trim() : '';
     if (!text) return;
     if (text === lastQueuedTranscriptionRef.current) return;
     lastQueuedTranscriptionRef.current = text;

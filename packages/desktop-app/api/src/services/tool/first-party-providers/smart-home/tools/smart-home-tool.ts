@@ -471,10 +471,11 @@ export class SmartHomeTool {
     const script = `
 import asyncio
 import json
+import os
 import socket
+import sys
 import time
 
-from bleak import BleakScanner
 from govee_local_api.controller import GoveeController
 
 TARGET_PREFIXES = ("Govee", "GVH5", "B5178")
@@ -490,6 +491,7 @@ TARGET_UUIDS = {
 TARGET_MFG_IDS = {1, 6966, 63391, 26589, 57391, 18994, 818, 53579, 43682, 59970, 63585, 14474, 10032, 19506}
 
 async def scan_ble():
+    from bleak import BleakScanner
     matches = []
     named = []
 
@@ -517,8 +519,12 @@ async def scan_ble():
 
     scanner = BleakScanner(detection_callback=callback)
     await scanner.start()
-    await asyncio.sleep(8.0)
-    await scanner.stop()
+    try:
+        await asyncio.sleep(8.0)
+    finally:
+        await scanner.stop()
+        # Allow CoreBluetooth callbacks to drain before exit.
+        await asyncio.sleep(0.2)
 
     return {
         "matches": matches,
@@ -618,7 +624,10 @@ async def scan_lan():
 
 async def main():
     try:
-        ble = await scan_ble()
+        if os.environ.get("AGLIT_SMARTHOME_ENABLE_BLE", "0") == "1":
+            ble = await scan_ble()
+        else:
+            ble = {"skipped": True}
     except Exception as exc:
         ble = {"error": str(exc)}
 
@@ -632,11 +641,16 @@ async def main():
         "lan": lan,
     }
     print(json.dumps(payload))
+    sys.stdout.flush()
+    # Avoid CoreBluetooth callbacks during Python finalization.
+    os._exit(0)
 
 try:
     asyncio.run(main())
 except Exception as exc:
     print(json.dumps({"error": str(exc)}))
+    sys.stdout.flush()
+    os._exit(1)
 `;
 
     const result = spawnSync(venvPython, ['-c', script], {
