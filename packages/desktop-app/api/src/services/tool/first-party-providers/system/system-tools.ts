@@ -92,6 +92,9 @@ import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
 import { GetLearningProposalsTool } from './tools/get-learning-proposals-tool';
+import { SlidesTool } from './tools/slides-tool';
+import { SpreadsheetsTool } from './tools/spreadsheets-tool';
+import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
 // Debug tools
 import { ExecuteAppJsTool } from './tools/execute-app-js-tool';
 import { ViewAppLogsTool } from './tools/view-app-logs-tool';
@@ -132,8 +135,11 @@ export class SystemToolsProvider {
   private waitTool: WaitTool;
   private updateSystemTool: UpdateSystemTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
+  private emitLiveStreamTool: EmitLiveStreamTool;
   private cameraTool: CameraTool;
   private learningProposalsTool: GetLearningProposalsTool;
+  private slidesTool: SlidesTool;
+  private spreadsheetsTool: SpreadsheetsTool;
 
   // Consolidated tools
   // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
@@ -193,9 +199,12 @@ export class SystemToolsProvider {
     this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
+    this.emitLiveStreamTool = new EmitLiveStreamTool(this.liveStreamService);
     this.updateSystemTool = new UpdateSystemTool();
     this.cameraTool = new CameraTool(this.cameraCaptureService, this.remoteCameraService);
     this.learningProposalsTool = new GetLearningProposalsTool();
+    this.slidesTool = new SlidesTool();
+    this.spreadsheetsTool = new SpreadsheetsTool();
 
     // Consolidated tools
     // ChatHistoryTool must be created first since ChatTool delegates to it
@@ -246,8 +255,11 @@ export class SystemToolsProvider {
       this.updateSystemTool,
       this.cameraTool,
       this.desktopSessionTool,
+      this.emitLiveStreamTool,
       this.transcribeSpeechTool,
       this.avatarTool,
+      this.slidesTool,
+      this.spreadsheetsTool,
     ].map(tool => this.toProviderTool(tool));
 
     // Consolidated tools (Builder category)
@@ -349,6 +361,8 @@ export class SystemToolsProvider {
 
       case 'p1_avatar':
         return this.avatarTool.execute(args, context);
+      case 'p1_spreadsheets':
+        return this.spreadsheetsTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // CONSOLIDATED CORE TOOL

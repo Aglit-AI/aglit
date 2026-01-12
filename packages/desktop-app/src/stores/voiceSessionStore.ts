@@ -657,8 +657,9 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
 );
 
 // Convenience hook to get state for a specific session
+// Uses direct selector pattern to avoid subscription issues
 export function useVoiceSession(sessionId: string): VoiceSessionState {
-  return useVoiceSessionStore(state => state.getSessionState(sessionId));
+  return useVoiceSessionStore(state => state.sessions[sessionId] ?? DEFAULT_SESSION_STATE);
 }
 
 // No-op handlers for when no session is registered

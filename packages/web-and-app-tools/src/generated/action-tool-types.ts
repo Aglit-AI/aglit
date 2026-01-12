@@ -35,6 +35,191 @@ export interface AmazonToolOutput {
   error?: string;
 }
 
+export interface BambuToolInput {
+  /** Action to perform on the printer. */
+  action: "list_printers" | "get_status" | "light_on" | "light_off" | "pause_print" | "resume_print" | "stop_print" | "get_camera_url" | "open_camera" | "get_camera_snapshot" | "emit_live_stream" | "send_print";
+  /** System printer id for p1_printers fallback. */
+  printerId?: string;
+  /** Printer hostname or IP address. */
+  printerHost?: string;
+  /** Printer serial number (optional). */
+  serial?: string;
+  /** Access token for LAN/cloud APIs (optional). */
+  accessToken?: string;
+  /** LAN access code for bambulabs_api (optional). */
+  accessCode?: string;
+  /** Direct camera stream URL (rtsp/http). */
+  cameraUrl?: string;
+  /** URL for a single camera snapshot image. */
+  cameraSnapshotUrl?: string;
+  /** Optional stream ID override for emit_live_stream. */
+  streamId?: string;
+  /** Optional stream type override for emit_live_stream. */
+  streamType?: string;
+  /** Stream status for emit_live_stream. */
+  streamStatus?: "running" | "ended" | "error";
+  /** Override appId for emit_live_stream. */
+  appId?: string;
+  /** Override appName for emit_live_stream. */
+  appName?: string;
+  /** Override windowId for emit_live_stream. */
+  windowId?: string;
+  /** Override windowName for emit_live_stream. */
+  windowName?: string;
+  /** HTTP endpoint for printer status. */
+  statusUrl?: string;
+  /** HTTP endpoint for submitting print jobs. */
+  submitUrl?: string;
+  /** Optional endpoint to list printers from a custom service. */
+  listUrl?: string;
+  /** Base headers to send with API requests. */
+  headers?: Record<string, string>;
+  /** Headers to send with status requests. */
+  statusHeaders?: Record<string, string>;
+  /** Headers to send with print submission requests. */
+  submitHeaders?: Record<string, string>;
+  /** Headers to send with camera snapshot requests. */
+  cameraHeaders?: Record<string, string>;
+  /** Optional JSON body for status requests. */
+  statusBody?: Record<string, string>;
+  /** Optional JSON payload for print submission requests. */
+  submitBody?: Record<string, string>;
+  /** How to send print job payloads. */
+  submitMode?: "multipart" | "json" | "raw";
+  /** Path to a local G-code/3MF file to submit or print. */
+  filePath?: string;
+  /** Multipart form field name for file uploads (default: file). */
+  fileField?: string;
+  /** Override filename in multipart uploads. */
+  fileName?: string;
+  /** Plate number for LAN print start (default: 1). */
+  plateNumber?: number;
+  /** Use p1_printers for list/print when true. */
+  useSystemPrinters?: boolean;
+  /** Include offline printers when listing system printers. */
+  includeOffline?: boolean;
+  /** Open HTTP camera URLs in a browser (open_camera). */
+  openInBrowser?: boolean;
+  /** HTTP timeout in milliseconds. */
+  timeoutMs?: number;
+  /** Optional list of known printers to return with list_printers. */
+  configuredPrinters?: {
+  id?: string;
+  name?: string;
+  model?: string;
+  host?: string;
+  serial?: string;
+  source?: string;
+  status?: string;
+  online?: boolean;
+}[];
+}
+
+export interface BambuToolOutput {
+  success: boolean;
+  action: string;
+  printers?: {
+  id?: string;
+  name?: string;
+  model?: string;
+  host?: string;
+  serial?: string;
+  source?: string;
+  status?: string;
+  online?: boolean;
+  data?: Record<string, string>;
+}[];
+  status?: string;
+  cameraUrl?: string;
+  cameraSnapshotPath?: string;
+  stream?: Record<string, string>;
+  job?: string;
+  request?: {
+  url?: string;
+  method?: string;
+  status?: number;
+};
+  data?: Record<string, string>;
+  error?: string;
+}
+
+export interface Vector3 {
+  x?: number;
+  y?: number;
+  z?: number;
+}
+
+export interface BlenderToolInput {
+  /** Action to perform in Blender. */
+  action: "open_app" | "view_app" | "open_file" | "view_file" | "download_asset" | "new_scene" | "add_primitive" | "import_mesh" | "transform" | "delete_object" | "boolean" | "list_objects" | "save_project" | "export_mesh";
+  /** Path to a .blend or mesh file to open or operate on. */
+  filePath?: string;
+  /** Path to save the updated .blend file or export output. */
+  outputPath?: string;
+  /** Allow overwriting the input file when saving. */
+  overwrite?: boolean;
+  /** Direct URL to download an asset. */
+  downloadUrl?: string;
+  /** Where to store a downloaded asset (default: temp dir). */
+  downloadPath?: string;
+  /** Primitive mesh type to add. */
+  primitive?: "cube" | "sphere" | "cylinder" | "cone" | "plane" | "torus";
+  /** Name to assign to the created object. */
+  name?: string;
+  /** General size for primitives (interpreted as Blender size/radius). */
+  size?: number;
+  /** Radius for cylinders/cones/torus. */
+  radius?: number;
+  /** Depth/height for cylinders/cones. */
+  depth?: number;
+  /** Location for the new or transformed object. */
+  location?: Vector3;
+  /** Rotation (degrees) for the object. */
+  rotation?: Vector3;
+  /** Scale for the object. */
+  scale?: Vector3;
+  /** Target object name for transform/delete/boolean/export. */
+  targetName?: string;
+  /** Tool object name for boolean operations. */
+  toolName?: string;
+  /** Boolean operation to apply. */
+  booleanOperation?: "union" | "difference" | "intersect";
+  /** Mesh export format. */
+  exportFormat?: "stl" | "obj" | "glb";
+  /** Mesh import format override. */
+  importFormat?: "stl" | "obj" | "glb";
+  /** Start line for view_file (0-indexed). */
+  lineRangeStart?: number;
+  /** End line for view_file (0-indexed). */
+  lineRangeEnd?: number;
+  /** Delay in ms after opening the app or file. */
+  waitMs?: number;
+  /** Bundle ID override for the Blender app. */
+  appId?: string;
+}
+
+export interface BlenderToolOutput {
+  success?: boolean;
+  action?: string;
+  appId?: string;
+  windowId?: string;
+  filePath?: string;
+  outputPath?: string;
+  downloadPath?: string;
+  exportPath?: string;
+  /** Mesh object names after the action. */
+  objects?: string[];
+  view?: {
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
+  /** Raw output from p1_file view action. */
+  fileView?: Record<string, string>;
+  message?: string;
+  error?: string;
+}
+
 export interface BlockchainExplorerInput {
   /** Action: get_transactions (scrape tx list) or get_address_info (balance/summary). */
   action: "get_transactions" | "get_address_info";
@@ -857,6 +1042,14 @@ export interface YoutubeToolOutput {
 export type CustomAmazonToolRequest = AmazonToolInput;
 
 export type CustomAmazonToolResponse = AmazonToolOutput;
+
+export type CustomBambuA1ToolRequest = BambuToolInput;
+
+export type CustomBambuA1ToolResponse = BambuToolOutput;
+
+export type CustomBlenderToolRequest = BlenderToolInput;
+
+export type CustomBlenderToolResponse = BlenderToolOutput;
 
 export type CustomBlockchainExplorerToolRequest = BlockchainExplorerInput;
 

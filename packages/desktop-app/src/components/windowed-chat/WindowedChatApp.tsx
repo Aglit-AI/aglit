@@ -64,6 +64,7 @@ export function WindowedChatApp() {
   const [summonMessage, setSummonMessage] = useState<string | undefined>();
   const summonMessageDispatchedRef = useRef(false);
   const sessionIdGeneratedRef = useRef(false); // Track if we've already generated a session ID
+  const [initCounter, setInitCounter] = useState(0); // Counter to force ChatDialog remount on every init
 
   // Get store action to queue wake word message
   const queueWakeWordMessage = useVoiceSessionStore(state => state.queueWakeWordMessage);
@@ -136,13 +137,21 @@ export function WindowedChatApp() {
         skipIntroPhrase: state.skipIntroPhrase,
         summonMessage: state.summonMessage?.slice(0, 50),
       });
+
+      // Reset all refs for fresh session (handles preloaded window reuse)
+      summonMessageDispatchedRef.current = false;
+      sessionIdGeneratedRef.current = false;
+
+      // Always increment counter to force ChatDialog remount on every init
+      // This ensures fresh state when window is reused from preload pool
+      setInitCounter(prev => prev + 1);
+
       setAgentId(state.agentId);
 
       // If we have a summon message but no session ID, generate one immediately
       // This ensures the message can be queued and dispatched
-      // Use ref to prevent race condition between onInit and getState generating different UUIDs
       let effectiveSessionId = state.sessionId;
-      if (!effectiveSessionId && state.summonMessage && !sessionIdGeneratedRef.current) {
+      if (!effectiveSessionId && state.summonMessage) {
         sessionIdGeneratedRef.current = true;
         effectiveSessionId = crypto.randomUUID();
         console.log(
@@ -151,32 +160,26 @@ export function WindowedChatApp() {
         );
         api.updateSession(state.agentId, effectiveSessionId).catch(console.warn);
       }
-      if (effectiveSessionId) {
-        setSessionId(effectiveSessionId);
-      }
+
+      // Always set sessionId - if null, start fresh (don't retain old session from preloaded window)
+      setSessionId(effectiveSessionId);
 
       if (state.mode) {
         setMode(state.mode);
         setModeInitialized(true);
       }
-      if (state.examplePhraseTagFilter !== undefined) {
-        setExamplePhraseTagFilter(state.examplePhraseTagFilter);
-      }
-      if (state.skipIntroPhrase) {
-        setSkipIntroPhrase(true);
-      }
-      if (state.summonMessage) {
-        // Reset dispatch ref when receiving a new summon message via onInit
-        // This handles preloaded window reuse where ref might still be true from previous summon
-        summonMessageDispatchedRef.current = false;
-        sessionIdGeneratedRef.current = false;
-        setSummonMessage(state.summonMessage);
-      }
+
+      // Always reset these states - don't retain from previous window use
+      setExamplePhraseTagFilter(state.examplePhraseTagFilter);
+      setSkipIntroPhrase(state.skipIntroPhrase ?? false);
+      setSummonMessage(state.summonMessage);
     });
 
-    // Get initial state immediately
-    // NOTE: Don't set mode from getState - it might return wrong mode from focused window
-    // Mode should only come from onInit which has the correct value for THIS window
+    // Get initial state as a fallback
+    // NOTE: getState may return the FOCUSED window's state, not this window's state,
+    // because preloaded windows may call getState before they're added to the window map.
+    // Therefore, only use getState values if they haven't been set by onInit.
+    // onInit always has the correct values for THIS window.
     api.getState().then(state => {
       console.log('[WindowedChat] getState received:', {
         agentId: state.agentId,
@@ -185,40 +188,58 @@ export function WindowedChatApp() {
         skipIntroPhrase: state.skipIntroPhrase,
         summonMessage: state.summonMessage?.slice(0, 50),
       });
-      if (state.agentId) {
-        setAgentId(state.agentId);
-      }
-      
-      // If we have a summon message but no session ID, generate one immediately
-      // Use ref to prevent race condition between onInit and getState generating different UUIDs
-      let effectiveSessionId = state.sessionId;
-      if (!effectiveSessionId && state.summonMessage && state.agentId && !sessionIdGeneratedRef.current) {
-        sessionIdGeneratedRef.current = true;
-        effectiveSessionId = crypto.randomUUID();
-        console.log(
-          '[WindowedChat] Generated temporary session ID for summon (getState):',
-          effectiveSessionId
-        );
-        api.updateSession(state.agentId, effectiveSessionId).catch(console.warn);
-      }
-      
-      if (effectiveSessionId) {
-        setSessionId(effectiveSessionId);
-      }
+
+      // Only set agentId if not already set by onInit (onInit takes priority)
+      // getState may return wrong window's state due to race condition
+      setAgentId(prev => {
+        if (prev) {
+          console.log('[WindowedChat] getState: agentId already set by onInit, skipping');
+          return prev;
+        }
+        return state.agentId ?? null;
+      });
+
+      // Only set sessionId if not already set by onInit
+      setSessionId(prev => {
+        if (prev) {
+          console.log('[WindowedChat] getState: sessionId already set by onInit, skipping');
+          return prev;
+        }
+
+        // If we have a summon message but no session ID, generate one immediately
+        // Use ref to prevent race condition between onInit and getState generating different UUIDs
+        let effectiveSessionId = state.sessionId;
+        if (!effectiveSessionId && state.summonMessage && state.agentId && !sessionIdGeneratedRef.current) {
+          sessionIdGeneratedRef.current = true;
+          effectiveSessionId = crypto.randomUUID();
+          console.log(
+            '[WindowedChat] Generated temporary session ID for summon (getState):',
+            effectiveSessionId
+          );
+          api.updateSession(state.agentId, effectiveSessionId).catch(console.warn);
+        }
+        return effectiveSessionId ?? null;
+      });
+
       // Don't set mode here - only use onInit for mode to avoid race condition
       // where getState returns focused window's mode instead of this window's mode
-      if (state.examplePhraseTagFilter !== undefined) {
-        setExamplePhraseTagFilter(state.examplePhraseTagFilter);
-      }
-      if (state.skipIntroPhrase) {
-        setSkipIntroPhrase(true);
-      }
+
+      // For other values, also only set if not already set
+      setExamplePhraseTagFilter(prev => prev ?? state.examplePhraseTagFilter);
+      setSkipIntroPhrase(prev => prev || state.skipIntroPhrase || false);
+
       if (state.summonMessage) {
-        // Reset dispatch ref when receiving a new summon message via getState
-        // This handles preloaded window reuse where ref might still be true from previous summon
-        summonMessageDispatchedRef.current = false;
-        sessionIdGeneratedRef.current = false;
-        setSummonMessage(state.summonMessage);
+        setSummonMessage(prev => {
+          if (prev) {
+            console.log('[WindowedChat] getState: summonMessage already set by onInit, skipping');
+            return prev;
+          }
+          // Reset dispatch ref when receiving a new summon message via getState
+          // This handles preloaded window reuse where ref might still be true from previous summon
+          summonMessageDispatchedRef.current = false;
+          sessionIdGeneratedRef.current = false;
+          return state.summonMessage;
+        });
       }
     });
 
@@ -254,9 +275,8 @@ export function WindowedChatApp() {
 
   // Render ChatDialog in windowed mode
   // ChatDialog handles everything - voice, session, tools, avatar vs chat, etc.
-  // Use key based on summonMessage to force remount when summon arrives
-  // This ensures the dispatch effect runs with fresh state
-  const chatKey = summonMessage ? `summon-${summonMessage.slice(0, 20)}` : 'no-summon';
+  // Use initCounter in key to force remount on every new init (handles preloaded window reuse)
+  const chatKey = `chat-${initCounter}`;
   return (
     <div className="w-full h-full">
       <ChatDialog

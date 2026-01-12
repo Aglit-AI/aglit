@@ -1,0 +1,151 @@
+#!/usr/bin/env -S npx ts-node
+import { resolveToolInput } from './shared/args.js';
+import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
+const BASE_URL = 'https://www.netflix.com';
+const DEFAULT_WAIT_MS = 1200;
+const parseString = (value) => {
+    if (typeof value !== 'string')
+        return undefined;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : undefined;
+};
+const parseNumber = (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value))
+        return undefined;
+    return value;
+};
+const parseBoolean = (value) => {
+    if (typeof value !== 'boolean')
+        return undefined;
+    return value;
+};
+const normalizeInput = (raw) => {
+    const action = (parseString(raw.action) || 'open');
+    const allowed = ['open', 'search', 'play'];
+    if (!allowed.includes(action)) {
+        throw new Error(`Unsupported action "${action}".`);
+    }
+    const waitMs = parseNumber(raw.waitMs);
+    return {
+        action,
+        query: parseString(raw.query),
+        windowId: parseString(raw.windowId),
+        browserType: parseString(raw.browserType),
+        displayNumber: parseNumber(raw.displayNumber),
+        waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
+        returnView: parseBoolean(raw.returnView) ?? false,
+    };
+};
+const navigateTo = async (url, input, reason) => {
+    const navResponse = await runTool({
+        toolName: 'p1_browser',
+        args: {
+            action: 'navigate',
+            url,
+            ...(input.windowId ? { windowId: input.windowId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+        },
+        reason,
+    });
+    const navResult = unwrapToolResult(navResponse) || {};
+    const windowId = navResult.windowId || input.windowId;
+    if (!windowId) {
+        throw new Error('Browser windowId missing after navigation.');
+    }
+    return {
+        windowId,
+        appId: navResult.appId,
+        url: navResult.url || url,
+        title: navResult.title,
+        capturePath: navResult.capturePath,
+        screenshotPath: navResult.screenshotPath,
+    };
+};
+const runBrowserScript = async (windowId, code, reason) => {
+    const response = await runTool({
+        toolName: 'p1_browser',
+        args: { action: 'execute_javascript', windowId, code },
+        reason,
+    });
+    const result = unwrapToolResult(response);
+    return result?.result ?? result;
+};
+const captureView = async (appId, reason) => {
+    if (!appId)
+        return {};
+    const response = await runTool({
+        toolName: 'p1_desktop',
+        args: { action: 'view', appId },
+        reason,
+    });
+    const viewResult = unwrapToolResult(response) || {};
+    const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
+    const vision = window?.vision || viewResult.vision || null;
+    return {
+        indexPath: vision?.indexPath,
+        indexUri: vision?.indexUri,
+        windowId: window?.windowId || viewResult.windowId,
+    };
+};
+const buildSearchUrl = (query) => {
+    const url = new URL(`${BASE_URL}/search`);
+    url.searchParams.set('q', query);
+    return url.toString();
+};
+const clickFirstTitle = async (windowId) => {
+    const script = `(() => {
+  const link = document.querySelector('a[href*="/title/"]');
+  if (!link) {
+    return { clicked: false };
+  }
+  const title = (link.textContent || '').trim();
+  link.click();
+  return { clicked: true, title };
+})()`;
+    return runBrowserScript(windowId, script, 'Play Netflix result');
+};
+const run = async () => {
+    const rawInput = resolveToolInput();
+    const input = normalizeInput(rawInput);
+    let targetUrl = BASE_URL;
+    if (input.action === 'search' || input.action === 'play') {
+        if (!input.query) {
+            throw new Error('query is required for search or play actions.');
+        }
+        targetUrl = buildSearchUrl(input.query);
+    }
+    const nav = await navigateTo(targetUrl, input, 'Open Netflix');
+    if (input.waitMs) {
+        await sleep(input.waitMs);
+    }
+    let data;
+    if (input.action === 'play') {
+        data = await clickFirstTitle(nav.windowId);
+    }
+    const view = input.returnView ? await captureView(nav.appId, 'Capture Netflix view') : undefined;
+    const output = {
+        success: true,
+        action: input.action,
+        query: input.query,
+        url: nav.url,
+        title: nav.title,
+        windowId: nav.windowId,
+        appId: nav.appId,
+        capturePath: nav.capturePath,
+        screenshotPath: nav.screenshotPath,
+        view,
+        data,
+    };
+    console.log(JSON.stringify(output, null, 2));
+};
+run().catch(error => {
+    console.error('[custom_netflix] Failed:', error);
+    const output = {
+        success: false,
+        action: 'open',
+        error: error instanceof Error ? error.message : String(error),
+    };
+    console.log(JSON.stringify(output, null, 2));
+    process.exitCode = 1;
+});

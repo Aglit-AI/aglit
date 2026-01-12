@@ -102,6 +102,9 @@ interface VoiceServiceState {
   _shouldReconnect: boolean;
   _reconnectAttempts: number;
   _reconnectTimeout: NodeJS.Timeout | null;
+  _closedAt4000Timestamp: number | null; // Track when closed with code 4000 to enforce cooldown
+  _connectionInProgress: boolean; // Track when a connection attempt is in progress
+  _captureInProgress: boolean; // Track when audio capture is being started
   _ttsStartTime: number;
   _ttsEndTime: number;
   _ttsNoiseFloor: number;
@@ -273,6 +276,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     _shouldReconnect: false,
     _reconnectAttempts: 0,
     _reconnectTimeout: null,
+    _closedAt4000Timestamp: null,
+    _connectionInProgress: false,
+    _captureInProgress: false,
     _ttsStartTime: 0,
     _ttsEndTime: 0,
     _ttsNoiseFloor: 0,
@@ -288,11 +294,33 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         return;
       }
       if (state._ws?.readyState === WebSocket.CONNECTING) {
-        console.log('🎤 [VoiceService] Already connecting');
+        console.log('🎤 [VoiceService] Already connecting (WS state)');
         return;
       }
 
-      set({ connectionState: 'connecting', error: null });
+      // Prevent duplicate connection attempts when connect() is called multiple times
+      // before the first call completes (race condition)
+      if (state._connectionInProgress) {
+        console.log('🎤 [VoiceService] Already connecting (in progress)');
+        return;
+      }
+
+      // Enforce cooldown after close code 4000 (replaced by new connection)
+      // This prevents rapid reconnection loops when wake-word listener
+      // competes with voice chat sessions
+      if (state._closedAt4000Timestamp) {
+        const timeSinceClose = Date.now() - state._closedAt4000Timestamp;
+        const cooldownMs = 5000;
+        if (timeSinceClose < cooldownMs) {
+          console.log(`🎤 [VoiceService] Skipping connect - within ${cooldownMs}ms cooldown after 4000 close (${timeSinceClose}ms elapsed)`);
+          return;
+        }
+        // Cooldown expired, clear the timestamp
+        set({ _closedAt4000Timestamp: null });
+      }
+
+      // Mark connection as in progress BEFORE any async operations
+      set({ connectionState: 'connecting', error: null, _connectionInProgress: true });
 
       try {
         // Check E2E encryption
@@ -394,7 +422,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
         ws.onclose = (event) => {
           console.log('🎤 [VoiceService] WebSocket closed:', event.code);
-          set({ connectionState: 'disconnected', _ws: null });
+          set({ connectionState: 'disconnected', _ws: null, _connectionInProgress: false });
 
           const currentState = get();
 
@@ -404,11 +432,17 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           // Use a longer delay before reconnecting to avoid fighting with the active session.
           // After 5 seconds, the voice session is likely done or stable.
           if (event.code === 4000 || event.code === 4001) {
+            // Set cooldown timestamp to prevent other code paths from reconnecting immediately
+            // (e.g., registerConnectionReason, startCapture)
+            set({ _closedAt4000Timestamp: Date.now() });
+
             // Only reconnect if we still have connection reasons (e.g., wake word listener)
             if (currentState.connectionReasons.size > 0) {
               console.log(`🎤 [VoiceService] Connection closed by server (code ${event.code}), will retry in 5s`);
               const timeout = setTimeout(() => {
                 const state = get();
+                // Clear cooldown timestamp before reconnecting
+                set({ _closedAt4000Timestamp: null });
                 // Only reconnect if still disconnected and have reasons
                 if (state.connectionState === 'disconnected' && state.connectionReasons.size > 0) {
                   get().connect();
@@ -440,12 +474,14 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           connectionState: 'connected',
           _shouldReconnect: true,
           _reconnectAttempts: 0,
+          _closedAt4000Timestamp: null, // Clear cooldown on successful connection
+          _connectionInProgress: false, // Clear in-progress flag on success
         });
 
         console.log('🎤 [VoiceService] Connected');
       } catch (err: any) {
         console.error('❌ [VoiceService] Connection failed:', err);
-        set({ error: err.message, connectionState: 'error' });
+        set({ error: err.message, connectionState: 'error', _connectionInProgress: false });
       }
     },
 
@@ -480,6 +516,16 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         return;
       }
 
+      // Prevent duplicate capture attempts when startCapture() is called multiple times
+      // before the first call completes (race condition)
+      if (state._captureInProgress) {
+        console.log('🎤 [VoiceService] Capture already in progress');
+        return;
+      }
+
+      // Mark capture as in progress BEFORE any async operations
+      set({ _captureInProgress: true });
+
       if (state.connectionState !== 'connected') {
         await get().connect();
       }
@@ -487,6 +533,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       const ws = get()._ws;
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         console.error('🎤 [VoiceService] WebSocket not connected');
+        set({ _captureInProgress: false });
         return;
       }
 
@@ -635,12 +682,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           _workletBlobUrl: workletUrl,
           _animationFrame: frame,
           isCapturing: true,
+          _captureInProgress: false, // Clear in-progress flag on success
         });
 
         console.log('🎤 [VoiceService] Audio capture started');
       } catch (err: any) {
         console.error('❌ [VoiceService] Failed to start capture:', err);
-        set({ error: err.message });
+        set({ error: err.message, _captureInProgress: false });
       }
     },
 
@@ -676,6 +724,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         _animationFrame: null,
         _workletBlobUrl: null,
         isCapturing: false,
+        _captureInProgress: false, // Also clear in-progress flag
         audioLevel: 0,
       });
     },

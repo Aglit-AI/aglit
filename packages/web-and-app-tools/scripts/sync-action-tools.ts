@@ -8,11 +8,44 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const projectRoot = path.resolve(__dirname, '..');
-const toolsRoot = path.join(projectRoot, 'src', 'tools');
+const monorepoRoot = path.resolve(projectRoot, '..');
 const sharedRoot = path.join(projectRoot, 'src', 'shared');
 const generatedTypesPath = path.join(projectRoot, 'src', 'generated', 'action-tool-types.ts');
 const sdkDistRoot = path.resolve(projectRoot, '..', 'sdk', 'dist');
-const TOOL_SESSION = 'web-and-app-tools';
+
+type ToolPackage = {
+  id: string;
+  toolsRoot: string;
+  sessionId: string;
+  storagePrefix: string;
+};
+
+const toolPackages: ToolPackage[] = [
+  {
+    id: 'web-tools',
+    toolsRoot: path.join(monorepoRoot, 'web-tools', 'src', 'tools'),
+    sessionId: 'web-tools',
+    storagePrefix: 'web-tools',
+  },
+  {
+    id: 'app-tools',
+    toolsRoot: path.join(monorepoRoot, 'app-tools', 'src', 'tools'),
+    sessionId: 'app-tools',
+    storagePrefix: 'app-tools',
+  },
+  {
+    id: 'device-tools',
+    toolsRoot: path.join(monorepoRoot, 'device-tools', 'src', 'tools'),
+    sessionId: 'device-tools',
+    storagePrefix: 'device-tools',
+  },
+  {
+    id: 'web-and-app-tools',
+    toolsRoot: path.join(projectRoot, 'src', 'tools'),
+    sessionId: 'web-and-app-tools',
+    storagePrefix: 'web-and-app-tools',
+  },
+];
 
 const ensureDir = (dir: string) => {
   fs.mkdirSync(dir, { recursive: true });
@@ -114,13 +147,17 @@ const buildMetadata = (params: {
   sampleUtterances?: SampleUtteranceConfig[];
   entryPoint: string;
   language: string;
+  sessionId: string;
+  storagePrefix: string;
+  dependencyAlias?: string;
+  dependencies?: Record<string, unknown>;
 }) => ({
   name: params.name,
   description: params.description,
   categories: params.categories,
   type: 'script',
-  sessionId: TOOL_SESSION,
-  storagePath: `${TOOL_SESSION}/${params.toolId}`,
+  sessionId: params.sessionId,
+  storagePath: `${params.storagePrefix}/${params.toolId}`,
   inputSchema: params.inputSchema,
   outputSchema: params.outputSchema,
   entryPoint: params.entryPoint,
@@ -130,6 +167,8 @@ const buildMetadata = (params: {
     : {}),
   ...(params.website ? { website: params.website } : {}),
   ...(params.appId ? { appId: params.appId } : {}),
+  ...(params.dependencyAlias ? { dependencyAlias: params.dependencyAlias } : {}),
+  ...(params.dependencies ? { dependencies: params.dependencies } : {}),
 });
 
 const transpileTsToJs = (inputPath: string, outputPath: string) => {
@@ -199,7 +238,7 @@ const copySdkDist = (targetDir: string) => {
   );
 };
 
-const syncSpec = (specPath: string): string => {
+const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   const spec = readJson(specPath);
 
   const toolId = String(spec['x-tool-id'] || '').trim();
@@ -229,6 +268,14 @@ const syncSpec = (specPath: string): string => {
     typeof spec['x-tool-app-id'] === 'string' && spec['x-tool-app-id'].trim()
       ? spec['x-tool-app-id'].trim()
       : undefined;
+  const dependencyAlias =
+    typeof spec['x-tool-dependency-alias'] === 'string' && spec['x-tool-dependency-alias'].trim()
+      ? spec['x-tool-dependency-alias'].trim()
+      : `aglit-tool-deps:${toolId}`;
+  const dependencies =
+    spec['x-tool-dependencies'] && typeof spec['x-tool-dependencies'] === 'object'
+      ? spec['x-tool-dependencies']
+      : {};
   const sampleUtterances: SampleUtteranceConfig[] | undefined = Array.isArray(spec['x-tool-sample-utterances'])
     ? spec['x-tool-sample-utterances']
         .map((entry: any): SampleUtteranceConfig | null => {
@@ -267,7 +314,7 @@ const syncSpec = (specPath: string): string => {
   const resolvedInputSchema = resolveSchema(inputSchema, spec);
   const resolvedOutputSchema = resolveSchema(outputSchema, spec);
 
-  const toolDir = path.join(toolsRoot, toolId);
+  const toolDir = path.join(toolPackage.toolsRoot, toolId);
   ensureDir(toolDir);
   const toolSharedDir = path.join(toolDir, 'shared');
   copySharedWithJs(toolSharedDir);
@@ -295,6 +342,10 @@ const syncSpec = (specPath: string): string => {
     outputSchema: resolvedOutputSchema,
     entryPoint,
     language,
+    sessionId: toolPackage.sessionId,
+    storagePrefix: toolPackage.storagePrefix,
+    dependencyAlias,
+    dependencies,
     ...(sampleUtterances ? { sampleUtterances } : {}),
     ...(website ? { website } : {}),
     ...(appId ? { appId } : {}),
@@ -311,36 +362,38 @@ const syncSpec = (specPath: string): string => {
 };
 
 const run = () => {
-  if (!fs.existsSync(toolsRoot)) {
-    console.warn(`No tools directory found at ${toolsRoot}`);
-    return;
-  }
-
-  // Scan each tool directory for spec.openapi.json
-  const toolDirs = fs
-    .readdirSync(toolsRoot, { withFileTypes: true })
-    .filter(entry => entry.isDirectory())
-    .map(entry => entry.name);
-
-  const specFiles: string[] = [];
-  for (const toolDir of toolDirs) {
-    const specPath = path.join(toolsRoot, toolDir, 'spec.openapi.json');
-    if (fs.existsSync(specPath)) {
-      specFiles.push(specPath);
-    }
-  }
-
-  if (specFiles.length === 0) {
-    console.warn('No action tool specs found (looking for spec.openapi.json in each tool folder).');
+  const activePackages = toolPackages.filter(pkg => fs.existsSync(pkg.toolsRoot));
+  if (activePackages.length === 0) {
+    console.warn('No tools directories found for action tools.');
     return;
   }
 
   const synced: string[] = [];
-  for (const specPath of specFiles) {
-    try {
-      synced.push(syncSpec(specPath));
-    } catch (error) {
-      console.error(`Failed to sync ${specPath}:`, error);
+  for (const pkg of activePackages) {
+    const toolDirs = fs
+      .readdirSync(pkg.toolsRoot, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => entry.name);
+
+    const specFiles: string[] = [];
+    for (const toolDir of toolDirs) {
+      const specPath = path.join(pkg.toolsRoot, toolDir, 'spec.openapi.json');
+      if (fs.existsSync(specPath)) {
+        specFiles.push(specPath);
+      }
+    }
+
+    if (specFiles.length === 0) {
+      console.warn(`No action tool specs found under ${pkg.toolsRoot}`);
+      continue;
+    }
+
+    for (const specPath of specFiles) {
+      try {
+        synced.push(syncSpec(specPath, pkg));
+      } catch (error) {
+        console.error(`Failed to sync ${specPath}:`, error);
+      }
     }
   }
 

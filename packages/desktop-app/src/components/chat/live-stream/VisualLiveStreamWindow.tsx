@@ -20,7 +20,6 @@ import type {
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
-import { executeTool } from '../../../hooks/useToolsAPI';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage, useSignedUrl } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
@@ -1054,73 +1053,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       interactiveContainerRef.current.focus();
     }
   }, [isInteractive]);
-
-  // Update frame rate when mode changes
-  // Increase capture frame rate when interact mode is enabled
-  // Interact mode: 2 FPS (500ms interval) for smoother interaction feedback
-  useEffect(() => {
-    // Start interactive capture when interact mode is enabled
-    if (!isInteractive || !hasInteractionContext || !sessionId || !agentId) return;
-
-    const startInteractiveCapture = async () => {
-      // Parse windowId to number if present (p1_desktop expects number)
-      const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
-
-      if (streamType === 'desktop') {
-        // For desktop: start interactive capture (bypasses session-active check)
-        await executeTool({
-          toolName: 'p1_desktop',
-          args: {
-            action: 'start_live_stream',
-            appId: 'desktop',
-            display: desktopDisplayId ?? 1,
-            intervalMs: 500,
-          },
-          agentId,
-          sessionId,
-          x_aglit_tool_reason: 'UI: Start interactive desktop capture',
-          userInitiated: true,
-        }).catch(err => {
-          console.warn(
-            '[VisualLiveStreamWindow] Failed to start desktop interactive capture:',
-            err
-          );
-        });
-      } else if (streamType === 'app' && appId && numericWindowId) {
-        // For app: attempt to start interactive capture for smoother feedback.
-        await executeTool({
-          toolName: 'p1_desktop',
-          args: {
-            action: 'start_live_stream',
-            appId,
-            windowId: numericWindowId,
-            intervalMs: 500,
-          },
-          agentId,
-          sessionId,
-          x_aglit_tool_reason: 'UI: Start interactive app capture',
-          userInitiated: true,
-        }).catch(err => {
-          console.warn('[VisualLiveStreamWindow] Failed to start app interactive capture:', err);
-        });
-      }
-    };
-
-    startInteractiveCapture();
-
-    // For desktop/app, the interactive capture will automatically stop when the stream is
-    // no longer in interactive mode - no explicit cleanup needed as the capture loop
-    // handles this via the interactiveStreams set
-  }, [
-    isInteractive,
-    hasInteractionContext,
-    sessionId,
-    windowId,
-    streamType,
-    agentId,
-    desktopDisplayId,
-    appId,
-  ]);
 
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout

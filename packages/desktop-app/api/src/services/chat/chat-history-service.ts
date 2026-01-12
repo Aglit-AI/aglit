@@ -145,6 +145,33 @@ export class ChatHistoryService {
   } = { allAgents: null, byAgent: new Map() };
   private static readonly SESSION_CACHE_TTL_MS = 5000; // 5 second cache
 
+  // Conversation summary cache - stores lightweight summaries keyed by sessionId
+  // Cache is invalidated when file mtime changes
+  private conversationSummaryCache: Map<
+    string,
+    {
+      summary: {
+        title: string;
+        messageCount: number;
+        toolExecutionCount: number;
+        hasErrors: boolean;
+        lastActivity: Date;
+        providerSettings?: ProviderModelSettings;
+      };
+      mtime: number; // File modification time for cache invalidation
+    }
+  > = new Map();
+
+  // Full conversation cache - stores reconstructed conversations for fast repeated access
+  private conversationCache: Map<
+    string,
+    {
+      conversation: SessionConversation;
+      mtime: number; // File modification time for cache invalidation
+    }
+  > = new Map();
+  private static readonly CONVERSATION_CACHE_MAX_SIZE = 100;
+
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
     @inject('LiveStreamControllerService')
@@ -200,27 +227,37 @@ export class ChatHistoryService {
       return sortOrder === 'asc' ? comparison : -comparison;
     });
 
-    // Reconstruct conversations (need more than limit to handle failures)
-    const startReconstruct = Date.now();
-    const conversations: SessionConversation[] = [];
-    for (const metadata of orderedMetadata) {
-      if (conversations.length >= limit) {
-        break;
-      }
+    // Only take the sessions we need (plus some buffer for empty session filtering)
+    const metadataToProcess = orderedMetadata.slice(0, Math.min(limit * 2, orderedMetadata.length));
 
-      try {
-        const conversation = await this.reconstructConversation(metadata, {
-          includeMessages,
-          includeToolExecutions,
-        });
-        if (conversation) {
+    // Reconstruct conversations in parallel for better performance
+    const startReconstruct = Date.now();
+    const PARALLEL_BATCH_SIZE = 10;
+    const conversations: SessionConversation[] = [];
+
+    for (let i = 0; i < metadataToProcess.length && conversations.length < limit; i += PARALLEL_BATCH_SIZE) {
+      const batch = metadataToProcess.slice(i, i + PARALLEL_BATCH_SIZE);
+      const batchResults = await Promise.all(
+        batch.map(async (metadata) => {
+          try {
+            return await this.reconstructConversation(metadata, {
+              includeMessages,
+              includeToolExecutions,
+            });
+          } catch (error) {
+            console.warn(
+              `⚠️  [SessionHistoryService] Failed to reconstruct conversation for session ${metadata.sessionId}:`,
+              error
+            );
+            return null;
+          }
+        })
+      );
+
+      for (const conversation of batchResults) {
+        if (conversation && conversations.length < limit) {
           conversations.push(conversation);
         }
-      } catch (error) {
-        console.warn(
-          `⚠️  [SessionHistoryService] Failed to reconstruct conversation for session ${metadata.sessionId}:`,
-          error
-        );
       }
     }
     const reconstructTime = Date.now() - startReconstruct;
@@ -533,6 +570,22 @@ export class ChatHistoryService {
     const { sessionId, agentId, sessionPath, createdAt, hasToolUseData, hasTerminalData } =
       metadata;
 
+    // Check conversation cache first (based on file mtime)
+    const currentMtime = this.getSessionLastModified(sessionPath);
+    const cached = this.conversationCache.get(sessionId);
+    if (cached && cached.mtime === currentMtime) {
+      // Return cached conversation, optionally filtering out messages/tools
+      const conv = cached.conversation;
+      if (!options.includeMessages || !options.includeToolExecutions) {
+        return {
+          ...conv,
+          messages: options.includeMessages ? conv.messages : [],
+          toolExecutions: options.includeToolExecutions ? conv.toolExecutions : [],
+        };
+      }
+      return conv;
+    }
+
     // Extract provider/model/agentVersion early so we can use it for external MCP session detection
     const t1 = Date.now();
     const extractedInfo = await this.extractLLMInfo(sessionPath);
@@ -754,6 +807,19 @@ ${toolsList}
     if (finalizationMetadata.bugs) {
       conversation.bugs = finalizationMetadata.bugs;
     }
+
+    // Cache the full conversation for future requests
+    // LRU-style cleanup: remove oldest entries if cache is too large
+    if (this.conversationCache.size >= ChatHistoryService.CONVERSATION_CACHE_MAX_SIZE) {
+      const firstKey = this.conversationCache.keys().next().value;
+      if (firstKey) {
+        this.conversationCache.delete(firstKey);
+      }
+    }
+    this.conversationCache.set(sessionId, {
+      conversation,
+      mtime: currentMtime,
+    });
 
     return conversation;
   }
@@ -1556,6 +1622,8 @@ ${toolsList}
     this.userAgentCacheLoaded = false;
     this.sessionMetadataCache.allAgents = null;
     this.sessionMetadataCache.byAgent.clear();
+    this.conversationSummaryCache.clear();
+    this.conversationCache.clear();
     verboseLog('🧹 [SessionHistoryService] Cache cleared');
   }
 

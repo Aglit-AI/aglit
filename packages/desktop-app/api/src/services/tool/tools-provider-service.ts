@@ -41,6 +41,7 @@ export class ToolsProviderService {
   }>;
   private toolCache: Map<string, ProviderTool> | null = null;
   private dependencyInjectionComplete = false;
+  private refreshPromise: Promise<void> | null = null;
 
   constructor(
     @inject(FirstPartyToolsProviderService)
@@ -516,14 +517,35 @@ export class ToolsProviderService {
   }
 
   async refreshToolCache(): Promise<void> {
+    // Prevent duplicate concurrent refreshes - reuse in-flight promise
+    if (this.refreshPromise) {
+      console.log('[PERF] refreshToolCache: reusing in-flight refresh');
+      return this.refreshPromise;
+    }
+
+    this.refreshPromise = this.doRefreshToolCache();
+    try {
+      await this.refreshPromise;
+    } finally {
+      this.refreshPromise = null;
+    }
+  }
+
+  private async doRefreshToolCache(): Promise<void> {
+    const totalStart = performance.now();
     const newCache = new Map<string, ProviderTool>();
 
     // Fetch tools from all adapters in parallel for faster refresh
+    const adapterTimings: string[] = [];
     const results = await Promise.all(
-      this.adapters.map(async ({ adapter }) => {
+      this.adapters.map(async ({ type, adapter }) => {
+        const adapterStart = performance.now();
         try {
-          return await adapter.listTools();
+          const tools = await adapter.listTools();
+          adapterTimings.push(`${type}:${(performance.now() - adapterStart).toFixed(1)}ms(${tools.length})`);
+          return tools;
         } catch (error) {
+          adapterTimings.push(`${type}:FAILED(${(performance.now() - adapterStart).toFixed(1)}ms)`);
           console.warn(`[ToolsProviderService] Failed to list tools from adapter:`, error);
           return [];
         }
@@ -540,6 +562,7 @@ export class ToolsProviderService {
     }
 
     this.toolCache = newCache;
+    console.log(`[PERF] refreshToolCache: ${(performance.now() - totalStart).toFixed(1)}ms total, ${newCache.size} tools [${adapterTimings.join(', ')}]`);
 
     // Warm up semantic embeddings for all tool samples
     if (this.semanticService) {
@@ -549,23 +572,23 @@ export class ToolsProviderService {
           if (tool.sampleUtterances && Array.isArray(tool.sampleUtterances)) {
             const configs = normalizeSampleUtterances(tool.sampleUtterances);
             for (const config of configs) {
-               if (config.utterance && !config.utterance.includes('{')) {
-                  // Only cache static samples, not patterns
-                  allSamples.push(config.utterance);
-               }
+              if (config.utterance && !config.utterance.includes('{')) {
+                // Only cache static samples, not patterns
+                allSamples.push(config.utterance);
+              }
             }
           }
         }
-        
+
         if (allSamples.length > 0) {
-            // Fire and forget - don't block tool cache refresh on embedding generation
-            // But log errors
-            this.semanticService.cacheEmbeddings(allSamples).catch(err => {
-                 console.warn('[ToolsProviderService] Background embedding cache failed:', err);
-            });
+          // Fire and forget - don't block tool cache refresh on embedding generation
+          // But log errors
+          this.semanticService.cacheEmbeddings(allSamples).catch(err => {
+            console.warn('[ToolsProviderService] Background embedding cache failed:', err);
+          });
         }
       } catch (err) {
-          console.warn('[ToolsProviderService] Failed to queue embedding cache:', err);
+        console.warn('[ToolsProviderService] Failed to queue embedding cache:', err);
       }
     }
   }

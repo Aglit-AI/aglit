@@ -143,8 +143,6 @@ type DesktopWindowAction =
   | 'accessibility'
   | 'start_recording'
   | 'stop_recording'
-  | 'start_live_stream'
-  | 'stop_live_stream'
   | 'restart_capture_helper'
   // Input actions (merged from p1_desktop_input)
   | 'click'
@@ -264,7 +262,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, start_live_stream, stop_live_stream, restart_capture_helper, click, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps.';
+    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps.';
   }
 
   get categories(): string[] {
@@ -284,7 +282,13 @@ export class DesktopWindowTool extends BaseDesktopTool {
     if (!action) {
       throw new Error('action is required');
     }
-    if (!normalizeAppId(args?.appId)) {
+    // These actions don't require appId - they operate at screen/system level
+    const actionsWithoutAppId: DesktopWindowAction[] = [
+      'get_cursor_position',
+      'get_displays',
+      'list_apps',
+    ];
+    if (!actionsWithoutAppId.includes(action) && !normalizeAppId(args?.appId)) {
       throw new Error('appId is required');
     }
   }
@@ -487,78 +491,6 @@ export class DesktopWindowTool extends BaseDesktopTool {
           operation: 'recording_stopped',
           filePath: meta.filePath ?? meta.outputPath ?? undefined,
           duration: meta.duration ?? undefined,
-        });
-      }
-
-      case 'start_live_stream': {
-        if (!context?.agentId || !context?.sessionId) {
-          return this.createErrorResult('Session context required for live stream');
-        }
-        const windowId = normalizeWindowId(args.windowId);
-        const displayId = typeof args.display === 'number' ? args.display : 1;
-        const intervalMs = typeof args.intervalMs === 'number' ? args.intervalMs : 500;
-
-        // Determine stream type and build capture target
-        const isDesktop = appId === 'desktop';
-        const streamType = isDesktop ? 'desktop' : 'app';
-        const streamId = isDesktop ? `desktop-${displayId}` : `app-${appId}-${windowId}`;
-
-        if (!isDesktop && !windowId) {
-          return this.createErrorResult('windowId is required for app live streams');
-        }
-
-        const captureTarget = isDesktop
-          ? { type: 'display' as const, displayId: String(displayId) }
-          : { type: 'app' as const, appId: appId!, windowId: parseInt(windowId!, 10) };
-
-        const result = await this.desktopService.startInteractiveCapture({
-          agentId: context.agentId,
-          sessionId: context.sessionId,
-          streamId,
-          streamType,
-          captureTarget,
-          intervalMs,
-        });
-
-        if (!result.success) {
-          return this.createErrorResult(result.message ?? 'Failed to start live stream');
-        }
-
-        return this.createSuccessResult({
-          success: true,
-          operation: 'live_stream_started',
-          windowId: windowId ?? undefined,
-          displayId: isDesktop ? displayId : undefined,
-          intervalMs,
-        });
-      }
-
-      case 'stop_live_stream': {
-        if (!context?.agentId || !context?.sessionId) {
-          return this.createErrorResult('Session context required for live stream');
-        }
-        const windowId = normalizeWindowId(args.windowId);
-        const displayId = typeof args.display === 'number' ? args.display : 1;
-
-        // Determine stream type and build stream ID
-        const isDesktop = appId === 'desktop';
-        const streamId = isDesktop ? `desktop-${displayId}` : `app-${appId}-${windowId}`;
-
-        if (!isDesktop && !windowId) {
-          return this.createErrorResult('windowId is required for app live streams');
-        }
-
-        this.desktopService.stopInteractiveCapture({
-          agentId: context.agentId,
-          sessionId: context.sessionId,
-          streamId,
-        });
-
-        return this.createSuccessResult({
-          success: true,
-          operation: 'live_stream_stopped',
-          windowId: windowId ?? undefined,
-          displayId: isDesktop ? displayId : undefined,
         });
       }
 

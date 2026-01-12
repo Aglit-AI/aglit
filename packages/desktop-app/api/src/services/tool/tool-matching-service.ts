@@ -23,9 +23,11 @@ export class ToolMatchingService {
     toolIds?: string[];
     toolContexts?: Partial<Record<string, AgentToolContext>>;
   }): Promise<SampleUtteranceResolution> {
+    const totalStart = performance.now();
     const normalized = normalizeSampleUtterance(params.utterance);
     const stripped = stripSampleUtteranceFillers(params.utterance);
     if (!normalized) {
+      console.log(`[PERF] resolveCustomToolSampleUtterance: early exit (no normalized) ${(performance.now() - totalStart).toFixed(1)}ms`);
       return { normalized: null, matches: [] };
     }
 
@@ -58,9 +60,14 @@ export class ToolMatchingService {
 
     // Optimization: cache input embedding once if service is available
     const inputForEmbedding = stripped || normalized;
-    const inputEmbedding = this.semanticService 
-      ? await this.semanticService.getEmbedding(inputForEmbedding) 
+    const embeddingStart = performance.now();
+    const inputEmbedding = this.semanticService
+      ? await this.semanticService.getEmbedding(inputForEmbedding)
       : null;
+    const embeddingElapsed = performance.now() - embeddingStart;
+    if (embeddingElapsed > 100) {
+      console.log(`[PERF] resolveCustomToolSampleUtterance getEmbedding(input): ${embeddingElapsed.toFixed(1)}ms`);
+    }
 
     for (const tool of params.allTools) {
       // Allow all tools to participate in sample utterance matching (custom, first-party, MCP, etc.)
@@ -204,11 +211,12 @@ export class ToolMatchingService {
         exactMatches.length === 1 ? exactMatches[0]?.args : undefined;
       const matchedFixedInputs =
         exactMatches.length === 1 ? exactMatches[0]?.fixedInputs : undefined;
-      const rawSpokenOverview = 
+      const rawSpokenOverview =
         exactMatches.length === 1 ? exactMatches[0]?.spokenOverview : undefined;
       const matchedDisableLLMFollowUp =
         exactMatches.length === 1 ? exactMatches[0]?.disableLLMFollowUp : undefined;
       const matchedSpokenOverview = substituteSlots(rawSpokenOverview, matchedArgs);
+      console.log(`[PERF] resolveCustomToolSampleUtterance: ${(performance.now() - totalStart).toFixed(1)}ms (${exactMatches.length} exact matches, ${params.allTools.length} tools checked)`);
       return {
         normalized: stripped || normalized,
         matches: exactMatches.map(entry => entry.tool),
@@ -229,6 +237,7 @@ export class ToolMatchingService {
     }
 
     if (fuzzyCandidates.length === 0) {
+      console.log(`[PERF] resolveCustomToolSampleUtterance: ${(performance.now() - totalStart).toFixed(1)}ms (no matches, ${params.allTools.length} tools checked)`);
       return { normalized: stripped || normalized, matches: [] };
     }
 
@@ -245,6 +254,7 @@ export class ToolMatchingService {
     const matchedDisableLLMFollowUp =
       topCandidates.length === 1 ? topCandidates[0]?.disableLLMFollowUp : undefined;
 
+    console.log(`[PERF] resolveCustomToolSampleUtterance: ${(performance.now() - totalStart).toFixed(1)}ms (${topCandidates.length} fuzzy matches, ${params.allTools.length} tools checked)`);
     return {
       normalized: stripped || normalized,
       matches: topCandidates.map(candidate => candidate.tool),

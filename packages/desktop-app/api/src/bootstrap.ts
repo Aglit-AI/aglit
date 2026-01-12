@@ -60,6 +60,7 @@ import { DefaultConfigurationService } from './services/default-configuration-se
 import { BugReportService } from './services/bug/bug-report-service';
 import { TaskService } from './services/task/task-service';
 import { TaskSchedulerService } from './services/task/task-scheduler-service';
+import { SemanticMatchingService } from './services/tool/semantic-matching-service';
 
 export interface BootstrapOptions {
   /**
@@ -345,6 +346,17 @@ export async function bootstrapServices(
   container.registerInstance('ProviderProcessManagerService', providerProcessManager);
   container.registerInstance('ProviderInvocationService', providerProcessManager);
   container.registerInstance(ProviderProcessManagerService, providerProcessManager);
+
+  // Pre-initialize semantic matching service (8+ seconds on first use)
+  // This moves the heavy model loading to startup rather than first request
+  if (!options.skipWarmup) {
+    console.log('[Bootstrap] Pre-initializing semantic matching service...');
+    const semanticService = container.resolve<SemanticMatchingService>(SemanticMatchingService);
+    // Fire and forget - don't block bootstrap on model loading
+    semanticService.initialize().catch(err => {
+      console.warn('[Bootstrap] Semantic service initialization failed:', err);
+    });
+  }
 
   // Refresh tool cache (can be slow)
   if (!options.skipWarmup) {

@@ -214,9 +214,29 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           nextEnded[sessionId] = true;
         }
 
+        // Merge with current state to preserve locally marked active sessions
+        // This prevents race conditions where markSessionActive is called before
+        // SSE events arrive, and the SSE snapshot would overwrite the local state
+        const mergedActiveSessions = { ...nextActiveSessions };
+        for (const [sessionId, localEntry] of Object.entries(currentState.activeSessions)) {
+          const sseEntry = nextActiveSessions[sessionId];
+          // Preserve local active status if:
+          // 1. SSE doesn't have this session yet, OR
+          // 2. Local entry is marked as active/streaming but SSE entry is not (race condition)
+          // Only preserve if local entry is recent (within 30 seconds)
+          const isLocalRecent =
+            localEntry.lastActivity && Date.now() - localEntry.lastActivity < 30000;
+          const isLocalActive = localEntry.status === 'active' || localEntry.isStreaming;
+          const isSseNotActive = !sseEntry || (sseEntry.status !== 'active' && !sseEntry.isStreaming);
+
+          if (isLocalActive && isSseNotActive && isLocalRecent && !nextEnded[sessionId]) {
+            mergedActiveSessions[sessionId] = localEntry;
+          }
+        }
+
         return {
           ...currentState,
-          activeSessions: nextActiveSessions,
+          activeSessions: mergedActiveSessions,
           endedSessions: nextEnded,
         };
       });

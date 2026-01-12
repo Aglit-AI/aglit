@@ -2170,16 +2170,35 @@ export function useChatDialogController({
       // the conversation, so appending would mark it as consumed prematurely.
       // This prevents messages from disappearing when server hydration races with
       // the local optimistic update.
+
+      // Check for pending messages BEFORE appending so we know if we need to rebuild
+      const hadPendingMessages =
+        options?.fromServer && (pendingClientMessagesRef.current[normalized.id]?.length ?? 0) > 0;
+
       if (options?.fromServer) {
         appendPendingMessages(normalized.id);
       }
 
-      // For server-loaded conversations, use the normalized data directly
-      // instead of rebuilding from events (avoids redundant conversion)
+      // Determine which data to use for state updates:
+      // - If pending messages were appended (fromServer with pending), rebuild from events to include them
+      // - Otherwise, use normalized data directly (avoids redundant conversion)
+      let conversationForState = normalized;
+      if (hadPendingMessages) {
+        // Pending messages were added to events - rebuild to include them
+        const context = sessionContextRef.current[normalized.id];
+        if (context) {
+          const rebuiltEvents = sessionEventsRef.current[normalized.id] ?? [];
+          conversationForState = buildConversationFromEvents(context, rebuiltEvents);
+        }
+      }
+
+      // Always sync to cross-window store for overlay windows
+      // This ensures conversation data is available even when switching modes
+      useSessionConversationStore.getState().updateConversation(normalized.id, conversationForState);
+
+      // Only update local state if this is the currently active session in this controller
       if (sessionIdRef.current === normalized.id) {
-        setCurrentSession(normalized);
-        // Sync to cross-window store for overlay windows
-        useSessionConversationStore.getState().updateConversation(normalized.id, normalized);
+        setCurrentSession(conversationForState);
       }
 
       // Restore pending tool approval from server-loaded conversation

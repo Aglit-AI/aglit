@@ -1,0 +1,295 @@
+{
+  "name": "Meridian AI App",
+  "description": "Action-based automation for the Meridian AI desktop app - view, send messages, get AI replies, export data, and interact with the UI.",
+  "categories": [
+    "App",
+    "AI",
+    "Chat"
+  ],
+  "type": "script",
+  "sessionId": "app-tools",
+  "storagePath": "app-tools/custom_meridian_app",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "view",
+          "open",
+          "send_message",
+          "click",
+          "type",
+          "export_csv",
+          "get_chat_history"
+        ],
+        "description": "Action to perform on the Meridian AI desktop app."
+      },
+      "message": {
+        "type": "string",
+        "description": "Message to send in the chat (for send_message action)."
+      },
+      "waitForReply": {
+        "type": "boolean",
+        "default": true,
+        "description": "Wait for the AI to respond after sending a message."
+      },
+      "replyTimeoutMs": {
+        "type": "number",
+        "default": 30000,
+        "description": "Maximum time to wait for AI reply in milliseconds."
+      },
+      "includeFormulas": {
+        "type": "boolean",
+        "default": true,
+        "description": "Include formulas in CSV export (for export_csv action)."
+      },
+      "elementLabel": {
+        "type": "string",
+        "description": "Label of element to click (from view action output)."
+      },
+      "elementIndex": {
+        "type": "integer",
+        "description": "Index of element to click (from view elements array)."
+      },
+      "x": {
+        "type": "number",
+        "description": "X coordinate for click."
+      },
+      "y": {
+        "type": "number",
+        "description": "Y coordinate for click."
+      },
+      "text": {
+        "type": "string",
+        "description": "Text to type (for type action)."
+      },
+      "submit": {
+        "type": "boolean",
+        "description": "Press Enter after typing."
+      },
+      "windowId": {
+        "type": "string",
+        "description": "Target a specific window ID."
+      },
+      "waitMs": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "Wait time after action."
+      }
+    },
+    "required": [
+      "action"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "success": {
+        "type": "boolean"
+      },
+      "action": {
+        "type": "string"
+      },
+      "appId": {
+        "type": "string"
+      },
+      "windowId": {
+        "type": "string"
+      },
+      "elements": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "integer"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "bounds": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "center": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "chatInput": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "bounds": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "center": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      },
+      "sendButton": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "bounds": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "center": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      },
+      "indexPath": {
+        "type": "string"
+      },
+      "indexUri": {
+        "type": "string"
+      },
+      "elementCount": {
+        "type": "integer"
+      },
+      "sentMessage": {
+        "type": "string",
+        "description": "The message that was sent."
+      },
+      "aiReply": {
+        "type": "string",
+        "description": "The AI's response to the sent message."
+      },
+      "chatHistory": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "enum": [
+                "user",
+                "assistant"
+              ],
+              "description": "Who sent this message."
+            },
+            "content": {
+              "type": "string",
+              "description": "The message content."
+            },
+            "timestamp": {
+              "type": "string",
+              "description": "When the message was sent."
+            }
+          },
+          "required": [
+            "role",
+            "content"
+          ]
+        },
+        "description": "Full chat history from the session."
+      },
+      "csvData": {
+        "type": "string",
+        "description": "Exported CSV data content."
+      },
+      "csvPath": {
+        "type": "string",
+        "description": "Path where the CSV file was saved."
+      },
+      "clickedElement": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "bounds": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "center": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      },
+      "typedText": {
+        "type": "string"
+      },
+      "error": {
+        "type": "string"
+      }
+    }
+  },
+  "entryPoint": "main.js",
+  "language": "javascript",
+  "appId": "com.meridian.desktop.staging",
+  "dependencyAlias": "aglit-tool-deps:custom_meridian_app",
+  "dependencies": {}
+}

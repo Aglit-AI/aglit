@@ -136,6 +136,7 @@
     "dotenv": "^16.6.1",
     "electron-log": "^5.4.3",
     "electron-updater": "^6.3.4",
+    "exceljs": "^4.4.0",
     "express": "^5.1.0",
     "form-data": "^4.0.5",
     "helmet": "^8.1.0",

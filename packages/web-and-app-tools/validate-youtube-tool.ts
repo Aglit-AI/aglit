@@ -9,7 +9,14 @@ import path from 'path';
 async function validateYouTubeTool() {
   console.log('🎥 Validating YouTube transcription tool...\n');
 
-  const toolDir = '/Users/allen/Projects/aglit-ai/packages/web-and-app-tools/src/tools/custom_youtube';
+  const toolDir = path.join(
+    process.cwd(),
+    'packages',
+    'web-tools',
+    'src',
+    'tools',
+    'custom_youtube'
+  );
 
   try {
     // 1. Check main.ts exists and has get_transcription action
@@ -52,7 +59,13 @@ async function validateYouTubeTool() {
 
     // 3. Check OpenAPI spec
     console.log('3️⃣  Checking OpenAPI spec...');
-    const specPath = '/Users/allen/Projects/aglit-ai/packages/web-and-app-tools/specs/custom_youtube.openapi.json';
+    const specPath = path.join(
+      process.cwd(),
+      'packages',
+      'web-and-app-tools',
+      'specs',
+      'custom_youtube.openapi.json'
+    );
     const spec = JSON.parse(fs.readFileSync(specPath, 'utf-8'));
 
     if (!spec.components.schemas.YoutubeToolInput.properties.action.enum.includes('get_transcription')) {

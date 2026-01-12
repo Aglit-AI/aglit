@@ -104,7 +104,8 @@ export class DesktopInputTool extends BaseDesktopTool {
     if (!action) {
       throw new Error('action is required');
     }
-    if (!normalizeAppId(args?.appId)) {
+    // get_cursor_position doesn't need an appId - it just gets the screen cursor position
+    if (action !== 'get_cursor_position' && !normalizeAppId(args?.appId)) {
       throw new Error('appId is required');
     }
   }

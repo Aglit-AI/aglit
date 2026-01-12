@@ -775,6 +775,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const getConversation = useSessionConversationStore(state => state.getConversation);
+  const appendMessageToStore = useSessionConversationStore(state => state.appendMessage);
+  const updateLastAssistantMessage = useSessionConversationStore(
+    state => state.updateLastAssistantMessage
+  );
   const conversationFromStore = useMemo(
     () => (sessionIdForStreams ? getConversation(sessionIdForStreams) : null),
     [getConversation, sessionIdForStreams]
@@ -1093,6 +1097,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             agentName: agent?.name ?? agentId,
             lastActivity: Date.now(),
             isStreaming: true,
+          });
+          // Sync user message to session store for real-time cross-mode visibility
+          // Voice server loop handles the backend, but frontend store needs the message too
+          appendMessageToStore(activeSessionId, {
+            role: 'user',
+            content: trimmed,
+            timestamp: new Date(),
           });
         }
       }
@@ -1548,6 +1559,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const wasAvatarMode = prevIsAvatarModeRef.current;
     prevIsAvatarModeRef.current = isVoiceMode;
     const isEnteringAvatarMode = !wasAvatarMode && isVoiceMode;
+    const isLeavingAvatarMode = wasAvatarMode && !isVoiceMode;
 
     // Main window with Electron overlay: let overlay handle voice exclusively
     if (!windowed && hasElectronOverlay) {
@@ -1568,8 +1580,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // Main window or recording already active: just connect WS
         void connectWebSocket();
       }
+    } else if (isLeavingAvatarMode) {
+      // Leaving avatar mode: disconnect and hydrate session to load voice messages
+      if (isWebSocketConnected) {
+        disconnectWebSocket();
+      }
+      // Hydrate session to load messages that were created during voice mode
+      // Voice server loop messages are stored on backend but not synced to frontend in real-time
+      void reconnectSession();
     } else if (!isVoiceMode && isWebSocketConnected) {
-      // Leaving avatar mode: disconnect
+      // Not in avatar mode but still connected: disconnect
       disconnectWebSocket();
     }
   }, [
@@ -1581,6 +1601,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isWebSocketConnected,
     connectWebSocket,
     disconnectWebSocket,
+    reconnectSession,
   ]);
 
   // Focus-based voice pause/resume for overlay windows
@@ -1626,11 +1647,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
 
   // Sync llmResponse from voice server loop to voiceAssistantResponse for avatar display
+  // Also sync to session conversation store for cross-mode visibility
   useEffect(() => {
     if (llmResponse && isVoiceMode) {
       setVoiceAssistantResponse(llmResponse);
+      // Sync to session store for real-time cross-mode visibility
+      const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
+      if (activeSessionId && voiceServerLoopEnabled) {
+        updateLastAssistantMessage(activeSessionId, llmResponse);
+      }
     }
-  }, [llmResponse, isVoiceMode]);
+  }, [
+    llmResponse,
+    isVoiceMode,
+    currentSession?.id,
+    sessionId,
+    voiceSessionId,
+    voiceServerLoopEnabled,
+    updateLastAssistantMessage,
+  ]);
 
   // Performance monitoring
   usePerformanceMonitor('ChatDialog');

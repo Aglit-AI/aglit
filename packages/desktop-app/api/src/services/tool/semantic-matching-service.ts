@@ -8,14 +8,8 @@ type FeatureExtractionPipeline = (
   options?: { pooling?: 'none' | 'mean' | 'cls'; normalize?: boolean }
 ) => Promise<{ data: Float32Array }>;
 
-interface TransformersModule {
-  pipeline: (
-    task: string,
-    model?: string,
-    options?: any
-  ) => Promise<FeatureExtractionPipeline>;
-  env: any;
-}
+// Using 'any' for the module type to avoid conflicts with the actual @xenova/transformers types
+type TransformersModule = any;
 
 @singleton()
 export class SemanticMatchingService {
@@ -35,26 +29,34 @@ export class SemanticMatchingService {
     if (this.initializationPromise) return this.initializationPromise;
 
     this.initializationPromise = (async () => {
+      const initStart = performance.now();
+      console.log('[PERF] SemanticMatchingService.initialize() STARTING...');
       try {
         // Dynamic import to avoid startup penalty
         // @ts-ignore - Dynamic import of ESM module
+        const importStart = performance.now();
         this.transformersModule = await import('@xenova/transformers');
-        
+        console.log(`[PERF] SemanticMatchingService import @xenova/transformers: ${(performance.now() - importStart).toFixed(1)}ms`);
+
         if (this.transformersModule) {
           // Configure cache directory to be in user home to avoid permission issues
           // especially in packaged applications
           this.transformersModule.env.cacheDir = path.join(os.homedir(), '.aglit-ai', 'cache', 'transformers');
           this.transformersModule.env.allowLocalModels = false; // Force download/cache
 
+          const pipelineStart = performance.now();
           this.pipeline = await this.transformersModule.pipeline(
             'feature-extraction',
             this.MODEL_NAME,
             { quantized: true }
           );
-          
+          console.log(`[PERF] SemanticMatchingService pipeline load: ${(performance.now() - pipelineStart).toFixed(1)}ms`);
+
+          console.log(`[PERF] SemanticMatchingService.initialize() COMPLETED: ${(performance.now() - initStart).toFixed(1)}ms total`);
           console.log('[SemanticMatchingService] Model initialized:', this.MODEL_NAME);
         }
       } catch (error) {
+        console.log(`[PERF] SemanticMatchingService.initialize() FAILED: ${(performance.now() - initStart).toFixed(1)}ms`);
         console.error('[SemanticMatchingService] Failed to initialize transformers:', error);
         // Fallback or just stay uninitialized (service will degrade gracefully)
       }

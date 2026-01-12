@@ -251,15 +251,22 @@ interface ActionToolMetadata {
   website?: string;
   appId?: string;
   sampleUtterances?: SampleUtteranceConfig[];
+  dependencyAlias?: string;
+  dependencies?: Record<string, unknown>;
 }
 
 @singleton()
 export class LocalToolsProviderService implements ToolProviderAdapter {
   private userData: string;
   private toolStorageRoot: string;
-  private actionToolsRoot: string | null = null;
+  private actionToolsRoots: string[] = [];
   private actionToolsCache: Map<string, ActionToolMetadata> = new Map();
+  private actionToolDirectories: Map<string, string> = new Map();
   private actionToolsInitialized = false;
+
+  // Cache for app installation checks to avoid repeated mdfind calls
+  private appInstalledCache: Map<string, { installed: boolean; timestamp: number }> = new Map();
+  private readonly APP_INSTALLED_CACHE_TTL_MS = 60000; // 1 minute TTL
 
   constructor(
     @inject('OAuthManager') private oauthManager: OAuthManager,
@@ -274,7 +281,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   /**
-   * Find the web-and-app-tools/src/tools directory
+   * Find action tool directories across packages.
    */
   private initializeActionToolsPath(): void {
     // Get the project root by finding package.json in the monorepo
@@ -303,30 +310,90 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const possiblePaths = [
       // From discovered project root
+      projectRoot ? path.join(projectRoot, 'packages', 'web-tools', 'src', 'tools') : null,
+      projectRoot ? path.join(projectRoot, 'packages', 'app-tools', 'src', 'tools') : null,
+      projectRoot ? path.join(projectRoot, 'packages', 'device-tools', 'src', 'tools') : null,
       projectRoot ? path.join(projectRoot, 'packages', 'web-and-app-tools', 'src', 'tools') : null,
       // Development: relative to desktop-app/api/src/services/tool
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'web-tools', 'src', 'tools'),
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'app-tools', 'src', 'tools'),
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'device-tools', 'src', 'tools'),
       path.resolve(__dirname, '..', '..', '..', '..', '..', 'web-and-app-tools', 'src', 'tools'),
       // Development: from process.cwd() (might be project root)
+      path.resolve(process.cwd(), 'packages', 'web-tools', 'src', 'tools'),
+      path.resolve(process.cwd(), 'packages', 'app-tools', 'src', 'tools'),
+      path.resolve(process.cwd(), 'packages', 'device-tools', 'src', 'tools'),
       path.resolve(process.cwd(), 'packages', 'web-and-app-tools', 'src', 'tools'),
       // Development: relative to desktop-app package
-      path.resolve(__dirname, '..', '..', '..', '..', '..', '..', 'packages', 'web-and-app-tools', 'src', 'tools'),
+      path.resolve(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'packages',
+        'web-tools',
+        'src',
+        'tools'
+      ),
+      path.resolve(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'packages',
+        'app-tools',
+        'src',
+        'tools'
+      ),
+      path.resolve(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'packages',
+        'device-tools',
+        'src',
+        'tools'
+      ),
+      path.resolve(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'packages',
+        'web-and-app-tools',
+        'src',
+        'tools'
+      ),
     ].filter(Boolean) as string[];
 
     console.log(`[ACTION-TOOLS] __dirname: ${__dirname}`);
     console.log(`[ACTION-TOOLS] cwd: ${process.cwd()}`);
     console.log(`[ACTION-TOOLS] projectRoot: ${projectRoot}`);
 
-    for (const toolsPath of possiblePaths) {
+    const uniquePaths = Array.from(new Set(possiblePaths));
+    for (const toolsPath of uniquePaths) {
       console.log(`[ACTION-TOOLS] Checking: ${toolsPath}`);
       if (fs.existsSync(toolsPath)) {
-        this.actionToolsRoot = toolsPath;
+        this.actionToolsRoots.push(toolsPath);
         console.log(`[ACTION-TOOLS] Found action tools at: ${toolsPath}`);
-        break;
       }
     }
 
-    if (!this.actionToolsRoot) {
-      console.warn('[ACTION-TOOLS] Could not find web-and-app-tools package');
+    if (this.actionToolsRoots.length === 0) {
+      console.warn('[ACTION-TOOLS] Could not find any action tool packages');
     }
   }
 
@@ -334,28 +401,38 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
    * Load action tools from web-and-app-tools package
    */
   private async loadActionTools(): Promise<void> {
-    if (this.actionToolsInitialized || !this.actionToolsRoot) {
+    if (this.actionToolsInitialized || this.actionToolsRoots.length === 0) {
       return;
     }
 
     this.actionToolsInitialized = true;
-    const toolDirs = fs.readdirSync(this.actionToolsRoot, { withFileTypes: true })
-      .filter(entry => entry.isDirectory())
-      .map(entry => entry.name);
+    for (const toolsRoot of this.actionToolsRoots) {
+      const toolDirs = fs.readdirSync(toolsRoot, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name);
 
-    for (const toolDir of toolDirs) {
-      const metadataPath = path.join(this.actionToolsRoot, toolDir, 'metadata.json');
-      if (!fs.existsSync(metadataPath)) {
-        continue;
-      }
+      for (const toolDir of toolDirs) {
+        const metadataPath = path.join(toolsRoot, toolDir, 'metadata.json');
+        if (!fs.existsSync(metadataPath)) {
+          continue;
+        }
 
-      try {
-        const metadata: ActionToolMetadata = JSON.parse(
-          fs.readFileSync(metadataPath, 'utf-8')
-        );
-        this.actionToolsCache.set(toolDir, metadata);
-      } catch (error) {
-        console.warn(`[ACTION-TOOLS] Failed to load metadata for ${toolDir}:`, error);
+        if (this.actionToolsCache.has(toolDir)) {
+          console.warn(
+            `[ACTION-TOOLS] Duplicate tool ID "${toolDir}" found at ${metadataPath}; skipping.`
+          );
+          continue;
+        }
+
+        try {
+          const metadata: ActionToolMetadata = JSON.parse(
+            fs.readFileSync(metadataPath, 'utf-8')
+          );
+          this.actionToolsCache.set(toolDir, metadata);
+          this.actionToolDirectories.set(toolDir, path.join(toolsRoot, toolDir));
+        } catch (error) {
+          console.warn(`[ACTION-TOOLS] Failed to load metadata for ${toolDir}:`, error);
+        }
       }
     }
 
@@ -364,18 +441,37 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   /**
    * Check if an app is installed (macOS only)
+   * Results are cached for APP_INSTALLED_CACHE_TTL_MS to avoid repeated mdfind calls
    */
   private async isAppInstalled(appId: string): Promise<boolean> {
     if (process.platform !== 'darwin') {
       return true; // Can't check on non-macOS, assume installed
     }
 
+    // Check cache first
+    const cached = this.appInstalledCache.get(appId);
+    if (cached && Date.now() - cached.timestamp < this.APP_INSTALLED_CACHE_TTL_MS) {
+      return cached.installed;
+    }
+
+    const start = performance.now();
     try {
       const { stdout } = await execAsync(
         `mdfind "kMDItemCFBundleIdentifier == '${appId}'" | head -1`
       );
-      return stdout.trim().length > 0;
+      const elapsed = performance.now() - start;
+      const installed = stdout.trim().length > 0;
+
+      // Cache the result
+      this.appInstalledCache.set(appId, { installed, timestamp: Date.now() });
+
+      console.log(`[PERF] isAppInstalled(${appId}): ${elapsed.toFixed(1)}ms (cached)`);
+      return installed;
     } catch {
+      const elapsed = performance.now() - start;
+      // Cache failures as "not installed"
+      this.appInstalledCache.set(appId, { installed: false, timestamp: Date.now() });
+      console.log(`[PERF] isAppInstalled(${appId}) FAILED: ${elapsed.toFixed(1)}ms`);
       return false;
     }
   }
@@ -384,15 +480,39 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
    * Get action tools as CustomToolApiModel objects
    */
   private async getActionToolsAsCustomTools(): Promise<CustomToolApiModel[]> {
+    const totalStart = performance.now();
     await this.loadActionTools();
-    const tools: CustomToolApiModel[] = [];
 
+    // Collect unique appIds that need checking
+    const appIdsToCheck = new Set<string>();
+    for (const metadata of this.actionToolsCache.values()) {
+      if (metadata.appId) {
+        appIdsToCheck.add(metadata.appId);
+      }
+    }
+
+    // Check all app installations in parallel
+    const appCheckStart = performance.now();
+    const appCheckResults = new Map<string, boolean>();
+    if (appIdsToCheck.size > 0) {
+      const checkPromises = Array.from(appIdsToCheck).map(async (appId) => {
+        const installed = await this.isAppInstalled(appId);
+        return { appId, installed };
+      });
+      const results = await Promise.all(checkPromises);
+      for (const { appId, installed } of results) {
+        appCheckResults.set(appId, installed);
+      }
+    }
+    const appCheckElapsed = performance.now() - appCheckStart;
+
+    // Build tools list using cached results
+    const tools: CustomToolApiModel[] = [];
     for (const [toolId, metadata] of this.actionToolsCache.entries()) {
       // Skip app tools if the app isn't installed
       if (metadata.appId) {
-        const installed = await this.isAppInstalled(metadata.appId);
+        const installed = appCheckResults.get(metadata.appId) ?? false;
         if (!installed) {
-          console.log(`[ACTION-TOOLS] Skipping ${toolId} - app not installed: ${metadata.appId}`);
           continue;
         }
       }
@@ -427,6 +547,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       });
     }
 
+    const totalElapsed = performance.now() - totalStart;
+    console.log(`[PERF] getActionToolsAsCustomTools: ${totalElapsed.toFixed(1)}ms (${appIdsToCheck.size} app checks in ${appCheckElapsed.toFixed(1)}ms parallel, ${tools.length} tools)`);
     return tools;
   }
 
@@ -434,11 +556,18 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
    * Get action tool directory path
    */
   public getActionToolDirectory(toolId: string): string | null {
-    if (!this.actionToolsRoot) {
-      return null;
+    const cached = this.actionToolDirectories.get(toolId);
+    if (cached && fs.existsSync(cached)) {
+      return cached;
     }
-    const toolDir = path.join(this.actionToolsRoot, toolId);
-    return fs.existsSync(toolDir) ? toolDir : null;
+    for (const toolsRoot of this.actionToolsRoots) {
+      const toolDir = path.join(toolsRoot, toolId);
+      if (fs.existsSync(toolDir)) {
+        this.actionToolDirectories.set(toolId, toolDir);
+        return toolDir;
+      }
+    }
+    return null;
   }
 
   /**

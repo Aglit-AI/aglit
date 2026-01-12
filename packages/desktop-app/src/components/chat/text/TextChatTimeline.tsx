@@ -1543,37 +1543,36 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     !streamingText.trim().startsWith('[')
   );
 
-  // Streaming text element - styled to match regular assistant messages
-  // Appears inline with timeline items for seamless visual flow
+  // Streaming text element - compact single-line display for interim thoughts
+  // Shows truncated streaming text to indicate activity without taking up space
+  // Full message will appear when finalized
   const streamingTextElement =
     hasStreamingText && !pendingToolApproval ? (
       <div className="pb-4 last:pb-0">
         <div className="flex justify-start px-1 sm:px-3">
-          <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
-            <div className="relative z-10">
-              <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
-                <Bot size={16} className="text-sky-300" />
-                <span className="text-slate-200 font-semibold">{derivedAgentName}</span>
-                <span className="ml-auto flex gap-1">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
-                    style={{ animationDelay: '0ms' }}
-                  />
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
-                    style={{ animationDelay: '200ms' }}
-                  />
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
-                    style={{ animationDelay: '400ms' }}
-                  />
-                </span>
-              </div>
-              <div className="relative break-words">
-                <div className="text-sm text-slate-200 whitespace-pre-wrap break-words italic assistant-text-glow transition-opacity duration-100">
+          <div className="w-full max-w-[720px] rounded-2xl border border-slate-800/60 bg-slate-900/70 px-4 py-3 relative overflow-hidden transition-all duration-150">
+            <div className="relative z-10 flex items-center gap-2">
+              <Bot size={14} className="text-sky-300 flex-shrink-0" />
+              <span className="text-slate-200 font-semibold text-xs uppercase">{derivedAgentName}</span>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm text-slate-300 truncate italic assistant-text-glow">
                   {streamingText}
                 </div>
               </div>
+              <span className="flex gap-1 flex-shrink-0">
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
+                  style={{ animationDelay: '0ms' }}
+                />
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
+                  style={{ animationDelay: '200ms' }}
+                />
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"
+                  style={{ animationDelay: '400ms' }}
+                />
+              </span>
             </div>
           </div>
         </div>
