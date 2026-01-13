@@ -1048,6 +1048,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isWebSocketTTSPlaying, // TTS streaming via WebSocket (separate from file-based TTS)
     connectWebSocket,
     disconnectWebSocket,
+    sendTextMessage: sendTextMessageViaWs, // Send text through voice websocket for TTS
   } = useVoiceService({
     sessionId: voiceSessionId, // Always has a value now (fallback generated if needed)
     agentId, // Required prop - validation is done before starting voice mode
@@ -2574,10 +2575,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     console.log(`⏱️ [FE:TIMING] Pre-send setup: ${(performance.now() - sendButtonPressedAt).toFixed(0)}ms`);
 
-    // In voice mode, use sendVoiceMessage to trigger TTS response
+    // In voice mode, route through appropriate path for TTS
     if (isVoiceMode && trimmedMessage && !attachmentPayload) {
       setMessage('');
-      await sendVoiceMessage(trimmedMessage);
+      if (voiceServerLoopEnabled) {
+        // Voice server loop handles TTS via websocket - send text message through WS
+        sendTextMessageViaWs(trimmedMessage);
+      } else {
+        // HTTP path with voiceMode flag - client-side TTS queueing handles speech
+        await sendVoiceMessage(trimmedMessage);
+      }
     } else {
       await handleSendMessage(attachmentPayload ? { attachment: attachmentPayload } : undefined);
     }
@@ -2586,6 +2593,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     message,
     handleSendMessage,
     sendVoiceMessage,
+    sendTextMessageViaWs,
+    voiceServerLoopEnabled,
     attachmentSessionId,
     clearPendingAttachment,
     getPendingAttachment,

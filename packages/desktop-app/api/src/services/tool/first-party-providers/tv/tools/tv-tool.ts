@@ -80,6 +80,23 @@ type AdbResult = {
   stderr: string;
 };
 
+type ContinuousPlayMonitor = {
+  id: string;
+  deviceId: string;
+  packageName?: string;
+  appLink?: string;
+  intervalMs: number;
+  startedAt: number;
+  playCount: number;
+  wakeCount: number;
+  launchCount: number;
+  timer: NodeJS.Timeout | null;
+  running: boolean;
+};
+
+// Store running monitors by ID
+const continuousPlayMonitors = new Map<string, ContinuousPlayMonitor>();
+
 const TOOL_NAME = 'p1_tv';
 
 const buildTextResponse = (summary: string, payload: Record<string, unknown>): CallToolResult => ({
@@ -324,6 +341,8 @@ export class TvTool {
           return await this.airplayMedia(args);
         case 'wake':
           return await this.wakeDevice(args);
+        case 'continuous_play':
+          return await this.continuousPlay(args);
         default:
           return buildErrorResponse(`Unknown action: ${action}`);
       }
@@ -1667,6 +1686,227 @@ export class TvTool {
     }
 
     return key;
+  }
+
+  private async continuousPlay(args: Record<string, any>): Promise<CallToolResult> {
+    const mode = (args.mode as string | undefined) || 'start';
+    const deviceId = args.deviceId as string | undefined;
+    const packageName = args.packageName as string | undefined;
+    const appLink = args.appLink as string | undefined;
+    const intervalMs = args.intervalMs ? Number(args.intervalMs) : 3000;
+    const durationMs = args.durationMs ? Number(args.durationMs) : 0;
+
+    // Handle stop mode
+    if (mode === 'stop') {
+      const monitorId = args.monitorId as string | undefined;
+      if (monitorId) {
+        const monitor = continuousPlayMonitors.get(monitorId);
+        if (monitor) {
+          monitor.running = false;
+          if (monitor.timer) {
+            clearInterval(monitor.timer);
+            monitor.timer = null;
+          }
+          continuousPlayMonitors.delete(monitorId);
+          return buildTextResponse('Continuous play monitor stopped.', {
+            action: 'continuous_play',
+            success: true,
+            mode: 'stop',
+            monitorId,
+            status: 'stopped',
+            playCount: monitor.playCount,
+            wakeCount: monitor.wakeCount,
+            launchCount: monitor.launchCount,
+          });
+        }
+        return buildErrorResponse('Monitor not found.', {
+          action: 'continuous_play',
+          success: false,
+          mode: 'stop',
+          monitorId,
+          status: 'not_found',
+        });
+      }
+      // Stop all monitors for this device
+      let stopped = 0;
+      for (const [id, monitor] of continuousPlayMonitors) {
+        if (!deviceId || monitor.deviceId === deviceId) {
+          monitor.running = false;
+          if (monitor.timer) {
+            clearInterval(monitor.timer);
+            monitor.timer = null;
+          }
+          continuousPlayMonitors.delete(id);
+          stopped++;
+        }
+      }
+      return buildTextResponse(`Stopped ${stopped} continuous play monitor(s).`, {
+        action: 'continuous_play',
+        success: true,
+        mode: 'stop',
+        status: 'stopped',
+        stoppedCount: stopped,
+      });
+    }
+
+    // Handle status mode
+    if (mode === 'status') {
+      const monitors = Array.from(continuousPlayMonitors.values())
+        .filter(m => !deviceId || m.deviceId === deviceId)
+        .map(m => ({
+          monitorId: m.id,
+          deviceId: m.deviceId,
+          packageName: m.packageName,
+          appLink: m.appLink,
+          intervalMs: m.intervalMs,
+          running: m.running,
+          playCount: m.playCount,
+          wakeCount: m.wakeCount,
+          launchCount: m.launchCount,
+          runningForMs: Date.now() - m.startedAt,
+        }));
+      return buildTextResponse(`Found ${monitors.length} active monitor(s).`, {
+        action: 'continuous_play',
+        success: true,
+        mode: 'status',
+        monitors,
+      });
+    }
+
+    // Start mode
+    const resolvedDeviceId = await this.resolveDeviceId(deviceId);
+    await this.maybeWakeBeforeAction(resolvedDeviceId, args);
+
+    const monitorId = `cpm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const monitor: ContinuousPlayMonitor = {
+      id: monitorId,
+      deviceId: resolvedDeviceId,
+      packageName,
+      appLink,
+      intervalMs,
+      startedAt: Date.now(),
+      playCount: 0,
+      wakeCount: 0,
+      launchCount: 0,
+      timer: null,
+      running: true,
+    };
+
+    const checkAndPlay = async () => {
+      if (!monitor.running) return;
+
+      try {
+        // Check if device is reachable
+        const echoResult = await this.runAdb(['-s', resolvedDeviceId, 'shell', 'echo', 'ok'], { timeoutMs: 5000 })
+          .catch(() => null);
+
+        if (!echoResult || !echoResult.stdout.includes('ok')) {
+          // Device not reachable, try to wake and reconnect
+          const stored = this.getStoredDevice(resolvedDeviceId);
+          if (stored?.mac) {
+            await this.sendWakeOnLan(stored.mac, stored.ip);
+            monitor.wakeCount++;
+          }
+          const parsed = this.parseIpPort(resolvedDeviceId);
+          if (parsed) {
+            await this.runAdb(['connect', `${parsed.ip}:${parsed.port}`], { timeoutMs: 10000 }).catch(() => {});
+          }
+          return;
+        }
+
+        // Check if target app is in foreground
+        if (packageName || appLink) {
+          const activityResult = await this.runAdb(
+            ['-s', resolvedDeviceId, 'shell', 'dumpsys', 'activity', 'activities'],
+            { timeoutMs: 10000 }
+          ).catch(() => null);
+
+          const targetPackage = packageName || (appLink ? appLink.split('://')[0] : null);
+          const isInForeground = activityResult?.stdout?.includes(targetPackage || '');
+
+          if (!isInForeground && appLink) {
+            // Launch the app
+            await this.runAdb([
+              '-s', resolvedDeviceId, 'shell', 'am', 'start',
+              '-a', 'android.intent.action.VIEW',
+              '-d', appLink,
+            ], { timeoutMs: 10000 }).catch(() => {});
+            monitor.launchCount++;
+
+            // Wait for app to load and press select to start playback
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            await this.runAdb(['-s', resolvedDeviceId, 'shell', 'input', 'keyevent', 'KEYCODE_DPAD_CENTER'], { timeoutMs: 5000 }).catch(() => {});
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            await this.runAdb(['-s', resolvedDeviceId, 'shell', 'input', 'keyevent', 'KEYCODE_DPAD_CENTER'], { timeoutMs: 5000 }).catch(() => {});
+          }
+        }
+
+        // Check playback state
+        const mediaResult = await this.runAdb(
+          ['-s', resolvedDeviceId, 'shell', 'dumpsys', 'media_session'],
+          { timeoutMs: 10000 }
+        ).catch(() => null);
+
+        const stateMatch = mediaResult?.stdout?.match(/state=(\d+)/);
+        const playbackState = stateMatch ? parseInt(stateMatch[1], 10) : -1;
+
+        // state=3 is playing, anything else needs play command
+        if (playbackState !== 3) {
+          await this.runAdb(['-s', resolvedDeviceId, 'shell', 'input', 'keyevent', 'KEYCODE_MEDIA_PLAY'], { timeoutMs: 5000 }).catch(() => {});
+          monitor.playCount++;
+
+          // If stopped (state=1), also try launching
+          if (playbackState === 1 && appLink) {
+            await this.runAdb([
+              '-s', resolvedDeviceId, 'shell', 'am', 'start',
+              '-a', 'android.intent.action.VIEW',
+              '-d', appLink,
+            ], { timeoutMs: 10000 }).catch(() => {});
+            monitor.launchCount++;
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            await this.runAdb(['-s', resolvedDeviceId, 'shell', 'input', 'keyevent', 'KEYCODE_DPAD_CENTER'], { timeoutMs: 5000 }).catch(() => {});
+          }
+        }
+      } catch {
+        // Ignore errors in background monitoring
+      }
+    };
+
+    // Start the monitor
+    monitor.timer = setInterval(checkAndPlay, intervalMs);
+    continuousPlayMonitors.set(monitorId, monitor);
+
+    // Run first check immediately
+    void checkAndPlay();
+
+    // If duration is set, schedule stop
+    if (durationMs > 0) {
+      setTimeout(() => {
+        if (monitor.running) {
+          monitor.running = false;
+          if (monitor.timer) {
+            clearInterval(monitor.timer);
+            monitor.timer = null;
+          }
+          continuousPlayMonitors.delete(monitorId);
+        }
+      }, durationMs);
+    }
+
+    return buildTextResponse('Continuous play monitor started.', {
+      action: 'continuous_play',
+      success: true,
+      mode: 'start',
+      monitorId,
+      deviceId: resolvedDeviceId,
+      packageName,
+      appLink,
+      intervalMs,
+      status: 'running',
+      message: durationMs > 0
+        ? `Monitor will run for ${durationMs}ms`
+        : 'Monitor running indefinitely. Use mode=stop to stop.',
+    });
   }
 
   private async wakeDevice(args: Record<string, any>): Promise<CallToolResult> {

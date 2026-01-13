@@ -235,6 +235,35 @@ p1_tv:
         required: [action, url]
       - properties:
           action:
+            const: continuous_play
+          deviceId:
+            type: string
+            description: "Device id returned by list_devices/list_tvs."
+          packageName:
+            type: string
+            description: "App package name to keep playing (e.g. com.netflix.ninja)."
+          appLink:
+            type: string
+            description: "Deep link URI to launch (e.g. netflix://title/80021955)."
+          intervalMs:
+            type: number
+            description: "Check interval in milliseconds (default 3000)."
+          durationMs:
+            type: number
+            description: "How long to run the monitor in milliseconds (default 0 = indefinite, runs in background)."
+          mode:
+            type: string
+            enum: [start, stop, status]
+            description: "Start, stop, or check status of continuous play monitor."
+          wakeBefore:
+            type: boolean
+            description: "Send Wake-on-LAN before starting (uses stored MAC)."
+          wakeMac:
+            type: string
+            description: "MAC address for Wake-on-LAN (overrides stored)."
+        required: [action]
+      - properties:
+          action:
             const: debug_mdns
         required: [action]
     discriminator:
@@ -422,6 +451,39 @@ p1_tv:
           match:
             type: string
         required: [action, success, url]
+      - properties:
+          action:
+            const: continuous_play
+          success:
+            type: boolean
+          deviceId:
+            type: string
+          mode:
+            type: string
+          monitorId:
+            type: string
+            description: "Unique ID for this monitor instance."
+          status:
+            type: string
+            enum: [running, stopped, not_found]
+          packageName:
+            type: string
+          appLink:
+            type: string
+          intervalMs:
+            type: number
+          playCount:
+            type: number
+            description: "Number of times play was triggered."
+          wakeCount:
+            type: number
+            description: "Number of times TV was woken up."
+          launchCount:
+            type: number
+            description: "Number of times app was launched."
+          message:
+            type: string
+        required: [action, success, mode]
     discriminator:
       propertyName: action
   $defs:

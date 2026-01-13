@@ -12,7 +12,7 @@
  * without affecting text mode.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVoiceServiceStore, type VoiceEvent } from '../stores/voiceServiceStore';
 import type { SpeakerSegment } from './useAudioRecorder';
 
@@ -178,6 +178,66 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
   // Refs for subscription options
   const optionsRef = useRef({ agentId, sessionId, agentName, wakeWords, serverLoop });
   optionsRef.current = { agentId, sessionId, agentName, wakeWords, serverLoop };
+  const wakeWordsKey = useMemo(() => (wakeWords ?? []).join('|'), [wakeWords]);
+  const optionsKey = `${agentId}:${sessionId}:${agentName ?? ''}:${wakeWordsKey}:${serverLoop ? '1' : '0'}`;
+  const lastOptionsKeyRef = useRef<string | null>(null);
+
+  const subscribeToVoiceService = useCallback(
+    (opts: typeof optionsRef.current) => {
+      if (unsubscribeRef.current) {
+        unsubscribeRef.current();
+        unsubscribeRef.current = null;
+      }
+      unsubscribeRef.current = subscribe({
+        agentId: opts.agentId,
+        sessionId: opts.sessionId,
+        agentName: opts.agentName,
+        wakeWords: opts.wakeWords,
+        serverLoop: opts.serverLoop,
+        onTranscription: (text, speakers) => {
+          setTranscription(text);
+          if (speakers) {
+            setSpeakerSegments(speakers);
+          }
+          callbacksRef.current.onTranscription?.(text, speakers);
+        },
+        onTTSAudio: audioData => {
+          callbacksRef.current.onTTSAudio?.(audioData);
+        },
+        onEvent: event => {
+          switch (event.type) {
+            case 'transcription_partial':
+              callbacksRef.current.onPartialTranscription?.(event.text || '');
+              break;
+            case 'transcription_filtered':
+              callbacksRef.current.onTranscriptionFiltered?.(event);
+              break;
+            case 'llm_start':
+              setLlmResponse('');
+              break;
+            case 'llm_chunk':
+              setLlmResponse(prev => (prev || '') + (event.text || ''));
+              callbacksRef.current.onLLMResponse?.(event.text || '');
+              break;
+            case 'tts_start':
+              setIsWebSocketTTSPlaying(true);
+              break;
+            case 'tts_end':
+              setIsWebSocketTTSPlaying(false);
+              break;
+            case 'interrupt':
+              callbacksRef.current.onBargeIn?.();
+              break;
+            case 'processing':
+              setLocalRecordingState('processing');
+              break;
+          }
+          callbacksRef.current.onEvent?.(event);
+        },
+      });
+    },
+    [subscribe, setLlmResponse, setIsWebSocketTTSPlaying, setLocalRecordingState, setSpeakerSegments, setTranscription]
+  );
 
   // Activate voice mode (subscribe + register connection reason)
   const activate = useCallback(() => {
@@ -191,54 +251,8 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
 
     // Subscribe to voice service
     const opts = optionsRef.current;
-    unsubscribeRef.current = subscribe({
-      agentId: opts.agentId,
-      sessionId: opts.sessionId,
-      agentName: opts.agentName,
-      wakeWords: opts.wakeWords,
-      serverLoop: opts.serverLoop,
-      onTranscription: (text, speakers) => {
-        setTranscription(text);
-        if (speakers) {
-          setSpeakerSegments(speakers);
-        }
-        callbacksRef.current.onTranscription?.(text, speakers);
-      },
-      onTTSAudio: audioData => {
-        callbacksRef.current.onTTSAudio?.(audioData);
-      },
-      onEvent: event => {
-        switch (event.type) {
-          case 'transcription_partial':
-            callbacksRef.current.onPartialTranscription?.(event.text || '');
-            break;
-          case 'transcription_filtered':
-            callbacksRef.current.onTranscriptionFiltered?.(event);
-            break;
-          case 'llm_start':
-            setLlmResponse('');
-            break;
-          case 'llm_chunk':
-            setLlmResponse(prev => (prev || '') + (event.text || ''));
-            callbacksRef.current.onLLMResponse?.(event.text || '');
-            break;
-          case 'tts_start':
-            setIsWebSocketTTSPlaying(true);
-            break;
-          case 'tts_end':
-            setIsWebSocketTTSPlaying(false);
-            break;
-          case 'interrupt':
-            callbacksRef.current.onBargeIn?.();
-            break;
-          case 'processing':
-            setLocalRecordingState('processing');
-            break;
-        }
-        callbacksRef.current.onEvent?.(event);
-      },
-    });
-  }, [disabled, agentId, registerConnectionReason, subscribe, log]);
+    subscribeToVoiceService(opts);
+  }, [disabled, agentId, registerConnectionReason, subscribeToVoiceService, log]);
 
   // Deactivate voice mode (unsubscribe + unregister connection reason)
   const deactivate = useCallback(() => {
@@ -263,6 +277,23 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
       deactivate();
     };
   }, [deactivate]);
+
+  // Keep subscription config in sync when session or agent context changes.
+  useEffect(() => {
+    if (!isActiveRef.current || disabled) {
+      lastOptionsKeyRef.current = optionsKey;
+      return;
+    }
+    if (lastOptionsKeyRef.current === null) {
+      lastOptionsKeyRef.current = optionsKey;
+      return;
+    }
+    if (lastOptionsKeyRef.current !== optionsKey) {
+      lastOptionsKeyRef.current = optionsKey;
+      subscribeToVoiceService(optionsRef.current);
+      setActiveAgent(agentId, sessionId);
+    }
+  }, [optionsKey, disabled, agentId, sessionId, subscribeToVoiceService, setActiveAgent]);
 
   // Sync TTS playing state to store when active
   useEffect(() => {
