@@ -120,7 +120,9 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
   const setTTSPlaying = useVoiceServiceStore(state => state.setTTSPlaying);
   const sendTextMessageToStore = useVoiceServiceStore(state => state.sendTextMessage);
   const registerConnectionReason = useVoiceServiceStore(state => state.registerConnectionReason);
-  const unregisterConnectionReason = useVoiceServiceStore(state => state.unregisterConnectionReason);
+  const unregisterConnectionReason = useVoiceServiceStore(
+    state => state.unregisterConnectionReason
+  );
 
   // Store state
   const connectionState = useVoiceServiceStore(state => state.connectionState);
@@ -236,7 +238,14 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
         },
       });
     },
-    [subscribe, setLlmResponse, setIsWebSocketTTSPlaying, setLocalRecordingState, setSpeakerSegments, setTranscription]
+    [
+      subscribe,
+      setLlmResponse,
+      setIsWebSocketTTSPlaying,
+      setLocalRecordingState,
+      setSpeakerSegments,
+      setTranscription,
+    ]
   );
 
   // Activate voice mode (subscribe + register connection reason)
@@ -355,7 +364,18 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
 
     // Start capture with optional device ID
     await startCapture(deviceId);
-  }, [disabled, agentId, sessionId, activate, setActiveAgent, connectionState, connect, startCapture, deviceId, log]);
+  }, [
+    disabled,
+    agentId,
+    sessionId,
+    activate,
+    setActiveAgent,
+    connectionState,
+    connect,
+    startCapture,
+    deviceId,
+    log,
+  ]);
 
   // Stop recording
   const stopRecording = useCallback(async (): Promise<null> => {
@@ -380,15 +400,27 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
     setLocalRecordingState('idle');
   }, []);
 
-  // Send text message
+  // Send text message through voice websocket (for TTS in voice mode)
   const sendTextMessage = useCallback(
-    (text: string) => {
+    async (text: string) => {
       log('Sending text message:', text);
       // Activate if not already (for text-only voice mode)
       activate();
+
+      // Wait for websocket to be connected before sending
+      if (connectionState !== 'connected') {
+        log('Waiting for websocket connection...');
+        try {
+          await connect();
+        } catch (err) {
+          console.error('❌ [VoiceService] Failed to connect for text message:', err);
+          return;
+        }
+      }
+
       sendTextMessageToStore(text, agentId, sessionId);
     },
-    [sendTextMessageToStore, agentId, sessionId, activate, log]
+    [sendTextMessageToStore, agentId, sessionId, activate, connect, connectionState, log]
   );
 
   return {
@@ -405,7 +437,7 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
     speakerSegments,
     llmResponse,
     isWebSocketConnected: connectionState === 'connected',
-    isWebSocketTTSPlaying: isActiveAgent ? (isWebSocketTTSPlaying || storeTTSPlaying) : false,
+    isWebSocketTTSPlaying: isActiveAgent ? isWebSocketTTSPlaying || storeTTSPlaying : false,
     connectWebSocket,
     disconnectWebSocket,
     sendTextMessage,

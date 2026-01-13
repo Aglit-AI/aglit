@@ -22,7 +22,7 @@ import * as path from 'path';
 import WebSocket from 'ws';
 
 import { speak, AVAILABLE_VOICES } from '../tool/first-party-providers/system/tools/piper-bridge';
-import { TestHarness } from '../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 // Constants
 const SAMPLE_RATE = 16000;

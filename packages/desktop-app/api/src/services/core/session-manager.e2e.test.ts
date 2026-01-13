@@ -15,7 +15,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/core/session-manager.e2e.test.ts --runInBand
  */
 
-import { TestHarness, ToolExecutionResult } from '../../testing/tool-test-harness';
+import { TestHarness, ToolExecutionResult } from '@aglit-ai/testing';
 
 /**
  * Extract structured result from tool execution.
@@ -96,7 +96,6 @@ describe('Session Management E2E', () => {
         {
           action: 'navigate',
           url: 'https://example.com',
-          
         },
         testAgentId,
         { timeout: 30000 }
@@ -264,7 +263,9 @@ describe('Session Management E2E', () => {
       if (data?.sessions && data.sessions.length > 0) {
         console.log(`   Found ${data.sessions.length} terminal sessions:`);
         data.sessions.forEach((s: any) => {
-          console.log(`     - Session ${s.sessionId} (window: ${s.windowId}, profile: ${s.profileId})`);
+          console.log(
+            `     - Session ${s.sessionId} (window: ${s.windowId}, profile: ${s.profileId})`
+          );
           if (s.windowId === terminalWindowId) {
             terminalSessionId = s.sessionId;
           }
@@ -297,7 +298,9 @@ describe('Session Management E2E', () => {
       if (data?.profiles) {
         console.log(`   Found ${data.profiles.length} terminal profiles`);
         data.profiles.forEach((p: any) =>
-          console.log(`     - ${p.name} (${p.id}, mode: ${p.settings?.securitySettings?.executionMode || 'native'})`)
+          console.log(
+            `     - ${p.name} (${p.id}, mode: ${p.settings?.securitySettings?.executionMode || 'native'})`
+          )
         );
       }
     }, 30000);
@@ -339,7 +342,6 @@ describe('Session Management E2E', () => {
         {
           action: 'open',
           appId: FINDER_APP_ID,
-          
         },
         testAgentId,
         { timeout: 15000 }
@@ -365,7 +367,6 @@ describe('Session Management E2E', () => {
         {
           action: 'open',
           appId: TEXTEDIT_APP_ID,
-          
         },
         testAgentId,
         { timeout: 15000 }
@@ -388,7 +389,7 @@ describe('Session Management E2E', () => {
 
       const result = await harness.executeTool(
         'p1_desktop',
-        { action: 'list', appId: 'all'},
+        { action: 'list', appId: 'all' },
         testAgentId
       );
 
@@ -426,13 +427,14 @@ describe('Session Management E2E', () => {
         {
           action: 'close',
           appId: TEXTEDIT_APP_ID,
-          
         },
         testAgentId
       );
 
       // TextEdit might prompt to save - we just verify the tool executed
-      console.log(`   TextEdit close result: ${result.success ? 'closed' : result.error || 'may have prompt'}`);
+      console.log(
+        `   TextEdit close result: ${result.success ? 'closed' : result.error || 'may have prompt'}`
+      );
     }, 30000);
   });
 
@@ -555,7 +557,9 @@ describe('Session Management E2E', () => {
       // For now, we verify the close operation succeeded and closed resources
       // TODO: Investigate if activeSessions counter should decrease after close
       if (activeSessionsAfter < activeSessionsBefore) {
-        console.log(`   ✓ Active sessions decreased from ${activeSessionsBefore} to ${activeSessionsAfter}`);
+        console.log(
+          `   ✓ Active sessions decreased from ${activeSessionsBefore} to ${activeSessionsAfter}`
+        );
       } else {
         console.log(`   ⚠️ Active sessions counter did not decrease (may be cached or async)`);
       }

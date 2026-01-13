@@ -96,9 +96,13 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const liveStreamStateService = container.resolve<StreamStateRepository>('StreamStateRepository');
   const bugReportService = container.resolve(BugReportService);
 
-  const buildAgentRouter = () => createAgentRouter({ agentManagementService }, { prefix: 'agents' });
+  const buildAgentRouter = () =>
+    createAgentRouter({ agentManagementService }, { prefix: 'agents' });
   const buildUserRouter = () =>
-    createUserRouter({ oauthManager, toolsProviderService, toolMetricsService }, { prefix: 'user' });
+    createUserRouter(
+      { oauthManager, toolsProviderService, toolMetricsService },
+      { prefix: 'user' }
+    );
   const buildToolProvidersRouter = () =>
     createToolProvidersRouter({ toolsProviderService }, { prefix: 'tool-providers' });
   const buildOauthRouter = () => createUserOAuthRouter({ storageManager });
@@ -313,7 +317,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     const pathname = url.pathname;
 
     if (pathname === '/voice/ws') {
-      wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.handleUpgrade(request, socket, head, ws => {
         wss.emit('connection', ws, request);
       });
     } else {
@@ -347,9 +351,8 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     // Pre-warm Claude adapter caches (CLI path, keychain credentials)
     // This saves ~500ms+ on the first chat request
     try {
-      const { initializeClaudeAdapterCache } = await import(
-        './services/provider/adapters/claude-adapter'
-      );
+      const { initializeClaudeAdapterCache } =
+        await import('./services/provider/adapters/claude-adapter');
       initializeClaudeAdapterCache().catch((err: any) => {
         console.warn('[API Server] Claude adapter cache warmup failed:', err.message);
       });
@@ -358,9 +361,8 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     }
 
     try {
-      const { warmupKokoroEnvironment } = await import(
-        './services/tool/first-party-providers/system/tools/kokoro-bridge'
-      );
+      const { warmupKokoroEnvironment } =
+        await import('./services/tool/first-party-providers/system/tools/kokoro-bridge');
       warmupKokoroEnvironment();
     } catch (err) {
       console.warn('[API Server] Kokoro warmup failed:', err);
@@ -379,6 +381,19 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     } catch (err) {
       console.warn('[API Server] Failed to import STT bridges:', err);
     }
+
+    // Pre-warm window enumeration cache to avoid 700ms+ latency on first access
+    // This enables fast frontmost app resolution for system prompts
+    try {
+      const { preloadWindowEnumeration } =
+        await import('./services/core/window/jxa-window-management-service');
+      preloadWindowEnumeration().catch((err: any) => {
+        console.warn('[API Server] Window enumeration prewarm failed:', err.message);
+      });
+      console.log('[API Server] Window enumeration warmup started');
+    } catch (err) {
+      console.warn('[API Server] Failed to import window management service:', err);
+    }
   }
 
   const close = async () => {
@@ -388,7 +403,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     services.taskScheduler.stop();
 
     // Close HTTP server
-    await new Promise<void>((resolve) => {
+    await new Promise<void>(resolve => {
       httpServer.close(() => resolve());
     });
 
@@ -407,11 +422,12 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
 export default startServer;
 
 // Auto-start if run directly (not when required by dev-server.ts or other modules)
-const isRunDirectly = require.main === module ||
+const isRunDirectly =
+  require.main === module ||
   (process.argv[1]?.endsWith('server.ts') && !process.argv[1]?.includes('dev-server'));
 if (isRunDirectly) {
   startServer()
-    .then((server) => {
+    .then(server => {
       // Handle graceful shutdown
       process.on('SIGTERM', async () => {
         await server.close();
@@ -422,7 +438,7 @@ if (isRunDirectly) {
         process.exit(0);
       });
     })
-    .catch((err) => {
+    .catch(err => {
       console.error('[API Server] Failed to start:', err);
       process.exit(1);
     });

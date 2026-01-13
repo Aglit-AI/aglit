@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { TestHarness } from '@aglit-ai/types/testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 
@@ -120,7 +120,10 @@ const run = async (): Promise<void> => {
     );
 
     if (!createBlend.success) {
-      console.warn('custom_blender add_primitive failed:', createBlend.error || createBlend.response);
+      console.warn(
+        'custom_blender add_primitive failed:',
+        createBlend.error || createBlend.response
+      );
     } else {
       const exportMesh = await harness.executeCustomTool(
         'custom_blender',
@@ -257,8 +260,7 @@ const run = async (): Promise<void> => {
       console.warn('BAMBU_CAMERA_SNAPSHOT_URL missing; skipping live stream test.');
     } else {
       const agentId = envValue('BAMBU_AGENT_ID') || 'root-agent';
-      const sessionId =
-        envValue('BAMBU_SESSION_ID') || `bambu-live-${Date.now().toString(36)}`;
+      const sessionId = envValue('BAMBU_SESSION_ID') || `bambu-live-${Date.now().toString(36)}`;
       const windowId =
         envValue('BAMBU_STREAM_WINDOW_ID') ||
         `bambu-camera-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;

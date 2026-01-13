@@ -375,8 +375,8 @@ const sanitizeAssistantToolAssignments = (
     }
     const timestamp = toTimestampValue(item.timestamp) ?? Number.NEGATIVE_INFINITY;
     const rawTools = Array.isArray(item.data?.tools)
-      ? (item.data!.tools as ToolExecutionRecord[]).filter(
-          (tool): tool is ToolExecutionRecord => Boolean(tool)
+      ? (item.data!.tools as ToolExecutionRecord[]).filter((tool): tool is ToolExecutionRecord =>
+          Boolean(tool)
         )
       : [];
     assistantEntries.push({
@@ -465,8 +465,7 @@ const sanitizeAssistantToolAssignments = (
       const isFirstInGroup = entryIndex === 0;
       const startTime = isFirstInGroup ? Number.NEGATIVE_INFINITY : entry.timestamp;
       const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
-      const sourceTools =
-        entry.rawTools.length > 0 ? entry.rawTools : effectiveAggregatedTools;
+      const sourceTools = entry.rawTools.length > 0 ? entry.rawTools : effectiveAggregatedTools;
 
       if (!sourceTools.length) {
         entry.message.tools = [];
@@ -603,7 +602,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
   // Select directly from conversations to ensure proper Zustand subscription
   const storeConversation = useSessionConversationStore(state =>
-    sessionId ? state.conversations[sessionId] ?? null : null
+    sessionId ? (state.conversations[sessionId] ?? null) : null
   );
 
   // Use sessionProp if provided (for backward compatibility), otherwise use store
@@ -635,7 +634,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Falls back to agentOverride for remote chat where agent is not in store
   // ============================================================================
   const agents = useAgentStore(state => state.agents);
-  const agentFromStore = useMemo(() => agents.find(a => a.id === agentId) ?? null, [agents, agentId]);
+  const agentFromStore = useMemo(
+    () => agents.find(a => a.id === agentId) ?? null,
+    [agents, agentId]
+  );
   const agent = agentOverride ?? agentFromStore;
 
   const agentName = useMemo(() => {
@@ -1553,7 +1555,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Streaming text element - styled to match regular assistant messages
   // Shows at most 3 lines of streaming text, no animated dots
   // Only show if we don't already have an assistant message displayed
-  const streamingTextElement = hasStreamingText && !lastItemIsAssistantWithContent ? (
+  const streamingTextElement =
+    hasStreamingText && !lastItemIsAssistantWithContent ? (
       <div className="pb-4 last:pb-0">
         <div className="flex justify-start px-1 sm:px-3">
           <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
@@ -1578,32 +1581,32 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const showThinkingBanner = showStreamingBanner && !pendingToolApproval;
   const thinkingText = 'thinking…';
   const thinkingBannerElement = showThinkingBanner ? (
-      <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
-        <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
-          <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
-            <Bot size={14} className="text-emerald-400" />
-            <span className="text-xs font-semibold uppercase text-emerald-300">
-              {derivedAgentName}
-            </span>
-            <span className="text-xs text-emerald-200/80">{thinkingText}</span>
-            <span className="ml-auto flex gap-1">
-              <span
-                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                style={{ animationDelay: '0ms' }}
-              />
-              <span
-                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                style={{ animationDelay: '150ms' }}
-              />
-              <span
-                className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-                style={{ animationDelay: '300ms' }}
-              />
-            </span>
-          </div>
+    <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
+      <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+        <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
+          <Bot size={14} className="text-emerald-400" />
+          <span className="text-xs font-semibold uppercase text-emerald-300">
+            {derivedAgentName}
+          </span>
+          <span className="text-xs text-emerald-200/80">{thinkingText}</span>
+          <span className="ml-auto flex gap-1">
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '0ms' }}
+            />
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '150ms' }}
+            />
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '300ms' }}
+            />
+          </span>
         </div>
       </div>
-    ) : null;
+    </div>
+  ) : null;
 
   return (
     <Fragment>
@@ -1611,7 +1614,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         ref={attachScrollContainer}
         className="session-timeline-virtuoso flex-1 min-h-0 w-full overflow-y-auto"
       >
-        <div className="flex flex-col justify-end min-h-full">
+        <div className="flex flex-col justify-end min-h-full pb-1 sm:pb-3">
           {renderedItems}
           {streamingTextElement}
           {thinkingBannerElement}

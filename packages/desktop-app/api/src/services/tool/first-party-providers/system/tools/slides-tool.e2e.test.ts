@@ -230,7 +230,7 @@ async function runDirectTest() {
 async function runServerTest() {
   console.log('🎨 Creating Finance Waterfall Chart (Server Mode)...\n');
 
-  const { TestHarness } = await import('@aglit-ai/types/testing/tool-test-harness');
+  const { TestHarness } = await import('@aglit-ai/testing');
   const harness = new TestHarness();
 
   // Check server health

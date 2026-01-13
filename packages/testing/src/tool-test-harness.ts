@@ -33,7 +33,7 @@ const sdkModule = (() => {
   try {
     return nodeRequire('@aglit-ai/sdk');
   } catch {
-    return nodeRequire('../../../../sdk/src/index');
+    return nodeRequire(path.join(process.cwd(), 'packages', 'sdk', 'src', 'index'));
   }
 })() as { executeTool: typeof import('@aglit-ai/sdk').executeTool };
 const { executeTool: sdkExecuteTool } = sdkModule;
@@ -741,5 +741,4 @@ export class TestHarness {
       return null;
     }
   }
-
 }

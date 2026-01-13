@@ -7,7 +7,7 @@
  * conversation (it should appear as chat bubbles).
  */
 
-import { TestHarness } from '../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const SCENARIO_TOOL_ID = 'custom_scenario_blockchain_walkthrough';
 const SCENARIO_SESSION_ID = 'scenario-blockchain-demo';
@@ -40,30 +40,34 @@ describe('scenario_blockchain_walkthrough (e2e)', () => {
   });
 
   it('runs the scenario and logs avatar speech to chat', async () => {
-    const result = await harness.executeCustomTool(
-      SCENARIO_TOOL_ID,
-      {},
-      'root-agent',
-      { timeout: 120_000 }
-    );
+    const result = await harness.executeCustomTool(SCENARIO_TOOL_ID, {}, 'root-agent', {
+      timeout: 120_000,
+    });
 
     expect(result.success).toBe(true);
 
     // Fetch chat for the scenario session and assert an assistant message exists.
     const chat = await harness.getChat(SCENARIO_SESSION_ID, { agentId: 'root-agent' });
     const assistantMessages =
-      chat.conversation?.messages?.filter(m => m.role === 'assistant' && typeof m.content === 'string') || [];
+      chat.conversation?.messages?.filter(
+        m => m.role === 'assistant' && typeof m.content === 'string'
+      ) || [];
     const userMessages =
-      chat.conversation?.messages?.filter(m => m.role === 'user' && typeof m.content === 'string') || [];
+      chat.conversation?.messages?.filter(
+        m => m.role === 'user' && typeof m.content === 'string'
+      ) || [];
 
     expect(assistantMessages.length).toBeGreaterThan(0);
-    expect(userMessages.some(msg => msg.content.toLowerCase().includes('which transactions are missing'))).toBe(true);
     expect(
-      assistantMessages.some(msg =>
-        msg.content.toLowerCase().includes('missing') ||
-        msg.content.toLowerCase().includes('removed') ||
-        msg.content.toLowerCase().includes('transaction') ||
-        msg.content.includes(MISSING_HASH_SHORT)
+      userMessages.some(msg => msg.content.toLowerCase().includes('which transactions are missing'))
+    ).toBe(true);
+    expect(
+      assistantMessages.some(
+        msg =>
+          msg.content.toLowerCase().includes('missing') ||
+          msg.content.toLowerCase().includes('removed') ||
+          msg.content.toLowerCase().includes('transaction') ||
+          msg.content.includes(MISSING_HASH_SHORT)
       )
     ).toBe(true);
   });

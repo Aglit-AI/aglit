@@ -26,7 +26,7 @@ import {
   sign,
 } from 'crypto';
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
-import { TestHarness } from '../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 // ============================================================================
 // Configuration
@@ -396,7 +396,9 @@ function test(name: string, fn: () => Promise<void>): Promise<void> {
 
 function assertEqual(actual: unknown, expected: unknown, message: string): void {
   if (actual !== expected) {
-    throw new Error(`${message}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    throw new Error(
+      `${message}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
+    );
   }
 }
 
@@ -443,11 +445,14 @@ async function testPublicChatCrypto(): Promise<void> {
   console.log('');
 
   const apiBaseUrl = `${baseUrl}${apiPath}`;
-  const chatRequest = (endpoint: ChatApiEndpoint, options: {
-    method?: string;
-    headers?: Record<string, string>;
-    body?: unknown;
-  }) =>
+  const chatRequest = (
+    endpoint: ChatApiEndpoint,
+    options: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: unknown;
+    }
+  ) =>
     requestChatApi({
       baseUrl: apiBaseUrl,
       endpoint,
@@ -625,7 +630,9 @@ async function testPublicChatCrypto(): Promise<void> {
     });
 
     const data2 = await response2.json();
-    console.log(`     Second request - Status: ${response2.status}, Response: ${JSON.stringify(data2)}`);
+    console.log(
+      `     Second request - Status: ${response2.status}, Response: ${JSON.stringify(data2)}`
+    );
 
     assertEqual(response2.status, 401, 'Status code should be 401');
     assertEqual(data2.error, 'nonce_reused', 'Error should be nonce_reused');
@@ -702,11 +709,14 @@ async function testUserChatCrypto(): Promise<void> {
   let sessionToken: string | null = null;
 
   // Test 1: Create 2FA challenge
-  const userChatRequest = (endpoint: ChatApiEndpoint, options: {
-    method?: string;
-    headers?: Record<string, string>;
-    body?: unknown;
-  }) =>
+  const userChatRequest = (
+    endpoint: ChatApiEndpoint,
+    options: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: unknown;
+    }
+  ) =>
     requestChatApi({
       baseUrl: userApiBaseUrl,
       endpoint,
@@ -908,7 +918,10 @@ async function testLocalTunnelSetup(): Promise<{ apiKey: string; publicChatUrl: 
       const urlMatch = publicChatUrl.match(/http:\/\/localhost:(\d+)/);
       assertTruthy(urlMatch, 'Local tunnel URL should match localhost:port pattern');
       const port = parseInt(urlMatch![1], 10);
-      assertTruthy(port >= 49200 && port < 50000, `Port ${port} should be in expected range (49200-50000)`);
+      assertTruthy(
+        port >= 49200 && port < 50000,
+        `Port ${port} should be in expected range (49200-50000)`
+      );
       console.log(`     ✓ Local tunnel port: ${port}`);
     }
   });
@@ -1043,7 +1056,9 @@ async function testLocalTunnelCrypto(apiKey: string, publicChatUrl: string): Pro
 async function main(): Promise<void> {
   const available = await harness.ensureServerAvailable();
   if (!available) {
-    throw new Error(`Server not available at ${harness.baseUrl}. Start desktop app before running.`);
+    throw new Error(
+      `Server not available at ${harness.baseUrl}. Start desktop app before running.`
+    );
   }
 
   console.log('🔒 Session Crypto E2E Tests\n');

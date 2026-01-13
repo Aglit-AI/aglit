@@ -8,7 +8,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-legacy.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-system-legacy';
@@ -48,35 +48,40 @@ describe('System legacy tools E2E', () => {
     }
   });
 
-  it('lists tool names via p1_tool', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'lists tool names via p1_tool',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `system-legacy-list-${Date.now().toString(36)}`;
-    const listResult = await harness.executeTool(
-      'p1_tool',
-      { action: 'list' },
-      agentId,
-      { sessionId }
-    );
+      const sessionId = `system-legacy-list-${Date.now().toString(36)}`;
+      const listResult = await harness.executeTool('p1_tool', { action: 'list' }, agentId, {
+        sessionId,
+      });
 
-    expect(listResult.success).toBe(true);
-    const tools = listResult.rawResult?._meta?.result?.tools ?? [];
-    expect(Array.isArray(tools)).toBe(true);
-    expect(tools.length).toBeGreaterThan(0);
-  }, TEST_TIMEOUT_MS);
+      expect(listResult.success).toBe(true);
+      const tools = listResult.rawResult?._meta?.result?.tools ?? [];
+      expect(Array.isArray(tools)).toBe(true);
+      expect(tools.length).toBeGreaterThan(0);
+    },
+    TEST_TIMEOUT_MS
+  );
 
-  it('returns system prompt for agent', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'returns system prompt for agent',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `system-legacy-prompt-${Date.now().toString(36)}`;
-    const promptResult = await harness.executeTool(
-      'p1_remote',
-      { action: 'get_system_prompt' },
-      agentId,
-      { sessionId }
-    );
+      const sessionId = `system-legacy-prompt-${Date.now().toString(36)}`;
+      const promptResult = await harness.executeTool(
+        'p1_remote',
+        { action: 'get_system_prompt' },
+        agentId,
+        { sessionId }
+      );
 
-    expect(promptResult.success).toBe(true);
-    expect(promptResult.response).toContain('System Prompt');
-  }, TEST_TIMEOUT_MS);
+      expect(promptResult.success).toBe(true);
+      expect(promptResult.response).toContain('System Prompt');
+    },
+    TEST_TIMEOUT_MS
+  );
 });

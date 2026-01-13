@@ -86,6 +86,13 @@ const BORDER_DRAWING_TOOLS = new Set([
 ]);
 const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 15 * 60 * 1000;
 
+type PendingStreamPayload = {
+  message: string;
+  suppressUserMessageLog?: boolean;
+  recordUserMessage?: boolean;
+  voiceMode?: boolean;
+};
+
 /**
  * Extract screen coordinates from tool arguments for border drawing.
  * Returns bounds if the tool has coordinate data, null otherwise.
@@ -1539,6 +1546,7 @@ export function useChatDialogController({
   const lastToolApprovalAuthAtRef = useRef<number | null>(null);
   // Guard against double-click race condition - blocks duplicate submissions synchronously
   const isSendingRef = useRef(false);
+  const pendingStreamQueueRef = useRef<PendingStreamPayload[]>([]);
   const forkHydratedRef = useRef(false);
   // Track which approval notifications have been shown to prevent duplicates
   const shownApprovalNotificationsRef = useRef<Set<string>>(new Set());
@@ -2194,7 +2202,9 @@ export function useChatDialogController({
 
       // Always sync to cross-window store for overlay windows
       // This ensures conversation data is available even when switching modes
-      useSessionConversationStore.getState().updateConversation(normalized.id, conversationForState);
+      useSessionConversationStore
+        .getState()
+        .updateConversation(normalized.id, conversationForState);
 
       // Only update local state if this is the currently active session in this controller
       if (sessionIdRef.current === normalized.id) {
@@ -4433,6 +4443,17 @@ export function useChatDialogController({
 
       // Prevent duplicate submissions from rapid clicks (race condition guard)
       if (isSendingRef.current) {
+        if (attachments && attachments.length > 0) {
+          showError('Please wait for the current response before sending attachments.');
+          return;
+        }
+        pendingStreamQueueRef.current.push({
+          message: trimmed,
+          suppressUserMessageLog,
+          recordUserMessage,
+          voiceMode,
+        });
+        info('Message queued. It will send after the current response finishes.');
         return;
       }
       isSendingRef.current = true;
@@ -4480,7 +4501,9 @@ export function useChatDialogController({
               { params: { agentId } }
             );
           }
-          console.log(`⏱️ [FE:TIMING] Session init API: ${(performance.now() - initStart).toFixed(0)}ms`);
+          console.log(
+            `⏱️ [FE:TIMING] Session init API: ${(performance.now() - initStart).toFixed(0)}ms`
+          );
 
           if (!(init?.success && typeof init.sessionId === 'string' && init.sessionId.trim())) {
             console.error('❌ [ChatDialog] Session init failed:', init);
@@ -4492,8 +4515,7 @@ export function useChatDialogController({
           // Use provider/model from init response (backend determines from system/agent settings)
           // Fall back to locally derived values only if init response is missing them
           const sessionProvider =
-            (init.provider ? normalizeProviderInput(init.provider) : null) ??
-            invocationProvider;
+            (init.provider ? normalizeProviderInput(init.provider) : null) ?? invocationProvider;
           const sessionModel = init.model ?? effectiveModel ?? undefined;
 
           sourceSession = {
@@ -4722,7 +4744,9 @@ export function useChatDialogController({
         const shouldEnableDesktopStream = streamPreferences.app || streamPreferences.desktop;
         let firstEventReceived = false;
         const streamStartTime = performance.now();
-        console.log(`⏱️ [FE:TIMING] Pre-stream setup: ${(streamStartTime - feTimingStart).toFixed(0)}ms`);
+        console.log(
+          `⏱️ [FE:TIMING] Pre-stream setup: ${(streamStartTime - feTimingStart).toFixed(0)}ms`
+        );
 
         await streamProviderInvocation({
           agentId,
@@ -4757,18 +4781,26 @@ export function useChatDialogController({
           signal: controller.signal,
           onStart: streamId => {
             activeStreamIdRef.current = streamId;
-            console.log(`⏱️ [FE:TIMING] Stream connection opened: ${(performance.now() - streamStartTime).toFixed(0)}ms`);
+            console.log(
+              `⏱️ [FE:TIMING] Stream connection opened: ${(performance.now() - streamStartTime).toFixed(0)}ms`
+            );
           },
           onEvent: event => {
             if (!firstEventReceived) {
               firstEventReceived = true;
               const now = performance.now();
-              console.log(`⏱️ [FE:TIMING] First SSE event (${event?.type}): ${(now - streamStartTime).toFixed(0)}ms`);
-              console.log(`⏱️ [FE:TIMING] Total TTFT (from handleStream start): ${(now - feTimingStart).toFixed(0)}ms`);
+              console.log(
+                `⏱️ [FE:TIMING] First SSE event (${event?.type}): ${(now - streamStartTime).toFixed(0)}ms`
+              );
+              console.log(
+                `⏱️ [FE:TIMING] Total TTFT (from handleStream start): ${(now - feTimingStart).toFixed(0)}ms`
+              );
               // Calculate total time from button press if available
               const sendPressedAt = (window as any).__lastSendPressedAt;
               if (sendPressedAt) {
-                console.log(`⏱️ [FE:TIMING] Total TTFT (from button press): ${(now - sendPressedAt).toFixed(0)}ms`);
+                console.log(
+                  `⏱️ [FE:TIMING] Total TTFT (from button press): ${(now - sendPressedAt).toFixed(0)}ms`
+                );
               }
             }
             // Track first raw output event (includes JSON metadata from Claude)
@@ -4776,9 +4808,13 @@ export function useChatDialogController({
               (window as any).__firstOutputLogged = true;
               const now = performance.now();
               const sendPressedAt = (window as any).__lastSendPressedAt;
-              console.log(`⏱️ [FE:TIMING] First OUTPUT event (raw stdout): ${(now - streamStartTime).toFixed(0)}ms from stream start`);
+              console.log(
+                `⏱️ [FE:TIMING] First OUTPUT event (raw stdout): ${(now - streamStartTime).toFixed(0)}ms from stream start`
+              );
               if (sendPressedAt) {
-                console.log(`⏱️ [FE:TIMING] First OUTPUT (from button press): ${(now - sendPressedAt).toFixed(0)}ms`);
+                console.log(
+                  `⏱️ [FE:TIMING] First OUTPUT (from button press): ${(now - sendPressedAt).toFixed(0)}ms`
+                );
               }
             }
             // Track first text_delta event - this is actual visible text!
@@ -4786,15 +4822,21 @@ export function useChatDialogController({
               (window as any).__firstTextDeltaLogged = true;
               const now = performance.now();
               const sendPressedAt = (window as any).__lastSendPressedAt;
-              console.log(`⏱️ [FE:TIMING] 🔤 First TEXT_DELTA (visible text): ${(now - streamStartTime).toFixed(0)}ms from stream start`);
+              console.log(
+                `⏱️ [FE:TIMING] 🔤 First TEXT_DELTA (visible text): ${(now - streamStartTime).toFixed(0)}ms from stream start`
+              );
               if (sendPressedAt) {
-                console.log(`⏱️ [FE:TIMING] 🔤 First TEXT_DELTA (from button press): ${(now - sendPressedAt).toFixed(0)}ms`);
+                console.log(
+                  `⏱️ [FE:TIMING] 🔤 First TEXT_DELTA (from button press): ${(now - sendPressedAt).toFixed(0)}ms`
+                );
               }
             }
             processEventWrapper(event);
           },
         });
-        console.log(`⏱️ [FE:TIMING] Stream complete: ${(performance.now() - streamStartTime).toFixed(0)}ms`);
+        console.log(
+          `⏱️ [FE:TIMING] Stream complete: ${(performance.now() - streamStartTime).toFixed(0)}ms`
+        );
       };
 
       try {
@@ -4839,6 +4881,12 @@ export function useChatDialogController({
         }
         // Reset the send guard so user can send again
         isSendingRef.current = false;
+        const nextQueued = pendingStreamQueueRef.current.shift();
+        if (nextQueued) {
+          setTimeout(() => {
+            void handleStream(nextQueued);
+          }, 0);
+        }
         // Session state is managed by SSE stream - isChatActive derives from that.
         // Fallback: if session_stop wasn't received via SSE within 2 seconds of
         // the HTTP response completing, reset loading to prevent stuck UI.

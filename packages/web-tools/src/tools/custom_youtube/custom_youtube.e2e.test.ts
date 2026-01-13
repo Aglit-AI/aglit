@@ -9,7 +9,7 @@
  *   npx tsx packages/web-tools/src/tools/custom_youtube/custom_youtube.e2e.test.ts --tags=videoId
  */
 
-import { TestHarness } from '@aglit-ai/types/testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 
@@ -97,7 +97,9 @@ defineTest(
       console.log(`      toolResult.error: ${toolResult?.error}`);
 
       if (!result?.success) {
-        console.error(`\n   ❌ Tool failed: ${result?.error || toolResult.error || 'Unknown error'}`);
+        console.error(
+          `\n   ❌ Tool failed: ${result?.error || toolResult.error || 'Unknown error'}`
+        );
         console.error(`   Full result:`, JSON.stringify(result, null, 2).substring(0, 1000));
         return false;
       }
@@ -130,66 +132,62 @@ defineTest(
   }
 );
 
-defineTest(
-  'Test 2: Extract transcription using Direct URL',
-  ['url', 'transcription'],
-  async () => {
-    console.log('📝 Test 2: Using Direct URL');
-    console.log('─'.repeat(80));
+defineTest('Test 2: Extract transcription using Direct URL', ['url', 'transcription'], async () => {
+  console.log('📝 Test 2: Using Direct URL');
+  console.log('─'.repeat(80));
 
-    try {
-      const videoUrl = 'https://www.youtube.com/watch?v=pHJIhxZEoxg';
-      console.log(`   URL: ${videoUrl}\n`);
-      console.log('   ⏳ Navigating to video...\n');
+  try {
+    const videoUrl = 'https://www.youtube.com/watch?v=pHJIhxZEoxg';
+    console.log(`   URL: ${videoUrl}\n`);
+    console.log('   ⏳ Navigating to video...\n');
 
-      const toolResult = await harness.executeCustomTool(
-        'custom_youtube',
-        {
-          action: 'get_transcription',
-          videoUrl: videoUrl,
-          waitMs: 2000,
-        },
-        'root-agent'
-      );
+    const toolResult = await harness.executeCustomTool(
+      'custom_youtube',
+      {
+        action: 'get_transcription',
+        videoUrl: videoUrl,
+        waitMs: 2000,
+      },
+      'root-agent'
+    );
 
-      if (!toolResult?.success) {
-        console.error(`   ❌ Tool execution failed: ${toolResult?.error || 'Unknown error'}`);
-        return false;
-      }
-
-      let result: any;
-      try {
-        result = parseToolResponse(toolResult);
-      } catch (error) {
-        console.error(`\n   ❌ Failed to parse tool response JSON`);
-        console.error(error instanceof Error ? error.message : String(error));
-        console.error('   Raw response:', toolResult.response?.substring(0, 1000));
-        return false;
-      }
-
-      if (!result?.success) {
-        console.error(`   ❌ Failed: ${result?.error || toolResult.error || 'Unknown error'}`);
-        return false;
-      }
-
-      console.log(`   ✅ Success`);
-      console.log(`   📄 Title: ${result?.title || 'Unknown'}`);
-
-      const transcription = result?.data?.transcription as any[];
-      if (transcription && Array.isArray(transcription) && transcription.length > 0) {
-        console.log(`   📝 Transcription: ${transcription.length} entries`);
-        console.log('   ✅ TEST 2 PASSED\n');
-        return true;
-      } else {
-        console.log(`   ⚠️  No transcription data found\n`);
-        return false;
-      }
-    } catch (error) {
-      console.error(`   ❌ Error: ${error instanceof Error ? error.message : String(error)}\n`);
+    if (!toolResult?.success) {
+      console.error(`   ❌ Tool execution failed: ${toolResult?.error || 'Unknown error'}`);
       return false;
     }
+
+    let result: any;
+    try {
+      result = parseToolResponse(toolResult);
+    } catch (error) {
+      console.error(`\n   ❌ Failed to parse tool response JSON`);
+      console.error(error instanceof Error ? error.message : String(error));
+      console.error('   Raw response:', toolResult.response?.substring(0, 1000));
+      return false;
+    }
+
+    if (!result?.success) {
+      console.error(`   ❌ Failed: ${result?.error || toolResult.error || 'Unknown error'}`);
+      return false;
+    }
+
+    console.log(`   ✅ Success`);
+    console.log(`   📄 Title: ${result?.title || 'Unknown'}`);
+
+    const transcription = result?.data?.transcription as any[];
+    if (transcription && Array.isArray(transcription) && transcription.length > 0) {
+      console.log(`   📝 Transcription: ${transcription.length} entries`);
+      console.log('   ✅ TEST 2 PASSED\n');
+      return true;
+    } else {
+      console.log(`   ⚠️  No transcription data found\n`);
+      return false;
+    }
+  } catch (error) {
+    console.error(`   ❌ Error: ${error instanceof Error ? error.message : String(error)}\n`);
+    return false;
   }
-);
+});
 
 defineTest(
   'Test 3: Extract transcription from video with captions',
@@ -274,9 +272,7 @@ async function main() {
   // Filter tests by tags if specified
   let testsToRun = tests;
   if (selectedTags && selectedTags.length > 0) {
-    testsToRun = tests.filter((test) =>
-      selectedTags.some((tag) => test.tags.includes(tag))
-    );
+    testsToRun = tests.filter(test => selectedTags.some(tag => test.tags.includes(tag)));
     console.log(`📌 Running tests with tags: ${selectedTags.join(', ')}\n`);
     if (testsToRun.length === 0) {
       console.error(`❌ No tests found with tags: ${selectedTags.join(', ')}`);
@@ -297,7 +293,9 @@ async function main() {
         failed++;
       }
     } catch (error) {
-      console.error(`\n❌ Test crashed: ${error instanceof Error ? error.message : String(error)}\n`);
+      console.error(
+        `\n❌ Test crashed: ${error instanceof Error ? error.message : String(error)}\n`
+      );
       failed++;
     }
   }
@@ -335,7 +333,7 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+main().catch(error => {
   console.error('\n❌ Fatal error:', error instanceof Error ? error.message : String(error));
   if (error instanceof Error && error.stack) {
     console.error(error.stack);

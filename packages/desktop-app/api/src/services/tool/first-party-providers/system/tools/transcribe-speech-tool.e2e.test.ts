@@ -20,7 +20,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { speak, AVAILABLE_VOICES } from './piper-bridge';
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 function getUserDataPath(): string {
   const override = process.env.AGLIT_USER_DATA_PATH;

@@ -8,7 +8,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-execute-tools.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 30000;
 const TEST_AGENT_ID = 'test-system-execute-tools';
@@ -48,31 +48,30 @@ describe('Tool execution (p1_tool test) E2E', () => {
     }
   });
 
-  it('executes multiple tool tests in parallel', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'executes multiple tool tests in parallel',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `system-execute-${Date.now().toString(36)}`;
-    const [waitResult, listResult] = await Promise.all([
-      harness.executeTool(
-        'p1_tool',
-        {
-          action: 'test',
-          toolId: 'p1_system',
-          args: { action: 'wait', seconds: 1 },
-        },
-        agentId,
-        { sessionId }
-      ),
-      harness.executeTool(
-        'p1_tool',
-        { action: 'list' },
-        agentId,
-        { sessionId }
-      ),
-    ]);
+      const sessionId = `system-execute-${Date.now().toString(36)}`;
+      const [waitResult, listResult] = await Promise.all([
+        harness.executeTool(
+          'p1_tool',
+          {
+            action: 'test',
+            toolId: 'p1_system',
+            args: { action: 'wait', seconds: 1 },
+          },
+          agentId,
+          { sessionId }
+        ),
+        harness.executeTool('p1_tool', { action: 'list' }, agentId, { sessionId }),
+      ]);
 
-    expect(waitResult.success).toBe(true);
-    expect(listResult.success).toBe(true);
-    expect(Array.isArray(listResult.rawResult?._meta?.result?.tools)).toBe(true);
-  }, TEST_TIMEOUT_MS);
+      expect(waitResult.success).toBe(true);
+      expect(listResult.success).toBe(true);
+      expect(Array.isArray(listResult.rawResult?._meta?.result?.tools)).toBe(true);
+    },
+    TEST_TIMEOUT_MS
+  );
 });

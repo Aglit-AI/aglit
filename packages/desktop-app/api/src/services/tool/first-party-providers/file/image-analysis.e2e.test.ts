@@ -14,7 +14,7 @@
 import { spawn } from 'child_process';
 import * as fs from 'fs';
 
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_IMAGE_PATH = '/tmp/aglit-test-image-analysis.png';
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;

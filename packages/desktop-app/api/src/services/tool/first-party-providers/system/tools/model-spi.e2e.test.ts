@@ -39,7 +39,7 @@
  */
 
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from '@jest/globals';
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 

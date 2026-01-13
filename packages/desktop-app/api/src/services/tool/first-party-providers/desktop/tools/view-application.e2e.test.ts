@@ -10,7 +10,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/view-application.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -66,9 +66,7 @@ const extractJsonObject = (text: string): Record<string, any> | null => {
   }
 };
 
-const resolvePointFromAnalysis = (
-  analysisText: string
-): { x: number; y: number } | null => {
+const resolvePointFromAnalysis = (analysisText: string): { x: number; y: number } | null => {
   const point = extractCenterPointFromText(analysisText);
   if (point) {
     return point;
@@ -186,7 +184,11 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
       }
 
       const runView = async (label: string) =>
-        executeWithAgentRetry('p1_desktop', { action: 'view', appId: 'desktop', format: 'png' }, `${label}-${Date.now().toString(36)}`);
+        executeWithAgentRetry(
+          'p1_desktop',
+          { action: 'view', appId: 'desktop', format: 'png' },
+          `${label}-${Date.now().toString(36)}`
+        );
 
       let viewResult = await runView('desktop-view');
       if (!viewResult) {
@@ -230,7 +232,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
               ? metadata.displays
               : Array.isArray(metadata?.result?.windows)
                 ? metadata.result.windows
-            : [];
+                : [];
       if (!displays.length) {
         console.log('⚠️ No displays returned from p1_desktop view.');
         console.log('view _meta keys:', meta ? Object.keys(meta) : []);
@@ -336,7 +338,9 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
                       const screenMirroringText = screenMirroringAnalysis.response || '';
                       const screenMirroringPoint = resolvePointFromAnalysis(screenMirroringText);
                       if (!screenMirroringPoint) {
-                        console.log('⚠️ image_analyze Screen Mirroring did not return coordinates.');
+                        console.log(
+                          '⚠️ image_analyze Screen Mirroring did not return coordinates.'
+                        );
                         console.log(
                           `image_analyze Screen Mirroring response (head): ${screenMirroringText.slice(0, 400)}`
                         );
@@ -488,9 +492,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
         const jsonPoint = extractJsonObject(analysisText);
         const centerPoint =
           point ||
-          (jsonPoint &&
-          typeof jsonPoint.x === 'number' &&
-          typeof jsonPoint.y === 'number'
+          (jsonPoint && typeof jsonPoint.x === 'number' && typeof jsonPoint.y === 'number'
             ? { x: jsonPoint.x, y: jsonPoint.y }
             : null);
         if (!centerPoint) {
@@ -668,9 +670,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
         );
       });
 
-      const candidateAppId =
-        candidates.find(app => app.appId)?.appId ||
-        'com.apple.controlcenter';
+      const candidateAppId = candidates.find(app => app.appId)?.appId || 'com.apple.controlcenter';
 
       console.log(
         `Accessibility candidate appId: ${candidateAppId} (found ${candidates.length} matches)`
@@ -698,7 +698,10 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
         const jsonChunk = Array.isArray(content)
           ? content.find(
               (chunk: any) =>
-                chunk?.type === 'text' && String(chunk?.text || '').trim().startsWith('{')
+                chunk?.type === 'text' &&
+                String(chunk?.text || '')
+                  .trim()
+                  .startsWith('{')
             )
           : null;
         const treeText = jsonChunk?.text || '';

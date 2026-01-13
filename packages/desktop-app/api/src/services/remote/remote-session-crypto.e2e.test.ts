@@ -26,7 +26,7 @@ import {
   sign,
 } from 'crypto';
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 // ============================================================================
 // Configuration
@@ -449,11 +449,14 @@ async function testPublicChatCrypto(): Promise<void> {
   let cookies: string = '';
 
   const apiBaseUrl = `${baseUrl}${apiPath}`;
-  const chatRequest = (endpoint: ChatApiEndpoint, options: {
-    method?: string;
-    headers?: Record<string, string>;
-    body?: unknown;
-  }) =>
+  const chatRequest = (
+    endpoint: ChatApiEndpoint,
+    options: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: unknown;
+    }
+  ) =>
     requestChatApi({
       baseUrl: apiBaseUrl,
       endpoint,
@@ -706,11 +709,14 @@ async function testUserChatCrypto(): Promise<void> {
   let sessionToken: string | null = null;
 
   // Test 1: Create 2FA challenge
-  const userChatRequest = (endpoint: ChatApiEndpoint, options: {
-    method?: string;
-    headers?: Record<string, string>;
-    body?: unknown;
-  }) =>
+  const userChatRequest = (
+    endpoint: ChatApiEndpoint,
+    options: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: unknown;
+    }
+  ) =>
     requestChatApi({
       baseUrl: userApiBaseUrl,
       endpoint,

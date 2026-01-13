@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import { createHash } from 'crypto';
 
 import {
   isAnySessionAssetUri,
@@ -327,7 +328,13 @@ export function assertPathAllowedForRead(
   assertPathAllowed('read', terminalService, windowId, absolutePath);
 }
 
-export function createFileBackup(sourcePath: string): string | null {
+export function createFileBackup(
+  sourcePath: string,
+  options?: {
+    backupDirectory?: string;
+    includePathHash?: boolean;
+  }
+): string | null {
   try {
     if (!fs.existsSync(sourcePath)) {
       return null;
@@ -338,10 +345,14 @@ export function createFileBackup(sourcePath: string): string | null {
       return null;
     }
 
-    const dir = path.dirname(sourcePath);
+    const dir = options?.backupDirectory ?? path.dirname(sourcePath);
+    fs.mkdirSync(dir, { recursive: true });
     const base = path.basename(sourcePath);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    let backupPath = path.join(dir, `${base}.bak-${stamp}`);
+    const hashSuffix = options?.includePathHash
+      ? `-${createHash('sha256').update(sourcePath).digest('hex').slice(0, 10)}`
+      : '';
+    let backupPath = path.join(dir, `${base}.bak-${stamp}${hashSuffix}`);
 
     // Avoid collisions in hot loops
     let counter = 1;
@@ -353,6 +364,27 @@ export function createFileBackup(sourcePath: string): string | null {
     return backupPath;
   } catch (error) {
     console.warn('[file-tool-service] Failed to create backup', error);
+    return null;
+  }
+}
+
+export function createSessionFileBackup(params: {
+  sourcePath: string;
+  agentId: string;
+  sessionId: string;
+}): string | null {
+  const { sourcePath, agentId, sessionId } = params;
+  try {
+    const backupDir = storageManager.getFullFilePath(
+      ['agents', agentId, 'sessions', sessionId, 'file-backups'],
+      { ensureDirectory: true }
+    );
+    return createFileBackup(sourcePath, {
+      backupDirectory: backupDir,
+      includePathHash: true,
+    });
+  } catch (error) {
+    console.warn('[file-tool-service] Failed to create session backup', error);
     return null;
   }
 }

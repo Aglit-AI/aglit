@@ -10,7 +10,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/close-terminal.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -57,105 +57,106 @@ describe('Terminal Close Tool (p1_terminal_session) E2E', () => {
     }
   });
 
-  it('should open and close a single terminal session', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'should open and close a single terminal session',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = generateSessionId();
+      const sessionId = generateSessionId();
 
-    // Open terminal
-    console.log('   Opening terminal...');
-    const openResult = await harness.executeTool(
-      'p1_terminal',
-      { action: 'open' },
-      agentId,
-      { sessionId }
-    );
-
-    expect(openResult.success).toBe(true);
-    const windowId = openResult.rawResult?._meta?.windowId;
-    expect(windowId).toBeTruthy();
-    console.log(`   Terminal opened: ${windowId}`);
-
-    await sleep(1000);
-
-    // Close terminal
-    console.log('   Closing terminal...');
-    const closeResult = await harness.executeTool(
-      'p1_terminal',
-      { action: 'close', windowId},
-      agentId,
-      { sessionId }
-    );
-
-    expect(closeResult.success).toBe(true);
-    expect(closeResult.rawResult?._meta?.sessionClosed).toBe(true);
-    console.log('   ✅ Terminal closed');
-  }, TEST_TIMEOUT_MS);
-
-  it('should close all terminals for a session using close_all_for_session', async () => {
-    if (!serverAvailable || !agentId) return;
-
-    const sessionId = generateSessionId();
-    const terminalIds: string[] = [];
-
-    // Open multiple terminals
-    console.log('   Opening 3 terminals...');
-    for (let i = 0; i < 3; i++) {
-      const openResult = await harness.executeTool(
-        'p1_terminal',
-        { action: 'open' },
-        agentId,
-        { sessionId }
-      );
+      // Open terminal
+      console.log('   Opening terminal...');
+      const openResult = await harness.executeTool('p1_terminal', { action: 'open' }, agentId, {
+        sessionId,
+      });
 
       expect(openResult.success).toBe(true);
       const windowId = openResult.rawResult?._meta?.windowId;
-      if (windowId) {
-        terminalIds.push(windowId);
-        console.log(`   Terminal ${i + 1}: ${windowId}`);
-      }
-      await sleep(500);
-    }
+      expect(windowId).toBeTruthy();
+      console.log(`   Terminal opened: ${windowId}`);
 
-    expect(terminalIds.length).toBe(3);
+      await sleep(1000);
 
-    // Close all for session
-    console.log('   Closing all terminals for session...');
-    const closeResult = await harness.executeCustomTool(
-      'p1_terminal',
-      {
-        action: 'close',
-        close_all_for_session: true,
-        session_id: sessionId,
-      },
-      agentId,
-      { sessionId }
-    );
-
-    expect(closeResult.success).toBe(true);
-    expect(closeResult.response).toContain('Closed all terminals for session');
-    console.log('   ✅ All terminals closed');
-  }, TEST_TIMEOUT_MS);
-
-  it('should clean up terminal session resources via API', async () => {
-    if (!serverAvailable || !agentId) return;
-
-    const sessionId = generateSessionId();
-
-    // Open terminals
-    for (let i = 0; i < 2; i++) {
-      await harness.executeTool(
+      // Close terminal
+      console.log('   Closing terminal...');
+      const closeResult = await harness.executeTool(
         'p1_terminal',
-        { action: 'open' },
+        { action: 'close', windowId },
         agentId,
         { sessionId }
       );
-      await sleep(500);
-    }
 
-    // Close session resources via API
-    console.log('   Closing session resources via API...');
-    const closeData = await harness.deleteTerminalSessionResources(sessionId);
-    console.log(`   ✅ Closed ${closeData.closedCount ?? 0} terminal resources`);
-  }, TEST_TIMEOUT_MS);
+      expect(closeResult.success).toBe(true);
+      expect(closeResult.rawResult?._meta?.sessionClosed).toBe(true);
+      console.log('   ✅ Terminal closed');
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'should close all terminals for a session using close_all_for_session',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const sessionId = generateSessionId();
+      const terminalIds: string[] = [];
+
+      // Open multiple terminals
+      console.log('   Opening 3 terminals...');
+      for (let i = 0; i < 3; i++) {
+        const openResult = await harness.executeTool('p1_terminal', { action: 'open' }, agentId, {
+          sessionId,
+        });
+
+        expect(openResult.success).toBe(true);
+        const windowId = openResult.rawResult?._meta?.windowId;
+        if (windowId) {
+          terminalIds.push(windowId);
+          console.log(`   Terminal ${i + 1}: ${windowId}`);
+        }
+        await sleep(500);
+      }
+
+      expect(terminalIds.length).toBe(3);
+
+      // Close all for session
+      console.log('   Closing all terminals for session...');
+      const closeResult = await harness.executeCustomTool(
+        'p1_terminal',
+        {
+          action: 'close',
+          close_all_for_session: true,
+          session_id: sessionId,
+        },
+        agentId,
+        { sessionId }
+      );
+
+      expect(closeResult.success).toBe(true);
+      expect(closeResult.response).toContain('Closed all terminals for session');
+      console.log('   ✅ All terminals closed');
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'should clean up terminal session resources via API',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const sessionId = generateSessionId();
+
+      // Open terminals
+      for (let i = 0; i < 2; i++) {
+        await harness.executeTool('p1_terminal', { action: 'open' }, agentId, { sessionId });
+        await sleep(500);
+      }
+
+      // Close session resources via API
+      console.log('   Closing session resources via API...');
+      const closeData = await harness.deleteTerminalSessionResources(sessionId);
+      console.log(`   ✅ Closed ${closeData.closedCount ?? 0} terminal resources`);
+    },
+    TEST_TIMEOUT_MS
+  );
 });

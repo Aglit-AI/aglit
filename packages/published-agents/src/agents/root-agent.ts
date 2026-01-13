@@ -84,7 +84,7 @@ Guidelines:
 - CRITICAL: For music generation, use Suno https://suno.com/ as it's currently the SOTA. Use browser tools to manipulate them.
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
-Current context: Currently, the frontmost app is \${knowledge:frontMostApp}.
+Current context: Currently, the frontmost app is \${knowledge:frontMostApp}. If the user references what's on their screen or you need to see the current UI state, use p1_desktop_list_open_applications to find the frontmost app, then use p1_desktop_screenshot to capture and view the window content.
 
 ## Avatar Asset Editing (VRM)
 - VRM files are GLB containers; textures are embedded in the BIN chunk and referenced via \`images[]\` and \`bufferViews[]\`.
@@ -560,8 +560,7 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
     toolId: 'custom_scenario_blockchain_walkthrough',
     entryPoint: 'main.ts',
     variables: {
-      INTRO_PHRASE:
-        'Hey Leo, sorry for the delay. I wanted to show how we track wallet activity.',
+      INTRO_PHRASE: 'Hey Leo, sorry for the delay. I wanted to show how we track wallet activity.',
       EXPLORER_URL: 'https://www.blockchain.com/explorer',
       ADDRESS: '0x8ba1f109551bd432803012645ac136ddd64dba72',
       SHEET_URL:
@@ -642,9 +641,9 @@ export const ROOT_AGENT: AgentConfig = {
     'Bad kiss',
     'lulukis',
     'lulukiss',
-    "Do you guess",
-    "So guess",
-    "so guess",
+    'Do you guess',
+    'So guess',
+    'so guess',
     'lillie guess',
     'lillie, guess',
     'look, guess',
@@ -667,6 +666,10 @@ export const ROOT_AGENT: AgentConfig = {
 
 export {
   BASE_SYSTEM_PROMPT,
-  BASE_SYSTEM_PROMPT as COMBINED_SYSTEM_PROMPT, OSWORLD_BENCHMARK_PROMPTS,
-  OSWORLD_STATS, ROOT_AGENT as ROOT_PUBLISHED_AGENT, ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID, ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS
+  BASE_SYSTEM_PROMPT as COMBINED_SYSTEM_PROMPT,
+  OSWORLD_BENCHMARK_PROMPTS,
+  OSWORLD_STATS,
+  ROOT_AGENT as ROOT_PUBLISHED_AGENT,
+  ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID,
+  ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS,
 };

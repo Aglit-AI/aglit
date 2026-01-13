@@ -8,7 +8,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/view-logs.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-browser-view-logs';
@@ -48,55 +48,59 @@ describe('Browser View Logs Tool (p1_browser_view_logs) E2E', () => {
     }
   });
 
-  it('captures console logs from a browser session', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'captures console logs from a browser session',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `browser-logs-${Date.now().toString(36)}`;
-    const marker = `aglit-log-${Date.now().toString(36)}`;
+      const sessionId = `browser-logs-${Date.now().toString(36)}`;
+      const marker = `aglit-log-${Date.now().toString(36)}`;
 
-    const navigateResult = await harness.executeTool(
-      'p1_browser',
-      { action: 'navigate', url: 'https://example.com' },
-      agentId,
-      { sessionId }
-    );
-    if (!navigateResult.success) {
-      console.log('⚠️ Navigation failed, skipping');
-      return;
-    }
+      const navigateResult = await harness.executeTool(
+        'p1_browser',
+        { action: 'navigate', url: 'https://example.com' },
+        agentId,
+        { sessionId }
+      );
+      if (!navigateResult.success) {
+        console.log('⚠️ Navigation failed, skipping');
+        return;
+      }
 
-    const windowId = harness.extractWindowId(navigateResult);
-    if (!windowId) {
-      console.log('⚠️ Missing windowId, skipping');
-      return;
-    }
+      const windowId = harness.extractWindowId(navigateResult);
+      if (!windowId) {
+        console.log('⚠️ Missing windowId, skipping');
+        return;
+      }
 
-    await harness.executeTool(
-      'p1_browser',
-      {
-        action: 'execute_javascript',
-        windowId,
-        code: `console.log("${marker}"); console.error("${marker}-error");`,
-      },
-      agentId,
-      { sessionId }
-    );
+      await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'execute_javascript',
+          windowId,
+          code: `console.log("${marker}"); console.error("${marker}-error");`,
+        },
+        agentId,
+        { sessionId }
+      );
 
-    const logsResult = await harness.executeTool(
-      'p1_browser',
-      {
-        action: 'view_logs',
-        windowId,
-        search: marker,
-        page: 1,
-        pageSize: 50,
-        includeArguments: true,
-      },
-      agentId,
-      { sessionId }
-    );
+      const logsResult = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'view_logs',
+          windowId,
+          search: marker,
+          page: 1,
+          pageSize: 50,
+          includeArguments: true,
+        },
+        agentId,
+        { sessionId }
+      );
 
-    expect(logsResult.success).toBe(true);
-    expect(logsResult.response).toContain(marker);
-  }, TEST_TIMEOUT_MS);
+      expect(logsResult.success).toBe(true);
+      expect(logsResult.response).toContain(marker);
+    },
+    TEST_TIMEOUT_MS
+  );
 });

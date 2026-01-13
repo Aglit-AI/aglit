@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 /**
  * E2E test for Google Account switching via JavaScript
@@ -29,11 +29,7 @@ describe('Google Account Switcher', () => {
     const agent = await harness.createTestAgent({
       id: 'e2e-google-account-test',
       name: 'E2E Google Account Test',
-      toolIds: [
-        'p1_browser',
-        'p1_browser',
-        'p1_system_wait',
-      ],
+      toolIds: ['p1_browser', 'p1_browser', 'p1_system_wait'],
     });
     agentId = agent.id;
   }, 60000);
@@ -71,7 +67,7 @@ describe('Google Account Switcher', () => {
     }
 
     // Wait for page to fully load
-    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await new Promise(resolve => setTimeout(resolve, 3000));
 
     // Step 2: Check current account
     console.log('\n=== Step 2: Check Current Account ===');
@@ -98,7 +94,10 @@ describe('Google Account Switcher', () => {
     const accountData = currentAccount.rawResult?._meta?.structuredResponse?.result;
     console.log('Current emails found:', JSON.stringify(accountData, null, 2));
     if (!accountData) {
-      console.log('JS execution may have failed. Response:', currentAccount.response?.substring(0, 300));
+      console.log(
+        'JS execution may have failed. Response:',
+        currentAccount.response?.substring(0, 300)
+      );
     }
 
     // Step 3: Click the profile button to open dropdown
@@ -157,7 +156,7 @@ describe('Google Account Switcher', () => {
 
     // Wait for dropdown to appear
     console.log('\n=== Step 4: Wait for Dropdown ===');
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await new Promise(resolve => setTimeout(resolve, 2000));
 
     // Step 5: Find target account in dropdown
     console.log('\n=== Step 5: Find Target Account ===');
@@ -284,7 +283,7 @@ describe('Google Account Switcher', () => {
       console.log('Click target result:', JSON.stringify(clickTargetData, null, 2));
 
       // Wait for account switch / new window
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await new Promise(resolve => setTimeout(resolve, 3000));
 
       // Step 7: Check for new windows/tabs
       console.log('\n=== Step 7: Check for New Windows ===');
@@ -293,7 +292,10 @@ describe('Google Account Switcher', () => {
         { action: 'list' },
         agentId
       );
-      console.log('All browsers after click:', JSON.stringify(listBrowsersResult.rawResult?._meta || listBrowsersResult.response, null, 2));
+      console.log(
+        'All browsers after click:',
+        JSON.stringify(listBrowsersResult.rawResult?._meta || listBrowsersResult.response, null, 2)
+      );
 
       // Step 8: Check current window URL
       console.log('\n=== Step 8: Check Current Window ===');
@@ -321,7 +323,9 @@ describe('Google Account Switcher', () => {
       const verifyData = verifyResult.rawResult?._meta?.structuredResponse?.result;
       console.log('Emails in current window:', JSON.stringify(verifyData, null, 2));
 
-      const switched = verifyData?.currentEmails?.some(function(e: string) { return e.indexOf(TARGET_EMAIL) >= 0; });
+      const switched = verifyData?.currentEmails?.some(function (e: string) {
+        return e.indexOf(TARGET_EMAIL) >= 0;
+      });
       console.log(`\n=== RESULT: Account switch ${switched ? 'SUCCEEDED' : 'FAILED'} ===`);
 
       if (!switched) {

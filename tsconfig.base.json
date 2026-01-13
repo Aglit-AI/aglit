@@ -15,6 +15,8 @@
     "paths": {
       "@aglit-ai/types": ["packages/types/src/index"],
       "@aglit-ai/types/*": ["packages/types/src/*"],
+      "@aglit-ai/testing": ["packages/testing/src/index"],
+      "@aglit-ai/testing/*": ["packages/testing/src/*"],
       "@aglit-ai/crypto": ["packages/crypto/src/index"],
       "@aglit-ai/crypto/*": ["packages/crypto/src/*"]
     }

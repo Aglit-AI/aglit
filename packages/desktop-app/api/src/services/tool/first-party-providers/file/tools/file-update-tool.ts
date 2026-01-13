@@ -12,6 +12,7 @@ import {
   resolveAbsoluteFilePath,
   assertPathAllowedForRead,
   assertPathAllowedForWrite,
+  createSessionFileBackup,
 } from '../file-tool-service';
 
 type FileUpdateMode = 'replace' | 'delete' | 'insert_after';
@@ -107,6 +108,13 @@ export class FileUpdateTool {
       if (stats.isDirectory()) {
         throw new Error(`Cannot update a directory: ${absolutePath}`);
       }
+
+      const agentId = context?.agentId ?? 'default';
+      const backupPath = createSessionFileBackup({
+        sourcePath: absolutePath,
+        agentId,
+        sessionId,
+      });
 
       const originalRaw = fs.readFileSync(absolutePath, 'utf8');
       const newlineKind = originalRaw.includes('\r\n') ? '\r\n' : '\n';
@@ -205,11 +213,12 @@ export class FileUpdateTool {
       const formatHint = inferTextFormatFromPath(absolutePath);
       const changeId = `update-${Date.now()}`;
 
+      const backupNote = backupPath ? `\n📦 Backup saved at \`${backupPath}\`` : '';
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `✅ ${summary}\n\nUse the \`p1_file_view\` tool to see the updated file contents. Full content is available in the file stream.`,
+            text: `✅ ${summary}${backupNote}\n\nUse the \`p1_file_view\` tool to see the updated file contents. Full content is available in the file stream.`,
           },
         ],
         isError: false,
@@ -220,6 +229,7 @@ export class FileUpdateTool {
           action: 'file_update',
           lineStart: startLine,
           lineEnd: endLine,
+          backupPath: backupPath ?? undefined,
           assetEvent: createTextAssetEventMetadata({
             filePath: absolutePath,
             message: summary,
@@ -234,6 +244,7 @@ export class FileUpdateTool {
               replacementLineCount: replacementLines.length,
               bytesBefore,
               bytesAfter,
+              backupPath: backupPath ?? undefined,
               beforeSnapshot: originalRaw,
               diffText: diff,
               diffFormat: fence,

@@ -129,7 +129,7 @@ describe('MCP Stdio Server Flag Verification', () => {
 });
 
 describe('Test Harness Verification', () => {
-  const harnessPath = path.join(projectRoot, 'api/src/testing/tool-test-harness.ts');
+  const harnessPath = path.join(projectRoot, '..', 'testing', 'src', 'tool-test-harness.ts');
 
   it('should exist', () => {
     expect(fs.existsSync(harnessPath)).toBe(true);

@@ -12,7 +12,7 @@
  * - Desktop app running locally (pnpm run dev)
  */
 
-import { TestHarness } from '../../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 // ============================================================================
 // Configuration

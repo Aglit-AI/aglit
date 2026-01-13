@@ -11,7 +11,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/tv/tv-tool.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-tv-tool';
@@ -36,7 +36,10 @@ const parsePayloadFromText = (response: string): Record<string, any> | null => {
   }
 };
 
-const extractPayload = (result: { response: string; rawResult?: any }): Record<string, any> | null => {
+const extractPayload = (result: {
+  response: string;
+  rawResult?: any;
+}): Record<string, any> | null => {
   const fromText = parsePayloadFromText(result.response || '');
   if (fromText) {
     return fromText;
@@ -104,18 +107,13 @@ describeTv('TV tool (p1_tv) E2E', () => {
         const tvsPayload = extractPayload(tvsResult);
         const tvs = Array.isArray(tvsPayload?.tvs) ? tvsPayload.tvs : [];
         console.log(
-          `TVs discovered: ${tvs.length} -> ${tvs
-            .map((tv: any) => tv.name || tv.id)
-            .join(', ')}`
+          `TVs discovered: ${tvs.length} -> ${tvs.map((tv: any) => tv.name || tv.id).join(', ')}`
         );
       }
 
-      const listResult = await harness.executeTool(
-        'p1_tv',
-        { action: 'list_devices' },
-        agentId,
-        { sessionId: `tv-list-${Date.now().toString(36)}` }
-      );
+      const listResult = await harness.executeTool('p1_tv', { action: 'list_devices' }, agentId, {
+        sessionId: `tv-list-${Date.now().toString(36)}`,
+      });
 
       if (!listResult.success) {
         console.log('⚠️ list_devices failed:', listResult.response);
@@ -195,7 +193,9 @@ describeTv('TV tool (p1_tv) E2E', () => {
       const listPayload = extractPayload(listResult);
       const tvs = Array.isArray(listPayload?.tvs) ? listPayload.tvs : [];
       const defaultTarget = tvs.find((tv: any) =>
-        String(tv.name || '').toLowerCase().includes('roku')
+        String(tv.name || '')
+          .toLowerCase()
+          .includes('roku')
       );
       const targetName = process.env.AGLIT_TV_AIRPLAY_TARGET || defaultTarget?.name;
 
@@ -242,12 +242,9 @@ describeTv('TV tool (p1_tv) E2E', () => {
       if (!serverAvailable || !agentId) return;
       if (process.platform !== 'darwin') return;
 
-      const mdnsResult = await harness.executeTool(
-        'p1_tv',
-        { action: 'debug_mdns' },
-        agentId,
-        { sessionId: `tv-mdns-${Date.now().toString(36)}` }
-      );
+      const mdnsResult = await harness.executeTool('p1_tv', { action: 'debug_mdns' }, agentId, {
+        sessionId: `tv-mdns-${Date.now().toString(36)}`,
+      });
 
       if (!mdnsResult.success) {
         console.log('⚠️ debug_mdns failed:', mdnsResult.response);

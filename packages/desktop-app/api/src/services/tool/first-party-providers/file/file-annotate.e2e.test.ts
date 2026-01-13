@@ -17,7 +17,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { SESSION_ASSET_SCHEME } from '../../../../config/app-scheme';
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];

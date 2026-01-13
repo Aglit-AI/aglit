@@ -13,7 +13,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 /**
  * All browser actions from the schema enum.
@@ -87,8 +87,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('action: list', () => {
     it('should list browser sessions (may be empty initially)', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       const result = await harness.executeTool(
         'p1_browser',
@@ -111,8 +111,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('action: navigate', () => {
     it('should navigate to a URL and return windowId', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       const result = await harness.executeTool(
         'p1_browser',
@@ -139,8 +139,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
 
     it('should navigate with browserType parameter', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       const result = await harness.executeTool(
         'p1_browser',
@@ -167,8 +167,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('action: list_tabs', () => {
     it('should list tabs for an active window', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       if (!activeWindowId) {
         // Navigate first if no window exists
@@ -208,8 +208,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('action: open_tab', () => {
     it('should open a new tab', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       if (!activeWindowId) {
         const navResult = await harness.executeTool(
@@ -246,8 +246,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('action: switch_tab', () => {
     it('should switch to a specific tab', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       if (!activeWindowId) {
         const navResult = await harness.executeTool(
@@ -282,8 +282,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('action: execute_javascript', () => {
     it('should execute JavaScript and return result', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       if (!activeWindowId) {
         const navResult = await harness.executeTool(
@@ -316,14 +316,15 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
       }
 
       // Result should contain the page title
-      const jsResult = result.rawResult?._meta?.structuredResponse?.result ?? result.rawResult?.result;
+      const jsResult =
+        result.rawResult?._meta?.structuredResponse?.result ?? result.rawResult?.result;
       expect(jsResult).toBeDefined();
     }, 60000);
 
     it('should execute JavaScript with array return value', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       if (!activeWindowId) {
         const navResult = await harness.executeTool(
@@ -348,15 +349,16 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
       );
 
       if (result.success) {
-        const jsResult = result.rawResult?._meta?.structuredResponse?.result ?? result.rawResult?.result;
+        const jsResult =
+          result.rawResult?._meta?.structuredResponse?.result ?? result.rawResult?.result;
         expect(Array.isArray(jsResult)).toBe(true);
       }
     }, 60000);
 
     it('should handle JavaScript execution with timeout parameter', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       if (!activeWindowId) {
         const navResult = await harness.executeTool(
@@ -382,7 +384,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
       );
 
       if (result.success) {
-        const jsResult = result.rawResult?._meta?.structuredResponse?.result ?? result.rawResult?.result;
+        const jsResult =
+          result.rawResult?._meta?.structuredResponse?.result ?? result.rawResult?.result;
         expect(jsResult).toBe(2);
       }
     }, 60000);
@@ -394,8 +397,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('action: view_logs', () => {
     it('should view browser console logs', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       if (!activeWindowId) {
         const navResult = await harness.executeTool(
@@ -438,8 +441,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
 
     it('should view logs with filtering parameters', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       if (!activeWindowId) {
         const navResult = await harness.executeTool(
@@ -476,8 +479,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('action: select_file', () => {
     it('should select a file for upload (requires file input on page)', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       // Navigate to a page with a file input
       const navResult = await harness.executeTool(
@@ -527,8 +530,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('action: download_file', () => {
     it('should download a file and report progress', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       // Navigate first to establish a browser window
       const navResult = await harness.executeTool(
@@ -539,7 +542,9 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
       );
 
       if (!navResult.success) {
-        console.log(`   Navigation failed for download test: ${navResult.error ?? navResult.response}`);
+        console.log(
+          `   Navigation failed for download test: ${navResult.error ?? navResult.response}`
+        );
         return; // Skip test gracefully
       }
 
@@ -567,7 +572,9 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
 
       if (!downloadResult.success) {
         // Download may not be supported in all configurations
-        console.log(`   Download not available: ${downloadResult.error ?? downloadResult.response}`);
+        console.log(
+          `   Download not available: ${downloadResult.error ?? downloadResult.response}`
+        );
         return;
       }
 
@@ -576,7 +583,9 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
         (downloadResult.rawResult?.streamId as string | undefined);
 
       if (!streamId) {
-        throw new Error(`Download did not return streamId: ${JSON.stringify(downloadResult.rawResult)}`);
+        throw new Error(
+          `Download did not return streamId: ${JSON.stringify(downloadResult.rawResult)}`
+        );
       }
 
       // Poll for completion
@@ -594,10 +603,12 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
           { timeout: 30000 }
         );
 
-        const status: string | undefined = progress.rawResult?._meta?.status ?? progress.rawResult?.status;
+        const status: string | undefined =
+          progress.rawResult?._meta?.status ?? progress.rawResult?.status;
 
         if (status === 'completed') {
-          const filePath: string | undefined = progress.rawResult?._meta?.filePath ?? progress.rawResult?.filePath;
+          const filePath: string | undefined =
+            progress.rawResult?._meta?.filePath ?? progress.rawResult?.filePath;
           expect(typeof filePath).toBe('string');
           if (filePath && fs.existsSync(filePath)) {
             const stats = fs.statSync(filePath);
@@ -624,8 +635,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('action: close_tab', () => {
     it('should close a tab by index', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       // Create a fresh window with multiple tabs
       const navResult = await harness.executeTool(
@@ -675,8 +686,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   describe('error handling', () => {
     it('should handle invalid action gracefully', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       const result = await harness.executeCustomTool(
         'p1_browser',
@@ -697,8 +708,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
 
     it('should handle missing required parameters', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       // execute_javascript without windowId
       const result = await harness.executeTool(
@@ -718,8 +729,8 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
 
     it('should handle invalid windowId gracefully', async () => {
       if (!serverAvailable) {
-      return;
-    }
+        return;
+      }
 
       const result = await harness.executeTool(
         'p1_browser',

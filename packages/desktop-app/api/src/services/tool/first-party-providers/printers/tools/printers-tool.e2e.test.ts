@@ -9,7 +9,7 @@
  *   RUN_PRINTERS_E2E=true pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/printers/tools/printers-tool.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 30000;
 const TEST_AGENT_ID = 'test-printers-tool';
@@ -30,7 +30,10 @@ const parsePayloadFromText = (response: string): Record<string, any> | null => {
   }
 };
 
-const extractPayload = (result: { response: string; rawResult?: any }): Record<string, any> | null => {
+const extractPayload = (result: {
+  response: string;
+  rawResult?: any;
+}): Record<string, any> | null => {
   const fromText = parsePayloadFromText(result.response || '');
   if (fromText) {
     return fromText;

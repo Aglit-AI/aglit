@@ -8,7 +8,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/terminal-session.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-terminal-session';
@@ -50,53 +50,51 @@ describe('Terminal Session Tool (p1_terminal_session) E2E', () => {
     }
   });
 
-  it('types a command and reads output via list', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'types a command and reads output via list',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `terminal-session-${Date.now().toString(36)}`;
-    const marker = `AGLIT_TERMINAL_${Date.now().toString(36)}`;
+      const sessionId = `terminal-session-${Date.now().toString(36)}`;
+      const marker = `AGLIT_TERMINAL_${Date.now().toString(36)}`;
 
-    const openResult = await harness.executeTool(
-      'p1_terminal',
-      { action: 'open' },
-      agentId,
-      { sessionId }
-    );
-    expect(openResult.success).toBe(true);
+      const openResult = await harness.executeTool('p1_terminal', { action: 'open' }, agentId, {
+        sessionId,
+      });
+      expect(openResult.success).toBe(true);
 
-    const windowId = openResult.rawResult?._meta?.windowId;
-    expect(windowId).toBeTruthy();
+      const windowId = openResult.rawResult?._meta?.windowId;
+      expect(windowId).toBeTruthy();
 
-    const typeResult = await harness.executeTool(
-      'p1_terminal',
-      {
-        action: 'type',
-        windowId,
-        text: `echo "${marker}"`,
-        submit_command: true,
-      },
-      agentId,
-      { sessionId }
-    );
-    expect(typeResult.success).toBe(true);
+      const typeResult = await harness.executeTool(
+        'p1_terminal',
+        {
+          action: 'type',
+          windowId,
+          text: `echo "${marker}"`,
+          submit_command: true,
+        },
+        agentId,
+        { sessionId }
+      );
+      expect(typeResult.success).toBe(true);
 
-    // Wait for terminal to process command and capture output
-    await sleep(2000);
+      // Wait for terminal to process command and capture output
+      await sleep(2000);
 
-    const listResult = await harness.executeTool(
-      'p1_terminal',
-      { action: 'list', windowId },
-      agentId,
-      { sessionId }
-    );
-    expect(listResult.success).toBe(true);
-    expect(listResult.response).toContain(marker);
+      const listResult = await harness.executeTool(
+        'p1_terminal',
+        { action: 'list', windowId },
+        agentId,
+        { sessionId }
+      );
+      expect(listResult.success).toBe(true);
+      expect(listResult.response).toContain(marker);
 
-    await harness.executeTool(
-      'p1_terminal',
-      { action: 'close', windowId},
-      agentId,
-      { sessionId }
-    );
-  }, TEST_TIMEOUT_MS);
+      await harness.executeTool('p1_terminal', { action: 'close', windowId }, agentId, {
+        sessionId,
+      });
+    },
+    TEST_TIMEOUT_MS
+  );
 });

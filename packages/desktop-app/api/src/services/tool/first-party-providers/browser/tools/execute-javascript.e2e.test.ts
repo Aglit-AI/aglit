@@ -10,7 +10,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/execute-javascript.e2e.test.ts --runInBand
  */
 
-import { TestHarness, ToolExecutionResult } from '../../../../../testing/tool-test-harness';
+import { TestHarness, ToolExecutionResult } from '@aglit-ai/testing';
 
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
@@ -18,12 +18,11 @@ type Provider = (typeof PROVIDERS)[number];
 const BROWSER_TOOL_IDS = ['p1_browser'] as const;
 
 const TARGET_URL = 'https://aglit.ai/';
-const JS_EXTRACTION_CODE =
-  "Array.from(document.querySelectorAll('img')).map(img => img.src);";
+const JS_EXTRACTION_CODE = "Array.from(document.querySelectorAll('img')).map(img => img.src);";
 
 let harness: TestHarness;
 let serverAvailable = false;
-let agentIds: Map<Provider, string> = new Map();
+const agentIds: Map<Provider, string> = new Map();
 
 function parseStructuredResponse(responseText: string): any {
   try {
@@ -70,109 +69,95 @@ describe('Browser JavaScript execution E2E', () => {
   });
 
   for (const provider of PROVIDERS) {
-    it(
-      `should navigate and capture image sources via execute-javascript with ${provider.toUpperCase()}`,
-      async () => {
-        // Fail properly when server is unavailable - don't silently pass
-        if (!serverAvailable) {
-          throw new Error(
-            `Server not available. Start with "pnpm run dev" to run this test.`
-          );
-        }
+    it(`should navigate and capture image sources via execute-javascript with ${provider.toUpperCase()}`, async () => {
+      // Fail properly when server is unavailable - don't silently pass
+      if (!serverAvailable) {
+        throw new Error(`Server not available. Start with "pnpm run dev" to run this test.`);
+      }
 
-        const agentId = agentIds.get(provider);
-        if (!agentId) {
-          throw new Error(
-            `Failed to provision test agent for ${provider}. Check server logs for details.`
-          );
-        }
-
-        console.log(`\n🧪 Testing ${provider.toUpperCase()} browser JavaScript via ${agentId}...`);
-
-        const navigateResult = await harness.executeTool(
-          'p1_browser',
-          {
-            action: 'navigate',
-            url: TARGET_URL,
-            
-          },
-          agentId
+      const agentId = agentIds.get(provider);
+      if (!agentId) {
+        throw new Error(
+          `Failed to provision test agent for ${provider}. Check server logs for details.`
         );
+      }
 
-        if (!navigateResult.success) {
-          // Provider misconfiguration is still a real failure - report it properly
-          const errorMsg = navigateResult.error ?? navigateResult.response;
-          if (harness.looksLikeProviderMisconfiguration(navigateResult)) {
-            throw new Error(
-              `${provider.toUpperCase()} provider not configured: ${errorMsg}. ` +
+      console.log(`\n🧪 Testing ${provider.toUpperCase()} browser JavaScript via ${agentId}...`);
+
+      const navigateResult = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'navigate',
+          url: TARGET_URL,
+        },
+        agentId
+      );
+
+      if (!navigateResult.success) {
+        // Provider misconfiguration is still a real failure - report it properly
+        const errorMsg = navigateResult.error ?? navigateResult.response;
+        if (harness.looksLikeProviderMisconfiguration(navigateResult)) {
+          throw new Error(
+            `${provider.toUpperCase()} provider not configured: ${errorMsg}. ` +
               `Ensure API keys are set up for this provider.`
-            );
-          }
-          throw new Error(
-            `Navigation failed for ${provider}: ${errorMsg}`
           );
         }
+        throw new Error(`Navigation failed for ${provider}: ${errorMsg}`);
+      }
 
-        const windowId = harness.extractWindowId(navigateResult);
-        if (!windowId) {
-          throw new Error(
-            `Navigate response missing windowId for ${provider}: ${JSON.stringify(
-              navigateResult.rawResult
-            )}`
-          );
-        }
-
-        const sessionId = navigateResult.sessionId ?? navigateResult.rawResult?._meta?.sessionId;
-
-        const jsResult = await harness.executeTool(
-          'p1_browser',
-          {
-            action: 'execute_javascript',
-            windowId,
-            code: JS_EXTRACTION_CODE,
-            
-          },
-          agentId,
-          { sessionId }
+      const windowId = harness.extractWindowId(navigateResult);
+      if (!windowId) {
+        throw new Error(
+          `Navigate response missing windowId for ${provider}: ${JSON.stringify(
+            navigateResult.rawResult
+          )}`
         );
+      }
 
-        if (!jsResult.success) {
-          // Provider misconfiguration is still a real failure - report it properly
-          const errorMsg = jsResult.error ?? jsResult.response;
-          if (harness.looksLikeProviderMisconfiguration(jsResult)) {
-            throw new Error(
-              `${provider.toUpperCase()} provider not configured: ${errorMsg}. ` +
+      const sessionId = navigateResult.sessionId ?? navigateResult.rawResult?._meta?.sessionId;
+
+      const jsResult = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'execute_javascript',
+          windowId,
+          code: JS_EXTRACTION_CODE,
+        },
+        agentId,
+        { sessionId }
+      );
+
+      if (!jsResult.success) {
+        // Provider misconfiguration is still a real failure - report it properly
+        const errorMsg = jsResult.error ?? jsResult.response;
+        if (harness.looksLikeProviderMisconfiguration(jsResult)) {
+          throw new Error(
+            `${provider.toUpperCase()} provider not configured: ${errorMsg}. ` +
               `Ensure API keys are set up for this provider.`
-            );
-          }
-          throw new Error(
-            `Execute JavaScript failed for ${provider}: ${errorMsg}`
           );
         }
+        throw new Error(`Execute JavaScript failed for ${provider}: ${errorMsg}`);
+      }
 
-        const structuredMeta = jsResult.rawResult?._meta?.structuredResponse as
-          | { result?: unknown }
-          | undefined;
-        let imageSources = structuredMeta?.result;
+      const structuredMeta = jsResult.rawResult?._meta?.structuredResponse as
+        | { result?: unknown }
+        | undefined;
+      let imageSources = structuredMeta?.result;
 
-        if (!Array.isArray(imageSources)) {
-          const parsedResponse = parseStructuredResponse(jsResult.response);
-          imageSources = parsedResponse?.result;
-        }
+      if (!Array.isArray(imageSources)) {
+        const parsedResponse = parseStructuredResponse(jsResult.response);
+        imageSources = parsedResponse?.result;
+      }
 
-        if (!Array.isArray(imageSources) || imageSources.length === 0) {
-          throw new Error(
-            `JavaScript response did not return an image list: ${jsResult.response}`
-          );
-        }
+      if (!Array.isArray(imageSources) || imageSources.length === 0) {
+        throw new Error(`JavaScript response did not return an image list: ${jsResult.response}`);
+      }
 
-        const validSources = imageSources.filter(
-          (src: unknown) => typeof src === 'string' && src.trim().length > 0
-        );
-        expect(validSources.length).toBeGreaterThan(0);
-        expect(validSources.some(src => /^https?:\/\//.test(src))).toBe(true);
-      },
-      90000
-    );
+      const validSources = imageSources.filter(
+        (src: unknown) => typeof src === 'string' && src.trim().length > 0
+      );
+      expect(validSources.length).toBeGreaterThan(0);
+      expect(validSources.some(src => /^https?:\/\//.test(src))).toBe(true);
+    }, 90000);
   }
 });

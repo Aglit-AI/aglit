@@ -1,0 +1,85 @@
+'use strict';
+/**
+ * Shared error messages and codes for Anywhere Access (remote chat) functionality.
+ * Used across desktop app, web app, mobile app, and Cloudflare workers.
+ */
+Object.defineProperty(exports, '__esModule', { value: true });
+exports.REMOTE_ACCESS_ERRORS = void 0;
+exports.formatDesktopUnreachableError = formatDesktopUnreachableError;
+/**
+ * Common error messages for Anywhere Access connectivity issues.
+ * These are used across web, mobile, and worker contexts.
+ */
+exports.REMOTE_ACCESS_ERRORS = {
+  /**
+   * Desktop app is unreachable (HTTP 5xx errors or network failures)
+   */
+  DESKTOP_UNREACHABLE: {
+    code: 'desktop_unreachable',
+    title: 'Unable to reach your desktop app.',
+    message: 'Make sure it is running and try again.',
+    hint: 'Disable and then re-enable Anywhere Access if the issue persists.',
+  },
+  /**
+   * Chat initialization failed (usually when serving static chat page fails)
+   */
+  CHAT_INITIALIZATION_FAILED: {
+    code: 'chat_initialization_failed',
+    title: 'Unable to reach your desktop app.',
+    message: 'Make sure it is running and try again.',
+    hint: 'Disable and then re-enable Anywhere Access if the issue persists.',
+  },
+  /**
+   * Cloudflare tunnel is unreachable
+   */
+  TUNNEL_UNREACHABLE: {
+    code: 'tunnel_unreachable',
+    title: 'Connecting to desktop agent…',
+    message: "We couldn't reach the remote tunnel for this agent.",
+    hint: 'Confirm the Aglit desktop app is running and that Anywhere Access is enabled, then retry.',
+  },
+  /**
+   * Anywhere Access is disabled for the agent
+   */
+  ANYWHERE_ACCESS_DISABLED: {
+    code: 'anywhere_access_disabled',
+    title: 'Anywhere Access is disabled',
+    message: 'This agent does not have Anywhere Access enabled on your desktop app.',
+    hint: 'Open the Aglit desktop app, enable Anywhere Access for the agent, then reload this page.',
+  },
+  /**
+   * Agent not found
+   */
+  AGENT_NOT_FOUND: {
+    code: 'agent_not_found',
+    title: 'Agent Not Found',
+    message: 'The requested agent could not be found.',
+    hint: 'Verify the agent exists in your desktop app.',
+  },
+  /**
+   * Authentication required
+   */
+  AUTH_REQUIRED: {
+    code: 'auth_required',
+    title: 'Sign in required',
+    message: 'Sign in with your Google account to use Anywhere Access.',
+    hint: 'The web app needs to verify your identity before it can connect to your desktop agent.',
+  },
+  /**
+   * User not found in registry
+   */
+  USER_NOT_FOUND: {
+    code: 'user_not_found',
+    title: 'User not found',
+    message: 'We could not find an Aglit account for this Google email.',
+    hint: 'Sign in with the same Google account you used in the desktop app.',
+  },
+};
+/**
+ * Helper to format a desktop unreachable error message as a single string.
+ * Useful for simple error state contexts (like React Native).
+ */
+function formatDesktopUnreachableError() {
+  const err = exports.REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
+  return `${err.title} ${err.message} ${err.hint}`;
+}

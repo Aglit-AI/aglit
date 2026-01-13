@@ -14,7 +14,7 @@
 
 import * as fs from 'fs';
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 // Test file upload site
 const TEST_UPLOAD_URL = 'https://the-internet.herokuapp.com/upload';

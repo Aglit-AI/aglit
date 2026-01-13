@@ -8,7 +8,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-todo.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-system-todo';
@@ -48,45 +48,46 @@ describe('System todo tool (p1_todo) E2E', () => {
     }
   });
 
-  it('adds, views, and cancels a todo item', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'adds, views, and cancels a todo item',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `system-todo-${Date.now().toString(36)}`;
+      const sessionId = `system-todo-${Date.now().toString(36)}`;
 
-    const addResult = await harness.executeTool(
-      'p1_todo',
-      { action: 'add', items: ['Review todo flow'] },
-      agentId,
-      { sessionId }
-    );
-    expect(addResult.success).toBe(true);
+      const addResult = await harness.executeTool(
+        'p1_todo',
+        { action: 'add', items: ['Review todo flow'] },
+        agentId,
+        { sessionId }
+      );
+      expect(addResult.success).toBe(true);
 
-    const addedItems = addResult.rawResult?._meta?.result?.addedItems ?? [];
-    expect(addedItems.length).toBeGreaterThan(0);
-    const todoId = addedItems[0]?.id;
-    expect(typeof todoId).toBe('string');
+      const addedItems = addResult.rawResult?._meta?.result?.addedItems ?? [];
+      expect(addedItems.length).toBeGreaterThan(0);
+      const todoId = addedItems[0]?.id;
+      expect(typeof todoId).toBe('string');
 
-    const viewResult = await harness.executeTool(
-      'p1_todo',
-      { action: 'view' },
-      agentId,
-      { sessionId }
-    );
-    expect(viewResult.success).toBe(true);
-    expect(viewResult.response).toContain('Review todo flow');
+      const viewResult = await harness.executeTool('p1_todo', { action: 'view' }, agentId, {
+        sessionId,
+      });
+      expect(viewResult.success).toBe(true);
+      expect(viewResult.response).toContain('Review todo flow');
 
-    const cancelResult = await harness.executeTool(
-      'p1_todo',
-      {
-        action: 'mark_done',
-        todoId,
-        cancelledType: 'no_longer_needed',
-        cancelledReason: 'Test cleanup',
-      },
-      agentId,
-      { sessionId }
-    );
-    expect(cancelResult.success).toBe(true);
-    expect(cancelResult.response).toContain('Marked todo');
-  }, TEST_TIMEOUT_MS);
+      const cancelResult = await harness.executeTool(
+        'p1_todo',
+        {
+          action: 'mark_done',
+          todoId,
+          cancelledType: 'no_longer_needed',
+          cancelledReason: 'Test cleanup',
+        },
+        agentId,
+        { sessionId }
+      );
+      expect(cancelResult.success).toBe(true);
+      expect(cancelResult.response).toContain('Marked todo');
+    },
+    TEST_TIMEOUT_MS
+  );
 });

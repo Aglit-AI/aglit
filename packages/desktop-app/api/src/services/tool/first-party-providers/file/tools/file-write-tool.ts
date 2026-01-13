@@ -10,7 +10,7 @@ import {
   inferTextFormatFromPath,
   normalizeInputPath,
   resolveAbsoluteFilePath,
-  createFileBackup,
+  createSessionFileBackup,
   assertPathAllowedForWrite,
 } from '../file-tool-service';
 
@@ -102,7 +102,12 @@ export class FileWriteTool {
       const content = args.content;
       let backupPath: string | null = null;
       if (existing) {
-        backupPath = createFileBackup(absolutePath);
+        const agentId = context?.agentId ?? 'default';
+        backupPath = createSessionFileBackup({
+          sourcePath: absolutePath,
+          agentId,
+          sessionId,
+        });
       }
 
       fs.writeFileSync(absolutePath, content, 'utf8');

@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 30000;
 const TEST_AGENT_ID = 'test-system-request-user-input';
@@ -111,12 +111,7 @@ describe('System request user input (p1_system request_user_input) E2E', () => {
     if (!chat.success) {
       return null;
     }
-    return (
-      chat.rawResult?._meta?.sessionId ||
-      chat.rawResult?.sessionId ||
-      chat.sessionId ||
-      null
-    );
+    return chat.rawResult?._meta?.sessionId || chat.rawResult?.sessionId || chat.sessionId || null;
   };
 
   const refreshVoiceLogFixture = () => {
@@ -169,7 +164,8 @@ describe('System request user input (p1_system request_user_input) E2E', () => {
   it('waits for user response even when agent mode could auto-approve', async () => {
     if (!serverAvailable || !agentId) return;
 
-    const sessionId = (await startChatSession('i want you to vue')) || `system-request-${Date.now().toString(36)}`;
+    const sessionId =
+      (await startChatSession('i want you to vue')) || `system-request-${Date.now().toString(36)}`;
     // Kick off request_user_input (will wait for resolution)
     const requestPromise = harness.executeTool(
       'p1_system',
@@ -280,81 +276,79 @@ describe('System request user input (p1_system request_user_input) E2E', () => {
     ).toBe(true);
   });
 
-  it(
-    'LLM invokes view_speech when user message seems truncated',
-    async () => {
-      if (!serverAvailable || !agentId) return;
-      if (!voiceLogReady) {
-        console.log('⚠️ Voice log fixture unavailable - skipping LLM tool-choice E2E');
-        return;
-      }
+  it('LLM invokes view_speech when user message seems truncated', async () => {
+    if (!serverAvailable || !agentId) return;
+    if (!voiceLogReady) {
+      console.log('⚠️ Voice log fixture unavailable - skipping LLM tool-choice E2E');
+      return;
+    }
 
-      refreshVoiceLogFixture();
+    refreshVoiceLogFixture();
 
-      const chat = await harness.executeTool(
-        'p1_chat',
-        {
-          action: 'send_message',
-          message:
-            'VOICE INPUT (truncated): "The result is". Recover the full intent by calling p1_system view_speech with windowSeconds:60, then continue.',
-          agentId,
-          await_response: true,
-        } as any,
+    const chat = await harness.executeTool(
+      'p1_chat',
+      {
+        action: 'send_message',
+        message:
+          'VOICE INPUT (truncated): "The result is". Recover the full intent by calling p1_system view_speech with windowSeconds:60, then continue.',
         agentId,
-        { timeout: TOOL_WAIT_TIMEOUT_MS }
-      );
+        await_response: true,
+      } as any,
+      agentId,
+      { timeout: TOOL_WAIT_TIMEOUT_MS }
+    );
 
-      if (!chat.success || harness.looksLikeProviderMisconfiguration(chat)) {
-        console.log('⚠️ Skipping LLM tool-choice test due to provider error/misconfig');
-        return;
-      }
+    if (!chat.success || harness.looksLikeProviderMisconfiguration(chat)) {
+      console.log('⚠️ Skipping LLM tool-choice test due to provider error/misconfig');
+      return;
+    }
 
-      const sessionId =
-        chat.rawResult?._meta?.sessionId || chat.rawResult?.sessionId || chat.sessionId || null;
-      expect(sessionId).toBeTruthy();
-      if (!sessionId) return;
+    const sessionId =
+      chat.rawResult?._meta?.sessionId || chat.rawResult?.sessionId || chat.sessionId || null;
+    expect(sessionId).toBeTruthy();
+    if (!sessionId) return;
 
-      const waitForTool = async () => {
-        const deadline = Date.now() + TOOL_WAIT_TIMEOUT_MS;
-        while (Date.now() < deadline) {
-          const convo = await harness.getChat(sessionId, { agentId });
-          const toolExec =
-            convo.conversation.toolExecutions.find(exec => {
-              const name = (exec.toolName || '').toLowerCase();
-              const action = (exec.arguments as any)?.action;
-              return name === 'p1_system' && (action === 'view_speech' || action === 'request_user_input');
-            }) || null;
-          if (toolExec) {
-            return toolExec;
-          }
-          await new Promise(resolve => setTimeout(resolve, 1500));
+    const waitForTool = async () => {
+      const deadline = Date.now() + TOOL_WAIT_TIMEOUT_MS;
+      while (Date.now() < deadline) {
+        const convo = await harness.getChat(sessionId, { agentId });
+        const toolExec =
+          convo.conversation.toolExecutions.find(exec => {
+            const name = (exec.toolName || '').toLowerCase();
+            const action = (exec.arguments as any)?.action;
+            return (
+              name === 'p1_system' && (action === 'view_speech' || action === 'request_user_input')
+            );
+          }) || null;
+        if (toolExec) {
+          return toolExec;
         }
-        return null;
-      };
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+      return null;
+    };
 
-      const toolExec = await waitForTool();
-      if (!toolExec) {
-        try {
-          const convo = await harness.getChat(sessionId, { agentId });
-          const providerError = (convo.conversation.messages || []).some(msg =>
-            typeof msg.content === 'string'
-              ? msg.content.toLowerCase().includes('provider') ||
-                msg.content.toLowerCase().includes('gemini exited')
-              : false
-          );
-          if (providerError) {
-            console.log('⚠️ Skipping LLM tool-choice assertion due to provider error in convo');
-            return;
-          }
-        } catch {
-          // Ignore fetch issues; will fall through to assertion
+    const toolExec = await waitForTool();
+    if (!toolExec) {
+      try {
+        const convo = await harness.getChat(sessionId, { agentId });
+        const providerError = (convo.conversation.messages || []).some(msg =>
+          typeof msg.content === 'string'
+            ? msg.content.toLowerCase().includes('provider') ||
+              msg.content.toLowerCase().includes('gemini exited')
+            : false
+        );
+        if (providerError) {
+          console.log('⚠️ Skipping LLM tool-choice assertion due to provider error in convo');
+          return;
         }
+      } catch {
+        // Ignore fetch issues; will fall through to assertion
       }
-      expect(toolExec).not.toBeNull();
-      if (toolExec) {
-        expect((toolExec.arguments as any)?.action).toBe('view_speech');
-      }
-    },
-    80000
-  );
+    }
+    expect(toolExec).not.toBeNull();
+    if (toolExec) {
+      expect((toolExec.arguments as any)?.action).toBe('view_speech');
+    }
+  }, 80000);
 });

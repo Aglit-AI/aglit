@@ -11,7 +11,7 @@
  *   cd packages/desktop-app && npx tsx api/src/services/voice/voice-intent-classifier.e2e.test.ts
  */
 
-import { TestHarness } from '../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 /**
  * Test scenarios for continuous listening classification

@@ -14,7 +14,7 @@
  */
 
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
-import { TestHarness } from '../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 // Simple test helpers
 function assert(condition: boolean, message: string): void {

@@ -2,14 +2,11 @@ import { spawn } from 'child_process';
 import express from 'express';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import {
-  ListToolsRequestSchema,
-  CallToolRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import path from 'path';
 import type { Server as HttpServer } from 'http';
 
-import { TestHarness } from '../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 describe('Model management + custom provider SPI', () => {
   let harness: TestHarness;
@@ -131,7 +128,6 @@ describe('Model management + custom provider SPI', () => {
           type: 'stdout',
           url: `http://localhost:${spiPort}/v1/createChat`,
         },
-        
       },
       'root-agent'
     );
@@ -146,7 +142,6 @@ describe('Model management + custom provider SPI', () => {
         displayName: 'SPI Test Model',
         supportsVision: false,
         isDefault: true,
-        
       },
       'root-agent'
     );

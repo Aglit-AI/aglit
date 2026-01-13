@@ -7,7 +7,7 @@
  * Requires: pnpm run dev (desktop app + API running).
  */
 
-import { TestHarness } from '@aglit-ai/types/testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 
@@ -68,36 +68,32 @@ describe('custom_smarttv_crunchyroll (E2E)', () => {
     expect(ids).toContain('custom_smarttv_crunchyroll');
   });
 
-  test(
-    'play JoJo on SmartTV 4k via Roku ECP',
-    async () => {
-      const payload: Record<string, unknown> = {
-        action: 'play',
-        deviceName: DEVICE_NAME,
-        query: QUERY,
-      };
+  test('play JoJo on SmartTV 4k via Roku ECP', async () => {
+    const payload: Record<string, unknown> = {
+      action: 'play',
+      deviceName: DEVICE_NAME,
+      query: QUERY,
+    };
 
-      if (DEVICE_IP) {
-        payload.deviceIp = DEVICE_IP;
-      }
+    if (DEVICE_IP) {
+      payload.deviceIp = DEVICE_IP;
+    }
 
-      const result = await harness.executeCustomTool(
-        'p1_custom',
-        { action: 'invoke', x_aglit_tool_name: 'custom_smarttv_crunchyroll', payload },
-        'root-agent'
-      );
+    const result = await harness.executeCustomTool(
+      'p1_custom',
+      { action: 'invoke', x_aglit_tool_name: 'custom_smarttv_crunchyroll', payload },
+      'root-agent'
+    );
 
-      expect(result.success).toBe(true);
+    expect(result.success).toBe(true);
 
-      const parsed = parseToolResultJson(result);
-      if (!parsed.success) {
-        throw new Error(parsed.error || 'SmartTV tool returned success=false');
-      }
+    const parsed = parseToolResultJson(result);
+    if (!parsed.success) {
+      throw new Error(parsed.error || 'SmartTV tool returned success=false');
+    }
 
-      expect(parsed.action).toBe('play');
-      expect(parsed.deviceIp).toBeTruthy();
-      expect(parsed.query).toBe(QUERY);
-    },
-    120000
-  );
+    expect(parsed.action).toBe('play');
+    expect(parsed.deviceIp).toBeTruthy();
+    expect(parsed.query).toBe(QUERY);
+  }, 120000);
 });

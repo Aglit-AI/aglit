@@ -6,7 +6,7 @@
  * a chat session and learning pipeline run.
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 120000;
 

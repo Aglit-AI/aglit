@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
+    "@aglit-ai/testing": "workspace:*",
     "esbuild": "^0.23.0",
     "javascript-obfuscator": "^4.1.1",
     "typescript": "^5.0.0"

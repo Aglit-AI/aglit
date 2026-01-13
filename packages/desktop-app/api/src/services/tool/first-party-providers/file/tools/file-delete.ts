@@ -9,6 +9,7 @@ import {
   normalizeInputPath,
   resolveAbsoluteFilePath,
   assertPathAllowedForWrite,
+  createSessionFileBackup,
 } from '../file-tool-service';
 
 interface FileDeleteArgs {
@@ -78,15 +79,22 @@ export class FileDeleteTool {
       }
 
       const fileSize = formatFileSize(stats.size);
+      const agentId = context?.agentId ?? 'default';
+      const backupPath = createSessionFileBackup({
+        sourcePath: absolutePath,
+        agentId,
+        sessionId,
+      });
 
       // Delete the file
       fs.unlinkSync(absolutePath);
 
+      const backupNote = backupPath ? `\n📦 Backup saved at \`${backupPath}\`` : '';
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `✅ Deleted file (${fileSize}): \`${absolutePath}\``,
+            text: `✅ Deleted file (${fileSize}): \`${absolutePath}\`${backupNote}`,
           },
         ],
         isError: false,
@@ -96,6 +104,7 @@ export class FileDeleteTool {
           filePath: absolutePath,
           action: 'file_delete',
           fileSize: stats.size,
+          backupPath: backupPath ?? undefined,
         },
       };
 

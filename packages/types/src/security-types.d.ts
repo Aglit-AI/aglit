@@ -1,0 +1,284 @@
+export type RemoteSessionStatus = 'active' | 'revoked' | 'expired';
+export interface RemoteSessionLocation {
+  city?: string | null;
+  region?: string | null;
+  country?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  timezone?: string | null;
+  accuracyRadiusKm?: number | null;
+  lookupSource?: string | null;
+  resolvedAt?: string | null;
+}
+/** Supported algorithms for request signing */
+export type SigningKeyAlgorithm = 'Ed25519' | 'RSA-SHA256';
+/** Supported algorithms for encrypted session key exchange */
+export type EncryptionKeyAlgorithm = 'ECDH-P256';
+export interface RemoteClientSession {
+  sessionId: string;
+  userEmail: string;
+  deviceFingerprint: string;
+  deviceLabel: string;
+  userAgent?: string | null;
+  userAgentSummary?: string | null;
+  ipAddress?: string | null;
+  location?: RemoteSessionLocation | null;
+  createdAt: string;
+  lastAccessedAt: string | null;
+  expiresAt: string | null;
+  revokedAt?: string | null;
+  status: RemoteSessionStatus;
+  /**
+   * Public key (base64) for verifying request signatures.
+   * Null for legacy sessions created before signing was introduced.
+   */
+  signingPublicKey?: string | null;
+  /**
+   * Algorithm used for the signing key (default: Ed25519).
+   */
+  signingKeyAlgorithm?: SigningKeyAlgorithm | null;
+  /**
+   * Client public key (base64 DER/SPKI) for deriving encrypted session keys.
+   */
+  encryptionPublicKey?: string | null;
+  /**
+   * Server public key (base64 DER/SPKI) that pairs with the client's key.
+   */
+  encryptionServerPublicKey?: string | null;
+  /**
+   * Algorithm used for encryption key exchange.
+   */
+  encryptionKeyAlgorithm?: EncryptionKeyAlgorithm | null;
+}
+export type RemoteTwoFactorChallengeStatus = 'pending' | 'verified' | 'expired' | 'revoked';
+export interface RemoteTwoFactorChallenge {
+  challengeId: string;
+  userEmail: string;
+  deviceFingerprint: string;
+  deviceLabel: string;
+  userAgent?: string | null;
+  userAgentSummary?: string | null;
+  ipAddress?: string | null;
+  code?: string | null;
+  createdAt: string;
+  expiresAt: string;
+  verifiedAt?: string | null;
+  revokedAt?: string | null;
+  attempts: number;
+  lastAttemptAt?: string | null;
+  status: RemoteTwoFactorChallengeStatus;
+}
+export interface RemoteSessionSummary {
+  sessions: RemoteClientSession[];
+  challenges: RemoteTwoFactorChallenge[];
+}
+export type RemoteSessionFailureReason =
+  | 'missing_session'
+  | 'invalid_session'
+  | 'revoked'
+  | 'expired'
+  | 'two_factor_disabled'
+  | 'challenge_required'
+  | 'signature_required'
+  | 'invalid_signature'
+  | 'invalid_timestamp'
+  | 'signature_expired'
+  | 'nonce_reused'
+  | 'no_signing_key'
+  | 'no_encryption_key';
+export interface RemoteSessionAuthStatus {
+  authenticated: boolean;
+  requiresTwoFactor: boolean;
+  sessionId?: string | null;
+  sessionToken?: string | null;
+  serverEncryptionPublicKey?: string | null;
+  challenge?: {
+    challengeId: string;
+    deviceLabel: string;
+    userAgentSummary?: string | null;
+    expiresAt: string;
+    createdAt: string;
+  } | null;
+  reason?: RemoteSessionFailureReason;
+}
+export type RemoteChallengeVerificationFailure =
+  | 'challenge_not_found'
+  | 'challenge_expired'
+  | 'challenge_revoked'
+  | 'invalid_code'
+  | 'already_verified'
+  | 'two_factor_disabled'
+  | 'encryption_key_missing'
+  | 'encryption_key_invalid';
+export interface RemoteChallengeVerificationResult {
+  success: boolean;
+  sessionToken?: string;
+  session?: RemoteClientSession;
+  reason?: RemoteChallengeVerificationFailure;
+  message?: string;
+  /** Whether a signing key was stored for this session */
+  signingKeyRegistered?: boolean;
+  /** Whether an encryption key was stored for this session */
+  encryptionKeyRegistered?: boolean;
+  /** Server encryption public key to allow the client to derive the shared secret */
+  serverEncryptionPublicKey?: string | null;
+}
+export type PushNotificationPlatform = 'ios' | 'android' | 'web';
+export type PushNotificationService = 'apns' | 'fcm' | 'expo';
+export type PushNotificationStatus = 'active' | 'revoked' | 'expired';
+export interface RegisteredPushDevice {
+  deviceId: string;
+  userEmail: string;
+  pushToken: string;
+  platform: PushNotificationPlatform;
+  service: PushNotificationService;
+  deviceLabel: string;
+  deviceFingerprint?: string | null;
+  /** Base64 SPKI DER public key for notification payload encryption */
+  encryptionPublicKey?: string | null;
+  appVersion?: string | null;
+  osVersion?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastNotificationAt?: string | null;
+  status: PushNotificationStatus;
+}
+export type PushNotificationType =
+  | 'tool_approval_required'
+  | 'session_completed'
+  | 'session_error'
+  | 'session_paused';
+/**
+ * Action button for actionable notifications
+ */
+export interface PushNotificationAction {
+  /** Unique identifier for this action */
+  id: string;
+  /** Button label shown to user */
+  title: string;
+  /** Options for this action */
+  options?: {
+    /** Whether this is a destructive action (shown in red on iOS) */
+    destructive?: boolean;
+    /** Whether authentication is required to perform this action */
+    authenticationRequired?: boolean;
+    /** Whether this action opens the app in foreground */
+    foreground?: boolean;
+  };
+}
+/**
+ * Categories define which action buttons appear for notification types
+ * session_reply_1/2/3 include follow-up suggestion buttons
+ */
+export type PushNotificationCategory =
+  | 'tool_approval'
+  | 'session_reply'
+  | 'session_reply_1'
+  | 'session_reply_2'
+  | 'session_reply_3';
+export interface PushNotificationPayload {
+  type: PushNotificationType;
+  title: string;
+  body: string;
+  /**
+   * When true, this is an actionable notification with full details and action buttons.
+   *
+   * ⚠️ PRIVACY WARNING: Actionable notification content is NOT encrypted.
+   * The title, body, and data pass through Apple (APNs) or Google (FCM) servers
+   * in plain text - Apple/Google can read this content.
+   */
+  actionable?: boolean;
+  /** Category identifier for action buttons (e.g., 'tool_approval', 'session_reply') */
+  category?: PushNotificationCategory;
+  /**
+   * URL to an image to display in the notification (rich notification).
+   * On iOS, requires a Notification Service Extension to download and attach.
+   * On macOS, displayed as the notification icon.
+   */
+  imageUrl?: string;
+  data?: {
+    agentId?: string;
+    agentName?: string;
+    sessionId?: string;
+    id?: string;
+    toolName?: string;
+    toolReason?: string;
+    /** Tool arguments for display (only sent when actionable is true) */
+    toolArgs?: string;
+    /** Full final message content (only sent when actionable is true) */
+    finalMessage?: string;
+    /** Original user message that started the session */
+    userMessage?: string;
+    deepLink?: string;
+    /** Follow-up suggestion 1 (only sent when actionable is true) */
+    followUp1?: string;
+    /** Follow-up suggestion 2 (only sent when actionable is true) */
+    followUp2?: string;
+    /** Follow-up suggestion 3 (only sent when actionable is true) */
+    followUp3?: string;
+    /** Encrypted payload for per-device notification data */
+    encryptedPayload?: {
+      senderPublicKey: string;
+      envelope: {
+        _aglitEncrypted: true;
+        algorithm: 'AES-256-GCM';
+        nonce: string;
+        ciphertext: string;
+      };
+    };
+  };
+}
+export interface PushNotificationDeliveryResult {
+  deviceId: string;
+  success: boolean;
+  error?: string;
+  timestamp: string;
+}
+export {
+  REMOTE_ACCESS_CORS_ALLOWED_HEADERS,
+  REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
+} from './security/cors';
+export interface DeviceRegistrationRequest {
+  pushToken: string;
+  platform: PushNotificationPlatform;
+  service?: PushNotificationService;
+  deviceLabel: string;
+  deviceFingerprint?: string;
+  /** Base64 SPKI DER public key for notification payload encryption */
+  encryptionPublicKey?: string | null;
+  appVersion?: string;
+  osVersion?: string;
+}
+export interface DeviceRegistrationResponse {
+  success: boolean;
+  deviceId?: string;
+  error?: string;
+}
+export interface DeviceUnregistrationResponse {
+  success: boolean;
+  error?: string;
+}
+export interface UserDevicesResponse {
+  success: boolean;
+  devices: RegisteredPushDevice[];
+}
+/**
+ * Result of verifying a signed request.
+ */
+export interface SignatureVerificationResult {
+  /** Whether the signature is valid */
+  valid: boolean;
+  /** Reason for failure if not valid */
+  reason?: RemoteSessionFailureReason;
+  /** Error message for logging */
+  error?: string;
+}
+/**
+ * Headers required for signed requests.
+ */
+export interface SignedRequestHeaders {
+  /** Unique nonce (UUID) - prevents replay attacks */
+  'x-aglit-request-nonce': string;
+  /** Signature of sha256(JSON.stringify(body) + nonce), base64 encoded */
+  'x-aglit-request-signature': string;
+}

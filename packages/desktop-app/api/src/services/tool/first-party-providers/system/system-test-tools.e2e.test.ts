@@ -6,7 +6,7 @@
  */
 
 import 'reflect-metadata';
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 120000;
 
@@ -22,7 +22,9 @@ describe('System test tools (p1_system_test_agent, p1_system_test_tool)', () => 
     serverAvailable = await harness.ensureServerAvailable();
 
     if (!serverAvailable) {
-      console.log('⚠️ Server not available - skipping system test tool e2e tests (run pnpm run dev)');
+      console.log(
+        '⚠️ Server not available - skipping system test tool e2e tests (run pnpm run dev)'
+      );
       return;
     }
 

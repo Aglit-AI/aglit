@@ -10,7 +10,7 @@
  */
 
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
-import { TestHarness } from '../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 

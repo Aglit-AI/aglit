@@ -161,7 +161,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     try {
       // Get the agent's security profile to determine allowed apps
       // Use pre-fetched config if available to avoid duplicate getAgent() call
-      const agent = agentConfig ?? (await agentManagementService.getAgent(agentId).catch(() => null));
+      const agent =
+        agentConfig ?? (await agentManagementService.getAgent(agentId).catch(() => null));
       const profileId = agent?.securityConfig?.desktopAppProfileId;
       const allowedAppIds = await desktopAppProfileService.getAllowedAppIds(profileId);
 
@@ -279,9 +280,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Ignore errors - user info is optional
       }
 
-      // NOTE: Frontmost app resolution removed - adds 700ms+ latency for optional info
-      // The window enumeration is cached but first call is slow (JXA script execution)
-      // If needed, this should be pre-warmed at startup or made non-blocking
+      // Frontmost app resolution - uses prewarmed cache from server startup
+      // Cache TTL is 30 seconds, so this should be fast (~1-5ms) after initial warmup
+      try {
+        const frontMostApp = await resolveFrontmostApp();
+        if (frontMostApp) {
+          userInfo.frontMostApp = frontMostApp;
+        }
+      } catch {
+        // Ignore errors - frontmost app is optional
+      }
 
       cachedUserInfo = userInfo;
       return userInfo;
@@ -332,9 +340,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let frontmost = windows.find(win => win.isFrontmost) ?? windows[0];
 
       if (frontmost?.appId && isLikelyWindowedOverlay(frontmost)) {
-        const fallback = windows.find(
-          win => win.appId && win.appId.toLowerCase() !== AGLIT_APP_ID
-        );
+        const fallback = windows.find(win => win.appId && win.appId.toLowerCase() !== AGLIT_APP_ID);
         if (fallback) {
           frontmost = fallback;
         }
@@ -416,9 +422,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       return { result: parsed?.result || parsed };
     } catch (error) {
       return {
-        error: `Tool shortcut failed: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`,
+        error: `Tool shortcut failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
       };
     }
   };
@@ -910,7 +914,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         agentConfig = fetchedAgent ?? undefined;
         persistedProviderSettings = fetchedSettings;
       } catch (error) {
-        console.warn('⚠️ [ProviderInvocationRouter] Failed to fetch agent config or settings:', error);
+        console.warn(
+          '⚠️ [ProviderInvocationRouter] Failed to fetch agent config or settings:',
+          error
+        );
       }
       const effectiveAgentProviderSettings =
         agentConfig?.providerSettings ?? persistedProviderSettings ?? undefined;
@@ -1082,20 +1089,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // PERF: Run all independent context-building operations in parallel
       // This reduces latency from ~2-3 seconds to <500ms
-      const endParallelContext = timeStart('buildToolCatalog + memories + todos + openApps + userInfo (parallel)');
-      const [
-        toolCatalogSection,
-        memoryText,
-        todoItems,
-        openApps,
-        userInfo,
-      ] = await Promise.all([
+      const endParallelContext = timeStart(
+        'buildToolCatalog + memories + todos + openApps + userInfo (parallel)'
+      );
+      const [toolCatalogSection, memoryText, todoItems, openApps, userInfo] = await Promise.all([
         // Tool catalog
         chatContextBuilder.buildToolCatalogSection(agentConfig),
         // Agent memories
         agentConfig?.memoryEnabled !== false
           ? readAgentMemories(agentId).catch(error => {
-              console.warn(`⚠️ [ProviderRequestHandler] Failed to load memories for ${agentId}:`, error);
+              console.warn(
+                `⚠️ [ProviderRequestHandler] Failed to load memories for ${agentId}:`,
+                error
+              );
               return null;
             })
           : Promise.resolve(null),
@@ -1535,7 +1541,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             toolContexts[shortcutTool.id || ''];
           // Spoken overview precedence: agent-level context > tool-level (from resolution, already slot-substituted)
           const spokenOverview =
-            typeof shortcutContext?.spokenOverview === 'string' && shortcutContext.spokenOverview.trim()
+            typeof shortcutContext?.spokenOverview === 'string' &&
+            shortcutContext.spokenOverview.trim()
               ? shortcutContext.spokenOverview.trim()
               : typeof resolution?.matchedSpokenOverview === 'string'
                 ? resolution.matchedSpokenOverview.trim()
@@ -1618,9 +1625,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             // This makes outputs more usable and helps debug errors
             const executionFailed = Boolean(execution.error || execution.result?.isError);
             const content = execution.result?.content;
-            const firstContentText = Array.isArray(content) && content[0] && typeof (content[0] as any).text === 'string'
-              ? (content[0] as any).text
-              : undefined;
+            const firstContentText =
+              Array.isArray(content) && content[0] && typeof (content[0] as any).text === 'string'
+                ? (content[0] as any).text
+                : undefined;
             const resultSummary = executionFailed
               ? `Error: ${execution.error || firstContentText || 'Unknown error'}`
               : `Result: ${firstContentText || JSON.stringify(execution.result || {})}`;
@@ -1687,7 +1695,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       const startInvocationAt = performance.now();
-      console.log(`⏱️ [E2E:TIMING] Pre-invocation setup: ${(startInvocationAt - requestReceivedAt).toFixed(0)}ms`);
+      console.log(
+        `⏱️ [E2E:TIMING] Pre-invocation setup: ${(startInvocationAt - requestReceivedAt).toFixed(0)}ms`
+      );
 
       await new Promise<void>(resolve => {
         const invocationStartedAt = performance.now();
@@ -2004,8 +2014,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             invocationHandle.stdout.on('data', (data: string | Buffer) => {
               if (!firstOutputReceived) {
                 firstOutputReceived = true;
-                console.log(`⏱️ [E2E:TIMING] Provider invocation → first output: ${(performance.now() - invocationStartedAt).toFixed(0)}ms`);
-                console.log(`⏱️ [E2E:TIMING] Request received → first output: ${(performance.now() - requestReceivedAt).toFixed(0)}ms`);
+                console.log(
+                  `⏱️ [E2E:TIMING] Provider invocation → first output: ${(performance.now() - invocationStartedAt).toFixed(0)}ms`
+                );
+                console.log(
+                  `⏱️ [E2E:TIMING] Request received → first output: ${(performance.now() - requestReceivedAt).toFixed(0)}ms`
+                );
               }
               const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
               safeWrite({
@@ -2053,12 +2067,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
 
                 try {
-                const event = JSON.parse(line);
-                handleInvocationEvent(event);
-              } catch (parseError) {
-                if (parseError instanceof SyntaxError) {
-                  jsonLineBuffer = `${rawLine}\n${jsonLineBuffer}`;
-                  break;
+                  const event = JSON.parse(line);
+                  handleInvocationEvent(event);
+                } catch (parseError) {
+                  if (parseError instanceof SyntaxError) {
+                    jsonLineBuffer = `${rawLine}\n${jsonLineBuffer}`;
+                    break;
                   }
                   console.warn('⚠️ [ProviderInvocationRouter] Failed to parse provider event:', {
                     line,

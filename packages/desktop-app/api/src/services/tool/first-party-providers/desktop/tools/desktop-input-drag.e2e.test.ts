@@ -5,7 +5,7 @@
  * Requires: Desktop app running in dev mode (pnpm run dev)
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 describe('Click-drag tool functionality', () => {
   let harness: TestHarness;

@@ -11,7 +11,7 @@
  */
 
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
-import { TestHarness, type ToolExecutionResult } from '../../testing/tool-test-harness';
+import { TestHarness, type ToolExecutionResult } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 
@@ -54,8 +54,14 @@ async function testShortcutResolution(
     const matchingConfig = sampleUtterances.find((config: any) => {
       const utt = typeof config === 'string' ? config : config.utterance;
       // Normalize both for comparison
-      const normalized = utt?.toLowerCase().replace(/[^a-z0-9{}]+/g, ' ').trim();
-      const expectedNormalized = utterance.toLowerCase().replace(/[^a-z0-9{}]+/g, ' ').trim();
+      const normalized = utt
+        ?.toLowerCase()
+        .replace(/[^a-z0-9{}]+/g, ' ')
+        .trim();
+      const expectedNormalized = utterance
+        .toLowerCase()
+        .replace(/[^a-z0-9{}]+/g, ' ')
+        .trim();
       // Check for pattern match (with slots)
       if (normalized?.includes('{')) {
         // Create regex from pattern
@@ -70,7 +76,7 @@ async function testShortcutResolution(
       return {
         success: false,
         error: `No matching sample utterance for "${utterance}"`,
-        toolId: expectedToolId
+        toolId: expectedToolId,
       };
     }
 
@@ -86,7 +92,7 @@ async function testShortcutResolution(
           success: false,
           error: `fixedInputs mismatch. Expected: ${JSON.stringify(expectedFixedInputs)}, Got: ${JSON.stringify(fixedInputs)}`,
           toolId: expectedToolId,
-          matchedFixedInputs: fixedInputs
+          matchedFixedInputs: fixedInputs,
         };
       }
     }
@@ -146,7 +152,9 @@ async function testStreamShortcut(
     const hasShortcutReason = stopEvent?.reason === 'sample_utterance';
 
     // Check if expected tool was called
-    const toolEvent = events.find(e => e.type === 'tool_execution' || e.toolName === expectedToolId);
+    const toolEvent = events.find(
+      e => e.type === 'tool_execution' || e.toolName === expectedToolId
+    );
 
     return {
       success: hasShortcutReason || events.length > 0,
@@ -171,11 +179,9 @@ async function main() {
 
   // Test 1: Verify Spotify tool has sample utterances with fixedInputs
   console.log('Test 1: Spotify tool sample utterances with fixedInputs');
-  const spotifyResult = await testShortcutResolution(
-    'play {query} on spotify',
-    'custom_spotify',
-    { action: 'play' }
-  );
+  const spotifyResult = await testShortcutResolution('play {query} on spotify', 'custom_spotify', {
+    action: 'play',
+  });
   if (spotifyResult.success) {
     console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(spotifyResult.matchedFixedInputs)}`);
     passed++;
@@ -186,11 +192,9 @@ async function main() {
 
   // Test 2: Verify YouTube tool has sample utterances with fixedInputs
   console.log('\nTest 2: YouTube tool sample utterances with fixedInputs');
-  const youtubeResult = await testShortcutResolution(
-    'play {query} on youtube',
-    'custom_youtube',
-    { action: 'play' }
-  );
+  const youtubeResult = await testShortcutResolution('play {query} on youtube', 'custom_youtube', {
+    action: 'play',
+  });
   if (youtubeResult.success) {
     console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(youtubeResult.matchedFixedInputs)}`);
     passed++;
@@ -207,7 +211,9 @@ async function main() {
     { action: 'search' }
   );
   if (spotifySearchResult.success) {
-    console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(spotifySearchResult.matchedFixedInputs)}`);
+    console.log(
+      `  ✅ PASSED - fixedInputs: ${JSON.stringify(spotifySearchResult.matchedFixedInputs)}`
+    );
     passed++;
   } else {
     console.log(`  ❌ FAILED - ${spotifySearchResult.error}`);
@@ -222,7 +228,9 @@ async function main() {
     { action: 'play' }
   );
   if (youtubeShortResult.success) {
-    console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(youtubeShortResult.matchedFixedInputs)}`);
+    console.log(
+      `  ✅ PASSED - fixedInputs: ${JSON.stringify(youtubeShortResult.matchedFixedInputs)}`
+    );
     passed++;
   } else {
     console.log(`  ❌ FAILED - ${youtubeShortResult.error}`);
@@ -231,11 +239,9 @@ async function main() {
 
   // Test 5: Verify Yahoo open shortcuts
   console.log('\nTest 5: Yahoo tool open shortcuts');
-  const yahooResult = await testShortcutResolution(
-    'go to yahoo.com',
-    'custom_yahoo',
-    { action: 'open' }
-  );
+  const yahooResult = await testShortcutResolution('go to yahoo.com', 'custom_yahoo', {
+    action: 'open',
+  });
   if (yahooResult.success) {
     console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(yahooResult.matchedFixedInputs)}`);
     passed++;
@@ -261,11 +267,9 @@ async function main() {
 
   // Test 7: Verify Google tool has sample utterances with fixedInputs
   console.log('\nTest 7: Google tool sample utterances with fixedInputs');
-  const googleResult = await testShortcutResolution(
-    'search {query} on google',
-    'custom_google',
-    { action: 'search' }
-  );
+  const googleResult = await testShortcutResolution('search {query} on google', 'custom_google', {
+    action: 'search',
+  });
   if (googleResult.success) {
     console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(googleResult.matchedFixedInputs)}`);
     passed++;
@@ -287,20 +291,22 @@ async function main() {
     { action: 'search' }
   );
   if (netflixPlayResult.success && netflixSearchResult.success) {
-    console.log(`  ✅ PASSED - play: ${JSON.stringify(netflixPlayResult.matchedFixedInputs)}, search: ${JSON.stringify(netflixSearchResult.matchedFixedInputs)}`);
+    console.log(
+      `  ✅ PASSED - play: ${JSON.stringify(netflixPlayResult.matchedFixedInputs)}, search: ${JSON.stringify(netflixSearchResult.matchedFixedInputs)}`
+    );
     passed++;
   } else {
-    console.log(`  ❌ FAILED - play: ${netflixPlayResult.error}, search: ${netflixSearchResult.error}`);
+    console.log(
+      `  ❌ FAILED - play: ${netflixPlayResult.error}, search: ${netflixSearchResult.error}`
+    );
     failed++;
   }
 
   // Test 9: Verify CNN tool has latest_news action
   console.log('\nTest 9: CNN tool - latest_news action');
-  const cnnResult = await testShortcutResolution(
-    'latest news on cnn',
-    'custom_cnn',
-    { action: 'latest_news' }
-  );
+  const cnnResult = await testShortcutResolution('latest news on cnn', 'custom_cnn', {
+    action: 'latest_news',
+  });
   if (cnnResult.success) {
     console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(cnnResult.matchedFixedInputs)}`);
     passed++;
@@ -314,8 +320,11 @@ async function main() {
   try {
     const tools = await harness.getUserTools();
     // Custom tools are in customTools, and sampleUtterances is nested inside tool property
-    const customToolsWithUtterances = (tools?.customTools || []).filter((t: any) =>
-      t.id?.startsWith('custom_') && Array.isArray(t.tool?.sampleUtterances) && t.tool.sampleUtterances.length > 0
+    const customToolsWithUtterances = (tools?.customTools || []).filter(
+      (t: any) =>
+        t.id?.startsWith('custom_') &&
+        Array.isArray(t.tool?.sampleUtterances) &&
+        t.tool.sampleUtterances.length > 0
     );
 
     let allValid = true;
@@ -332,7 +341,9 @@ async function main() {
     }
 
     if (allValid && customToolsWithUtterances.length > 0) {
-      console.log(`  ✅ PASSED - ${customToolsWithUtterances.length} tools have correct SampleUtteranceConfig format`);
+      console.log(
+        `  ✅ PASSED - ${customToolsWithUtterances.length} tools have correct SampleUtteranceConfig format`
+      );
       passed++;
     } else if (customToolsWithUtterances.length === 0) {
       console.log(`  ⚠️  SKIPPED - No custom tools with sampleUtterances found`);
@@ -383,13 +394,14 @@ async function main() {
       }
 
       // Check for tool execution event (tool_start or tool_complete)
-      const toolExecution = events.find(
-        e => e.type === 'tool_start' || e.type === 'tool_complete'
-      );
+      const toolExecution = events.find(e => e.type === 'tool_start' || e.type === 'tool_complete');
 
       // Check for assistant response (LLM follow-up)
       const assistantResponse = events.find(
-        e => e.type === 'assistant_delta' || e.type === 'text_delta' || e.type === 'content_block_delta'
+        e =>
+          e.type === 'assistant_delta' ||
+          e.type === 'text_delta' ||
+          e.type === 'content_block_delta'
       );
 
       // Check for session stop
@@ -400,7 +412,9 @@ async function main() {
       // Log tool-related events
       const toolEvents = events.filter(e => e.type?.includes('tool') || e.toolName);
       if (toolEvents.length > 0) {
-        console.log(`  🔧 Tool events: ${JSON.stringify(toolEvents.map(e => ({ type: e.type, toolName: e.toolName })))}`);
+        console.log(
+          `  🔧 Tool events: ${JSON.stringify(toolEvents.map(e => ({ type: e.type, toolName: e.toolName })))}`
+        );
       }
       console.log(`  🔧 Tool execution: ${toolExecution ? 'YES' : 'NO'}`);
       console.log(`  💬 LLM follow-up: ${assistantResponse ? 'YES' : 'NO'}`);
@@ -412,7 +426,9 @@ async function main() {
       const hasToolAndLLM = toolExecution && assistantResponse;
 
       if (isOldBehavior) {
-        console.log(`  ❌ FAILED - Session stopped with sample_utterance (old behavior - LLM didn't process)`);
+        console.log(
+          `  ❌ FAILED - Session stopped with sample_utterance (old behavior - LLM didn't process)`
+        );
         failed++;
       } else if (hasToolAndLLM) {
         console.log(`  ✅ PASSED - Shortcut executed tool and LLM processed result`);

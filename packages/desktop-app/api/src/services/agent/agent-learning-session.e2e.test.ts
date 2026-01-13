@@ -9,7 +9,7 @@
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { TestHarness, ToolExecutionResult } from '../../testing/tool-test-harness';
+import { TestHarness, ToolExecutionResult } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 120000;
 
@@ -19,7 +19,9 @@ const getToolResult = (result: ToolExecutionResult): any =>
 const normalize = (value: string): string => value.trim().toLowerCase();
 
 const isToolError = (result: ToolExecutionResult): boolean => {
-  const meta = result.rawResult?._meta as { exitCode?: number; agentToolError?: boolean } | undefined;
+  const meta = result.rawResult?._meta as
+    | { exitCode?: number; agentToolError?: boolean }
+    | undefined;
   if (meta?.agentToolError === true) {
     return true;
   }
@@ -80,17 +82,12 @@ async function waitForCustomTool(
 ): Promise<any | null> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    const toolsResult = await harness.executeTool(
-      'p1_tool',
-      { action: 'list' },
-      'root-agent',
-      { timeout: 20000 }
-    );
+    const toolsResult = await harness.executeTool('p1_tool', { action: 'list' }, 'root-agent', {
+      timeout: 20000,
+    });
     if (toolsResult.success) {
       const toolsPayload = getToolResult(toolsResult);
-      const customTools = Array.isArray(toolsPayload?.customTools)
-        ? toolsPayload.customTools
-        : [];
+      const customTools = Array.isArray(toolsPayload?.customTools) ? toolsPayload.customTools : [];
       const learnedTool = customTools.find(
         (entry: any) => normalize(entry?.tool?.name || '') === normalize(toolName)
       );
@@ -133,9 +130,7 @@ async function waitForEvaluationEntry(
     const parsed = JSON.parse(raw) as Record<string, any>;
     const entries = parsed?.['all-evaluations']?.['root-agent'];
     if (Array.isArray(entries)) {
-      const matchingEntry = entries.find(
-        (entry: any) => entry?.metadata?.sessionId === sessionId
-      );
+      const matchingEntry = entries.find((entry: any) => entry?.metadata?.sessionId === sessionId);
       if (matchingEntry) {
         return matchingEntry;
       }
@@ -292,8 +287,10 @@ describe('AgentLearningService session learning (e2e)', () => {
       const examplePhrases = Array.isArray(agentConfig?.examplePhrases)
         ? agentConfig.examplePhrases
         : [];
-      const exampleMatches = examplePhrases.some((entry: any) =>
-        normalize(typeof entry === 'string' ? entry : entry?.phrase || '') === normalize(examplePhrase)
+      const exampleMatches = examplePhrases.some(
+        (entry: any) =>
+          normalize(typeof entry === 'string' ? entry : entry?.phrase || '') ===
+          normalize(examplePhrase)
       );
       expect(exampleMatches).toBe(true);
 

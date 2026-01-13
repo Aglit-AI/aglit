@@ -1,0 +1,143 @@
+/**
+ * E2E tests for file backups in session folder.
+ *
+ * Prerequisites:
+ *   - Dev server running locally (pnpm run dev)
+ */
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import { PathManager } from '../../../../utils/path-manager';
+import { TestHarness } from '@aglit-ai/testing';
+
+const TEST_TIMEOUT_MS = 60000;
+const TEST_AGENT_ID = 'test-file-backups';
+
+function listBackups(backupDir: string, fileBase: string): string[] {
+  if (!fs.existsSync(backupDir)) {
+    return [];
+  }
+  return fs
+    .readdirSync(backupDir)
+    .filter(entry => entry.includes(fileBase) && entry.includes('.bak-'));
+}
+
+describe('File tools session backups E2E', () => {
+  let harness: TestHarness;
+  let serverAvailable = false;
+  let agentId: string | null = null;
+
+  beforeAll(async () => {
+    jest.setTimeout(TEST_TIMEOUT_MS);
+    harness = new TestHarness();
+    serverAvailable = await harness.ensureServerAvailable();
+    if (!serverAvailable) {
+      console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
+      return;
+    }
+
+    try {
+      const agent = await harness.createTestAgent({
+        id: TEST_AGENT_ID,
+        name: 'File Backup Test Agent',
+        shortDescription: 'Test agent for file backup tools',
+        provider: 'claude',
+        toolIds: ['p1_file'],
+        systemPrompt: 'You are a test agent.',
+      });
+      agentId = agent.id;
+    } catch (error: any) {
+      console.log(`⚠️ Failed to create test agent: ${error?.message ?? error}`);
+    }
+  }, 30000);
+
+  afterAll(async () => {
+    if (harness) {
+      await harness.cleanup();
+    }
+  });
+
+  it(
+    'creates backups in the session folder for overwrite, update, and delete',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const sessionId = `file-backups-${Date.now().toString(36)}`;
+      const filePath = path.join(os.tmpdir(), `aglit-e2e-backup-${Date.now().toString(36)}.txt`);
+      const fileBase = path.basename(filePath);
+      const backupDir = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+        'file-backups'
+      );
+
+      const initialContent = ['line one', 'line two', 'line three'].join('\n');
+      const overwriteContent = ['line one', 'line two overwritten', 'line three'].join('\n');
+
+      const writeResult = await harness.executeTool(
+        'p1_file',
+        {
+          action: 'write',
+          file_path: filePath,
+          content: initialContent,
+          overwrite: true,
+        },
+        agentId,
+        { sessionId }
+      );
+      expect(writeResult.success).toBe(true);
+
+      const overwriteResult = await harness.executeTool(
+        'p1_file',
+        {
+          action: 'write',
+          file_path: filePath,
+          content: overwriteContent,
+          overwrite: true,
+        },
+        agentId,
+        { sessionId }
+      );
+      expect(overwriteResult.success).toBe(true);
+
+      const backupsAfterOverwrite = listBackups(backupDir, fileBase);
+      expect(backupsAfterOverwrite.length).toBeGreaterThan(0);
+
+      const updateResult = await harness.executeTool(
+        'p1_file',
+        {
+          action: 'update',
+          file_path: filePath,
+          start_line: 2,
+          end_line: 2,
+          mode: 'replace',
+          content: 'line two updated',
+        },
+        agentId,
+        { sessionId }
+      );
+      expect(updateResult.success).toBe(true);
+
+      const backupsAfterUpdate = listBackups(backupDir, fileBase);
+      expect(backupsAfterUpdate.length).toBeGreaterThan(backupsAfterOverwrite.length);
+
+      const deleteResult = await harness.executeTool(
+        'p1_file',
+        { action: 'delete', file_path: filePath },
+        agentId,
+        { sessionId }
+      );
+      expect(deleteResult.success).toBe(true);
+
+      const backupsAfterDelete = listBackups(backupDir, fileBase);
+      expect(backupsAfterDelete.length).toBeGreaterThan(backupsAfterUpdate.length);
+      expect(fs.existsSync(filePath)).toBe(false);
+    },
+    TEST_TIMEOUT_MS
+  );
+});

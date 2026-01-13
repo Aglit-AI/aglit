@@ -8,7 +8,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/switch-tab.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-browser-switch-tab';
@@ -48,82 +48,86 @@ describe('Browser Switch Tab Tool (p1_browser switch_tab) E2E', () => {
     }
   });
 
-  it('switches between tabs and validates active URL', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'switches between tabs and validates active URL',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `switch-tab-${Date.now().toString(36)}`;
+      const sessionId = `switch-tab-${Date.now().toString(36)}`;
 
-    const navResult = await harness.executeTool(
-      'p1_browser',
-      { action: 'navigate', url: 'https://example.com' },
-      agentId,
-      { sessionId }
-    );
-    if (!navResult.success) {
-      console.log('⚠️ Navigation failed, skipping');
-      return;
-    }
+      const navResult = await harness.executeTool(
+        'p1_browser',
+        { action: 'navigate', url: 'https://example.com' },
+        agentId,
+        { sessionId }
+      );
+      if (!navResult.success) {
+        console.log('⚠️ Navigation failed, skipping');
+        return;
+      }
 
-    const windowId = harness.extractWindowId(navResult);
-    if (!windowId) {
-      console.log('⚠️ Missing windowId, skipping');
-      return;
-    }
+      const windowId = harness.extractWindowId(navResult);
+      if (!windowId) {
+        console.log('⚠️ Missing windowId, skipping');
+        return;
+      }
 
-    await harness.executeTool(
-      'p1_browser',
-      { action: 'open_tab', windowId, url: 'https://example.org' },
-      agentId,
-      { sessionId }
-    );
+      await harness.executeTool(
+        'p1_browser',
+        { action: 'open_tab', windowId, url: 'https://example.org' },
+        agentId,
+        { sessionId }
+      );
 
-    const listResult = await harness.executeTool(
-      'p1_browser',
-      { action: 'list_tabs', windowId },
-      agentId,
-      { sessionId }
-    );
-    const tabs = listResult.rawResult?._meta?.tabs ?? [];
-    expect(tabs.length).toBeGreaterThanOrEqual(2);
+      const listResult = await harness.executeTool(
+        'p1_browser',
+        { action: 'list_tabs', windowId },
+        agentId,
+        { sessionId }
+      );
+      const tabs = listResult.rawResult?._meta?.tabs ?? [];
+      expect(tabs.length).toBeGreaterThanOrEqual(2);
 
-    const switchToSecond = await harness.executeTool(
-      'p1_browser',
-      { action: 'switch_tab', windowId, tabIndex: 1 },
-      agentId,
-      { sessionId }
-    );
-    expect(switchToSecond.success).toBe(true);
+      const switchToSecond = await harness.executeTool(
+        'p1_browser',
+        { action: 'switch_tab', windowId, tabIndex: 1 },
+        agentId,
+        { sessionId }
+      );
+      expect(switchToSecond.success).toBe(true);
 
-    const secondUrlResult = await harness.executeTool(
-      'p1_browser',
-      {
-        action: 'execute_javascript',
-        windowId,
-        code: 'document.location.href',
-      },
-      agentId,
-      { sessionId }
-    );
-    expect(secondUrlResult.response).toContain('example.org');
+      const secondUrlResult = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'execute_javascript',
+          windowId,
+          code: 'document.location.href',
+        },
+        agentId,
+        { sessionId }
+      );
+      expect(secondUrlResult.response).toContain('example.org');
 
-    const switchToFirst = await harness.executeTool(
-      'p1_browser',
-      { action: 'switch_tab', windowId, tabIndex: 0 },
-      agentId,
-      { sessionId }
-    );
-    expect(switchToFirst.success).toBe(true);
+      const switchToFirst = await harness.executeTool(
+        'p1_browser',
+        { action: 'switch_tab', windowId, tabIndex: 0 },
+        agentId,
+        { sessionId }
+      );
+      expect(switchToFirst.success).toBe(true);
 
-    const firstUrlResult = await harness.executeTool(
-      'p1_browser',
-      {
-        action: 'execute_javascript',
-        windowId,
-        code: 'document.location.href',
-      },
-      agentId,
-      { sessionId }
-    );
-    expect(firstUrlResult.response).toContain('example.com');
-  }, TEST_TIMEOUT_MS);
+      const firstUrlResult = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'execute_javascript',
+          windowId,
+          code: 'document.location.href',
+        },
+        agentId,
+        { sessionId }
+      );
+      expect(firstUrlResult.response).toContain('example.com');
+    },
+    TEST_TIMEOUT_MS
+  );
 });

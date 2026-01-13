@@ -14,7 +14,7 @@
  * - Dev server running (pnpm run dev)
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const BASE_URL = process.env.AGLIT_DESKTOP_BASE_URL || 'http://localhost:49217';
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://localhost:11434';

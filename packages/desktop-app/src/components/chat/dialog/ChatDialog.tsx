@@ -1,13 +1,5 @@
 // Note: useTypedTranslation was used for voice language, now handled server-side
-import {
-  memo,
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import type {
@@ -27,12 +19,12 @@ import {
 } from '@aglit-ai/types';
 import { GripVertical, Settings, Volume2, X } from 'lucide-react';
 
-import { useVoiceService } from '../../../hooks/useVoiceService';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useAllTools } from '../../../hooks/useUser';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
+import { useVoiceService } from '../../../hooks/useVoiceService';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import {
   deriveStreamTargetHints,
@@ -67,9 +59,10 @@ import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { Dialog } from '../../Dialog';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
+import { stripPastedTags } from '../PastedContentInput';
+import { ToolDetailDialog } from '../ToolDetailDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
-import { stripPastedTags } from '../PastedContentInput';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   type AssistantChainMessage,
@@ -80,7 +73,6 @@ import {
   buildTimelineItems,
   collapseAssistantTimelineItems,
 } from '../text/TextChatTimeline';
-import { ToolDetailDialog } from '../ToolDetailDialog';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { computeClickOverlay, deriveOverlayFromAnnotations } from '../utils/toolPreview';
 import { VoiceChatContainer, preloadVRM } from '../voice';
@@ -549,7 +541,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Settings can target a session or fall back to agent-level settings (prefixed with "agent:")
   // This allows opening settings before any message is sent
   const settingsSessionId = useMemo(
-    () => currentSession?.id ?? sessionId ?? initialSession?.id ?? (agentId ? `agent:${agentId}` : null),
+    () =>
+      currentSession?.id ??
+      sessionId ??
+      initialSession?.id ??
+      (agentId ? `agent:${agentId}` : null),
     [currentSession?.id, initialSession?.id, sessionId, agentId]
   );
   const updateSettingsSession = useChatSettingsStore(state => state.updateSession);
@@ -784,7 +780,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // This pattern ensures stable Zustand subscription while still being reactive to changes
   const allConversations = useSessionConversationStore(state => state.conversations);
   const conversationFromStore = useMemo(
-    () => (sessionIdForStreams ? allConversations[sessionIdForStreams] ?? null : null),
+    () => (sessionIdForStreams ? (allConversations[sessionIdForStreams] ?? null) : null),
     [allConversations, sessionIdForStreams]
   );
 
@@ -1022,7 +1018,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Effective session ID for voice recording - MUST always have a value
   // Include initialSession?.id for windowed chat where only initialSession is passed
-  const voiceSessionId = currentSession?.id ?? sessionId ?? initialSession?.id ?? fallbackVoiceSessionId;
+  const voiceSessionId =
+    currentSession?.id ?? sessionId ?? initialSession?.id ?? fallbackVoiceSessionId;
   const voiceServerLoopEnabled = ENABLE_VOICE_SERVER_LOOP;
 
   // Selected audio input device for voice recording
@@ -1978,7 +1975,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const storeToolCount = conversationFromStore?.toolExecutions?.length ?? 0;
 
     // Use store data if it has more content, otherwise prefer local state
-    if (conversationFromStore && (storeMsgCount + storeToolCount) > (currentMsgCount + currentToolCount)) {
+    if (
+      conversationFromStore &&
+      storeMsgCount + storeToolCount > currentMsgCount + currentToolCount
+    ) {
       return conversationFromStore;
     }
 
@@ -2185,7 +2185,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // Mark this session+message as dispatched
     dispatchedSummonKeyRef.current = summonKey;
 
-    console.log(`[ChatDialog] Dispatching summon: "${trimmed}", session=${voiceSessionId}, voiceMode=${isVoiceMode}`);
+    console.log(
+      `[ChatDialog] Dispatching summon: "${trimmed}", session=${voiceSessionId}, voiceMode=${isVoiceMode}`
+    );
 
     if (isVoiceMode) {
       if (lastUserMessageTimerRef.current) {
@@ -2201,7 +2203,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const sendFn = isVoiceMode ? sendVoiceMessageRef.current : sendTextMessageRef.current;
     sendFn(trimmed)
       .then(() => console.log(`[ChatDialog] sendSummonMessage completed`))
-      .catch((err) => console.error(`[ChatDialog] sendSummonMessage failed:`, err));
+      .catch(err => console.error(`[ChatDialog] sendSummonMessage failed:`, err));
   }, [windowed, summonMessage, voiceSessionId, isVoiceMode]);
 
   const handleAvatarApproveTool = useCallback(() => {
@@ -2573,14 +2575,32 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // Clear attachment immediately for responsive UI feedback - payload is already captured
     clearPendingAttachment(attachmentSessionId);
 
-    console.log(`⏱️ [FE:TIMING] Pre-send setup: ${(performance.now() - sendButtonPressedAt).toFixed(0)}ms`);
+    console.log(
+      `⏱️ [FE:TIMING] Pre-send setup: ${(performance.now() - sendButtonPressedAt).toFixed(0)}ms`
+    );
 
     // In voice mode, route through appropriate path for TTS
     if (isVoiceMode && trimmedMessage && !attachmentPayload) {
       setMessage('');
       if (voiceServerLoopEnabled) {
         // Voice server loop handles TTS via websocket - send text message through WS
-        sendTextMessageViaWs(trimmedMessage);
+        // Also update local store for UI display (same as voice transcription path)
+        const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
+        if (activeSessionId) {
+          markSessionActive(activeSessionId, {
+            agentId,
+            agentName: agent?.name ?? agentId,
+            lastActivity: Date.now(),
+            isStreaming: true,
+          });
+          // Sync user message to session store for real-time UI visibility
+          appendMessageToStore(activeSessionId, {
+            role: 'user',
+            content: trimmedMessage,
+            timestamp: new Date(),
+          });
+        }
+        await sendTextMessageViaWs(trimmedMessage);
       } else {
         // HTTP path with voiceMode flag - client-side TTS queueing handles speech
         await sendVoiceMessage(trimmedMessage);
@@ -2595,6 +2615,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sendVoiceMessage,
     sendTextMessageViaWs,
     voiceServerLoopEnabled,
+    currentSession?.id,
+    sessionId,
+    voiceSessionId,
+    agentId,
+    agent?.name,
+    markSessionActive,
+    appendMessageToStore,
     attachmentSessionId,
     clearPendingAttachment,
     getPendingAttachment,
@@ -3575,9 +3602,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) : null;
 
   // Expanded stream dialog - shows when a collapsed preview is clicked
-  const activeStream = activeStreamId
-    ? liveStreams.find(s => s.streamId === activeStreamId)
-    : null;
+  const activeStream = activeStreamId ? liveStreams.find(s => s.streamId === activeStreamId) : null;
   const expandedStreamDialog = activeStream ? (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
       <div className="relative w-full max-w-4xl max-h-[85vh] m-4 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl">

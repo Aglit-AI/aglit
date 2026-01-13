@@ -15,7 +15,7 @@
  * - Kokoro TTS environment available
  */
 
-import { TestHarness } from '../../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 // ============================================================================
 // Configuration

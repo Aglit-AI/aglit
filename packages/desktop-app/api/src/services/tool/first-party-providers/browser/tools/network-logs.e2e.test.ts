@@ -8,7 +8,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/browser/tools/network-logs.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 90000;
 const TEST_AGENT_ID = 'test-browser-network-logs';
@@ -48,32 +48,36 @@ describe('Browser Network Logs (p1_browser navigate_with_network_logs) E2E', () 
     }
   });
 
-  it('navigates with network logs enabled', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'navigates with network logs enabled',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `browser-net-${Date.now().toString(36)}`;
+      const sessionId = `browser-net-${Date.now().toString(36)}`;
 
-    const navResult = await harness.executeTool(
-      'p1_browser',
-      { action: 'navigate', url: 'https://example.com' },
-      agentId,
-      { sessionId, timeout: TEST_TIMEOUT_MS }
-    );
+      const navResult = await harness.executeTool(
+        'p1_browser',
+        { action: 'navigate', url: 'https://example.com' },
+        agentId,
+        { sessionId, timeout: TEST_TIMEOUT_MS }
+      );
 
-    if (!navResult.success) {
-      console.log('⚠️ Navigation with network logs failed, skipping');
-      return;
-    }
+      if (!navResult.success) {
+        console.log('⚠️ Navigation with network logs failed, skipping');
+        return;
+      }
 
-    const windowId = harness.extractWindowId(navResult);
-    expect(windowId).toBeTruthy();
+      const windowId = harness.extractWindowId(navResult);
+      expect(windowId).toBeTruthy();
 
-    const listResult = await harness.executeTool(
-      'p1_browser',
-      { action: 'list_tabs', windowId },
-      agentId,
-      { sessionId }
-    );
-    expect(listResult.success).toBe(true);
-  }, TEST_TIMEOUT_MS);
+      const listResult = await harness.executeTool(
+        'p1_browser',
+        { action: 'list_tabs', windowId },
+        agentId,
+        { sessionId }
+      );
+      expect(listResult.success).toBe(true);
+    },
+    TEST_TIMEOUT_MS
+  );
 });

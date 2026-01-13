@@ -9,7 +9,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/screenshot.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-desktop-screenshot';
@@ -52,43 +52,44 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
     }
   });
 
-  it('captures a screenshot of TextEdit', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'captures a screenshot of TextEdit',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `desktop-screenshot-${Date.now().toString(36)}`;
+      const sessionId = `desktop-screenshot-${Date.now().toString(36)}`;
 
-    await harness.executeTool(
-      'p1_desktop',
-      { action: 'open', appId: TEXTEDIT_APP_ID },
-      agentId,
-      { sessionId }
-    );
+      await harness.executeTool('p1_desktop', { action: 'open', appId: TEXTEDIT_APP_ID }, agentId, {
+        sessionId,
+      });
 
-    await sleep(1500);
+      await sleep(1500);
 
-    const viewResult = await harness.executeTool(
-      'p1_desktop',
-      { action: 'view', appId: TEXTEDIT_APP_ID },
-      agentId,
-      { sessionId }
-    );
-    const windowId = harness.extractWindowId(viewResult);
-    expect(windowId).toBeTruthy();
+      const viewResult = await harness.executeTool(
+        'p1_desktop',
+        { action: 'view', appId: TEXTEDIT_APP_ID },
+        agentId,
+        { sessionId }
+      );
+      const windowId = harness.extractWindowId(viewResult);
+      expect(windowId).toBeTruthy();
 
-    const screenshotResult = await harness.executeTool(
-      'p1_desktop',
-      { action: 'screenshot', appId: TEXTEDIT_APP_ID, windowId: Number(windowId) },
-      agentId,
-      { sessionId }
-    );
-    expect(screenshotResult.success).toBe(true);
-    expect(screenshotResult.response).toContain('Captured');
+      const screenshotResult = await harness.executeTool(
+        'p1_desktop',
+        { action: 'screenshot', appId: TEXTEDIT_APP_ID, windowId: Number(windowId) },
+        agentId,
+        { sessionId }
+      );
+      expect(screenshotResult.success).toBe(true);
+      expect(screenshotResult.response).toContain('Captured');
 
-    await harness.executeTool(
-      'p1_desktop',
-      { action: 'close', appId: TEXTEDIT_APP_ID },
-      agentId,
-      { sessionId }
-    );
-  }, TEST_TIMEOUT_MS);
+      await harness.executeTool(
+        'p1_desktop',
+        { action: 'close', appId: TEXTEDIT_APP_ID },
+        agentId,
+        { sessionId }
+      );
+    },
+    TEST_TIMEOUT_MS
+  );
 });

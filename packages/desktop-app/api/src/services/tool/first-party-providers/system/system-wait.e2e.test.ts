@@ -8,7 +8,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-wait.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 20000;
 const TEST_AGENT_ID = 'test-system-wait';
@@ -48,20 +48,24 @@ describe('System wait tool (p1_system wait) E2E', () => {
     }
   });
 
-  it('waits for a short duration and returns metadata', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'waits for a short duration and returns metadata',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `system-wait-${Date.now().toString(36)}`;
-    const result = await harness.executeTool(
-      'p1_system',
-      { action: 'wait', seconds: 1},
-      agentId,
-      { sessionId }
-    );
+      const sessionId = `system-wait-${Date.now().toString(36)}`;
+      const result = await harness.executeTool(
+        'p1_system',
+        { action: 'wait', seconds: 1 },
+        agentId,
+        { sessionId }
+      );
 
-    expect(result.success).toBe(true);
-    expect(result.response).toContain('Waited');
-    const meta = result.rawResult?._meta?.result;
-    expect(meta?.effectiveSeconds).toBe(1);
-  }, TEST_TIMEOUT_MS);
+      expect(result.success).toBe(true);
+      expect(result.response).toContain('Waited');
+      const meta = result.rawResult?._meta?.result;
+      expect(meta?.effectiveSeconds).toBe(1);
+    },
+    TEST_TIMEOUT_MS
+  );
 });

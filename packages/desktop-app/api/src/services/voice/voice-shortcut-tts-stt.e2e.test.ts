@@ -19,7 +19,7 @@ import * as path from 'path';
 
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { AVAILABLE_VOICES } from '../tool/first-party-providers/system/tools/kokoro-bridge';
-import { TestHarness } from '../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const ROOT_AGENT_ID = 'root-agent';
 
@@ -76,10 +76,7 @@ function isWhisperAvailable(): boolean {
   return checkResult.status === 0;
 }
 
-async function transcribeAudio(
-  harness: TestHarness,
-  audioPath: string
-): Promise<string> {
+async function transcribeAudio(harness: TestHarness, audioPath: string): Promise<string> {
   const result = await harness.executeTool(
     'p1_system_transcribe_speech',
     { audio_path: audioPath, model: 'small' },
@@ -166,10 +163,9 @@ async function main() {
   }
 
   const voiceVariants = (
-    process.env.VOICE_SHORTCUT_VOICES?.split(',').map(v => v.trim()).filter(Boolean) || [
-      AVAILABLE_VOICES['en-US-female'],
-      AVAILABLE_VOICES['en-US-male'],
-    ]
+    process.env.VOICE_SHORTCUT_VOICES?.split(',')
+      .map(v => v.trim())
+      .filter(Boolean) || [AVAILABLE_VOICES['en-US-female'], AVAILABLE_VOICES['en-US-male']]
   ).filter(Boolean);
 
   for (const voice of voiceVariants) {

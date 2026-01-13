@@ -194,6 +194,7 @@
     "@electron/notarize": "^3.1.1",
     "@electron/rebuild": "^4.0.1",
     "@eslint/js": "^9.37.0",
+    "@aglit-ai/testing": "workspace:*",
     "@jest/globals": "^29.7.0",
     "@playwright/test": "^1.55.0",
     "@swc/cli": "^0.7.9",

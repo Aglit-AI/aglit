@@ -13,7 +13,7 @@
  */
 
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
-import { TestHarness, TestAgent } from '../../../../../../testing/tool-test-harness';
+import { TestHarness, TestAgent } from '@aglit-ai/testing';
 
 // ============================================================================
 // Configuration

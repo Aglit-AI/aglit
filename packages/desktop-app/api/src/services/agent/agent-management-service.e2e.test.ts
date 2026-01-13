@@ -11,7 +11,7 @@
  *   npx tsx packages/desktop-app/api/src/services/agent/agent-management-service.e2e.test.ts
  */
 
-import { TestHarness } from '../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 

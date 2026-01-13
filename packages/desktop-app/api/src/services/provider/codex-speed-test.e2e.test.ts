@@ -7,7 +7,7 @@
  *   npx tsx packages/desktop-app/api/src/services/provider/codex-speed-test.e2e.test.ts
  */
 
-import { TestHarness } from '../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 
@@ -153,7 +153,9 @@ async function main() {
     if (codex && fastest.provider !== 'codex') {
       const speedup = (codex.totalTime / fastest.totalTime).toFixed(2);
       console.log(`\n💡 Codex is ${speedup}x slower than ${fastest.provider}`);
-      console.log(`   Potential time savings: ${codex.totalTime - fastest.totalTime}ms per request`);
+      console.log(
+        `   Potential time savings: ${codex.totalTime - fastest.totalTime}ms per request`
+      );
     }
   }
 

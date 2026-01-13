@@ -8,7 +8,7 @@
  *   npx tsx packages/web-and-app-tools/src/custom-tools.e2e.test.ts
  */
 
-import { TestHarness } from '@aglit-ai/types/testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 
@@ -34,11 +34,7 @@ function parseToolResultJson(result: { rawResult?: any; response: string }): any
 }
 
 async function getCustomToolsList(): Promise<any[] | null> {
-  const result = await harness.executeCustomTool(
-    'p1_custom',
-    { action: 'describe' },
-    'root-agent'
-  );
+  const result = await harness.executeCustomTool('p1_custom', { action: 'describe' }, 'root-agent');
 
   if (!result.success) {
     console.error('❌ Describe action failed:', result.error);

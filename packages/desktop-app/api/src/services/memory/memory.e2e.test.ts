@@ -13,10 +13,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/memory/memory.e2e.test.ts --runInBand
  */
 
-import {
-  TestHarness,
-  ToolExecutionResult,
-} from '../../testing/tool-test-harness';
+import { TestHarness, ToolExecutionResult } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 120000;
 

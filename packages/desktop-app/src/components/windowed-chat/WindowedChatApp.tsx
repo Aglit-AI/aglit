@@ -13,7 +13,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { useVoiceSessionStore } from '../../stores/voiceSessionStore';
 import { sseSubscriptionManager } from '../../hooks/internal/sseSubscriptionManager';
 import { ChatDialog } from '../chat/dialog/ChatDialog';
 import type { ChatUIMode } from '../chat/dialog/types';
@@ -57,17 +56,14 @@ export function WindowedChatApp() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [mode, setMode] = useState<ChatUIMode>('voice');
   const [modeInitialized, setModeInitialized] = useState(false); // Track if mode came from onInit
+  const modeInitializedRef = useRef(false);
   const [examplePhraseTagFilter, setExamplePhraseTagFilter] = useState<
     string | string[] | undefined
   >();
   const [skipIntroPhrase, setSkipIntroPhrase] = useState(false);
   const [summonMessage, setSummonMessage] = useState<string | undefined>();
-  const summonMessageDispatchedRef = useRef(false);
   const sessionIdGeneratedRef = useRef(false); // Track if we've already generated a session ID
   const [initCounter, setInitCounter] = useState(0); // Counter to force ChatDialog remount on every init
-
-  // Get store action to queue wake word message
-  const queueWakeWordMessage = useVoiceSessionStore(state => state.queueWakeWordMessage);
 
   useEffect(() => {
     // Ensure overlay connects to SSE when main window is closed or not syncing.
@@ -76,17 +72,6 @@ export function WindowedChatApp() {
       unsubscribe();
     };
   }, []);
-
-  // Set the pending wake word message in the store when we have both sessionId and summonMessage
-  // This triggers the existing dispatch logic in ChatDialog
-  useEffect(() => {
-    if (!sessionId || !summonMessage || summonMessageDispatchedRef.current) {
-      return;
-    }
-    summonMessageDispatchedRef.current = true;
-    console.log('[WindowedChat] Queueing wake word message for session', sessionId, ':', summonMessage);
-    queueWakeWordMessage(sessionId, summonMessage);
-  }, [sessionId, summonMessage, queueWakeWordMessage]);
 
   // Handle minimize (X button minimizes to dock instead of closing)
   const handleMinimize = useCallback(() => {
@@ -139,8 +124,9 @@ export function WindowedChatApp() {
       });
 
       // Reset all refs for fresh session (handles preloaded window reuse)
-      summonMessageDispatchedRef.current = false;
       sessionIdGeneratedRef.current = false;
+      modeInitializedRef.current = false;
+      setModeInitialized(false);
 
       // Always increment counter to force ChatDialog remount on every init
       // This ensures fresh state when window is reused from preload pool
@@ -167,6 +153,7 @@ export function WindowedChatApp() {
       if (state.mode) {
         setMode(state.mode);
         setModeInitialized(true);
+        modeInitializedRef.current = true;
       }
 
       // Always reset these states - don't retain from previous window use
@@ -209,7 +196,12 @@ export function WindowedChatApp() {
         // If we have a summon message but no session ID, generate one immediately
         // Use ref to prevent race condition between onInit and getState generating different UUIDs
         let effectiveSessionId = state.sessionId;
-        if (!effectiveSessionId && state.summonMessage && state.agentId && !sessionIdGeneratedRef.current) {
+        if (
+          !effectiveSessionId &&
+          state.summonMessage &&
+          state.agentId &&
+          !sessionIdGeneratedRef.current
+        ) {
           sessionIdGeneratedRef.current = true;
           effectiveSessionId = crypto.randomUUID();
           console.log(
@@ -223,6 +215,13 @@ export function WindowedChatApp() {
 
       // Don't set mode here - only use onInit for mode to avoid race condition
       // where getState returns focused window's mode instead of this window's mode
+      if (!modeInitializedRef.current && (state.isActive || state.agentId)) {
+        if (state.mode) {
+          setMode(state.mode);
+        }
+        setModeInitialized(true);
+        modeInitializedRef.current = true;
+      }
 
       // For other values, also only set if not already set
       setExamplePhraseTagFilter(prev => prev ?? state.examplePhraseTagFilter);
@@ -234,9 +233,6 @@ export function WindowedChatApp() {
             console.log('[WindowedChat] getState: summonMessage already set by onInit, skipping');
             return prev;
           }
-          // Reset dispatch ref when receiving a new summon message via getState
-          // This handles preloaded window reuse where ref might still be true from previous summon
-          summonMessageDispatchedRef.current = false;
           sessionIdGeneratedRef.current = false;
           return state.summonMessage;
         });

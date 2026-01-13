@@ -7,7 +7,7 @@
  *   - Dev server running (pnpm run dev)
  */
 
-import { TestHarness } from '@aglit-ai/types/testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 

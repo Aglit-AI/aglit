@@ -9,7 +9,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/desktop-metadata.e2e.test.ts --runInBand
  */
 
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-desktop-metadata';
@@ -37,11 +37,7 @@ describe('Desktop metadata tools E2E', () => {
         name: 'Desktop Metadata Test Agent',
         shortDescription: 'Test agent for desktop metadata tools',
         provider: 'claude',
-        toolIds: [
-          'p1_desktop',
-          'p1_desktop',
-          'p1_desktop',
-        ],
+        toolIds: ['p1_desktop', 'p1_desktop', 'p1_desktop'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -56,51 +52,48 @@ describe('Desktop metadata tools E2E', () => {
     }
   });
 
-  it('lists open apps and fetches menu structure for TextEdit', async () => {
-    if (!serverAvailable || !agentId) return;
+  it(
+    'lists open apps and fetches menu structure for TextEdit',
+    async () => {
+      if (!serverAvailable || !agentId) return;
 
-    const sessionId = `desktop-metadata-${Date.now().toString(36)}`;
+      const sessionId = `desktop-metadata-${Date.now().toString(36)}`;
 
-    await harness.executeTool(
-      'p1_desktop',
-      { action: 'open', appId: TEXTEDIT_APP_ID },
-      agentId,
-      { sessionId }
-    );
+      await harness.executeTool('p1_desktop', { action: 'open', appId: TEXTEDIT_APP_ID }, agentId, {
+        sessionId,
+      });
 
-    await sleep(1500);
+      await sleep(1500);
 
-    const listResult = await harness.executeTool(
-      'p1_desktop',
-      { action: 'list' },
-      agentId,
-      { sessionId }
-    );
-    expect(listResult.success).toBe(true);
+      const listResult = await harness.executeTool('p1_desktop', { action: 'list' }, agentId, {
+        sessionId,
+      });
+      expect(listResult.success).toBe(true);
 
-    const applications = listResult.rawResult?._meta?.result?.applications ?? [];
-    const hasTextEdit = applications.some(
-      (app: any) =>
-        typeof app?.name === 'string' && app.name.toLowerCase().includes('textedit')
-    );
-    expect(hasTextEdit).toBe(true);
+      const applications = listResult.rawResult?._meta?.result?.applications ?? [];
+      const hasTextEdit = applications.some(
+        (app: any) => typeof app?.name === 'string' && app.name.toLowerCase().includes('textedit')
+      );
+      expect(hasTextEdit).toBe(true);
 
-    const menuResult = await harness.executeTool(
-      'p1_desktop',
-      { action: 'get_menu', appId: TEXTEDIT_APP_ID, maxDepth: 2 },
-      agentId,
-      { sessionId }
-    );
-    expect(menuResult.success).toBe(true);
+      const menuResult = await harness.executeTool(
+        'p1_desktop',
+        { action: 'get_menu', appId: TEXTEDIT_APP_ID, maxDepth: 2 },
+        agentId,
+        { sessionId }
+      );
+      expect(menuResult.success).toBe(true);
 
-    const menu = menuResult.rawResult?._meta?.result?.menuStructure ?? [];
-    expect(menu.length).toBeGreaterThan(0);
+      const menu = menuResult.rawResult?._meta?.result?.menuStructure ?? [];
+      expect(menu.length).toBeGreaterThan(0);
 
-    await harness.executeTool(
-      'p1_desktop',
-      { action: 'close', appId: TEXTEDIT_APP_ID },
-      agentId,
-      { sessionId }
-    );
-  }, TEST_TIMEOUT_MS);
+      await harness.executeTool(
+        'p1_desktop',
+        { action: 'close', appId: TEXTEDIT_APP_ID },
+        agentId,
+        { sessionId }
+      );
+    },
+    TEST_TIMEOUT_MS
+  );
 });

@@ -1,4 +1,4 @@
-import { TestHarness } from '../../../../../testing/tool-test-harness';
+import { TestHarness } from '@aglit-ai/testing';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
