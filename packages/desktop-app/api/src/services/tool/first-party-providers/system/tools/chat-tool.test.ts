@@ -49,7 +49,10 @@ jest.mock('tsyringe', () => ({
       if (token?.name === 'PendingUserMessageService' || token === 'PendingUserMessageService') {
         return mockPendingUserMessageService;
       }
-      if (token?.name === 'LiveStreamControllerService' || token === 'LiveStreamControllerService') {
+      if (
+        token?.name === 'LiveStreamControllerService' ||
+        token === 'LiveStreamControllerService'
+      ) {
         return {
           getStreamState: jest.fn(() => ({})),
           publishEvent: jest.fn().mockResolvedValue(undefined),
@@ -83,7 +86,9 @@ jest.mock('../../../../agent/default-agent-service', () => ({
 // Mock system-settings-service
 jest.mock('../../../../system-settings-service', () => ({
   SystemSettingsService: class {
-    getSettings() { return {}; }
+    getSettings() {
+      return {};
+    }
     updateSettings() {}
   },
 }));
@@ -132,7 +137,8 @@ jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   invokeSessionHidden: (...args: unknown[]) => mockInvokeSessionHidden(...args),
   invokeSession: jest.fn().mockResolvedValue(true),
   subscribeToGlobalSessionEvents: (subscriber: any) => globalSessionSubscribers.add(subscriber),
-  unsubscribeFromGlobalSessionEvents: (subscriber: any) => globalSessionSubscribers.delete(subscriber),
+  unsubscribeFromGlobalSessionEvents: (subscriber: any) =>
+    globalSessionSubscribers.delete(subscriber),
   setSessionAutoApproveTools: jest.fn().mockResolvedValue(undefined),
   ChatOrchestratorService: class {
     invokeSession = jest.fn();
@@ -178,9 +184,18 @@ jest.mock('ws', () => {
       }
       if (parsed?.type === 'config') {
         setTimeout(() => {
-          this.emit('message', JSON.stringify({ type: 'transcription', text: 'Play black pink at Coachella on Youtube' }));
+          this.emit(
+            'message',
+            JSON.stringify({
+              type: 'transcription',
+              text: 'Play black pink at Coachella on Youtube',
+            })
+          );
           this.emit('message', JSON.stringify({ type: 'llm_start' }));
-          this.emit('message', JSON.stringify({ type: 'llm_end', text: 'Playing Blackpink at Coachella on YouTube.' }));
+          this.emit(
+            'message',
+            JSON.stringify({ type: 'llm_end', text: 'Playing Blackpink at Coachella on YouTube.' })
+          );
           this.emit('message', JSON.stringify({ type: 'tts_start', format: 'wav' }));
           this.emit('message', Buffer.from(buildTestWavBuffer()));
           this.emit('message', JSON.stringify({ type: 'tts_end', format: 'wav' }));
@@ -352,9 +367,7 @@ describe('ChatTool', () => {
 
       // Verify response
       expect(result.isError).toBe(false);
-      expect(result.content).toEqual([
-        { type: 'text', text: 'This is the LLM response' },
-      ]);
+      expect(result.content).toEqual([{ type: 'text', text: 'This is the LLM response' }]);
       expect((result as any)._meta?.hidden).toBe(true);
     });
 
@@ -493,6 +506,51 @@ describe('ChatTool', () => {
     });
   });
 
+  describe('send_message follow-up', () => {
+    it('should invoke provider using existing session_id', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      const { loadConversationHistory } = await import('./chat-history-service');
+
+      const loadHistoryMock = loadConversationHistory as jest.Mock;
+      const previousLoadHistoryImpl = loadHistoryMock.getMockImplementation();
+      loadHistoryMock.mockReturnValue([{ role: 'assistant', content: 'Follow-up response.' }]);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('followup-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Follow up message',
+          session_id: 'followup-session',
+          agent_id: 'test-agent',
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'followup-session',
+          suppressUserMessageLog: true,
+          recordUserMessage: false,
+          isSubInvocation: true,
+        })
+      );
+      expect(result.isError).toBe(false);
+
+      loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+  });
+
   describe('send_message await_final_message', () => {
     it('should wait for session_finalized and return final message', async () => {
       jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-123');
@@ -532,10 +590,9 @@ describe('ChatTool', () => {
 
   describe('action routing', () => {
     it('should require action parameter', async () => {
-      const result: CallToolResult = await chatTool.execute(
-        { message: 'Test' } as any,
-        { agentId: 'test-agent' }
-      );
+      const result: CallToolResult = await chatTool.execute({ message: 'Test' } as any, {
+        agentId: 'test-agent',
+      });
 
       expect(result.isError).toBe(true);
       expect(result.content[0]).toMatchObject({
@@ -545,10 +602,9 @@ describe('ChatTool', () => {
     });
 
     it('should require message for send_message action', async () => {
-      const result: CallToolResult = await chatTool.execute(
-        { action: 'send_message' } as any,
-        { agentId: 'test-agent' }
-      );
+      const result: CallToolResult = await chatTool.execute({ action: 'send_message' } as any, {
+        agentId: 'test-agent',
+      });
 
       expect(result.isError).toBe(true);
       expect(result.content[0]).toMatchObject({

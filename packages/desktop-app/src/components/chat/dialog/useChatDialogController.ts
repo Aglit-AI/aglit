@@ -85,6 +85,26 @@ const BORDER_DRAWING_TOOLS = new Set([
   'p1_browser_navigate',
 ]);
 const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 15 * 60 * 1000;
+const normalizeProviderSettings = (settings?: ProviderModelSettings | null) => ({
+  chatProvider: settings?.chatProvider ?? null,
+  chatModel: settings?.chatModel ?? null,
+  visionProvider: settings?.visionProvider ?? null,
+  visionModel: settings?.visionModel ?? null,
+});
+
+const areProviderSettingsEqual = (
+  left?: ProviderModelSettings | null,
+  right?: ProviderModelSettings | null
+) => {
+  const a = normalizeProviderSettings(left);
+  const b = normalizeProviderSettings(right);
+  return (
+    a.chatProvider === b.chatProvider &&
+    a.chatModel === b.chatModel &&
+    a.visionProvider === b.visionProvider &&
+    a.visionModel === b.visionModel
+  );
+};
 
 type PendingStreamPayload = {
   message: string;
@@ -4207,6 +4227,7 @@ export function useChatDialogController({
           role?: string;
           content?: unknown;
           timestamp?: string | number;
+          isReasoning?: boolean;
         };
         const rawContent = message.content;
         const rawRole = typeof message.role === 'string' ? message.role.toLowerCase() : 'assistant';
@@ -4306,6 +4327,11 @@ export function useChatDialogController({
           role: normalizedRole,
           content: normalizedContent,
           timestamp: message.timestamp ? new Date(message.timestamp) : new Date(),
+          // Preserve reasoning flag for thought bubble display
+          ...(message.isReasoning && {
+            messageType: 'thought' as const,
+            metadata: { isReasoning: true },
+          }),
         };
 
         // Check sessionEventsRef for duplicates (more reliable than React state)
@@ -5262,9 +5288,17 @@ export function useChatDialogController({
     // Check if shared store has more messages than our local session
     const localMessageCount = currentSession?.messages?.length ?? 0;
     const sharedMessageCount = sharedConversation.messages?.length ?? 0;
+    const providerSettingsChanged = !areProviderSettingsEqual(
+      sharedConversation.sessionContext?.providerSettings,
+      currentSession?.sessionContext?.providerSettings
+    );
 
-    // Only sync if shared has more data, or we have no local session
-    if (sharedMessageCount <= localMessageCount && currentSession?.id === targetSessionId) {
+    // Only sync if shared has more data, provider settings changed, or we have no local session
+    if (
+      sharedMessageCount <= localMessageCount &&
+      !providerSettingsChanged &&
+      currentSession?.id === targetSessionId
+    ) {
       return;
     }
 

@@ -13,6 +13,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { RegisteredEndpoint, EndpointHeader } from '@aglit-ai/types';
 
+const CUSTOM_TTS_TIMEOUT_MS = 7000;
+
 export interface CustomTTSRequest {
   text: string;
   modelId?: string;
@@ -96,61 +98,76 @@ export async function speakWithCustomEndpoint(
   console.log(`🎤 [Custom TTS] URL: ${synthesizeUrl}`);
 
   try {
-    const response = await fetch(synthesizeUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(requestBody),
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), CUSTOM_TTS_TIMEOUT_MS);
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Custom TTS endpoint returned ${response.status}: ${errorText}`);
-    }
+    try {
+      const response = await fetch(synthesizeUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
 
-    const contentType = response.headers.get('Content-Type') || '';
-
-    // Determine output path
-    const finalOutputPath = outputPath || generateTempAudioPath();
-
-    if (contentType.includes('audio/')) {
-      // Raw audio response - save directly
-      const audioBuffer = Buffer.from(await response.arrayBuffer());
-      await fs.promises.writeFile(finalOutputPath, audioBuffer);
-
-      console.log(
-        `🎤 [Custom TTS] Saved raw audio: ${finalOutputPath} (${audioBuffer.length} bytes)`
-      );
-
-      return {
-        path: finalOutputPath,
-        durationMs: estimateDurationFromBuffer(audioBuffer),
-        characterCount: text.length,
-      };
-    } else if (contentType.includes('application/json')) {
-      // JSON response with base64 audio
-      const data: CustomTTSResponse = await response.json();
-
-      if (!data.audio) {
-        throw new Error('Custom TTS response missing audio field');
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Custom TTS endpoint returned ${response.status}: ${errorText}`);
       }
 
-      const audioBuffer = Buffer.from(data.audio, 'base64');
-      await fs.promises.writeFile(finalOutputPath, audioBuffer);
+      const contentType = response.headers.get('Content-Type') || '';
 
-      console.log(
-        `🎤 [Custom TTS] Saved audio: ${finalOutputPath} (${data.durationMs}ms, ${data.characterCount} chars)`
-      );
+      // Determine output path
+      const finalOutputPath = outputPath || generateTempAudioPath();
 
-      return {
-        path: finalOutputPath,
-        durationMs: data.durationMs,
-        characterCount: data.characterCount,
-      };
-    } else {
-      throw new Error(`Unexpected Content-Type from custom TTS: ${contentType}`);
+      if (contentType.includes('audio/')) {
+        // Raw audio response - save directly
+        const audioBuffer = Buffer.from(await response.arrayBuffer());
+        await fs.promises.writeFile(finalOutputPath, audioBuffer);
+
+        console.log(
+          `🎤 [Custom TTS] Saved raw audio: ${finalOutputPath} (${audioBuffer.length} bytes)`
+        );
+
+        return {
+          path: finalOutputPath,
+          durationMs: estimateDurationFromBuffer(audioBuffer),
+          characterCount: text.length,
+        };
+      } else if (contentType.includes('application/json')) {
+        // JSON response with base64 audio
+        const data: CustomTTSResponse = await response.json();
+
+        if (!data.audio) {
+          throw new Error('Custom TTS response missing audio field');
+        }
+
+        const audioBuffer = Buffer.from(data.audio, 'base64');
+        await fs.promises.writeFile(finalOutputPath, audioBuffer);
+
+        console.log(
+          `🎤 [Custom TTS] Saved audio: ${finalOutputPath} (${data.durationMs}ms, ${data.characterCount} chars)`
+        );
+
+        return {
+          path: finalOutputPath,
+          durationMs: data.durationMs,
+          characterCount: data.characterCount,
+        };
+      } else {
+        throw new Error(`Unexpected Content-Type from custom TTS: ${contentType}`);
+      }
+    } finally {
+      clearTimeout(timeout);
     }
   } catch (error) {
-    console.error(`❌ [Custom TTS] Error:`, error);
+    if (error instanceof Error && error.name === 'AbortError') {
+      const timeoutError = new Error(
+        `Custom TTS request timed out after ${CUSTOM_TTS_TIMEOUT_MS}ms`
+      );
+      console.error('❌ [Custom TTS] Error:', timeoutError);
+      throw timeoutError;
+    }
+    console.error('❌ [Custom TTS] Error:', error);
     throw error;
   }
 }

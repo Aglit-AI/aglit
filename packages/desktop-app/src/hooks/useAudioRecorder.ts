@@ -46,6 +46,7 @@ export interface VoiceEvent {
     | 'llm_start'
     | 'llm_chunk'
     | 'llm_end'
+    | 'reasoning_text'
     | 'tts_start'
     | 'tts_end'
     | 'interrupt'
@@ -689,6 +690,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             }
             break;
 
+          case 'reasoning_text':
+            // Forward reasoning text through onEvent for thought bubble display
+            onEvent?.({ type: 'reasoning_text', text: msg.text, timestamp: msg.timestamp });
+            break;
+
           case 'tts_start':
             // Track WebSocket TTS playback separately from file-based TTS
             // This is critical for avatar animations and thinking state
@@ -1048,12 +1054,13 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         if (isTTSPlayingRef.current) {
           const timeSinceTTSStart = now - ttsStartTimeRef.current;
           const baseline = ttsNoiseFloorRef.current;
-          const baselineBargeThreshold = Math.max(BARGE_IN_MIN_ENERGY, baseline + BARGE_IN_NOISE_MARGIN);
+          const baselineBargeThreshold = Math.max(
+            BARGE_IN_MIN_ENERGY,
+            baseline + BARGE_IN_NOISE_MARGIN
+          );
           if (energy <= baselineBargeThreshold + TTS_NOISE_FLOOR_HEADROOM) {
             const blended =
-              baseline === 0
-                ? energy
-                : baseline + (energy - baseline) * TTS_NOISE_FLOOR_ALPHA;
+              baseline === 0 ? energy : baseline + (energy - baseline) * TTS_NOISE_FLOOR_ALPHA;
             ttsNoiseFloorRef.current = blended;
           }
           const updatedBaseline = ttsNoiseFloorRef.current;
@@ -1272,9 +1279,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
               );
               if (energy <= baselineBargeThreshold + TTS_NOISE_FLOOR_HEADROOM) {
                 const blended =
-                  baseline === 0
-                    ? energy
-                    : baseline + (energy - baseline) * TTS_NOISE_FLOOR_ALPHA;
+                  baseline === 0 ? energy : baseline + (energy - baseline) * TTS_NOISE_FLOOR_ALPHA;
                 ttsNoiseFloorRef.current = blended;
               }
               const updatedBaseline = ttsNoiseFloorRef.current;

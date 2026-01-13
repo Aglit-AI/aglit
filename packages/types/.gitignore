@@ -1,0 +1,11 @@
+# Compiled output - should be in dist/, not src/
+src/**/*.js
+src/**/*.d.ts
+src/**/*.js.map
+src/**/*.d.ts.map
+
+# Build output
+dist/
+
+# TypeScript incremental build info
+*.tsbuildinfo

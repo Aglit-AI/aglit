@@ -76,6 +76,20 @@ const LOCAL_OVERRIDES = {
 const RESET = '\x1b[0m';
 const YELLOW = '\x1b[33m';
 const GREEN = '\x1b[32m';
+const CYAN = '\x1b[36m';
+
+function ensureChatDist() {
+  const chatDistDir = path.resolve(__dirname, '..', '..', 'chat-dist');
+  if (fs.existsSync(chatDistDir)) {
+    return;
+  }
+
+  fs.mkdirSync(chatDistDir, { recursive: true });
+  const placeholder =
+    '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>';
+  fs.writeFileSync(path.join(chatDistDir, 'index.html'), placeholder, 'utf8');
+  console.log(`${CYAN}Created placeholder chat-dist at ${chatDistDir}${RESET}`);
+}
 
 function loadEnvFile(envFileName) {
   const envPath = path.resolve(__dirname, '..', '..', envFileName);
@@ -125,6 +139,8 @@ function loadEnvironment() {
     console.log(`${YELLOW}Warning: No .env.development found${RESET}`);
   }
 }
+
+ensureChatDist();
 
 function prefixOutput(prefix, color, stream) {
   let buffer = '';

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
+import type { ProviderModelSettings } from '@aglit-ai/types';
 import { Bot, Maximize2, Mic, MicOff, Settings, Volume2 } from 'lucide-react';
 
 import type { ApiAgent } from '../../../types/api';
@@ -211,7 +212,7 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
             </button>
           ) : null}
           {/* Voice controls - only shown when voice mode handlers are provided */}
-          {(onVoiceVolumeChange || onMicClick) ? (
+          {onVoiceVolumeChange || onMicClick ? (
             <div className="flex items-center gap-1">
               {onVoiceVolumeChange ? (
                 <div className="relative" ref={volumeRef}>
@@ -292,6 +293,10 @@ type SettingsHandlerProps = {
   onAutoApproveChange?: (value: boolean) => void;
   onAgentViewUserActionsChange?: (value: boolean) => void;
   onShowHiddenMessagesChange?: (value: boolean) => void;
+  sessionProviderSettings?: ProviderModelSettings | null;
+  onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
+  providerSettingsDisabled?: boolean;
+  providerSettingsDisabledReason?: string;
 };
 
 type ChatDialogHeaderProps = Omit<
@@ -375,7 +380,9 @@ export function ChatDialogHeader({
         variant={variant}
         onBack={onBack ?? undefined}
         chatTitle={chatTitle}
-        onOpenSettings={externalOpenSettings ?? (allowSessionActions ? handleOpenSettings : undefined)}
+        onOpenSettings={
+          externalOpenSettings ?? (allowSessionActions ? handleOpenSettings : undefined)
+        }
         onExpand={onExpand}
         isMicMuted={isMicMuted}
         onMicClick={onMicClick}
@@ -407,6 +414,10 @@ export function ChatDialogHeader({
         onAutoApproveChange={settingsHandlers?.onAutoApproveChange}
         onAgentViewUserActionsChange={settingsHandlers?.onAgentViewUserActionsChange}
         onShowHiddenMessagesChange={settingsHandlers?.onShowHiddenMessagesChange}
+        sessionProviderSettings={settingsHandlers?.sessionProviderSettings}
+        onProviderSettingsChange={settingsHandlers?.onProviderSettingsChange}
+        providerSettingsDisabled={settingsHandlers?.providerSettingsDisabled}
+        providerSettingsDisabledReason={settingsHandlers?.providerSettingsDisabledReason}
       />
     </>
   );

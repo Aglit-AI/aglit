@@ -2263,6 +2263,8 @@ components:
           type: boolean
         interactiveLearningDiarizationEnabled:
           type: boolean
+        showHiddenChats:
+          type: boolean
         notifications:
           type: object
           additionalProperties: true

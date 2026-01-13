@@ -19,6 +19,7 @@ type ProviderSettings = ProviderModelSettings & {
   wakeWordSummonEnabled?: boolean;
   interactiveLearningEnabled?: boolean;
   interactiveLearningDiarizationEnabled?: boolean;
+  showHiddenChats?: boolean;
 };
 
 const DEFAULT_PROVIDER: Provider = 'gemini';
@@ -89,10 +90,10 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         typeof providerSettings?.chatModel === 'string' &&
         providerSettings.chatModel.trim().length > 0
           ? providerSettings.chatModel.trim()
-          : (typeof response.settings.chatModel === 'string' &&
-            response.settings.chatModel.trim().length > 0
-              ? response.settings.chatModel.trim()
-              : null);
+          : typeof response.settings.chatModel === 'string' &&
+              response.settings.chatModel.trim().length > 0
+            ? response.settings.chatModel.trim()
+            : null;
       const avatarModel =
         typeof providerSettings?.avatarModel === 'string' &&
         providerSettings.avatarModel.trim().length > 0
@@ -112,10 +113,10 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         typeof providerSettings?.visionModel === 'string' &&
         providerSettings.visionModel.trim().length > 0
           ? providerSettings.visionModel.trim()
-          : (typeof response.settings.visionModel === 'string' &&
-            response.settings.visionModel.trim().length > 0
-              ? response.settings.visionModel.trim()
-              : null);
+          : typeof response.settings.visionModel === 'string' &&
+              response.settings.visionModel.trim().length > 0
+            ? response.settings.visionModel.trim()
+            : null;
 
       if (lastProvider && normalized !== lastProvider) {
         model = null;
@@ -156,10 +157,10 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
           : 'all';
       const proactiveAgentModeEnabled = response.settings.proactiveAgentModeEnabled === true;
       const wakeWordSummonEnabled = response.settings.wakeWordSummonEnabled === true;
-      const interactiveLearningEnabled =
-        response.settings.interactiveLearningEnabled === true;
+      const interactiveLearningEnabled = response.settings.interactiveLearningEnabled === true;
       const interactiveLearningDiarizationEnabled =
         response.settings.interactiveLearningDiarizationEnabled === true;
+      const showHiddenChats = response.settings.showHiddenChats === true;
 
       return {
         chatProvider: normalized,
@@ -173,6 +174,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         wakeWordSummonEnabled,
         interactiveLearningEnabled,
         interactiveLearningDiarizationEnabled,
+        showHiddenChats,
       };
     }
   } catch (error) {
@@ -189,5 +191,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     wakeWordSummonEnabled: false,
     interactiveLearningEnabled: false,
     interactiveLearningDiarizationEnabled: false,
+    showHiddenChats: false,
   };
 }

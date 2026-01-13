@@ -1,4 +1,4 @@
-const { cpSync, rmSync, existsSync } = require('fs');
+const { cpSync, rmSync, existsSync, statSync } = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
@@ -9,7 +9,7 @@ const shouldSkipBuild = process.env.AGLIT_SKIP_DESKTOP_CHAT_BUILD === '1';
 
 function getFileMtime(filePath) {
   try {
-    return fs.statSync(filePath).mtimeMs;
+    return statSync(filePath).mtimeMs;
   } catch {
     return 0;
   }

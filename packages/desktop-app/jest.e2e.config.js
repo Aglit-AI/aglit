@@ -19,6 +19,7 @@ module.exports = {
   ],
   coverageDirectory: 'coverage-e2e',
   coverageProvider: 'v8',
+  maxWorkers: 3,
   testPathIgnorePatterns: [
     '/node_modules/',
     '<rootDir>/api/src/services/remote/remote-chat-session-continuation.e2e.test.ts',

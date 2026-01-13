@@ -55,6 +55,11 @@ export interface SystemSettings {
    * Default: false
    */
   interactiveLearningDiarizationEnabled?: boolean;
+  /**
+   * When enabled, hidden/ephemeral chats appear in session history.
+   * Default: false
+   */
+  showHiddenChats?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   updatedAt?: string;
@@ -75,9 +80,7 @@ export class SystemSettingsService {
    * Get all system settings - always reads fresh from disk
    */
   async getSettings(): Promise<SystemSettings> {
-    return (
-      (await this.storageManager.get<SystemSettings>('systemSettings', 'settings')) || {}
-    );
+    return (await this.storageManager.get<SystemSettings>('systemSettings', 'settings')) || {};
   }
 
   /**
@@ -203,6 +206,15 @@ export class SystemSettingsService {
    */
   async isInteractiveLearningDiarizationEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('interactiveLearningDiarizationEnabled');
+    return setting === true;
+  }
+
+  /**
+   * Check if hidden chats should be shown in history.
+   * Default: false
+   */
+  async isShowHiddenChatsEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('showHiddenChats');
     return setting === true;
   }
 

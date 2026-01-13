@@ -68,7 +68,9 @@ export const CHAT_MODE_PARAM_VALUES = ['text', 'voice', 'chat', 'speak'] as cons
  * Normalize a chat mode parameter to the canonical ChatUIMode.
  * 'speak' -> 'voice', 'chat' -> 'text'
  */
-export function normalizeChatModeParam(mode: ChatModeParam | string | null | undefined): ChatUIMode | null {
+export function normalizeChatModeParam(
+  mode: ChatModeParam | string | null | undefined
+): ChatUIMode | null {
   if (mode === 'voice' || mode === 'speak') {
     return 'voice';
   }
@@ -580,6 +582,7 @@ export interface SessionHistoryQuery {
   sortOrder?: 'asc' | 'desc';
   includeMessages?: boolean; // Whether to include full message history
   includeToolExecutions?: boolean; // Whether to include tool execution details
+  includeHidden?: boolean; // Include hidden/ephemeral sessions and agents
 }
 
 /**

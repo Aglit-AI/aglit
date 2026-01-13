@@ -2,7 +2,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { WebSocket } from 'ws';
 
-import { AgentConfig, CallToolResult, P1ChatInput, Provider } from '@aglit-ai/types';
+import {
+  AgentConfig,
+  CallToolResult,
+  normalizeProviderInput,
+  P1ChatInput,
+  Provider,
+  ProviderModelSettings,
+} from '@aglit-ai/types';
 
 // Extract variant types from discriminated union
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
@@ -26,7 +33,8 @@ type ChatAction =
   | 'refresh'
   | 'errors'
   | 'set_agent_mode'
-  | 'set_voice_mode';
+  | 'set_voice_mode'
+  | 'set_provider_settings';
 
 // History actions delegated to ChatHistoryTool
 type HistoryAction =
@@ -51,6 +59,7 @@ import { SessionManager } from '../../../../core/session-manager';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import {
   ChatOrchestratorService,
+  isSessionActive,
   invokeSession,
   subscribeToGlobalSessionEvents,
   unsubscribeFromGlobalSessionEvents,
@@ -61,6 +70,7 @@ import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-t
 import { inferMimeTypeFromPath, normalizeInputPath } from '../../file/file-tool-service';
 import {
   updateSessionAgentMode,
+  updateSessionProviderSettings,
   updateSessionVoiceMode,
 } from '../../../../chat/chat-history-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
@@ -142,6 +152,15 @@ export class ChatTool extends ChatInvocationTool {
           args as { sessionId?: string; agentId?: string; voiceMode?: boolean },
           context
         );
+      case 'set_provider_settings':
+        return this.setProviderSettings(
+          args as {
+            sessionId?: string;
+            agentId?: string;
+            providerSettings?: ProviderModelSettings | null;
+          },
+          context
+        );
 
       // History actions delegated to ChatHistoryTool
       case 'list':
@@ -209,7 +228,8 @@ export class ChatTool extends ChatInvocationTool {
   ): Promise<CallToolResult> {
     const hasAudioPath = this.isAudioSendMessage(args);
     const hasMessage = this.isTextSendMessage(args);
-    const awaitFinalMessage = (args as { await_final_message?: boolean }).await_final_message === true;
+    const awaitFinalMessage =
+      (args as { await_final_message?: boolean }).await_final_message === true;
     if (!hasMessage && !hasAudioPath) {
       return this.createErrorResult('message or audio_path is required for send_message action.');
     }
@@ -245,7 +265,14 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     if (hasAudioPath) {
-      return this.sendAudioMessage(args, agentId, agentConfig, provider, context, awaitFinalMessage);
+      return this.sendAudioMessage(
+        args,
+        agentId,
+        agentConfig,
+        provider,
+        context,
+        awaitFinalMessage
+      );
     }
 
     // If session_id exists, this is a follow-up; otherwise create new session
@@ -304,15 +331,16 @@ export class ChatTool extends ChatInvocationTool {
       sessionPath = created.sessionPath;
 
       const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
-      const normalizedSessionContext =
-        sessionContextValue.length > 0 ? sessionContextValue : null;
+      const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
       const visionProviderForSession =
         agentConfig.providerSettings?.visionProvider ??
         agentConfig.providerSettings?.chatProvider ??
         provider ??
         null;
       const visionModelForSession =
-        agentConfig.providerSettings?.visionModel ?? agentConfig.providerSettings?.chatModel ?? null;
+        agentConfig.providerSettings?.visionModel ??
+        agentConfig.providerSettings?.chatModel ??
+        null;
 
       await this.persistSessionContext(
         sessionPath,
@@ -333,15 +361,13 @@ export class ChatTool extends ChatInvocationTool {
     const wakeWords = this.resolveWakeWords(agentConfig, wakeWordOverride);
     const recordConversationAudio =
       this.isAudioSendMessage(args) && args.record_conversation_audio === true;
-    const includeInputAudio =
-      this.isAudioSendMessage(args) && args.include_input_audio === true;
-    const simulateRealtime =
-      !this.isAudioSendMessage(args) || args.simulate_realtime !== false;
+    const includeInputAudio = this.isAudioSendMessage(args) && args.include_input_audio === true;
+    const simulateRealtime = !this.isAudioSendMessage(args) || args.simulate_realtime !== false;
 
     const runSessionId = createdSessionId ?? this.generateSessionId();
     let finalMessage: string | undefined;
-    let finalTimedOut = false;
-    let finalPartials: FinalMessagePartial[] = [];
+    const finalTimedOut = false;
+    const finalPartials: FinalMessagePartial[] = [];
 
     // TODO: awaitFinalizedMessage method is not implemented yet, skipping for now
     const result = await this.runVoiceWebSocketConversation({
@@ -1038,7 +1064,9 @@ export class ChatTool extends ChatInvocationTool {
       return [wakeWordOverride.trim()];
     }
     if (Array.isArray(agentConfig.wakeWords) && agentConfig.wakeWords.length > 0) {
-      return agentConfig.wakeWords.filter(word => typeof word === 'string' && word.trim().length > 0);
+      return agentConfig.wakeWords.filter(
+        word => typeof word === 'string' && word.trim().length > 0
+      );
     }
     const name = agentConfig.name?.trim();
     if (!name) return [];
@@ -1141,7 +1169,8 @@ export class ChatTool extends ChatInvocationTool {
 
     ws.on('message', (data, isBinary) => {
       if (!isBinary) {
-        const text = typeof data === 'string' ? data : Buffer.from(data as ArrayBuffer).toString('utf8');
+        const text =
+          typeof data === 'string' ? data : Buffer.from(data as ArrayBuffer).toString('utf8');
         try {
           const msg = JSON.parse(text);
           if (msg.type === 'transcription') {
@@ -1220,7 +1249,8 @@ export class ChatTool extends ChatInvocationTool {
           undefined,
           fallbackResponse
         );
-        const speed = typeof ttsSpeed === 'number' && Number.isFinite(ttsSpeed) ? ttsSpeed : undefined;
+        const speed =
+          typeof ttsSpeed === 'number' && Number.isFinite(ttsSpeed) ? ttsSpeed : undefined;
         const fallbackPath = path.join(
           path.dirname(audioPath),
           `voice-fallback-${sessionId}-${Date.now()}.wav`
@@ -1305,7 +1335,11 @@ export class ChatTool extends ChatInvocationTool {
       if (!line) continue;
       try {
         const entry = JSON.parse(line) as { role?: string; content?: string };
-        if (entry.role === 'assistant' && typeof entry.content === 'string' && entry.content.trim()) {
+        if (
+          entry.role === 'assistant' &&
+          typeof entry.content === 'string' &&
+          entry.content.trim()
+        ) {
           return entry.content.trim();
         }
       } catch {
@@ -1371,7 +1405,11 @@ export class ChatTool extends ChatInvocationTool {
       const wavBuffer = Buffer.concat(segment.buffers);
       try {
         const parsed = this.readWavPcmFromBuffer(wavBuffer);
-        parsedSegments.push({ startMs: segment.startMs, pcm: parsed.pcm, sampleRate: parsed.sampleRate });
+        parsedSegments.push({
+          startMs: segment.startMs,
+          pcm: parsed.pcm,
+          sampleRate: parsed.sampleRate,
+        });
       } catch {
         // Skip segments we can't decode
       }
@@ -1751,6 +1789,103 @@ export class ChatTool extends ChatInvocationTool {
       const message = error instanceof Error ? error.message : String(error);
       console.error('[ChatTool] Failed to set voice mode:', error);
       return this.createErrorResult(`Failed to set voice mode: ${message}`);
+    }
+  }
+
+  /**
+   * Update provider settings for an existing session (inactive only).
+   */
+  private async setProviderSettings(
+    args: {
+      sessionId?: string;
+      agentId?: string;
+      providerSettings?: ProviderModelSettings | null;
+    },
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId = args.agentId || this.resolveAgentId(undefined, context);
+    if (!agentId) {
+      return this.createErrorResult('Agent ID is required.');
+    }
+
+    const sessionId = this.resolveSessionId(args.sessionId, context);
+    if (!sessionId) {
+      return this.createErrorResult('Session ID is required to set provider settings.');
+    }
+
+    if (isSessionActive(sessionId)) {
+      return this.createErrorResult(
+        'Provider settings can only be updated when the session is inactive.'
+      );
+    }
+
+    const updates = args.providerSettings ?? null;
+    if (!updates || typeof updates !== 'object') {
+      return this.createErrorResult('providerSettings is required.');
+    }
+
+    const normalizedChatProvider =
+      typeof updates.chatProvider === 'string'
+        ? normalizeProviderInput(updates.chatProvider)
+        : (updates.chatProvider ?? null);
+    if (typeof updates.chatProvider === 'string' && !normalizedChatProvider) {
+      return this.createErrorResult(`Unknown chatProvider "${updates.chatProvider}".`);
+    }
+
+    const normalizedVisionProvider =
+      typeof updates.visionProvider === 'string'
+        ? normalizeProviderInput(updates.visionProvider)
+        : (updates.visionProvider ?? null);
+    if (typeof updates.visionProvider === 'string' && !normalizedVisionProvider) {
+      return this.createErrorResult(`Unknown visionProvider "${updates.visionProvider}".`);
+    }
+
+    const normalizeModelValue = (value?: string | null) => {
+      if (typeof value !== 'string') {
+        return value ?? null;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    };
+
+    const cleanedSettings: ProviderModelSettings = {
+      chatProvider: normalizedChatProvider ?? undefined,
+      chatModel: normalizeModelValue(updates.chatModel) ?? undefined,
+      visionProvider: normalizedVisionProvider ?? undefined,
+      visionModel: normalizeModelValue(updates.visionModel) ?? undefined,
+    };
+
+    const sessionPath = path.join(
+      PathManager.getUserDataPath(),
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+
+    if (!this.sessionExists(sessionPath)) {
+      return this.createErrorResult(
+        `Session '${sessionId}' does not exist for agent '${agentId}'.`
+      );
+    }
+
+    try {
+      await updateSessionProviderSettings(sessionPath, cleanedSettings);
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Provider settings updated for session ${sessionId}.`,
+          },
+        ],
+        isError: false,
+        _meta: { sessionId, providerSettings: cleanedSettings },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[ChatTool] Failed to update provider settings:', error);
+      return this.createErrorResult(`Failed to update provider settings: ${message}`);
     }
   }
 

@@ -175,6 +175,9 @@ export * from './message-types';
 
 // Network types removed – prefer local definitions in consumers
 
+// i18n exports (translations, language utilities)
+export * from './i18n';
+
 // Tool execution types from tool-types.ts
 export type {
   AglitToolRequestMeta,

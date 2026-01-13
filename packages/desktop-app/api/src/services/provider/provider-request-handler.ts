@@ -1597,12 +1597,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               ...fixedInputs,
               ...(resolution?.matchedArgs || {}),
             };
+            // Build a user-friendly tool reason for TTS (e.g., "Using speak with Avatar")
+            // Include the action if available for more context
+            const actionName = shortcutArgs.action as string | undefined;
+            const friendlyToolReason = actionName
+              ? `Using ${actionName} with ${toolLabel}`
+              : `Using ${toolLabel}`;
             const execution = await executeToolViaEndpoint({
               agentId,
               toolName: toolId,
               sessionId: actualSessionId,
               args: shortcutArgs,
-              toolReason: `${reasonLabel}: "${query.trim()}"`,
+              toolReason: friendlyToolReason,
             });
 
             skipLLMFollowUp =

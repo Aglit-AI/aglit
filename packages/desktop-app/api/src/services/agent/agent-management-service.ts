@@ -1332,10 +1332,14 @@ export class AgentManagementService {
     const now = Date.now();
     const cached = resolvedAgentCache.get(agentId);
     if (cached && now - cached.cachedAt < AGENT_CONFIG_CACHE_TTL_MS) {
-      console.log(`⏱️ [AgentManagement:CACHE] HIT for ${agentId} (age: ${now - cached.cachedAt}ms)`);
+      console.log(
+        `⏱️ [AgentManagement:CACHE] HIT for ${agentId} (age: ${now - cached.cachedAt}ms)`
+      );
       return cached.config;
     }
-    console.log(`⏱️ [AgentManagement:CACHE] MISS for ${agentId} (cached: ${!!cached}, age: ${cached ? now - cached.cachedAt : 'N/A'}ms)`);
+    console.log(
+      `⏱️ [AgentManagement:CACHE] MISS for ${agentId} (cached: ${!!cached}, age: ${cached ? now - cached.cachedAt : 'N/A'}ms)`
+    );
 
     const ephemeral = this.getEphemeralAgent(agentId);
     if (ephemeral) {
@@ -1522,6 +1526,11 @@ export class AgentManagementService {
         return agentWithExampleTags;
       }
 
+      // Tools that are internal/debug-only and should not be exposed to the LLM
+      const HIDDEN_FROM_LLM_TOOLS = new Set([
+        'p1_system_emulate_voice_input', // Debug tool for testing voice input
+      ]);
+
       const firstPartyTools = tools.filter(tool => {
         const providerType =
           typeof tool.providerType === 'string' ? tool.providerType.toLowerCase() : '';
@@ -1529,6 +1538,8 @@ export class AgentManagementService {
         // Filter out remote-MCP-only tools (they should not be in agent toolIds)
         const schema = getToolSchema(tool.id);
         if (schema?.isRemoteMCPOnly) return false;
+        // Filter out internal/debug tools that should be hidden from the LLM
+        if (HIDDEN_FROM_LLM_TOOLS.has(tool.id)) return false;
         return true;
       });
 

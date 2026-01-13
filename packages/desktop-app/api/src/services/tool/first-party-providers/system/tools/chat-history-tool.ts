@@ -178,12 +178,18 @@ const normalizeConversation = (conversation: SessionConversation) => {
     title: conversation.title,
     messages,
     toolExecutions,
-    ...(conversation.pausedAction ? { pausedAction: normalizePausedAction(conversation.pausedAction) } : {}),
+    ...(conversation.pausedAction
+      ? { pausedAction: normalizePausedAction(conversation.pausedAction) }
+      : {}),
     ...(conversation.recordings ? { recordings: conversation.recordings } : {}),
     sessionContext: conversation.sessionContext ?? {},
     ...(conversation.metadata ? { metadata: conversation.metadata } : {}),
-    ...(conversation.liveStreamSnapshots ? { liveStreamSnapshots: conversation.liveStreamSnapshots } : {}),
-    ...(conversation.followUpSuggestions ? { followUpSuggestions: conversation.followUpSuggestions } : {}),
+    ...(conversation.liveStreamSnapshots
+      ? { liveStreamSnapshots: conversation.liveStreamSnapshots }
+      : {}),
+    ...(conversation.followUpSuggestions
+      ? { followUpSuggestions: conversation.followUpSuggestions }
+      : {}),
     ...(conversation.bugs ? { bugs: conversation.bugs } : {}),
   };
 };
@@ -255,6 +261,7 @@ export class ChatHistoryTool extends BaseTool {
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 250)
         : 20; // Reduced default limit for faster response
     const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
+    const includeHidden = args.includeHidden === true;
 
     // Filter function - remove truly empty sessions
     const shouldIncludeSession = (summary: any): boolean => {
@@ -293,6 +300,7 @@ export class ChatHistoryTool extends BaseTool {
         limit: batchSize,
         sortBy: 'lastActivity',
         sortOrder: 'desc',
+        includeHidden,
         // Only request full data on first attempt, use cached data for subsequent
         includeMessages: true,
         includeToolExecutions: true,
@@ -310,7 +318,10 @@ export class ChatHistoryTool extends BaseTool {
         }
         seenIds.add(id);
 
-        const summary = normalizeSummary(conversation as SessionConversation, activeSessionMap.get(id));
+        const summary = normalizeSummary(
+          conversation as SessionConversation,
+          activeSessionMap.get(id)
+        );
 
         // Only include sessions that have messages or tool executions
         if (shouldIncludeSession(summary)) {
@@ -405,7 +416,11 @@ export class ChatHistoryTool extends BaseTool {
       return this.createErrorResult('title is required for rename.');
     }
 
-    const updatedTitle = await this.chatHistoryService.updateSessionTitle(agentId, sessionId, title);
+    const updatedTitle = await this.chatHistoryService.updateSessionTitle(
+      agentId,
+      sessionId,
+      title
+    );
     return this.createSuccessResult(
       { success: true, action: 'rename', title: updatedTitle },
       'system',

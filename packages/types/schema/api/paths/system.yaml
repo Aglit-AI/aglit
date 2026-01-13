@@ -281,6 +281,8 @@
                         type: boolean
                       interactiveLearningDiarizationEnabled:
                         type: boolean
+                      showHiddenChats:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -326,6 +328,8 @@
                       interactiveLearningEnabled:
                         type: boolean
                       interactiveLearningDiarizationEnabled:
+                        type: boolean
+                      showHiddenChats:
                         type: boolean
                       updatedAt:
                         type: string

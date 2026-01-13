@@ -17,5 +17,6 @@ export interface UpdateUserSettingsRequest {
   wakeWordSummonEnabled?: boolean;
   interactiveLearningEnabled?: boolean;
   interactiveLearningDiarizationEnabled?: boolean;
+  showHiddenChats?: boolean;
   providerSettings?: NullableProviderModelSettings;
 }

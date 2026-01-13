@@ -29,7 +29,7 @@ import MarkdownRenderer from '../../MarkdownRenderer';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { stripPhonemeSyntax } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
-// import { ThoughtBubble } from './ThoughtBubble'; // Temporarily disabled
+import { ThoughtBubble } from './ThoughtBubble';
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
 
 // Debug logging for voice mode state transitions
@@ -308,8 +308,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // TTS player from store (registered by ChatDialog)
   const onPlayTTS = useTTSPlayer(voiceSessionId);
 
-  // Read streamingText and agentName from voiceSessionStore
+  // Read streamingText, reasoningText, and agentName from voiceSessionStore
   const streamingText = storeState.streamingOutput ?? undefined;
+  const reasoningText = storeState.reasoningText ?? undefined;
   const agentName = storeState.agentName ?? 'Assistant';
 
   // Read agent data from agentStore (for avatar settings, intro phrases, follow-ups)
@@ -858,8 +859,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Keep showing last phrase even while processing new messages (user can see previous response)
   // Skip fallback only if approval just cleared (prevents flash of old intro text)
   const effectiveDialogText =
-    displayDialogText ||
-    (!approvalJustCleared ? lastDisplayedTextRef.current : '');
+    displayDialogText || (!approvalJustCleared ? lastDisplayedTextRef.current : '');
 
   const shouldRenderDialog = Boolean(effectiveDialogText || showApprovalActions);
   // Always allow dialog click to open reasoning; handler is optional but usually provided
@@ -1029,7 +1029,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   useEffect(() => {
     const mountId = mountIdRef.current;
     const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId, mountId) : false;
-    const skipIntro = Boolean(pendingWakeWordMessage || wakeWordMessageDispatched || skipIntroPhrase);
+    const skipIntro = Boolean(
+      pendingWakeWordMessage || wakeWordMessageDispatched || skipIntroPhrase
+    );
     console.log(
       `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} skipIntro=${skipIntro} skipIntroPhrase=${skipIntroPhrase} phrases=${introductionPhrases.length} agentId=${agentId} mountId=${mountId} hasInitialContent=${!!initialDialogContent}`
     );
@@ -1344,7 +1346,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Also add voice transcriptions to the queue
   const lastQueuedTranscriptionRef = useRef<string | null>(null);
   useEffect(() => {
-    const text = effectiveVoiceTranscription ? formatSpeakerTags(effectiveVoiceTranscription).trim() : '';
+    const text = effectiveVoiceTranscription
+      ? formatSpeakerTags(effectiveVoiceTranscription).trim()
+      : '';
     if (!text) return;
     if (text === lastQueuedTranscriptionRef.current) return;
     lastQueuedTranscriptionRef.current = text;
@@ -1426,15 +1430,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           onAnimationComplete={wrappedOnAnimationComplete}
         />
 
-        {/* Thought Bubble - temporarily hidden */}
-        {/* TODO: Re-enable when thought bubble design is finalized */}
-        {/* {phase === 'thinking' && !isTTSPlaying && !currentToolReason && (
-          <ThoughtBubble
-            text={thoughtBubbleText || 'Thinking...'}
-            position="top-left"
-            isVisible={true}
-          />
-        )} */}
+        {/* Thought Bubble - shows reasoning text from LLM */}
+        {reasoningText && (
+          <ThoughtBubble text={reasoningText} position="top-left" isVisible={true} />
+        )}
 
         {/* Live streams moved to ChatDialog for consistent overlay across voice/text modes */}
 

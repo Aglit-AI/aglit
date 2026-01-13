@@ -128,6 +128,7 @@ export interface VoiceSessionState {
   agentId: string | null;
   isLoading: boolean;
   streamingOutput: string | null;
+  reasoningText: string | null;
 
   // UI configuration (set by parent, read by VoiceChatContainer)
   voiceServerLoopEnabled: boolean;
@@ -182,6 +183,7 @@ interface VoiceSessionActions {
   setSessionMetadata: (sessionId: string, agentId: string | null, agentName: string | null) => void;
   setLoading: (sessionId: string, loading: boolean) => void;
   setStreamingOutput: (sessionId: string, output: string | null) => void;
+  setReasoningText: (sessionId: string, text: string | null) => void;
 
   // UI configuration
   setUIConfig: (
@@ -233,6 +235,7 @@ const DEFAULT_SESSION_STATE: VoiceSessionState = {
   agentId: null,
   isLoading: false,
   streamingOutput: null,
+  reasoningText: null,
   voiceServerLoopEnabled: false,
   isCompact: false,
   greetingTrigger: 0,
@@ -447,7 +450,9 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
     },
 
     queueWakeWordMessage: (sessionId, message) => {
-      console.log(`[VoiceSessionStore] Queueing wake word message for session ${sessionId}: "${message}"`);
+      console.log(
+        `[VoiceSessionStore] Queueing wake word message for session ${sessionId}: "${message}"`
+      );
       set(store => ({
         sessions: {
           ...store.sessions,
@@ -459,7 +464,9 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
       }));
       // Verify it was set
       const state = get();
-      console.log(`[VoiceSessionStore] After queue, session ${sessionId} pending: ${state.sessions[sessionId]?.pendingWakeWordMessage ?? 'null'}`);
+      console.log(
+        `[VoiceSessionStore] After queue, session ${sessionId} pending: ${state.sessions[sessionId]?.pendingWakeWordMessage ?? 'null'}`
+      );
     },
 
     clearSummonGreeting: sessionId => {
@@ -555,6 +562,18 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             streamingOutput: output,
+          },
+        },
+      }));
+    },
+
+    setReasoningText: (sessionId, text) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            reasoningText: text,
           },
         },
       }));

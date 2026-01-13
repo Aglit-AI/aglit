@@ -2,7 +2,11 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback } from 'react';
 
-import { normalizeProviderInput, providerDisplayLabel } from '@aglit-ai/types';
+import {
+  ProviderModelSettings,
+  normalizeProviderInput,
+  providerDisplayLabel,
+} from '@aglit-ai/types';
 
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { buildSessionExportData, downloadJson } from '../../../utils/downloadUtils';
@@ -63,6 +67,10 @@ interface ChatSessionSettingsDialogProps {
   onNavigateToTerminalProfile?: (profileId: string) => void;
   /** Callback when a tool row is clicked */
   onToolClick?: (toolId: string) => void;
+  sessionProviderSettings?: ProviderModelSettings | null;
+  onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
+  providerSettingsDisabled?: boolean;
+  providerSettingsDisabledReason?: string;
 }
 
 export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog({
@@ -87,6 +95,10 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   onNavigateToBrowserProfile: _onNavigateToBrowserProfile,
   onNavigateToTerminalProfile: _onNavigateToTerminalProfile,
   onToolClick,
+  sessionProviderSettings,
+  onProviderSettingsChange,
+  providerSettingsDisabled = false,
+  providerSettingsDisabledReason,
 }: ChatSessionSettingsDialogProps) {
   const { t } = useTypedTranslation();
   // Suppress unused variable warnings - these may be used in future iterations
@@ -199,6 +211,10 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             onDownloadExport={handleDownloadExport}
             onDeleteChat={onDeleteChat}
             deleteDisabled={deleteDisabled}
+            sessionProviderSettings={sessionProviderSettings}
+            onProviderSettingsChange={onProviderSettingsChange}
+            providerSettingsDisabled={providerSettingsDisabled}
+            providerSettingsDisabledReason={providerSettingsDisabledReason}
           />
         ) : null}
         {activeTab === 'tools' ? renderToolsTab() : null}

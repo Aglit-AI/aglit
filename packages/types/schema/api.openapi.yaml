@@ -674,6 +674,8 @@ paths:
                         type: boolean
                       interactiveLearningDiarizationEnabled:
                         type: boolean
+                      showHiddenChats:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -719,6 +721,8 @@ paths:
                       interactiveLearningEnabled:
                         type: boolean
                       interactiveLearningDiarizationEnabled:
+                        type: boolean
+                      showHiddenChats:
                         type: boolean
                       updatedAt:
                         type: string
@@ -5450,6 +5454,8 @@ components:
         interactiveLearningEnabled:
           type: boolean
         interactiveLearningDiarizationEnabled:
+          type: boolean
+        showHiddenChats:
           type: boolean
         notifications:
           type: object

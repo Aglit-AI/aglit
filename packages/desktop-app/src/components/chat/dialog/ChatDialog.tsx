@@ -5,6 +5,7 @@ import ReactDOM from 'react-dom';
 import type {
   AgentSecurityConfig,
   LiveStream,
+  ProviderModelSettings,
   SessionConversation,
   SessionPausedAction,
   ToolExecutionRecord,
@@ -485,8 +486,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } = useChatDialogController({ ...props, providerArgs });
 
   const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
+  const isSessionActive = useSessionStreamingStore(state => state.isActive);
   // Access the liveStreamStore for expanded stream lookup
   const getStreamFromStore = useLiveStreamStore(state => state.getStream);
+  const updateConversation = useSessionConversationStore(state => state.updateConversation);
 
   // Dialog state from consolidated hook
   const dialogState = useDialogState();
@@ -1223,6 +1226,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // Barge-in: stop any local TTS playback immediately when wake word is spoken
         stopTTSPlayback();
       }
+
+      // Handle reasoning text for thought bubble display
+      if (event.type === 'reasoning_text') {
+        if (voiceSessionId && event.text) {
+          setReasoningText(voiceSessionId, event.text);
+          // Clear reasoning after 5 seconds (like other transient UI elements)
+          setTimeout(() => {
+            setReasoningText(voiceSessionId, null);
+          }, 5000);
+        }
+      }
     },
     // Client-side barge-in: stop TTS immediately when user speaks during playback
     onBargeIn: () => {
@@ -1271,6 +1285,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setApprovalLoading,
     clearVoiceCommand,
     setShowReasoningDialog,
+    setReasoningText,
   } = useVoiceSessionStore.getState();
 
   // Sync recording state (map from useVoiceService states to store states)
@@ -3007,7 +3022,109 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .join(' ')
     .trim();
   const effectiveSessionId = currentSession?.id ?? sessionId ?? null;
+  const sessionIsActive = useMemo(
+    () => (effectiveSessionId ? isSessionActive(effectiveSessionId) : false),
+    [effectiveSessionId, isSessionActive]
+  );
+  const normalizeModelValue = useCallback((value?: string | null) => {
+    if (typeof value !== 'string') {
+      return undefined;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    const normalized = trimmed.toLowerCase();
+    if (normalized === 'not recorded' || normalized === 'unknown') {
+      return undefined;
+    }
+    return trimmed;
+  }, []);
+  const sessionProviderSettings = useMemo<ProviderModelSettings>(() => {
+    const providerSettings = currentSession?.sessionContext?.providerSettings;
+    const hasChatProvider = providerSettings && 'chatProvider' in providerSettings;
+    const hasChatModel = providerSettings && 'chatModel' in providerSettings;
+    const hasVisionProvider = providerSettings && 'visionProvider' in providerSettings;
+    const hasVisionModel = providerSettings && 'visionModel' in providerSettings;
+
+    return {
+      chatProvider: hasChatProvider
+        ? (providerSettings?.chatProvider ?? undefined)
+        : (sessionConfigSummary.providerRaw ?? undefined),
+      chatModel: hasChatModel
+        ? (providerSettings?.chatModel ?? undefined)
+        : normalizeModelValue(sessionConfigSummary.model),
+      visionProvider: hasVisionProvider
+        ? (providerSettings?.visionProvider ?? undefined)
+        : (sessionConfigSummary.visionProviderRaw ?? undefined),
+      visionModel: hasVisionModel
+        ? (providerSettings?.visionModel ?? undefined)
+        : normalizeModelValue(sessionConfigSummary.visionModel),
+    };
+  }, [
+    currentSession?.sessionContext?.providerSettings,
+    normalizeModelValue,
+    sessionConfigSummary.model,
+    sessionConfigSummary.providerRaw,
+    sessionConfigSummary.visionModel,
+    sessionConfigSummary.visionProviderRaw,
+  ]);
   const canUseSessionActions = Boolean(effectiveSessionId && allowSessionActions);
+  const handleProviderSettingsChange = useCallback(
+    async (nextSettings: ProviderModelSettings) => {
+      if (!effectiveSessionId) {
+        throw new Error('Session must exist before updating provider settings.');
+      }
+      if (sessionIsActive) {
+        throw new Error('Stop the session before changing providers.');
+      }
+      const normalizedAgentId = currentSession?.agentId ?? agentId;
+      if (!normalizedAgentId) {
+        throw new Error('Agent ID is required to update provider settings.');
+      }
+      const cleanedSettings: ProviderModelSettings = {
+        chatProvider: nextSettings.chatProvider ?? undefined,
+        chatModel: normalizeModelValue(nextSettings.chatModel) ?? undefined,
+        visionProvider: nextSettings.visionProvider ?? undefined,
+        visionModel: normalizeModelValue(nextSettings.visionModel) ?? undefined,
+      };
+      const result = await executeTool({
+        toolName: 'p1_chat',
+        args: {
+          action: 'set_provider_settings',
+          sessionId: effectiveSessionId,
+          agentId: normalizedAgentId,
+          providerSettings: cleanedSettings,
+        },
+        agentId: normalizedAgentId,
+        x_aglit_tool_reason: 'UI: Update session providers',
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to update provider settings.');
+      }
+
+      const storeSnapshot = useSessionConversationStore.getState().conversations;
+      const baseConversation = storeSnapshot[effectiveSessionId] ?? currentSession;
+      if (!baseConversation) {
+        return;
+      }
+      updateConversation(effectiveSessionId, {
+        ...baseConversation,
+        sessionContext: {
+          ...baseConversation.sessionContext,
+          providerSettings: cleanedSettings,
+        },
+      });
+    },
+    [
+      agentId,
+      currentSession,
+      effectiveSessionId,
+      normalizeModelValue,
+      sessionIsActive,
+      updateConversation,
+    ]
+  );
   const settingsHandlers = useMemo(
     () => ({
       onCloseResources: canUseSessionActions ? handleCloseResources : undefined,
@@ -3024,6 +3141,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onAutoApproveChange: handleAutoApproveChange,
       onAgentViewUserActionsChange: setShareUserActionsWithAgent,
       onShowHiddenMessagesChange: setShowHiddenMessages,
+      sessionProviderSettings,
+      onProviderSettingsChange: handleProviderSettingsChange,
+      providerSettingsDisabled: sessionIsActive || !canUseSessionActions,
+      providerSettingsDisabledReason: sessionIsActive
+        ? 'Stop the session before changing providers.'
+        : 'Session is not ready for provider updates.',
     }),
     [
       canUseSessionActions,
@@ -3036,6 +3159,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setCurrentView,
       setToolPageToolId,
       setDeleteDialogOpen,
+      sessionIsActive,
+      sessionProviderSettings,
+      handleProviderSettingsChange,
     ]
   );
 
@@ -3156,7 +3282,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   className={`flex ${windowed || isPublicLayout ? 'flex-1' : 'flex-none'} w-full ${windowed || isPublicLayout ? '' : 'min-h-[320px] max-h-[420px]'}`}
                 >
                   <VoiceChatContainer
-                    sessionId={sessionIdForStreams ?? sessionId ?? ''}
+                    sessionId={sessionIdForStreams ?? sessionId ?? voiceSessionId ?? ''}
                     voiceSessionId={voiceSessionId}
                     agentId={agentId}
                     agentConfigOverride={agent}

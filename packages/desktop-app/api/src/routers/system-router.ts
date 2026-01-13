@@ -178,8 +178,7 @@ const findExtensionInPreferences = (
     const extensionPath = extensionRecord.path;
     const isNameMatch = typeof manifestName === 'string' && manifestName === CHROME_EXTENSION_NAME;
     const isPathMatch =
-      typeof extensionPath === 'string' &&
-      extensionPath.includes(CHROME_EXTENSION_FOLDER_NAME);
+      typeof extensionPath === 'string' && extensionPath.includes(CHROME_EXTENSION_FOLDER_NAME);
 
     if (!isNameMatch && !isPathMatch) {
       continue;
@@ -1050,6 +1049,7 @@ export function createSystemRouter(
           await systemSettingsService.isInteractiveLearningEnabled();
         const interactiveLearningDiarizationEnabled =
           await systemSettingsService.isInteractiveLearningDiarizationEnabled();
+        const showHiddenChats = await systemSettingsService.isShowHiddenChatsEnabled();
         const providerSettings = systemSettings.providerSettings ?? {};
 
         // Get user and return their LLM provider setting and remote access setting
@@ -1088,6 +1088,7 @@ export function createSystemRouter(
               wakeWordSummonEnabled,
               interactiveLearningEnabled,
               interactiveLearningDiarizationEnabled,
+              showHiddenChats,
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
@@ -1103,6 +1104,7 @@ export function createSystemRouter(
               wakeWordSummonEnabled,
               interactiveLearningEnabled,
               interactiveLearningDiarizationEnabled,
+              showHiddenChats,
             },
           });
         }
@@ -1126,6 +1128,7 @@ export function createSystemRouter(
           wakeWordSummonEnabled,
           interactiveLearningEnabled,
           interactiveLearningDiarizationEnabled,
+          showHiddenChats,
           providerSettings,
         } = req.body as UpdateUserSettingsRequest;
 
@@ -1207,6 +1210,9 @@ export function createSystemRouter(
           settingsUpdate.interactiveLearningDiarizationEnabled =
             interactiveLearningDiarizationEnabled;
         }
+        if (typeof showHiddenChats === 'boolean') {
+          settingsUpdate.showHiddenChats = showHiddenChats;
+        }
         if (Object.keys(settingsUpdate).length > 0) {
           await systemSettingsService.updateSettings(settingsUpdate);
         }
@@ -1242,6 +1248,7 @@ export function createSystemRouter(
             interactiveLearningEnabled: systemSettings.interactiveLearningEnabled ?? false,
             interactiveLearningDiarizationEnabled:
               systemSettings.interactiveLearningDiarizationEnabled ?? false,
+            showHiddenChats: systemSettings.showHiddenChats ?? false,
             enableAnywhereAccess: finalRemoteAccessSetting,
             updatedAt: user.updatedAt,
             publicUrl,
@@ -1301,11 +1308,8 @@ export function createSystemRouter(
     method: 'PUT',
     handler: async (req, res) => {
       try {
-        const {
-          sessionId,
-          agentLearningToolFixResponse,
-          agentLearningSessionResponse,
-        } = req.body || {};
+        const { sessionId, agentLearningToolFixResponse, agentLearningSessionResponse } =
+          req.body || {};
         const updates: Record<string, string> = {};
 
         if (typeof sessionId === 'string') {
@@ -1317,9 +1321,7 @@ export function createSystemRouter(
             typeof agentLearningToolFixResponse === 'string' ? agentLearningToolFixResponse : '';
         }
 
-        if (
-          Object.prototype.hasOwnProperty.call(req.body || {}, 'agentLearningSessionResponse')
-        ) {
+        if (Object.prototype.hasOwnProperty.call(req.body || {}, 'agentLearningSessionResponse')) {
           updates.agentLearningSessionResponse =
             typeof agentLearningSessionResponse === 'string' ? agentLearningSessionResponse : '';
         }
@@ -1373,8 +1375,7 @@ export function createSystemRouter(
       const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
       const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
       const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
-      const interactiveLearningEnabled =
-        await systemSettingsService.isInteractiveLearningEnabled();
+      const interactiveLearningEnabled = await systemSettingsService.isInteractiveLearningEnabled();
       const interactiveLearningDiarizationEnabled =
         await systemSettingsService.isInteractiveLearningDiarizationEnabled();
 

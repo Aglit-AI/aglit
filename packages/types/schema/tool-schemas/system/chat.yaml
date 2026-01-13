@@ -153,6 +153,9 @@ p1_chat:
           limit:
             type: number
             description: "Max results"
+          includeHidden:
+            type: boolean
+            description: "Include hidden/ephemeral sessions"
       - type: object
         additionalProperties: false
         required: [action, sessionId, agentId]
@@ -260,6 +263,21 @@ p1_chat:
           voiceMode:
             type: boolean
             description: "Enable voice mode"
+      - type: object
+        additionalProperties: false
+        required: [action, sessionId, agentId, providerSettings]
+        properties:
+          action:
+            type: string
+            const: set_provider_settings
+          sessionId:
+            type: string
+            description: "Session id"
+          agentId:
+            type: string
+            description: "Agent id"
+          providerSettings:
+            $ref: '#/$defs/ProviderSettings'
       - type: object
         additionalProperties: false
         required: [action, agentId]
@@ -508,6 +526,18 @@ p1_chat:
             type: boolean
           voiceMode:
             type: boolean
+      # set_provider_settings output
+      - type: object
+        additionalProperties: false
+        required: [action, success, providerSettings]
+        properties:
+          action:
+            type: string
+            const: set_provider_settings
+          success:
+            type: boolean
+          providerSettings:
+            $ref: '#/$defs/ProviderSettings'
       # get_config output
       - type: object
         additionalProperties: false
@@ -613,13 +643,13 @@ $defs:
         additionalProperties: true
         properties:
           chatProvider:
-            type: string
+            type: [string, "null"]
           chatModel:
-            type: string
+            type: [string, "null"]
           visionProvider:
-            type: string
+            type: [string, "null"]
           visionModel:
-            type: string
+            type: [string, "null"]
       P1ChatSessionContext:
         type: object
         additionalProperties: true

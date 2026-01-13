@@ -2,6 +2,7 @@ import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { executeTool } from '../hooks/useToolsAPI';
+import { useProviderSettingsStore } from './providerSettingsStore';
 
 interface SessionHistoryState {
   // State
@@ -30,16 +31,22 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     set({ loading: true });
 
     try {
+      const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
       const result = await executeTool({
         toolName: 'p1_chat',
-        args: { action: 'list', limit, ...(agentId ? { agentId } : {}) },
+        args: {
+          action: 'list',
+          limit,
+          ...(agentId ? { agentId } : {}),
+          ...(showHiddenChats ? { includeHidden: true } : {}),
+        },
         x_aglit_tool_reason: 'UI: Load recent conversations',
       });
 
       console.log('📋 [sessionHistoryStore] p1_chat result:', {
         success: result.success,
         hasData: !!result.data,
-        dataKeys: result.data ? Object.keys(result.data) : []
+        dataKeys: result.data ? Object.keys(result.data) : [],
       });
 
       if (result.success && result.data) {
@@ -54,7 +61,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           totalCount: data.totalCount,
           lastScanTime: data.lastScanTime,
           summariesType: typeof data.summaries,
-          summariesIsArray: Array.isArray(data.summaries)
+          summariesIsArray: Array.isArray(data.summaries),
         });
         set({
           summaries: data.summaries ?? [],
@@ -67,7 +74,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           success: result.success,
           hasData: !!result.data,
           error: result.error,
-          isError: result.isError
+          isError: result.isError,
         });
         set({ loading: false });
       }

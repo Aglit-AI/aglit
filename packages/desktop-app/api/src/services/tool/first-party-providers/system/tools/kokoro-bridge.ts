@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { PathManager } from '../../../../../utils/path-manager';
+import { setTimeout as delay } from 'timers/promises';
 
 function getVenvDir(): string {
   return path.join(PathManager.getUserDataPath(), 'python-venvs', 'kokoro-tts');
@@ -14,6 +15,75 @@ function getVenvPython(): string {
 }
 function getModelDir(): string {
   return path.join(getVenvDir(), 'models');
+}
+function getKokoroPidFile(): string {
+  return path.join(PathManager.getUserDataPath(), 'kokoro-server.pid');
+}
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isFinite(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function terminatePid(pid: number, reason: string): Promise<void> {
+  if (!isPidAlive(pid)) {
+    return;
+  }
+
+  try {
+    console.warn(`[KokoroServer] Terminating stale process ${pid} (${reason})`);
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    return;
+  }
+
+  const maxWaitMs = 2000;
+  const start = Date.now();
+  while (Date.now() - start < maxWaitMs) {
+    if (!isPidAlive(pid)) {
+      return;
+    }
+    await delay(100);
+  }
+
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // Ignore if already gone
+  }
+}
+
+async function cleanupStaleKokoroServer(): Promise<void> {
+  const pidFile = getKokoroPidFile();
+  if (!fs.existsSync(pidFile)) {
+    return;
+  }
+
+  try {
+    const raw = fs.readFileSync(pidFile, 'utf8').trim();
+    const pid = Number.parseInt(raw, 10);
+    if (!Number.isFinite(pid)) {
+      fs.unlinkSync(pidFile);
+      return;
+    }
+    if (!isPidAlive(pid)) {
+      fs.unlinkSync(pidFile);
+      return;
+    }
+    await terminatePid(pid, 'pid file indicates an orphaned server');
+    if (!isPidAlive(pid)) {
+      fs.unlinkSync(pidFile);
+    }
+  } catch {
+    // Ignore pid file errors; we'll try starting anyway
+  }
 }
 
 function resolveKokoroServerPath(): string {
@@ -214,6 +284,7 @@ class KokoroServer {
   private lastSynthesisTime = 0;
   /** Cached keepalive audio path - generated once, reused for all keepalives */
   private static keepaliveAudioPath: string | null = null;
+  private cleanupHandlersRegistered = false;
 
   // Keepalive interval (60 seconds)
   private static readonly KEEPALIVE_INTERVAL_MS = 60000;
@@ -230,13 +301,7 @@ class KokoroServer {
   }
 
   private async _start(): Promise<void> {
-    // Kill any orphaned kokoro_server.py processes from previous runs
-    try {
-      const { execSync } = require('child_process');
-      execSync('pkill -f "kokoro_server.py" 2>/dev/null || true', { stdio: 'ignore' });
-    } catch {
-      // Ignore errors - no orphans to kill
-    }
+    await cleanupStaleKokoroServer();
 
     // Ensure Python environment is ready
     await ensureKokoroEnvironment();
@@ -258,6 +323,14 @@ class KokoroServer {
         stdio: ['pipe', 'pipe', 'pipe'],
         env,
       });
+      if (this.process.pid) {
+        try {
+          fs.writeFileSync(getKokoroPidFile(), String(this.process.pid));
+        } catch {
+          // Ignore pid file failures
+        }
+      }
+      this.registerCleanupHandlers();
 
       this.rl = readline.createInterface({
         input: this.process.stdout!,
@@ -370,7 +443,7 @@ class KokoroServer {
       lang,
     };
 
-    const promise = new Promise<KokoroResponse>((resolve) => {
+    const promise = new Promise<KokoroResponse>(resolve => {
       const timeout = setTimeout(() => {
         this.pendingRequests.delete(id);
         resolve({ id, error: 'TTS request timeout' });
@@ -475,17 +548,44 @@ class KokoroServer {
     }
 
     if (this.process) {
+      const pid = this.process.pid;
       try {
         this.process.kill();
       } catch {
         // Ignore
       }
       this.process = null;
+      if (pid) {
+        try {
+          const pidFile = getKokoroPidFile();
+          const existing = fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8').trim() : '';
+          if (existing === String(pid)) {
+            fs.unlinkSync(pidFile);
+          }
+        } catch {
+          // Ignore pid file cleanup errors
+        }
+      }
     }
   }
 
   get ready(): boolean {
     return this.isReady;
+  }
+
+  private registerCleanupHandlers(): void {
+    if (this.cleanupHandlersRegistered) {
+      return;
+    }
+    this.cleanupHandlersRegistered = true;
+
+    const handleExit = () => {
+      this.cleanup();
+    };
+
+    process.once('exit', handleExit);
+    process.once('SIGTERM', handleExit);
+    process.once('SIGINT', handleExit);
   }
 }
 
@@ -1018,8 +1118,14 @@ async function findPythonCommand(): Promise<PythonCommand | null> {
   // Prefer Python 3.11/3.12 for kokoro-onnx compatibility (3.13+ has issues with espeakng-loader)
   if (process.platform === 'darwin') {
     // Python.org installer paths (installed by scripts/install-python.js)
-    candidates.push({ executable: '/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11', prefixArgs: [] });
-    candidates.push({ executable: '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12', prefixArgs: [] });
+    candidates.push({
+      executable: '/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11',
+      prefixArgs: [],
+    });
+    candidates.push({
+      executable: '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12',
+      prefixArgs: [],
+    });
     // macOS homebrew paths - arm64 first, then intel
     candidates.push({ executable: '/opt/homebrew/bin/python3.11', prefixArgs: [] });
     candidates.push({ executable: '/opt/homebrew/bin/python3.12', prefixArgs: [] });
@@ -1069,7 +1175,10 @@ function acquireKokoroInstallLock(maxWaitMs: number = INSTALL_LOCK_MAX_WAIT_MS):
     try {
       fs.mkdirSync(getVenvDir(), { recursive: true });
       const fd = fs.openSync(lockPath, 'wx');
-      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+      fs.writeFileSync(
+        fd,
+        JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })
+      );
       fs.closeSync(fd);
       return () => {
         try {
@@ -1124,7 +1233,9 @@ async function checkKokoroEnvironment(): Promise<{ ready: boolean; needsReinstal
   // Also verify espeak works (Python 3.13+ breaks espeakng-loader)
   const espeakCheck = await runCommand(
     getVenvPython(),
-    ['-c', `
+    [
+      '-c',
+      `
 import os
 try:
     import espeakng_loader
@@ -1135,7 +1246,8 @@ except ImportError:
 from phonemizer import phonemize
 result = phonemize('hello', language='en-us', backend='espeak')
 print('OK' if result else 'FAIL')
-`],
+`,
+    ],
     30000
   );
   if (espeakCheck.success && espeakCheck.stdout.includes('OK')) {

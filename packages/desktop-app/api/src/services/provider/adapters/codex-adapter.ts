@@ -774,6 +774,7 @@ class CodexInvocationRuntime {
             role: 'assistant',
             content: item.text,
             timestamp: new Date(),
+            isReasoning: true,
           },
         });
         return { handled: true };

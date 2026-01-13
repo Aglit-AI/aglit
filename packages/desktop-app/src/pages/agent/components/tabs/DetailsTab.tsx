@@ -14,16 +14,18 @@ import { ChevronDown, ExternalLink, Plus, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
+import { useProviderSettingsStore } from '../../../../stores/providerSettingsStore';
 import { useSettingsStore } from '../../../../stores/settingsStore';
 import { getAssetPath } from '../../../../utils/assets';
 import {
   getDefaultModelForProvider,
   getDefaultVisionModelForProvider,
 } from '../../../../utils/providerSettings';
-import { AgentVersions } from '../shared/AgentVersions';
 import { AgentSecurity } from '../shared/AgentSecurity';
+import { AgentVersions } from '../shared/AgentVersions';
 import type { AvatarTraitItem } from '../shared/AvatarTraitsSection';
 import { AvatarTraitsSection } from '../shared/AvatarTraitsSection';
+import { WakeWordUpsellDialog } from '../shared/WakeWordUpsellDialog';
 
 /** Dialog showing import source details */
 function ImportSourceDialog({
@@ -201,7 +203,13 @@ export function DetailsTab({
   const [chatModelMenuOpen, setChatModelMenuOpen] = React.useState(false);
   const [visionModelMenuOpen, setVisionModelMenuOpen] = React.useState(false);
   const [showImportSourceDialog, setShowImportSourceDialog] = React.useState(false);
+  const [showWakeWordUpsell, setShowWakeWordUpsell] = React.useState(false);
+  const wakeWordUpsellShownRef = React.useRef(false);
   const { openSettings } = useSettingsStore();
+  const wakeWordSummonEnabled = useProviderSettingsStore(state => state.wakeWordSummonEnabled);
+  const setWakeWordSummonEnabled = useProviderSettingsStore(
+    state => state.setWakeWordSummonEnabled
+  );
 
   // Ensure we have valid system providers with fallbacks
   const effectiveSystemChatProvider: Provider = systemChatProvider || 'claude';
@@ -227,6 +235,12 @@ export function DetailsTab({
   // Display values for model dropdowns
   const chatModelDisplayValue = formData.chatModel || defaultChatModel || 'System Default';
   const visionModelDisplayValue = formData.visionModel || defaultVisionModel || 'System Default';
+
+  const maybeShowWakeWordUpsell = React.useCallback(() => {
+    if (wakeWordSummonEnabled || wakeWordUpsellShownRef.current) return;
+    wakeWordUpsellShownRef.current = true;
+    setShowWakeWordUpsell(true);
+  }, [wakeWordSummonEnabled]);
 
   const getProviderIcon = (provider: Provider): string => {
     const iconMap: Record<Provider, string> = {
@@ -1005,7 +1019,10 @@ export function DetailsTab({
                       className="rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-1.5 text-xs text-slate-100"
                       value={tagsValue}
                       onChange={e => {
-                        const raw = e.target.value.split(',').map(tag => tag.trim()).filter(Boolean);
+                        const raw = e.target.value
+                          .split(',')
+                          .map(tag => tag.trim())
+                          .filter(Boolean);
                         const newPhrases = [...(formData.examplePhrases || [])];
                         newPhrases[globalIndex] = {
                           ...newPhrases[globalIndex],
@@ -1160,6 +1177,7 @@ export function DetailsTab({
                     newPhrases[index] = e.target.value;
                     onFormChange('wakeWords', newPhrases);
                   }}
+                  onFocus={maybeShowWakeWordUpsell}
                   placeholder="e.g., Aglit"
                   disabled={isSystemAgent}
                 />
@@ -1186,6 +1204,7 @@ export function DetailsTab({
               <button
                 type="button"
                 onClick={() => {
+                  maybeShowWakeWordUpsell();
                   const newPhrases = [...(formData.wakeWords || []), ''];
                   onFormChange('wakeWords', newPhrases);
                 }}
@@ -1285,6 +1304,19 @@ export function DetailsTab({
       >
         <AgentVersions agent={item} />
       </DetailSectionCard>
+
+      <WakeWordUpsellDialog
+        isOpen={showWakeWordUpsell}
+        onClose={() => setShowWakeWordUpsell(false)}
+        onEnable={() => {
+          void setWakeWordSummonEnabled(true);
+          setShowWakeWordUpsell(false);
+        }}
+        onOpenSettings={() => {
+          setShowWakeWordUpsell(false);
+          openSettings('system');
+        }}
+      />
 
       {/* Import Source Dialog */}
       {item.importSource && (

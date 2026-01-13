@@ -191,12 +191,25 @@ export async function substituteVariables(text: string): Promise<string> {
   const vars = await getUserInfoVariables();
   let result = text;
 
+  // Debug: Log input and vars for troubleshooting
+  console.log('[substituteVariables] Input:', JSON.stringify(text));
+  console.log('[substituteVariables] vars.currentTime:', vars.currentTime);
+
   // Replace namespace syntax with optional fallback: ${knowledge:variableName || 'fallback'}
   // Pattern: ${namespace:varName} or ${namespace:varName || 'fallback'} or ${namespace:varName || "fallback"}
   result = result.replace(
     /,?\s*\$\{knowledge:(\w+)(?:\s*\|\|\s*['"]([^'"]+)['"])?\}/g,
     (match, varName, fallback) => {
+      console.log(
+        '[substituteVariables] Match:',
+        JSON.stringify(match),
+        'varName:',
+        varName,
+        'fallback:',
+        fallback
+      );
       const value = vars[varName as keyof UserInfoVariables];
+      console.log('[substituteVariables] Value for', varName, ':', value);
       if (value) {
         // Keep the leading comma/space if present, add the value
         const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
@@ -214,6 +227,7 @@ export async function substituteVariables(text: string): Promise<string> {
   // Clean up any double spaces left behind
   result = result.replace(/\s{2,}/g, ' ').trim();
 
+  console.log('[substituteVariables] Output:', JSON.stringify(result));
   return result;
 }
 
@@ -967,7 +981,6 @@ export class AvatarTool extends BaseTool {
           resultData.text = displayText;
           if (!streamed) {
             resultData.audioPath = audioPath;
-
           } else {
             resultData.audioPath = 'streamed';
             resultData.streamed = true;

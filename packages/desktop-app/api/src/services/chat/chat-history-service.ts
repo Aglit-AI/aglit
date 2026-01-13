@@ -204,11 +204,12 @@ export class ChatHistoryService {
       sortOrder = 'desc',
       includeMessages = false,
       includeToolExecutions = false,
+      includeHidden = false,
     } = query;
 
     // Scan all sessions and deduplicate by session ID using latest activity
     const startScan = Date.now();
-    const sessionMetadata = await this.scanAllSessions(agentId);
+    const sessionMetadata = await this.scanAllSessions(agentId, includeHidden);
     const scanTime = Date.now() - startScan;
 
     const dedupedMetadata = new Map<string, SessionMetadata>();
@@ -235,10 +236,14 @@ export class ChatHistoryService {
     const PARALLEL_BATCH_SIZE = 10;
     const conversations: SessionConversation[] = [];
 
-    for (let i = 0; i < metadataToProcess.length && conversations.length < limit; i += PARALLEL_BATCH_SIZE) {
+    for (
+      let i = 0;
+      i < metadataToProcess.length && conversations.length < limit;
+      i += PARALLEL_BATCH_SIZE
+    ) {
       const batch = metadataToProcess.slice(i, i + PARALLEL_BATCH_SIZE);
       const batchResults = await Promise.all(
-        batch.map(async (metadata) => {
+        batch.map(async metadata => {
           try {
             return await this.reconstructConversation(metadata, {
               includeMessages,
@@ -343,7 +348,10 @@ export class ChatHistoryService {
    * Scan all session directories in ~/.aglit-ai/agents/
    * Uses async I/O, parallel processing, and caching for speed.
    */
-  private async scanAllSessions(agentId?: string): Promise<SessionMetadata[]> {
+  private async scanAllSessions(
+    agentId?: string,
+    includeHidden: boolean = false
+  ): Promise<SessionMetadata[]> {
     const now = Date.now();
 
     // Check cache first
@@ -379,8 +387,8 @@ export class ChatHistoryService {
       const entries = await fsPromises.readdir(agentsPath, { withFileTypes: true });
       agents = entries
         .filter(e => e.isDirectory())
-        // Filter out ephemeral/hidden agents (e.g., voice-intent-classifier-*)
-        .filter(e => !isHiddenAgentId(e.name))
+        // Filter out ephemeral/hidden agents unless requested (e.g., voice-intent-classifier-*)
+        .filter(e => includeHidden || !isHiddenAgentId(e.name))
         .map(e => e.name);
     }
 
@@ -401,7 +409,7 @@ export class ChatHistoryService {
 
         const entries = await fsPromises.readdir(sessionsPath, { withFileTypes: true });
         const sessionDirs = entries
-          .filter(e => e.isDirectory() && e.name !== HIDDEN_SESSION_ID)
+          .filter(e => e.isDirectory() && (includeHidden || e.name !== HIDDEN_SESSION_ID))
           .map(e => e.name);
 
         // Parse all sessions for this agent in parallel
@@ -1535,7 +1543,8 @@ ${toolsList}
               detectedSource = entrySource;
             }
             const metaProvider =
-              typeof entryMetadata?.provider === 'string' && entryMetadata.provider.trim().length > 0
+              typeof entryMetadata?.provider === 'string' &&
+              entryMetadata.provider.trim().length > 0
                 ? entryMetadata.provider
                 : undefined;
             const metaModel =
@@ -1544,8 +1553,7 @@ ${toolsList}
                 : undefined;
 
             if (metaProvider || metaModel) {
-              const normalizedProvider =
-                normalizeProviderInput(metaProvider || null) || undefined;
+              const normalizedProvider = normalizeProviderInput(metaProvider || null) || undefined;
               return {
                 providerSettings: {
                   chatProvider: normalizedProvider,
@@ -2069,6 +2077,70 @@ export async function updateSessionProfiles(
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session profiles:', error);
   }
+}
+
+export interface SessionProviderSettingsPayload {
+  chatProvider?: ProviderModelSettings['chatProvider'] | null;
+  chatModel?: string | null;
+  visionProvider?: ProviderModelSettings['visionProvider'] | null;
+  visionModel?: string | null;
+}
+
+export async function updateSessionProviderSettings(
+  sessionPath: string,
+  providerSettings: SessionProviderSettingsPayload
+): Promise<SessionProviderSettingsPayload> {
+  if (!sessionPath) {
+    return providerSettings;
+  }
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch (error) {
+      config = {};
+      const timestamp = new Date().toISOString();
+      config.createdAt = timestamp;
+    }
+
+    const currentProviderSettings =
+      (config.providerSettings as Record<string, unknown> | undefined) ?? {};
+    const nextProviderSettings: Record<string, unknown> = { ...currentProviderSettings };
+
+    if (Object.prototype.hasOwnProperty.call(providerSettings, 'chatProvider')) {
+      nextProviderSettings.chatProvider = providerSettings.chatProvider ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(providerSettings, 'chatModel')) {
+      nextProviderSettings.chatModel = providerSettings.chatModel ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(providerSettings, 'visionProvider')) {
+      nextProviderSettings.visionProvider = providerSettings.visionProvider ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(providerSettings, 'visionModel')) {
+      nextProviderSettings.visionModel = providerSettings.visionModel ?? null;
+    }
+
+    const now = new Date().toISOString();
+    config.providerSettings = nextProviderSettings as ProviderModelSettings;
+    config.providerSource = 'session';
+    config.visionProviderSource = 'session';
+    config.updatedAt = now;
+    if (!config.createdAt) {
+      config.createdAt = now;
+    }
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    console.log(`✅ [SessionConfig] Updated provider settings for ${sessionPath}`);
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to update session provider settings:', error);
+  }
+
+  return providerSettings;
 }
 
 export interface SessionAgentModePayload {

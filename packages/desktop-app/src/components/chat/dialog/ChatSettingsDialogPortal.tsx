@@ -1,5 +1,7 @@
 import { useCallback, useMemo } from 'react';
 
+import type { ProviderModelSettings } from '@aglit-ai/types';
+
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ChatSessionSettingsDialog } from './ChatSessionSettingsDialog';
 import type { ChatConfigSection } from './ChatSessionSettingsDialog';
@@ -15,6 +17,10 @@ interface ChatSettingsDialogPortalProps {
   onAutoApproveChange?: (value: boolean) => void;
   onAgentViewUserActionsChange?: (value: boolean) => void;
   onShowHiddenMessagesChange?: (value: boolean) => void;
+  sessionProviderSettings?: ProviderModelSettings | null;
+  onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
+  providerSettingsDisabled?: boolean;
+  providerSettingsDisabledReason?: string;
 }
 
 const emptyProfiles: SessionProfilesSummary = {};
@@ -28,6 +34,10 @@ export function ChatSettingsDialogPortal({
   onAutoApproveChange,
   onAgentViewUserActionsChange,
   onShowHiddenMessagesChange,
+  sessionProviderSettings,
+  onProviderSettingsChange,
+  providerSettingsDisabled,
+  providerSettingsDisabledReason,
 }: ChatSettingsDialogPortalProps) {
   const resolvedSessionId = sessionId ?? null;
   const sessionState = useChatSettingsStore(
@@ -132,6 +142,10 @@ export function ChatSettingsDialogPortal({
       onDeleteChat={onDeleteChat}
       deleteDisabled={dialogProps.deleteDisabled}
       onToolClick={onToolClick}
+      sessionProviderSettings={sessionProviderSettings}
+      onProviderSettingsChange={onProviderSettingsChange}
+      providerSettingsDisabled={providerSettingsDisabled}
+      providerSettingsDisabledReason={providerSettingsDisabledReason}
     />
   );
 }

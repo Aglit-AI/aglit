@@ -3,6 +3,7 @@ module.exports = {
   testEnvironment: 'node',
   rootDir: __dirname,
   testMatch: ['<rootDir>/src/tools/custom_smarttv_crunchyroll/*.e2e.test.ts'],
+  maxWorkers: 3,
   transform: {
     '^.+\\.(ts|tsx)$': 'ts-jest',
   },

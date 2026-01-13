@@ -17,10 +17,18 @@ import http from 'http';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import { exec } from 'child_process';
+import { promisify } from 'util';
 import { WebSocketServer } from 'ws';
 import express, { type Express } from 'express';
 import chokidar from 'chokidar';
-import { startLocalSdkServer, stopLocalSdkServer, type LocalSdkServerHandle } from './src/services/sdk/local-sdk-server';
+import {
+  startLocalSdkServer,
+  stopLocalSdkServer,
+  type LocalSdkServerHandle,
+} from './src/services/sdk/local-sdk-server';
+
+const execAsync = promisify(exec);
 
 const SERVER_PORT = Number(process.env.SERVER_PORT || 49117);
 // Always bind to 0.0.0.0 in dev to avoid IPv4/IPv6 issues
@@ -30,6 +38,7 @@ const SERVER_HOST = '0.0.0.0';
 // Disable container prewarming in HMR mode (no Podman required for API dev)
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 const API_SRC_DIR = path.resolve(__dirname, 'src');
+const PUBLISHED_AGENTS_SRC_DIR = path.resolve(__dirname, '../../published-agents/src');
 const userDataPath = process.env.AGLIT_USER_DATA_PATH || path.join(os.homedir(), '.aglit-ai-dev');
 const baseIpcDir = process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(userDataPath, 'ipc');
 const apiIpcDir = process.env.AGLIT_API_SDK_IPC_DIR?.trim() || baseIpcDir;
@@ -172,6 +181,32 @@ function clearApiCacheForPaths(paths: string[]): number {
   return toDelete.length;
 }
 
+/**
+ * Clear require cache for published-agents modules.
+ * This includes both the published-agents dist modules AND
+ * desktop-app modules that re-export from published-agents.
+ */
+function clearPublishedAgentsCache(): number {
+  const toDelete: string[] = [];
+
+  for (const key of Object.keys(require.cache)) {
+    // Clear published-agents dist modules
+    if (key.includes('@aglit-ai/published-agents') || key.includes('published-agents/dist')) {
+      toDelete.push(key);
+    }
+    // Clear desktop-app modules that import from published-agents
+    if (key.includes('/api/src/services/agent/')) {
+      toDelete.push(key);
+    }
+  }
+
+  for (const key of toDelete) {
+    delete require.cache[key];
+  }
+
+  return toDelete.length;
+}
+
 async function startDevServer() {
   console.log('[HMR Dev] Starting...');
 
@@ -183,7 +218,7 @@ async function startDevServer() {
   httpServer.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url || '', `http://${request.headers.host}`);
     if (url.pathname === '/voice/ws') {
-      wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.handleUpgrade(request, socket, head, ws => {
         wss.emit('connection', ws, request);
       });
     } else {
@@ -202,17 +237,20 @@ async function startDevServer() {
   // Initial load
   await loadApp(true);
 
-  // Watch for changes
-  const watcher = chokidar.watch(API_SRC_DIR, {
-    ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/],
+  // Watch for changes in API src and published-agents
+  const watcher = chokidar.watch([API_SRC_DIR, PUBLISHED_AGENTS_SRC_DIR], {
+    ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/, /dist\//],
     persistent: true,
   });
 
   let reloadTimeout: NodeJS.Timeout | null = null;
   const pendingChanges = new Set<string>();
 
-  watcher.on('change', (file) => {
-    const relative = path.relative(API_SRC_DIR, file);
+  watcher.on('change', file => {
+    const isPublishedAgents = file.includes('published-agents/src');
+    const baseDir = isPublishedAgents ? PUBLISHED_AGENTS_SRC_DIR : API_SRC_DIR;
+    const prefix = isPublishedAgents ? 'published-agents/' : '';
+    const relative = prefix + path.relative(baseDir, file);
     console.log(`[HMR] 🔄 ${relative}`);
     pendingChanges.add(file.replace(/\\/g, '/'));
 
@@ -225,7 +263,7 @@ async function startDevServer() {
     }, 100);
   });
 
-  console.log('[HMR Dev] ✅ Ready - edit api/src/* for fast reload');
+  console.log('[HMR Dev] ✅ Ready - edit api/src/* or published-agents/src/* for fast reload');
 }
 
 async function loadApp(isInitial: boolean = false) {
@@ -401,8 +439,7 @@ async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
 
 async function reloadServices(changedFiles: string[]): Promise<boolean> {
   const serviceFiles = changedFiles.filter(
-    file =>
-      file.includes('/services/') && !file.includes('/services/tool/first-party-providers/')
+    file => file.includes('/services/') && !file.includes('/services/tool/first-party-providers/')
   );
   if (!serviceFiles.length) {
     return false;
@@ -445,8 +482,68 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
   }
 }
 
+async function reloadPublishedAgents(changedFiles: string[]): Promise<boolean> {
+  const agentFiles = changedFiles.filter(file => file.includes('published-agents/src'));
+  if (!agentFiles.length) {
+    return false;
+  }
+
+  const startTime = Date.now();
+  const skipWarmup = process.env.AGLIT_API_HMR_SKIP_WARMUP !== 'false';
+  const relativeFiles = agentFiles.map(file =>
+    path.relative(PUBLISHED_AGENTS_SRC_DIR, file.replace(/\\/g, '/'))
+  );
+  console.log(
+    `[HMR] 🔄 Published agents changed (${agentFiles.length}) - rebuilding: ${relativeFiles.join(', ')}`
+  );
+
+  // Rebuild published-agents package first (TypeScript -> dist)
+  const publishedAgentsDir = path.resolve(__dirname, '../../published-agents');
+  try {
+    console.log('[HMR] Building @aglit-ai/published-agents...');
+    await execAsync('pnpm run build', { cwd: publishedAgentsDir });
+    console.log('[HMR] ✅ Build complete');
+  } catch (buildError: any) {
+    console.error('[HMR] ❌ Build failed:', buildError.stderr || buildError.message);
+    return false;
+  }
+
+  if (cachedServices?.taskScheduler) {
+    cachedServices.taskScheduler.stop();
+  }
+
+  // Clear both published-agents cache AND api/src cache
+  const agentCleared = clearPublishedAgentsCache();
+  const apiCleared = clearApiCache();
+  console.log(`[HMR] Cleared ${agentCleared} published-agents + ${apiCleared} api modules`);
+
+  try {
+    const { bootstrapServices } = require('./src/bootstrap');
+    cachedServices = await bootstrapServices({ skipWarmup });
+
+    const { createApp } = require('./src/server');
+    innerApp = await createApp(cachedServices, { hotSwap: routerHotSwap });
+
+    const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
+    voiceWebSocketService.initialize(wss);
+
+    const duration = Date.now() - startTime;
+    console.log(`[HMR] ✅ Published agents reloaded in ${duration}ms`);
+    return true;
+  } catch (error) {
+    console.error('[HMR] ❌ Published agents reload failed:', error);
+    return false;
+  }
+}
+
 async function reloadFromChanges(changedFiles: string[]) {
   const startTime = Date.now();
+
+  // Check for published-agents changes first
+  const publishedAgentsHandled = await reloadPublishedAgents(changedFiles);
+  if (publishedAgentsHandled) {
+    return;
+  }
 
   const serviceHandled = await reloadServices(changedFiles);
   if (serviceHandled) {
@@ -490,17 +587,17 @@ async function shutdown() {
 
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
-process.on('uncaughtException', (error) => {
+process.on('uncaughtException', error => {
   console.error('[HMR Dev] ❌ Uncaught exception:', error);
 });
-process.on('unhandledRejection', (error) => {
+process.on('unhandledRejection', error => {
   console.error('[HMR Dev] ❌ Unhandled rejection:', error);
 });
-process.on('exit', (code) => {
+process.on('exit', code => {
   console.log(`[HMR Dev] 🧹 Process exit (${code ?? 0})`);
 });
 
-startDevServer().catch((err) => {
+startDevServer().catch(err => {
   console.error('[HMR Dev] Failed:', err);
   process.exit(1);
 });

@@ -209,12 +209,16 @@ export default defineConfig(async ({ mode }) => {
     },
     base: './', // Use relative paths for Electron
     resolve: {
+      // Prefer TypeScript source files over compiled JS for workspace packages
+      extensions: ['.mts', '.ts', '.tsx', '.mjs', '.js', '.jsx', '.json'],
       alias: {
         react: reactPath,
         'react-dom': reactDomPath,
         // Workspace packages - resolve to source for HMR
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
-        '@aglit-ai/types': path.resolve(__dirname, '../types/src'),
+        // Types package: resolve subpaths before main entry for generated modules
+        '@aglit-ai/types/generated': path.resolve(__dirname, '../types/src/generated'),
+        '@aglit-ai/types': path.resolve(__dirname, '../types/src/index.ts'),
         // Local aliases
         '@/shared': path.resolve(__dirname, 'shared'),
         '@/components': path.resolve(__dirname, 'src/components'),

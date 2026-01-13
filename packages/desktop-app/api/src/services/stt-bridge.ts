@@ -213,8 +213,12 @@ function findPreferredPython(): string | null {
   if (process.platform === 'darwin') {
     candidates.push('/opt/homebrew/bin/python3.11');
     candidates.push('/opt/homebrew/bin/python3.12');
-    candidates.push('/opt/homebrew/Cellar/python@3.11/3.11.5/Frameworks/Python.framework/Versions/3.11/bin/python3.11');
-    candidates.push('/opt/homebrew/Cellar/python@3.12/3.12.0/Frameworks/Python.framework/Versions/3.12/bin/python3.12');
+    candidates.push(
+      '/opt/homebrew/Cellar/python@3.11/3.11.5/Frameworks/Python.framework/Versions/3.11/bin/python3.11'
+    );
+    candidates.push(
+      '/opt/homebrew/Cellar/python@3.12/3.12.0/Frameworks/Python.framework/Versions/3.12/bin/python3.12'
+    );
     candidates.push('/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11');
     candidates.push('/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12');
     candidates.push('/usr/local/bin/python3.11');
@@ -408,6 +412,7 @@ class MoonshineServer {
   private readonly maxStderrLines = 30;
   private consecutiveTimeouts = 0;
   private readonly maxConsecutiveTimeouts = 2;
+  private lastRequestAt = 0;
   private pendingRequests: Map<
     string,
     {
@@ -467,9 +472,7 @@ class MoonshineServer {
     }
 
     sttLog(`🎤 [STTServer] Starting persistent ${STT_BACKEND} server...`);
-    console.log(
-      `🎤 [STTServer] Spawn: ${getVenvPython()} ${serverPath} (backend=${STT_BACKEND})`
-    );
+    console.log(`🎤 [STTServer] Spawn: ${getVenvPython()} ${serverPath} (backend=${STT_BACKEND})`);
 
     return new Promise((resolve, reject) => {
       this.process = spawn(getVenvPython(), [serverPath], {
@@ -562,9 +565,7 @@ class MoonshineServer {
           console.warn(`⚠️ [STTServer] Pending requests: ${this.pendingRequests.size}`);
         }
         if (this.stderrLines.length > 0) {
-          console.warn(
-            `⚠️ [STTServer] Last stderr lines:\n${this.stderrLines.join('\n')}`
-          );
+          console.warn(`⚠️ [STTServer] Last stderr lines:\n${this.stderrLines.join('\n')}`);
         }
         this.cleanup();
 
@@ -578,9 +579,7 @@ class MoonshineServer {
         // Try to restart if not shutting down
         if (this.restartCount < this.maxRestarts && !signal) {
           this.restartCount++;
-          sttLog(
-            `🎤 [STTServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`
-          );
+          sttLog(`🎤 [STTServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`);
           this.startPromise = null;
           this.start().catch(console.error);
         }
@@ -630,6 +629,7 @@ class MoonshineServer {
       this.pendingRequests.set(id, { resolve, reject, timeout });
 
       try {
+        this.lastRequestAt = Date.now();
         this.process!.stdin!.write(JSON.stringify(request) + '\n');
       } catch (e: any) {
         clearTimeout(timeout);
@@ -679,6 +679,7 @@ class MoonshineServer {
       this.pendingRequests.set(id, { resolve, reject, timeout });
 
       try {
+        this.lastRequestAt = Date.now();
         this.process!.stdin!.write(JSON.stringify(request) + '\n');
       } catch (e: any) {
         clearTimeout(timeout);
@@ -781,6 +782,7 @@ class MoonshineServer {
           timeout,
         });
 
+        this.lastRequestAt = Date.now();
         this.process!.stdin!.write(JSON.stringify(request) + '\n');
       });
     } catch {
@@ -824,6 +826,17 @@ class MoonshineServer {
 
   get ready(): boolean {
     return this.isReady;
+  }
+
+  isIdle(minIdleMs: number): boolean {
+    if (this.pendingRequests.size > 0) {
+      return false;
+    }
+    return Date.now() - this.lastRequestAt >= minIdleMs;
+  }
+
+  hasPendingRequests(): boolean {
+    return this.pendingRequests.size > 0;
   }
 }
 
@@ -879,10 +892,7 @@ function setServerStartupErrorLogged(): void {
 
 // Use persistent server for both Moonshine and Whisper transcription
 const USE_PERSISTENT_SERVER = true;
-const STT_REQUEST_TIMEOUT_MS = parseInt(
-  process.env.AGLIT_STT_REQUEST_TIMEOUT_MS || '45000',
-  10
-);
+const STT_REQUEST_TIMEOUT_MS = parseInt(process.env.AGLIT_STT_REQUEST_TIMEOUT_MS || '45000', 10);
 const RETRYABLE_SERVER_ERRORS = [
   'Server process exited',
   'Transcription request timeout',
@@ -1006,11 +1016,7 @@ async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
   const checkCommand = checkCommands[STT_BACKEND] || checkCommands.whisper;
 
   const effectiveTimeoutMs =
-    typeof timeoutMs === 'number'
-      ? timeoutMs
-      : STT_BACKEND === 'whisper'
-        ? 15000
-        : 5000;
+    typeof timeoutMs === 'number' ? timeoutMs : STT_BACKEND === 'whisper' ? 15000 : 5000;
 
   return new Promise(resolve => {
     const proc = spawn(getVenvPython(), ['-c', checkCommand], {
@@ -1050,7 +1056,10 @@ function acquireInstallLock(maxWaitMs: number = 2 * 60 * 1000): () => void {
     try {
       fs.mkdirSync(getVenvDir(), { recursive: true });
       const fd = fs.openSync(lockPath, 'wx');
-      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+      fs.writeFileSync(
+        fd,
+        JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })
+      );
       fs.closeSync(fd);
       return () => {
         try {
@@ -1245,9 +1254,11 @@ async function manualInstallation(): Promise<void> {
   // Verify Python is available
   const pythonCheck = spawnSync(systemPython, ['--version'], { encoding: 'utf8' });
   if (pythonCheck.status !== 0) {
-    throw new Error(`Python not found. Please install Python 3.11 or 3.12 (tried: ${systemPython})`);
+    throw new Error(
+      `Python not found. Please install Python 3.11 or 3.12 (tried: ${systemPython})`
+    );
   }
-  sttLog(`🐍 [STTBridge] Using Python: ${systemPython} (${pythonCheck.stdout?.trim()})`)
+  sttLog(`🐍 [STTBridge] Using Python: ${systemPython} (${pythonCheck.stdout?.trim()})`);
 
   // Create venv directory
   fs.mkdirSync(getVenvDir(), { recursive: true });
@@ -1345,14 +1356,10 @@ async function manualInstallation(): Promise<void> {
     }
 
     // Verify installation (mlx_whisper import can take 4-5s on first load)
-    const verifyResult = spawnSync(
-      getVenvPython(),
-      ['-c', 'import mlx_whisper; print("ok")'],
-      {
-        encoding: 'utf8',
-        timeout: 15000,
-      }
-    );
+    const verifyResult = spawnSync(getVenvPython(), ['-c', 'import mlx_whisper; print("ok")'], {
+      encoding: 'utf8',
+      timeout: 15000,
+    });
 
     if (verifyResult.status !== 0) {
       const stderr = verifyResult.stderr?.trim();
@@ -1409,11 +1416,8 @@ async function runPythonScriptStreaming<T>(
     let killed = false;
     let buffer = '';
     const baseTimeoutMs = Number(process.env.AGLIT_WHISPER_TIMEOUT_MS) || 120000; // 2 minutes for first load
-    const diarizeTimeoutMs =
-      Number(process.env.AGLIT_WHISPER_DIARIZE_TIMEOUT_MS) || 300000; // 5 minutes for diarization
-    const timeoutMs = options.args.includes('--diarize-local')
-      ? diarizeTimeoutMs
-      : baseTimeoutMs;
+    const diarizeTimeoutMs = Number(process.env.AGLIT_WHISPER_DIARIZE_TIMEOUT_MS) || 300000; // 5 minutes for diarization
+    const timeoutMs = options.args.includes('--diarize-local') ? diarizeTimeoutMs : baseTimeoutMs;
     const timeout = setTimeout(() => {
       if (!killed) {
         killed = true;
@@ -1501,11 +1505,8 @@ async function runPythonScript<T>(
     let killed = false;
 
     const baseTimeoutMs = Number(process.env.AGLIT_WHISPER_TIMEOUT_MS) || 120000; // 2 minutes for first load
-    const diarizeTimeoutMs =
-      Number(process.env.AGLIT_WHISPER_DIARIZE_TIMEOUT_MS) || 300000; // 5 minutes for diarization
-    const timeoutMs = options.args.includes('--diarize-local')
-      ? diarizeTimeoutMs
-      : baseTimeoutMs;
+    const diarizeTimeoutMs = Number(process.env.AGLIT_WHISPER_DIARIZE_TIMEOUT_MS) || 300000; // 5 minutes for diarization
+    const timeoutMs = options.args.includes('--diarize-local') ? diarizeTimeoutMs : baseTimeoutMs;
     // Timeout after configured interval to prevent hanging
     const timeout = setTimeout(() => {
       if (!killed) {
@@ -2097,16 +2098,32 @@ export async function isWhisperAvailable(): Promise<boolean> {
  */
 // Periodic warmup interval (30 seconds) to keep model hot
 const WARMUP_INTERVAL_MS = 60_000; // 1 minute
-let warmupIntervalId: NodeJS.Timeout | null = null;
-let prewarmStarted = false;
-let warmupFailureCount = 0;
 const MAX_WARMUP_FAILURES = 2;
 
+declare global {
+  // eslint-disable-next-line no-var
+  var __sttWarmupIntervalId: NodeJS.Timeout | null | undefined;
+  // eslint-disable-next-line no-var
+  var __sttPrewarmStarted: boolean | undefined;
+  // eslint-disable-next-line no-var
+  var __sttWarmupFailureCount: number | undefined;
+}
+
+if (global.__sttWarmupIntervalId === undefined) {
+  global.__sttWarmupIntervalId = null;
+}
+if (global.__sttPrewarmStarted === undefined) {
+  global.__sttPrewarmStarted = false;
+}
+if (global.__sttWarmupFailureCount === undefined) {
+  global.__sttWarmupFailureCount = 0;
+}
+
 export async function prewarmWhisper(): Promise<void> {
-  if (prewarmStarted) {
+  if (global.__sttPrewarmStarted) {
     return;
   }
-  prewarmStarted = true;
+  global.__sttPrewarmStarted = true;
   const backendNames: Record<string, string> = {
     moonshine: 'Moonshine',
     whisper: 'Whisper',
@@ -2124,29 +2141,35 @@ export async function prewarmWhisper(): Promise<void> {
       sttLog(`✅ [STTBridge] ${backendName} persistent server ready`);
 
       // Start periodic warmup to keep model hot
-      if (!warmupIntervalId) {
-        warmupIntervalId = setInterval(() => {
+      if (!global.__sttWarmupIntervalId) {
+        global.__sttWarmupIntervalId = setInterval(() => {
           void (async () => {
             try {
+              if (server.hasPendingRequests() || !server.isIdle(10_000)) {
+                return;
+              }
               const ok = await server.warmup();
               if (!ok) {
-                warmupFailureCount += 1;
+                global.__sttWarmupFailureCount = (global.__sttWarmupFailureCount || 0) + 1;
                 console.warn(
-                  `⚠️ [STTBridge] Warmup failed (${warmupFailureCount}/${MAX_WARMUP_FAILURES})`
+                  `⚠️ [STTBridge] Warmup failed (${global.__sttWarmupFailureCount}/${MAX_WARMUP_FAILURES})`
                 );
               } else {
-                warmupFailureCount = 0;
+                global.__sttWarmupFailureCount = 0;
               }
             } catch (err) {
-              warmupFailureCount += 1;
+              global.__sttWarmupFailureCount = (global.__sttWarmupFailureCount || 0) + 1;
               console.warn(
-                `⚠️ [STTBridge] Warmup error (${warmupFailureCount}/${MAX_WARMUP_FAILURES}):`,
+                `⚠️ [STTBridge] Warmup error (${global.__sttWarmupFailureCount}/${MAX_WARMUP_FAILURES}):`,
                 err
               );
             }
 
-            if (warmupFailureCount >= MAX_WARMUP_FAILURES) {
-              warmupFailureCount = 0;
+            if ((global.__sttWarmupFailureCount || 0) >= MAX_WARMUP_FAILURES) {
+              if (server.hasPendingRequests() || !server.isIdle(5_000)) {
+                return;
+              }
+              global.__sttWarmupFailureCount = 0;
               console.warn('⚠️ [STTBridge] Warmup watchdog restarting STT server');
               try {
                 await server.shutdown();

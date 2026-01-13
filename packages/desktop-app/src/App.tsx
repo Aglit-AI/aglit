@@ -2,7 +2,13 @@ import { useTypedTranslation } from '@/i18n';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { P1DesktopInput, RemoteSessionSummary, RemoteTwoFactorChallenge } from '@aglit-ai/types';
+import {
+  AVATAR_MODELS,
+  P1DesktopInput,
+  ROOT_AGENT_AVATAR_ID,
+  RemoteSessionSummary,
+  RemoteTwoFactorChallenge,
+} from '@aglit-ai/types';
 import { Copy } from 'lucide-react';
 
 // Load debug tools
@@ -13,6 +19,7 @@ import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
+import { preloadVRM } from './components/chat/voice';
 import { GeminiAutoSetupDialog } from './components/setup/GeminiAutoSetupDialog';
 import {
   ProviderSetupDialog,
@@ -24,8 +31,8 @@ import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { useToastStore } from './hooks/useToast';
-import { useSubscriptionSync } from './hooks/useUser';
 import executeTool from './hooks/useToolsAPI';
+import { useSubscriptionSync } from './hooks/useUser';
 import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { AppsPage } from './pages/apps/AppsPage';
@@ -41,6 +48,7 @@ import { View, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
 import { useTvStore } from './stores/tvStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
+import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
 import {
   getDefaultModelForProvider,
@@ -183,7 +191,6 @@ export default function App() {
     void loadTvs({ includePackages: false, includeMdns: true, mdnsTimeoutMs: 600 });
   }, [loadTvs]);
 
-
   // Clean up Chrome JS polling on unmount
   useEffect(() => {
     return () => {
@@ -237,9 +244,7 @@ export default function App() {
   const interactiveLearningEnabled = providerSettingsStore(
     state => state.interactiveLearningEnabled
   );
-  const proactiveAgentModeEnabled = providerSettingsStore(
-    state => state.proactiveAgentModeEnabled
-  );
+  const proactiveAgentModeEnabled = providerSettingsStore(state => state.proactiveAgentModeEnabled);
   useActiveSessionsStream(isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved);
 
   // Subscription sync
@@ -334,9 +339,7 @@ export default function App() {
               ? frontmostResult.data
               : null);
           const cursorData =
-            cursorResult && cursorResult.success && cursorResult.data
-              ? cursorResult.data
-              : null;
+            cursorResult && cursorResult.success && cursorResult.data ? cursorResult.data : null;
 
           return {
             frontmost: frontmostData
@@ -449,9 +452,7 @@ export default function App() {
 
     const handleUserActivity = (payload?: { type?: string; inputType?: string }) => {
       const rawType =
-        typeof payload === 'string'
-          ? payload
-          : payload?.inputType ?? payload?.type ?? '';
+        typeof payload === 'string' ? payload : (payload?.inputType ?? payload?.type ?? '');
       const normalized = String(rawType).toLowerCase();
       if (!normalized || normalized === 'unknown' || normalized === 'idle') {
         if (proactiveTypingTimeoutRef.current) {
@@ -633,6 +634,41 @@ export default function App() {
 
     return () => {
       clearTimeout(installTimer);
+    };
+  }, []);
+
+  // Preload root agent avatar model for faster smart summons UPL
+  // This runs on app startup with a delay to not compete with critical tasks
+  useEffect(() => {
+    const preloadRootAgentAvatar = async () => {
+      try {
+        // Find the root agent's avatar model
+        const rootAgentModel = AVATAR_MODELS.find(m => m.id === ROOT_AGENT_AVATAR_ID);
+        if (!rootAgentModel) {
+          console.warn('[App] Root agent avatar model not found:', ROOT_AGENT_AVATAR_ID);
+          return;
+        }
+
+        // Resolve the model path (handles dev vs production asset paths)
+        const modelPath = getAssetPath(rootAgentModel.path);
+        console.log('[App] Preloading root agent avatar model:', modelPath);
+
+        const success = await preloadVRM(modelPath);
+        if (success) {
+          console.log('[App] ✅ Root agent avatar model preloaded successfully');
+        } else {
+          console.warn('[App] ⚠️ Root agent avatar model preload failed');
+        }
+      } catch (error) {
+        console.warn('[App] Failed to preload root agent avatar:', error);
+      }
+    };
+
+    // Delay preload to not compete with critical startup (after dependency install)
+    const preloadTimer = setTimeout(preloadRootAgentAvatar, 5000);
+
+    return () => {
+      clearTimeout(preloadTimer);
     };
   }, []);
 
@@ -1536,40 +1572,39 @@ export default function App() {
           </div>
         </Dialog>
 
-        {/* Temporarily disable the Chrome extension setup dialog. */}
-        {false && (
-          <Dialog
-            isOpen={showChromeExtensionSetupDialog}
-            onClose={handleCloseChromeExtensionSetup}
-            title={t('dialogs.chromeExtension.title')}
-            maxWidth="lg"
-          >
-            <div className="space-y-4">
-              <p className="text-sm text-blue-100/80 leading-relaxed">
-                {t('dialogs.chromeExtension.instructions')}
-              </p>
-              <p className="text-sm text-blue-100/80 leading-relaxed">
-                {t('dialogs.chromeExtension.pressSetup')}
-              </p>
-              <div className="flex items-center justify-between pt-4 border-t border-blue-400/20">
-                {chromeExtensionPolling && (
-                  <p className="text-xs text-blue-100/60">{t('dialogs.chromeExtension.waiting')}</p>
-                )}
-                <div className="flex-1" />
-                <button
-                  type="button"
-                  onClick={handleChromeExtensionSetup}
-                  disabled={chromeExtensionPolling}
-                  className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {chromeExtensionPolling
-                    ? t('common.status.checking')
-                    : t('dialogs.chromeExtension.install')}
-                </button>
-              </div>
+        {/* Temporarily disable the Chrome extension setup dialog.
+        <Dialog
+          isOpen={showChromeExtensionSetupDialog}
+          onClose={handleCloseChromeExtensionSetup}
+          title={t('dialogs.chromeExtension.title')}
+          maxWidth="lg"
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-blue-100/80 leading-relaxed">
+              {t('dialogs.chromeExtension.instructions')}
+            </p>
+            <p className="text-sm text-blue-100/80 leading-relaxed">
+              {t('dialogs.chromeExtension.pressSetup')}
+            </p>
+            <div className="flex items-center justify-between pt-4 border-t border-blue-400/20">
+              {chromeExtensionPolling && (
+                <p className="text-xs text-blue-100/60">{t('dialogs.chromeExtension.waiting')}</p>
+              )}
+              <div className="flex-1" />
+              <button
+                type="button"
+                onClick={handleChromeExtensionSetup}
+                disabled={chromeExtensionPolling}
+                className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {chromeExtensionPolling
+                  ? t('common.status.checking')
+                  : t('dialogs.chromeExtension.install')}
+              </button>
             </div>
-          </Dialog>
-        )}
+          </div>
+        </Dialog>
+        */}
       </div>
     </>
   );

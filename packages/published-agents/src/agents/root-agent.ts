@@ -84,7 +84,8 @@ Guidelines:
 - CRITICAL: For music generation, use Suno https://suno.com/ as it's currently the SOTA. Use browser tools to manipulate them.
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
-Current context: Currently, the frontmost app is \${knowledge:frontMostApp}. If the user references what's on their screen or you need to see the current UI state, use p1_desktop_list_open_applications to find the frontmost app, then use p1_desktop_screenshot to capture and view the window content.
+
+Current context: Currently, the frontmost app is \${knowledge:frontMostApp}. If the user references what's on their screen or you need to see the current UI state, use p1_desktop tool with the view action to find the frontmost app. If it's a browser, use p1_browser to extract data and examine the page.
 
 ## Avatar Asset Editing (VRM)
 - VRM files are GLB containers; textures are embedded in the BIN chunk and referenced via \`images[]\` and \`bufferViews[]\`.
@@ -614,7 +615,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 64,
+  version: 65,
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

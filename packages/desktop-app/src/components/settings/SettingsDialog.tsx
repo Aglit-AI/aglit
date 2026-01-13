@@ -81,6 +81,8 @@ export const SettingsDialog = memo(function SettingsDialog({
     setInteractiveLearningEnabled,
     interactiveLearningDiarizationEnabled,
     setInteractiveLearningDiarizationEnabled,
+    showHiddenChats,
+    setShowHiddenChats,
     ttsModel,
   } = useProviderSettingsStore();
 
@@ -976,7 +978,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </button>
                   </div>
                 </div>
-
               </div>
             )}
 
@@ -1315,9 +1316,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <FlaskConical size={16} className="text-amber-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">
-                        Interactive Learning
-                      </p>
+                      <p className="text-sm font-medium text-slate-100">Interactive Learning</p>
                       <p className="text-[11px] text-slate-400">
                         Open a floating review window to tag wake word usage, misheard utterances,
                         and cutoffs.
@@ -1357,9 +1356,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex-1">
                       <div className="flex items-center gap-2">
-                        <p className="text-sm font-medium text-amber-100">
-                          Diarization
-                        </p>
+                        <p className="text-sm font-medium text-amber-100">Diarization</p>
                         <span className="rounded-full border border-amber-400/50 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-200">
                           Experimental
                         </span>
@@ -1381,7 +1378,38 @@ export const SettingsDialog = memo(function SettingsDialog({
                     >
                       <span
                         className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                          interactiveLearningDiarizationEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                          interactiveLearningDiarizationEnabled
+                            ? 'translate-x-4'
+                            : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-slate-500/10 flex items-center justify-center">
+                      <Bot size={16} className="text-slate-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Hidden Chats</p>
+                      <p className="text-[11px] text-slate-400">
+                        Show hidden/ephemeral sessions like agent learning in the chat history list.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-400">Show Hidden Chats</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowHiddenChats(!showHiddenChats)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                        ${showHiddenChats ? 'bg-slate-500' : 'bg-slate-600/50'}`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          showHiddenChats ? 'translate-x-4' : 'translate-x-0.5'
                         }`}
                       />
                     </button>

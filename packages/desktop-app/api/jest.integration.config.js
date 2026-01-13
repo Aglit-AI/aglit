@@ -16,7 +16,9 @@ module.exports = {
   rootDir: path.resolve(__dirname, '../../..'),
   setupFilesAfterEnv: ['<rootDir>/packages/desktop-app/api/jest.integration.setup.js'],
   testMatch: runTvE2E
-    ? ['<rootDir>/packages/desktop-app/api/src/services/tool/first-party-providers/tv/tv-tool.e2e.test.ts']
+    ? [
+        '<rootDir>/packages/desktop-app/api/src/services/tool/first-party-providers/tv/tv-tool.e2e.test.ts',
+      ]
     : apiTestMatch,
   testPathIgnorePatterns: [
     '/node_modules/',
@@ -39,14 +41,11 @@ module.exports = {
     '/packages/desktop-app/api/src/services/voice/voice-intent-classifier.e2e.test.ts',
   ],
   testTimeout: 120000,
-  maxWorkers: process.env.CI ? 1 : '50%',
+  maxWorkers: runTvE2E ? 3 : process.env.CI ? 1 : '50%',
   forceExit: true,
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   // Look for modules in both root and desktop-app node_modules
-  modulePaths: [
-    '<rootDir>/node_modules',
-    '<rootDir>/packages/desktop-app/node_modules',
-  ],
+  modulePaths: ['<rootDir>/node_modules', '<rootDir>/packages/desktop-app/node_modules'],
   moduleNameMapper: {
     // Map @aglit-ai packages to their TypeScript source so ts-jest can transform them
     '^@aglit-ai/types$': '<rootDir>/packages/types/src/index.ts',
@@ -54,6 +53,7 @@ module.exports = {
     '^@aglit-ai/crypto$': '<rootDir>/packages/crypto/src/index.ts',
     '^@aglit-ai/sdk$': '<rootDir>/packages/sdk/src/index.ts',
     '^@aglit-ai/sdk$': '<rootDir>/packages/sdk/src/index.ts',
+    '^@aglit-ai/testing$': '<rootDir>/packages/testing/src/index.ts',
     // Fix ESM .js extension imports by mapping to .ts
     '^(\\.{1,2}/.*)\\.js$': '$1',
     // Map tsyringe to the workspace symlink
@@ -61,9 +61,7 @@ module.exports = {
     '^reflect-metadata$': '<rootDir>/node_modules/reflect-metadata',
   },
   // Transform ESM packages - include @aglit-ai packages
-  transformIgnorePatterns: [
-    '/node_modules/(?!(@aglit-ai)/)',
-  ],
+  transformIgnorePatterns: ['/node_modules/(?!(@aglit-ai)/)'],
   transform: {
     // Transform TS files including those in @aglit-ai packages
     '^.+\\.(ts|tsx)$': [
