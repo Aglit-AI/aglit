@@ -7,44 +7,7 @@
 
 p1_custom:
   displayName: Custom Tool
-  description: |
-    Unified interface for executing any custom tool. This tool auto-generates
-    descriptions of all available custom tools and routes execution to them.
-
-    Use this tool to:
-    - Discover available custom tools and their capabilities
-    - Execute any custom tool by name with action and payload
-    - Get detailed schemas for specific tools
-
-    The tool dynamically builds its description based on all registered custom
-    tools, including user-created tools and action tools (Spotify, YouTube, etc.).
-
-    ## Actions
-
-    - **describe**: Get descriptions of all available custom tools
-    - **invoke**: Execute a custom tool by name
-    - **get_schema**: Get the full schema for a specific tool
-
-    ## Examples
-
-    Describe all tools:
-    ```json
-    { "action": "describe" }
-    ```
-
-    Invoke a tool:
-    ```json
-    {
-      "action": "invoke",
-      "x_aglit_tool_name": "custom_spotify",
-      "payload": { "action": "play", "query": "lofi beats" }
-    }
-    ```
-
-    Get schema for a tool:
-    ```json
-    { "action": "get_schema", "x_aglit_tool_name": "custom_spotify" }
-    ```
+  description: "Execute custom tools"
 
   inputSchema:
     $defs:
@@ -55,28 +18,28 @@ p1_custom:
           action:
             type: string
             const: describe
-            description: Get descriptions of available custom tools (paginated)
+            description: "Get descriptions of available custom tools"
           category:
             type: string
-            description: Optional category filter (e.g., "Browser", "App", "Shell")
+            description: "Optional category filter (e.g., \\\"Browser\\\", \\\"App\\\","
           search:
             type: string
-            description: Search tools by name or description
+            description: "Search tools by name or description"
           limit:
             type: number
             default: 15
             minimum: 1
             maximum: 100
-            description: Maximum number of tools to return (default 15, max 100)
+            description: "Maximum number of tools to return"
           offset:
             type: number
             default: 0
             minimum: 0
-            description: Number of tools to skip for pagination
+            description: "Number of tools to skip for"
           verbose:
             type: boolean
             default: false
-            description: Include full input/output schemas in descriptions
+            description: "Include full input/output schemas in descriptions"
 
       InvokeInput:
         type: object
@@ -85,14 +48,14 @@ p1_custom:
           action:
             type: string
             const: invoke
-            description: Execute a custom tool
+            description: "Execute a custom tool"
           x_aglit_tool_name:
             type: string
-            description: The custom tool ID to invoke (e.g., "custom_spotify", "local_abc123")
+            description: "The custom tool ID to invoke"
           payload:
             type: object
             additionalProperties: true
-            description: Arguments to pass to the custom tool
+            description: "Arguments to pass to the custom"
 
       GetSchemaInput:
         type: object
@@ -101,10 +64,10 @@ p1_custom:
           action:
             type: string
             const: get_schema
-            description: Get the full schema for a specific custom tool
+            description: "Get the full schema for a"
           x_aglit_tool_name:
             type: string
-            description: The custom tool ID to get schema for
+            description: "The custom tool ID to get"
 
     oneOf:
       - $ref: '#/$defs/DescribeInput'
@@ -125,21 +88,21 @@ p1_custom:
         properties:
           name:
             type: string
-            description: Parameter name
+            description: "Parameter name"
           type:
             type: string
-            description: Parameter type (string, number, object, etc.)
+            description: "Parameter type (string, number, object, etc.)"
           description:
             type: string
-            description: Parameter description
+            description: "Parameter description"
           required:
             type: boolean
-            description: Whether the parameter is required
+            description: "Whether the parameter is required"
           enum:
             type: array
             items:
               type: string
-            description: Allowed values if parameter is an enum
+            description: "Allowed values if parameter is an"
 
       ToolDescriptionDef:
         type: object
@@ -147,13 +110,13 @@ p1_custom:
         properties:
           id:
             type: string
-            description: Tool ID (e.g., "custom_spotify")
+            description: "Tool ID (e.g., \\\"custom_spotify\\\")"
           name:
             type: string
-            description: Display name
+            description: "Display name"
           description:
             type: string
-            description: Tool description
+            description: "Tool description"
           categories:
             type: array
             items:
@@ -162,12 +125,12 @@ p1_custom:
             type: array
             items:
               type: string
-            description: Available actions if tool uses action parameter
+            description: "Available actions if tool uses action"
           parameters:
             type: array
             items:
               $ref: '#/$defs/ParameterInfoDef'
-            description: Tool parameters extracted from input schema
+            description: "Tool parameters extracted from input schema"
           sampleUtterances:
             type: array
             items:
@@ -175,11 +138,11 @@ p1_custom:
           inputSchema:
             type: object
             additionalProperties: true
-            description: Only included if verbose=true
+            description: "Only included if verbose=true"
           outputSchema:
             type: object
             additionalProperties: true
-            description: Only included if verbose=true
+            description: "Only included if verbose=true"
 
       DescribeOutput:
         type: object
@@ -193,24 +156,24 @@ p1_custom:
             const: true
           description:
             type: string
-            description: Human-readable description of tools (with pagination hints)
+            description: "Human-readable description of tools (with pagination"
           tools:
             type: array
             items:
               $ref: '#/$defs/ToolDescriptionDef'
-            description: Paginated list of tools (sorted by most recently used)
+            description: "Paginated list of tools (sorted by"
           totalCount:
             type: number
-            description: Total number of custom tools matching filters
+            description: "Total number of custom tools matching"
           limit:
             type: number
-            description: Number of tools requested per page
+            description: "Number of tools requested per page"
           offset:
             type: number
-            description: Number of tools skipped (for pagination)
+            description: "Number of tools skipped (for pagination)"
           hasMore:
             type: boolean
-            description: Whether there are more tools available beyond this page
+            description: "Whether there are more tools available"
 
       InvokeOutput:
         type: object
@@ -223,14 +186,14 @@ p1_custom:
             type: boolean
           toolId:
             type: string
-            description: The tool that was invoked
+            description: "The tool that was invoked"
           result:
             type: object
             additionalProperties: true
-            description: The result from the custom tool execution
+            description: "The result from the custom tool"
           error:
             type: string
-            description: Error message if execution failed
+            description: "Error message if execution failed"
 
       GetSchemaOutput:
         type: object

@@ -1,6 +1,6 @@
 p1_printers:
   displayName: Printers
-  description: List printers and submit print jobs via system printing services (CUPS on macOS/Linux, PrintManagement on Windows).
+  description: "List printers and submit print jobs"
   categories: [Printers, Devices]
   inputSchema:
     type: object
@@ -10,59 +10,59 @@ p1_printers:
             const: list_printers
           includeOffline:
             type: boolean
-            description: Include offline/paused printers in the results.
+            description: "Include offline/paused printers in the results."
         required: [action]
       - properties:
           action:
             const: print
           printerId:
             type: string
-            description: Target printer name/id. Omit to use the system default.
+            description: "Target printer name/id"
           filePath:
             type: string
-            description: Path to the file to print.
+            description: "Path to the file to print."
           jobName:
             type: string
-            description: Optional job name for the print queue.
+            description: "Optional job name for the print"
           copies:
             type: integer
             minimum: 1
-            description: Number of copies to print.
+            description: "Number of copies to print."
           duplex:
             type: string
             enum: [none, long-edge, short-edge]
-            description: Duplex mode for double-sided printing.
+            description: "Duplex mode for double-sided printing."
           color:
             type: string
             enum: [color, mono]
-            description: Color or monochrome mode.
+            description: "Color or monochrome mode."
           quality:
             type: string
             enum: [draft, normal, high]
-            description: Print quality preset.
+            description: "Print quality preset."
           dpi:
             type: integer
             minimum: 75
-            description: Output resolution in DPI.
+            description: "Output resolution in DPI."
           paperSize:
             type: string
-            description: Paper size name (e.g., Letter, A4).
+            description: "Paper size name (e.g., Letter, A4)."
           orientation:
             type: string
             enum: [portrait, landscape]
-            description: Page orientation.
+            description: "Page orientation."
           collate:
             type: boolean
-            description: Collate multiple copies.
+            description: "Collate multiple copies."
           fitToPage:
             type: boolean
-            description: Fit content to page.
+            description: "Fit content to page."
           pageRanges:
             type: string
-            description: Page ranges (e.g., 1-3,5).
+            description: "Page ranges (e.g., 1-3,5)."
           options:
             type: object
-            description: Additional platform-specific print options.
+            description: "Additional platform-specific print options."
             additionalProperties:
               type: string
         required: [action, filePath]

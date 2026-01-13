@@ -7,18 +7,7 @@
 
 p1_mcp:
   displayName: MCP
-  description: |
-    Manage MCP (Model Context Protocol) servers. Actions:
-    - search: Search MCP server registries (Claude, Rube.dev, GitHub)
-    - integrate: Connect to an MCP server (handles OAuth, registers provider, discovers tools)
-    - list: List configured MCP providers
-    - get: Get a specific MCP provider
-    - create: Add a new MCP provider
-    - delete: Remove an MCP provider
-    - status: Test MCP provider connection
-    - status_summary: Get MCP provider status summary
-    - oauth: Start OAuth for a provider
-    - reconnect: Reconnect a provider
+  description: "Manage MCP (Model Context Protocol) servers"
 
   inputSchema:
     $defs:
@@ -56,14 +45,14 @@ p1_mcp:
             const: search
           query:
             type: string
-            description: Search query for servers
+            description: "Search query for servers"
           registry:
             type: string
             enum: [all, claude, rube, github]
-            description: Registry to search
+            description: "Registry to search"
           limit:
             type: number
-            description: Maximum number of results
+            description: "Maximum number of results"
 
       IntegrateInput:
         type: object
@@ -74,17 +63,17 @@ p1_mcp:
             const: integrate
           name:
             type: string
-            description: Friendly name for the MCP server
+            description: "Friendly name for the MCP server"
           url:
             type: string
-            description: Base URL of the MCP server
+            description: "Base URL of the MCP server"
           description:
             type: string
-            description: Optional description
+            description: "Optional description"
           connectionType:
             type: string
             enum: [http, sse, streamable-http, stdio]
-            description: Connection type
+            description: "Connection type"
 
       ListInput:
         type: object
@@ -103,7 +92,7 @@ p1_mcp:
             const: get
           providerId:
             type: string
-            description: Provider ID to retrieve
+            description: "Provider ID to retrieve"
 
       CreateInput:
         type: object
@@ -114,20 +103,20 @@ p1_mcp:
             const: create
           name:
             type: string
-            description: Name for the provider
+            description: "Name for the provider"
           url:
             type: string
-            description: URL for HTTP-based providers
+            description: "URL for HTTP-based providers"
           description:
             type: string
-            description: Optional description
+            description: "Optional description"
           connectionType:
             type: string
             enum: [http, sse, streamable-http, stdio]
-            description: Connection type
+            description: "Connection type"
           cliConfig:
             $ref: '#/$defs/CliConfigDef'
-            description: CLI config for stdio providers
+            description: "CLI config for stdio providers"
 
       DeleteInput:
         type: object
@@ -138,7 +127,7 @@ p1_mcp:
             const: delete
           providerId:
             type: string
-            description: Provider ID to delete
+            description: "Provider ID to delete"
 
       StatusInput:
         type: object
@@ -149,7 +138,7 @@ p1_mcp:
             const: status
           providerId:
             type: string
-            description: Provider ID to test connection
+            description: "Provider ID to test connection"
 
       StatusSummaryInput:
         type: object
@@ -168,7 +157,7 @@ p1_mcp:
             const: oauth
           providerId:
             type: string
-            description: Provider ID to start OAuth for
+            description: "Provider ID to start OAuth for"
 
       ReconnectInput:
         type: object
@@ -179,7 +168,7 @@ p1_mcp:
             const: reconnect
           providerId:
             type: string
-            description: Provider ID to reconnect
+            description: "Provider ID to reconnect"
 
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
@@ -343,13 +332,13 @@ p1_mcp:
             type: array
             items:
               $ref: '#/$defs/McpServerSearchResult'
-            description: List of MCP servers found
+            description: "List of MCP servers found"
           totalResults:
             type: number
-            description: Total results found
+            description: "Total results found"
           searchQuery:
             type: string
-            description: Search query used
+            description: "Search query used"
 
       IntegrateOutput:
         type: object
@@ -363,28 +352,28 @@ p1_mcp:
             const: true
           providerId:
             type: string
-            description: ID of the registered provider
+            description: "ID of the registered provider"
           status:
             type: string
             enum: [connected, authenticating, disconnected, error]
-            description: Connection status
+            description: "Connection status"
           requiresAuth:
             type: boolean
-            description: Whether OAuth is required
+            description: "Whether OAuth is required"
           toolsDiscovered:
             type: number
-            description: Number of tools discovered
+            description: "Number of tools discovered"
           tools:
             type: array
             items:
               $ref: '#/$defs/McpToolDef'
-            description: Available tools
+            description: "Available tools"
           errorMessage:
             type: string
-            description: Error message if failed
+            description: "Error message if failed"
           oauthUrl:
             type: string
-            description: OAuth URL if auth required
+            description: "OAuth URL if auth required"
 
       ListOutput:
         type: object
@@ -400,10 +389,10 @@ p1_mcp:
             type: array
             items:
               $ref: '#/$defs/McpProviderDef'
-            description: List of MCP providers
+            description: "List of MCP providers"
           total:
             type: number
-            description: Total count
+            description: "Total count"
 
       GetOutput:
         type: object
@@ -417,7 +406,7 @@ p1_mcp:
             const: true
           provider:
             $ref: '#/$defs/McpProviderDef'
-            description: Provider details
+            description: "Provider details"
 
       CreateOutput:
         type: object
@@ -431,7 +420,7 @@ p1_mcp:
             const: true
           provider:
             $ref: '#/$defs/McpProviderDef'
-            description: Created provider
+            description: "Created provider"
 
       DeleteOutput:
         type: object
@@ -445,7 +434,7 @@ p1_mcp:
             const: true
           providerId:
             type: string
-            description: Deleted provider ID
+            description: "Deleted provider ID"
 
       StatusOutput:
         type: object
@@ -459,10 +448,10 @@ p1_mcp:
             const: true
           providerId:
             type: string
-            description: Provider ID tested
+            description: "Provider ID tested"
           connectionStatus:
             $ref: '#/$defs/McpConnectionStatusDef'
-            description: Connection test result
+            description: "Connection test result"
 
       StatusSummaryOutput:
         type: object
@@ -476,7 +465,7 @@ p1_mcp:
             const: true
           summary:
             $ref: '#/$defs/McpStatusSummaryDef'
-            description: Provider status summary
+            description: "Provider status summary"
 
       OauthOutput:
         type: object
@@ -490,10 +479,10 @@ p1_mcp:
             const: true
           providerId:
             type: string
-            description: Provider ID
+            description: "Provider ID"
           authUrl:
             type: string
-            description: OAuth URL to open
+            description: "OAuth URL to open"
 
       ReconnectOutput:
         type: object
@@ -507,7 +496,7 @@ p1_mcp:
             const: true
           provider:
             $ref: '#/$defs/McpProviderDef'
-            description: Reconnected provider
+            description: "Reconnected provider"
 
       ErrorOutput:
         type: object
@@ -515,7 +504,7 @@ p1_mcp:
         properties:
           action:
             type: string
-            description: The action that failed
+            description: "The action that failed"
           success:
             type: boolean
             const: false

@@ -11,20 +11,7 @@
 
 p1_system:
   displayName: System
-  description: |
-    Core session and system utilities. Actions:
-    - wait: Pause execution for a specified duration
-    - finalize: Finalize the session with summary and feedback
-    - request_user_input: Block and wait for user input, choice, or approval (keeps mic active in voice mode so user can respond without wake word). Use this when presenting options (e.g., "Which video?") or needing explicit user decision.
-    - approve: Approve a pending tool execution
-    - reject: Reject a pending tool execution
-    - stop_session: Stop a running chat session
-    - update: Check for, download, or install desktop app updates
-    - expand_live_stream: Expand a live stream to full screen view
-    - collapse_live_stream: Collapse the currently expanded live stream
-    - replay_speech: Replay the most recent captured speech audio (voice debug wavs)
-    - play_audio: Play an audio file (e.g., voice debug recordings)
-    - play_video: Play a video file (copies to session folder for remote playback)
+  description: "Core session/system actions."
   inputSchema:
     type: object
     oneOf:
@@ -37,7 +24,7 @@ p1_system:
             const: wait
           seconds:
             type: number
-            description: Number of seconds to wait (1-30)
+            description: "Seconds to wait (1-30)"
             minimum: 1
             maximum: 30
       - type: object
@@ -47,31 +34,27 @@ p1_system:
           action:
             type: string
             const: finalize
-            description: |
-              Finalize the session. IMPORTANT: You MUST complete ALL todos before calling finalize.
-              A message cannot be finished until every todo item is marked as completed.
-              Check your todo list and ensure nothing is pending or in_progress before finalizing.
-              Include followUpSuggestions when possible so the UI can show next-step chips.
+            description: "Finalize the session"
           finalMessage:
             type: string
-            description: Final message to display
+            description: "Final message"
           summary:
             type: string
-            description: Brief summary of what was accomplished
+            description: "Brief summary"
           feedback:
             type: string
-            description: Detailed notes about what worked
+            description: "Detailed notes about what worked"
           overallScore:
             type: number
-            description: Score between 0-100
+            description: "Score between 0-100"
           followUpSuggestions:
             type: array
             items:
               type: string
-            description: Optional follow-up phrases to display as next-step chips in the UI
+            description: "Optional follow-up phrases to display as"
           bugs:
             type: array
-            description: Bug reports array
+            description: "Bug reports array"
             items:
               type: object
               properties:
@@ -86,23 +69,17 @@ p1_system:
               required: [name, description, date, stacktrace]
           memories:
             type: string
-            description: |
-              Global memory for cross-app knowledge. Only stored if the agent
-              has memoryEnabled set to true.
+            description: "Global memory for cross-app knowledge"
           appSpecificMemories:
             type: array
             items:
               type: object
-            description: |
-              App-specific memories keyed by bundle ID. Only stored if the agent
-              has memoryEnabled set to true.
+            description: "App-specific memories keyed by bundle ID"
           websiteSpecificMemories:
             type: array
             items:
               type: object
-            description: |
-              Website-specific memories keyed by domain. Only stored if the agent
-              has memoryEnabled set to true.
+            description: "Website-specific memories keyed by domain"
           subscores:
             type: object
           suggestedExamplePhrases:
@@ -112,26 +89,18 @@ p1_system:
               properties:
                 phrase:
                   type: string
-                  description: The example phrase text
+                  description: "The example phrase text"
                 tags:
                   type: array
                   items:
                     type: string
-                  description: Optional tags for categorization (e.g., ["suggested"])
+                  description: "Optional tags for categorization (e.g., [\\\"suggested\\\"])"
               required: [phrase]
-            description: |
-              3 suggested example phrases for the user to try next. These are dynamic
-              phrases based on the current session context and will be shown alongside
-              the agent's static example phrases. Only stored if memoryEnabled is true.
-              The "suggested" tag is automatically added to these phrases.
+            description: "3 suggested example phrases for the"
             maxItems: 3
           suggestedIntroductionPhrase:
             type: string
-            description: |
-              A personalized introduction phrase for the next session (e.g.,
-              "Welcome back! Want me to continue looking for bike prices?").
-              This phrase is played in voice mode when reopening a session with this agent.
-              Only stored if memoryEnabled is true.
+            description: "A personalized introduction phrase for the"
       - type: object
         additionalProperties: false
         required: [action, toolExecutionId]
@@ -141,16 +110,16 @@ p1_system:
             const: approve
           toolExecutionId:
             type: string
-            description: The ID of the tool execution to approve
+            description: "The ID of the tool execution"
           manualActionId:
             type: string
-            description: Optional action identifier when resolving a request_user_input
+            description: "Optional action identifier when resolving a"
           tool:
             type: object
-            description: Tool info as fallback (for cases where pending approval is not found)
+            description: "Tool info as fallback (for cases"
           targetSessionId:
             type: string
-            description: Session ID where the tool is pending
+            description: "Session ID where the tool is"
       - type: object
         additionalProperties: false
         required: [action, toolExecutionId]
@@ -160,16 +129,16 @@ p1_system:
             const: reject
           toolExecutionId:
             type: string
-            description: The ID of the tool execution to reject
+            description: "The ID of the tool execution"
           reason:
             type: string
-            description: Reason for rejection
+            description: "Reason for rejection"
           tool:
             type: object
-            description: Tool info as fallback (for cases where pending approval is not found)
+            description: "Tool info as fallback (for cases"
           targetSessionId:
             type: string
-            description: Session ID where the tool is pending
+            description: "Session ID where the tool is"
       # Request user input action
       - type: object
         additionalProperties: false
@@ -180,25 +149,16 @@ p1_system:
             const: request_user_input
           summary:
             type: string
-            description: |
-              Short description of what input is needed (also set as x_aglit_tool_reason).
-              Use this when:
-              - Presenting options and waiting for user to choose (e.g., "Which video would you like?")
-              - Explicit human input or approval is required (passwords, confirmations)
-              - Agent mode must be bypassed for risky/stateful changes
-              In voice mode, this keeps the mic active so the user can respond immediately without a wake word.
+            description: "Short description of what input is"
           details:
             type: string
-            description: Additional context for the manual step
+            description: "Additional context for the manual step"
           detect_cutoff:
             type: boolean
-            description: |
-              When true (default), detect if recent speech was cut off or empty and attach hints.
+            description: "When true (default), detect if recent"
           actions:
             type: array
-            description: |
-              Up to 2 manual action choices to present to the user (e.g., "Done", "Find alternative").
-              Each label must be 1-3 words.
+            description: "Up to 2 manual action choices"
             maxItems: 2
             minItems: 1
             items:
@@ -208,10 +168,10 @@ p1_system:
               properties:
                 id:
                   type: string
-                  description: Stable identifier for the action choice
+                  description: "Stable identifier for the action choice"
                 label:
                   type: string
-                  description: Action label shown to the user (1-3 words)
+                  description: "Action label shown to the user"
                   pattern: '^\\s*\\S+(\\s+\\S+){0,2}\\s*$'
       # Stop session action
       - type: object
@@ -223,7 +183,7 @@ p1_system:
             const: stop_session
           sessionId:
             type: string
-            description: Session ID to stop
+            description: "Session ID to stop"
       # View recent speech transcripts
       - type: object
         additionalProperties: false
@@ -235,16 +195,16 @@ p1_system:
           startTime:
             type: string
             format: date-time
-            description: ISO timestamp to start from (defaults to endTime - windowSeconds)
+            description: "ISO timestamp to start from (defaults"
           endTime:
             type: string
             format: date-time
-            description: ISO timestamp to end at (defaults to now)
+            description: "ISO timestamp to end at (defaults"
           windowSeconds:
             type: integer
             minimum: 5
             maximum: 600
-            description: Fallback window in seconds when startTime is not provided (default 30s)
+            description: "Fallback window in seconds when startTime"
       # Update action (merged from p1_system_update_system)
       - type: object
         additionalProperties: false
@@ -256,7 +216,7 @@ p1_system:
           updateAction:
             type: string
             enum: [check, download, install]
-            description: 'The update operation: "check" to check for updates, "download" to download available update, "install" to install and restart'
+            description: "The update operation: \"check\" to check"
       # Expand live stream action
       - type: object
         additionalProperties: false
@@ -267,7 +227,7 @@ p1_system:
             const: expand_live_stream
           stream_id:
             type: string
-            description: The ID of the live stream to expand to full screen
+            description: "The ID of the live stream"
       # Collapse live stream action
       - type: object
         additionalProperties: false
@@ -278,7 +238,7 @@ p1_system:
             const: collapse_live_stream
           stream_id:
             type: string
-            description: Optional stream ID to collapse (if not provided, collapses any currently expanded stream)
+            description: "Optional stream ID to collapse (if"
       # Replay speech action
       - type: object
         additionalProperties: false
@@ -292,11 +252,11 @@ p1_system:
             minimum: 5
             maximum: 600
             default: 60
-            description: Look back this many seconds for the most recent captured speech audio (voice debug wav) to replay
+            description: "Look back this many seconds for"
           copy_to_session:
             type: boolean
             default: true
-            description: If true, copy the audio to the session folder for remote playback compatibility
+            description: "If true, copy the audio to"
       # Play audio action
       - type: object
         additionalProperties: false
@@ -307,26 +267,23 @@ p1_system:
             const: play_audio
           path:
             type: string
-            description: |
-              Path to the audio file to play. Can be:
-              - Absolute path (e.g., ~/.aglit-ai-dev/logs/voice-debug/voice-123.wav)
-              - Session-relative path (copied to session folder for remote playback)
+            description: "Path to the audio file to"
           start_time:
             type: number
-            description: Start time in seconds (default 0)
+            description: "Start time in seconds (default 0)"
             minimum: 0
           end_time:
             type: number
-            description: End time in seconds (if not provided, plays to the end)
+            description: "End time in seconds (if not"
             minimum: 0
           duration:
             type: number
-            description: Duration in seconds to play (alternative to end_time)
+            description: "Duration in seconds to play (alternative"
             minimum: 0
           copy_to_session:
             type: boolean
             default: false
-            description: If true, copy the file to the session folder and return the session asset URI for remote chat compatibility
+            description: "If true, copy the file to"
       # Play video action
       - type: object
         additionalProperties: false
@@ -337,26 +294,23 @@ p1_system:
             const: play_video
           path:
             type: string
-            description: |
-              Path to the video file to play. Can be:
-              - Absolute path (e.g., ~/Videos/demo.mp4)
-              - Session-relative path (copied to session folder for remote playback)
+            description: "Path to the video file to"
           start_time:
             type: number
-            description: Start time in seconds (default 0)
+            description: "Start time in seconds (default 0)"
             minimum: 0
           end_time:
             type: number
-            description: End time in seconds (if not provided, plays to the end)
+            description: "End time in seconds (if not"
             minimum: 0
           duration:
             type: number
-            description: Duration in seconds to play (alternative to end_time)
+            description: "Duration in seconds to play (alternative"
             minimum: 0
           copy_to_session:
             type: boolean
             default: true
-            description: If true (default), copy the file to the session folder and return the session asset URI for remote chat compatibility
+            description: "If true (default), copy the file"
     discriminator:
       propertyName: action
   outputSchema:
@@ -416,13 +370,13 @@ p1_system:
             type: boolean
           selectedActionId:
             type: string
-            description: The selected action identifier (if resolved)
+            description: "The selected action identifier (if resolved)"
           selectedActionLabel:
             type: string
-            description: The selected action label (if resolved)
+            description: "The selected action label (if resolved)"
           message:
             type: string
-            description: Status or confirmation message
+            description: "Status or confirmation message"
         required: [action, success]
       # Stop session action output
       - type: object
@@ -447,22 +401,22 @@ p1_system:
             type: boolean
           updateAction:
             type: string
-            description: The update operation that was performed
+            description: "The update operation that was performed"
           updateAvailable:
             type: boolean
-            description: Whether an update is available
+            description: "Whether an update is available"
           currentVersion:
             type: string
-            description: Current app version
+            description: "Current app version"
           availableVersion:
             type: string
-            description: Available update version
+            description: "Available update version"
           updateDownloaded:
             type: boolean
-            description: Whether an update has been downloaded
+            description: "Whether an update has been downloaded"
           message:
             type: string
-            description: Human-readable status message
+            description: "Human-readable status message"
         required: [action, success, message]
       # Expand live stream action output
       - type: object
@@ -474,10 +428,10 @@ p1_system:
             type: boolean
           stream_id:
             type: string
-            description: The stream ID that was expanded
+            description: "The stream ID that was expanded"
           message:
             type: string
-            description: Status message
+            description: "Status message"
         required: [action, success, stream_id]
       # Collapse live stream action output
       - type: object
@@ -489,10 +443,10 @@ p1_system:
             type: boolean
           stream_id:
             type: string
-            description: The stream ID that was collapsed (if any)
+            description: "The stream ID that was collapsed"
           message:
             type: string
-            description: Status message
+            description: "Status message"
         required: [action, success]
       # Play audio action output
       - type: object
@@ -504,16 +458,16 @@ p1_system:
             type: boolean
           path:
             type: string
-            description: The path to the audio file that was played
+            description: "The path to the audio file"
           sessionAssetUri:
             type: string
-            description: Session asset URI if file was copied to session folder (for remote playback)
+            description: "Session asset URI if file was"
           duration:
             type: number
-            description: Duration of the audio in seconds (if available)
+            description: "Duration of the audio in seconds"
           message:
             type: string
-            description: Status message
+            description: "Status message"
         required: [action, success]
       # Replay speech action output
       - type: object
@@ -525,16 +479,16 @@ p1_system:
             type: boolean
           path:
             type: string
-            description: Path to the replayed audio file
+            description: "Path to the replayed audio file"
           sessionAssetUri:
             type: string
-            description: Session asset URI if file was copied to session folder
+            description: "Session asset URI if file was"
           windowSeconds:
             type: number
-            description: Lookback window used to find the audio
+            description: "Lookback window used to find the"
           message:
             type: string
-            description: Status message
+            description: "Status message"
         required: [action, success]
       # Play video action output
       - type: object
@@ -546,104 +500,94 @@ p1_system:
             type: boolean
           path:
             type: string
-            description: The path to the video file that was played
+            description: "The path to the video file"
           sessionAssetUri:
             type: string
-            description: Session asset URI if file was copied to session folder (for remote playback)
+            description: "Session asset URI if file was"
           duration:
             type: number
-            description: Duration of the video in seconds (if available)
+            description: "Duration of the video in seconds"
           message:
             type: string
-            description: Status message
+            description: "Status message"
         required: [action, success]
     discriminator:
       propertyName: action
 p1_camera:
   displayName: Camera
-  description: |
-    Create, update, delete, or list camera streams and devices.
-    Supports two sources:
-    - desktop: Captures from the desktop machine's camera (macOS only)
-    - remote: Requests the remote client's device camera (for remote/mobile users)
+  description: "Create, update, delete, or list camera"
   inputSchema:
     type: object
     properties:
       action:
         type: string
         enum: [list, get, create, update, delete]
-        description: CRUD action to perform
+        description: "CRUD action to perform"
       source:
         type: string
         enum: [desktop, remote]
         default: desktop
-        description: |
-          Camera source to use:
-          - desktop: Use the desktop machine's camera (default, macOS only)
-          - remote: Request the remote client's device camera
+        description: "Camera source to use:"
       streamId:
         type: string
-        description: Stream ID for get/update/delete
+        description: "Stream ID for get/update/delete"
       deviceId:
         type: string
-        description: Camera device identifier (create/update, desktop only)
+        description: "Camera device identifier (create/update, desktop only)"
       fps:
         type: integer
-        description: Frames per second (default 5, max 30)
+        description: "Frames per second (default 5, max"
         minimum: 1
         maximum: 30
       width:
         type: integer
-        description: Requested capture width in pixels
+        description: "Requested capture width in pixels"
         minimum: 1
       height:
         type: integer
-        description: Requested capture height in pixels
+        description: "Requested capture height in pixels"
         minimum: 1
       label:
         type: string
-        description: Display label for the camera stream
+        description: "Display label for the camera stream"
       facingMode:
         type: string
         enum: [user, environment]
-        description: |
-          Preferred camera facing mode (remote source only):
-          - user: Front-facing camera (selfie camera)
-          - environment: Back-facing camera (main camera)
+        description: "Preferred camera facing mode (remote source"
       includeDevices:
         type: boolean
-        description: Whether list action should include available devices (desktop only)
+        description: "Whether list action should include available"
     required: [action]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Whether the operation succeeded
+        description: "Whether the operation succeeded"
       cameras:
         type: array
-        description: Available camera devices (list operation)
+        description: "Available camera devices (list operation)"
         items:
           type: object
           properties:
             id:
               type: string
-              description: Device identifier
+              description: "Device identifier"
             name:
               type: string
-              description: Human-readable camera name
+              description: "Human-readable camera name"
             position:
               type: string
-              description: Camera position (front, back, external, or unknown)
+              description: "Camera position (front, back, external, or"
             isConnected:
               type: boolean
-              description: Whether the device is connected
+              description: "Whether the device is connected"
             isSuspended:
               type: boolean
-              description: Whether the device is suspended/unavailable
+              description: "Whether the device is suspended/unavailable"
       streams:
         type: array
-        description: Active camera streams (list operation)
+        description: "Active camera streams (list operation)"
         items:
           type: object
           properties:
@@ -670,7 +614,7 @@ p1_camera:
               type: string
       stream:
         type: object
-        description: Stream details for get/create/update/delete
+        description: "Stream details for get/create/update/delete"
         properties:
           streamId:
             type: string
@@ -695,13 +639,12 @@ p1_camera:
             type: string
       message:
         type: string
-        description: Result message
+        description: "Result message"
     required: [success]
 
 p1_system_emit_live_stream:
   displayName: Emit Live Stream
-  description: |
-    Emit a live stream frame for a custom tool by uploading an image and tagging it with app/window metadata.
+  description: "Emit a live stream frame for"
   inputSchema:
     type: object
     additionalProperties: false
@@ -712,39 +655,39 @@ p1_system_emit_live_stream:
     properties:
       appId:
         type: string
-        description: App ID for the stream (e.g., custom tool name)
+        description: "App ID for the stream (e.g.,"
       appName:
         type: string
-        description: Human-readable app name
+        description: "Human-readable app name"
       windowId:
         type: string
-        description: Unique window ID for the stream
+        description: "Unique window ID for the stream"
       windowName:
         type: string
-        description: Window title shown in the UI
+        description: "Window title shown in the UI"
       streamId:
         type: string
-        description: Optional stream ID override
+        description: "Optional stream ID override"
       streamType:
         type: string
-        description: Stream type override (defaults to app)
+        description: "Stream type override (defaults to app)"
       status:
         type: string
         enum: [running, ended, error]
-        description: Stream status
+        description: "Stream status"
       framePath:
         type: string
-        description: Path to an image file or session asset to emit
+        description: "Path to an image file or"
       frameBase64:
         type: string
-        description: Base64-encoded image data
+        description: "Base64-encoded image data"
       frameFormat:
         type: string
         enum: [jpeg, png]
-        description: Image format for base64 frames (default jpeg)
+        description: "Image format for base64 frames (default"
       frameTimestamp:
         type: number
-        description: Frame timestamp (ms since epoch)
+        description: "Frame timestamp (ms since epoch)"
   outputSchema:
     type: object
     properties:

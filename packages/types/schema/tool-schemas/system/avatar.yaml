@@ -5,7 +5,7 @@
 p1_avatar:
   displayName: Avatar
   categories: [System, Avatar]
-  description: Control avatar expressions, animations, speech, scene, and motion capture. FINAL MESSAGE and tool reasons are already spoken; avoid extra speak calls if you plan to use those.
+  description: "Control avatar expressions, animations, speech, scene,"
   inputSchema:
     type: object
     additionalProperties: false
@@ -14,30 +14,30 @@ p1_avatar:
       action:
         type: string
         enum: [emotion, animation, speak, look_at, custom, set_background, set_lighting, spawn_object, remove_object, modify_material, mimic, list_avatars, test_avatar]
-        description: Avatar action to perform
+        description: "Avatar action to perform"
       avatarId:
         type: string
-        description: Optional avatar ID (defaults to agent's configured avatar)
+        description: "Optional avatar ID (defaults to agent's"
       emotion:
         type: string
         enum: [neutral, happy, sad, angry, surprised, thinking, confused]
-        description: Emotion to express (for action=emotion)
+        description: "Emotion to express (for action=emotion)"
       animation:
         type: string
         enum: [idle, walk, walking, running, typing, greeting, wave, nod, head_nod_yes, shake_head, shake_head_no, arm_stretching, neck_stretching, thinking, celebrate, listening]
-        description: Animation to play (for action=animation)
+        description: "Animation to play (for action=animation)"
       text:
         type: string
-        description: Text for avatar to speak via TTS with lip sync. Use {animation} markers and [word](/phonemes/) for pronunciation.
+        description: "Text for avatar to speak via"
       suggestions:
         type: array
         maxItems: 3
         items:
           type: string
-        description: Follow-up suggestions to show after speaking (1-3 prompts)
+        description: "Follow-up suggestions to show after speaking"
       target:
         type: object
-        description: Look-at target coordinates (for action=look_at)
+        description: "Look-at target coordinates (for action=look_at)"
         properties:
           x:
             type: number
@@ -51,28 +51,28 @@ p1_avatar:
           type: number
           minimum: 0
           maximum: 1
-        description: Custom VRM blend shape values (0-1) for action=custom
+        description: "Custom VRM blend shape values (0-1)"
       duration:
         type: number
         minimum: 0
-        description: Duration in seconds for animations or emotions
+        description: "Duration in seconds for animations or"
       background:
         type: object
-        description: Background configuration (for action=set_background)
+        description: "Background configuration (for action=set_background)"
         properties:
           type:
             type: string
             enum: [color, image]
           color:
             type: string
-            description: Hex color for type=color
+            description: "Hex color for type=color"
           imageUrl:
             type: string
-            description: URL or data URI for type=image
+            description: "URL or data URI for type=image"
         required: [type]
       lighting:
         type: object
-        description: Lighting configuration (for action=set_lighting)
+        description: "Lighting configuration (for action=set_lighting)"
         properties:
           ambient:
             type: object
@@ -103,17 +103,17 @@ p1_avatar:
                     type: number
       object:
         type: object
-        description: Object configuration (for spawn_object/remove_object)
+        description: "Object configuration (for spawn_object/remove_object)"
         properties:
           id:
             type: string
-            description: Object ID (required for remove_object)
+            description: "Object ID (required for remove_object)"
           type:
             type: string
             enum: [box, sphere, cylinder, plane, model]
           modelUrl:
             type: string
-            description: URL to GLTF/GLB model (for type=model)
+            description: "URL to GLTF/GLB model (for type=model)"
           position:
             type: object
             properties:
@@ -143,17 +143,17 @@ p1_avatar:
                 type: number
           color:
             type: string
-            description: Hex color
+            description: "Hex color"
           texture:
             type: string
-            description: URL or data URI for texture
+            description: "URL or data URI for texture"
       material:
         type: object
-        description: Material modification (for action=modify_material)
+        description: "Material modification (for action=modify_material)"
         properties:
           meshPattern:
             type: string
-            description: Pattern to match mesh names (e.g., "hair", "clothes")
+            description: "Pattern to match mesh names (e.g.,"
           color:
             type: string
           opacity:
@@ -171,76 +171,76 @@ p1_avatar:
       mimicMode:
         type: string
         enum: [start, stop, record, playback, list_recordings, delete_recording]
-        description: Mimic operation mode (for action=mimic)
+        description: "Mimic operation mode (for action=mimic)"
       recordingId:
         type: string
-        description: Recording ID for playback/delete
+        description: "Recording ID for playback/delete"
       recordingName:
         type: string
-        description: Name for new recording
+        description: "Name for new recording"
       facingMode:
         type: string
         enum: [user, environment]
-        description: Camera facing mode (user=front, environment=back)
+        description: "Camera facing mode (user=front, environment=back)"
       trackFace:
         type: boolean
         default: true
-        description: Enable face tracking
+        description: "Enable face tracking"
       trackPose:
         type: boolean
         default: true
-        description: Enable body pose tracking
+        description: "Enable body pose tracking"
       trackHands:
         type: boolean
         default: true
-        description: Enable hand tracking
+        description: "Enable hand tracking"
       testText:
         type: string
         default: "Hello! I'm ready to assist you. How can I help today?"
-        description: Text for test_avatar action
+        description: "Text for test_avatar action"
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Whether the avatar action was successfully initiated
+        description: "Whether the avatar action was successfully"
       action:
         type: string
-        description: The action that was performed
+        description: "The action that was performed"
       message:
         type: string
-        description: Status message or error description
+        description: "Status message or error description"
       audioUrl:
         type: string
-        description: URL of generated TTS audio (for action=speak)
+        description: "URL of generated TTS audio (for"
       audioDuration:
         type: number
-        description: Duration of generated audio in seconds (for action=speak)
+        description: "Duration of generated audio in seconds"
       suggestions:
         type: array
         items:
           type: string
-        description: Follow-up suggestions to show user (for action=speak)
+        description: "Follow-up suggestions to show user (for"
       objectId:
         type: string
-        description: ID of the spawned object (for action=spawn_object)
+        description: "ID of the spawned object (for"
       background:
         type: object
-        description: Applied background settings (for action=set_background)
+        description: "Applied background settings (for action=set_background)"
       lighting:
         type: object
-        description: Applied lighting settings (for action=set_lighting)
+        description: "Applied lighting settings (for action=set_lighting)"
       modifiedMeshes:
         type: array
         items:
           type: string
-        description: Names of meshes that were modified (for action=modify_material)
+        description: "Names of meshes that were modified"
       streamId:
         type: string
-        description: Active mimic stream ID (for action=mimic with mode=start or record)
+        description: "Active mimic stream ID (for action=mimic"
       recordingId:
         type: string
-        description: Recording ID (for action=mimic with mode=record)
+        description: "Recording ID (for action=mimic with mode=record)"
       recordings:
         type: array
         items:
@@ -252,7 +252,7 @@ p1_avatar:
               type: string
             duration:
               type: number
-              description: Duration in seconds
+              description: "Duration in seconds"
             fps:
               type: number
             createdAt:
@@ -260,13 +260,13 @@ p1_avatar:
               format: date-time
             frameCount:
               type: integer
-        description: List of available recordings (for action=mimic with mode=list_recordings)
+        description: "List of available recordings (for action=mimic"
       isMimicking:
         type: boolean
-        description: Whether mimic capture is currently active
+        description: "Whether mimic capture is currently active"
       isRecording:
         type: boolean
-        description: Whether recording is currently active
+        description: "Whether recording is currently active"
       avatars:
         type: array
         items:
@@ -274,27 +274,27 @@ p1_avatar:
           properties:
             id:
               type: string
-              description: Unique avatar identifier
+              description: "Unique avatar identifier"
             name:
               type: string
-              description: Display name of the avatar
+              description: "Display name of the avatar"
             description:
               type: string
-              description: Description of the avatar's appearance and personality
+              description: "Description of the avatar's appearance and"
             path:
               type: string
-              description: Path to the VRM model file
+              description: "Path to the VRM model file"
             category:
               type: string
               enum: [system, user]
-              description: Category of the avatar
+              description: "Category of the avatar"
             isDefault:
               type: boolean
-              description: Whether this is the default avatar for new agents
-        description: List of available avatars (for action=list_avatars)
+              description: "Whether this is the default avatar"
+        description: "List of available avatars (for action=list_avatars)"
       avatarConfig:
         type: object
-        description: Full avatar configuration after test_avatar
+        description: "Full avatar configuration after test_avatar"
         properties:
           id:
             type: string

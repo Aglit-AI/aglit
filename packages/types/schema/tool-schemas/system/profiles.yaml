@@ -7,19 +7,7 @@
 
 p1_browser_profile:
   displayName: Browser Profile
-  description: |
-    Unified browser profile management. Actions:
-    - list: List all browser profiles
-    - get: Get a specific profile by profileId
-    - create: Create a new profile (name required)
-    - update: Update a profile (profileId required)
-    - delete: Delete a profile (profileId required)
-    - launch: Launch a profile session (profileId required, optional url)
-    - list_sessions: List all browser sessions (optional profileId filter)
-    - get_sessions: Get sessions for a specific profile (profileId required)
-    - get_resources: Get resources for a profile/session
-    - close_resources: Close resources for a profile/session
-    - close_session: Close a browser session (sessionId required)
+  description: "Unified browser profile management"
 
   inputSchema:
     $defs:
@@ -43,7 +31,7 @@ p1_browser_profile:
             const: get
           profileId:
             type: string
-            description: Profile ID to retrieve
+            description: "Profile ID to retrieve"
 
       CreateInput:
         type: object
@@ -54,19 +42,19 @@ p1_browser_profile:
             const: create
           name:
             type: string
-            description: Profile name
+            description: "Profile name"
           description:
             type: string
-            description: Profile description
+            description: "Profile description"
           securitySettings:
             $ref: '#/$defs/BrowserSecuritySettings'
-            description: Security settings
+            description: "Security settings"
           settings:
             type: object
-            description: Additional profile settings
+            description: "Additional profile settings"
           cloneFrom:
             type: string
-            description: ID of profile to clone from
+            description: "ID of profile to clone from"
 
       UpdateInput:
         type: object
@@ -77,19 +65,19 @@ p1_browser_profile:
             const: update
           profileId:
             type: string
-            description: Profile ID to update
+            description: "Profile ID to update"
           name:
             type: string
-            description: Profile name
+            description: "Profile name"
           description:
             type: string
-            description: Profile description
+            description: "Profile description"
           securitySettings:
             $ref: '#/$defs/BrowserSecuritySettings'
-            description: Security settings
+            description: "Security settings"
           settings:
             type: object
-            description: Additional profile settings
+            description: "Additional profile settings"
 
       DeleteInput:
         type: object
@@ -100,7 +88,7 @@ p1_browser_profile:
             const: delete
           profileId:
             type: string
-            description: Profile ID to delete
+            description: "Profile ID to delete"
 
       LaunchInput:
         type: object
@@ -111,13 +99,13 @@ p1_browser_profile:
             const: launch
           profileId:
             type: string
-            description: Profile ID to launch
+            description: "Profile ID to launch"
           url:
             type: string
-            description: URL to navigate to after launch
+            description: "URL to navigate to after launch"
           headless:
             type: boolean
-            description: Whether to run in headless mode
+            description: "Whether to run in headless mode"
 
       ListSessionsInput:
         type: object
@@ -128,7 +116,7 @@ p1_browser_profile:
             const: list_sessions
           profileId:
             type: string
-            description: Optional profile ID to filter sessions
+            description: "Optional profile ID to filter sessions"
 
       GetSessionsInput:
         type: object
@@ -139,7 +127,7 @@ p1_browser_profile:
             const: get_sessions
           profileId:
             type: string
-            description: Profile ID to get sessions for
+            description: "Profile ID to get sessions for"
 
       GetResourcesInput:
         type: object
@@ -150,10 +138,10 @@ p1_browser_profile:
             const: get_resources
           profileId:
             type: string
-            description: Profile ID
+            description: "Profile ID"
           sessionId:
             type: string
-            description: Session ID
+            description: "Session ID"
 
       CloseResourcesInput:
         type: object
@@ -164,10 +152,10 @@ p1_browser_profile:
             const: close_resources
           profileId:
             type: string
-            description: Profile ID
+            description: "Profile ID"
           sessionId:
             type: string
-            description: Session ID
+            description: "Session ID"
 
       CloseSessionInput:
         type: object
@@ -178,7 +166,7 @@ p1_browser_profile:
             const: close_session
           sessionId:
             type: string
-            description: Session ID to close
+            description: "Session ID to close"
 
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
@@ -305,9 +293,9 @@ p1_browser_profile:
               $ref: '#/$defs/BrowserSession'
           securitySettings:
             type: object
-            description: Applied security settings
+            description: "Applied security settings"
           navigation:
-            description: Navigation result (when url provided)
+            description: "Navigation result (when url provided)"
 
       ListSessionsOutput:
         type: object
@@ -422,19 +410,7 @@ p1_browser_profile:
 
 p1_terminal_profile:
   displayName: Terminal Profile
-  description: |
-    Unified terminal security profile management. Use p1_terminal for terminal session management. Actions:
-    - list: List all terminal profiles
-    - get: Fetch a terminal profile by ID
-    - create: Create a new terminal profile
-    - update: Update an existing terminal profile
-    - delete: Delete a terminal profile
-    - launch: Launch a terminal profile session
-    - list_sessions: List all terminal sessions (optionally filtered by profile)
-    - get_sessions: Get sessions for a specific profile
-    - get_resources: Get resources for a profile session
-    - close_resources: Close resources for a profile session
-    - close_session: Close a specific terminal session
+  description: "Unified terminal security profile management"
 
   inputSchema:
     $defs:
@@ -458,7 +434,7 @@ p1_terminal_profile:
             const: get
           profileId:
             type: string
-            description: Terminal profile ID to retrieve
+            description: "Terminal profile ID to retrieve"
 
       CreateInput:
         type: object
@@ -469,15 +445,15 @@ p1_terminal_profile:
             const: create
           name:
             type: string
-            description: Profile name
+            description: "Profile name"
             example: Docs demo terminal
           description:
             type: string
-            description: Profile description
+            description: "Profile description"
             example: Locked-down terminal for documentation workflows.
           securitySettings:
             $ref: '#/$defs/TerminalSecuritySettings'
-            description: Security settings for the profile
+            description: "Security settings for the profile"
             example:
               allowedCommands:
                 - git
@@ -494,10 +470,10 @@ p1_terminal_profile:
                 NODE_ENV: development
           settings:
             type: object
-            description: Additional profile settings
+            description: "Additional profile settings"
           cloneFrom:
             type: string
-            description: ID of profile to clone from
+            description: "ID of profile to clone from"
 
       UpdateInput:
         type: object
@@ -508,19 +484,19 @@ p1_terminal_profile:
             const: update
           profileId:
             type: string
-            description: Terminal profile ID to update
+            description: "Terminal profile ID to update"
           name:
             type: string
-            description: Profile name
+            description: "Profile name"
           description:
             type: string
-            description: Profile description
+            description: "Profile description"
           securitySettings:
             $ref: '#/$defs/TerminalSecuritySettings'
-            description: Security settings for the profile
+            description: "Security settings for the profile"
           settings:
             type: object
-            description: Additional profile settings
+            description: "Additional profile settings"
 
       DeleteInput:
         type: object
@@ -531,7 +507,7 @@ p1_terminal_profile:
             const: delete
           profileId:
             type: string
-            description: Terminal profile ID to delete
+            description: "Terminal profile ID to delete"
 
       LaunchInput:
         type: object
@@ -542,13 +518,13 @@ p1_terminal_profile:
             const: launch
           profileId:
             type: string
-            description: Terminal profile ID to launch
+            description: "Terminal profile ID to launch"
           command:
             type: string
-            description: Command to execute after launch
+            description: "Command to execute after launch"
           workingDirectory:
             type: string
-            description: Working directory override
+            description: "Working directory override"
 
       ListSessionsInput:
         type: object
@@ -559,7 +535,7 @@ p1_terminal_profile:
             const: list_sessions
           profileId:
             type: string
-            description: Optional profile ID to filter sessions
+            description: "Optional profile ID to filter sessions"
 
       GetSessionsInput:
         type: object
@@ -570,7 +546,7 @@ p1_terminal_profile:
             const: get_sessions
           profileId:
             type: string
-            description: Profile ID to get sessions for
+            description: "Profile ID to get sessions for"
 
       GetResourcesInput:
         type: object
@@ -581,10 +557,10 @@ p1_terminal_profile:
             const: get_resources
           profileId:
             type: string
-            description: Profile ID
+            description: "Profile ID"
           sessionId:
             type: string
-            description: Session ID
+            description: "Session ID"
 
       CloseResourcesInput:
         type: object
@@ -595,10 +571,10 @@ p1_terminal_profile:
             const: close_resources
           profileId:
             type: string
-            description: Profile ID
+            description: "Profile ID"
           sessionId:
             type: string
-            description: Session ID
+            description: "Session ID"
 
       CloseSessionInput:
         type: object
@@ -609,7 +585,7 @@ p1_terminal_profile:
             const: close_session
           sessionId:
             type: string
-            description: Terminal session ID to close
+            description: "Terminal session ID to close"
 
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
@@ -743,7 +719,7 @@ p1_terminal_profile:
                 nullable: true
               hasRestrictions:
                 type: boolean
-            description: Applied security settings
+            description: "Applied security settings"
 
       ListSessionsOutput:
         type: object
@@ -812,7 +788,7 @@ p1_terminal_profile:
             type: array
             items:
               type: string
-            description: IDs of closed resources
+            description: "IDs of closed resources"
 
       CloseSessionOutput:
         type: object
@@ -865,17 +841,7 @@ p1_terminal_profile:
 
 p1_desktop_profile:
   displayName: Desktop Profile
-  description: |
-    Unified desktop app profile management. Actions:
-    - list: List all desktop app profiles
-    - get: Fetch a desktop app profile by ID
-    - create: Create a new desktop app profile
-    - update: Update an existing desktop app profile
-    - delete: Delete a desktop app profile
-    - get_resources: Get active resources for a profile
-    - close_resources: Close resources for a profile
-    - list_sessions: List all desktop sessions (optionally filtered by profile or app IDs)
-    - close_session: Close a specific desktop session
+  description: "Unified desktop app profile management"
 
   inputSchema:
     $defs:
@@ -899,7 +865,7 @@ p1_desktop_profile:
             const: get
           profileId:
             type: string
-            description: Desktop app profile ID to retrieve
+            description: "Desktop app profile ID to retrieve"
 
       CreateInput:
         type: object
@@ -910,21 +876,21 @@ p1_desktop_profile:
             const: create
           name:
             type: string
-            description: Profile name
+            description: "Profile name"
           description:
             type: string
-            description: Profile description
+            description: "Profile description"
           allowedAppIds:
             type: array
             items:
               type: string
-            description: List of allowed application bundle IDs
+            description: "List of allowed application bundle IDs"
           settings:
             type: object
-            description: Additional profile settings
+            description: "Additional profile settings"
           cloneFrom:
             type: string
-            description: ID of profile to clone from
+            description: "ID of profile to clone from"
 
       UpdateInput:
         type: object
@@ -935,21 +901,21 @@ p1_desktop_profile:
             const: update
           profileId:
             type: string
-            description: Desktop app profile ID to update
+            description: "Desktop app profile ID to update"
           name:
             type: string
-            description: Profile name
+            description: "Profile name"
           description:
             type: string
-            description: Profile description
+            description: "Profile description"
           allowedAppIds:
             type: array
             items:
               type: string
-            description: List of allowed application bundle IDs
+            description: "List of allowed application bundle IDs"
           settings:
             type: object
-            description: Additional profile settings
+            description: "Additional profile settings"
 
       DeleteInput:
         type: object
@@ -960,7 +926,7 @@ p1_desktop_profile:
             const: delete
           profileId:
             type: string
-            description: Desktop app profile ID to delete
+            description: "Desktop app profile ID to delete"
 
       GetResourcesInput:
         type: object
@@ -971,7 +937,7 @@ p1_desktop_profile:
             const: get_resources
           profileId:
             type: string
-            description: Profile ID to get resources for
+            description: "Profile ID to get resources for"
 
       CloseResourcesInput:
         type: object
@@ -982,12 +948,12 @@ p1_desktop_profile:
             const: close_resources
           profileId:
             type: string
-            description: Profile ID
+            description: "Profile ID"
           resourceIds:
             type: array
             items:
               type: string
-            description: Specific resource IDs to close (all if omitted)
+            description: "Specific resource IDs to close (all"
 
       ListSessionsInput:
         type: object
@@ -998,12 +964,12 @@ p1_desktop_profile:
             const: list_sessions
           profileId:
             type: string
-            description: Optional profile ID to filter sessions
+            description: "Optional profile ID to filter sessions"
           appIds:
             type: array
             items:
               type: string
-            description: App bundle IDs to filter sessions
+            description: "App bundle IDs to filter sessions"
 
       CloseSessionInput:
         type: object
@@ -1014,7 +980,7 @@ p1_desktop_profile:
             const: close_session
           sessionId:
             type: string
-            description: Desktop session ID to close
+            description: "Desktop session ID to close"
 
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
@@ -1150,7 +1116,7 @@ p1_desktop_profile:
             type: array
             items:
               type: string
-            description: IDs of closed resources
+            description: "IDs of closed resources"
 
       ListSessionsOutput:
         type: object

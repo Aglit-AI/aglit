@@ -360,6 +360,42 @@ let agentName = 'Aglit AI';
 let cachedAgentConfig: any = null;
 let agentConfigPromise: Promise<any> | null = null;
 
+// Pre-fetched tools cache to speed up tools/list
+let prefetchedTools: any[] | null = null;
+let prefetchedToolsPromise: Promise<any[]> | null = null;
+
+// Start pre-fetching tools as soon as we have agent config
+function startToolsPrefetch() {
+  if (prefetchedToolsPromise) return; // Already prefetching
+
+  const config = cachedAgentConfig;
+  if (!config?.toolIds?.length) return; // No config yet
+
+  const toolIds = [...config.toolIds, ...ALWAYS_ENABLED_TOOL_IDS];
+  const toolsUrlBase = resolveTargetUrl('/user/tools');
+  toolsUrlBase.searchParams.set('minimalSchema', 'true');
+  toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
+  const toolsUrl = toolsUrlBase.toString();
+
+  process.stderr.write(`🚀 [MCP Stdio] Pre-fetching ${toolIds.length} tools...\n`);
+  const startTime = Date.now();
+
+  prefetchedToolsPromise = makeHttpRequest(toolsUrl).then((response: any) => {
+    const standardTools = response.tools || [];
+    const customTools = (response.customTools || []).map((ct: any) => ({
+      ...ct.tool,
+      id: ct.id || ct.tool?.id,
+      name: ct.tool?.name || ct.id,
+    }));
+    prefetchedTools = [...standardTools, ...customTools];
+    process.stderr.write(`✅ [MCP Stdio] Pre-fetched ${prefetchedTools.length} tools in ${Date.now() - startTime}ms\n`);
+    return prefetchedTools;
+  }).catch((err: any) => {
+    process.stderr.write(`⚠️ [MCP Stdio] Tools pre-fetch failed: ${err}\n`);
+    return [];
+  });
+}
+
 async function getAgentConfig() {
   try {
     // Fetch agent config via p1_agent tool using SDK (type-safe)
@@ -543,31 +579,40 @@ function setupMCPHandlers(server: Server) {
         `📋 [MCP Stdio] Agent has ${agentToolIds.length} configured + ${ALWAYS_ENABLED_TOOL_IDS.length} core tools = ${toolIds.length} available tool IDs\n`
       );
 
-      // Fetch full tool metadata from the tools registry
-      // Pass toolIds as query param to reduce payload from ~350KB to ~10-50KB (major speedup)
-      // minimalSchema=true returns only id, name, description, inputSchema (what LLM needs)
-      const toolsUrlBase = resolveTargetUrl('/user/tools');
-      toolsUrlBase.searchParams.set('minimalSchema', 'true');
-      if (toolIds.length > 0) {
-        toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
-      }
-      const toolsUrl = toolsUrlBase.toString();
-      process.stderr.write(`📡 [MCP Stdio] Fetching ${toolIds.length} tools from: ${toolsUrl.substring(0, 100)}...\n`);
+      // Use pre-fetched tools if available (fast path), otherwise fetch
       const toolsFetchStart = Date.now();
-      const allToolsResponse = await makeHttpRequest(toolsUrl);
-      const standardTools = allToolsResponse.tools || [];
-      // Custom tools are returned separately - merge them into the lookup array
-      const customTools = (allToolsResponse.customTools || []).map((ct: any) => ({
-        ...ct.tool,
-        id: ct.id || ct.tool?.id,
-        name: ct.tool?.name || ct.id,
-      }));
-      const allTools = [...standardTools, ...customTools];
+      let allTools: any[];
+
+      if (prefetchedTools) {
+        // Use pre-fetched tools (0ms)
+        allTools = prefetchedTools;
+        process.stderr.write(`✅ [MCP Stdio] Using pre-fetched tools (${allTools.length} tools, 0ms)\n`);
+      } else if (prefetchedToolsPromise) {
+        // Wait for in-progress pre-fetch
+        process.stderr.write(`⏳ [MCP Stdio] Waiting for in-progress tools pre-fetch...\n`);
+        allTools = await prefetchedToolsPromise;
+        process.stderr.write(`✅ [MCP Stdio] Pre-fetch completed (${allTools.length} tools, ${Date.now() - toolsFetchStart}ms)\n`);
+      } else {
+        // Fallback: fetch tools (slow path)
+        const toolsUrlBase = resolveTargetUrl('/user/tools');
+        toolsUrlBase.searchParams.set('minimalSchema', 'true');
+        if (toolIds.length > 0) {
+          toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
+        }
+        const toolsUrl = toolsUrlBase.toString();
+        process.stderr.write(`📡 [MCP Stdio] Fetching ${toolIds.length} tools (no pre-fetch)...\n`);
+        const allToolsResponse = await makeHttpRequest(toolsUrl);
+        const standardTools = allToolsResponse.tools || [];
+        const customTools = (allToolsResponse.customTools || []).map((ct: any) => ({
+          ...ct.tool,
+          id: ct.id || ct.tool?.id,
+          name: ct.tool?.name || ct.id,
+        }));
+        allTools = [...standardTools, ...customTools];
+        process.stderr.write(`⏱️  [MCP Stdio] Tools fetch took ${Date.now() - toolsFetchStart}ms\n`);
+      }
       process.stderr.write(
-        `⏱️  [MCP Stdio] Tools registry fetch took ${Date.now() - toolsFetchStart}ms\n`
-      );
-      process.stderr.write(
-        `✅ [MCP Stdio] Tools registry has ${standardTools.length} standard + ${customTools.length} custom = ${allTools.length} total tools\n`
+        `✅ [MCP Stdio] Tools registry has ${allTools.length} total tools\n`
       );
 
       const tools = toolIds.map((stableId: string, index: number) => {
@@ -632,9 +677,7 @@ function setupMCPHandlers(server: Server) {
                   : undefined
             )
           : baseSchema;
-        if (reasonRequired) {
-          process.stderr.write(`🟦 [MCP Stdio] Requiring reason for tool ${sanitizedName}\n`);
-        }
+        // Removed per-tool logging to reduce overhead
 
         return {
           name: sanitizedName,
@@ -794,6 +837,8 @@ async function main() {
         cachedAgentConfig = parsed;
         agentName = parsed.displayName || agentName;
         process.stderr.write(`✅ [MCP Stdio] Loaded agent config from env var at startup (${agentName})\n`);
+        // Start pre-fetching tools immediately to overlap with Claude's startup
+        startToolsPrefetch();
       } catch (e) {
         process.stderr.write(`⚠️ [MCP Stdio] Failed to parse AGLIT_AGENT_CONFIG at startup: ${e}\n`);
       }

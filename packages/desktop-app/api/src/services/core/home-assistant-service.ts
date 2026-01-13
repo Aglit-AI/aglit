@@ -11,6 +11,7 @@ const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 8123;
 const DEFAULT_BASE_URL = `http://${DEFAULT_HOST}:${DEFAULT_PORT}`;
 const VENV_NAME = 'home-assistant';
+const PID_FILE_NAME = 'hass.pid';
 
 type HomeAssistantStatus = 'stopped' | 'starting' | 'running' | 'error';
 
@@ -53,6 +54,9 @@ export class HomeAssistantService {
         await this.ensureInstalled();
         await this.maybeAutoProvisionAdmin();
 
+        // Kill any orphaned processes before starting a new one
+        await this.killAllOrphanedProcesses();
+
         const { host, port } = this.resolveHostPort(baseUrl);
         await this.stopExternalProcess(port);
         const hassExecutable = this.getHassExecutable();
@@ -77,6 +81,11 @@ export class HomeAssistantService {
           },
         });
 
+        // Save PID to file for recovery after restarts
+        if (this.process.pid) {
+          this.writePidFile(this.process.pid);
+        }
+
         this.process.stdout.on('data', chunk => logStream.write(chunk));
         this.process.stderr.on('data', chunk => logStream.write(chunk));
 
@@ -87,6 +96,7 @@ export class HomeAssistantService {
           this.process = null;
           this.status = 'stopped';
           this.usingHelper = false;
+          this.deletePidFile();
         });
 
         await this.waitForHealthy(baseUrl);
@@ -94,6 +104,7 @@ export class HomeAssistantService {
       } catch (error) {
         this.status = 'error';
         this.process = null;
+        this.deletePidFile();
         throw error;
       } finally {
         this.startPromise = null;
@@ -106,12 +117,14 @@ export class HomeAssistantService {
   async stop(): Promise<void> {
     if (!this.process) {
       this.status = 'stopped';
+      this.deletePidFile();
       return;
     }
     this.process.kill('SIGTERM');
     this.process = null;
     this.status = 'stopped';
     this.usingHelper = false;
+    this.deletePidFile();
   }
 
   getStatus(): HomeAssistantStatus {
@@ -487,6 +500,123 @@ export class HomeAssistantService {
 
   private getLogPath(): string {
     return path.join(PathManager.getUserDataPath(), 'logs', 'home-assistant.log');
+  }
+
+  private getPidFilePath(): string {
+    return path.join(this.getConfigDir(), PID_FILE_NAME);
+  }
+
+  private writePidFile(pid: number): void {
+    try {
+      fs.writeFileSync(this.getPidFilePath(), String(pid), 'utf8');
+    } catch {
+      // Best effort - ignore failures
+    }
+  }
+
+  private readPidFile(): number | null {
+    try {
+      const content = fs.readFileSync(this.getPidFilePath(), 'utf8').trim();
+      const pid = parseInt(content, 10);
+      return Number.isFinite(pid) && pid > 0 ? pid : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private deletePidFile(): void {
+    try {
+      fs.unlinkSync(this.getPidFilePath());
+    } catch {
+      // Ignore if doesn't exist
+    }
+  }
+
+  private isProcessRunning(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Kill ALL Home Assistant processes using our config directory,
+   * not just those listening on the port. This handles orphaned processes.
+   */
+  private async killAllOrphanedProcesses(): Promise<void> {
+    if (process.platform === 'win32') {
+      return;
+    }
+
+    const configDir = this.getConfigDir();
+
+    // First, try to kill the process from the PID file
+    const savedPid = this.readPidFile();
+    if (savedPid && this.isProcessRunning(savedPid)) {
+      try {
+        process.kill(savedPid, 'SIGTERM');
+      } catch {
+        // Ignore
+      }
+    }
+
+    // Find all hass processes using our config directory
+    const result = spawnSync('pgrep', ['-f', `hass.*${configDir}`], {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+
+    if (result.status === 0 && result.stdout) {
+      const pids = result.stdout
+        .split(/\s+/)
+        .map(s => parseInt(s.trim(), 10))
+        .filter(pid => Number.isFinite(pid) && pid > 0);
+
+      for (const pid of pids) {
+        // Don't kill our own managed process if it exists
+        if (this.process && this.process.pid === pid) {
+          continue;
+        }
+        try {
+          process.kill(pid, 'SIGTERM');
+        } catch {
+          // Ignore if already dead
+        }
+      }
+    }
+
+    // Also find by the helper app if on macOS
+    if (process.platform === 'darwin') {
+      const helperResult = spawnSync('pgrep', ['-f', `AglitHomeAssistantHelper.*${configDir}`], {
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+
+      if (helperResult.status === 0 && helperResult.stdout) {
+        const pids = helperResult.stdout
+          .split(/\s+/)
+          .map(s => parseInt(s.trim(), 10))
+          .filter(pid => Number.isFinite(pid) && pid > 0);
+
+        for (const pid of pids) {
+          if (this.process && this.process.pid === pid) {
+            continue;
+          }
+          try {
+            process.kill(pid, 'SIGTERM');
+          } catch {
+            // Ignore
+          }
+        }
+      }
+    }
+
+    this.deletePidFile();
+
+    // Wait briefly for processes to terminate
+    await new Promise(resolve => setTimeout(resolve, 1000));
   }
 
   private applyGoveeLocalPortFallback(): void {

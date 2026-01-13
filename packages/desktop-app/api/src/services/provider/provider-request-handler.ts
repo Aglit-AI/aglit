@@ -113,6 +113,38 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     terminalProfileService,
   } = deps;
 
+  const OPEN_APPS_CACHE_TTL_MS = 10000;
+  let cachedWindows: DesktopWindow[] | null = null;
+  let cachedWindowsAt = 0;
+  let windowsRefreshPromise: Promise<DesktopWindow[]> | null = null;
+
+  const fetchWindows = async (): Promise<DesktopWindow[]> => {
+    if (!desktopService) {
+      return [];
+    }
+
+    if (windowsRefreshPromise) {
+      return windowsRefreshPromise;
+    }
+
+    windowsRefreshPromise = desktopService
+      .getWindows()
+      .catch(error => {
+        console.warn('⚠️ [ProviderRequestHandler] Failed to get windows:', error);
+        return [];
+      })
+      .then(windows => {
+        cachedWindows = windows;
+        cachedWindowsAt = Date.now();
+        return windows;
+      })
+      .finally(() => {
+        windowsRefreshPromise = null;
+      });
+
+    return windowsRefreshPromise;
+  };
+
   /**
    * Get open applications filtered by the agent's security profile.
    * Only returns apps that the agent is allowed to access.
@@ -142,7 +174,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const hasWildcard = allowedAppIds.some(id => id === '*');
 
       // Get all open windows
-      const windows = await desktopService.getWindows();
+      const now = Date.now();
+      let windows: DesktopWindow[] = [];
+      if (cachedWindows && now - cachedWindowsAt < OPEN_APPS_CACHE_TTL_MS) {
+        windows = cachedWindows;
+      } else if (cachedWindows) {
+        windows = cachedWindows;
+        void fetchWindows();
+      } else {
+        windows = await fetchWindows();
+      }
       if (!windows || windows.length === 0) {
         return [];
       }
@@ -1856,6 +1897,59 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               }
             };
 
+            const tryParseCompleteJsonBuffer = (
+              buffer: string
+            ): { value: any; rest: string } | null => {
+              const trimmed = buffer.trimStart();
+              if (!trimmed) return null;
+              const firstChar = trimmed[0];
+              if (firstChar !== '{' && firstChar !== '[') return null;
+
+              let depth = 0;
+              let inString = false;
+              let isEscaped = false;
+              for (let i = 0; i < trimmed.length; i += 1) {
+                const ch = trimmed[i];
+                if (inString) {
+                  if (isEscaped) {
+                    isEscaped = false;
+                  } else if (ch === '\\') {
+                    isEscaped = true;
+                  } else if (ch === '"') {
+                    inString = false;
+                  }
+                  continue;
+                }
+
+                if (ch === '"') {
+                  inString = true;
+                  continue;
+                }
+                if (ch === '{' || ch === '[') {
+                  depth += 1;
+                  continue;
+                }
+                if (ch === '}' || ch === ']') {
+                  depth -= 1;
+                  if (depth === 0) {
+                    const jsonText = trimmed.slice(0, i + 1);
+                    try {
+                      const value = JSON.parse(jsonText);
+                      return { value, rest: trimmed.slice(i + 1) };
+                    } catch (parseError) {
+                      console.warn(
+                        '⚠️ [ProviderInvocationRouter] Failed to parse buffered provider JSON:',
+                        { buffer: jsonText.slice(0, 500), error: parseError }
+                      );
+                      return null;
+                    }
+                  }
+                }
+              }
+
+              return null;
+            };
+
             const handleInvocationEvent = (event: any) => {
               if (!event || typeof event !== 'object') {
                 return;
@@ -1959,12 +2053,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
 
                 try {
-                  const event = JSON.parse(line);
-                  handleInvocationEvent(event);
-                } catch (parseError) {
-                  if (parseError instanceof SyntaxError) {
-                    jsonLineBuffer = `${rawLine}\n${jsonLineBuffer}`;
-                    break;
+                const event = JSON.parse(line);
+                handleInvocationEvent(event);
+              } catch (parseError) {
+                if (parseError instanceof SyntaxError) {
+                  jsonLineBuffer = `${rawLine}\n${jsonLineBuffer}`;
+                  break;
                   }
                   console.warn('⚠️ [ProviderInvocationRouter] Failed to parse provider event:', {
                     line,
@@ -1973,6 +2067,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
 
                 newlineIndex = jsonLineBuffer.indexOf('\n');
+              }
+
+              let parsed = tryParseCompleteJsonBuffer(jsonLineBuffer);
+              while (parsed) {
+                handleInvocationEvent(parsed.value);
+                jsonLineBuffer = parsed.rest;
+                parsed = tryParseCompleteJsonBuffer(jsonLineBuffer);
               }
             });
 

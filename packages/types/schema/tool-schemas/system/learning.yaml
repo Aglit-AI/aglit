@@ -4,9 +4,7 @@
 
 p1_system_get_learning_proposals:
   displayName: Get Learning Proposals
-  description: |
-    Return pending learning proposals for agents and tools.
-    Use this to fetch annotations and review queue items for the learning dialog.
+  description: "Return pending learning proposals for agents"
   inputSchema:
     type: object
     additionalProperties: false

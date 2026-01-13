@@ -7,14 +7,7 @@
 
 p1_approvals:
   displayName: Tool Approvals
-  description: |
-    Manage pending tool approvals via voice commands. Actions:
-    - list: List all pending tool approvals for the current session
-    - approve: Approve a specific pending tool execution
-    - reject: Reject a pending tool execution with a reason
-    - approve_all: Approve all pending tool executions at once
-
-    This tool is internal-only and not available to regular agents.
+  description: "Manage pending tool approvals via voice"
   inputSchema:
     type: object
     oneOf:
@@ -28,7 +21,7 @@ p1_approvals:
             const: list
           sessionId:
             type: string
-            description: Session ID to list pending approvals for (uses context session if not provided)
+            description: "Session ID to list pending approvals"
 
       # Approve a single tool
       - type: object
@@ -40,15 +33,13 @@ p1_approvals:
             const: approve
           toolExecutionId:
             type: string
-            description: |
-              The ID of the pending tool execution to approve.
-              If not provided, approves the most recent pending tool.
+            description: "The ID of the pending tool"
           reason:
             type: string
-            description: Optional reason extracted from user's voice input
+            description: "Optional reason extracted from user's voice"
           sessionId:
             type: string
-            description: Session ID where the tool is pending (uses context session if not provided)
+            description: "Session ID where the tool is"
 
       # Reject a single tool
       - type: object
@@ -60,15 +51,13 @@ p1_approvals:
             const: reject
           toolExecutionId:
             type: string
-            description: |
-              The ID of the pending tool execution to reject.
-              If not provided, rejects the most recent pending tool.
+            description: "The ID of the pending tool"
           reason:
             type: string
-            description: The reason for rejection extracted from user's voice input
+            description: "The reason for rejection extracted from"
           sessionId:
             type: string
-            description: Session ID where the tool is pending (uses context session if not provided)
+            description: "Session ID where the tool is"
 
       # Approve all pending tools
       - type: object
@@ -80,10 +69,10 @@ p1_approvals:
             const: approve_all
           reason:
             type: string
-            description: Optional reason extracted from user's voice input
+            description: "Optional reason extracted from user's voice"
           sessionId:
             type: string
-            description: Session ID to approve all pending tools for (uses context session if not provided)
+            description: "Session ID to approve all pending"
 
   outputSchema:
     oneOf:
@@ -161,17 +150,17 @@ p1_approvals:
       properties:
         id:
           type: string
-          description: Tool execution ID
+          description: "Tool execution ID"
         toolName:
           type: string
-          description: Name of the tool awaiting approval
+          description: "Name of the tool awaiting approval"
         displayName:
           type: string
-          description: Human-readable tool name
+          description: "Human-readable tool name"
         requestedAt:
           type: string
-          description: ISO timestamp when approval was requested
+          description: "ISO timestamp when approval was requested"
         agentId:
           type: string
-          description: Agent that requested the tool
+          description: "Agent that requested the tool"
       required: [id, toolName, requestedAt]

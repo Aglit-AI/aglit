@@ -9,30 +9,7 @@
 
 p1_desktop:
   displayName: Desktop
-  description: |
-    Desktop automation, window management, and input control. Works with appId (bundle ID) or windowId.
-    Use appId="desktop" for screen-level operations.
-
-    Actions:
-    - list: List running applications or windows
-    - open: Launch an application by bundle ID
-    - close: Close an application or window
-    - focus: Focus an application or window
-    - view: Capture screenshot and creates an LLM readable index.json file. Useful for browsers too
-    - screenshot: Take a screenshot
-    - update_bounds: Move or resize a window
-    - get_menu: Get application menu structure
-    - select_menu: Select a menu item by path
-    - get_displays: List connected displays
-    - start_recording: Start screen recording
-    - stop_recording: Stop screen recording
-    - restart_capture_helper: Restart the ScreenCaptureKit helper
-    - accessibility: Get accessibility tree (slow)
-    - click: Click at coordinates. Use dragToX/dragToY for drag operations.
-    - type: Type text into the focused element
-    - scroll: Scroll within an application
-    - move_cursor: Move cursor to coordinates
-    - get_cursor_position: Get current cursor position
+  description: "Desktop automation, window management, and input"
   inputSchema:
     type: object
     properties:
@@ -60,122 +37,122 @@ p1_desktop:
             move_cursor,
             get_cursor_position,
           ]
-        description: The action to perform
+        description: "The action to perform"
       # Target identification (use one or both)
       appId:
         type: string
-        description: Bundle ID of the application. Use "desktop" for screen-level operations, "all" to list all apps.
+        description: "Bundle ID of the application"
       windowId:
         type: number
-        description: Specific window ID to target
+        description: "Specific window ID to target"
       windowTitle:
         type: string
-        description: Window title to match
+        description: "Window title to match"
       appName:
         type: string
-        description: Application name (if bundle ID unknown)
+        description: "Application name (if bundle ID unknown)"
       processName:
         type: string
-        description: Process name (if bundle ID unknown)
+        description: "Process name (if bundle ID unknown)"
       # Coordinate params (for click, move_cursor, scroll, update_bounds)
       x:
         type: number
-        description: X coordinate
+        description: "X coordinate"
       y:
         type: number
-        description: Y coordinate
+        description: "Y coordinate"
       # Click params
       clickType:
         type: string
         enum: [left, right, double, touchpad_expand]
-        description: Type of click (default left)
+        description: "Type of click (default left)"
       dragToX:
         type: number
-        description: X coordinate to drag to (for click-and-drag)
+        description: "X coordinate to drag to (for"
       dragToY:
         type: number
-        description: Y coordinate to drag to (for click-and-drag)
+        description: "Y coordinate to drag to (for"
       release:
         type: boolean
-        description: Whether to release mouse button after drag (default true)
+        description: "Whether to release mouse button after"
       # Type params
       text:
         type: string
-        description: Text to type
+        description: "Text to type"
       submit_command:
         type: boolean
-        description: Press Enter after typing
+        description: "Press Enter after typing"
       delay:
         type: number
-        description: Delay between characters in ms
+        description: "Delay between characters in ms"
       dismissAutocomplete:
         type: boolean
-        description: Press Escape to dismiss autocomplete
+        description: "Press Escape to dismiss autocomplete"
       # Scroll params
       direction:
         type: string
         enum: [up, down, left, right]
-        description: Scroll direction
+        description: "Scroll direction"
       amount:
         type: number
-        description: Amount to scroll in pixels (1-1000)
+        description: "Amount to scroll in pixels (1-1000)"
       # Window bounds params
       width:
         type: number
-        description: New width (min 100)
+        description: "New width (min 100)"
       height:
         type: number
-        description: New height (min 100)
+        description: "New height (min 100)"
       ensureVisible:
         type: boolean
-        description: Ensure window stays visible on screen
+        description: "Ensure window stays visible on screen"
       # Menu params
       menuPath:
         type: array
         items:
           type: string
-        description: Ordered list of menu titles to navigate
+        description: "Ordered list of menu titles to"
       menuBar:
         type: string
-        description: Menu bar to inspect (app, system, or index)
+        description: "Menu bar to inspect (app, system,"
       maxDepth:
         type: number
-        description: Maximum menu traversal depth (1-6)
+        description: "Maximum menu traversal depth (1-6)"
       exactMatch:
         type: boolean
-        description: Require exact title matches
+        description: "Require exact title matches"
       timeoutMs:
         type: number
-        description: Timeout in milliseconds
+        description: "Timeout in milliseconds"
       # Screenshot/view params
       format:
         type: string
         enum: [webp, png, jpg]
-        description: Image format
+        description: "Image format"
       filename:
         type: string
-        description: Custom filename for screenshot
+        description: "Custom filename for screenshot"
       # Recording params
       display:
         type: number
-        description: Display to record (1 = primary)
+        description: "Display to record (1 = primary)"
       sessionId:
         type: string
-        description: Session ID to associate with recording
+        description: "Session ID to associate with recording"
     required: [action]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Whether operation succeeded
+        description: "Whether operation succeeded"
       action:
         type: string
-        description: The action that was performed
+        description: "The action that was performed"
       # App/window info
       app:
         type: object
-        description: Application details
+        description: "Application details"
         properties:
           appId:
             type: string
@@ -194,7 +171,7 @@ p1_desktop:
                   type: string
       apps:
         type: array
-        description: List of applications
+        description: "List of applications"
         items:
           type: object
           properties:
@@ -215,7 +192,7 @@ p1_desktop:
                     type: string
       window:
         type: object
-        description: Window details
+        description: "Window details"
         properties:
           windowId:
             type: string
@@ -234,7 +211,7 @@ p1_desktop:
                 type: number
       windows:
         type: array
-        description: List of windows
+        description: "List of windows"
         items:
           type: object
           properties:
@@ -257,7 +234,7 @@ p1_desktop:
               type: string
             vision:
               type: object
-              description: Vision analysis with UI elements. Elements have b=[x,y,w,h], t=text, k=kind, l=label.
+              description: "Vision analysis with UI elements"
               properties:
                 indexPath:
                   type: string
@@ -265,28 +242,28 @@ p1_desktop:
                   type: string
                 s:
                   type: array
-                  description: Image size [width, height]
+                  description: "Image size [width, height]"
                   items:
                     type: integer
                 e:
                   type: array
-                  description: UI elements
+                  description: "UI elements"
                   items:
                     type: object
       count:
         type: integer
-        description: Number of items returned
+        description: "Number of items returned"
       focusedWindowId:
         type: number
-        description: Focused window ID
+        description: "Focused window ID"
       # Screenshot output
       screenshotPath:
         type: string
-        description: Path to screenshot file
+        description: "Path to screenshot file"
       # Bounds output
       bounds:
         type: object
-        description: Window bounds
+        description: "Window bounds"
         properties:
           x:
             type: number
@@ -299,7 +276,7 @@ p1_desktop:
       # Menu output
       menus:
         type: array
-        description: Menu structure tree
+        description: "Menu structure tree"
         items:
           type: object
           properties:
@@ -310,7 +287,7 @@ p1_desktop:
       # Display output
       displays:
         type: array
-        description: Connected displays
+        description: "Connected displays"
         items:
           type: object
           properties:
@@ -331,30 +308,30 @@ p1_desktop:
                   type: number
       primaryDisplay:
         type: integer
-        description: Index of primary display
+        description: "Index of primary display"
       # Recording output
       recordingId:
         type: string
-        description: Recording ID
+        description: "Recording ID"
       filePath:
         type: string
-        description: Path where recording/file is saved
+        description: "Path where recording/file is saved"
       duration:
         type: number
-        description: Recording duration in seconds
+        description: "Recording duration in seconds"
       # Input action output
       x:
         type: number
-        description: X coordinate
+        description: "X coordinate"
       y:
         type: number
-        description: Y coordinate
+        description: "Y coordinate"
       typed:
         type: string
-        description: Text that was typed
+        description: "Text that was typed"
       dragTo:
         type: object
-        description: Drag end coordinates
+        description: "Drag end coordinates"
         properties:
           screenCoordinates:
             type: object
@@ -372,5 +349,5 @@ p1_desktop:
                 type: number
       released:
         type: boolean
-        description: Whether mouse button was released
+        description: "Whether mouse button was released"
     required: [success, action]

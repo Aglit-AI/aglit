@@ -7,7 +7,7 @@
 
 p1_agent:
   displayName: Agent
-  description: Manage agents (CRUD, versioning, API keys, memories, evaluation, publishing).
+  description: "Manage agents (CRUD, versioning, API keys,"
   inputSchema:
     $defs:
       # -------------------------------------------------------------------------
@@ -22,41 +22,41 @@ p1_agent:
             type: array
             items:
               type: string
-            description: Optional tags used to categorize the example phrase
+            description: "Optional tags used to categorize the"
         required: [phrase]
 
       AgentScenario:
         type: object
-        description: Scripted scenario that runs a custom tool via the SDK.
+        description: "Scripted scenario that runs a custom"
         required: [id, name]
         properties:
           id:
             type: string
-            description: Stable scenario identifier
+            description: "Stable scenario identifier"
           name:
             type: string
-            description: Display name
+            description: "Display name"
           description:
             type: string
-            description: Scenario summary shown in UI
+            description: "Scenario summary shown in UI"
           isVisibleInDropdown:
             type: boolean
-            description: When false, hide from scenario dropdowns in chat/speak buttons
+            description: "When false, hide from scenario dropdowns"
           toolId:
             type: string
-            description: Backing custom tool ID to execute when launched
+            description: "Backing custom tool ID to execute"
           entryPoint:
             type: string
-            description: Relative entry script path (defaults to main.ts)
+            description: "Relative entry script path (defaults to"
           variables:
             type: object
             additionalProperties:
               type: string
-            description: Static variables injected as environment overrides
+            description: "Static variables injected as environment overrides"
 
       AgentPictureUri:
         type: string
-        description: Agent picture URL or session asset URI
+        description: "Agent picture URL or session asset"
         pattern: '^(https?://|aglit-ai://session/|aglit-ai-dev://session/)'
 
       AvatarTraitItem:
@@ -65,79 +65,79 @@ p1_agent:
         properties:
           name:
             type: string
-            description: Emotion or action name.
+            description: "Emotion or action name."
           enabled:
             type: boolean
-            description: Whether the trait is enabled for the agent.
+            description: "Whether the trait is enabled for"
           source:
             type: string
             enum: [system, custom]
-            description: Origin of the trait (system default or custom).
+            description: "Origin of the trait (system default"
 
       AgentMutableFieldsDef:
         type: object
         properties:
           name:
             type: string
-            description: Agent name
+            description: "Agent name"
           description:
             type: string
-            description: Agent description
+            description: "Agent description"
           shortDescription:
             type: string
-            description: Short agent summary
+            description: "Short agent summary"
           picture:
             $ref: '#/$defs/AgentPictureUri'
           systemPrompt:
             type: string
-            description: System prompt for the agent
+            description: "System prompt for the agent"
           toolIds:
             type: array
             items:
               type: string
-            description: Tool IDs enabled for the agent
+            description: "Tool IDs enabled for the agent"
           categories:
             type: array
             items:
               type: string
-            description: Agent categories
+            description: "Agent categories"
           examplePhrases:
             type: array
             items:
               $ref: '#/$defs/P1AgentExamplePhrase'
-            description: Example phrases
+            description: "Example phrases"
           scenarios:
             type: array
             items:
               $ref: '#/$defs/AgentScenario'
-            description: Launchable scripted scenarios attached to the agent
+            description: "Launchable scripted scenarios attached to the"
           introductionPhrases:
             type: array
             items:
               type: string
-            description: Introduction phrases for voice mode
+            description: "Introduction phrases for voice mode"
           avatarEmotions:
             type: array
             items:
               $ref: '#/$defs/AvatarTraitItem'
-            description: Emotions the agent can express via the avatar.
+            description: "Emotions the agent can express via"
           avatarActions:
             type: array
             items:
               $ref: '#/$defs/AvatarTraitItem'
-            description: Avatar actions/animations the agent can perform.
+            description: "Avatar actions/animations the agent can perform."
           toolTimeoutSeconds:
             type: [number, 'null']
-            description: Tool timeout in seconds
+            description: "Tool timeout in seconds"
           remoteMcpEnabled:
             type: boolean
-            description: Enable/disable remote MCP
+            description: "Enable/disable remote MCP"
           remotePublicChatEnabled:
             type: boolean
-            description: Enable/disable remote public chat
+            description: "Enable/disable remote public chat"
           remotePublicChatDomain:
             type: string
-            description: Remote public chat domain
+            description: "Remote public chat domain"
 
       # -------------------------------------------------------------------------
       # Input Variants (discriminated by 'action')
@@ -151,10 +151,10 @@ p1_agent:
             const: create
           name:
             type: string
-            description: Agent name
+            description: "Agent name"
           systemPrompt:
             type: string
-            description: System prompt for the agent
+            description: "System prompt for the agent"
           description:
             type: string
           shortDescription:
@@ -201,7 +201,7 @@ p1_agent:
             const: update
           agentId:
             type: string
-            description: Agent ID to update
+            description: "Agent ID to update"
           name:
             type: string
           description:
@@ -258,7 +258,7 @@ p1_agent:
             const: update_scenario
           agentId:
             type: string
-            description: Agent ID to update
+            description: "Agent ID to update"
           scenario:
             $ref: '#/$defs/AgentScenario'
 
@@ -271,10 +271,10 @@ p1_agent:
             const: delete_scenario
           agentId:
             type: string
-            description: Agent ID to update
+            description: "Agent ID to update"
           scenarioId:
             type: string
-            description: Scenario ID to delete
+            description: "Scenario ID to delete"
 
       DeleteInput:
         type: object
@@ -285,7 +285,7 @@ p1_agent:
             const: delete
           agentId:
             type: string
-            description: Agent ID to delete
+            description: "Agent ID to delete"
 
       CloneInput:
         type: object
@@ -296,10 +296,10 @@ p1_agent:
             const: clone
           cloneFrom:
             type: string
-            description: Agent ID to clone from
+            description: "Agent ID to clone from"
           name:
             type: string
-            description: Optional name for the cloned agent
+            description: "Optional name for the cloned agent"
 
       ImportInput:
         type: object
@@ -310,13 +310,13 @@ p1_agent:
             const: import
           importUrl:
             type: string
-            description: URL to import agent from (agent store share URL)
+            description: "URL to import agent from (agent"
           importOwnerId:
             type: string
-            description: Owner ID for importing from agent store
+            description: "Owner ID for importing from agent"
           importAgentId:
             type: string
-            description: Agent ID for importing from agent store
+            description: "Agent ID for importing from agent"
 
       GetInput:
         type: object
@@ -327,7 +327,7 @@ p1_agent:
             const: get
           agentId:
             type: string
-            description: Agent ID to retrieve
+            description: "Agent ID to retrieve"
 
       ListInput:
         type: object
@@ -338,7 +338,7 @@ p1_agent:
             const: list
           includeUserCreated:
             type: boolean
-            description: Include user-created agents
+            description: "Include user-created agents"
 
       TestInput:
         type: object
@@ -349,40 +349,37 @@ p1_agent:
             const: test
           agentId:
             type: string
-            description: Agent ID to test
+            description: "Agent ID to test"
           agentConfig:
             type: object
-            description: Full agent config to test without persisting
+            description: "Full agent config to test without"
           updates:
             type: object
-            description: Partial updates to apply before testing
+            description: "Partial updates to apply before testing"
           prompts:
             type: array
             items:
               type: string
-            description: Prompts to test
+            description: "Prompts to test"
           sessionId:
             type: string
-            description: Optional session ID to reuse
+            description: "Optional session ID to reuse"
           maxPrompts:
             type: number
             minimum: 1
-            description: Max prompts to execute (default 1)
+            description: "Max prompts to execute (default 1)"
           waitSeconds:
             type: number
             minimum: 10
-            description: Seconds to wait before checking results
+            description: "Seconds to wait before checking results"
           filterTags:
             type: array
             items:
               type: string
-            description: |
-              Filter example phrases by tags. Only phrases with ALL specified tags will be included.
-              Example: ["osworld", "benchmark"] for OSWorld benchmark prompts.
-              Available OSWorld tags: osworld, benchmark, risky (for prompts navigating to external URLs)
+            description: "Filter example phrases by tags"
           provider:
             type: string
-            description: Provider to use for test (e.g., 'codex', 'claude', 'gemini')
+            description: "Provider to use for test (e.g.,"
 
       PublishInput:
         type: object
@@ -393,7 +390,7 @@ p1_agent:
             const: publish
           agentId:
             type: string
-            description: Agent ID to publish
+            description: "Agent ID to publish"
 
       UnpublishInput:
         type: object
@@ -404,10 +401,10 @@ p1_agent:
             const: unpublish
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
           publicAgentId:
             type: string
-            description: Public agent ID returned from publish
+            description: "Public agent ID returned from publish"
 
       ListVersionsInput:
         type: object
@@ -418,7 +415,7 @@ p1_agent:
             const: list_versions
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
 
       GetVersionInput:
         type: object
@@ -429,10 +426,10 @@ p1_agent:
             const: get_version
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
           versionId:
             type: number
-            description: Version number
+            description: "Version number"
 
       CompareVersionsInput:
         type: object
@@ -443,13 +440,13 @@ p1_agent:
             const: compare_versions
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
           fromVersion:
             type: number
-            description: Source version number
+            description: "Source version number"
           toVersion:
             type: number
-            description: Target version number
+            description: "Target version number"
 
       CreateApiKeyInput:
         type: object
@@ -460,10 +457,10 @@ p1_agent:
             const: create_api_key
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
           apiKeyName:
             type: string
-            description: Name for the API key
+            description: "Name for the API key"
 
       ListApiKeysInput:
         type: object
@@ -474,7 +471,7 @@ p1_agent:
             const: list_api_keys
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
 
       DeleteApiKeyInput:
         type: object
@@ -485,10 +482,10 @@ p1_agent:
             const: delete_api_key
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
           apiKeyId:
             type: string
-            description: API key ID to delete
+            description: "API key ID to delete"
 
       GetMemoriesInput:
         type: object
@@ -499,7 +496,7 @@ p1_agent:
             const: get_memories
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
 
       UpdateMemoriesInput:
         type: object
@@ -510,10 +507,10 @@ p1_agent:
             const: update_memories
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
           memoryText:
             type: string
-            description: Memory text to set
+            description: "Memory text to set"
 
       ClearMemoriesInput:
         type: object
@@ -524,7 +521,7 @@ p1_agent:
             const: clear_memories
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
 
       GetSuggestedPhrasesInput:
         type: object
@@ -535,7 +532,7 @@ p1_agent:
             const: get_suggested_phrases
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
 
       ClearSuggestedPhrasesInput:
         type: object
@@ -546,7 +543,7 @@ p1_agent:
             const: clear_suggested_phrases
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
 
       StatusInput:
         type: object
@@ -557,7 +554,7 @@ p1_agent:
             const: status
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
 
       StatusesInput:
         type: object
@@ -576,13 +573,13 @@ p1_agent:
             const: configure_claude
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
           autoRestart:
             type: boolean
-            description: Restart Claude Desktop automatically
+            description: "Restart Claude Desktop automatically"
           version:
             type: string
-            description: Optional agent version label
+            description: "Optional agent version label"
 
       ConfigureChatGPTInput:
         type: object
@@ -593,7 +590,7 @@ p1_agent:
             const: configure_chatgpt
           agentId:
             type: string
-            description: Agent ID
+            description: "Agent ID"
 
       PreviewInput:
         type: object
@@ -604,13 +601,13 @@ p1_agent:
             const: preview
           url:
             type: string
-            description: Share URL of the agent to preview
+            description: "Share URL of the agent to"
           ownerId:
             type: string
-            description: Owner ID of the published agent (alternative to url)
+            description: "Owner ID of the published agent"
           agentId:
             type: string
-            description: Public agent ID (alternative to url)
+            description: "Public agent ID (alternative to url)"
 
       GetEvaluationInput:
         type: object
@@ -621,14 +618,14 @@ p1_agent:
             const: get_evaluation
           agentId:
             type: string
-            description: Agent ID to get evaluations for
+            description: "Agent ID to get evaluations for"
           includeAddressed:
             type: boolean
-            description: Whether to include addressed evaluations
+            description: "Whether to include addressed evaluations"
             default: true
           limit:
             type: number
-            description: Maximum entries to return
+            description: "Maximum entries to return"
 
       ClearEvaluationInput:
         type: object
@@ -641,7 +638,7 @@ p1_agent:
             type: array
             items:
               type: string
-            description: Evaluation IDs to mark as addressed
+            description: "Evaluation IDs to mark as addressed"
 
       # -------------------------------------------------------------------------
       # Prompt Set & Evaluation Run Inputs
@@ -655,10 +652,10 @@ p1_agent:
             const: create_prompt_set
           name:
             type: string
-            description: Name for the prompt set (e.g., "benchmark-v1.0")
+            description: "Name for the prompt set (e.g.,"
           description:
             type: string
-            description: Description of the prompt set
+            description: "Description of the prompt set"
           prompts:
             type: array
             items:
@@ -667,8 +664,8 @@ p1_agent:
               properties:
                 text:
                   type: string
-                  description: The prompt text
-            description: Array of prompts to include in the set
+                  description: "The prompt text"
+            description: "Array of prompts to include in"
 
       ListPromptSetsInput:
         type: object
@@ -679,13 +676,13 @@ p1_agent:
             const: list_prompt_sets
           name:
             type: string
-            description: Filter by name (partial match)
+            description: "Filter by name (partial match)"
           includeArchived:
             type: boolean
-            description: Include archived prompt sets
+            description: "Include archived prompt sets"
           limit:
             type: number
-            description: Maximum number to return
+            description: "Maximum number to return"
 
       GetPromptSetInput:
         type: object
@@ -696,7 +693,7 @@ p1_agent:
             const: get_prompt_set
           promptSetId:
             type: string
-            description: Prompt set version ID to retrieve
+            description: "Prompt set version ID to retrieve"
 
       ArchivePromptSetInput:
         type: object
@@ -707,7 +704,7 @@ p1_agent:
             const: archive_prompt_set
           promptSetId:
             type: string
-            description: Prompt set version ID to archive
+            description: "Prompt set version ID to archive"
 
       EvaluateInput:
         type: object
@@ -718,36 +715,32 @@ p1_agent:
             const: evaluate
           agentId:
             type: string
-            description: Agent ID to evaluate
+            description: "Agent ID to evaluate"
           promptSetVersionId:
             type: string
-            description: Prompt set version ID to run
+            description: "Prompt set version ID to run"
           runMode:
             type: string
             enum: [all, failed_only, unevaluated_only]
             default: all
-            description: |
-              Which prompts to run:
-              - all: Reset and run all prompts
-              - failed_only: Only run errored prompts
-              - unevaluated_only: Only run not_evaluated prompts
+            description: "Which prompts to run:"
           existingRunId:
             type: string
-            description: Existing run ID to resume (optional)
+            description: "Existing run ID to resume (optional)"
           provider:
             type: string
-            description: Provider to use for evaluation
+            description: "Provider to use for evaluation"
           waitSecondsBetweenPrompts:
             type: number
             minimum: 5
             default: 30
-            description: Wait time between prompt batches in seconds
+            description: "Wait time between prompt batches in"
           concurrency:
             type: number
             minimum: 1
             maximum: 10
             default: 1
-            description: Number of prompts to run in parallel (1-10)
+            description: "Number of prompts to run in"
 
       GetEvaluationRunInput:
         type: object
@@ -758,7 +751,7 @@ p1_agent:
             const: get_evaluation_run
           runId:
             type: string
-            description: Evaluation run ID to retrieve
+            description: "Evaluation run ID to retrieve"
 
       ListEvaluationRunsInput:
         type: object
@@ -769,19 +762,19 @@ p1_agent:
             const: list_evaluation_runs
           agentId:
             type: string
-            description: Filter by agent ID
+            description: "Filter by agent ID"
           promptSetVersionId:
             type: string
-            description: Filter by prompt set version ID
+            description: "Filter by prompt set version ID"
           status:
             type: array
             items:
               type: string
               enum: [pending, running, paused, completed, failed, cancelled]
-            description: Filter by run status
+            description: "Filter by run status"
           limit:
             type: number
-            description: Maximum number to return
+            description: "Maximum number to return"
 
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
@@ -913,105 +906,105 @@ p1_agent:
 
       SampleUtteranceConfig:
         type: object
-        description: Configuration for a sample utterance shortcut
+        description: "Configuration for a sample utterance shortcut"
         required: [utterance]
         properties:
           utterance:
             type: string
-            description: 'The trigger phrase (can include slot placeholders like play {query} on spotify)'
+            description: "The trigger phrase (can include slot"
           fixedInputs:
             type: object
             additionalProperties: true
-            description: 'Fixed arguments to pass to the tool (e.g., action: play)'
+            description: "Fixed arguments to pass to the"
           toolName:
             type: string
-            description: Tool name to invoke (required for agent-level shortcuts, optional for tool-level)
+            description: "Tool name to invoke (required for"
           spokenOverview:
             type: string
-            description: 'Phrase to speak before executing (can reference slots like Searching {query} on Spotify)'
+            description: "Phrase to speak before executing (can"
           disableLLMFollowUp:
             type: boolean
-            description: 'When true, the shortcut runs the tool without handing off to the LLM for follow-up.'
+            description: "When true, the shortcut runs the"
 
       AgentTool:
         type: object
-        description: Tool definition with metadata and schemas
+        description: "Tool definition with metadata and schemas"
         required: [id, name, description]
         properties:
           id:
             type: string
-            description: Unique tool identifier
+            description: "Unique tool identifier"
           name:
             type: string
-            description: Display name for the tool
+            description: "Display name for the tool"
           description:
             type: string
-            description: Human-readable description of what the tool does
+            description: "Human-readable description of what the tool"
           appId:
             type: string
-            description: Optional app bundle ID this tool targets
+            description: "Optional app bundle ID this tool"
           website:
             type: string
-            description: Optional website domain this tool targets
+            description: "Optional website domain this tool targets"
           providerId:
             type: string
-            description: Provider that implements this tool
+            description: "Provider that implements this tool"
           category:
             type: string
-            description: Category for grouping tools
+            description: "Category for grouping tools"
           inputSchema:
             type: object
             additionalProperties: true
-            description: JSON Schema for tool input parameters
+            description: "JSON Schema for tool input parameters"
           outputSchema:
             type: object
             additionalProperties: true
-            description: JSON Schema for tool output
+            description: "JSON Schema for tool output"
           security:
-            description: Security configuration for the tool
+            description: "Security configuration for the tool"
 
       AgentToolContext:
         type: object
-        description: Per-tool configuration overrides scoped to an agent
+        description: "Per-tool configuration overrides scoped to an"
         properties:
           customDescription:
             type: string
-            description: Optional helper text shown to the model when this tool is available
+            description: "Optional helper text shown to the"
           fixedInputs:
             type: object
             additionalProperties: true
-            description: Pre-filled arguments appended when the tool runs
+            description: "Pre-filled arguments appended when the tool"
           autoExecute:
-            description: Allow the tool to run without explicit user confirmation
+            description: "Allow the tool to run without"
           securitySettings:
             type: object
             additionalProperties: true
-            description: Extra flags or security controls specific to the tool
+            description: "Extra flags or security controls specific"
           timeoutSeconds:
             type: number
-            description: Override timeout for this tool in seconds
+            description: "Override timeout for this tool in"
           tags:
             type: array
             items:
               type: string
-            description: Tags for organizing and filtering tools
+            description: "Tags for organizing and filtering tools"
           category:
             type: string
-            description: Category for the tool
+            description: "Category for the tool"
           sampleUtterances:
             type: array
             items:
               $ref: '#/$defs/SampleUtteranceConfig'
-            description: Shortcut phrases that instantly trigger a tool (with optional fixedInputs and toolName)
+            description: "Shortcut phrases that instantly trigger a"
           spokenOverview:
             type: string
-            description: Spoken summary to announce before running the shortcut
+            description: "Spoken summary to announce before running"
           toolMetadata:
             $ref: '#/$defs/AgentTool'
-            description: Tool metadata with schemas (from tools array, indexed by ID)
+            description: "Tool metadata with schemas (from tools"
           delegateTargets:
             type: array
-            description: Delegate-specific configuration - allowed target agents for delegation flows
+            description: "Delegate-specific configuration - allowed target agents"
             items:
               type: object
               properties:
@@ -1022,12 +1015,12 @@ p1_agent:
               required: [id, name]
           requires_approval:
             type: boolean
-            description: Whether this tool requires manual approval before execution
+            description: "Whether this tool requires manual approval"
           remote_mcp_only:
             type: boolean
-            description: Tool is only available via remote MCP (excluded from local sessions)
+            description: "Tool is only available via remote"
           reason:
-            description: Require or configure the x_aglit_tool_reason parameter
+            description: "Require or configure the x_aglit_tool_reason parameter"
 
       AgentImportSource:
         type: object
@@ -1046,17 +1039,17 @@ p1_agent:
       Provider:
         type: string
         enum: [claude, codex, gemini, qwen, ollama, mock, custom]
-        description: Supported AI providers (includes 'ollama' for local models and 'custom' for user-registered endpoints)
+        description: "Supported AI providers (includes 'ollama' for"
 
       TTSProvider:
         type: string
         enum: [kokoro, custom]
-        description: Text-to-Speech providers (includes 'custom' for user-registered endpoints)
+        description: "Text-to-Speech providers (includes 'custom' for user-registered"
 
       STTProvider:
         type: string
         enum: [whisper, custom]
-        description: Speech-to-Text providers (includes 'custom' for user-registered endpoints)
+        description: "Speech-to-Text providers (includes 'custom' for user-registered"
 
       # =========================================================================
       # Custom Endpoint Registry
@@ -1065,7 +1058,7 @@ p1_agent:
       EndpointCapability:
         type: string
         enum: [chat, vision, tts, stt, embedding]
-        description: Capability type a custom endpoint can provide
+        description: "Capability type a custom endpoint can"
 
       EndpointHeader:
         type: object
@@ -1089,7 +1082,7 @@ p1_agent:
             type: string
           voices:
             type: array
-            description: TTS only - available voices for this model
+            description: "TTS only - available voices for"
             items:
               type: object
               properties:
@@ -1101,25 +1094,25 @@ p1_agent:
                   type: string
           languages:
             type: array
-            description: STT only - supported languages
+            description: "STT only - supported languages"
             items:
               type: string
 
       RegisteredEndpoint:
         type: object
         required: [id, name, endpointUrl, capabilities]
-        description: A user-registered custom model endpoint
+        description: "A user-registered custom model endpoint"
         properties:
           id:
             type: string
-            description: Unique identifier (e.g., ep_a1b2c3d4)
+            description: "Unique identifier (e.g., ep_a1b2c3d4)"
           name:
             type: string
-            description: User-friendly display name
+            description: "User-friendly display name"
           endpointUrl:
             type: string
             format: uri
-            description: Base URL of the endpoint
+            description: "Base URL of the endpoint"
           capabilities:
             type: array
             items:
@@ -1130,10 +1123,10 @@ p1_agent:
               $ref: '#/$defs/EndpointHeader'
           providerName:
             type: string
-            description: Provider name returned from /v1/models
+            description: "Provider name returned from /v1/models"
           models:
             type: object
-            description: Cached model catalog keyed by capability
+            description: "Cached model catalog keyed by capability"
             properties:
               chat:
                 type: array
@@ -1170,78 +1163,78 @@ p1_agent:
 
       AvatarMaterialOverride:
         type: object
-        description: Material properties to override on a VRM avatar mesh
+        description: "Material properties to override on a"
         required: [meshPattern]
         properties:
           meshPattern:
             type: string
-            description: Pattern to match mesh/material names (e.g., 'hair', 'eye', 'dress')
+            description: "Pattern to match mesh/material names (e.g.,"
           color:
             type: string
-            description: Hex color to apply (e.g., '#FF0000')
+            description: "Hex color to apply (e.g., '#FF0000')"
           opacity:
             type: number
             minimum: 0
             maximum: 1
-            description: Material opacity (0-1)
+            description: "Material opacity (0-1)"
           metalness:
             type: number
             minimum: 0
             maximum: 1
-            description: PBR metalness value (0-1)
+            description: "PBR metalness value (0-1)"
           roughness:
             type: number
             minimum: 0
             maximum: 1
-            description: PBR roughness value (0-1)
+            description: "PBR roughness value (0-1)"
 
       ProviderModelSettings:
         type: object
-        description: Provider and model configuration for chat, vision, TTS, STT, and avatar
+        description: "Provider and model configuration for chat,"
         properties:
           # --- Chat/LLM ---
           chatProvider:
             $ref: '#/$defs/Provider'
-            description: Provider for chat/text completions
+            description: "Provider for chat/text completions"
           chatModel:
             type: string
-            description: Model ID for chat completions
+            description: "Model ID for chat completions"
           chatEndpointId:
             type: string
-            description: Custom endpoint ID when chatProvider is 'custom'
+            description: "Custom endpoint ID when chatProvider is"
 
           # --- Vision ---
           visionProvider:
             $ref: '#/$defs/Provider'
-            description: Provider for vision/multimodal tasks
+            description: "Provider for vision/multimodal tasks"
           visionModel:
             type: string
-            description: Model ID for vision tasks
+            description: "Model ID for vision tasks"
           visionEndpointId:
             type: string
-            description: Custom endpoint ID when visionProvider is 'custom'
+            description: "Custom endpoint ID when visionProvider is"
 
           # --- TTS ---
           ttsProvider:
             $ref: '#/$defs/TTSProvider'
-            description: Provider for text-to-speech
+            description: "Provider for text-to-speech"
           ttsModel:
             type: string
-            description: Model ID for TTS
+            description: "Model ID for TTS"
           ttsVoice:
             type: string
-            description: Voice ID for TTS
+            description: "Voice ID for TTS"
           ttsEndpointId:
             type: string
-            description: Custom endpoint ID when ttsProvider is 'custom'
+            description: "Custom endpoint ID when ttsProvider is"
           ttsSpeed:
             type: number
-            description: TTS speech speed multiplier (0.5-2.0, default 1.0)
+            description: "TTS speech speed multiplier (0.5-2.0, default"
             minimum: 0.5
             maximum: 2.0
           voicePersonality:
             type: string
-            description: Voice personality mode affecting response style and tone
+            description: "Voice personality mode affecting response style"
             enum:
               - professional
               - casual
@@ -1252,37 +1245,37 @@ p1_agent:
           # --- STT ---
           sttProvider:
             $ref: '#/$defs/STTProvider'
-            description: Provider for speech-to-text
+            description: "Provider for speech-to-text"
           sttModel:
             type: string
-            description: Model ID for STT
+            description: "Model ID for STT"
           sttEndpointId:
             type: string
-            description: Custom endpoint ID when sttProvider is 'custom'
+            description: "Custom endpoint ID when sttProvider is"
 
           # --- Ollama (simplified configuration) ---
           ollamaEndpoint:
             type: string
-            description: Direct Ollama endpoint URL (e.g., http://localhost:11434)
+            description: "Direct Ollama endpoint URL (e.g., http://localhost:11434)"
           ollamaModel:
             type: string
-            description: Direct Ollama model name (e.g., llama3, mistral)
+            description: "Direct Ollama model name (e.g., llama3,"
 
           # --- Avatar ---
           avatarModel:
             type: string
-            description: VRM avatar model ID
+            description: "VRM avatar model ID"
           customAvatarPath:
             type: string
-            description: Custom path to a VRM file (overrides avatarModel)
+            description: "Custom path to a VRM file"
           avatarScene:
             type: string
-            description: Avatar scene preset ID
+            description: "Avatar scene preset ID"
 
           # --- Custom Endpoint Registry ---
           customEndpoints:
             type: array
-            description: User-registered custom model endpoints
+            description: "User-registered custom model endpoints"
             items:
               $ref: '#/$defs/RegisteredEndpoint'
 
@@ -1792,24 +1785,22 @@ p1_agent:
 
       SuggestedPhrases:
         type: object
-        description: Dynamic phrases suggested by the agent (stored separately from config)
+        description: "Dynamic phrases suggested by the agent"
         properties:
           examplePhrases:
             type: array
-            description: Suggested example phrases (max 3) with "suggested" tag
+            description: "Suggested example phrases (max 3) with"
             items:
               $ref: '#/$defs/P1AgentExamplePhrase'
           introductionPhrase:
             type: string
-            description: Personalized introduction phrase for voice mode
+            description: "Personalized introduction phrase for voice mode"
           sessionId:
             type: string
-            description: |
-              Session ID that generated these suggestions. Use this to look up
-              the session conversation for additional context if needed.
+            description: "Session ID that generated these suggestions"
           updatedAt:
             type: string
-            description: When the phrases were last updated
+            description: "When the phrases were last updated"
 
       GetSuggestedPhrasesOutput:
         type: object
@@ -1918,7 +1909,7 @@ p1_agent:
                   type: array
                   items:
                     type: string
-            description: Preview of the agents in the package
+            description: "Preview of the agents in the"
           profiles:
             type: object
             properties:
@@ -1934,7 +1925,7 @@ p1_agent:
                 type: array
                 items:
                   type: object
-            description: Profiles included in the agent package
+            description: "Profiles included in the agent package"
 
       GetEvaluationOutput:
         type: object
@@ -1967,10 +1958,10 @@ p1_agent:
                   type: string
                 metadata:
                   type: object
-            description: Array of evaluation entries
+            description: "Array of evaluation entries"
           count:
             type: number
-            description: Number of evaluation entries returned
+            description: "Number of evaluation entries returned"
 
       ClearEvaluationOutput:
         type: object
@@ -1984,12 +1975,12 @@ p1_agent:
             const: true
           clearedCount:
             type: number
-            description: Number of entries marked as addressed
+            description: "Number of entries marked as addressed"
           evaluationIds:
             type: array
             items:
               type: string
-            description: Evaluation IDs marked as addressed
+            description: "Evaluation IDs marked as addressed"
 
       # -------------------------------------------------------------------------
       # Prompt Set & Evaluation Run Outputs
@@ -2182,7 +2173,7 @@ p1_agent:
             $ref: '#/$defs/EvaluationRunDef'
           message:
             type: string
-            description: Status message about the evaluation
+            description: "Status message about the evaluation"
 
       GetEvaluationRunOutput:
         type: object

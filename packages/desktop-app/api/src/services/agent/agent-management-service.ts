@@ -353,6 +353,15 @@ const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = ['avatarModel', 'ttsVoice', 'ttsSpee
  */
 const ROOT_AGENT_SYSTEM_INHERITED_FIELDS = ['chatProvider', 'chatModel'] as const;
 
+// Cache for resolved agent configs to avoid redundant hydration
+// during session init → stream request sequence (30 second TTL)
+const AGENT_CONFIG_CACHE_TTL_MS = 30000;
+interface CachedResolvedAgent {
+  config: AgentConfig;
+  cachedAt: number;
+}
+const resolvedAgentCache = new Map<string, CachedResolvedAgent>();
+
 @singleton()
 export class AgentManagementService {
   private userCreatedAgents: Map<string, AgentConfig> = new Map();
@@ -1319,6 +1328,15 @@ export class AgentManagementService {
 
   // Get agent data (includes hidden agents)
   async getAgent(agentId: string, options?: { skipReload?: boolean }): Promise<AgentConfig | null> {
+    // Check short-lived cache first to avoid redundant hydration
+    const now = Date.now();
+    const cached = resolvedAgentCache.get(agentId);
+    if (cached && now - cached.cachedAt < AGENT_CONFIG_CACHE_TTL_MS) {
+      console.log(`⏱️ [AgentManagement:CACHE] HIT for ${agentId} (age: ${now - cached.cachedAt}ms)`);
+      return cached.config;
+    }
+    console.log(`⏱️ [AgentManagement:CACHE] MISS for ${agentId} (cached: ${!!cached}, age: ${cached ? now - cached.cachedAt : 'N/A'}ms)`);
+
     const ephemeral = this.getEphemeralAgent(agentId);
     if (ephemeral) {
       const agentWithContext = {
@@ -1329,7 +1347,9 @@ export class AgentManagementService {
         await this.hydrateRootAgentTools(agentWithContext)
       );
       const withScenarios = await this.mergeAgentScenarios(hydrated);
-      return this.ensureAlwaysEnabledTools(withScenarios);
+      const result = this.ensureAlwaysEnabledTools(withScenarios);
+      resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
+      return result;
     }
 
     // Check for user-specific overrides (also covers default agents that were updated)
@@ -1346,7 +1366,9 @@ export class AgentManagementService {
         await this.hydrateRootAgentTools(agentWithContext)
       );
       const withScenarios = await this.mergeAgentScenarios(hydrated);
-      return this.ensureAlwaysEnabledTools(withScenarios);
+      const result = this.ensureAlwaysEnabledTools(withScenarios);
+      resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
+      return result;
     }
     const defaultAgent = this.getDefaultAgent(agentId);
     if (defaultAgent) {
@@ -1363,7 +1385,9 @@ export class AgentManagementService {
         await this.hydrateRootAgentTools(agent)
       );
       const withScenarios = await this.mergeAgentScenarios(hydrated);
-      return this.ensureAlwaysEnabledTools(withScenarios);
+      const result = this.ensureAlwaysEnabledTools(withScenarios);
+      resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
+      return result;
     }
     if (!options?.skipReload) {
       await this.reloadAgentsFromDiskIfStale(`getAgent:${agentId}`);

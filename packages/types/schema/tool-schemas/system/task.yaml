@@ -7,10 +7,7 @@
 
 p1_task:
   displayName: Task
-  description: |
-    Unified automation task management. Actions: create, update, delete, clone, list, get,
-    cancel, list_runs, get_run, record_run.
-    Tasks are scheduled automation workflows with triggers and sequences.
+  description: "Unified automation task management"
 
   inputSchema:
     $defs:
@@ -128,30 +125,30 @@ p1_task:
             const: create
           name:
             type: string
-            description: Task name
+            description: "Task name"
           description:
             type: string
-            description: Task description
+            description: "Task description"
           categories:
             type: array
             items:
               type: string
-            description: Task categories
+            description: "Task categories"
           status:
             type: string
             enum: [draft, active, paused]
-            description: Task status
+            description: "Task status"
           trigger:
             type: array
-            description: Task trigger configuration (schedule, events, etc.)
+            description: "Task trigger configuration (schedule, events, etc.)"
             items:
               $ref: '#/$defs/TaskTrigger'
           sequence:
             $ref: '#/$defs/TaskSequenceGraph'
-            description: Sequence of actions to execute
+            description: "Sequence of actions to execute"
           nextRunAt:
             type: string
-            description: Next scheduled run time (ISO 8601)
+            description: "Next scheduled run time (ISO 8601)"
 
       UpdateInput:
         type: object
@@ -163,33 +160,33 @@ p1_task:
             const: update
           taskId:
             type: string
-            description: Task ID to update
+            description: "Task ID to update"
           name:
             type: string
-            description: Task name
+            description: "Task name"
           description:
             type: string
-            description: Task description
+            description: "Task description"
           categories:
             type: array
             items:
               type: string
-            description: Task categories
+            description: "Task categories"
           status:
             type: string
             enum: [draft, active, paused]
-            description: Task status
+            description: "Task status"
           trigger:
             type: array
-            description: Task trigger configuration (schedule, events, etc.)
+            description: "Task trigger configuration (schedule, events, etc.)"
             items:
               $ref: '#/$defs/TaskTrigger'
           sequence:
             $ref: '#/$defs/TaskSequenceGraph'
-            description: Sequence of actions to execute
+            description: "Sequence of actions to execute"
           nextRunAt:
             type: string
-            description: Next scheduled run time (ISO 8601)
+            description: "Next scheduled run time (ISO 8601)"
 
       DeleteInput:
         type: object
@@ -201,7 +198,7 @@ p1_task:
             const: delete
           taskId:
             type: string
-            description: Task ID to delete
+            description: "Task ID to delete"
 
       CloneInput:
         type: object
@@ -213,10 +210,10 @@ p1_task:
             const: clone
           cloneFrom:
             type: string
-            description: ID of task to clone from
+            description: "ID of task to clone from"
           name:
             type: string
-            description: Optional name for the cloned task
+            description: "Optional name for the cloned task"
 
       ListInput:
         type: object
@@ -228,7 +225,7 @@ p1_task:
             const: list
           search:
             type: string
-            description: Search filter for list action
+            description: "Search filter for list action"
 
       GetInput:
         type: object
@@ -240,7 +237,7 @@ p1_task:
             const: get
           taskId:
             type: string
-            description: Task ID to retrieve
+            description: "Task ID to retrieve"
 
       CancelInput:
         type: object
@@ -252,7 +249,7 @@ p1_task:
             const: cancel
           taskId:
             type: string
-            description: Task ID to cancel
+            description: "Task ID to cancel"
 
       ListRunsInput:
         type: object
@@ -264,7 +261,7 @@ p1_task:
             const: list_runs
           taskId:
             type: string
-            description: Task ID to list runs for
+            description: "Task ID to list runs for"
 
       GetRunInput:
         type: object
@@ -276,10 +273,10 @@ p1_task:
             const: get_run
           taskId:
             type: string
-            description: Task ID
+            description: "Task ID"
           runId:
             type: string
-            description: Run ID to retrieve
+            description: "Run ID to retrieve"
 
       RecordRunInput:
         type: object
@@ -291,10 +288,10 @@ p1_task:
             const: record_run
           taskId:
             type: string
-            description: Task ID
+            description: "Task ID"
           run:
             type: object
-            description: Task run payload
+            description: "Task run payload"
 
       # Webhook config actions (merged from p1_system_task_webhook)
       GetConfigInput:
@@ -334,7 +331,7 @@ p1_task:
             const: create_api_key
           name:
             type: string
-            description: Name for the API key
+            description: "Name for the API key"
 
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
@@ -545,7 +542,7 @@ p1_task:
             type: string
           cancelled:
             type: boolean
-            description: Whether cancellation was requested
+            description: "Whether cancellation was requested"
 
       ListRunsOutput:
         type: object

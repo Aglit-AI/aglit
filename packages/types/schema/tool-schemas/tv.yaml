@@ -1,6 +1,6 @@
 p1_tv:
   displayName: TV Control
-  description: Control Android TV (ADB + Android TV Remote) and Roku (ECP) devices. Android TV Remote uses the on-screen pairing code (Settings → Developer options → Wireless debugging → Pair device). ADB requires Developer Options + Wireless debugging. Roku requires Control by Mobile Apps set to Permissive (Settings → System → Advanced system settings → Control by mobile apps). UI dumps, shell, and connect are ADB-only.
+  description: "Control Android TV (ADB + Android"
   categories: [TV, Android, Automation]
   inputSchema:
     type: object
@@ -10,228 +10,228 @@ p1_tv:
             const: list_devices
           includeOffline:
             type: boolean
-            description: Include offline/unauthorized devices in the results.
+            description: "Include offline/unauthorized devices in the results."
           includeMdns:
             type: boolean
-            description: Include mDNS-discovered Android TV devices.
+            description: "Include mDNS-discovered Android TV devices."
           mdnsTimeoutMs:
             type: number
-            description: Override mDNS scan timeout in milliseconds.
+            description: "Override mDNS scan timeout in milliseconds."
         required: [action]
       - properties:
           action:
             const: list_tvs
           includeOffline:
             type: boolean
-            description: Include offline/unauthorized devices in the results.
+            description: "Include offline/unauthorized devices in the results."
           includePackages:
             type: boolean
-            description: Fetch installed packages for each connected device (slower).
+            description: "Fetch installed packages for each connected"
           includeSystemPackages:
             type: boolean
-            description: Include system apps when listing packages.
+            description: "Include system apps when listing packages."
           includeMdns:
             type: boolean
-            description: Include mDNS-discovered Android TV devices.
+            description: "Include mDNS-discovered Android TV devices."
           mdnsTimeoutMs:
             type: number
-            description: Override mDNS scan timeout in milliseconds.
+            description: "Override mDNS scan timeout in milliseconds."
         required: [action]
       - properties:
           action:
             const: connect
           target:
             type: string
-            description: Host or host:port of the Android TV (e.g. 192.168.1.12 or 192.168.1.12:5555).
+            description: "Host or host:port of the Android"
           ip:
             type: string
-            description: Host/IP of the Android TV. Ignored if target is provided.
+            description: "Host/IP of the Android TV"
           port:
             type: integer
-            description: ADB TCP port (default 5555).
+            description: "ADB TCP port (default 5555)."
           wakeBefore:
             type: boolean
-            description: Send Wake-on-LAN before connecting (uses wakeMac or stored mapping).
+            description: "Send Wake-on-LAN before connecting (uses wakeMac"
           wakeMac:
             type: string
-            description: MAC address for Wake-on-LAN.
+            description: "MAC address for Wake-on-LAN."
         required: [action]
       - properties:
           action:
             const: pair
           target:
             type: string
-            description: Host or host:port of the Android TV pairing endpoint.
+            description: "Host or host:port of the Android"
           ip:
             type: string
-            description: Host/IP of the Android TV. Ignored if target is provided.
+            description: "Host/IP of the Android TV"
           port:
             type: integer
-            description: Pairing port shown by Android TV when enabling wireless debugging.
+            description: "Pairing port shown by Android TV"
           pairingPort:
             type: integer
-            description: Android TV Remote pairing port (default 6467).
+            description: "Android TV Remote pairing port (default"
           pairingCode:
             type: string
-            description: 6-digit pairing code shown by Android TV.
+            description: "6-digit pairing code shown by Android"
           pairingProtocol:
             type: string
             enum: [adb, androidtv-remote]
-            description: Pair using ADB or Android TV Remote protocol.
+            description: "Pair using ADB or Android TV"
           serviceName:
             type: string
-            description: Service name to register for Android TV remote pairing.
+            description: "Service name to register for Android"
           deviceId:
             type: string
-            description: Android TV remote device id returned by list_tvs.
+            description: "Android TV remote device id returned"
           wakeBefore:
             type: boolean
-            description: Send Wake-on-LAN before pairing (uses wakeMac or stored mapping).
+            description: "Send Wake-on-LAN before pairing (uses wakeMac"
           wakeMac:
             type: string
-            description: MAC address for Wake-on-LAN.
+            description: "MAC address for Wake-on-LAN."
         required: [action, pairingCode]
       - properties:
           action:
             const: launch_app
           deviceId:
             type: string
-            description: Device id returned by list_devices/list_tvs. If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+            description: "Device id returned by list_devices/list_tvs"
           packageName:
             type: string
-            description: Android package name (e.g. com.crunchyroll.crunchyroid) or Roku channel id.
+            description: "Android package name (e.g"
           appId:
             type: string
-            description: Roku channel id (alias for packageName).
+            description: "Roku channel id (alias for packageName)."
           appLink:
             type: string
-            description: Android TV remote app link (URI) to launch.
+            description: "Android TV remote app link (URI)"
           params:
             type: object
-            description: Optional query parameters for Roku deep links (e.g. contentId, mediaType).
+            description: "Optional query parameters for Roku deep"
             additionalProperties:
               type: string
           activity:
             type: string
-            description: Optional activity to launch (e.g. .splash.ui.SplashActivity).
+            description: "Optional activity to launch (e.g"
           wakeBefore:
             type: boolean
-            description: Send Wake-on-LAN before launching (uses stored mapping).
+            description: "Send Wake-on-LAN before launching (uses stored"
           wakeMac:
             type: string
-            description: MAC address for Wake-on-LAN (overrides stored mapping).
+            description: "MAC address for Wake-on-LAN (overrides stored"
         required: [action]
       - properties:
           action:
             const: keyevent
           deviceId:
             type: string
-            description: Device id returned by list_devices/list_tvs. If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+            description: "Device id returned by list_devices/list_tvs"
           keycode:
             type: string
-            description: Android keycode name or numeric value (e.g. KEYCODE_HOME or 3).
+            description: "Android keycode name or numeric value"
           direction:
             type: string
-            description: Android TV remote key direction (SHORT, START_LONG, END_LONG).
+            description: "Android TV remote key direction (SHORT,"
           wakeBefore:
             type: boolean
-            description: Send Wake-on-LAN before sending keyevent (uses stored mapping).
+            description: "Send Wake-on-LAN before sending keyevent (uses"
           wakeMac:
             type: string
-            description: MAC address for Wake-on-LAN (overrides stored mapping).
+            description: "MAC address for Wake-on-LAN (overrides stored"
         required: [action, keycode]
       - properties:
           action:
             const: type_text
           deviceId:
             type: string
-            description: Device id returned by list_devices/list_tvs. If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+            description: "Device id returned by list_devices/list_tvs"
           text:
             type: string
-            description: Text to type via ADB input.
+            description: "Text to type via ADB input."
           wakeBefore:
             type: boolean
-            description: Send Wake-on-LAN before typing (uses stored mapping).
+            description: "Send Wake-on-LAN before typing (uses stored"
           wakeMac:
             type: string
-            description: MAC address for Wake-on-LAN (overrides stored mapping).
+            description: "MAC address for Wake-on-LAN (overrides stored"
         required: [action, text]
       - properties:
           action:
             const: shell
           deviceId:
             type: string
-            description: Android device id returned by list_devices/list_tvs.
+            description: "Android device id returned by list_devices/list_tvs."
           command:
             type: string
-            description: Shell command to run on the device.
+            description: "Shell command to run on the"
           wakeBefore:
             type: boolean
-            description: Send Wake-on-LAN before executing shell (uses stored mapping).
+            description: "Send Wake-on-LAN before executing shell (uses"
           wakeMac:
             type: string
-            description: MAC address for Wake-on-LAN (overrides stored mapping).
+            description: "MAC address for Wake-on-LAN (overrides stored"
         required: [action, command]
       - properties:
           action:
             const: uidump
           deviceId:
             type: string
-            description: Android device id returned by list_devices/list_tvs.
+            description: "Android device id returned by list_devices/list_tvs."
           wakeBefore:
             type: boolean
-            description: Send Wake-on-LAN before capturing (uses stored mapping).
+            description: "Send Wake-on-LAN before capturing (uses stored"
           wakeMac:
             type: string
-            description: MAC address for Wake-on-LAN (overrides stored mapping).
+            description: "MAC address for Wake-on-LAN (overrides stored"
         required: [action]
       - properties:
           action:
             const: run_script
           deviceId:
             type: string
-            description: Device id returned by list_devices/list_tvs. If omitted, uses AGLIT_TV_DEVICE or the only connected device.
+            description: "Device id returned by list_devices/list_tvs"
           steps:
             type: array
             items:
               $ref: '#/$defs/TvScriptStep'
           wakeBefore:
             type: boolean
-            description: Send Wake-on-LAN before running script (uses stored mapping).
+            description: "Send Wake-on-LAN before running script (uses"
           wakeMac:
             type: string
-            description: MAC address for Wake-on-LAN (overrides stored mapping).
+            description: "MAC address for Wake-on-LAN (overrides stored"
         required: [action, steps]
       - properties:
           action:
             const: wake
           deviceId:
             type: string
-            description: Device id returned by list_devices/list_tvs.
+            description: "Device id returned by list_devices/list_tvs."
           mac:
             type: string
-            description: MAC address for Wake-on-LAN (overrides stored mapping).
+            description: "MAC address for Wake-on-LAN (overrides stored"
         required: [action]
       - properties:
           action:
             const: airplay_mirror
           targetName:
             type: string
-            description: AirPlay target name to mirror to.
+            description: "AirPlay target name to mirror to."
           mode:
             type: string
             enum: [toggle, start, stop]
-            description: Mirror action (toggle by default).
+            description: "Mirror action (toggle by default)."
         required: [action, targetName]
       - properties:
           action:
             const: airplay_media
           url:
             type: string
-            description: Media URL to open and route via AirPlay.
+            description: "Media URL to open and route"
           targetName:
             type: string
-            description: Optional AirPlay target to route audio output.
+            description: "Optional AirPlay target to route audio"
         required: [action, url]
       - properties:
           action:

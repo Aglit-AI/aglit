@@ -1,6 +1,6 @@
 p1_smart_home:
   displayName: Smart Home (Home Assistant)
-  description: Control Home Assistant locally (default http://localhost:8123) to list devices and call services.
+  description: "Control Home Assistant locally (default http://localhost:8123)"
   categories: [Smart Home, Home Assistant, Automation]
   inputSchema:
     type: object
@@ -10,10 +10,10 @@ p1_smart_home:
             const: configure
           baseUrl:
             type: string
-            description: Base URL for Home Assistant (default http://localhost:8123).
+            description: "Base URL for Home Assistant (default"
           accessToken:
             type: string
-            description: Long-lived access token for Home Assistant API.
+            description: "Long-lived access token for Home Assistant"
         required: [action]
       - properties:
           action:
@@ -28,10 +28,10 @@ p1_smart_home:
             const: list_devices
           cursor:
             type: string
-            description: Pagination cursor from a previous response.
+            description: "Pagination cursor from a previous response."
           limit:
             type: number
-            description: Max devices to return (default 25).
+            description: "Max devices to return (default 25)."
         required: [action]
       - properties:
           action:
@@ -46,7 +46,7 @@ p1_smart_home:
             const: start_integration
           providerId:
             type: string
-            description: Home Assistant integration domain (e.g. govee).
+            description: "Home Assistant integration domain (e.g"
         required: [action, providerId]
       - properties:
           action:
@@ -57,21 +57,21 @@ p1_smart_home:
             const: call_service
           domain:
             type: string
-            description: Home Assistant service domain (e.g. light).
+            description: "Home Assistant service domain (e.g"
           service:
             type: string
-            description: Service name (e.g. turn_on).
+            description: "Service name (e.g"
           entityId:
             type: string
-            description: Single entity ID to target.
+            description: "Single entity ID to target."
           entityIds:
             type: array
-            description: Multiple entity IDs to target.
+            description: "Multiple entity IDs to target."
             items:
               type: string
           data:
             type: object
-            description: Service payload data (brightness, color, etc.).
+            description: "Service payload data (brightness, color, etc.)."
             additionalProperties: true
         required: [action, domain, service]
     discriminator:

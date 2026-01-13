@@ -264,6 +264,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private actionToolDirectories: Map<string, string> = new Map();
   private actionToolsInitialized = false;
 
+  // Cache for listTools result to avoid repeated file I/O
+  private listToolsCache: ProviderTool[] | null = null;
+  private listToolsCacheTime = 0;
+  private readonly LIST_TOOLS_CACHE_TTL_MS = 30000; // 30 seconds
+
   // Cache for app installation checks - populated by background refresh
   private appInstalledCache: Map<string, boolean> = new Map();
   private appCacheRefreshInterval: NodeJS.Timeout | null = null;
@@ -608,6 +613,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   private async refreshToolsCacheSafely(reason: string): Promise<void> {
+    // Invalidate local cache first
+    this.invalidateListToolsCache();
     try {
       await this.getToolsProvider().refreshToolCache();
     } catch (error) {
@@ -715,8 +722,21 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   async listTools(): Promise<ProviderTool[]> {
+    const now = Date.now();
+    if (this.listToolsCache && now - this.listToolsCacheTime < this.LIST_TOOLS_CACHE_TTL_MS) {
+      return this.listToolsCache;
+    }
+
     const customTools = await this.getCustomTools();
-    return customTools.map(tool => this.toProviderTool(tool));
+    this.listToolsCache = customTools.map(tool => this.toProviderTool(tool));
+    this.listToolsCacheTime = now;
+    return this.listToolsCache;
+  }
+
+  /** Invalidate the listTools cache (e.g., when a tool is created/updated/deleted) */
+  invalidateListToolsCache(): void {
+    this.listToolsCache = null;
+    this.listToolsCacheTime = 0;
   }
 
   async executeTool(

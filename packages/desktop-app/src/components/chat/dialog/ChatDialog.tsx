@@ -776,14 +776,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [currentSession?.id, initialSession?.id, sessionId]
   );
 
-  const getConversation = useSessionConversationStore(state => state.getConversation);
   const appendMessageToStore = useSessionConversationStore(state => state.appendMessage);
   const updateLastAssistantMessage = useSessionConversationStore(
     state => state.updateLastAssistantMessage
   );
+  // Select conversations map from store, then extract specific conversation in useMemo
+  // This pattern ensures stable Zustand subscription while still being reactive to changes
+  const allConversations = useSessionConversationStore(state => state.conversations);
   const conversationFromStore = useMemo(
-    () => (sessionIdForStreams ? getConversation(sessionIdForStreams) : null),
-    [getConversation, sessionIdForStreams]
+    () => (sessionIdForStreams ? allConversations[sessionIdForStreams] ?? null : null),
+    [allConversations, sessionIdForStreams]
   );
 
   // Keep the latest pending approval sticky so the dialog doesn't disappear if the backend clears it early

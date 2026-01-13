@@ -10,49 +10,38 @@
 
 p1_spreadsheets:
   displayName: Create Spreadsheets
-  description: |
-    Create and edit Excel spreadsheets. Supports creating workbooks, adding sheets,
-    writing data ranges, and rendering simple embedded visuals (e.g., waterfall charts).
-
-    Actions:
-    - create: Create a new workbook
-    - add_sheet: Add a worksheet to an existing workbook
-    - write_cells: Write a 2D range of values into a sheet
-    - add_waterfall_chart: Render a waterfall chart as an embedded image
-    - save: Save the workbook to a file path
-    - open: Open a spreadsheet file in the default app
-    - close: Release a workbook from memory
+  description: "Create and edit Excel spreadsheets"
   inputSchema:
     type: object
     properties:
       action:
         type: string
         enum: [create, add_sheet, write_cells, add_waterfall_chart, save, open, close]
-        description: The action to perform
+        description: "The action to perform"
 
       # create action
       title:
         type: string
-        description: Workbook title (for create action)
+        description: "Workbook title (for create action)"
       creator:
         type: string
-        description: Workbook creator metadata
+        description: "Workbook creator metadata"
       sheet_name:
         type: string
-        description: Sheet name (for create/add_sheet/write_cells/add_waterfall_chart)
+        description: "Sheet name (for create/add_sheet/write_cells/add_waterfall_chart)"
 
       # shared workbook identifier
       workbook_id:
         type: string
-        description: ID of the workbook to modify (returned from create action)
+        description: "ID of the workbook to modify"
 
       # write_cells action
       start_cell:
         type: string
-        description: Top-left cell address to begin writing (e.g., "A1")
+        description: "Top-left cell address to begin writing"
       values:
         type: array
-        description: 2D array of values to write (rows of cells)
+        description: "2D array of values to write"
         items:
           type: array
           items:
@@ -62,56 +51,56 @@ p1_spreadsheets:
               - type: boolean
       number_format:
         type: string
-        description: Excel number format string (applied to numeric cells)
+        description: "Excel number format string (applied to"
       header_bold:
         type: boolean
-        description: Whether to bold the first row of the range
+        description: "Whether to bold the first row"
 
       # add_waterfall_chart action
       chart_title:
         type: string
-        description: Title text for the waterfall chart
+        description: "Title text for the waterfall chart"
       chart_cell:
         type: string
-        description: Top-left cell where the chart image should be placed (e.g., "E2")
+        description: "Top-left cell where the chart image"
       chart_width:
         type: number
-        description: Chart image width in pixels
+        description: "Chart image width in pixels"
       chart_height:
         type: number
-        description: Chart image height in pixels
+        description: "Chart image height in pixels"
       write_data_table:
         type: boolean
-        description: Whether to write the chart data table into the sheet
+        description: "Whether to write the chart data"
       data_start_cell:
         type: string
-        description: Top-left cell for the data table (e.g., "A1")
+        description: "Top-left cell for the data table"
       data:
         type: array
-        description: Waterfall data series
+        description: "Waterfall data series"
         items:
           type: object
           properties:
             label:
               type: string
-              description: Category label
+              description: "Category label"
             value:
               type: number
-              description: Delta or total value
+              description: "Delta or total value"
             isTotal:
               type: boolean
-              description: Whether this bar is a total
+              description: "Whether this bar is a total"
           required: [label, value]
 
       # save action
       output_path:
         type: string
-        description: Path to save the workbook file
+        description: "Path to save the workbook file"
 
       # open action
       file_path:
         type: string
-        description: Path to the workbook file to open
+        description: "Path to the workbook file to"
 
     required: [action]
 
@@ -120,20 +109,20 @@ p1_spreadsheets:
     properties:
       success:
         type: boolean
-        description: Whether the action succeeded
+        description: "Whether the action succeeded"
       workbook_id:
         type: string
-        description: ID of the workbook
+        description: "ID of the workbook"
       sheet_name:
         type: string
-        description: Sheet name affected by the action
+        description: "Sheet name affected by the action"
       path:
         type: string
-        description: File path for save/open actions
+        description: "File path for save/open actions"
       chart_cell:
         type: string
-        description: Cell where the chart image was inserted
+        description: "Cell where the chart image was"
       message:
         type: string
-        description: Human-readable status message
+        description: "Human-readable status message"
     required: [success]

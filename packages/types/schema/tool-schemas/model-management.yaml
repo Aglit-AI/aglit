@@ -9,25 +9,7 @@
 
 p1_model:
   displayName: Model
-  description: |
-    Manage custom model providers and models. Actions:
-
-    Provider operations:
-    - list_providers: List all registered providers
-    - get_provider: Get a specific provider by ID
-    - register_provider: Register a new provider
-    - update_provider: Update a provider configuration
-    - delete_provider: Delete a provider
-
-    Model operations:
-    - list_models: List models for a provider
-    - get_model: Get a specific model
-    - register_model: Register a new model
-    - update_model: Update a model configuration
-    - delete_model: Delete a model
-
-    Testing:
-    - test: Test a provider/model by invoking createChat and verifying MCP tool access
+  description: "Manage custom model providers and models"
   inputSchema:
     $defs:
       Header:
@@ -45,28 +27,28 @@ p1_model:
             enum: [stdout, stdio]
           url:
             type: string
-            description: URL for stdout transport
+            description: "URL for stdout transport"
           command:
             type: string
-            description: Command for stdio transport
+            description: "Command for stdio transport"
           args:
             type: array
             items:
               type: string
-            description: Arguments for stdio transport
+            description: "Arguments for stdio transport"
           env:
             type: object
             additionalProperties:
               type: string
-            description: Environment variables for stdio transport
+            description: "Environment variables for stdio transport"
           cwd:
             type: string
-            description: Working directory for stdio transport
+            description: "Working directory for stdio transport"
           headers:
             type: array
             items:
               $ref: '#/$defs/Header'
-            description: Headers for stdout transport
+            description: "Headers for stdout transport"
     type: object
     properties:
       action:
@@ -85,40 +67,40 @@ p1_model:
             delete_model,
             test,
           ]
-        description: The action to perform
+        description: "The action to perform"
       # Provider params
       providerId:
         type: string
-        description: Provider ID
+        description: "Provider ID"
       displayName:
         type: string
-        description: Display name for provider or model
+        description: "Display name for provider or model"
       transport:
         $ref: '#/$defs/ProviderTransport'
-        description: Transport configuration for provider
+        description: "Transport configuration for provider"
       # Model params
       modelId:
         type: string
-        description: Model ID
+        description: "Model ID"
       supportsVision:
         type: boolean
-        description: Whether the model supports vision
+        description: "Whether the model supports vision"
       isDefault:
         type: boolean
-        description: Set as default model for provider
+        description: "Set as default model for provider"
       isDefaultVision:
         type: boolean
-        description: Set as default vision model
+        description: "Set as default vision model"
       # Test params
       agentId:
         type: string
-        description: Agent ID for testing
+        description: "Agent ID for testing"
       prompt:
         type: string
-        description: Test prompt to send
+        description: "Test prompt to send"
       mcp:
         type: object
-        description: MCP configuration for testing
+        description: "MCP configuration for testing"
         properties:
           transport:
             type: string
@@ -152,33 +134,33 @@ p1_model:
     properties:
       success:
         type: boolean
-        description: Whether operation succeeded
+        description: "Whether operation succeeded"
       action:
         type: string
-        description: The action that was performed
+        description: "The action that was performed"
       # Provider output
       provider:
         type: object
-        description: Provider details
+        description: "Provider details"
       providers:
         type: array
         items:
           type: object
-        description: List of providers
+        description: "List of providers"
       # Model output
       model:
         type: object
-        description: Model details
+        description: "Model details"
       models:
         type: array
         items:
           type: object
-        description: List of models
+        description: "List of models"
       # Test output
       message:
         type: string
-        description: Result message
+        description: "Result message"
       thought:
         type: string
-        description: Model's thought/response during test
+        description: "Model's thought/response during test"
     required: [success, action]

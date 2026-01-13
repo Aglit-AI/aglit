@@ -42,6 +42,13 @@ export class ToolsProviderService {
   private toolCache: Map<string, ProviderTool> | null = null;
   private dependencyInjectionComplete = false;
   private refreshPromise: Promise<void> | null = null;
+  private toolCacheVersion = 0;
+  private sampleUtteranceCache = new Map<
+    string,
+    { value: SampleUtteranceResolution; expiresAt: number }
+  >();
+  private readonly SAMPLE_UTTERANCE_CACHE_TTL_MS = 30000;
+  private readonly SAMPLE_UTTERANCE_CACHE_MAX = 200;
 
   constructor(
     @inject(FirstPartyToolsProviderService)
@@ -98,6 +105,8 @@ export class ToolsProviderService {
 
   public invalidateToolCache(): void {
     this.toolCache = null;
+    this.toolCacheVersion += 1;
+    this.sampleUtteranceCache.clear();
   }
 
   public async reloadFirstPartyProvidersForPaths(changedFiles: string[]): Promise<string[]> {
@@ -506,14 +515,65 @@ export class ToolsProviderService {
   }): Promise<SampleUtteranceResolution> {
     if (this.toolMatchingService) {
       const allTools = await this.getAllProviderTools();
-      return this.toolMatchingService.resolveCustomToolSampleUtterance({
+      const cacheKey = this.buildSampleUtteranceCacheKey(params);
+      const cached = cacheKey ? this.sampleUtteranceCache.get(cacheKey) : null;
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.value;
+      }
+      const result = await this.toolMatchingService.resolveCustomToolSampleUtterance({
         ...params,
         allTools,
       });
+      if (cacheKey) {
+        this.sampleUtteranceCache.set(cacheKey, {
+          value: result,
+          expiresAt: Date.now() + this.SAMPLE_UTTERANCE_CACHE_TTL_MS,
+        });
+        if (this.sampleUtteranceCache.size > this.SAMPLE_UTTERANCE_CACHE_MAX) {
+          const firstKey = this.sampleUtteranceCache.keys().next().value as string | undefined;
+          if (firstKey) {
+            this.sampleUtteranceCache.delete(firstKey);
+          }
+        }
+      }
+      return result;
     }
 
     // Fallback if service not available (should rarely happen in DI context)
     return { normalized: null, matches: [] };
+  }
+
+  private buildSampleUtteranceCacheKey(params: {
+    utterance: string;
+    toolIds?: string[];
+    toolContexts?: Partial<Record<string, AgentToolContext>>;
+  }): string | null {
+    const utterance = typeof params.utterance === 'string' ? params.utterance.trim() : '';
+    if (!utterance) {
+      return null;
+    }
+    const toolIds = Array.isArray(params.toolIds) ? [...params.toolIds] : null;
+    const toolIdsKey = toolIds ? toolIds.sort().join('|') : 'all';
+    const toolContexts = params.toolContexts ?? null;
+    let contextKey = 'none';
+    if (toolContexts && typeof toolContexts === 'object') {
+      const entries = Object.entries(toolContexts)
+        .filter(([, context]) => context && typeof context === 'object')
+        .map(([key, context]) => {
+          const ctx = context as AgentToolContext;
+          const sampleCount = Array.isArray(ctx.sampleUtterances) ? ctx.sampleUtterances.length : 0;
+          const spokenLen =
+            typeof ctx.spokenOverview === 'string' ? ctx.spokenOverview.length : 0;
+          const fixedCount =
+            ctx.fixedInputs && typeof ctx.fixedInputs === 'object'
+              ? Object.keys(ctx.fixedInputs).length
+              : 0;
+          return `${key}:${sampleCount}:${spokenLen}:${fixedCount}`;
+        })
+        .sort();
+      contextKey = entries.join('|') || 'none';
+    }
+    return `${utterance}|${toolIdsKey}|${contextKey}|v${this.toolCacheVersion}`;
   }
 
   async refreshToolCache(): Promise<void> {
@@ -562,6 +622,8 @@ export class ToolsProviderService {
     }
 
     this.toolCache = newCache;
+    this.toolCacheVersion += 1;
+    this.sampleUtteranceCache.clear();
     console.log(`[PERF] refreshToolCache: ${(performance.now() - totalStart).toFixed(1)}ms total, ${newCache.size} tools [${adapterTimings.join(', ')}]`);
 
     // Warm up semantic embeddings for all tool samples

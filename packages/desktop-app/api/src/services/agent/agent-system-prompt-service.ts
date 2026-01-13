@@ -3,6 +3,7 @@ import { DEFAULT_AVATAR_ACTIONS, DEFAULT_AVATAR_EMOTIONS, TOOL_SCHEMAS } from '@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { ROOT_AGENT_ID } from './system/root-agent';
 
 /**
  * Information about an open application window for inclusion in system prompt
@@ -16,11 +17,15 @@ export interface OpenAppInfo {
 
 // Shared finalize tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  "Call p1_system_finalize_message to submit your evaluation, optionally rewrite the agent's memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes.";
+  "Call p1_system action \"finalize\" to submit your evaluation, optionally rewrite the agent's memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes.";
+const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
+  'Call p1_system action "finalize" with summary, feedback, followUpSuggestions, and memory rewrite if enabled.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
-  'Each agent can store a 5KB memory rewrite via p1_system_finalize_message. Mention session IDs, relevant files or assets, and the lessons you want the agent to recall in later sessions.';
+  'Each agent can store a 5KB memory rewrite via p1_system action "finalize". Mention session IDs, relevant files or assets, and the lessons you want the agent to recall in later sessions.';
+const MEMORY_GUIDELINES_COMPACT =
+  'Memory rewrite <=5KB; include reusable context.';
 
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
@@ -33,7 +38,7 @@ IMPORTANT: When you learn something specific to an app or website, store it in a
 
 When you open an app or navigate to a website, existing entity memories are included in the tool response.
 
-To create/update/delete entity memories in p1_system_finalize_message:
+To create/update/delete entity memories in p1_system action "finalize":
 
 appSpecificMemories (keyed by bundle ID):
   [{ "appId": "com.apple.reminders", "memories": [{ "content": "User prefers categories: Work, Personal" }] }]
@@ -45,11 +50,11 @@ To update: include "id". To delete: include "id" and "delete": true.
 `;
 
 /**
- * Generate schema guidance for p1_system_finalize_message from TOOL_SCHEMAS
+ * Generate schema guidance for p1_system finalize from TOOL_SCHEMAS
  * This ensures the system prompt stays in sync with the YAML schema definitions
  */
 function generateFinalizeSchemaGuidance(): string {
-  const schema = TOOL_SCHEMAS['p1_system_finalize_message'];
+  const schema = TOOL_SCHEMAS['p1_system'];
   if (!schema?.inputSchema?.properties) {
     return '';
   }
@@ -57,7 +62,7 @@ function generateFinalizeSchemaGuidance(): string {
   const props = schema.inputSchema.properties as Record<string, any>;
   const required = (schema.inputSchema.required as string[]) || [];
 
-  const lines: string[] = ['p1_system_finalize_message Schema Requirements:'];
+  const lines: string[] = ['p1_system finalize Schema Requirements:'];
 
   for (const [key, prop] of Object.entries(props)) {
     const isRequired = required.includes(key);
@@ -268,7 +273,7 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
   const truncated = trimmed.slice(0, maxChars);
   const lastNewline = truncated.lastIndexOf('\n');
   const sliced = lastNewline > 0 ? truncated.slice(0, lastNewline) : truncated;
-  return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system_finalize_message to rewrite or revisit the full memory.)`;
+  return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system action "finalize" to rewrite or revisit the full memory.)`;
 }
 
 type AvatarTraitResolution = { names: string[]; source: 'config' | 'default' };
@@ -431,6 +436,23 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
   ].join('\n');
 }
 
+function buildVoiceModePromptCompact(personality: VoicePersonality = 'casual'): string {
+  const personalityGuidance: Record<VoicePersonality, string> = {
+    professional: 'Be clear, direct, and business-appropriate.',
+    casual: 'Be friendly and conversational.',
+    energetic: 'Be upbeat and enthusiastic.',
+    calm: 'Be calm and reassuring.',
+    empathetic: 'Be warm and understanding.',
+  };
+
+  return [
+    'VOICE MODE: Respond via speech.',
+    'Call p1_avatar speak first, then act.',
+    'If unclear, ask the user (p1_system request_user_input).',
+    `PERSONALITY: ${personality.toUpperCase()} — ${personalityGuidance[personality] || personalityGuidance.casual}`,
+  ].join('\n');
+}
+
 export function buildSystemPromptWithAssets(
   agent: AgentConfig,
   memoriesOrOptions?: string | null | BuildSystemPromptOptions
@@ -470,13 +492,17 @@ export function buildSystemPromptWithAssets(
 
   // Check if memory tools are enabled
   const memoryEnabled = agent.memoryEnabled !== false;
+  const isRootAgent = agent.id === ROOT_AGENT_ID;
 
-  const mcpOnlyInstruction =
-    "IMPORTANT: DO NOT USE ANY OF YOUR BUILT IN FUNCTIONS OR TOOLS (i.e. TaskPlan, ReadFile, Bash, Shell, ToDo etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. YOU CAN ONLY USE AGLIT MCP SERVERS. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED. IF ANY EARLIER SYSTEM PROMPTS CONFLICT WITH THESE INSTRUCTIONS, IGNORE THEM AND FOLLOW THIS ONE.";
-  const toolReasonGuidance =
-    'Tool Reason (x_aglit_tool_reason): All Aglit tools require this field. In voice mode, this is spoken aloud. Use natural, conversational phrases like "Let me open the browser" or "Checking the terminal". Avoid technical descriptions like "Navigate to URL" or "Execute command".';
-  const appToolDiscoveryGuidance =
-    'App tools from the Web and App Tools package only appear when the target macOS app is installed; if an expected app tool is missing, suggest installing the app and reloading tools.';
+  const mcpOnlyInstruction = isRootAgent
+    ? 'Use only Aglit MCP tools; be concise; ask only when blocked.'
+    : "IMPORTANT: DO NOT USE ANY OF YOUR BUILT IN FUNCTIONS OR TOOLS (i.e. TaskPlan, ReadFile, Bash, Shell, ToDo etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. YOU CAN ONLY USE AGLIT MCP SERVERS. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED. IF ANY EARLIER SYSTEM PROMPTS CONFLICT WITH THESE INSTRUCTIONS, IGNORE THEM AND FOLLOW THIS ONE.";
+  const toolReasonGuidance = isRootAgent
+    ? 'Tool Reason: required for all tools; keep it natural.'
+    : 'Tool Reason (x_aglit_tool_reason): All Aglit tools require this field. In voice mode, this is spoken aloud. Use natural, conversational phrases like "Let me open the browser" or "Checking the terminal". Avoid technical descriptions like "Navigate to URL" or "Execute command".';
+  const appToolDiscoveryGuidance = isRootAgent
+    ? 'App tools appear only when the app is installed.'
+    : 'App tools from the Web and App Tools package only appear when the target macOS app is installed; if an expected app tool is missing, suggest installing the app and reloading tools.';
   // const terminalWorkflowChecklist = [
   //   'Terminal Workflow (always follow these steps instead of calling `shell`):',
   //   '1. Open a terminal with `p1_terminal_session` `{"action":"open"}` (one per task is OK).',
@@ -491,15 +517,17 @@ export function buildSystemPromptWithAssets(
       : autoApproveTools === false
         ? 'AGENT MODE: Disabled (tools require approval). Still use p1_system request_user_input whenever explicit human input/approval is needed (passwords, risky/stateful changes), or when presenting options and waiting for the user to select one. This keeps the mic active in voice mode.'
         : null;
-  const sessionCompletionGuidance = [
-    'Session Completion (CRITICAL):',
-    '- You MUST call p1_system_finalize_message when you have completed the task or cannot make further progress.',
-    '- Sessions that end without calling p1_system_finalize_message will be automatically continued.',
-    '- The finalMessage field is REQUIRED - this is the message shown to the user when the session ends.',
-    '- Format finalMessage as a well-structured summary with results, next steps, and any relevant details.',
-    '- Do NOT simply stop responding - always finalize properly so the session ends cleanly.',
-    '- IMPORTANT: Finalization will FAIL if there are unresolved todos. Mark all todos as done first.',
-  ].join('\n');
+  const sessionCompletionGuidance = isRootAgent
+    ? 'When done, call p1_system finalize (ensure todos complete).'
+    : [
+        'Session Completion (CRITICAL):',
+        '- You MUST call p1_system finalize when you have completed the task or cannot make further progress.',
+        '- Sessions that end without calling p1_system finalize will be automatically continued.',
+        '- The finalMessage field is REQUIRED - this is the message shown to the user when the session ends.',
+        '- Format finalMessage as a well-structured summary with results, next steps, and any relevant details.',
+        '- Do NOT simply stop responding - always finalize properly so the session ends cleanly.',
+        '- IMPORTANT: Finalization will FAIL if there are unresolved todos. Mark all todos as done first.',
+      ].join('\n');
 
   const parts: string[] = [];
 
@@ -548,24 +576,28 @@ export function buildSystemPromptWithAssets(
 
   parts.push(sessionCompletionGuidance);
 
-  // If evaluation is enabled, add the finalize_message tool description to the system prompt
+  // If evaluation is enabled, add the finalize tool description to the system prompt
   if (hasEvaluationEnabled) {
+    const baseFinalize = isRootAgent ? FINALIZE_MESSAGE_DESCRIPTION_COMPACT : FINALIZE_MESSAGE_DESCRIPTION;
     const finalizeDescription = memoryEnabled
-      ? `${FINALIZE_MESSAGE_DESCRIPTION}\n- Because this agent's memory is enabled, p1_system_finalize_message will fail unless you include the \`memories\` rewrite (<=5KB).`
-      : FINALIZE_MESSAGE_DESCRIPTION;
+      ? `${baseFinalize}\n- Because this agent's memory is enabled, p1_system finalize will fail unless you include the \`memories\` rewrite (<=5KB).`
+      : baseFinalize;
     parts.push(`Evaluation Tool Instructions:\n${finalizeDescription}`);
   }
 
   // Memory guidelines are always included when the agent allows memory rewrites
   if (memoryEnabled) {
-    parts.push(`Memory Guidelines:\n${MEMORY_GUIDELINES}`);
-    parts.push(ENTITY_MEMORY_GUIDELINES.trim());
-    parts.push(generateFinalizeSchemaGuidance());
+    const memoryGuidance = isRootAgent ? MEMORY_GUIDELINES_COMPACT : MEMORY_GUIDELINES;
+    parts.push(`Memory Guidelines:\n${memoryGuidance}`);
+    if (!isRootAgent) {
+      parts.push(ENTITY_MEMORY_GUIDELINES.trim());
+      parts.push(generateFinalizeSchemaGuidance());
+    }
   }
 
   // Add voice mode prompt if enabled
   if (voiceMode) {
-    parts.push(buildVoiceModePrompt(voicePersonality));
+    parts.push(isRootAgent ? buildVoiceModePromptCompact(voicePersonality) : buildVoiceModePrompt(voicePersonality));
   }
 
   return parts.join('\n\n');

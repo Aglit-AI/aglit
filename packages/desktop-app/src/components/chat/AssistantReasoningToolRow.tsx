@@ -8,7 +8,7 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
-import { resolveToolAppIcon } from './utils/toolDisplay';
+import { resolveToolAppIcon, resolveToolOperationLabel } from './utils/toolDisplay';
 
 export type ToolSegment = {
   key: string;
@@ -126,6 +126,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   const toolIcon = specialSystemIcon
     ? null
     : resolveToolAppIcon(row.tool) || row.streamIcon || row.stream?.appIcon || null;
+  const actionLabel = resolveToolOperationLabel(row.tool);
 
   const getPillStyleClass = (): string => {
     if (row.isError) {
@@ -165,6 +166,9 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
         <Wrench size={12} className="text-slate-400" aria-hidden="true" />
       )}
       <span className="font-medium">{truncatedDisplayName}</span>
+      {actionLabel && (
+        <span className="text-slate-400 font-normal">· {actionLabel}</span>
+      )}
       {statusIcon}
     </>
   );

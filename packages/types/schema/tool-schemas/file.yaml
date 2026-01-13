@@ -12,184 +12,166 @@
 
 p1_file:
   displayName: File
-  description: |
-    Unified file operations tool. Use the action parameter to:
-    - view: Read file contents (optionally a line range)
-    - write: Create or overwrite a file
-    - update: Modify existing file by replacing/deleting/inserting text
-    - delete: Delete a file
-    - image_analyze: Analyze an image using vision AI
-    - annotate: Attach annotations to an asset
-    - search: Search file contents or names using ripgrep/fd
-
-    Direct tool IDs also exist (`p1_file_view`, `p1_file_write`, `p1_file_update`,
-    `p1_file_delete`, `p1_file_search`, `p1_file_image_analyze`, `p1_file_annotate`) for
-    clients that prefer dedicated schemas.
-
-    **Path Resolution:**
-    - Relative paths resolve from the session's working directory
-    - Use "./" prefix for session-relative files
-    - Use "/" prefix for absolute paths
-    - Avoid using "~" as it may not expand correctly
+  description: "Unified file operations tool"
   inputSchema:
     type: object
     properties:
       action:
         type: string
         enum: [view, write, update, delete, image_analyze, annotate, search]
-        description: The file operation to perform
+        description: "The file operation to perform"
       file_path:
         type: string
-        description: Path to the file. Use "./" for session directory or "/" for absolute paths
+        description: "Path to the file"
       content:
         type: string
-        description: File contents (for write) or text to apply (for update)
+        description: "File contents (for write) or text"
       # View-specific
       line_range_start:
         type: number
-        description: Starting line number for view (0-indexed)
+        description: "Starting line number for view (0-indexed)"
       line_range_end:
         type: number
-        description: Ending line number for view (0-indexed)
+        description: "Ending line number for view (0-indexed)"
       # Write-specific
       overwrite:
         type: boolean
-        description: For write - set true to replace existing file (backup created)
+        description: "For write - set true to"
       # Update-specific
       start_line:
         type: number
-        description: For update - 1-indexed start line
+        description: "For update - 1-indexed start line"
       end_line:
         type: number
-        description: For update - 1-indexed end line
+        description: "For update - 1-indexed end line"
       mode:
         type: string
         enum: [replace, delete, insert_after]
-        description: For update - how to apply content
+        description: "For update - how to apply"
       # Image analyze specific
       query:
         type: string
-        description: For image_analyze - question or instructions
+        description: "For image_analyze - question or instructions"
       provider:
         type: string
         enum: [default, claude, gemini, qwen, codex]
-        description: For image_analyze - LLM provider
+        description: "For image_analyze - LLM provider"
       model:
         type: string
-        description: For image_analyze - model to use
+        description: "For image_analyze - model to use"
       # Annotate specific
       assetPath:
         type: string
-        description: For annotate - session asset path
+        description: "For annotate - session asset path"
       label:
         type: string
-        description: For annotate - caption for the annotation
+        description: "For annotate - caption for the"
       boundingBox:
         type: object
-        description: For annotate - bounding box polygon coordinates
+        description: "For annotate - bounding box polygon"
       imageAnnotations:
         type: array
-        description: For annotate - list of image regions to highlight
+        description: "For annotate - list of image"
       textSpans:
         type: array
-        description: For annotate - text file line ranges to highlight
+        description: "For annotate - text file line"
       # Search specific
       pattern:
         type: string
-        description: For search - regex pattern for content search
+        description: "For search - regex pattern for"
       file_pattern:
         type: string
-        description: For search - glob pattern for file name search
+        description: "For search - glob pattern for"
       path:
         type: string
-        description: For search - directory to search in
+        description: "For search - directory to search"
       glob:
         type: string
-        description: For search - glob filter (e.g., "*.ts")
+        description: "For search - glob filter (e.g.,"
       type:
         type: string
-        description: For search - file type filter (e.g., "ts", "py")
+        description: "For search - file type filter"
       case_sensitive:
         type: boolean
-        description: For search - case-sensitive (default true)
+        description: "For search - case-sensitive (default true)"
       max_results:
         type: number
-        description: For search - maximum results (default 50)
+        description: "For search - maximum results (default"
       context_lines:
         type: number
-        description: For search - context lines around matches
+        description: "For search - context lines around"
       hidden:
         type: boolean
-        description: For search - include hidden files
+        description: "For search - include hidden files"
       # Common
       windowId:
         type: string
-        description: Terminal session for path resolution
+        description: "Terminal session for path resolution"
     required: [action]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Whether operation was successful
+        description: "Whether operation was successful"
       action:
         type: string
-        description: The action that was performed
+        description: "The action that was performed"
       filePath:
         type: string
-        description: Absolute path to file
+        description: "Absolute path to file"
       # View output
       content:
         type: string
-        description: File contents (for view)
+        description: "File contents (for view)"
       isTruncated:
         type: boolean
-        description: For view - true if content was truncated
+        description: "For view - true if content"
       totalLines:
         type: integer
-        description: For view - total line count
+        description: "For view - total line count"
       mimeType:
         type: string
-        description: For view - detected MIME type
+        description: "For view - detected MIME type"
       # Write output
       bytesWritten:
         type: integer
-        description: For write - bytes written
+        description: "For write - bytes written"
       # Update output
       diff:
         type: string
-        description: For update - unified diff of changes
+        description: "For update - unified diff of"
       linesModified:
         type: integer
-        description: For update - lines modified
+        description: "For update - lines modified"
       # Image analyze output
       analysis:
         type: string
-        description: For image_analyze - AI analysis result
+        description: "For image_analyze - AI analysis result"
       boundingBoxes:
         type: array
-        description: For image_analyze - detected regions
+        description: "For image_analyze - detected regions"
       # Annotate output
       annotatedAssetPath:
         type: string
-        description: For annotate - path to annotated asset
+        description: "For annotate - path to annotated"
       annotationCount:
         type: integer
-        description: For annotate - annotations applied
+        description: "For annotate - annotations applied"
       # Search output
       matches:
         type: string
-        description: For search - search results
+        description: "For search - search results"
       matchCount:
         type: integer
-        description: For search - number of matches
+        description: "For search - number of matches"
       searchPath:
         type: string
-        description: For search - directory searched
+        description: "For search - directory searched"
       searchMode:
         type: string
         enum: [content, file]
-        description: For search - content or file search mode
+        description: "For search - content or file"
     required: [success, action]
 
 # Legacy individual file tools have been consolidated into p1_file with actions

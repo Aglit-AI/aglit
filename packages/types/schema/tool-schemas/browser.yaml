@@ -9,19 +9,7 @@
 
 p1_browser:
   displayName: Browser
-  description: |
-    Browser automation and session management. Actions:
-    - navigate: Navigate to a URL. Use `debugger: true` for CDP debugging or `networkLogs: true` for full network logging.
-    - list: List all active browser sessions.
-    - execute_javascript: Execute JavaScript in the browser context.
-    - list_tabs: List all tabs in the current session.
-    - open_tab: Open a new tab.
-    - close_tab: Close a tab by index.
-    - switch_tab: Switch to a tab by index.
-    - view_logs: Fetch browser console logs.
-    - select_file: Inject a local file into an <input type="file">.
-    - download_file: Download a file and stream progress.
-    - check_download_progress: Poll a download started by download_file.
+  description: "Browser automation and session management"
   inputSchema:
     type: object
     properties:
@@ -41,132 +29,132 @@ p1_browser:
             download_file,
             check_download_progress,
           ]
-        description: The action to perform
+        description: "The action to perform"
       # Navigate params
       url:
         type: string
-        description: The URL to navigate to (for navigate/open_tab/download_file)
+        description: "The URL to navigate to (for"
       windowId:
         type: string
-        description: Browser instance ID (creates new if omitted for navigate)
+        description: "Browser instance ID (creates new if"
       browserType:
         type: string
         enum: [chrome, safari, firefox, edge]
-        description: Browser to use (default chrome)
+        description: "Browser to use (default chrome)"
       displayNumber:
         type: number
-        description: Which display to open browser on (0 = primary)
+        description: "Which display to open browser on"
       initialCookies:
         type: array
-        description: Optional cookies to pre-load before navigation
+        description: "Optional cookies to pre-load before navigation"
       debugger:
         type: boolean
-        description: Enable Playwright + Chrome DevTools Protocol debugging (launches sandboxed profile)
+        description: "Enable Playwright + Chrome DevTools Protocol"
       networkLogs:
         type: boolean
-        description: Enable full network logging (restarts Chrome, closes existing windows)
+        description: "Enable full network logging (restarts Chrome,"
       pauseOnStart:
         type: boolean
-        description: Pause execution at the first statement (debugger mode only)
+        description: "Pause execution at the first statement"
       pauseOnExceptions:
         type: string
         enum: [none, uncaught, all]
-        description: When to pause on exceptions (debugger mode only)
+        description: "When to pause on exceptions (debugger"
       # JavaScript execution params
       code:
         type: string
-        description: JavaScript code to execute in the browser context
+        description: "JavaScript code to execute in the"
       context:
         type: object
-        description: Optional context variables for execution environment
+        description: "Optional context variables for execution environment"
       timeout:
         type: number
-        description: Execution timeout in milliseconds (1000-60000)
+        description: "Execution timeout in milliseconds (1000-60000)"
         minimum: 1000
         maximum: 60000
       # Tab params
       tabIndex:
         type: integer
-        description: Tab index (0-based) for close/switch actions
+        description: "Tab index (0-based) for close/switch actions"
       # Log viewing params
       levels:
         type: array
         items:
           type: string
-        description: Console levels to include (error, warn, info)
+        description: "Console levels to include (error, warn,"
       page:
         type: number
-        description: Page number (1-indexed)
+        description: "Page number (1-indexed)"
       pageSize:
         type: number
-        description: Number of log entries per page
+        description: "Number of log entries per page"
       search:
         type: string
-        description: Case-insensitive search term
+        description: "Case-insensitive search term"
       includeArguments:
         type: boolean
-        description: Include serialized console arguments
+        description: "Include serialized console arguments"
       forceOpenConsole:
         type: boolean
-        description: Toggle developer console before streaming
+        description: "Toggle developer console before streaming"
       # File selection params
       filePath:
         type: string
-        description: Absolute path to the file to upload
+        description: "Absolute path to the file to"
       selector:
         type: string
-        description: CSS selector for the file input (defaults to input[type="file"])
+        description: "CSS selector for the file input"
       # Download params
       file_name:
         type: string
-        description: Optional filename hint (for download_file)
+        description: "Optional filename hint (for download_file)"
       streamId:
         type: string
-        description: Download stream ID (for check_download_progress)
+        description: "Download stream ID (for check_download_progress)"
       sessionId:
         type: string
-        description: Optional chat session ID (inferred when omitted)
+        description: "Optional chat session ID (inferred when"
     required: [action]
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: Whether operation succeeded
+        description: "Whether operation succeeded"
       action:
         type: string
-        description: The action that was performed
+        description: "The action that was performed"
       # Navigate output
       windowId:
         type: string
-        description: Browser session ID for subsequent operations
+        description: "Browser session ID for subsequent operations"
       url:
         type: string
-        description: Current page URL
+        description: "Current page URL"
       title:
         type: string
-        description: Page title
+        description: "Page title"
       capturePath:
         type: string
-        description: Directory with capture files
+        description: "Directory with capture files"
       screenshotPath:
         type: string
-        description: Path to screenshot
+        description: "Path to screenshot"
       traceZipPath:
         type: string
-        description: Playwright trace ZIP (network, DOM, actions)
+        description: "Playwright trace ZIP (network, DOM, actions)"
       consoleLogsPath:
         type: string
-        description: Browser console JSON
+        description: "Browser console JSON"
       networkLogsPath:
         type: string
-        description: Path to network log file
+        description: "Path to network log file"
       debuggerEnabled:
         type: boolean
-        description: Whether the debugger was initialized
+        description: "Whether the debugger was initialized"
       scriptCount:
         type: integer
-        description: Number of scripts detected by debugger
+        description: "Number of scripts detected by debugger"
       # List output
       browsers:
         type: array
@@ -181,21 +169,21 @@ p1_browser:
               type: string
             browserType:
               type: string
-        description: List of open browser sessions
+        description: "List of open browser sessions"
       count:
         type: integer
-        description: Number of items returned
+        description: "Number of items returned"
       # JavaScript execution output
       result:
-        description: Return value from execute_javascript
+        description: "Return value from execute_javascript"
       consoleOutput:
         type: array
         items:
           type: string
-        description: Console output during execution
+        description: "Console output during execution"
       error:
         type: string
-        description: Error message if execution failed
+        description: "Error message if execution failed"
       # Tab output
       tabs:
         type: array
@@ -210,16 +198,16 @@ p1_browser:
               type: string
             active:
               type: boolean
-        description: List of open tabs
+        description: "List of open tabs"
       activeTabIndex:
         type: integer
-        description: Index of the currently active tab
+        description: "Index of the currently active tab"
       tabIndex:
         type: integer
-        description: Index of the affected tab
+        description: "Index of the affected tab"
       remainingTabs:
         type: integer
-        description: Number of remaining tabs (for close_tab)
+        description: "Number of remaining tabs (for close_tab)"
       # Log output
       logs:
         type: array
@@ -232,29 +220,29 @@ p1_browser:
               type: string
             timestamp:
               type: string
-        description: Console log entries
+        description: "Console log entries"
       totalCount:
         type: integer
-        description: Total number of log entries
+        description: "Total number of log entries"
       # File selection output
       fileName:
         type: string
-        description: Uploaded file name
+        description: "Uploaded file name"
       fileSize:
         type: integer
-        description: Uploaded file size (bytes)
+        description: "Uploaded file size (bytes)"
       fileType:
         type: string
-        description: MIME type of the uploaded file
+        description: "MIME type of the uploaded file"
       # Download output
       filePath:
         type: string
-        description: Path where file will be saved
+        description: "Path where file will be saved"
       status:
         type: string
         enum: [pending, downloading, completed, failed]
-        description: Download status
+        description: "Download status"
       progress:
         type: number
-        description: Download progress (0-100)
+        description: "Download progress (0-100)"
     required: [success, action]

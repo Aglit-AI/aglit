@@ -352,10 +352,12 @@ export async function bootstrapServices(
   if (!options.skipWarmup) {
     console.log('[Bootstrap] Pre-initializing semantic matching service...');
     const semanticService = container.resolve<SemanticMatchingService>(SemanticMatchingService);
-    // Fire and forget - don't block bootstrap on model loading
-    semanticService.initialize().catch(err => {
+    try {
+      await semanticService.initialize();
+      console.log('[Bootstrap] Semantic matching service initialized');
+    } catch (err) {
       console.warn('[Bootstrap] Semantic service initialization failed:', err);
-    });
+    }
   }
 
   // Refresh tool cache (can be slow)
@@ -363,6 +365,19 @@ export async function bootstrapServices(
     console.log('[Bootstrap] Refreshing tools provider cache...');
     await toolsProviderService.refreshToolCache();
     console.log('[Bootstrap] Tools provider cache primed');
+
+    // Warm up tool catalog cache for root agent (most common)
+    try {
+      const { ChatContextBuilder } = await import('./services/chat/chat-context-builder');
+      const chatContextBuilder = container.resolve(ChatContextBuilder);
+      const rootAgent = await agentManagementService.getAgent('root-agent');
+      if (rootAgent) {
+        await chatContextBuilder.buildToolCatalogSection(rootAgent);
+        console.log('[Bootstrap] Tool catalog cache warmed for root-agent');
+      }
+    } catch (warmupError) {
+      console.warn('[Bootstrap] Tool catalog warmup failed:', warmupError);
+    }
   }
 
   // Initialize agent learning service

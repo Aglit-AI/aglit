@@ -13,6 +13,10 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 interface PathManagerCache {
   nodeExecutablePath: string | null;
   appInstallationPath: string | null;
+  claudeCliPath: string | null;
+  codexCliPath: string | null;
+  geminiCliPath: string | null;
+  qwenCliPath: string | null;
   initialized: boolean;
 }
 const PATH_CACHE_KEY = '__pathManagerCache__';
@@ -21,6 +25,10 @@ function getPathCache(): PathManagerCache {
     (globalThis as any)[PATH_CACHE_KEY] = {
       nodeExecutablePath: null,
       appInstallationPath: null,
+      claudeCliPath: null,
+      codexCliPath: null,
+      geminiCliPath: null,
+      qwenCliPath: null,
       initialized: false,
     };
   }
@@ -489,7 +497,11 @@ export class PathManager {
   // ───────────────────────────────────────────────────────────────
 
   static getClaudeCliPath(): string {
-    return this.resolveProviderCliPath({
+    const cache = getPathCache();
+    if (cache.claudeCliPath) {
+      return cache.claudeCliPath;
+    }
+    const result = this.resolveProviderCliPath({
       providerId: 'claude',
       providerName: 'Claude',
       packageSegments: ['@anthropic-ai', 'claude-code'],
@@ -497,10 +509,16 @@ export class PathManager {
       packageRelatives: [['cli.js']],
       binaryNames: ['claude'],
     });
+    cache.claudeCliPath = result;
+    return result;
   }
 
   static getCodexCliPath(): string {
-    return this.resolveProviderCliPath({
+    const cache = getPathCache();
+    if (cache.codexCliPath) {
+      return cache.codexCliPath;
+    }
+    const result = this.resolveProviderCliPath({
       providerId: 'codex',
       providerName: 'Codex',
       packageSegments: ['@openai', 'codex'],
@@ -508,10 +526,16 @@ export class PathManager {
       packageRelatives: [['bin', 'codex.js']],
       binaryNames: ['codex'],
     });
+    cache.codexCliPath = result;
+    return result;
   }
 
   static getGeminiCliPath(): string {
-    return this.resolveProviderCliPath({
+    const cache = getPathCache();
+    if (cache.geminiCliPath) {
+      return cache.geminiCliPath;
+    }
+    const result = this.resolveProviderCliPath({
       providerId: 'gemini',
       providerName: 'Gemini',
       packageSegments: ['@google', 'gemini-cli'],
@@ -528,10 +552,16 @@ export class PathManager {
       ],
       binaryNames: ['gemini'],
     });
+    cache.geminiCliPath = result;
+    return result;
   }
 
   static getQwenCliPath(): string {
-    return this.resolveProviderCliPath({
+    const cache = getPathCache();
+    if (cache.qwenCliPath) {
+      return cache.qwenCliPath;
+    }
+    const result = this.resolveProviderCliPath({
       providerId: 'qwen',
       providerName: 'Qwen',
       packageSegments: ['@qwen-code', 'qwen-code'],
@@ -539,6 +569,8 @@ export class PathManager {
       packageRelatives: [['cli.js']],
       binaryNames: ['qwen'],
     });
+    cache.qwenCliPath = result;
+    return result;
   }
 
   private static resolveProviderCliPath(config: ProviderCliConfig): string {
@@ -831,3 +863,4 @@ export class PathManager {
     return [this.getSdkXpcBrokerPath()];
   }
 }
+

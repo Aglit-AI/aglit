@@ -7,62 +7,7 @@
 
 p1_tool:
   displayName: Tool
-  description: |
-    Unified tool management for custom tools and MCP servers.
-
-    Custom Tool Actions: create, update, delete, clone, test, list, get,
-    list_versions, get_metadata, rollback, metrics, open_directory.
-    Tools are stored under ~/.aglit-ai/tools/.
-
-    MCP Server Actions (prefixed with mcp_):
-    - mcp_search: Search MCP server registries
-    - mcp_integrate: Connect to an MCP server
-    - mcp_list: List configured MCP providers
-    - mcp_get: Get a specific MCP provider
-    - mcp_create: Add a new MCP provider
-    - mcp_delete: Remove an MCP provider
-    - mcp_status: Test MCP provider connection
-    - mcp_status_summary: Get MCP provider status summary
-    - mcp_oauth: Start OAuth for a provider
-    - mcp_reconnect: Reconnect a provider
-
-    ## Templates
-
-    Use `useTemplate` to scaffold tools with a language template:
-    - `typescript` (default): Creates a TypeScript project with build system and helpers
-    - `bash`: Creates a simple bash script (legacy behavior)
-
-    The TypeScript template includes an `aglit.ts` helper for invoking other tools.
-
-    ## Invoking Other Tools
-
-    Environment variables available in your tool:
-    - AGLIT_API_URL: Full API base URL (e.g., http://localhost:49117)
-    - AGLIT_AGENT_ID: Agent executing the tool (e.g., root-agent)
-    - AGLIT_SESSION_ID: Current session identifier
-    - AGLIT_TOOL_ID: This tool's ID
-    - AGLIT_TOOL_DIR: Path to this tool's directory
-
-    ### TypeScript Example
-    ```typescript
-    import { invokeTool } from './aglit';
-    const result = await invokeTool('p1_browser_session', {
-      action: 'navigate',
-      url: 'https://example.com'
-    }, 'Opening page');
-    ```
-
-    ### Bash Example
-    ```bash
-    curl -sS -X POST "${AGLIT_API_URL}/agents/${AGLIT_AGENT_ID}/tools/execute" \
-      -H "Content-Type: application/json" \
-      -d '{"jsonrpc":"2.0","id":"1","params":{"name":"p1_browser_session","arguments":{"action":"navigate","url":"https://example.com"}}}'
-    ```
-
-    ## Updating Tools
-
-    After editing tool source files, rebuild if needed before testing. Compiled tools
-    (TypeScript, etc.) require a build step after source changes take effect.
+  description: "Manage custom tools and MCP servers."
 
   inputSchema:
     $defs:
@@ -71,15 +16,15 @@ p1_tool:
       # -------------------------------------------------------------------------
       ToolDefinitionDef:
         type: object
-        description: Raw tool definition for immediate testing
+        description: "Raw tool definition for immediate testing"
         properties:
           toolPath:
             type: string
-            description: Path to tool directory
+            description: "Path to tool directory"
 
       ProposedToolDef:
         type: object
-        description: Proposed update to evaluate before committing
+        description: "Proposed update to evaluate before committing"
         properties:
           toolId:
             type: string
@@ -89,10 +34,10 @@ p1_tool:
             type: string
           appId:
             type: string
-            description: Optional app bundle ID this tool targets
+            description: "Optional app bundle ID this tool"
           website:
             type: string
-            description: Optional website domain this tool targets
+            description: "Optional website domain this tool targets"
           categories:
             type: array
             items:
@@ -107,7 +52,7 @@ p1_tool:
             type: object
           files:
             type: object
-            description: Map of relative paths to contents
+            description: "Map of relative paths to contents"
 
       # -------------------------------------------------------------------------
       # Input Variants (discriminated by 'action')
@@ -121,21 +66,21 @@ p1_tool:
             const: create
           name:
             type: string
-            description: Display name (required for create)
+            description: "Display name (required for create)"
           description:
             type: string
-            description: Tool description (required for create)
+            description: "Tool description (required for create)"
           appId:
             type: string
-            description: Optional app bundle ID this tool targets
+            description: "Optional app bundle ID this tool"
           website:
             type: string
-            description: Optional website domain this tool targets
+            description: "Optional website domain this tool targets"
           categories:
             type: array
             items:
               type: string
-            description: Tool categories
+            description: "Tool categories"
             minItems: 1
           sampleUtterances:
             type: array
@@ -143,18 +88,18 @@ p1_tool:
               type: string
           inputSchema:
             type: object
-            description: JSON schema for inputs (required for create)
+            description: "JSON schema for inputs (required for"
           outputSchema:
             type: object
-            description: JSON schema for outputs (required for create)
+            description: "JSON schema for outputs (required for"
           script:
             type: string
-            description: Shell script for main.sh (optional for create, ignored if useTemplate is set)
+            description: "Shell script for main.sh (optional for"
           useTemplate:
             type: string
             enum: [typescript, bash]
             default: typescript
-            description: Template to use (typescript or bash). Defaults to typescript.
+            description: "Template to use (typescript or bash)"
 
       UpdateInput:
         type: object
@@ -165,34 +110,34 @@ p1_tool:
             const: update
           toolId:
             type: string
-            description: Tool ID to update
+            description: "Tool ID to update"
           name:
             type: string
-            description: Display name
+            description: "Display name"
           description:
             type: string
-            description: Tool description
+            description: "Tool description"
           appId:
             type: string
-            description: Optional app bundle ID this tool targets
+            description: "Optional app bundle ID this tool"
           website:
             type: string
-            description: Optional website domain this tool targets
+            description: "Optional website domain this tool targets"
           categories:
             type: array
             items:
               type: string
-            description: Tool categories
+            description: "Tool categories"
           sampleUtterances:
             type: array
             items:
               type: string
           inputSchema:
             type: object
-            description: JSON schema for inputs
+            description: "JSON schema for inputs"
           outputSchema:
             type: object
-            description: JSON schema for outputs
+            description: "JSON schema for outputs"
           proposedTool:
             $ref: '#/$defs/ProposedToolDef'
 
@@ -205,10 +150,10 @@ p1_tool:
             const: delete
           toolId:
             type: string
-            description: Tool ID to delete
+            description: "Tool ID to delete"
           version:
             type: number
-            description: Tool version (deletes specific version if provided)
+            description: "Tool version (deletes specific version if"
 
       CloneInput:
         type: object
@@ -219,10 +164,10 @@ p1_tool:
             const: clone
           cloneFrom:
             type: string
-            description: ID of tool to clone from
+            description: "ID of tool to clone from"
           toolId:
             type: string
-            description: Optional ID for the cloned tool
+            description: "Optional ID for the cloned tool"
 
       TestInput:
         type: object
@@ -233,21 +178,21 @@ p1_tool:
             const: test
           toolId:
             type: string
-            description: Tool ID to test
+            description: "Tool ID to test"
           commitId:
             type: string
-            description: Git commit ID for versioned test
+            description: "Git commit ID for versioned test"
           toolDefinition:
             $ref: '#/$defs/ToolDefinitionDef'
           testAction:
             type: string
-            description: Action/command to pass to tool
+            description: "Action/command to pass to tool"
           args:
             type: object
-            description: Arguments for tool test (converted to CLI flags)
+            description: "Arguments for tool test (converted to"
           timeout:
             type: number
-            description: Test timeout in ms (default 30000)
+            description: "Test timeout in ms (default 30000)"
 
       ListInput:
         type: object
@@ -266,10 +211,10 @@ p1_tool:
             const: get
           toolId:
             type: string
-            description: Tool ID to retrieve
+            description: "Tool ID to retrieve"
           version:
             type: number
-            description: Tool version (optional, defaults to latest)
+            description: "Tool version (optional, defaults to latest)"
 
       ListVersionsInput:
         type: object
@@ -280,7 +225,7 @@ p1_tool:
             const: list_versions
           toolId:
             type: string
-            description: Tool ID
+            description: "Tool ID"
 
       GetMetadataInput:
         type: object
@@ -291,7 +236,7 @@ p1_tool:
             const: get_metadata
           toolId:
             type: string
-            description: Tool ID
+            description: "Tool ID"
 
       RollbackInput:
         type: object
@@ -302,10 +247,10 @@ p1_tool:
             const: rollback
           toolId:
             type: string
-            description: Tool ID
+            description: "Tool ID"
           version:
             type: number
-            description: Version to rollback to
+            description: "Version to rollback to"
 
       MetricsInput:
         type: object
@@ -316,7 +261,7 @@ p1_tool:
             const: metrics
           toolId:
             type: string
-            description: Optional tool ID to filter metrics
+            description: "Optional tool ID to filter metrics"
 
       OpenDirectoryInput:
         type: object
@@ -327,7 +272,7 @@ p1_tool:
             const: open_directory
           toolId:
             type: string
-            description: Tool ID
+            description: "Tool ID"
 
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
@@ -576,20 +521,20 @@ p1_tool:
             type: string
           toolPath:
             type: string
-            description: Tool directory path
+            description: "Tool directory path"
           entryPoint:
             type: string
-            description: Primary script (main.sh)
+            description: "Primary script (main.sh)"
           commitId:
             type: string
-            description: Git commit ID
+            description: "Git commit ID"
           scriptIncluded:
             type: boolean
-            description: Whether script was included in creation
+            description: "Whether script was included in creation"
           templateUsed:
             type: string
             enum: [typescript, bash]
-            description: Template used for tool scaffolding
+            description: "Template used for tool scaffolding"
 
       UpdateOutput:
         type: object
@@ -637,7 +582,7 @@ p1_tool:
             type: string
           clonedFrom:
             type: string
-            description: Source tool ID
+            description: "Source tool ID"
           commitId:
             type: string
 
@@ -655,16 +600,16 @@ p1_tool:
             type: string
           exitCode:
             type: number
-            description: Test exit code
+            description: "Test exit code"
           stdout:
             type: string
-            description: Test stdout
+            description: "Test stdout"
           stderr:
             type: string
-            description: Test stderr
+            description: "Test stderr"
           executionTime:
             type: number
-            description: Test execution time in ms
+            description: "Test execution time in ms"
 
       ListOutput:
         type: object
@@ -678,17 +623,17 @@ p1_tool:
             const: true
           tools:
             type: array
-            description: Available tools
+            description: "Available tools"
             items:
               $ref: '#/$defs/ToolSummaryDef'
           unavailableTools:
             type: array
-            description: Unavailable tools
+            description: "Unavailable tools"
             items:
               $ref: '#/$defs/UnavailableToolDef'
           customTools:
             type: array
-            description: Custom tools
+            description: "Custom tools"
             items:
               $ref: '#/$defs/CustomToolRecordDef'
 
@@ -704,7 +649,7 @@ p1_tool:
             const: true
           tool:
             $ref: '#/$defs/CustomToolRecordDef'
-            description: Tool record
+            description: "Tool record"
 
       ListVersionsOutput:
         type: object
@@ -718,7 +663,7 @@ p1_tool:
             const: true
           versions:
             type: array
-            description: Tool versions
+            description: "Tool versions"
             items:
               $ref: '#/$defs/CustomToolRecordDef'
 
@@ -734,7 +679,7 @@ p1_tool:
             const: true
           metadata:
             type: object
-            description: Tool metadata
+            description: "Tool metadata"
 
       RollbackOutput:
         type: object
@@ -750,7 +695,7 @@ p1_tool:
             type: string
           tool:
             $ref: '#/$defs/CustomToolRecordDef'
-            description: Tool record after rollback
+            description: "Tool record after rollback"
 
       MetricsOutput:
         type: object
@@ -764,7 +709,7 @@ p1_tool:
             const: true
           metrics:
             type: array
-            description: Tool metrics
+            description: "Tool metrics"
             items:
               $ref: '#/$defs/ToolMetricDef'
 
@@ -782,7 +727,7 @@ p1_tool:
             type: string
           path:
             type: string
-            description: Absolute path for directory
+            description: "Absolute path for directory"
 
       ErrorOutput:
         type: object
