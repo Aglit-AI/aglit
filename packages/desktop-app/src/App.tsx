@@ -161,10 +161,11 @@ export default function App() {
   const [chromeJsPolling, setChromeJsPolling] = useState(false);
   const chromeJsCheckDoneRef = useRef(false);
   const chromeJsPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const [showChromeExtensionSetupDialog, setShowChromeExtensionSetupDialog] = useState(false);
-  const [chromeExtensionPolling, setChromeExtensionPolling] = useState(false);
-  const chromeExtensionCheckDoneRef = useRef(false);
-  const chromeExtensionPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // TBA: Chrome extension setup (temporarily disabled)
+  // const [showChromeExtensionSetupDialog, setShowChromeExtensionSetupDialog] = useState(false);
+  // const [chromeExtensionPolling, setChromeExtensionPolling] = useState(false);
+  // const chromeExtensionCheckDoneRef = useRef(false);
+  // const chromeExtensionPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const proactiveCaptureInFlightRef = useRef(false);
   const proactivePendingActionRef = useRef<'click' | 'type' | 'scroll' | null>(null);
   const proactiveLastCaptureRef = useRef(0);
@@ -197,9 +198,10 @@ export default function App() {
       if (chromeJsPollingRef.current) {
         clearInterval(chromeJsPollingRef.current);
       }
-      if (chromeExtensionPollingRef.current) {
-        clearInterval(chromeExtensionPollingRef.current);
-      }
+      // TBA: Chrome extension cleanup (temporarily disabled)
+      // if (chromeExtensionPollingRef.current) {
+      //   clearInterval(chromeExtensionPollingRef.current);
+      // }
     };
   }, []);
 
@@ -584,26 +586,26 @@ export default function App() {
     return () => clearTimeout(timer);
   }, []);
 
-  // Check Chrome extension install status on startup (macOS only)
-  useEffect(() => {
-    if (chromeExtensionCheckDoneRef.current) return;
-    chromeExtensionCheckDoneRef.current = true;
-
-    const checkChromeExtensionStatus = async () => {
-      try {
-        await typedApi.post('/system/chrome-extension-ensure', undefined as never);
-        const response = await typedApi.get('/system/chrome-extension-status');
-        if (response.chromeInstalled && !response.extensionInstalled) {
-          setShowChromeExtensionSetupDialog(true);
-        }
-      } catch (error) {
-        console.warn('⚠️ [App] Chrome extension status check failed:', error);
-      }
-    };
-
-    const timer = setTimeout(checkChromeExtensionStatus, 2500);
-    return () => clearTimeout(timer);
-  }, []);
+  // TBA: Check Chrome extension install status on startup (macOS only) - temporarily disabled
+  // useEffect(() => {
+  //   if (chromeExtensionCheckDoneRef.current) return;
+  //   chromeExtensionCheckDoneRef.current = true;
+  //
+  //   const checkChromeExtensionStatus = async () => {
+  //     try {
+  //       await typedApi.post('/system/chrome-extension-ensure', undefined as never);
+  //       const response = await typedApi.get('/system/chrome-extension-status');
+  //       if (response.chromeInstalled && !response.extensionInstalled) {
+  //         setShowChromeExtensionSetupDialog(true);
+  //       }
+  //     } catch (error) {
+  //       console.warn('⚠️ [App] Chrome extension status check failed:', error);
+  //     }
+  //   };
+  //
+  //   const timer = setTimeout(checkChromeExtensionStatus, 2500);
+  //   return () => clearTimeout(timer);
+  // }, []);
 
   // Trigger background dependency installation on app load
   useEffect(() => {
@@ -1169,39 +1171,40 @@ export default function App() {
     setShowChromeJsSetupDialog(false);
   }, []);
 
-  const handleChromeExtensionSetup = useCallback(async () => {
-    try {
-      await typedApi.post('/system/chrome-extension-install', undefined as never);
-      setChromeExtensionPolling(true);
-
-      chromeExtensionPollingRef.current = setInterval(async () => {
-        try {
-          const response = await typedApi.get('/system/chrome-extension-status');
-          if (response.extensionInstalled) {
-            if (chromeExtensionPollingRef.current) {
-              clearInterval(chromeExtensionPollingRef.current);
-              chromeExtensionPollingRef.current = null;
-            }
-            setChromeExtensionPolling(false);
-            setShowChromeExtensionSetupDialog(false);
-          }
-        } catch (error) {
-          console.warn('⚠️ [App] Chrome extension polling check failed:', error);
-        }
-      }, 2000);
-    } catch (error) {
-      console.warn('⚠️ [App] Chrome extension setup failed:', error);
-    }
-  }, []);
-
-  const handleCloseChromeExtensionSetup = useCallback(() => {
-    if (chromeExtensionPollingRef.current) {
-      clearInterval(chromeExtensionPollingRef.current);
-      chromeExtensionPollingRef.current = null;
-    }
-    setChromeExtensionPolling(false);
-    setShowChromeExtensionSetupDialog(false);
-  }, []);
+  // TBA: Chrome extension setup handlers (temporarily disabled)
+  // const handleChromeExtensionSetup = useCallback(async () => {
+  //   try {
+  //     await typedApi.post('/system/chrome-extension-install', undefined as never);
+  //     setChromeExtensionPolling(true);
+  //
+  //     chromeExtensionPollingRef.current = setInterval(async () => {
+  //       try {
+  //         const response = await typedApi.get('/system/chrome-extension-status');
+  //         if (response.extensionInstalled) {
+  //           if (chromeExtensionPollingRef.current) {
+  //             clearInterval(chromeExtensionPollingRef.current);
+  //             chromeExtensionPollingRef.current = null;
+  //           }
+  //           setChromeExtensionPolling(false);
+  //           setShowChromeExtensionSetupDialog(false);
+  //         }
+  //       } catch (error) {
+  //         console.warn('⚠️ [App] Chrome extension polling check failed:', error);
+  //       }
+  //     }, 2000);
+  //   } catch (error) {
+  //     console.warn('⚠️ [App] Chrome extension setup failed:', error);
+  //   }
+  // }, []);
+  //
+  // const handleCloseChromeExtensionSetup = useCallback(() => {
+  //   if (chromeExtensionPollingRef.current) {
+  //     clearInterval(chromeExtensionPollingRef.current);
+  //     chromeExtensionPollingRef.current = null;
+  //   }
+  //   setChromeExtensionPolling(false);
+  //   setShowChromeExtensionSetupDialog(false);
+  // }, []);
 
   const handleGeminiAutoTerminalFinished = useCallback(async () => {
     try {
