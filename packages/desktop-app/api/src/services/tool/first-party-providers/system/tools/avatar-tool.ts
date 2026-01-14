@@ -270,7 +270,6 @@ import {
   playAudioFile,
   getVoiceForLanguage,
   isLanguageSupported,
-  warmupKokoroEnvironment,
   resolveVoiceAndLanguage,
   parseActionMarkers,
   TTSAnimation,
@@ -295,8 +294,8 @@ function getAgentSessionsPath(agentId: string): string {
   return path.join(userDataDir, 'agents', agentId, 'sessions');
 }
 
-// Warmup Kokoro on module load
-warmupKokoroEnvironment();
+// NOTE: Kokoro warmup is handled by voice-websocket-service.initialize() and server.ts
+// Do NOT call warmupKokoroEnvironment() at module level - it blocks startup for ~30s
 
 type AvatarAction =
   | 'emotion'

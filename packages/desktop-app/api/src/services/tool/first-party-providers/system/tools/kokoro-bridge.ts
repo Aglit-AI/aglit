@@ -933,8 +933,9 @@ export function resolveVoiceAndLanguage(
   const language = requestedLang || detectedLang;
   const langConfig = getVoiceForLanguage(language);
 
-  // 2. If no explicit voice, use the language's default voice
-  if (!requestedVoice) {
+  // 2. If no explicit voice (undefined, null, or empty string), use the language's default voice
+  const normalizedVoice = requestedVoice?.trim();
+  if (!normalizedVoice) {
     return {
       voice: langConfig.voice,
       lang: langConfig.lang,
@@ -943,15 +944,15 @@ export function resolveVoiceAndLanguage(
   }
 
   // 3. Check if the requested voice is compatible with the target language
-  const voiceNativeLang = getLanguageForVoice(requestedVoice);
+  const voiceNativeLang = getLanguageForVoice(normalizedVoice);
 
   if (!voiceNativeLang) {
     // Unknown voice, assume it's compatible (let Kokoro handle errors)
     console.warn(
-      `[KokoroBridge] Unknown voice: ${requestedVoice}, using with lang=${langConfig.lang}`
+      `[KokoroBridge] Unknown voice: ${normalizedVoice}, using with lang=${langConfig.lang}`
     );
     return {
-      voice: requestedVoice,
+      voice: normalizedVoice,
       lang: langConfig.lang,
       detectedLang: requestedLang ? undefined : detectedLang,
     };
@@ -964,14 +965,14 @@ export function resolveVoiceAndLanguage(
   if (voiceFamily === targetFamily) {
     // Voice is compatible, use it with its native language
     return {
-      voice: requestedVoice,
+      voice: normalizedVoice,
       lang: voiceNativeLang,
       detectedLang: requestedLang ? undefined : detectedLang,
     };
   }
 
   // 5. Language mismatch - create blended voice!
-  const blendedVoice = createBlendedVoice(requestedVoice, language);
+  const blendedVoice = createBlendedVoice(normalizedVoice, language);
   console.log(
     `[KokoroBridge] Blending voices for ${language}: ${blendedVoice} (${voiceFamily} → ${targetFamily})`
   );
