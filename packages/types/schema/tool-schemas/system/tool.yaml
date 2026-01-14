@@ -16,263 +16,300 @@ p1_tool:
       # -------------------------------------------------------------------------
       ToolDefinitionDef:
         type: object
-        description: "Raw tool definition for immediate testing"
+        description: "Raw tool definition for immediate testing."
         properties:
           toolPath:
             type: string
-            description: "Path to tool directory"
+            description: "Path to tool directory."
+        additionalProperties: false
 
       ProposedToolDef:
         type: object
-        description: "Proposed update to evaluate before committing"
+        description: "Proposed update to evaluate before committing."
         properties:
           toolId:
             type: string
+            description: Tool ID.
           name:
             type: string
+            description: Name.
           description:
             type: string
+            description: Description.
           appId:
             type: string
-            description: "Optional app bundle ID this tool"
+            description: "Optional app bundle ID this tool."
           website:
             type: string
-            description: "Optional website domain this tool targets"
+            description: "Optional website domain this tool targets."
           categories:
             type: array
             items:
               type: string
+            description: Categories.
           sampleUtterances:
             type: array
             items:
               type: string
+            description: Sample utterances.
           inputSchema:
             type: object
+            description: Input schema.
           outputSchema:
             type: object
+            description: Output schema.
           files:
             type: object
-            description: "Map of relative paths to contents"
+            description: "Map of relative paths to contents."
+        additionalProperties: false
 
       # -------------------------------------------------------------------------
       # Input Variants (discriminated by 'action')
       # -------------------------------------------------------------------------
       CreateInput:
         type: object
-        required: [action, name, description, inputSchema, outputSchema]
+        required: [ action, name, description, inputSchema, outputSchema ]
         properties:
           action:
             type: string
             const: create
+            description: Action to perform.
           name:
             type: string
-            description: "Display name (required for create)"
+            description: "Display name."
           description:
             type: string
-            description: "Tool description (required for create)"
+            description: "Tool description."
           appId:
             type: string
-            description: "Optional app bundle ID this tool"
+            description: "Optional app bundle ID this tool."
           website:
             type: string
-            description: "Optional website domain this tool targets"
+            description: "Optional website domain this tool targets."
           categories:
             type: array
             items:
               type: string
-            description: "Tool categories"
+            description: "Tool categories."
             minItems: 1
           sampleUtterances:
             type: array
             items:
               type: string
+            description: Sample utterances.
           inputSchema:
             type: object
-            description: "JSON schema for inputs (required for"
+            description: "JSON schema for inputs."
           outputSchema:
             type: object
-            description: "JSON schema for outputs (required for"
+            description: "JSON schema for outputs."
           script:
             type: string
-            description: "Shell script for main.sh (optional for"
+            description: "Shell script for main.sh."
           useTemplate:
             type: string
-            enum: [typescript, bash]
+            enum: [ typescript, bash ]
             default: typescript
-            description: "Template to use (typescript or bash)"
+            description: "Template to use (typescript or bash)."
+        additionalProperties: false
 
       UpdateInput:
         type: object
-        required: [action, toolId]
+        required: [ action, toolId ]
         properties:
           action:
             type: string
             const: update
+            description: Action to perform.
           toolId:
             type: string
-            description: "Tool ID to update"
+            description: "Tool ID to update."
           name:
             type: string
-            description: "Display name"
+            description: "Display name."
           description:
             type: string
-            description: "Tool description"
+            description: "Tool description."
           appId:
             type: string
-            description: "Optional app bundle ID this tool"
+            description: "Optional app bundle ID this tool."
           website:
             type: string
-            description: "Optional website domain this tool targets"
+            description: "Optional website domain this tool targets."
           categories:
             type: array
             items:
               type: string
-            description: "Tool categories"
+            description: "Tool categories."
           sampleUtterances:
             type: array
             items:
               type: string
+            description: Sample utterances.
           inputSchema:
             type: object
-            description: "JSON schema for inputs"
+            description: "JSON schema for inputs."
           outputSchema:
             type: object
-            description: "JSON schema for outputs"
+            description: "JSON schema for outputs."
           proposedTool:
             $ref: '#/$defs/ProposedToolDef'
+            description: Proposed tool.
+        additionalProperties: false
 
       DeleteInput:
         type: object
-        required: [action, toolId]
+        required: [ action, toolId ]
         properties:
           action:
             type: string
             const: delete
+            description: Action to perform.
           toolId:
             type: string
-            description: "Tool ID to delete"
+            description: "Tool ID to delete."
           version:
             type: number
-            description: "Tool version (deletes specific version if"
+            description: "Tool version."
+        additionalProperties: false
 
       CloneInput:
         type: object
-        required: [action, cloneFrom]
+        required: [ action, cloneFrom ]
         properties:
           action:
             type: string
             const: clone
+            description: Action to perform.
           cloneFrom:
             type: string
-            description: "ID of tool to clone from"
+            description: "ID of tool to clone from."
           toolId:
             type: string
-            description: "Optional ID for the cloned tool"
+            description: "Optional ID for the cloned tool."
+        additionalProperties: false
 
       TestInput:
         type: object
-        required: [action, toolId]
+        required: [ action, toolId ]
         properties:
           action:
             type: string
             const: test
+            description: Action to perform.
           toolId:
             type: string
-            description: "Tool ID to test"
+            description: "Tool ID to test."
           commitId:
             type: string
-            description: "Git commit ID for versioned test"
+            description: "Git commit ID for versioned test."
           toolDefinition:
             $ref: '#/$defs/ToolDefinitionDef'
+            description: Tool definition.
           testAction:
             type: string
-            description: "Action/command to pass to tool"
+            description: "Action/command to pass to tool."
           args:
             type: object
-            description: "Arguments for tool test (converted to"
+            description: "Arguments for tool test."
           timeout:
             type: number
-            description: "Test timeout in ms (default 30000)"
+            description: "Test timeout in ms."
+        additionalProperties: false
 
       ListInput:
         type: object
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: list
+            description: Action to perform.
+        additionalProperties: false
 
       GetInput:
         type: object
-        required: [action, toolId]
+        required: [ action, toolId ]
         properties:
           action:
             type: string
             const: get
+            description: Action to perform.
           toolId:
             type: string
-            description: "Tool ID to retrieve"
+            description: "Tool ID to retrieve."
           version:
             type: number
-            description: "Tool version (optional, defaults to latest)"
+            description: "Tool version."
+        additionalProperties: false
 
       ListVersionsInput:
         type: object
-        required: [action, toolId]
+        required: [ action, toolId ]
         properties:
           action:
             type: string
             const: list_versions
+            description: Action to perform.
           toolId:
             type: string
-            description: "Tool ID"
+            description: "Tool ID."
+        additionalProperties: false
 
       GetMetadataInput:
         type: object
-        required: [action, toolId]
+        required: [ action, toolId ]
         properties:
           action:
             type: string
             const: get_metadata
+            description: Action to perform.
           toolId:
             type: string
-            description: "Tool ID"
+            description: "Tool ID."
+        additionalProperties: false
 
       RollbackInput:
         type: object
-        required: [action, toolId, version]
+        required: [ action, toolId, version ]
         properties:
           action:
             type: string
             const: rollback
+            description: Action to perform.
           toolId:
             type: string
-            description: "Tool ID"
+            description: "Tool ID."
           version:
             type: number
-            description: "Version to rollback to"
+            description: "Version to rollback to."
+        additionalProperties: false
 
       MetricsInput:
         type: object
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: metrics
+            description: Action to perform.
           toolId:
             type: string
-            description: "Optional tool ID to filter metrics"
+            description: "Optional tool ID to filter metrics."
+        additionalProperties: false
 
       OpenDirectoryInput:
         type: object
-        required: [action, toolId]
+        required: [ action, toolId ]
         properties:
           action:
             type: string
             const: open_directory
+            description: Action to perform.
           toolId:
             type: string
-            description: "Tool ID"
+            description: "Tool ID."
+        additionalProperties: false
 
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
@@ -313,195 +350,272 @@ p1_tool:
       # -------------------------------------------------------------------------
       ToolSummaryDef:
         type: object
-        required: [id, name]
+        required: [ id, name ]
         properties:
           id:
             type: string
+            description: ID.
           name:
             type: string
+            description: Name.
           description:
             type: string
+            description: Description.
           type:
             type: string
+            description: Type.
           providerId:
             type: string
+            description: Provider ID.
           providerType:
             type: string
+            description: Provider type.
           providerName:
             type: string
+            description: Provider name.
           categories:
             type: array
             items:
               type: string
+            description: Categories.
           sampleUtterances:
             type: array
             items:
               type: string
+            description: Sample utterances.
           appId:
             type: string
+            description: App ID.
           website:
             type: string
+            description: Website.
           inputSchema:
             type: object
             additionalProperties: true
+            description: Input schema.
           outputSchema:
             type: object
             additionalProperties: true
+            description: Output schema.
           requiresAuth:
             type: boolean
+            description: Requires auth.
           version:
             type: number
+            description: Version.
           createdAt:
             type: string
+            description: Created at.
           updatedAt:
             type: string
+            description: Updated at.
+        additionalProperties: false
 
       UnavailableToolDef:
         type: object
-        required: [id, name]
+        required: [ id, name ]
         properties:
           id:
             type: string
+            description: ID.
           name:
             type: string
+            description: Name.
           description:
             type: string
+            description: Description.
           type:
             type: string
+            description: Type.
           providerId:
             type: string
+            description: Provider ID.
           providerType:
             type: string
+            description: Provider type.
           providerName:
             type: string
+            description: Provider name.
           categories:
             type: array
             items:
               type: string
+            description: Categories.
           sampleUtterances:
             type: array
             items:
               type: string
+            description: Sample utterances.
           appId:
             type: string
+            description: App ID.
           website:
             type: string
+            description: Website.
           inputSchema:
             type: object
             additionalProperties: true
+            description: Input schema.
           outputSchema:
             type: object
             additionalProperties: true
+            description: Output schema.
           requiresAuth:
             type: boolean
+            description: Requires auth.
           version:
             type: number
+            description: Version.
           createdAt:
             type: string
+            description: Created at.
           updatedAt:
             type: string
+            description: Updated at.
           reason:
             type: string
+            description: Reason.
+        additionalProperties: false
 
       ToolInnerDef:
         type: object
-        required: [name]
+        required: [ name ]
         additionalProperties: true
         properties:
           id:
             type: string
+            description: ID.
           name:
             type: string
+            description: Name.
           normalizedName:
             type: string
+            description: Normalized name.
           displayName:
             type: string
+            description: Display name.
           description:
             type: string
+            description: Description.
           inputSchema:
             type: object
             additionalProperties: true
+            description: Input schema.
           outputSchema:
             type: object
             additionalProperties: true
+            description: Output schema.
           parameters:
             type: object
             additionalProperties: true
+            description: Parameters.
           categories:
             type: array
             items:
               type: string
+            description: Categories.
           sampleUtterances:
             type: array
             items:
               type: string
+            description: Sample utterances.
           appId:
             type: string
+            description: App ID.
           website:
             type: string
+            description: Website.
           type:
             type: string
+            description: Type.
 
       CustomToolRecordDef:
         type: object
-        required: [id, tool, createdAt, updatedAt, testCases, version, isLatest]
+        required: [ id, tool, createdAt, updatedAt, testCases, version, isLatest ]
         properties:
           id:
             type: string
+            description: ID.
           tool:
             $ref: '#/$defs/ToolInnerDef'
+            description: Tool.
           createdAt:
             type: string
+            description: Created at.
           updatedAt:
             type: string
+            description: Updated at.
           testCases:
             type: array
             items:
               type: object
               additionalProperties: true
+            description: Test cases.
           version:
             type: number
+            description: Version.
           isLatest:
             type: boolean
+            description: Is latest.
           commitId:
             type: string
+            description: Commit ID.
           storage:
             type: object
             properties:
               sessionId:
                 type: string
+                description: Session ID.
               relativePath:
                 type: string
+                description: Relative path.
+            description: Storage.
+            additionalProperties: false
+        additionalProperties: false
 
       ToolMetricDef:
         type: object
         properties:
           id:
             type: string
+            description: ID.
           toolId:
             type: string
+            description: Tool ID.
           toolName:
             type: string
+            description: Tool name.
           displayName:
             type: string
+            description: Display name.
           providerId:
             type: string
+            description: Provider ID.
           providerType:
             type: string
+            description: Provider type.
           providerName:
             type: string
+            description: Provider name.
           volume:
             type: number
+            description: Volume.
           errorCount:
             type: number
+            description: Error count.
           p99LatencyMs:
             type: number
+            description: P99 latency ms.
           avgLatencyMs:
             type: number
+            description: Avg latency ms.
           lastRunAt:
             type: number
+            description: Last run at.
           lastInvocation:
             type: number
+            description: Last invocation.
+        additionalProperties: false
 
       # -------------------------------------------------------------------------
       # Output Variants
@@ -509,237 +623,288 @@ p1_tool:
       # -------------------------------------------------------------------------
       CreateOutput:
         type: object
-        required: [action, success, toolId]
+        required: [ action, success, toolId ]
         properties:
           action:
             type: string
             const: create
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           toolId:
             type: string
+            description: Tool ID.
           toolPath:
             type: string
-            description: "Tool directory path"
+            description: "Tool directory path."
           entryPoint:
             type: string
-            description: "Primary script (main.sh)"
+            description: "Primary script (main.sh)."
           commitId:
             type: string
-            description: "Git commit ID"
+            description: "Git commit ID."
           scriptIncluded:
             type: boolean
-            description: "Whether script was included in creation"
+            description: "Whether script was included in creation."
           templateUsed:
             type: string
-            enum: [typescript, bash]
-            description: "Template used for tool scaffolding"
+            enum: [ typescript, bash ]
+            description: "Template used for tool scaffolding."
+        additionalProperties: false
 
       UpdateOutput:
         type: object
-        required: [action, success, toolId]
+        required: [ action, success, toolId ]
         properties:
           action:
             type: string
             const: update
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           toolId:
             type: string
+            description: Tool ID.
           toolPath:
             type: string
+            description: Tool path.
           commitId:
             type: string
+            description: Commit ID.
+        additionalProperties: false
 
       DeleteOutput:
         type: object
-        required: [action, success, toolId]
+        required: [ action, success, toolId ]
         properties:
           action:
             type: string
             const: delete
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           toolId:
             type: string
+            description: Tool ID.
+        additionalProperties: false
 
       CloneOutput:
         type: object
-        required: [action, success, toolId]
+        required: [ action, success, toolId ]
         properties:
           action:
             type: string
             const: clone
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           toolId:
             type: string
+            description: Tool ID.
           toolPath:
             type: string
+            description: Tool path.
           clonedFrom:
             type: string
-            description: "Source tool ID"
+            description: "Source tool ID."
           commitId:
             type: string
+            description: Commit ID.
+        additionalProperties: false
 
       TestOutput:
         type: object
-        required: [action, success]
+        required: [ action, success ]
         properties:
           action:
             type: string
             const: test
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           toolId:
             type: string
+            description: Tool ID.
           exitCode:
             type: number
-            description: "Test exit code"
+            description: "Test exit code."
           stdout:
             type: string
-            description: "Test stdout"
+            description: "Test stdout."
           stderr:
             type: string
-            description: "Test stderr"
+            description: "Test stderr."
           executionTime:
             type: number
-            description: "Test execution time in ms"
+            description: "Test execution time in ms."
+        additionalProperties: false
 
       ListOutput:
         type: object
-        required: [action, success]
+        required: [ action, success ]
         properties:
           action:
             type: string
             const: list
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           tools:
             type: array
-            description: "Available tools"
+            description: "Available tools."
             items:
               $ref: '#/$defs/ToolSummaryDef'
           unavailableTools:
             type: array
-            description: "Unavailable tools"
+            description: "Unavailable tools."
             items:
               $ref: '#/$defs/UnavailableToolDef'
           customTools:
             type: array
-            description: "Custom tools"
+            description: "Custom tools."
             items:
               $ref: '#/$defs/CustomToolRecordDef'
+        additionalProperties: false
 
       GetOutput:
         type: object
-        required: [action, success]
+        required: [ action, success ]
         properties:
           action:
             type: string
             const: get
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           tool:
             $ref: '#/$defs/CustomToolRecordDef'
-            description: "Tool record"
+            description: "Tool record."
+        additionalProperties: false
 
       ListVersionsOutput:
         type: object
-        required: [action, success]
+        required: [ action, success ]
         properties:
           action:
             type: string
             const: list_versions
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           versions:
             type: array
-            description: "Tool versions"
+            description: "Tool versions."
             items:
               $ref: '#/$defs/CustomToolRecordDef'
+        additionalProperties: false
 
       GetMetadataOutput:
         type: object
-        required: [action, success]
+        required: [ action, success ]
         properties:
           action:
             type: string
             const: get_metadata
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           metadata:
             type: object
-            description: "Tool metadata"
+            description: "Tool metadata."
+        additionalProperties: false
 
       RollbackOutput:
         type: object
-        required: [action, success, toolId]
+        required: [ action, success, toolId ]
         properties:
           action:
             type: string
             const: rollback
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           toolId:
             type: string
+            description: Tool ID.
           tool:
             $ref: '#/$defs/CustomToolRecordDef'
-            description: "Tool record after rollback"
+            description: "Tool record after rollback."
+        additionalProperties: false
 
       MetricsOutput:
         type: object
-        required: [action, success]
+        required: [ action, success ]
         properties:
           action:
             type: string
             const: metrics
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           metrics:
             type: array
-            description: "Tool metrics"
+            description: "Tool metrics."
             items:
               $ref: '#/$defs/ToolMetricDef'
+        additionalProperties: false
 
       OpenDirectoryOutput:
         type: object
-        required: [action, success, toolId]
+        required: [ action, success, toolId ]
         properties:
           action:
             type: string
             const: open_directory
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           toolId:
             type: string
+            description: Tool ID.
           path:
             type: string
-            description: "Absolute path for directory"
+            description: "Absolute path for directory."
+        additionalProperties: false
 
       ErrorOutput:
         type: object
-        required: [success]
+        required: [ success ]
         properties:
           success:
             type: boolean
             const: false
+            description: Success.
           error:
             type: string
+            description: Error.
           message:
             type: string
+            description: Message.
+        additionalProperties: false
 
     # ---------------------------------------------------------------------------
     # Output Schema (oneOf with discriminator)
@@ -760,4 +925,5 @@ p1_tool:
       - $ref: '#/$defs/ErrorOutput'
     discriminator:
       propertyName: action
+
 # Legacy individual tool management tools have been consolidated into p1_tool with actions

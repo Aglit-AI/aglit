@@ -95,6 +95,63 @@ export function buildTimelineItems(session: SessionConversation | null): TextCha
   if (!session) return [];
 
   const items: TextChatTimelineItem[] = [];
+  const resolveToolTimestamp = (tool: ToolExecutionRecord): number => {
+    const value = tool?.timestamp;
+    if (value instanceof Date) {
+      return value.getTime();
+    }
+    if (typeof value === 'string' || typeof value === 'number') {
+      const parsed = new Date(value);
+      const ms = parsed.getTime();
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    return 0;
+  };
+  const resolveContentText = (content: unknown): string => {
+    if (typeof content === 'string') {
+      return content;
+    }
+    if (Array.isArray(content)) {
+      return content
+        .filter(
+          (item): item is { type: string; text?: string } =>
+            Boolean(item) && typeof item === 'object' && (item as any).type === 'text'
+        )
+        .map(item => (typeof item.text === 'string' ? item.text : ''))
+        .join('\n');
+    }
+    return '';
+  };
+  const resolveFallbackToolReason = (message: SessionConversation['messages'][number]) => {
+    const tools = Array.isArray((message as AssistantChainMessage).tools)
+      ? ((message as AssistantChainMessage).tools as ToolExecutionRecord[])
+      : [];
+    for (const tool of tools) {
+      const reason = resolveToolReason(tool);
+      if (reason) {
+        return formatToolReasonText(reason) ?? reason;
+      }
+    }
+    return null;
+  };
+  const resolveFallbackToolThought = (toolExecutions: ToolExecutionRecord[]): string | null => {
+    if (!toolExecutions.length) {
+      return null;
+    }
+    const sortedTools = [...toolExecutions].sort(
+      (a, b) => resolveToolTimestamp(a) - resolveToolTimestamp(b)
+    );
+    const primaryTool = sortedTools[0];
+    if (!primaryTool) {
+      return null;
+    }
+    const reason = resolveToolReason(primaryTool);
+    if (reason) {
+      return formatToolReasonText(reason) ?? reason;
+    }
+    const displayName = primaryTool.displayName || primaryTool.toolName;
+    return formatToolReasonText(`Executing ${displayName}`) ?? `Executing ${displayName}`;
+  };
 
   // Process messages
   if (session.messages) {
@@ -109,12 +166,53 @@ export function buildTimelineItems(session: SessionConversation | null): TextCha
           displayMessage = { ...message, content: sanitized };
         }
       }
+      const messageText = resolveContentText(displayMessage.content).trim();
+      if (displayMessage.role === 'assistant' && messageText.length === 0) {
+        const fallbackReason = resolveFallbackToolReason(displayMessage);
+        if (fallbackReason) {
+          displayMessage = {
+            ...displayMessage,
+            content: fallbackReason,
+            messageType: 'thought',
+            metadata: {
+              ...(displayMessage.metadata ?? {}),
+              isReasoning: true,
+            },
+          };
+        }
+      }
       items.push({
         type: 'message',
         timestamp: new Date(message.timestamp),
         data: displayMessage,
       });
     });
+  }
+
+  const hasAssistantMessage = items.some(
+    item => item.type === 'message' && item.data?.role === 'assistant'
+  );
+  if (!hasAssistantMessage && session.toolExecutions?.length) {
+    const visibleTools = session.toolExecutions.filter(tool => !tool.hiddenFromConversation);
+    const fallbackThought = resolveFallbackToolThought(
+      visibleTools.length > 0 ? visibleTools : session.toolExecutions
+    );
+    if (fallbackThought) {
+      const primaryTool = (visibleTools.length > 0 ? visibleTools : session.toolExecutions)[0];
+      const toolTimestamp = primaryTool ? resolveToolTimestamp(primaryTool) : 0;
+      const messageTimestamp = toolTimestamp ? new Date(toolTimestamp) : new Date(session.lastActivity);
+      items.push({
+        type: 'message',
+        timestamp: messageTimestamp,
+        data: {
+          role: 'assistant',
+          content: fallbackThought,
+          timestamp: messageTimestamp,
+          messageType: 'thought',
+          metadata: { isReasoning: true },
+        },
+      });
+    }
   }
 
   // Sort by timestamp
@@ -1330,7 +1428,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     // Show pending approval banner instead of thinking banner when there's a pending tool (regardless of streaming state)
     const pendingApprovalBanner =
       pendingToolApproval && onOpenApprovalDialog ? (
-        <div className="mt-6 flex w-full justify-start px-1 sm:px-3">
+        <div className="mt-4 flex w-full justify-start px-1 sm:px-3">
           <div className="w-full max-w-[720px] flex items-center gap-3 rounded-xl border border-blue-400/40 bg-slate-900/95 px-4 py-3 shadow-lg">
             <div>
               <p className="text-sm font-semibold text-white">
@@ -1357,7 +1455,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const thinkingBanner =
       showStreamingBanner && !pendingToolApproval ? (
-        <div className="mt-6 flex w-full justify-start px-1 sm:px-3">
+        <div className="mt-4 flex w-full justify-start px-1 sm:px-3">
           <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
               <Bot size={14} className="text-emerald-400" />
@@ -1388,7 +1486,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const useSwipeableCarousel = isNarrowWidth || isCompactExampleCarousel;
 
     return (
-      <div className="flex w-full h-full flex-col items-start justify-start px-4 py-3 text-left text-slate-300 sm:px-6 sm:py-6 overflow-y-auto">
+      <div className="flex w-full h-full flex-col items-start justify-start px-4 py-4 text-left text-slate-300 sm:px-6 sm:py-4 overflow-y-auto">
         <div className="flex flex-col items-start gap-2 sm:gap-4 my-auto w-full">
           {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
             <div
@@ -1614,7 +1712,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         ref={attachScrollContainer}
         className="session-timeline-virtuoso flex-1 min-h-0 w-full overflow-y-auto"
       >
-        <div className="flex flex-col justify-end min-h-full pb-1 sm:pb-3">
+        <div className="flex flex-col justify-end min-h-full pt-4 pb-1 sm:pt-4 sm:pb-3">
           {renderedItems}
           {streamingTextElement}
           {thinkingBannerElement}

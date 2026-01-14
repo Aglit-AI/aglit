@@ -9,7 +9,7 @@
 
 p1_model:
   displayName: Model
-  description: "Manage custom model providers and models"
+  description: "Manage custom model providers and models."
   inputSchema:
     $defs:
       Header:
@@ -17,38 +17,43 @@ p1_model:
         properties:
           name:
             type: string
+            description: Name.
           value:
             type: string
+            description: Value.
+        additionalProperties: false
       ProviderTransport:
         type: object
         properties:
           type:
             type: string
-            enum: [stdout, stdio]
+            enum: [ stdout, stdio ]
+            description: Type.
           url:
             type: string
-            description: "URL for stdout transport"
+            description: "URL for stdout transport."
           command:
             type: string
-            description: "Command for stdio transport"
+            description: "Command for stdio transport."
           args:
             type: array
             items:
               type: string
-            description: "Arguments for stdio transport"
+            description: "Arguments for stdio transport."
           env:
             type: object
             additionalProperties:
               type: string
-            description: "Environment variables for stdio transport"
+            description: "Environment variables for stdio transport."
           cwd:
             type: string
-            description: "Working directory for stdio transport"
+            description: "Working directory for stdio transport."
           headers:
             type: array
             items:
               $ref: '#/$defs/Header'
-            description: "Headers for stdout transport"
+            description: "Headers for stdout transport."
+        additionalProperties: false
     type: object
     properties:
       action:
@@ -65,48 +70,50 @@ p1_model:
             register_model,
             update_model,
             delete_model,
-            test,
+            test
           ]
-        description: "The action to perform"
+        description: "The action to perform."
       # Provider params
       providerId:
         type: string
-        description: "Provider ID"
+        description: "Provider ID."
       displayName:
         type: string
-        description: "Display name for provider or model"
+        description: "Display name for provider or model."
       transport:
         $ref: '#/$defs/ProviderTransport'
-        description: "Transport configuration for provider"
+        description: "Transport configuration for provider."
       # Model params
       modelId:
         type: string
-        description: "Model ID"
+        description: "Model ID."
       supportsVision:
         type: boolean
-        description: "Whether the model supports vision"
+        description: "Whether the model supports vision."
       isDefault:
         type: boolean
-        description: "Set as default model for provider"
+        description: "Set as default model for provider."
       isDefaultVision:
         type: boolean
-        description: "Set as default vision model"
+        description: "Set as default vision model."
       # Test params
       agentId:
         type: string
-        description: "Agent ID for testing"
+        description: "Agent ID for testing."
       prompt:
         type: string
-        description: "Test prompt to send"
+        description: "Test prompt to send."
       mcp:
         type: object
-        description: "MCP configuration for testing"
+        description: "MCP configuration for testing."
         properties:
           transport:
             type: string
-            enum: [streamable_http, sse, stdio]
+            enum: [ streamable_http, sse, stdio ]
+            description: Transport.
           url:
             type: string
+            description: URL.
           headers:
             type: array
             items:
@@ -114,53 +121,64 @@ p1_model:
               properties:
                 name:
                   type: string
+                  description: Name.
                 value:
                   type: string
+                  description: Value.
+              additionalProperties: false
+            description: Headers.
           command:
             type: string
+            description: Command.
           args:
             type: array
             items:
               type: string
+            description: Args.
           env:
             type: object
             additionalProperties:
               type: string
+            description: Env.
           cwd:
             type: string
-    required: [action]
+            description: Cwd.
+        additionalProperties: false
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: "Whether operation succeeded"
+        description: "Whether operation succeeded."
       action:
         type: string
-        description: "The action that was performed"
+        description: "The action that was performed."
       # Provider output
       provider:
         type: object
-        description: "Provider details"
+        description: "Provider details."
       providers:
         type: array
         items:
           type: object
-        description: "List of providers"
+        description: "List of providers."
       # Model output
       model:
         type: object
-        description: "Model details"
+        description: "Model details."
       models:
         type: array
         items:
           type: object
-        description: "List of models"
+        description: "List of models."
       # Test output
       message:
         type: string
-        description: "Result message"
+        description: "Result message."
       thought:
         type: string
-        description: "Model's thought/response during test"
-    required: [success, action]
+        description: "Model's thought/response during test."
+    required: [ success, action ]
+    additionalProperties: false

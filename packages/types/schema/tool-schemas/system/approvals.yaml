@@ -7,72 +7,76 @@
 
 p1_approvals:
   displayName: Tool Approvals
-  description: "Manage pending tool approvals via voice"
+  description: "Manage pending tool approvals via voice."
   inputSchema:
     type: object
     oneOf:
       # List pending approvals
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: list
+            description: Action to perform.
           sessionId:
             type: string
-            description: "Session ID to list pending approvals"
+            description: "Session ID to list pending approvals."
 
       # Approve a single tool
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: approve
+            description: Action to perform.
           toolExecutionId:
             type: string
-            description: "The ID of the pending tool"
+            description: "The ID of the pending tool."
           reason:
             type: string
-            description: "Optional reason extracted from user's voice"
+            description: "Optional reason extracted from user's voice."
           sessionId:
             type: string
-            description: "Session ID where the tool is"
+            description: "Session ID where the tool is."
 
       # Reject a single tool
       - type: object
         additionalProperties: false
-        required: [action, reason]
+        required: [ action, reason ]
         properties:
           action:
             type: string
             const: reject
+            description: Action to perform.
           toolExecutionId:
             type: string
-            description: "The ID of the pending tool"
+            description: "The ID of the pending tool."
           reason:
             type: string
-            description: "The reason for rejection extracted from"
+            description: "The reason for rejection extracted from."
           sessionId:
             type: string
-            description: "Session ID where the tool is"
+            description: "Session ID where the tool is."
 
       # Approve all pending tools
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: approve_all
+            description: Action to perform.
           reason:
             type: string
-            description: "Optional reason extracted from user's voice"
+            description: "Optional reason extracted from user's voice."
           sessionId:
             type: string
-            description: "Session ID to approve all pending"
+            description: "Session ID to approve all pending."
 
   outputSchema:
     oneOf:
@@ -82,15 +86,20 @@ p1_approvals:
           action:
             type: string
             const: list
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           pendingApprovals:
             type: array
             items:
               $ref: '#/$defs/PendingApprovalSummary'
+            description: Pending approvals.
           count:
             type: integer
-        required: [action, success, pendingApprovals, count]
+            description: Count.
+        required: [ action, success, pendingApprovals, count ]
+        additionalProperties: false
 
       # Approve output
       - type: object
@@ -98,15 +107,21 @@ p1_approvals:
           action:
             type: string
             const: approve
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           toolExecutionId:
             type: string
+            description: Tool execution ID.
           toolName:
             type: string
+            description: Tool name.
           message:
             type: string
-        required: [action, success]
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
 
       # Reject output
       - type: object
@@ -114,17 +129,24 @@ p1_approvals:
           action:
             type: string
             const: reject
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           toolExecutionId:
             type: string
+            description: Tool execution ID.
           toolName:
             type: string
+            description: Tool name.
           reason:
             type: string
+            description: Reason.
           message:
             type: string
-        required: [action, success]
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
 
       # Approve all output
       - type: object
@@ -132,17 +154,23 @@ p1_approvals:
           action:
             type: string
             const: approve_all
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           approvedCount:
             type: integer
+            description: Approved count.
           approvedTools:
             type: array
             items:
               type: string
+            description: Approved tools.
           message:
             type: string
-        required: [action, success, approvedCount]
+            description: Message.
+        required: [ action, success, approvedCount ]
+        additionalProperties: false
 
   $defs:
     PendingApprovalSummary:
@@ -150,17 +178,18 @@ p1_approvals:
       properties:
         id:
           type: string
-          description: "Tool execution ID"
+          description: "Tool execution ID."
         toolName:
           type: string
-          description: "Name of the tool awaiting approval"
+          description: "Name of the tool awaiting approval."
         displayName:
           type: string
-          description: "Human-readable tool name"
+          description: "Human-readable tool name."
         requestedAt:
           type: string
-          description: "ISO timestamp when approval was requested"
+          description: "ISO timestamp when approval was requested."
         agentId:
           type: string
-          description: "Agent that requested the tool"
-      required: [id, toolName, requestedAt]
+          description: "Agent that requested the tool."
+      required: [ id, toolName, requestedAt ]
+      additionalProperties: false

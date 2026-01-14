@@ -1,66 +1,83 @@
 p1_smart_home:
   displayName: Smart Home (Home Assistant)
-  description: "Control Home Assistant locally (default http://localhost:8123)"
-  categories: [Smart Home, Home Assistant, Automation]
+  description: "Control Home Assistant locally."
+  categories: [ Smart Home, Home Assistant, Automation ]
   inputSchema:
     type: object
     oneOf:
       - properties:
           action:
             const: configure
+            description: Action to perform.
           baseUrl:
             type: string
-            description: "Base URL for Home Assistant (default"
+            description: "Base URL for Home Assistant."
           accessToken:
             type: string
-            description: "Long-lived access token for Home Assistant"
-        required: [action]
+            description: "Long-lived access token for Home Assistant."
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: get_config
-        required: [action]
+            description: Action to perform.
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: status
-        required: [action]
+            description: Action to perform.
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: list_devices
+            description: Action to perform.
           cursor:
             type: string
             description: "Pagination cursor from a previous response."
           limit:
             type: number
-            description: "Max devices to return (default 25)."
-        required: [action]
+            description: "Max devices to return."
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: list_discovered
-        required: [action]
+            description: Action to perform.
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: list_providers
-        required: [action]
+            description: Action to perform.
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: start_integration
+            description: Action to perform.
           providerId:
             type: string
-            description: "Home Assistant integration domain (e.g"
-        required: [action, providerId]
+            description: "Home Assistant integration domain."
+        required: [ action, providerId ]
+        additionalProperties: false
       - properties:
           action:
             const: diagnose_govee
-        required: [action]
+            description: Action to perform.
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: call_service
+            description: Action to perform.
           domain:
             type: string
-            description: "Home Assistant service domain (e.g"
+            description: "Home Assistant service domain."
           service:
             type: string
-            description: "Service name (e.g"
+            description: "Service name."
           entityId:
             type: string
             description: "Single entity ID to target."
@@ -73,7 +90,8 @@ p1_smart_home:
             type: object
             description: "Service payload data (brightness, color, etc.)."
             additionalProperties: true
-        required: [action, domain, service]
+        required: [ action, domain, service ]
+        additionalProperties: false
     discriminator:
       propertyName: action
   outputSchema:
@@ -82,117 +100,168 @@ p1_smart_home:
       - properties:
           action:
             const: configure
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           baseUrl:
             type: string
+            description: Base URL.
           hasToken:
             type: boolean
+            description: Has token.
           message:
             type: string
-        required: [action, success, baseUrl, hasToken]
+            description: Message.
+        required: [ action, success, baseUrl, hasToken ]
+        additionalProperties: false
       - properties:
           action:
             const: get_config
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           baseUrl:
             type: string
+            description: Base URL.
           hasToken:
             type: boolean
-        required: [action, success, baseUrl, hasToken]
+            description: Has token.
+        required: [ action, success, baseUrl, hasToken ]
+        additionalProperties: false
       - properties:
           action:
             const: status
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           baseUrl:
             type: string
+            description: Base URL.
           status:
             type: object
             additionalProperties: true
-        required: [action, success, baseUrl, status]
+            description: Status.
+        required: [ action, success, baseUrl, status ]
+        additionalProperties: false
       - properties:
           action:
             const: list_devices
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           baseUrl:
             type: string
+            description: Base URL.
           nextCursor:
             type: string
+            description: Next cursor.
           devices:
             type: array
             items:
               $ref: '#/$defs/SmartHomeDeviceSummary'
-        required: [action, success, baseUrl, devices]
+            description: Devices.
+        required: [ action, success, baseUrl, devices ]
+        additionalProperties: false
       - properties:
           action:
             const: list_discovered
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           baseUrl:
             type: string
+            description: Base URL.
           discoveredFlows:
             type: array
             items:
               type: object
               additionalProperties: true
-        required: [action, success, baseUrl, discoveredFlows]
+            description: Discovered flows.
+        required: [ action, success, baseUrl, discoveredFlows ]
+        additionalProperties: false
       - properties:
           action:
             const: list_providers
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           baseUrl:
             type: string
+            description: Base URL.
           providers:
             type: array
             items:
               $ref: '#/$defs/SmartHomeProvider'
-        required: [action, success, baseUrl, providers]
+            description: Providers.
+        required: [ action, success, baseUrl, providers ]
+        additionalProperties: false
       - properties:
           action:
             const: start_integration
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           baseUrl:
             type: string
+            description: Base URL.
           providerId:
             type: string
+            description: Provider ID.
           flow:
             type: object
             additionalProperties: true
-        required: [action, success, baseUrl, providerId, flow]
+            description: Flow.
+        required: [ action, success, baseUrl, providerId, flow ]
+        additionalProperties: false
       - properties:
           action:
             const: diagnose_govee
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           baseUrl:
             type: string
+            description: Base URL.
           diagnostics:
             type: object
             additionalProperties: true
-        required: [action, success, baseUrl, diagnostics]
+            description: Diagnostics.
+        required: [ action, success, baseUrl, diagnostics ]
+        additionalProperties: false
       - properties:
           action:
             const: call_service
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           baseUrl:
             type: string
+            description: Base URL.
           domain:
             type: string
+            description: Domain.
           service:
             type: string
+            description: Service.
           result:
             type: array
             items:
               $ref: '#/$defs/SmartHomeEntityState'
+            description: Result.
           message:
             type: string
-        required: [action, success, baseUrl, domain, service, result]
+            description: Message.
+        required: [ action, success, baseUrl, domain, service, result ]
+        additionalProperties: false
     discriminator:
       propertyName: action
   $defs:
@@ -201,70 +270,97 @@ p1_smart_home:
       properties:
         entity_id:
           type: string
+          description: Entity ID.
         state:
           type: string
+          description: State.
         attributes:
           type: object
           additionalProperties: true
+          description: Attributes.
         last_changed:
           type: string
+          description: Last changed.
         last_updated:
           type: string
-      required: [entity_id, state]
+          description: Last updated.
+      required: [ entity_id, state ]
+      additionalProperties: false
     SmartHomeDeviceSummary:
       type: object
       properties:
         device_id:
           type: string
+          description: Device ID.
         name:
           type: string
+          description: Name.
         manufacturer:
           type: string
+          description: Manufacturer.
         model:
           type: string
+          description: Model.
         entities:
           type: array
           items:
             $ref: '#/$defs/SmartHomeEntitySummary'
+          description: Entities.
         recommended:
           type: array
           items:
             $ref: '#/$defs/SmartHomeRecommendedService'
-      required: [device_id, name, entities, recommended]
+          description: Recommended.
+      required: [ device_id, name, entities, recommended ]
+      additionalProperties: false
     SmartHomeEntitySummary:
       type: object
       properties:
         entity_id:
           type: string
+          description: Entity ID.
         domain:
           type: string
+          description: Domain.
         state:
           type: string
+          description: State.
         capabilities:
           type: object
           additionalProperties: true
-      required: [entity_id, domain, state]
+          description: Capabilities.
+      required: [ entity_id, domain, state ]
+      additionalProperties: false
     SmartHomeRecommendedService:
       type: object
       properties:
         domain:
           type: string
+          description: Domain.
         service:
           type: string
+          description: Service.
         fields:
           type: array
           items:
             type: string
-      required: [domain, service, fields]
+          description: Fields.
+      required: [ domain, service, fields ]
+      additionalProperties: false
     SmartHomeProvider:
       type: object
       properties:
         id:
           type: string
+          description: ID.
         name:
           type: string
+          description: Name.
         description:
           type: string
+          description: Description.
         domain:
           type: string
-      required: [id, name]
+          description: Domain.
+      required: [ id, name ]
+      additionalProperties: false

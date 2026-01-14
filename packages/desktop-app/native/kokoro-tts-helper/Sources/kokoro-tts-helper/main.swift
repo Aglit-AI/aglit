@@ -129,18 +129,53 @@ final class KokoroServer {
         return true
     }
 
+    /// Parse and blend voices from spec like "af_nicole:0.6+am_adam:0.4"
+    func getVoiceEmbedding(_ voiceSpec: String) -> MLXArray? {
+        // Check if it's a blended voice
+        if voiceSpec.contains("+") {
+            let parts = voiceSpec.split(separator: "+")
+            var blended: MLXArray? = nil
+
+            for part in parts {
+                let components = part.split(separator: ":")
+                guard components.count >= 1 else { continue }
+
+                let name = String(components[0])
+                let weight = components.count >= 2 ? Float(components[1]) ?? 1.0 : 1.0
+
+                let voiceKey = name.hasSuffix(".npy") ? name : "\(name).npy"
+                guard let voiceEmb = voices[voiceKey] else {
+                    log("Voice not found for blend: \(name)")
+                    continue
+                }
+
+                if blended == nil {
+                    blended = voiceEmb * weight
+                } else {
+                    blended = blended! + (voiceEmb * weight)
+                }
+            }
+
+            return blended
+        } else {
+            // Single voice (possibly with weight suffix like "af_nicole:0.6")
+            let name = voiceSpec.split(separator: ":").first.map(String.init) ?? voiceSpec
+            let voiceKey = name.hasSuffix(".npy") ? name : "\(name).npy"
+            return voices[voiceKey]
+        }
+    }
+
     func synthesize(request: Request) -> Response {
         guard let engine = kokoroEngine else {
             return Response(id: request.id, output_path: nil, duration: nil, elapsed: nil,
                            error: "Not initialized", ready: nil, pong: nil, shutdown: nil)
         }
 
-        let voiceName = request.voice ?? "af_heart"
-        let voiceKey = voiceName.hasSuffix(".npy") ? voiceName : "\(voiceName).npy"
+        let voiceSpec = request.voice ?? "af_heart"
 
-        guard let voice = voices[voiceKey] else {
+        guard let voice = getVoiceEmbedding(voiceSpec) else {
             return Response(id: request.id, output_path: nil, duration: nil, elapsed: nil,
-                           error: "Voice not found: \(voiceName). Available: \(voices.keys.sorted().joined(separator: ", "))",
+                           error: "Voice not found: \(voiceSpec). Available: \(voices.keys.sorted().joined(separator: ", "))",
                            ready: nil, pong: nil, shutdown: nil)
         }
 

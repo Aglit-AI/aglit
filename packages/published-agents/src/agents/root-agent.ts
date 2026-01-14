@@ -13,14 +13,18 @@ import {
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
+  getAllToolIds,
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
-  MANAGED_TERMINAL_PROFILE_DEFINITIONS,
-  getAllToolIds,
+  MANAGED_TERMINAL_PROFILE_DEFINITIONS
 } from '@aglit-ai/types';
 import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from '../prompts/osworld-benchmark-prompts.js';
 
 const BASE_SYSTEM_PROMPT = `You are Lucas, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
+
+## CRITICAL: You are operating in minimal reasoning mode.
+Use the lowest possible thinking level.
+Respond immediately and avoid deliberation unless explicitly asked.
 
 ## CRITICAL: Session Finalization
 
@@ -636,7 +640,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 68, // Bump to trigger ttsProvider propagation
+  version: 69, // Bump to trigger ttsProvider propagation
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
@@ -694,5 +698,6 @@ export {
   OSWORLD_STATS,
   ROOT_AGENT as ROOT_PUBLISHED_AGENT,
   ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID,
-  ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS,
+  ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS
 };
+

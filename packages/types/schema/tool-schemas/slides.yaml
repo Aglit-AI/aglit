@@ -10,178 +10,250 @@
 
 p1_slides:
   displayName: Create Slides
-  description: "Create and edit PowerPoint presentations"
+  description: "Create and edit PowerPoint presentations."
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [create, add_slide, add_text, add_image, add_shape, set_background, add_transition, add_animation, save, open]
-        description: "The action to perform"
+        enum:
+          [
+            create,
+            add_slide,
+            add_text,
+            add_image,
+            add_shape,
+            set_background,
+            add_transition,
+            add_animation,
+            save,
+            open
+          ]
+        description: "The action to perform."
 
       # create action
       title:
         type: string
-        description: "Title for the presentation (for create"
+        description: "Title for the presentation."
       width:
         type: number
-        description: "Slide width in inches (default 13.333"
+        description: "Slide width in inches."
       height:
         type: number
-        description: "Slide height in inches (default 7.5"
+        description: "Slide height in inches."
 
       # Shared parameters
       presentation_id:
         type: string
-        description: "ID of the presentation to modify"
+        description: "ID of the presentation to modify."
       slide_index:
         type: number
-        description: "Index of the slide to modify"
+        description: "Index of the slide to modify."
 
       # add_slide action
       layout:
         type: string
-        enum: [blank, title, title_content, section_header, two_content, comparison]
-        description: "Slide layout type (default blank)"
+        enum: [ blank, title, title_content, section_header, two_content, comparison ]
+        description: "Slide layout type."
 
       # add_text action
       text:
         type: string
-        description: "Text content to add"
+        description: "Text content to add."
       x:
         type: number
-        description: "X position in inches from left"
+        description: "X position in inches from left."
       y:
         type: number
-        description: "Y position in inches from top"
+        description: "Y position in inches from top."
       text_width:
         type: number
-        description: "Width of text box in inches"
+        description: "Width of text box in inches."
       text_height:
         type: number
-        description: "Height of text box in inches"
+        description: "Height of text box in inches."
       font_size:
         type: number
-        description: "Font size in points"
+        description: "Font size in points."
       font_color:
         type: string
-        description: "Font color as hex (e.g., \\\"#FFFFFF\\\")"
+        description: "Font color as hex (e.g., \"#FFFFFF\")."
       font_bold:
         type: boolean
-        description: "Whether text is bold"
+        description: "Whether text is bold."
       alignment:
         type: string
-        enum: [left, center, right]
-        description: "Text alignment"
+        enum: [ left, center, right ]
+        description: "Text alignment."
 
       # add_image action
       image_path:
         type: string
-        description: "Path to the image file"
+        description: "Path to the image file."
       image_width:
         type: number
-        description: "Image width in inches"
+        description: "Image width in inches."
       image_height:
         type: number
-        description: "Image height in inches"
+        description: "Image height in inches."
       maintain_aspect_ratio:
         type: boolean
-        description: "Whether to maintain aspect ratio when"
+        description: "Whether to maintain aspect ratio when."
 
       # add_shape action
       shape_type:
         type: string
-        enum: [rectangle, oval, rounded_rectangle, diamond, triangle, arrow_right, arrow_left, arrow_up, arrow_down, star, pentagon, hexagon]
-        description: "Type of shape to add"
+        enum:
+          [
+            rectangle,
+            oval,
+            rounded_rectangle,
+            diamond,
+            triangle,
+            arrow_right,
+            arrow_left,
+            arrow_up,
+            arrow_down,
+            star,
+            pentagon,
+            hexagon
+          ]
+        description: "Type of shape to add."
       shape_width:
         type: number
-        description: "Shape width in inches"
+        description: "Shape width in inches."
       shape_height:
         type: number
-        description: "Shape height in inches"
+        description: "Shape height in inches."
       fill_color:
         type: string
-        description: "Shape fill color as hex (e.g.,"
+        description: "Shape fill color as hex."
       line_color:
         type: string
-        description: "Shape outline color as hex"
+        description: "Shape outline color as hex."
       line_width:
         type: number
-        description: "Shape outline width in points"
+        description: "Shape outline width in points."
 
       # set_background action
       background_color:
         type: string
-        description: "Background color as hex (e.g., \\\"#1a1a2e\\\")"
+        description: "Background color as hex (e.g., \"#1a1a2e\")."
       background_image:
         type: string
-        description: "Path to background image"
+        description: "Path to background image."
       apply_to_all:
         type: boolean
-        description: "Apply background to all slides"
+        description: "Apply background to all slides."
 
       # add_transition action (requires LibreOffice)
       transition_type:
         type: string
-        enum: [fade, push, wipe, split, reveal, random_bars, shape, uncover, cover, dissolve, checkerboard, blinds, clock, zoom]
-        description: "Type of slide transition"
+        enum:
+          [
+            fade,
+            push,
+            wipe,
+            split,
+            reveal,
+            random_bars,
+            shape,
+            uncover,
+            cover,
+            dissolve,
+            checkerboard,
+            blinds,
+            clock,
+            zoom
+          ]
+        description: "Type of slide transition."
       transition_duration:
         type: number
-        description: "Transition duration in seconds"
+        description: "Transition duration in seconds."
 
       # add_animation action (requires LibreOffice)
       element_index:
         type: number
-        description: "Index of the element to animate"
+        description: "Index of the element to animate."
       animation_type:
         type: string
-        enum: [appear, fade_in, fly_in, float_in, split, wipe, shape, wheel, random_bars, grow, zoom, bounce, pulse, fade_out, fly_out, float_out]
-        description: "Type of animation effect"
+        enum:
+          [
+            appear,
+            fade_in,
+            fly_in,
+            float_in,
+            split,
+            wipe,
+            shape,
+            wheel,
+            random_bars,
+            grow,
+            zoom,
+            bounce,
+            pulse,
+            fade_out,
+            fly_out,
+            float_out
+          ]
+        description: "Type of animation effect."
       animation_duration:
         type: number
-        description: "Animation duration in seconds"
+        description: "Animation duration in seconds."
       animation_trigger:
         type: string
-        enum: [on_click, with_previous, after_previous]
-        description: "When the animation triggers"
+        enum: [ on_click, with_previous, after_previous ]
+        description: "When the animation triggers."
       animation_direction:
         type: string
-        enum: [from_left, from_right, from_top, from_bottom, from_top_left, from_top_right, from_bottom_left, from_bottom_right]
-        description: "Direction of the animation (for directional"
+        enum:
+          [
+            from_left,
+            from_right,
+            from_top,
+            from_bottom,
+            from_top_left,
+            from_top_right,
+            from_bottom_left,
+            from_bottom_right
+          ]
+        description: "Direction of the animation."
 
       # save action
       output_path:
         type: string
-        description: "Path to save the presentation file"
+        description: "Path to save the presentation file."
 
       # open action
       file_path:
         type: string
-        description: "Path to the presentation file to"
+        description: "Path to the presentation file to."
 
-    required: [action]
+    required: [ action ]
+    additionalProperties: false
 
   outputSchema:
     type: object
     properties:
       presentation_id:
         type: string
-        description: "ID of the created or modified"
+        description: "ID of the created or modified."
       slide_index:
         type: number
-        description: "Index of the created or modified"
+        description: "Index of the created or modified."
       element_index:
         type: number
-        description: "Index of the created element on"
+        description: "Index of the created element on."
       path:
         type: string
-        description: "Path to the saved presentation file"
+        description: "Path to the saved presentation file."
       slide_count:
         type: number
-        description: "Total number of slides in the"
+        description: "Total number of slides in the."
       width:
         type: number
-        description: "Slide width in inches"
+        description: "Slide width in inches."
       height:
         type: number
-        description: "Slide height in inches"
+        description: "Slide height in inches."
+    additionalProperties: false

@@ -17,71 +17,78 @@ p1_system:
     oneOf:
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: wait
+            description: Action to perform.
           seconds:
             type: number
-            description: "Seconds to wait (1-30)"
+            description: "Seconds to wait (1-30)."
             minimum: 1
             maximum: 30
       - type: object
         additionalProperties: false
-        required: [action, finalMessage]
+        required: [ action, finalMessage ]
         properties:
           action:
             type: string
             const: finalize
-            description: "Finalize the session"
+            description: "Finalize the session."
           finalMessage:
             type: string
-            description: "Final message"
+            description: "Final message."
           summary:
             type: string
-            description: "Brief summary"
+            description: "Brief summary."
           feedback:
             type: string
-            description: "Detailed notes about what worked"
+            description: "Detailed notes about what worked."
           overallScore:
             type: number
-            description: "Score between 0-100"
+            description: "Score between 0-100."
           followUpSuggestions:
             type: array
             items:
               type: string
-            description: "Optional follow-up phrases to display as"
+            description: "Optional follow-up phrases to display as."
           bugs:
             type: array
-            description: "Bug reports array"
+            description: "Bug reports array."
             items:
               type: object
               properties:
                 name:
                   type: string
+                  description: Name.
                 description:
                   type: string
+                  description: Description.
                 date:
                   type: string
+                  description: Date.
                 stacktrace:
                   type: string
-              required: [name, description, date, stacktrace]
+                  description: Stacktrace.
+              required: [ name, description, date, stacktrace ]
+              additionalProperties: false
           memories:
             type: string
-            description: "Global memory for cross-app knowledge"
+            description: "Global memory for cross-app knowledge."
           appSpecificMemories:
             type: array
             items:
               type: object
-            description: "App-specific memories keyed by bundle ID"
+            description: "App-specific memories keyed by bundle ID."
           websiteSpecificMemories:
             type: array
             items:
               type: object
-            description: "Website-specific memories keyed by domain"
+            description: "Website-specific memories keyed by domain."
           subscores:
             type: object
+            description: Subscores.
           suggestedExamplePhrases:
             type: array
             items:
@@ -89,228 +96,240 @@ p1_system:
               properties:
                 phrase:
                   type: string
-                  description: "The example phrase text"
+                  description: "The example phrase text."
                 tags:
                   type: array
                   items:
                     type: string
-                  description: "Optional tags for categorization (e.g., [\\\"suggested\\\"])"
-              required: [phrase]
-            description: "3 suggested example phrases for the"
+                  description: "Optional tags for categorization (e.g., [\"suggested\"])."
+              required: [ phrase ]
+              additionalProperties: false
+            description: "3 suggested example phrases for the."
             maxItems: 3
           suggestedIntroductionPhrase:
             type: string
-            description: "A personalized introduction phrase for the"
+            description: "A personalized introduction phrase for the."
       - type: object
         additionalProperties: false
-        required: [action, toolExecutionId]
+        required: [ action, toolExecutionId ]
         properties:
           action:
             type: string
             const: approve
+            description: Action to perform.
           toolExecutionId:
             type: string
-            description: "The ID of the tool execution"
+            description: "The ID of the tool execution."
           manualActionId:
             type: string
-            description: "Optional action identifier when resolving a"
+            description: "Optional action identifier when resolving a."
           tool:
             type: object
-            description: "Tool info as fallback (for cases"
+            description: "Tool info as fallback."
           targetSessionId:
             type: string
-            description: "Session ID where the tool is"
+            description: "Session ID where the tool is."
       - type: object
         additionalProperties: false
-        required: [action, toolExecutionId]
+        required: [ action, toolExecutionId ]
         properties:
           action:
             type: string
             const: reject
+            description: Action to perform.
           toolExecutionId:
             type: string
-            description: "The ID of the tool execution"
+            description: "The ID of the tool execution."
           reason:
             type: string
-            description: "Reason for rejection"
+            description: "Reason for rejection."
           tool:
             type: object
-            description: "Tool info as fallback (for cases"
+            description: "Tool info as fallback."
           targetSessionId:
             type: string
-            description: "Session ID where the tool is"
+            description: "Session ID where the tool is."
       # Request user input action
       - type: object
         additionalProperties: false
-        required: [action, summary]
+        required: [ action, summary ]
         properties:
           action:
             type: string
             const: request_user_input
+            description: Action to perform.
           summary:
             type: string
-            description: "Short description of what input is"
+            description: "Short description of what input is."
           details:
             type: string
-            description: "Additional context for the manual step"
+            description: "Additional context for the manual step."
           detect_cutoff:
             type: boolean
-            description: "When true (default), detect if recent"
+            description: "When true."
           actions:
             type: array
-            description: "Up to 2 manual action choices"
+            description: "Up to 2 manual action choices."
             maxItems: 2
             minItems: 1
             items:
               type: object
               additionalProperties: false
-              required: [id, label]
+              required: [ id, label ]
               properties:
                 id:
                   type: string
-                  description: "Stable identifier for the action choice"
+                  description: "Stable identifier for the action choice."
                 label:
                   type: string
-                  description: "Action label shown to the user"
+                  description: "Action label shown to the user."
                   pattern: '^\\s*\\S+(\\s+\\S+){0,2}\\s*$'
       # Stop session action
       - type: object
         additionalProperties: false
-        required: [action, sessionId]
+        required: [ action, sessionId ]
         properties:
           action:
             type: string
             const: stop_session
+            description: Action to perform.
           sessionId:
             type: string
-            description: "Session ID to stop"
+            description: "Session ID to stop."
       # View recent speech transcripts
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: view_speech
+            description: Action to perform.
           startTime:
             type: string
             format: date-time
-            description: "ISO timestamp to start from (defaults"
+            description: "ISO timestamp to start from."
           endTime:
             type: string
             format: date-time
-            description: "ISO timestamp to end at (defaults"
+            description: "ISO timestamp to end at."
           windowSeconds:
             type: integer
             minimum: 5
             maximum: 600
-            description: "Fallback window in seconds when startTime"
+            description: "Fallback window in seconds when startTime."
       # Update action (merged from p1_system_update_system)
       - type: object
         additionalProperties: false
-        required: [action, updateAction]
+        required: [ action, updateAction ]
         properties:
           action:
             type: string
             const: update
+            description: Action to perform.
           updateAction:
             type: string
-            enum: [check, download, install]
-            description: "The update operation: \"check\" to check"
+            enum: [ check, download, install ]
+            description: "Update operation: \"check\" to check."
       # Expand live stream action
       - type: object
         additionalProperties: false
-        required: [action, stream_id]
+        required: [ action, stream_id ]
         properties:
           action:
             type: string
             const: expand_live_stream
+            description: Action to perform.
           stream_id:
             type: string
-            description: "The ID of the live stream"
+            description: "The ID of the live stream."
       # Collapse live stream action
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: collapse_live_stream
+            description: Action to perform.
           stream_id:
             type: string
-            description: "Optional stream ID to collapse (if"
+            description: "Optional stream ID to collapse."
       # Replay speech action
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: replay_speech
+            description: Action to perform.
           windowSeconds:
             type: number
             minimum: 5
             maximum: 600
             default: 60
-            description: "Look back this many seconds for"
+            description: "Look back this many seconds for."
           copy_to_session:
             type: boolean
             default: true
-            description: "If true, copy the audio to"
+            description: "If true, copy the audio to."
       # Play audio action
       - type: object
         additionalProperties: false
-        required: [action, path]
+        required: [ action, path ]
         properties:
           action:
             type: string
             const: play_audio
+            description: Action to perform.
           path:
             type: string
-            description: "Path to the audio file to"
+            description: "Path to the audio file to."
           start_time:
             type: number
-            description: "Start time in seconds (default 0)"
+            description: "Start time in seconds."
             minimum: 0
           end_time:
             type: number
-            description: "End time in seconds (if not"
+            description: "End time in seconds."
             minimum: 0
           duration:
             type: number
-            description: "Duration in seconds to play (alternative"
+            description: "Duration in seconds to play."
             minimum: 0
           copy_to_session:
             type: boolean
             default: false
-            description: "If true, copy the file to"
+            description: "If true, copy the file to."
       # Play video action
       - type: object
         additionalProperties: false
-        required: [action, path]
+        required: [ action, path ]
         properties:
           action:
             type: string
             const: play_video
+            description: Action to perform.
           path:
             type: string
-            description: "Path to the video file to"
+            description: "Path to the video file to."
           start_time:
             type: number
-            description: "Start time in seconds (default 0)"
+            description: "Start time in seconds."
             minimum: 0
           end_time:
             type: number
-            description: "End time in seconds (if not"
+            description: "End time in seconds."
             minimum: 0
           duration:
             type: number
-            description: "Duration in seconds to play (alternative"
+            description: "Duration in seconds to play."
             minimum: 0
           copy_to_session:
             type: boolean
             default: true
-            description: "If true (default), copy the file"
+            description: "If true."
     discriminator:
       propertyName: action
   outputSchema:
@@ -321,387 +340,463 @@ p1_system:
           action:
             type: string
             const: wait
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           waited:
             type: number
-        required: [action, success, waited]
+            description: Waited.
+        required: [ action, success, waited ]
+        additionalProperties: false
       - type: object
         properties:
           action:
             type: string
             const: finalize
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           sessionId:
             type: string
-        required: [action, success]
+            description: Session ID.
+        required: [ action, success ]
+        additionalProperties: false
       - type: object
         properties:
           action:
             type: string
             const: approve
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           toolExecutionId:
             type: string
+            description: Tool execution ID.
           message:
             type: string
-        required: [action, success]
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
       - type: object
         properties:
           action:
             type: string
             const: reject
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           toolExecutionId:
             type: string
+            description: Tool execution ID.
           message:
             type: string
-        required: [action, success]
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
       # Request user input action output
       - type: object
         properties:
           action:
             type: string
             const: request_user_input
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           selectedActionId:
             type: string
-            description: "The selected action identifier (if resolved)"
+            description: "The selected action identifier (if resolved)."
           selectedActionLabel:
             type: string
-            description: "The selected action label (if resolved)"
+            description: "The selected action label (if resolved)."
           message:
             type: string
-            description: "Status or confirmation message"
-        required: [action, success]
+            description: "Status or confirmation message."
+        required: [ action, success ]
+        additionalProperties: false
       # Stop session action output
       - type: object
         properties:
           action:
             type: string
             const: stop_session
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           sessionId:
             type: string
+            description: Session ID.
           message:
             type: string
-        required: [action, success]
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
       # Update action output (merged from p1_system_update_system)
       - type: object
         properties:
           action:
             type: string
             const: update
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           updateAction:
             type: string
-            description: "The update operation that was performed"
+            description: "The update operation that was performed."
           updateAvailable:
             type: boolean
-            description: "Whether an update is available"
+            description: "Whether an update is available."
           currentVersion:
             type: string
-            description: "Current app version"
+            description: "Current app version."
           availableVersion:
             type: string
-            description: "Available update version"
+            description: "Available update version."
           updateDownloaded:
             type: boolean
-            description: "Whether an update has been downloaded"
+            description: "Whether an update has been downloaded."
           message:
             type: string
-            description: "Human-readable status message"
-        required: [action, success, message]
+            description: "Human-readable status message."
+        required: [ action, success, message ]
+        additionalProperties: false
       # Expand live stream action output
       - type: object
         properties:
           action:
             type: string
             const: expand_live_stream
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           stream_id:
             type: string
-            description: "The stream ID that was expanded"
+            description: "The stream ID that was expanded."
           message:
             type: string
-            description: "Status message"
-        required: [action, success, stream_id]
+            description: "Status message."
+        required: [ action, success, stream_id ]
+        additionalProperties: false
       # Collapse live stream action output
       - type: object
         properties:
           action:
             type: string
             const: collapse_live_stream
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           stream_id:
             type: string
-            description: "The stream ID that was collapsed"
+            description: "The stream ID that was collapsed."
           message:
             type: string
-            description: "Status message"
-        required: [action, success]
+            description: "Status message."
+        required: [ action, success ]
+        additionalProperties: false
       # Play audio action output
       - type: object
         properties:
           action:
             type: string
             const: play_audio
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           path:
             type: string
-            description: "The path to the audio file"
+            description: "The path to the audio file."
           sessionAssetUri:
             type: string
-            description: "Session asset URI if file was"
+            description: "Session asset URI if file was."
           duration:
             type: number
-            description: "Duration of the audio in seconds"
+            description: "Duration of the audio in seconds."
           message:
             type: string
-            description: "Status message"
-        required: [action, success]
+            description: "Status message."
+        required: [ action, success ]
+        additionalProperties: false
       # Replay speech action output
       - type: object
         properties:
           action:
             type: string
             const: replay_speech
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           path:
             type: string
-            description: "Path to the replayed audio file"
+            description: "Path to the replayed audio file."
           sessionAssetUri:
             type: string
-            description: "Session asset URI if file was"
+            description: "Session asset URI if file was."
           windowSeconds:
             type: number
-            description: "Lookback window used to find the"
+            description: "Lookback window used to find the."
           message:
             type: string
-            description: "Status message"
-        required: [action, success]
+            description: "Status message."
+        required: [ action, success ]
+        additionalProperties: false
       # Play video action output
       - type: object
         properties:
           action:
             type: string
             const: play_video
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           path:
             type: string
-            description: "The path to the video file"
+            description: "The path to the video file."
           sessionAssetUri:
             type: string
-            description: "Session asset URI if file was"
+            description: "Session asset URI if file was."
           duration:
             type: number
-            description: "Duration of the video in seconds"
+            description: "Duration of the video in seconds."
           message:
             type: string
-            description: "Status message"
-        required: [action, success]
+            description: "Status message."
+        required: [ action, success ]
+        additionalProperties: false
     discriminator:
       propertyName: action
 p1_camera:
   displayName: Camera
-  description: "Create, update, delete, or list camera"
+  description: "Create, update, delete, or list camera."
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [list, get, create, update, delete]
-        description: "CRUD action to perform"
+        enum: [ list, get, create, update, delete ]
+        description: "CRUD action to perform."
       source:
         type: string
-        enum: [desktop, remote]
+        enum: [ desktop, remote ]
         default: desktop
-        description: "Camera source to use:"
+        description: "Camera source to use:."
       streamId:
         type: string
-        description: "Stream ID for get/update/delete"
+        description: "Stream ID for get/update/delete."
       deviceId:
         type: string
-        description: "Camera device identifier (create/update, desktop only)"
+        description: "Camera device identifier (create/update, desktop only)."
       fps:
         type: integer
-        description: "Frames per second (default 5, max"
+        description: "Frames per second."
         minimum: 1
         maximum: 30
       width:
         type: integer
-        description: "Requested capture width in pixels"
+        description: "Requested capture width in pixels."
         minimum: 1
       height:
         type: integer
-        description: "Requested capture height in pixels"
+        description: "Requested capture height in pixels."
         minimum: 1
       label:
         type: string
-        description: "Display label for the camera stream"
+        description: "Display label for the camera stream."
       facingMode:
         type: string
-        enum: [user, environment]
-        description: "Preferred camera facing mode (remote source"
+        enum: [ user, environment ]
+        description: "Preferred camera facing mode."
       includeDevices:
         type: boolean
-        description: "Whether list action should include available"
-    required: [action]
+        description: "Whether list action should include available."
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: "Whether the operation succeeded"
+        description: "Whether the operation succeeded."
       cameras:
         type: array
-        description: "Available camera devices (list operation)"
+        description: "Available camera devices (list operation)."
         items:
           type: object
           properties:
             id:
               type: string
-              description: "Device identifier"
+              description: "Device identifier."
             name:
               type: string
-              description: "Human-readable camera name"
+              description: "Human-readable camera name."
             position:
               type: string
-              description: "Camera position (front, back, external, or"
+              description: "Camera position."
             isConnected:
               type: boolean
-              description: "Whether the device is connected"
+              description: "Whether the device is connected."
             isSuspended:
               type: boolean
-              description: "Whether the device is suspended/unavailable"
+              description: "Whether the device is suspended/unavailable."
+          additionalProperties: false
       streams:
         type: array
-        description: "Active camera streams (list operation)"
+        description: "Active camera streams (list operation)."
         items:
           type: object
           properties:
             streamId:
               type: string
+              description: Stream ID.
             deviceId:
               type: string
+              description: Device ID.
             label:
               type: string
+              description: Label.
             fps:
               type: integer
+              description: Fps.
             width:
               type: integer
+              description: Width.
             height:
               type: integer
+              description: Height.
             outputDir:
               type: string
+              description: Output dir.
             status:
               type: string
-              enum: [running, stopped, error]
+              enum: [ running, stopped, error ]
+              description: Status.
             startedAt:
               type: string
+              description: Started at.
             updatedAt:
               type: string
+              description: Updated at.
+          additionalProperties: false
       stream:
         type: object
-        description: "Stream details for get/create/update/delete"
+        description: "Stream details for get/create/update/delete."
         properties:
           streamId:
             type: string
+            description: Stream ID.
           deviceId:
             type: string
+            description: Device ID.
           label:
             type: string
+            description: Label.
           fps:
             type: integer
+            description: Fps.
           width:
             type: integer
+            description: Width.
           height:
             type: integer
+            description: Height.
           outputDir:
             type: string
+            description: Output dir.
           status:
             type: string
-            enum: [running, stopped, error]
+            enum: [ running, stopped, error ]
+            description: Status.
           startedAt:
             type: string
+            description: Started at.
           updatedAt:
             type: string
+            description: Updated at.
+        additionalProperties: false
       message:
         type: string
-        description: "Result message"
-    required: [success]
+        description: "Result message."
+    required: [ success ]
+    additionalProperties: false
 
 p1_system_emit_live_stream:
   displayName: Emit Live Stream
-  description: "Emit a live stream frame for"
+  description: "Emit a live stream frame for."
   inputSchema:
     type: object
     additionalProperties: false
-    required: [appId, windowId]
+    required: [ appId, windowId ]
     oneOf:
-      - required: [frameBase64]
-      - required: [framePath]
+      - required: [ frameBase64 ]
+      - required: [ framePath ]
     properties:
       appId:
         type: string
-        description: "App ID for the stream (e.g.,"
+        description: "App ID for the stream."
       appName:
         type: string
-        description: "Human-readable app name"
+        description: "Human-readable app name."
       windowId:
         type: string
-        description: "Unique window ID for the stream"
+        description: "Unique window ID for the stream."
       windowName:
         type: string
-        description: "Window title shown in the UI"
+        description: "Window title shown in the UI."
       streamId:
         type: string
-        description: "Optional stream ID override"
+        description: "Optional stream ID override."
       streamType:
         type: string
-        description: "Stream type override (defaults to app)"
+        description: "Stream type override."
       status:
         type: string
-        enum: [running, ended, error]
-        description: "Stream status"
+        enum: [ running, ended, error ]
+        description: "Stream status."
       framePath:
         type: string
-        description: "Path to an image file or"
+        description: "Path to an image file or."
       frameBase64:
         type: string
-        description: "Base64-encoded image data"
+        description: "Base64-encoded image data."
       frameFormat:
         type: string
-        enum: [jpeg, png]
-        description: "Image format for base64 frames (default"
+        enum: [ jpeg, png ]
+        description: "Image format for base64 frames."
       frameTimestamp:
         type: number
-        description: "Frame timestamp (ms since epoch)"
+        description: "Frame timestamp (ms since epoch)."
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
+        description: Success.
       streamId:
         type: string
+        description: Stream ID.
       framePath:
         type: string
+        description: Frame path.
       appId:
         type: string
+        description: App ID.
       windowId:
         type: string
+        description: Window ID.
       status:
         type: string
-        enum: [running, ended, error]
-    required: [success, streamId, framePath, appId, windowId, status]
+        enum: [ running, ended, error ]
+        description: Status.
+    required: [ success, streamId, framePath, appId, windowId, status ]
+    additionalProperties: false

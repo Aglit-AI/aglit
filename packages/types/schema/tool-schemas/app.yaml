@@ -14,33 +14,34 @@
 
 p1_app_calendar:
   displayName: Calendar
-  description: "Manage calendar events (list/create/update/delete) via the"
+  description: "Manage calendar events (list/create/update/delete) via the."
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [list, create, update, delete]
-        description: "Calendar action to perform"
+        enum: [ list, create, update, delete ]
+        description: "Calendar action to perform."
       calendarName:
         type: string
-        description: "Name of the calendar"
+        description: "Name of the calendar."
       eventTitle:
         type: string
-        description: "Title of the event"
+        description: "Title of the event."
       startDate:
         type: string
-        description: "Event start date (ISO 8601)"
+        description: "Event start date (ISO 8601)."
       endDate:
         type: string
-        description: "Event end date (ISO 8601)"
+        description: "Event end date (ISO 8601)."
       location:
         type: string
-        description: "Event location"
+        description: "Event location."
       notes:
         type: string
-        description: "Event notes"
-    required: [action]
+        description: "Event notes."
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
@@ -51,58 +52,67 @@ p1_app_calendar:
           properties:
             id:
               type: string
+              description: ID.
             title:
               type: string
+              description: Title.
             startDate:
               type: string
+              description: Start date.
             endDate:
               type: string
+              description: End date.
             location:
               type: string
+              description: Location.
             calendar:
               type: string
-        description: "List of calendar events"
+              description: Calendar.
+          additionalProperties: false
+        description: "List of calendar events."
       success:
         type: boolean
-        description: "Whether action completed successfully"
-    required: [success]
+        description: "Whether action completed successfully."
+    required: [ success ]
+    additionalProperties: false
 
 p1_app_reminders:
   displayName: Reminders
-  description: "Manage reminders and lists (list/create/search/complete/delete) in"
+  description: "Manage reminders and lists (list/create/search/complete/delete) in."
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [list, create, search, complete, delete, list_lists, create_list]
-        description: "Reminders action to perform"
+        enum: [ list, create, search, complete, delete, list_lists, create_list ]
+        description: "Reminders action to perform."
       listName:
         type: string
-        description: "Name of the reminders list (default"
+        description: "Name of the reminders list."
       title:
         type: string
-        description: "Title/name of the reminder (for create/complete/delete)"
+        description: "Title/name of the reminder."
       query:
         type: string
-        description: "Search query (for search action)"
+        description: "Search query."
       dueDate:
         type: string
-        description: "Due date (ISO 8601 or natural"
+        description: "Due date."
       notes:
         type: string
-        description: "Reminder notes"
+        description: "Reminder notes."
       priority:
         type: string
-        enum: [none, low, medium, high]
-        description: "Priority level"
+        enum: [ none, low, medium, high ]
+        description: "Priority level."
       showCompleted:
         type: boolean
-        description: "Include completed reminders in list/search"
+        description: "Include completed reminders in list/search."
       limit:
         type: integer
-        description: "Maximum reminders to return (default 20)"
-    required: [action]
+        description: "Maximum reminders to return."
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
@@ -113,49 +123,57 @@ p1_app_reminders:
           properties:
             id:
               type: string
+              description: ID.
             title:
               type: string
+              description: Title.
             dueDate:
               type: string
+              description: Due date.
             completed:
               type: boolean
+              description: Completed.
             list:
               type: string
-        description: "List of reminders"
+              description: List.
+          additionalProperties: false
+        description: "List of reminders."
       success:
         type: boolean
-        description: "Whether action completed successfully"
-    required: [success]
+        description: "Whether action completed successfully."
+    required: [ success ]
+    additionalProperties: false
 
 p1_app_notes:
   displayName: Notes
-  description: "Manage Notes entries and folders (list/create/read/update/delete/search)"
+  description: "Manage Notes entries and folders (list/create/read/update/delete/search)."
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [list, create, read, update, delete, search, list_folders]
-        description: "Notes action to perform"
+        enum: [ list, create, read, update, delete, search, list_folders ]
+        description: "Notes action to perform."
       folder:
         type: string
-        description: "Name of the notes folder (default"
+        description: "Name of the notes folder."
       title:
         type: string
-        description: "Title of the note"
+        description: "Title of the note."
       content:
         type: string
-        description: "Body content of the note"
+        description: "Body content of the note."
       note_name:
         type: string
-        description: "Name of existing note (for read/update/delete)"
+        description: "Name of existing note."
       query:
         type: string
-        description: "Search query (for search action)"
+        description: "Search query."
       limit:
         type: integer
-        description: "Maximum notes to return (default 10)"
-    required: [action]
+        description: "Maximum notes to return."
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
@@ -166,60 +184,69 @@ p1_app_notes:
           properties:
             id:
               type: string
+              description: ID.
             title:
               type: string
+              description: Title.
             body:
               type: string
+              description: Body.
             folder:
               type: string
+              description: Folder.
             createdDate:
               type: string
+              description: Created date.
             modifiedDate:
               type: string
-        description: "List of notes"
+              description: Modified date.
+          additionalProperties: false
+        description: "List of notes."
       success:
         type: boolean
-        description: "Whether action completed successfully"
-    required: [success]
+        description: "Whether action completed successfully."
+    required: [ success ]
+    additionalProperties: false
 
 p1_app_mail:
   displayName: Mail
-  description: "Read and send email, or list"
+  description: "Read and send email, or list."
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [list, send, read]
-        description: "Mail action to perform"
+        enum: [ list, send, read ]
+        description: "Mail action to perform."
       to:
         type: array
         items:
           type: string
-        description: "Recipient email addresses"
+        description: "Recipient email addresses."
       cc:
         type: array
         items:
           type: string
-        description: "CC email addresses"
+        description: "CC email addresses."
       bcc:
         type: array
         items:
           type: string
-        description: "BCC email addresses"
+        description: "BCC email addresses."
       subject:
         type: string
-        description: "Email subject"
+        description: "Email subject."
       body:
         type: string
-        description: "Email body"
+        description: "Email body."
       mailboxName:
         type: string
-        description: "Mailbox to list/read from"
+        description: "Mailbox to list/read from."
       limit:
         type: integer
-        description: "Maximum number of messages to return"
-    required: [action]
+        description: "Maximum number of messages to return."
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
@@ -230,48 +257,57 @@ p1_app_mail:
           properties:
             id:
               type: string
+              description: ID.
             subject:
               type: string
+              description: Subject.
             from:
               type: string
+              description: From.
             to:
               type: array
+              description: To.
             date:
               type: string
+              description: Date.
             read:
               type: boolean
-        description: "List of email messages"
+              description: Read.
+          additionalProperties: false
+        description: "List of email messages."
       success:
         type: boolean
-        description: "Whether action completed successfully"
-    required: [success]
+        description: "Whether action completed successfully."
+    required: [ success ]
+    additionalProperties: false
 
 p1_app_contacts:
   displayName: Contacts
-  description: "Read and manage contacts using the"
+  description: "Read and manage contacts using the."
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [list, search, create]
-        description: "Contacts action to perform"
+        enum: [ list, search, create ]
+        description: "Contacts action to perform."
       searchQuery:
         type: string
-        description: "Search query for contacts"
+        description: "Search query for contacts."
       firstName:
         type: string
-        description: "Contact first name"
+        description: "Contact first name."
       lastName:
         type: string
-        description: "Contact last name"
+        description: "Contact last name."
       email:
         type: string
-        description: "Contact email"
+        description: "Contact email."
       phone:
         type: string
-        description: "Contact phone number"
-    required: [action]
+        description: "Contact phone number."
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
@@ -282,40 +318,48 @@ p1_app_contacts:
           properties:
             id:
               type: string
+              description: ID.
             firstName:
               type: string
+              description: First name.
             lastName:
               type: string
+              description: Last name.
             emails:
               type: array
+              description: Emails.
             phones:
               type: array
-        description: "List of contacts"
+              description: Phones.
+          additionalProperties: false
+        description: "List of contacts."
       success:
         type: boolean
-        description: "Whether action completed successfully"
-    required: [success]
+        description: "Whether action completed successfully."
+    required: [ success ]
+    additionalProperties: false
 
 p1_app_photos:
   displayName: Photos
-  description: "Interact with the Photos app (albums,"
+  description: "Interact with the Photos app."
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [list_albums, list_photos, export]
-        description: "Photos action to perform"
+        enum: [ list_albums, list_photos, export ]
+        description: "Photos action to perform."
       albumName:
         type: string
-        description: "Name of the album"
+        description: "Name of the album."
       limit:
         type: integer
-        description: "Maximum items to return"
+        description: "Maximum items to return."
       exportPath:
         type: string
-        description: "Path to export photos to"
-    required: [action]
+        description: "Path to export photos to."
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
@@ -326,11 +370,15 @@ p1_app_photos:
           properties:
             id:
               type: string
+              description: ID.
             name:
               type: string
+              description: Name.
             photoCount:
               type: integer
-        description: "List of photo albums"
+              description: Photo count.
+          additionalProperties: false
+        description: "List of photo albums."
       photos:
         type: array
         items:
@@ -338,52 +386,60 @@ p1_app_photos:
           properties:
             id:
               type: string
+              description: ID.
             filename:
               type: string
+              description: Filename.
             date:
               type: string
+              description: Date.
             width:
               type: integer
+              description: Width.
             height:
               type: integer
-        description: "List of photos"
+              description: Height.
+          additionalProperties: false
+        description: "List of photos."
       success:
         type: boolean
-        description: "Whether action completed successfully"
-    required: [success]
+        description: "Whether action completed successfully."
+    required: [ success ]
+    additionalProperties: false
 
 p1_app_call:
   displayName: Call
-  description: "Manage phone calls with live transcription"
+  description: "Manage phone calls with live transcription."
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [start, view, end]
-        description: "Call action to perform"
+        enum: [ start, view, end ]
+        description: "Call action to perform."
       phoneNumber:
         type: string
-        description: "Phone number to call (required for"
-    required: [action]
+        description: "Phone number to call."
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
       phoneNumber:
         type: string
-        description: "Phone number called"
+        description: "Phone number called."
       status:
         type: string
-        description: "Call status (active, ended)"
+        description: "Call status (active, ended)."
       durationSeconds:
         type: number
-        description: "Call duration in seconds"
+        description: "Call duration in seconds."
       transcription:
         type: string
-        description: "Transcribed text from the call"
+        description: "Transcribed text from the call."
       language:
         type: string
-        description: "Detected language code"
+        description: "Detected language code."
       segments:
         type: array
         items:
@@ -391,9 +447,14 @@ p1_app_call:
           properties:
             start:
               type: number
+              description: Start.
             end:
               type: number
+              description: End.
             text:
               type: string
-        description: "Timestamped transcription segments"
-    required: [phoneNumber]
+              description: Text.
+          additionalProperties: false
+        description: "Timestamped transcription segments."
+    required: [ phoneNumber ]
+    additionalProperties: false

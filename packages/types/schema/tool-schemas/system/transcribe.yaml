@@ -4,131 +4,138 @@
 
 p1_system_transcribe_speech:
   displayName: Transcribe
-  categories: [System, Audio]
-  description: "Transcribe audio to text using Whisper"
+  categories: [ System, Audio ]
+  description: "Transcribe audio to text using Whisper."
   inputSchema:
     type: object
     additionalProperties: false
     properties:
       action:
         type: string
-        enum: [start, stop, status]
-        description: "Live recording action:"
+        enum: [ start, stop, status ]
+        description: "Live recording action:."
       app:
         type: string
-        description: "For action='start': App to capture audio"
+        description: "For action='start': App to capture audio."
       audio_path:
         type: string
-        description: "For file mode: Path to the"
+        description: "For file mode: Path to the."
       model:
         type: string
-        enum: [tiny, base, small, medium, large-v2, large-v3, turbo]
+        enum: [ tiny, base, small, medium, large-v2, large-v3, turbo ]
         default: base
-        description: "Whisper model to use"
+        description: "Whisper model to use."
       language:
         type: string
-        description: "Language code (e.g., 'en', 'es', 'fr',"
+        description: "Language code."
       diarize:
         type: boolean
         default: false
-        description: "For file mode: Enable speaker diarization"
+        description: "For file mode: Enable speaker diarization."
       num_speakers:
         type: integer
         minimum: 1
         maximum: 20
-        description: "Hint for the expected number of"
+        description: "Hint for the expected number of."
       word_timestamps:
         type: boolean
         default: false
-        description: "Include word-level timestamps in the output"
+        description: "Include word-level timestamps in the output."
       live_stream:
         type: boolean
         default: false
-        description: "Enable live streaming of transcription results"
+        description: "Enable live streaming of transcription results."
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: "Whether the operation succeeded"
+        description: "Whether the operation succeeded."
       action:
         type: string
-        enum: [started, stopped]
-        description: "For live recording mode - which"
+        enum: [ started, stopped ]
+        description: "For live recording mode - which."
       sessionId:
         type: string
-        description: "For live recording mode - unique"
+        description: "For live recording mode - unique."
       source:
         type: string
-        description: "For live recording mode - audio"
+        description: "For live recording mode - audio."
       isRecording:
         type: boolean
-        description: "For status action - whether currently"
+        description: "For status action - whether currently."
       text:
         type: string
-        description: "Full transcribed text (with speaker labels"
+        description: "Full transcribed text."
       language:
         type: string
-        description: "Detected or specified language code"
+        description: "Detected or specified language code."
       language_probability:
         type: number
-        description: "Confidence score for language detection (0-1)"
+        description: "Confidence score for language detection (0-1)."
       duration:
         type: number
-        description: "Audio duration in seconds"
+        description: "Audio duration in seconds."
       segments:
         type: array
-        description: "Transcription segments with timestamps"
+        description: "Transcription segments with timestamps."
         items:
           type: object
           properties:
             start:
               type: number
-              description: "Segment start time in seconds"
+              description: "Segment start time in seconds."
             end:
               type: number
-              description: "Segment end time in seconds"
+              description: "Segment end time in seconds."
             text:
               type: string
-              description: "Transcribed text for this segment"
+              description: "Transcribed text for this segment."
             speaker:
               type: string
-              description: "Speaker label (SPEAKER_00, SPEAKER_01, etc.)"
+              description: "Speaker label (SPEAKER_00, SPEAKER_01, etc.)."
             words:
               type: array
-              description: "Word-level timestamps (only present when word_timestamps"
+              description: "Word-level timestamps."
               items:
                 type: object
                 properties:
                   start:
                     type: number
+                    description: Start.
                   end:
                     type: number
+                    description: End.
                   word:
                     type: string
+                    description: Word.
                   probability:
                     type: number
+                    description: Probability.
+                additionalProperties: false
+          additionalProperties: false
       speakers:
         type: array
-        description: "List of unique speaker labels detected"
+        description: "List of unique speaker labels detected."
         items:
           type: string
       speaker_count:
         type: integer
-        description: "Number of speakers detected"
+        description: "Number of speakers detected."
       audio_path:
         type: string
-        description: "For live recording mode - path"
+        description: "For live recording mode - path."
       startTime:
         type: string
-        description: "For live recording mode - ISO"
+        description: "For live recording mode - ISO."
       diarization_backend:
         type: string
-        description: "Backend used for diarization"
+        description: "Backend used for diarization."
       streamId:
         type: string
-        description: "Live stream ID if live_stream was"
+        description: "Live stream ID if live_stream was."
       error:
         type: string
-        description: "Error message if operation failed"
-    required: [success]
+        description: "Error message if operation failed."
+    required: [ success ]
+    additionalProperties: false

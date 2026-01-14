@@ -4,7 +4,7 @@
 
 p1_todo:
   displayName: Todo
-  description: "Unified todo management"
+  description: "Unified todo management."
   inputSchema:
     type: object
     oneOf:
@@ -34,36 +34,37 @@ $defs:
     properties:
       id:
         type: string
-        description: "Unique identifier for the todo item"
+        description: "Unique identifier for the todo item."
       content:
         type: string
-        description: "The todo item content/description"
+        description: "The todo item content/description."
       status:
         type: string
-        enum: [pending, in_progress, completed, not_possible]
-        description: "Current status of the todo item"
+        enum: [ pending, in_progress, completed, not_possible ]
+        description: "Current status of the todo item."
       createdAt:
         type: string
         format: date-time
-        description: "When the todo was created"
+        description: "When the todo was created."
       completedAt:
         type: string
         format: date-time
-        description: "When the todo was completed (if"
+        description: "When the todo was completed."
       proofToolExecutionId:
         type: string
-        description: "Tool execution ID that proves completion"
+        description: "Tool execution ID that proves completion."
       notes:
         type: string
-        description: "Additional notes about the todo"
+        description: "Additional notes about the todo."
       cancelledType:
         type: string
-        enum: [not_possible, no_longer_needed, blocked, error, other]
-        description: "Type of cancellation if cancelled"
+        enum: [ not_possible, no_longer_needed, blocked, error, other ]
+        description: "Type of cancellation if cancelled."
       cancelledReason:
         type: string
-        description: "Reason for cancellation"
-    required: [id, content, status]
+        description: "Reason for cancellation."
+    required: [ id, content, status ]
+    additionalProperties: false
 
   # ---------------------------------------------------------------------------
   # Input Types
@@ -74,14 +75,15 @@ $defs:
       action:
         type: string
         const: add
-        description: "Add todo items action"
+        description: "Add todo items action."
       items:
         type: array
         items:
           type: string
-        description: "Array of todo items to add"
+        description: "Array of todo items to add."
         minItems: 1
-    required: [action, items]
+    required: [ action, items ]
+    additionalProperties: false
 
   TodoMarkDoneInput:
     type: object
@@ -89,27 +91,28 @@ $defs:
       action:
         type: string
         const: mark_done
-        description: "Mark a todo as done or"
+        description: "Mark a todo as done or."
       todoId:
         type: string
-        description: "ID of the todo to mark"
+        description: "ID of the todo to mark."
       toolExecutionId:
         type: string
-        description: "Tool execution ID for proof of"
+        description: "Tool execution ID for proof of."
       cancelledType:
         type: string
-        enum: [not_possible, no_longer_needed, blocked, error, other]
-        description: "Type of cancellation if cancelled"
+        enum: [ not_possible, no_longer_needed, blocked, error, other ]
+        description: "Type of cancellation if cancelled."
       cancelledReason:
         type: string
-        description: "Reason for cancellation"
+        description: "Reason for cancellation."
       notes:
         type: string
-        description: "Additional notes about completion"
+        description: "Additional notes about completion."
       windowId:
         type: string
-        description: "Optional window/stream ID override"
-    required: [action, todoId]
+        description: "Optional window/stream ID override."
+    required: [ action, todoId ]
+    additionalProperties: false
 
   TodoViewInput:
     type: object
@@ -117,15 +120,16 @@ $defs:
       action:
         type: string
         const: view
-        description: "View todos action"
+        description: "View todos action."
       statusFilter:
         type: string
-        enum: [pending, in_progress, completed, not_possible, unresolved, resolved]
-        description: "Filter todos by status"
+        enum: [ pending, in_progress, completed, not_possible, unresolved, resolved ]
+        description: "Filter todos by status."
       includeProofs:
         type: boolean
-        description: "Include proof details in response"
-    required: [action]
+        description: "Include proof details in response."
+    required: [ action ]
+    additionalProperties: false
 
   # ---------------------------------------------------------------------------
   # Output Types
@@ -136,18 +140,20 @@ $defs:
       action:
         type: string
         const: add
+        description: Action to perform.
       success:
         type: boolean
-        description: "Operation success status"
+        description: "Operation success status."
       todos:
         type: array
         items:
           $ref: '#/$defs/TodoItem'
-        description: "The newly created todo items"
+        description: "The newly created todo items."
       count:
         type: integer
-        description: "Number of todos added"
-    required: [action, success, todos]
+        description: "Number of todos added."
+    required: [ action, success, todos ]
+    additionalProperties: false
 
   TodoMarkDoneOutput:
     type: object
@@ -155,16 +161,18 @@ $defs:
       action:
         type: string
         const: mark_done
+        description: Action to perform.
       success:
         type: boolean
-        description: "Operation success status"
+        description: "Operation success status."
       todo:
         $ref: '#/$defs/TodoItem'
-        description: "The updated todo item"
+        description: "The updated todo item."
       message:
         type: string
-        description: "Status message"
-    required: [action, success]
+        description: "Status message."
+    required: [ action, success ]
+    additionalProperties: false
 
   TodoViewOutput:
     type: object
@@ -172,27 +180,29 @@ $defs:
       action:
         type: string
         const: view
+        description: Action to perform.
       success:
         type: boolean
-        description: "Operation success status"
+        description: "Operation success status."
       todos:
         type: array
         items:
           $ref: '#/$defs/TodoItem'
-        description: "List of todos matching the filter"
+        description: "List of todos matching the filter."
       total:
         type: integer
-        description: "Total number of todos matching the"
+        description: "Total number of todos matching the."
       pending:
         type: integer
-        description: "Count of pending todos"
+        description: "Count of pending todos."
       inProgress:
         type: integer
-        description: "Count of in-progress todos"
+        description: "Count of in-progress todos."
       completed:
         type: integer
-        description: "Count of completed todos"
+        description: "Count of completed todos."
       notPossible:
         type: integer
-        description: "Count of not-possible todos"
-    required: [action, success, todos]
+        description: "Count of not-possible todos."
+    required: [ action, success, todos ]
+    additionalProperties: false

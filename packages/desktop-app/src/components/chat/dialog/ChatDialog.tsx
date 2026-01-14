@@ -2805,12 +2805,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
 
   const stopVoiceSession = useCallback(async () => {
-    if (recordingState !== 'recording' && recordingState !== 'connecting') {
-      return;
-    }
-
     try {
-      await stopRecording();
+      if (recordingState === 'recording' || recordingState === 'connecting') {
+        await stopRecording();
+      }
       stopTTSPlayback();
       setVoiceTranscription(null);
       if (voiceTranscriptionTimerRef.current) {

@@ -517,14 +517,6 @@ export function buildSystemPromptWithAssets(
   const appToolDiscoveryGuidance = isRootAgent
     ? 'App tools appear only when the app is installed.'
     : 'App tools from the Web and App Tools package only appear when the target macOS app is installed; if an expected app tool is missing, suggest installing the app and reloading tools.';
-  // const terminalWorkflowChecklist = [
-  //   'Terminal Workflow (always follow these steps instead of calling `shell`):',
-  //   '1. Open a terminal with `p1_terminal_session` `{"action":"open"}` (one per task is OK).',
-  //   '2. Send commands via `p1_terminal_session` `{"action":"type"}`, remembering to include `\\n` to press Enter.',
-  //   '3. View output with `p1_terminal_session` `{"action":"list"}` and keep using the same windowId for follow-up commands.',
-  //   '4. Use `p1_file_write` / `p1_file_update` for edits; never rely on direct shell redirections.',
-  //   '5. Close finished sessions with `p1_terminal_session` `{"action":"close"}` to keep things tidy.',
-  // ].join('\n');
   const agentModeGuidance =
     autoApproveTools === true
       ? 'AGENT MODE: Enabled (tools auto-approve). For anything requiring explicit user approval/input (passwords, sending emails, mutating state), or when presenting options and waiting for the user to choose (e.g., "Which video?", "Pick one of these..."), call p1_system request_user_input to block until the user chooses an action. This keeps the mic active in voice mode so the user can respond immediately without a wake word.'

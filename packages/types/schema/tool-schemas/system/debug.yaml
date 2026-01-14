@@ -4,183 +4,189 @@
 
 p1_system_execute_app_js:
   displayName: Execute App JS
-  categories: [System, Debug]
-  description: "Execute JavaScript code directly in the"
+  categories: [ System, Debug ]
+  description: "Execute JavaScript code directly in the."
   inputSchema:
     type: object
     additionalProperties: false
-    required: [code]
+    required: [ code ]
     properties:
       code:
         type: string
-        description: "JavaScript code to execute in the"
+        description: "JavaScript code to execute in the."
       timeout:
         type: number
         minimum: 1000
         maximum: 60000
         default: 30000
-        description: "Execution timeout in milliseconds"
+        description: "Execution timeout in milliseconds."
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: "Whether the JavaScript executed successfully"
+        description: "Whether the JavaScript executed successfully."
       result:
-        description: "The return value from the JavaScript"
+        description: "The return value from the JavaScript."
       consoleLogs:
         type: array
-        description: "Console output captured during execution"
+        description: "Console output captured during execution."
         items:
           type: object
           properties:
             level:
               type: string
-              enum: [log, warn, error, info, debug]
-              description: "Console log level"
+              enum: [ log, warn, error, info, debug ]
+              description: "Console log level."
             message:
               type: string
-              description: "Log message content"
+              description: "Log message content."
             timestamp:
               type: number
-              description: "Unix timestamp when the log was"
+              description: "Unix timestamp when the log was."
+          additionalProperties: false
       executionTimeMs:
         type: number
-        description: "Timestamp when execution completed"
+        description: "Timestamp when execution completed."
       error:
         type: string
-        description: "Error message if execution failed"
+        description: "Error message if execution failed."
       stack:
         type: string
-        description: "Stack trace if an error occurred"
-    required: [success]
+        description: "Stack trace if an error occurred."
+    required: [ success ]
+    additionalProperties: false
 
 p1_system_emulate_voice_input:
   displayName: Emulate Voice Input
-  categories: [System, Debug, Voice]
-  description: "Inject text as if it was"
+  categories: [ System, Debug, Voice ]
+  description: "Inject text as if it was."
   inputSchema:
     type: object
     additionalProperties: false
-    required: [text]
+    required: [ text ]
     properties:
       text:
         type: string
-        description: "The text to inject as if"
+        description: "The text to inject as if."
       sessionId:
         type: string
-        description: "Target session ID for the voice"
+        description: "Target session ID for the voice."
       treatAsVoiceCommand:
         type: boolean
         default: true
-        description: "If true, the input is processed"
+        description: "If true, the input is processed."
       agentId:
         type: string
-        description: "Target agent ID"
+        description: "Target agent ID."
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: "Whether the voice input was successfully"
+        description: "Whether the voice input was successfully."
       sessionId:
         type: string
-        description: "The session ID where the input"
+        description: "The session ID where the input."
       messageId:
         type: string
-        description: "ID of the message created from"
+        description: "ID of the message created from."
       intentClassification:
         type: object
-        description: "Result of voice intent classification (if"
+        description: "Result of voice intent classification."
         properties:
           intent:
             type: string
-            description: "Detected intent (message, approve, reject, stop,"
+            description: "Detected intent."
           confidence:
             type: string
-            description: "Confidence level of the classification"
+            description: "Confidence level of the classification."
+        additionalProperties: false
       error:
         type: string
-        description: "Error message if injection failed"
-    required: [success]
+        description: "Error message if injection failed."
+    required: [ success ]
+    additionalProperties: false
 
 p1_system_view_app_logs:
   displayName: View App Logs
-  categories: [System, Debug]
-  description: "Read application logs from the Aglit"
+  categories: [ System, Debug ]
+  description: "Read application logs from the Aglit."
   inputSchema:
     type: object
     additionalProperties: false
     properties:
       source:
         type: string
-        enum: [main, desktop, public-api, web, mobile, voice, mcp-stdio, all]
+        enum: [ main, desktop, public-api, web, mobile, voice, mcp-stdio, all ]
         default: main
-        description: "Which log source to read:"
+        description: "Which log source to read:."
       lines:
         type: integer
         minimum: 1
         maximum: 1000
         default: 100
-        description: "Number of most recent lines to"
+        description: "Number of most recent lines to."
       level:
         type: string
-        enum: [all, error, warn, info, debug]
+        enum: [ all, error, warn, info, debug ]
         default: all
-        description: "Filter logs by minimum level"
+        description: "Filter logs by minimum level."
       search:
         type: string
         description: "Filter logs containing this string (case-insensitive)."
       since:
         type: string
-        description: "Only show logs since this time"
+        description: "Only show logs since this time."
       until:
         type: string
-        description: "Only show logs until this time"
+        description: "Only show logs until this time."
       errorsOnly:
         type: boolean
         default: false
-        description: "Shorthand to only show error-level logs"
+        description: "Shorthand to only show error-level logs."
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: "Whether logs were successfully retrieved"
+        description: "Whether logs were successfully retrieved."
       source:
         type: string
-        description: "The log source that was read"
+        description: "The log source that was read."
       logPath:
         type: string
-        description: "Full path to the log file(s)"
+        description: "Full path to the log file(s)."
       totalLines:
         type: integer
-        description: "Total number of lines in the"
+        description: "Total number of lines in the."
       returnedLines:
         type: integer
-        description: "Number of lines returned (after filtering)"
+        description: "Number of lines returned (after filtering)."
       logs:
         type: array
-        description: "Log entries"
+        description: "Log entries."
         items:
           type: object
           properties:
             timestamp:
               type: string
-              description: "ISO timestamp of the log entry"
+              description: "ISO timestamp of the log entry."
             level:
               type: string
-              description: "Log level (info, warn, error, debug)"
+              description: "Log level (info, warn, error, debug)."
             message:
               type: string
-              description: "Log message content"
+              description: "Log message content."
             source:
               type: string
-              description: "Source file/module (if available)"
+              description: "Source file/module (if available)."
+          additionalProperties: false
       rawText:
         type: string
-        description: "Raw log text (for unstructured logs)"
+        description: "Raw log text."
       error:
         type: string
-        description: "Error message if retrieval failed"
-    required: [success]
+        description: "Error message if retrieval failed."
+    required: [ success ]
+    additionalProperties: false

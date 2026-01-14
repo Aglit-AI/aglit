@@ -12,73 +12,74 @@
 
 p1_terminal:
   displayName: Terminal
-  description: "Unified terminal session management"
+  description: "Unified terminal session management."
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [open, type, list, close]
-        description: "The action to perform"
+        enum: [ open, type, list, close ]
+        description: "The action to perform."
       text:
         type: string
-        description: "The command or keystrokes to send"
+        description: "The command or keystrokes to send."
       submit_command:
         type: boolean
-        description: "Set to true to execute the"
+        description: "Set to true to execute the."
       windowId:
         type: string
-        description: "Target terminal ID (type/list/close actions)"
+        description: "Target terminal ID (type/list/close actions)."
       close_all_for_session:
         type: boolean
-        description: "If true, close all terminals for"
+        description: "If true, close all terminals for."
       terminalProfileId:
         type: string
-        description: "Terminal profile ID override (open/list actions)"
-    required: [action]
+        description: "Terminal profile ID override (open/list actions)."
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: "Whether the action succeeded"
+        description: "Whether the action succeeded."
       windowId:
         type: string
-        description: "Terminal session ID"
+        description: "Terminal session ID."
       sessionId:
         type: string
-        description: "Session identifier for log grouping"
+        description: "Session identifier for log grouping."
       shell:
         type: string
-        description: "Shell type (bash, zsh, etc.)"
+        description: "Shell type (bash, zsh, etc.)."
       workingDirectory:
         type: string
-        description: "Current working directory"
+        description: "Current working directory."
       executionMode:
         type: string
-        description: "Execution mode (native, container)"
+        description: "Execution mode (native, container)."
       output:
         type: string
-        description: "Terminal output after command (type action)"
+        description: "Terminal output after command (type action)."
       exitCode:
         type: integer
-        description: "Command exit code (type action)"
+        description: "Command exit code (type action)."
       content:
         type: string
-        description: "Current terminal buffer content (list action)"
+        description: "Current terminal buffer content (list action)."
       rows:
         type: integer
-        description: "Terminal rows (list action)"
+        description: "Terminal rows (list action)."
       cols:
         type: integer
-        description: "Terminal columns (list action)"
+        description: "Terminal columns (list action)."
       processStatus:
         type: string
-        enum: [running, idle]
-        description: "Whether a command is still running"
+        enum: [ running, idle ]
+        description: "Whether a command is still running."
       isProcessRunning:
         type: boolean
-        description: "True if a command is still"
+        description: "True if a command is still."
       sessions:
         type: array
         items:
@@ -86,13 +87,20 @@ p1_terminal:
           properties:
             sessionId:
               type: string
+              description: Session ID.
             windowId:
               type: string
+              description: Window ID.
             isActive:
               type: boolean
+              description: Is active.
             agentId:
               type: string
+              description: Agent ID.
             headless:
               type: boolean
-        description: "Active terminal sessions (list action without"
+              description: Headless.
+          additionalProperties: false
+        description: "Active terminal sessions."
     required: []
+    additionalProperties: false

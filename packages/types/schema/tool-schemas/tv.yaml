@@ -1,13 +1,14 @@
 p1_tv:
   displayName: TV Control
-  description: "Control Android TV (ADB + Android"
-  categories: [TV, Android, Automation]
+  description: "Control Android TV."
+  categories: [ TV, Android, Automation ]
   inputSchema:
     type: object
     oneOf:
       - properties:
           action:
             const: list_devices
+            description: Action to perform.
           includeOffline:
             type: boolean
             description: "Include offline/unauthorized devices in the results."
@@ -17,16 +18,18 @@ p1_tv:
           mdnsTimeoutMs:
             type: number
             description: "Override mDNS scan timeout in milliseconds."
-        required: [action]
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: list_tvs
+            description: Action to perform.
           includeOffline:
             type: boolean
             description: "Include offline/unauthorized devices in the results."
           includePackages:
             type: boolean
-            description: "Fetch installed packages for each connected"
+            description: "Fetch installed packages for each connected."
           includeSystemPackages:
             type: boolean
             description: "Include system apps when listing packages."
@@ -36,206 +39,231 @@ p1_tv:
           mdnsTimeoutMs:
             type: number
             description: "Override mDNS scan timeout in milliseconds."
-        required: [action]
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: connect
+            description: Action to perform.
           target:
             type: string
-            description: "Host or host:port of the Android"
+            description: "Host or host:port of the Android."
           ip:
             type: string
-            description: "Host/IP of the Android TV"
+            description: "Host/IP of the Android TV."
           port:
             type: integer
-            description: "ADB TCP port (default 5555)."
+            description: "ADB TCP port."
           wakeBefore:
             type: boolean
-            description: "Send Wake-on-LAN before connecting (uses wakeMac"
+            description: "Send Wake-on-LAN before connecting."
           wakeMac:
             type: string
             description: "MAC address for Wake-on-LAN."
-        required: [action]
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: pair
+            description: Action to perform.
           target:
             type: string
-            description: "Host or host:port of the Android"
+            description: "Host or host:port of the Android."
           ip:
             type: string
-            description: "Host/IP of the Android TV"
+            description: "Host/IP of the Android TV."
           port:
             type: integer
-            description: "Pairing port shown by Android TV"
+            description: "Pairing port shown by Android TV."
           pairingPort:
             type: integer
-            description: "Android TV Remote pairing port (default"
+            description: "Android TV Remote pairing port."
           pairingCode:
             type: string
-            description: "6-digit pairing code shown by Android"
+            description: "6-digit pairing code shown by Android."
           pairingProtocol:
             type: string
-            enum: [adb, androidtv-remote]
-            description: "Pair using ADB or Android TV"
+            enum: [ adb, androidtv-remote ]
+            description: "Pair using ADB or Android TV."
           serviceName:
             type: string
-            description: "Service name to register for Android"
+            description: "Service name to register for Android."
           deviceId:
             type: string
-            description: "Android TV remote device id returned"
+            description: "Android TV remote device id returned."
           wakeBefore:
             type: boolean
-            description: "Send Wake-on-LAN before pairing (uses wakeMac"
+            description: "Send Wake-on-LAN before pairing."
           wakeMac:
             type: string
             description: "MAC address for Wake-on-LAN."
-        required: [action, pairingCode]
+        required: [ action, pairingCode ]
+        additionalProperties: false
       - properties:
           action:
             const: launch_app
+            description: Action to perform.
           deviceId:
             type: string
-            description: "Device id returned by list_devices/list_tvs"
+            description: "Device id returned by list_devices/list_tvs."
           packageName:
             type: string
-            description: "Android package name (e.g"
+            description: "Android package name."
           appId:
             type: string
             description: "Roku channel id (alias for packageName)."
           appLink:
             type: string
-            description: "Android TV remote app link (URI)"
+            description: "Android TV remote app link (URI)."
           params:
             type: object
-            description: "Optional query parameters for Roku deep"
+            description: "Optional query parameters for Roku deep."
             additionalProperties:
               type: string
           activity:
             type: string
-            description: "Optional activity to launch (e.g"
+            description: "Optional activity to launch."
           wakeBefore:
             type: boolean
-            description: "Send Wake-on-LAN before launching (uses stored"
+            description: "Send Wake-on-LAN before launching."
           wakeMac:
             type: string
-            description: "MAC address for Wake-on-LAN (overrides stored"
-        required: [action]
+            description: "MAC address for Wake-on-LAN."
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: keyevent
+            description: Action to perform.
           deviceId:
             type: string
-            description: "Device id returned by list_devices/list_tvs"
+            description: "Device id returned by list_devices/list_tvs."
           keycode:
             type: string
-            description: "Android keycode name or numeric value"
+            description: "Android keycode name or numeric value."
           direction:
             type: string
-            description: "Android TV remote key direction (SHORT,"
+            description: "Android TV remote key direction."
           wakeBefore:
             type: boolean
-            description: "Send Wake-on-LAN before sending keyevent (uses"
+            description: "Send Wake-on-LAN before sending keyevent."
           wakeMac:
             type: string
-            description: "MAC address for Wake-on-LAN (overrides stored"
-        required: [action, keycode]
+            description: "MAC address for Wake-on-LAN."
+        required: [ action, keycode ]
+        additionalProperties: false
       - properties:
           action:
             const: type_text
+            description: Action to perform.
           deviceId:
             type: string
-            description: "Device id returned by list_devices/list_tvs"
+            description: "Device id returned by list_devices/list_tvs."
           text:
             type: string
             description: "Text to type via ADB input."
           wakeBefore:
             type: boolean
-            description: "Send Wake-on-LAN before typing (uses stored"
+            description: "Send Wake-on-LAN before typing."
           wakeMac:
             type: string
-            description: "MAC address for Wake-on-LAN (overrides stored"
-        required: [action, text]
+            description: "MAC address for Wake-on-LAN."
+        required: [ action, text ]
+        additionalProperties: false
       - properties:
           action:
             const: shell
+            description: Action to perform.
           deviceId:
             type: string
             description: "Android device id returned by list_devices/list_tvs."
           command:
             type: string
-            description: "Shell command to run on the"
+            description: "Shell command to run on the."
           wakeBefore:
             type: boolean
-            description: "Send Wake-on-LAN before executing shell (uses"
+            description: "Send Wake-on-LAN before executing shell."
           wakeMac:
             type: string
-            description: "MAC address for Wake-on-LAN (overrides stored"
-        required: [action, command]
+            description: "MAC address for Wake-on-LAN."
+        required: [ action, command ]
+        additionalProperties: false
       - properties:
           action:
             const: uidump
+            description: Action to perform.
           deviceId:
             type: string
             description: "Android device id returned by list_devices/list_tvs."
           wakeBefore:
             type: boolean
-            description: "Send Wake-on-LAN before capturing (uses stored"
+            description: "Send Wake-on-LAN before capturing."
           wakeMac:
             type: string
-            description: "MAC address for Wake-on-LAN (overrides stored"
-        required: [action]
+            description: "MAC address for Wake-on-LAN."
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: run_script
+            description: Action to perform.
           deviceId:
             type: string
-            description: "Device id returned by list_devices/list_tvs"
+            description: "Device id returned by list_devices/list_tvs."
           steps:
             type: array
             items:
               $ref: '#/$defs/TvScriptStep'
+            description: Steps.
           wakeBefore:
             type: boolean
-            description: "Send Wake-on-LAN before running script (uses"
+            description: "Send Wake-on-LAN before running script."
           wakeMac:
             type: string
-            description: "MAC address for Wake-on-LAN (overrides stored"
-        required: [action, steps]
+            description: "MAC address for Wake-on-LAN."
+        required: [ action, steps ]
+        additionalProperties: false
       - properties:
           action:
             const: wake
+            description: Action to perform.
           deviceId:
             type: string
             description: "Device id returned by list_devices/list_tvs."
           mac:
             type: string
-            description: "MAC address for Wake-on-LAN (overrides stored"
-        required: [action]
+            description: "MAC address for Wake-on-LAN."
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: airplay_mirror
+            description: Action to perform.
           targetName:
             type: string
             description: "AirPlay target name to mirror to."
           mode:
             type: string
-            enum: [toggle, start, stop]
+            enum: [ toggle, start, stop ]
             description: "Mirror action (toggle by default)."
-        required: [action, targetName]
+        required: [ action, targetName ]
+        additionalProperties: false
       - properties:
           action:
             const: airplay_media
+            description: Action to perform.
           url:
             type: string
-            description: "Media URL to open and route"
+            description: "Media URL to open and route."
           targetName:
             type: string
-            description: "Optional AirPlay target to route audio"
-        required: [action, url]
+            description: "Optional AirPlay target to route audio."
+        required: [ action, url ]
+        additionalProperties: false
       - properties:
           action:
             const: continuous_play
+            description: Action to perform.
           deviceId:
             type: string
             description: "Device id returned by list_devices/list_tvs."
@@ -247,13 +275,13 @@ p1_tv:
             description: "Deep link URI to launch (e.g. netflix://title/80021955)."
           intervalMs:
             type: number
-            description: "Check interval in milliseconds (default 3000)."
+            description: "Check interval in milliseconds."
           durationMs:
             type: number
-            description: "How long to run the monitor in milliseconds (default 0 = indefinite, runs in background)."
+            description: "How long to run the monitor in milliseconds."
           mode:
             type: string
-            enum: [start, stop, status]
+            enum: [ start, stop, status ]
             description: "Start, stop, or check status of continuous play monitor."
           wakeBefore:
             type: boolean
@@ -261,11 +289,14 @@ p1_tv:
           wakeMac:
             type: string
             description: "MAC address for Wake-on-LAN (overrides stored)."
-        required: [action]
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: debug_mdns
-        required: [action]
+            description: Action to perform.
+        required: [ action ]
+        additionalProperties: false
     discriminator:
       propertyName: action
   outputSchema:
@@ -274,204 +305,297 @@ p1_tv:
       - properties:
           action:
             const: list_devices
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           devices:
             type: array
             items:
               $ref: '#/$defs/TvDevice'
+            description: Devices.
           message:
             type: string
-        required: [action, success, devices]
+            description: Message.
+        required: [ action, success, devices ]
+        additionalProperties: false
       - properties:
           action:
             const: list_tvs
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           tvs:
             type: array
             items:
               $ref: '#/$defs/TvInfo'
+            description: Tvs.
           message:
             type: string
-        required: [action, success, tvs]
+            description: Message.
+        required: [ action, success, tvs ]
+        additionalProperties: false
       - properties:
           action:
             const: connect
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           target:
             type: string
+            description: Target.
           output:
             type: string
+            description: Output.
           message:
             type: string
-        required: [action, success, target]
+            description: Message.
+        required: [ action, success, target ]
+        additionalProperties: false
       - properties:
           action:
             const: pair
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           target:
             type: string
+            description: Target.
           output:
             type: string
+            description: Output.
           message:
             type: string
-        required: [action, success, target]
+            description: Message.
+        required: [ action, success, target ]
+        additionalProperties: false
       - properties:
           action:
             const: launch_app
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           deviceId:
             type: string
+            description: Device ID.
           packageName:
             type: string
+            description: Package name.
           activity:
             type: string
+            description: Activity.
           message:
             type: string
-        required: [action, success, deviceId, packageName]
+            description: Message.
+        required: [ action, success, deviceId, packageName ]
+        additionalProperties: false
       - properties:
           action:
             const: keyevent
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           deviceId:
             type: string
+            description: Device ID.
           keycode:
             type: string
+            description: Keycode.
           message:
             type: string
-        required: [action, success, deviceId, keycode]
+            description: Message.
+        required: [ action, success, deviceId, keycode ]
+        additionalProperties: false
       - properties:
           action:
             const: type_text
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           deviceId:
             type: string
+            description: Device ID.
           text:
             type: string
+            description: Text.
           message:
             type: string
-        required: [action, success, deviceId, text]
+            description: Message.
+        required: [ action, success, deviceId, text ]
+        additionalProperties: false
       - properties:
           action:
             const: shell
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           deviceId:
             type: string
+            description: Device ID.
           command:
             type: string
+            description: Command.
           stdout:
             type: string
+            description: Stdout.
           stderr:
             type: string
+            description: Stderr.
           message:
             type: string
-        required: [action, success, deviceId, command]
+            description: Message.
+        required: [ action, success, deviceId, command ]
+        additionalProperties: false
       - properties:
           action:
             const: uidump
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           deviceId:
             type: string
+            description: Device ID.
           xml:
             type: string
+            description: Xml.
           localPath:
             type: string
+            description: Local path.
           stderr:
             type: string
-        required: [action, success, deviceId, xml]
+            description: Stderr.
+        required: [ action, success, deviceId, xml ]
+        additionalProperties: false
       - properties:
           action:
             const: run_script
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           deviceId:
             type: string
+            description: Device ID.
           results:
             type: array
             items:
               $ref: '#/$defs/TvScriptResult'
+            description: Results.
           message:
             type: string
-        required: [action, success, deviceId, results]
+            description: Message.
+        required: [ action, success, deviceId, results ]
+        additionalProperties: false
       - properties:
           action:
             const: wake
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           deviceId:
             type: string
+            description: Device ID.
           mac:
             type: string
+            description: Mac.
           message:
             type: string
-        required: [action, success]
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
       - properties:
           action:
             const: airplay_mirror
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           targetName:
             type: string
+            description: Target name.
           mode:
             type: string
+            description: Mode.
           message:
             type: string
+            description: Message.
           candidates:
             type: array
             items:
               type: string
+            description: Candidates.
           match:
             type: string
-        required: [action, success, targetName]
+            description: Match.
+        required: [ action, success, targetName ]
+        additionalProperties: false
       - properties:
           action:
             const: airplay_media
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           url:
             type: string
+            description: URL.
           targetName:
             type: string
+            description: Target name.
           message:
             type: string
+            description: Message.
           note:
             type: string
+            description: Note.
           candidates:
             type: array
             items:
               type: string
+            description: Candidates.
           match:
             type: string
-        required: [action, success, url]
+            description: Match.
+        required: [ action, success, url ]
+        additionalProperties: false
       - properties:
           action:
             const: continuous_play
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           deviceId:
             type: string
+            description: Device ID.
           mode:
             type: string
+            description: Mode.
           monitorId:
             type: string
             description: "Unique ID for this monitor instance."
           status:
             type: string
-            enum: [running, stopped, not_found]
+            enum: [ running, stopped, not_found ]
+            description: Status.
           packageName:
             type: string
+            description: Package name.
           appLink:
             type: string
+            description: App link.
           intervalMs:
             type: number
+            description: Interval ms.
           playCount:
             type: number
             description: "Number of times play was triggered."
@@ -483,7 +607,9 @@ p1_tv:
             description: "Number of times app was launched."
           message:
             type: string
-        required: [action, success, mode]
+            description: Message.
+        required: [ action, success, mode ]
+        additionalProperties: false
     discriminator:
       propertyName: action
   $defs:
@@ -492,72 +618,103 @@ p1_tv:
       properties:
         id:
           type: string
+          description: ID.
         platform:
           type: string
-          enum: [androidtv, roku, airplay]
+          enum: [ androidtv, roku, airplay ]
+          description: Platform.
         status:
           type: string
+          description: Status.
         ip:
           type: string
+          description: Ip.
         port:
           type: integer
+          description: Port.
         name:
           type: string
+          description: Name.
         mac:
           type: string
+          description: Mac.
         remoteAvailable:
           type: boolean
+          description: Remote available.
         remotePaired:
           type: boolean
+          description: Remote paired.
         remotePort:
           type: integer
+          description: Remote port.
         pairingPort:
           type: integer
+          description: Pairing port.
         airplayAvailable:
           type: boolean
+          description: Airplay available.
         airplayName:
           type: string
+          description: Airplay name.
         model:
           type: string
+          description: Model.
         product:
           type: string
+          description: Product.
         device:
           type: string
+          description: Device.
         transportId:
           type: string
-      required: [id, status, platform]
+          description: Transport ID.
+      required: [ id, status, platform ]
+      additionalProperties: false
     TvInfo:
       type: object
       properties:
         id:
           type: string
+          description: ID.
         platform:
           type: string
-          enum: [androidtv, roku, airplay]
+          enum: [ androidtv, roku, airplay ]
+          description: Platform.
         status:
           type: string
+          description: Status.
         adbEnabled:
           type: boolean
+          description: Adb enabled.
         ip:
           type: string
+          description: Ip.
         port:
           type: integer
+          description: Port.
         name:
           type: string
+          description: Name.
         mac:
           type: string
+          description: Mac.
         model:
           type: string
+          description: Model.
         product:
           type: string
+          description: Product.
         device:
           type: string
+          description: Device.
         transportId:
           type: string
+          description: Transport ID.
         appsInstalled:
           type: array
           items:
             type: string
+          description: Apps installed.
         appsDetailed:
           type: array
           items:
@@ -565,48 +722,71 @@ p1_tv:
             properties:
               id:
                 type: string
+                description: ID.
               name:
                 type: string
-            required: [id, name]
+                description: Name.
+            required: [ id, name ]
+            additionalProperties: false
+          description: Apps detailed.
         hasCrunchyroll:
           type: boolean
+          description: Has crunchyroll.
         remoteAvailable:
           type: boolean
+          description: Remote available.
         remotePaired:
           type: boolean
+          description: Remote paired.
         remotePort:
           type: integer
+          description: Remote port.
         pairingPort:
           type: integer
+          description: Pairing port.
         airplayAvailable:
           type: boolean
+          description: Airplay available.
         airplayName:
           type: string
-      required: [id, status, platform, adbEnabled]
+          description: Airplay name.
+      required: [ id, status, platform, adbEnabled ]
+      additionalProperties: false
     TvScriptStep:
       type: object
       properties:
         type:
           type: string
-          enum: [shell, keyevent, text, wait]
+          enum: [ shell, keyevent, text, wait ]
+          description: Type.
         value:
           type: string
+          description: Value.
         waitMs:
           type: number
-      required: [type]
+          description: Wait ms.
+      required: [ type ]
+      additionalProperties: false
     TvScriptResult:
       type: object
       properties:
         type:
           type: string
+          description: Type.
         value:
           type: string
+          description: Value.
         success:
           type: boolean
+          description: Success.
         stdout:
           type: string
+          description: Stdout.
         stderr:
           type: string
+          description: Stderr.
         error:
           type: string
-      required: [type, success]
+          description: Error.
+      required: [ type, success ]
+      additionalProperties: false

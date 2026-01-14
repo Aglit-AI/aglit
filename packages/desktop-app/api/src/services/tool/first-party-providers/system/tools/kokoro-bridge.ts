@@ -991,6 +991,10 @@ export function resolveVoiceAndLanguage(
 function preprocessText(text: string): string {
   let processed = text;
 
+  // Remove namespaced markers: ${action:typing}, ${emotion:happy}, ${knowledge:weather}, etc.
+  // Pattern: ${namespace:value} or ${namespace:value:option} or ${namespace:value || 'fallback'}
+  processed = processed.replace(/\$\{(\w+):(\w+)(?::([^}|]+))?(?:\s*\|\|\s*['"][^"']+['"])?\}/g, '');
+
   // Remove markdown formatting that doesn't translate to speech
   processed = processed.replace(/\*\*([^*]+)\*\*/g, '$1'); // **bold**
   processed = processed.replace(/\*([^*]+)\*/g, '$1'); // *italic*
@@ -1676,6 +1680,7 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
 
     // Try Swift MLX first (5x faster than ONNX on Apple Silicon)
     if (isMLXAvailable()) {
+      console.log(`🔊 [KokoroBridge] Attempting MLX TTS with voice=${voice}, speed=${speed}, lang=${lang}`);
       const mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
       if (mlxResult) {
         console.log(
@@ -1683,6 +1688,7 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
         );
         return { outputPath: mlxResult.outputPath };
       }
+      console.log(`🔊 [KokoroBridge] MLX failed, falling back to Python/ONNX`);
       // MLX failed, fall through to Python/ONNX
     }
 

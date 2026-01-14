@@ -823,6 +823,7 @@ export class AgentManagementService {
       console.warn(`🔄 [AgentManagement] Reloading agents from disk (${reason})`);
     }
     this.agentsReloadInFlight = this.loadAgentsFromDisk()
+      .then(() => this.ensureSystemAgentUpToDate(true))
       .catch(error => {
         console.warn('⚠️ [AgentManagement] Reload from disk failed:', error);
       })
@@ -837,7 +838,7 @@ export class AgentManagementService {
    * Ensure the packaged system agent (root-agent) is refreshed when its version increases.
    * This prevents stale local copies from ignoring prompt/example changes after app updates.
    */
-  private async ensureSystemAgentUpToDate(): Promise<void> {
+  private async ensureSystemAgentUpToDate(forceRefresh: boolean = false): Promise<void> {
     const defaultRootAgent = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
     if (!defaultRootAgent) {
       return;
@@ -856,7 +857,7 @@ export class AgentManagementService {
     const storedVersion = storedRootAgent.version ?? 1;
     const packagedVersion = defaultRootAgent.version ?? 1;
 
-    if (storedVersion < packagedVersion) {
+    if (storedVersion < packagedVersion || forceRefresh) {
       // Preserve user overrides (remote access config, etc.)
       const preservedFields = {
         remoteMcpEnabled: storedRootAgent.remoteMcpEnabled,
@@ -895,8 +896,11 @@ export class AgentManagementService {
 
       this.userCreatedAgents.set(ROOT_AGENT_ID, mergedAgent);
       await this.saveAgentsToDisk();
+      const refreshReason = forceRefresh
+        ? 'refresh'
+        : `v${storedVersion} -> v${packagedVersion}`;
       console.log(
-        `🪄 [AgentManagement] Refreshed root-agent from packaged defaults (v${storedVersion} -> v${packagedVersion}), preserved user overrides`
+        `🪄 [AgentManagement] Refreshed root-agent from packaged defaults (${refreshReason}), preserved user overrides`
       );
     }
   }
@@ -1525,7 +1529,7 @@ export class AgentManagementService {
     // injecting all first-party tools. This allows the root agent to use
     // meta-tools (list, get, execute, finalize) for dynamic tool discovery.
     const existingToolIds = agentWithExampleTags.toolIds;
-    if (Array.isArray(existingToolIds) && existingToolIds.length > 0) {
+    if (Array.isArray(existingToolIds)) {
       return agentWithExampleTags;
     }
 

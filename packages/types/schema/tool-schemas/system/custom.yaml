@@ -7,67 +7,70 @@
 
 p1_custom:
   displayName: Custom Tool
-  description: "Execute custom tools"
+  description: "Execute custom tools."
 
   inputSchema:
     $defs:
       DescribeInput:
         type: object
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: describe
-            description: "Get descriptions of available custom tools"
+            description: "Get descriptions of available custom tools."
           category:
             type: string
-            description: "Optional category filter (e.g., \\\"Browser\\\", \\\"App\\\","
+            description: "Optional category filter."
           search:
             type: string
-            description: "Search tools by name or description"
+            description: "Search tools by name or description."
           limit:
             type: number
             default: 15
             minimum: 1
             maximum: 100
-            description: "Maximum number of tools to return"
+            description: "Maximum number of tools to return."
           offset:
             type: number
             default: 0
             minimum: 0
-            description: "Number of tools to skip for"
+            description: "Number of tools to skip for."
           verbose:
             type: boolean
             default: false
-            description: "Include full input/output schemas in descriptions"
+            description: "Include full input/output schemas in descriptions."
+        additionalProperties: false
 
       InvokeInput:
         type: object
-        required: [action, x_aglit_tool_name]
+        required: [ action, x_aglit_tool_name ]
         properties:
           action:
             type: string
             const: invoke
-            description: "Execute a custom tool"
+            description: "Execute a custom tool."
           x_aglit_tool_name:
             type: string
-            description: "The custom tool ID to invoke"
+            description: "The custom tool ID to invoke."
           payload:
             type: object
             additionalProperties: true
-            description: "Arguments to pass to the custom"
+            description: "Arguments to pass to the custom."
+        additionalProperties: false
 
       GetSchemaInput:
         type: object
-        required: [action, x_aglit_tool_name]
+        required: [ action, x_aglit_tool_name ]
         properties:
           action:
             type: string
             const: get_schema
-            description: "Get the full schema for a"
+            description: "Get the full schema for a."
           x_aglit_tool_name:
             type: string
-            description: "The custom tool ID to get"
+            description: "The custom tool ID to get."
+        additionalProperties: false
 
     oneOf:
       - $ref: '#/$defs/DescribeInput'
@@ -84,155 +87,188 @@ p1_custom:
     $defs:
       ParameterInfoDef:
         type: object
-        required: [name, type, required]
+        required: [ name, type, required ]
         properties:
           name:
             type: string
-            description: "Parameter name"
+            description: "Parameter name."
           type:
             type: string
-            description: "Parameter type (string, number, object, etc.)"
+            description: "Parameter type (string, number, object, etc.)."
           description:
             type: string
-            description: "Parameter description"
+            description: "Parameter description."
           required:
             type: boolean
-            description: "Whether the parameter is required"
+            description: "Whether the parameter is required."
           enum:
             type: array
             items:
               type: string
-            description: "Allowed values if parameter is an"
+            description: "Allowed values if parameter is an."
+        additionalProperties: false
 
       ToolDescriptionDef:
         type: object
-        required: [id, name, description]
+        required: [ id, name, description ]
         properties:
           id:
             type: string
-            description: "Tool ID (e.g., \\\"custom_spotify\\\")"
+            description: "Tool ID (e.g., \"custom_spotify\")."
           name:
             type: string
-            description: "Display name"
+            description: "Display name."
           description:
             type: string
-            description: "Tool description"
+            description: "Tool description."
           categories:
             type: array
             items:
               type: string
+            description: Categories.
           actions:
             type: array
             items:
               type: string
-            description: "Available actions if tool uses action"
+            description: "Available actions if tool uses action."
           parameters:
             type: array
             items:
               $ref: '#/$defs/ParameterInfoDef'
-            description: "Tool parameters extracted from input schema"
+            description: "Tool parameters extracted from input schema."
           sampleUtterances:
             type: array
             items:
               type: string
+            description: Sample utterances.
           inputSchema:
             type: object
             additionalProperties: true
-            description: "Only included if verbose=true"
+            description: "Only included if verbose=true."
           outputSchema:
             type: object
             additionalProperties: true
-            description: "Only included if verbose=true"
+            description: "Only included if verbose=true."
+        additionalProperties: false
 
       DescribeOutput:
         type: object
-        required: [action, success, tools, description, totalCount, limit, offset, hasMore]
+        required:
+          [
+            action,
+            success,
+            tools,
+            description,
+            totalCount,
+            limit,
+            offset,
+            hasMore
+          ]
         properties:
           action:
             type: string
             const: describe
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           description:
             type: string
-            description: "Human-readable description of tools (with pagination"
+            description: "Human-readable description of tools."
           tools:
             type: array
             items:
               $ref: '#/$defs/ToolDescriptionDef'
-            description: "Paginated list of tools (sorted by"
+            description: "Paginated list of tools."
           totalCount:
             type: number
-            description: "Total number of custom tools matching"
+            description: "Total number of custom tools matching."
           limit:
             type: number
-            description: "Number of tools requested per page"
+            description: "Number of tools requested per page."
           offset:
             type: number
-            description: "Number of tools skipped (for pagination)"
+            description: "Number of tools skipped."
           hasMore:
             type: boolean
-            description: "Whether there are more tools available"
+            description: "Whether there are more tools available."
+        additionalProperties: false
 
       InvokeOutput:
         type: object
-        required: [action, success, toolId]
+        required: [ action, success, toolId ]
         properties:
           action:
             type: string
             const: invoke
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           toolId:
             type: string
-            description: "The tool that was invoked"
+            description: "The tool that was invoked."
           result:
             type: object
             additionalProperties: true
-            description: "The result from the custom tool"
+            description: "The result from the custom tool."
           error:
             type: string
-            description: "Error message if execution failed"
+            description: "Error message if execution failed."
+        additionalProperties: false
 
       GetSchemaOutput:
         type: object
-        required: [action, success, toolId]
+        required: [ action, success, toolId ]
         properties:
           action:
             type: string
             const: get_schema
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           toolId:
             type: string
+            description: Tool ID.
           name:
             type: string
+            description: Name.
           description:
             type: string
+            description: Description.
           inputSchema:
             type: object
             additionalProperties: true
+            description: Input schema.
           outputSchema:
             type: object
             additionalProperties: true
+            description: Output schema.
           sampleUtterances:
             type: array
             items:
               type: string
+            description: Sample utterances.
+        additionalProperties: false
 
       ErrorOutput:
         type: object
-        required: [success, error]
+        required: [ success, error ]
         properties:
           success:
             type: boolean
             const: false
+            description: Success.
           error:
             type: string
+            description: Error.
           action:
             type: string
+            description: Action to perform.
+        additionalProperties: false
 
     oneOf:
       - $ref: '#/$defs/DescribeOutput'

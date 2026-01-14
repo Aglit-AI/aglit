@@ -1,44 +1,47 @@
 p1_printers:
   displayName: Printers
-  description: "List printers and submit print jobs"
-  categories: [Printers, Devices]
+  description: "List printers and submit print jobs."
+  categories: [ Printers, Devices ]
   inputSchema:
     type: object
     oneOf:
       - properties:
           action:
             const: list_printers
+            description: Action to perform.
           includeOffline:
             type: boolean
             description: "Include offline/paused printers in the results."
-        required: [action]
+        required: [ action ]
+        additionalProperties: false
       - properties:
           action:
             const: print
+            description: Action to perform.
           printerId:
             type: string
-            description: "Target printer name/id"
+            description: "Target printer name/id."
           filePath:
             type: string
             description: "Path to the file to print."
           jobName:
             type: string
-            description: "Optional job name for the print"
+            description: "Optional job name for the print."
           copies:
             type: integer
             minimum: 1
             description: "Number of copies to print."
           duplex:
             type: string
-            enum: [none, long-edge, short-edge]
+            enum: [ none, long-edge, short-edge ]
             description: "Duplex mode for double-sided printing."
           color:
             type: string
-            enum: [color, mono]
+            enum: [ color, mono ]
             description: "Color or monochrome mode."
           quality:
             type: string
-            enum: [draft, normal, high]
+            enum: [ draft, normal, high ]
             description: "Print quality preset."
           dpi:
             type: integer
@@ -49,7 +52,7 @@ p1_printers:
             description: "Paper size name (e.g., Letter, A4)."
           orientation:
             type: string
-            enum: [portrait, landscape]
+            enum: [ portrait, landscape ]
             description: "Page orientation."
           collate:
             type: boolean
@@ -65,7 +68,8 @@ p1_printers:
             description: "Additional platform-specific print options."
             additionalProperties:
               type: string
-        required: [action, filePath]
+        required: [ action, filePath ]
+        additionalProperties: false
     discriminator:
       propertyName: action
   outputSchema:
@@ -74,59 +78,85 @@ p1_printers:
       - properties:
           action:
             const: list_printers
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           printers:
             type: array
             items:
               $ref: '#/$defs/PrinterDevice'
+            description: Printers.
           defaultPrinterId:
             type: string
+            description: Default printer ID.
           message:
             type: string
-        required: [action, success, printers]
+            description: Message.
+        required: [ action, success, printers ]
+        additionalProperties: false
       - properties:
           action:
             const: print
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           printerId:
             type: string
+            description: Printer ID.
           jobId:
             type: string
+            description: Job ID.
           warnings:
             type: array
             items:
               type: string
+            description: Warnings.
           message:
             type: string
-        required: [action, success]
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
   $defs:
     PrinterDevice:
       type: object
       properties:
         id:
           type: string
+          description: ID.
         name:
           type: string
+          description: Name.
         status:
           type: string
+          description: Status.
         isDefault:
           type: boolean
+          description: Is default.
         driver:
           type: string
+          description: Driver.
         location:
           type: string
+          description: Location.
         uri:
           type: string
+          description: Uri.
         port:
           type: string
+          description: Port.
         shared:
           type: boolean
+          description: Shared.
         online:
           type: boolean
+          description: Online.
         makeAndModel:
           type: string
+          description: Make and model.
         platform:
           type: string
-      required: [id, name]
+          description: Platform.
+      required: [ id, name ]
+      additionalProperties: false

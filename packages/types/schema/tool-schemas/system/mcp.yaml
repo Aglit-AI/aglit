@@ -7,7 +7,7 @@
 
 p1_mcp:
   displayName: MCP
-  description: "Manage MCP (Model Context Protocol) servers"
+  description: "Manage MCP (Model Context Protocol) servers."
 
   inputSchema:
     $defs:
@@ -19,156 +19,182 @@ p1_mcp:
         properties:
           provider:
             type: string
-            enum: [codex, claude]
+            enum: [ codex, claude ]
+            description: Provider.
           command:
             type: string
+            description: Command.
           args:
             type: array
             items:
               type: string
+            description: Args.
           env:
             type: object
             additionalProperties:
               type: string
+            description: Env.
           projectPath:
             type: string
+            description: Project path.
+        additionalProperties: false
 
       # -------------------------------------------------------------------------
       # Input Variants (discriminated by 'action')
       # -------------------------------------------------------------------------
       SearchInput:
         type: object
-        required: [action, query]
+        required: [ action, query ]
         properties:
           action:
             type: string
             const: search
+            description: Action to perform.
           query:
             type: string
-            description: "Search query for servers"
+            description: "Search query for servers."
           registry:
             type: string
-            enum: [all, claude, rube, github]
-            description: "Registry to search"
+            enum: [ all, claude, rube, github ]
+            description: "Registry to search."
           limit:
             type: number
-            description: "Maximum number of results"
+            description: "Maximum number of results."
+        additionalProperties: false
 
       IntegrateInput:
         type: object
-        required: [action, url]
+        required: [ action, url ]
         properties:
           action:
             type: string
             const: integrate
+            description: Action to perform.
           name:
             type: string
-            description: "Friendly name for the MCP server"
+            description: "Friendly name for the MCP server."
           url:
             type: string
-            description: "Base URL of the MCP server"
+            description: "Base URL of the MCP server."
           description:
             type: string
-            description: "Optional description"
+            description: "Optional description."
           connectionType:
             type: string
-            enum: [http, sse, streamable-http, stdio]
-            description: "Connection type"
+            enum: [ http, sse, streamable-http, stdio ]
+            description: "Connection type."
+        additionalProperties: false
 
       ListInput:
         type: object
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: list
+            description: Action to perform.
+        additionalProperties: false
 
       GetInput:
         type: object
-        required: [action, providerId]
+        required: [ action, providerId ]
         properties:
           action:
             type: string
             const: get
+            description: Action to perform.
           providerId:
             type: string
-            description: "Provider ID to retrieve"
+            description: "Provider ID to retrieve."
+        additionalProperties: false
 
       CreateInput:
         type: object
-        required: [action, name]
+        required: [ action, name ]
         properties:
           action:
             type: string
             const: create
+            description: Action to perform.
           name:
             type: string
-            description: "Name for the provider"
+            description: "Name for the provider."
           url:
             type: string
-            description: "URL for HTTP-based providers"
+            description: "URL for HTTP-based providers."
           description:
             type: string
-            description: "Optional description"
+            description: "Optional description."
           connectionType:
             type: string
-            enum: [http, sse, streamable-http, stdio]
-            description: "Connection type"
+            enum: [ http, sse, streamable-http, stdio ]
+            description: "Connection type."
           cliConfig:
             $ref: '#/$defs/CliConfigDef'
-            description: "CLI config for stdio providers"
+            description: "CLI config for stdio providers."
+        additionalProperties: false
 
       DeleteInput:
         type: object
-        required: [action, providerId]
+        required: [ action, providerId ]
         properties:
           action:
             type: string
             const: delete
+            description: Action to perform.
           providerId:
             type: string
-            description: "Provider ID to delete"
+            description: "Provider ID to delete."
+        additionalProperties: false
 
       StatusInput:
         type: object
-        required: [action, providerId]
+        required: [ action, providerId ]
         properties:
           action:
             type: string
             const: status
+            description: Action to perform.
           providerId:
             type: string
-            description: "Provider ID to test connection"
+            description: "Provider ID to test connection."
+        additionalProperties: false
 
       StatusSummaryInput:
         type: object
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: status_summary
+            description: Action to perform.
+        additionalProperties: false
 
       OauthInput:
         type: object
-        required: [action, providerId]
+        required: [ action, providerId ]
         properties:
           action:
             type: string
             const: oauth
+            description: Action to perform.
           providerId:
             type: string
-            description: "Provider ID to start OAuth for"
+            description: "Provider ID to start OAuth for."
+        additionalProperties: false
 
       ReconnectInput:
         type: object
-        required: [action, providerId]
+        required: [ action, providerId ]
         properties:
           action:
             type: string
             const: reconnect
+            description: Action to perform.
           providerId:
             type: string
-            description: "Provider ID to reconnect"
+            description: "Provider ID to reconnect."
+        additionalProperties: false
 
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
@@ -208,111 +234,153 @@ p1_mcp:
         properties:
           name:
             type: string
+            description: Name.
           url:
             type: string
+            description: URL.
           description:
             type: string
+            description: Description.
           source:
             type: string
+            description: Source.
           connectionType:
             type: string
+            description: Connection type.
           requiresAuth:
             type: boolean
+            description: Requires auth.
           categories:
             type: array
             items:
               type: string
+            description: Categories.
+        additionalProperties: false
 
       McpToolDef:
         type: object
         properties:
           name:
             type: string
+            description: Name.
           description:
             type: string
+            description: Description.
+        additionalProperties: false
 
       CliConfigDef:
         type: object
         properties:
           provider:
             type: string
-            enum: [codex, claude]
+            enum: [ codex, claude ]
+            description: Provider.
           command:
             type: string
+            description: Command.
           args:
             type: array
             items:
               type: string
+            description: Args.
           env:
             type: object
             additionalProperties:
               type: string
+            description: Env.
           projectPath:
             type: string
+            description: Project path.
+        additionalProperties: false
 
       McpProviderDef:
         type: object
-        required: [id, name, requiresAuth, status]
+        required: [ id, name, requiresAuth, status ]
         properties:
           id:
             type: string
+            description: ID.
           name:
             type: string
+            description: Name.
           description:
             type: string
+            description: Description.
           url:
             type: string
+            description: URL.
           version:
             type: string
+            description: Version.
           status:
             type: string
-            enum: [connected, disconnected, error, authenticating]
+            enum: [ connected, disconnected, error, authenticating ]
+            description: Status.
           requiresAuth:
             type: boolean
+            description: Requires auth.
           authType:
             type: string
-            enum: [oauth, api_key, basic, none]
+            enum: [ oauth, api_key, basic, none ]
+            description: Auth type.
           lastConnected:
             type: string
+            description: Last connected.
           errorMessage:
             type: string
+            description: Error message.
           capabilities:
             type: array
             items:
               type: string
+            description: Capabilities.
           connectionType:
             type: string
-            enum: [http, sse, streamable-http, stdio]
+            enum: [ http, sse, streamable-http, stdio ]
+            description: Connection type.
           tools:
             type: array
             items:
               $ref: '#/$defs/McpToolDef'
+            description: Tools.
           cliConfig:
             $ref: '#/$defs/CliConfigDef'
+            description: Cli config.
           source:
             type: string
+            description: Source.
+        additionalProperties: false
 
       McpStatusSummaryDef:
         type: object
         properties:
           total:
             type: number
+            description: Total.
           connected:
             type: number
+            description: Connected.
           disconnected:
             type: number
+            description: Disconnected.
           errors:
             type: number
+            description: Errors.
           authenticating:
             type: number
+            description: Authenticating.
+        additionalProperties: false
 
       McpConnectionStatusDef:
         type: object
         properties:
           status:
             type: string
+            description: Status.
           message:
             type: string
+            description: Message.
+        additionalProperties: false
 
       # -------------------------------------------------------------------------
       # Output Variants
@@ -320,198 +388,232 @@ p1_mcp:
       # -------------------------------------------------------------------------
       SearchOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
             const: search
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           servers:
             type: array
             items:
               $ref: '#/$defs/McpServerSearchResult'
-            description: "List of MCP servers found"
+            description: "List of MCP servers found."
           totalResults:
             type: number
-            description: "Total results found"
+            description: "Total results found."
           searchQuery:
             type: string
-            description: "Search query used"
+            description: "Search query used."
+        additionalProperties: false
 
       IntegrateOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
             const: integrate
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           providerId:
             type: string
-            description: "ID of the registered provider"
+            description: "ID of the registered provider."
           status:
             type: string
-            enum: [connected, authenticating, disconnected, error]
-            description: "Connection status"
+            enum: [ connected, authenticating, disconnected, error ]
+            description: "Connection status."
           requiresAuth:
             type: boolean
-            description: "Whether OAuth is required"
+            description: "Whether OAuth is required."
           toolsDiscovered:
             type: number
-            description: "Number of tools discovered"
+            description: "Number of tools discovered."
           tools:
             type: array
             items:
               $ref: '#/$defs/McpToolDef'
-            description: "Available tools"
+            description: "Available tools."
           errorMessage:
             type: string
-            description: "Error message if failed"
+            description: "Error message if failed."
           oauthUrl:
             type: string
-            description: "OAuth URL if auth required"
+            description: "OAuth URL if auth required."
+        additionalProperties: false
 
       ListOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
             const: list
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           providers:
             type: array
             items:
               $ref: '#/$defs/McpProviderDef'
-            description: "List of MCP providers"
+            description: "List of MCP providers."
           total:
             type: number
-            description: "Total count"
+            description: "Total count."
+        additionalProperties: false
 
       GetOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
             const: get
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           provider:
             $ref: '#/$defs/McpProviderDef'
-            description: "Provider details"
+            description: "Provider details."
+        additionalProperties: false
 
       CreateOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
             const: create
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           provider:
             $ref: '#/$defs/McpProviderDef'
-            description: "Created provider"
+            description: "Created provider."
+        additionalProperties: false
 
       DeleteOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
             const: delete
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           providerId:
             type: string
-            description: "Deleted provider ID"
+            description: "Deleted provider ID."
+        additionalProperties: false
 
       StatusOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
             const: status
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           providerId:
             type: string
-            description: "Provider ID tested"
+            description: "Provider ID tested."
           connectionStatus:
             $ref: '#/$defs/McpConnectionStatusDef'
-            description: "Connection test result"
+            description: "Connection test result."
+        additionalProperties: false
 
       StatusSummaryOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
             const: status_summary
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           summary:
             $ref: '#/$defs/McpStatusSummaryDef'
-            description: "Provider status summary"
+            description: "Provider status summary."
+        additionalProperties: false
 
       OauthOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
             const: oauth
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           providerId:
             type: string
-            description: "Provider ID"
+            description: "Provider ID."
           authUrl:
             type: string
-            description: "OAuth URL to open"
+            description: "OAuth URL to open."
+        additionalProperties: false
 
       ReconnectOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
             const: reconnect
+            description: Action to perform.
           success:
             type: boolean
             const: true
+            description: Success.
           provider:
             $ref: '#/$defs/McpProviderDef'
-            description: "Reconnected provider"
+            description: "Reconnected provider."
+        additionalProperties: false
 
       ErrorOutput:
         type: object
-        required: [success, action]
+        required: [ success, action ]
         properties:
           action:
             type: string
-            description: "The action that failed"
+            description: "The action that failed."
           success:
             type: boolean
             const: false
+            description: Success.
           error:
             type: string
+            description: Error.
           message:
             type: string
+            description: Message.
+        additionalProperties: false
 
     # ---------------------------------------------------------------------------
     # Output Schema (oneOf with discriminator)

@@ -10,41 +10,44 @@
 
 p1_remote:
   displayName: Remote MCP
-  description: "Remote MCP session utilities"
+  description: "Remote MCP session utilities."
   inputSchema:
     type: object
     oneOf:
       - type: object
         additionalProperties: false
-        required: [action, type, message]
+        required: [ action, type, message ]
         properties:
           action:
             type: string
             const: copy_message
+            description: Action to perform.
           type:
             type: string
-            enum: [assistant_response, user_message]
-            description: "Type of message to copy"
+            enum: [ assistant_response, user_message ]
+            description: "Type of message to copy."
           message:
             type: string
-            description: "The message content to copy to"
+            description: "The message content to copy to."
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: stop_session
+            description: Action to perform.
           sessionId:
             type: string
-            description: "Session ID to stop (optional, uses"
+            description: "Session ID to stop."
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: get_system_prompt
+            description: Action to perform.
     discriminator:
       propertyName: action
   outputSchema:
@@ -55,34 +58,48 @@ p1_remote:
           action:
             type: string
             const: copy_message
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           type:
             type: string
+            description: Type.
           message:
             type: string
-        required: [action, success]
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
       - type: object
         properties:
           action:
             type: string
             const: stop_session
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           sessionId:
             type: string
+            description: Session ID.
           message:
             type: string
-        required: [action, success]
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
       - type: object
         properties:
           action:
             type: string
             const: get_system_prompt
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           prompt:
             type: string
-        required: [action, success, prompt]
+            description: Prompt.
+        required: [ action, success, prompt ]
+        additionalProperties: false
     discriminator:
       propertyName: action

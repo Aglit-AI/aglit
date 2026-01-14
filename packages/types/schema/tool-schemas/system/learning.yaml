@@ -4,30 +4,38 @@
 
 p1_system_get_learning_proposals:
   displayName: Get Learning Proposals
-  description: "Return pending learning proposals for agents"
+  description: "Return pending learning proposals for agents."
   inputSchema:
     type: object
     additionalProperties: false
     properties: {}
   outputSchema:
     type: object
-    required: [success, proposals]
+    required: [ success, proposals ]
     properties:
       success:
         type: boolean
+        description: Success.
       proposals:
         type: object
-        required: [agents, tools]
+        required: [ agents, tools ]
         properties:
           agents:
             type: array
             items:
               type: object
+            description: Agents.
           tools:
             type: array
             items:
               type: object
+            description: Tools.
           updatedAt:
             type: string
+            description: Updated at.
+        description: Proposals.
+        additionalProperties: false
       error:
         type: string
+        description: Error.
+    additionalProperties: false

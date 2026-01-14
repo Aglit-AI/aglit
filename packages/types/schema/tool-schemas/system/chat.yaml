@@ -7,327 +7,362 @@
 
 p1_chat:
   displayName: Chat
-  description: "Chat + history actions: send/queue/view/list/get/search/rename/delete/config/publish."
+  description: "Chat + history actions:..."
   inputSchema:
     type: object
     oneOf:
       - type: object
         additionalProperties: false
-        required: [action, message, agent_id]
+        required: [ action, message, agent_id ]
         properties:
           action:
             type: string
             const: send_message
+            description: Action to perform.
           message:
             type: string
-            description: "Message text"
+            description: "Message text."
           attachments:
             type: array
-            description: "Attachments"
+            description: "Attachments."
             items:
               type: object
               properties:
                 path:
                   type: string
-                  description: "Local path"
+                  description: "Local path."
                 label:
                   type: string
-                  description: "Label"
-              required: [path]
+                  description: "Label."
+              required: [ path ]
+              additionalProperties: false
           image_attachment:
             type: object
-            description: "Image attachment"
+            description: "Image attachment."
             properties:
               path:
                 type: string
-                description: "Local path"
+                description: "Local path."
               mime_type:
                 type: string
-                description: "MIME type"
+                description: "MIME type."
+            additionalProperties: false
           agent_id:
             type: string
-            description: "Agent id"
+            description: "Agent id."
           session_id:
             type: string
-            description: "Session id (omit for new)"
+            description: "Session id (omit for new)."
           provider:
             type: string
-            description: "Provider override"
+            description: "Provider override."
           context:
             type: string
-            description: "Hidden context"
+            description: "Hidden context."
           enable_agent_mode:
             type: boolean
-            description: "Enable agent mode"
+            description: "Enable agent mode."
           history_limit:
             type: number
-            description: "History entries"
+            description: "History entries."
           await_response:
             type: boolean
-            description: "Wait for response"
+            description: "Wait for response."
           await_final_message:
             type: boolean
-            description: "Wait for finalize_message"
+            description: "Wait for finalize_message."
           hidden:
             type: boolean
-            description: "Hidden mode"
+            description: "Hidden mode."
       - type: object
         additionalProperties: false
-        required: [action, agent_id, audio_path]
+        required: [ action, agent_id, audio_path ]
         properties:
           action:
             type: string
             const: send_message
+            description: Action to perform.
           audio_path:
             type: string
-            description: "Local WAV path"
+            description: "Local WAV path."
           wake_word:
             type: string
-            description: "Expected wake word"
+            description: "Expected wake word."
           record_conversation_audio:
             type: boolean
-            description: "Record assistant audio"
+            description: "Record assistant audio."
           include_input_audio:
             type: boolean
-            description: "Include input audio"
+            description: "Include input audio."
           simulate_realtime:
             type: boolean
-            description: "Stream in real time"
+            description: "Stream in real time."
           agent_id:
             type: string
-            description: "Agent id"
+            description: "Agent id."
           session_id:
             type: string
-            description: "Session id (omit for new)"
+            description: "Session id (omit for new)."
           provider:
             type: string
-            description: "Provider override"
+            description: "Provider override."
           context:
             type: string
-            description: "Hidden context"
+            description: "Hidden context."
           enable_agent_mode:
             type: boolean
-            description: "Enable agent mode"
+            description: "Enable agent mode."
           await_response:
             type: boolean
-            description: "Wait for response"
+            description: "Wait for response."
           await_final_message:
             type: boolean
-            description: "Wait for finalize_message"
+            description: "Wait for finalize_message."
       - type: object
         additionalProperties: false
-        required: [action, session_id, message]
+        required: [ action, session_id, message ]
         properties:
           action:
             type: string
             const: queue_message
+            description: Action to perform.
           session_id:
             type: string
-            description: "Session id"
+            description: "Session id."
           message:
             type: string
-            description: "Message to queue"
+            description: "Message to queue."
       - type: object
         additionalProperties: false
-        required: [action, session_id]
+        required: [ action, session_id ]
         properties:
           action:
             type: string
             const: view
+            description: Action to perform.
           session_id:
             type: string
-            description: "Session id"
+            description: "Session id."
           limit:
             type: number
-            description: "Max entries"
+            description: "Max entries."
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: list
+            description: Action to perform.
           agentId:
             type: string
-            description: "Agent id filter"
+            description: "Agent id filter."
           limit:
             type: number
-            description: "Max results"
+            description: "Max results."
           includeHidden:
             type: boolean
-            description: "Include hidden/ephemeral sessions"
+            description: "Include hidden/ephemeral sessions."
       - type: object
         additionalProperties: false
-        required: [action, sessionId, agentId]
+        required: [ action, sessionId, agentId ]
         properties:
           action:
             type: string
             const: get
+            description: Action to perform.
           sessionId:
             type: string
+            description: Session ID.
           agentId:
             type: string
+            description: Agent ID.
       - type: object
         additionalProperties: false
-        required: [action, query]
+        required: [ action, query ]
         properties:
           action:
             type: string
             const: search
+            description: Action to perform.
           query:
             type: string
+            description: Query.
           limit:
             type: number
+            description: Limit.
       - type: object
         additionalProperties: false
-        required: [action, sessionId, agentId, title]
+        required: [ action, sessionId, agentId, title ]
         properties:
           action:
             type: string
             const: rename
+            description: Action to perform.
           sessionId:
             type: string
+            description: Session ID.
           agentId:
             type: string
+            description: Agent ID.
           title:
             type: string
+            description: Title.
       - type: object
         additionalProperties: false
-        required: [action, sessionId, agentId]
+        required: [ action, sessionId, agentId ]
         properties:
           action:
             type: string
             const: delete
+            description: Action to perform.
           sessionId:
             type: string
+            description: Session ID.
           agentId:
             type: string
+            description: Agent ID.
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: delete_all
+            description: Action to perform.
       - type: object
         additionalProperties: false
-        required: [action]
+        required: [ action ]
         properties:
           action:
             type: string
             const: refresh
+            description: Action to perform.
           agentId:
             type: string
+            description: Agent ID.
           sessionId:
             type: string
+            description: Session ID.
       - type: object
         additionalProperties: false
-        required: [action, sessionId, agentId]
+        required: [ action, sessionId, agentId ]
         properties:
           action:
             type: string
             const: errors
+            description: Action to perform.
           sessionId:
             type: string
+            description: Session ID.
           agentId:
             type: string
+            description: Agent ID.
       - type: object
         additionalProperties: false
-        required: [action, sessionId, agentId, autoApproveTools]
+        required: [ action, sessionId, agentId, autoApproveTools ]
         properties:
           action:
             type: string
             const: set_agent_mode
+            description: Action to perform.
           sessionId:
             type: string
-            description: "Session id"
+            description: "Session id."
           agentId:
             type: string
-            description: "Agent id"
+            description: "Agent id."
           autoApproveTools:
             type: boolean
-            description: "Auto-approve tools"
+            description: "Auto-approve tools."
       - type: object
         additionalProperties: false
-        required: [action, sessionId, agentId, voiceMode]
+        required: [ action, sessionId, agentId, voiceMode ]
         properties:
           action:
             type: string
             const: set_voice_mode
+            description: Action to perform.
           sessionId:
             type: string
-            description: "Session id"
+            description: "Session id."
           agentId:
             type: string
-            description: "Agent id"
+            description: "Agent id."
           voiceMode:
             type: boolean
-            description: "Enable voice mode"
+            description: "Enable voice mode."
       - type: object
         additionalProperties: false
-        required: [action, sessionId, agentId, providerSettings]
+        required: [ action, sessionId, agentId, providerSettings ]
         properties:
           action:
             type: string
             const: set_provider_settings
+            description: Action to perform.
           sessionId:
             type: string
-            description: "Session id"
+            description: "Session id."
           agentId:
             type: string
-            description: "Agent id"
+            description: "Agent id."
           providerSettings:
             $ref: '#/$defs/ProviderSettings'
+            description: Provider settings.
       - type: object
         additionalProperties: false
-        required: [action, agentId]
+        required: [ action, agentId ]
         properties:
           action:
             type: string
             const: get_config
+            description: Action to perform.
           agentId:
             type: string
-            description: "Agent id"
+            description: "Agent id."
       - type: object
         additionalProperties: false
-        required: [action, agentId]
+        required: [ action, agentId ]
         properties:
           action:
             type: string
             const: update_config
+            description: Action to perform.
           agentId:
             type: string
-            description: "Agent id"
+            description: "Agent id."
           preferences:
             type: object
             additionalProperties: true
-            description: "Chat preferences"
+            description: "Chat preferences."
           requireApiKey:
             type: boolean
-            description: "Require API key"
+            description: "Require API key."
           customThemeCss:
             type: string
-            description: "Theme CSS"
+            description: "Theme CSS."
       - type: object
         additionalProperties: false
-        required: [action, agentId]
+        required: [ action, agentId ]
         properties:
           action:
             type: string
             const: publish
+            description: Action to perform.
           agentId:
             type: string
-            description: "Agent id"
+            description: "Agent id."
       - type: object
         additionalProperties: false
-        required: [action, agentId]
+        required: [ action, agentId ]
         properties:
           action:
             type: string
             const: unpublish
+            description: Action to perform.
           agentId:
             type: string
-            description: "Agent id"
+            description: "Agent id."
     discriminator:
       propertyName: action
   outputSchema:
@@ -339,296 +374,374 @@ p1_chat:
           action:
             type: string
             const: send_message
+            description: Action to perform.
           content:
             type: array
-            description: "Result content"
+            description: "Result content."
             items:
               type: object
           isError:
             type: boolean
-            description: "Failed"
+            description: "Failed."
           _meta:
             type: object
-            description: "Session metadata"
-        required: [action, content, isError]
+            description: "Session metadata."
+        required: [ action, content, isError ]
+        additionalProperties: false
       # view output (MCP-style)
       - type: object
         properties:
           action:
             type: string
             const: view
+            description: Action to perform.
           content:
             type: array
-            description: "Result content"
+            description: "Result content."
             items:
               type: object
           isError:
             type: boolean
-            description: "Failed"
+            description: "Failed."
           _meta:
             type: object
-            description: "Session metadata"
-        required: [action, content, isError]
+            description: "Session metadata."
+        required: [ action, content, isError ]
+        additionalProperties: false
       # queue_message output
       - type: object
         additionalProperties: false
-        required: [action, success, sessionId]
+        required: [ action, success, sessionId ]
         properties:
           action:
             type: string
             const: queue_message
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           sessionId:
             type: string
+            description: Session ID.
           message:
             type: string
-            description: "Confirmation message"
+            description: "Confirmation message."
       # list output
       - type: object
         additionalProperties: false
-        required: [action, success, summaries, totalCount, lastScanTime]
+        required: [ action, success, summaries, totalCount, lastScanTime ]
         properties:
           action:
             type: string
             const: list
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           summaries:
             type: array
             items:
               $ref: '#/$defs/P1ChatConversationSummary'
+            description: Summaries.
           totalCount:
             type: number
+            description: Total count.
           lastScanTime:
             type: string
+            description: Last scan time.
       # get output
       - type: object
         additionalProperties: false
-        required: [action, success, conversation]
+        required: [ action, success, conversation ]
         properties:
           action:
             type: string
             const: get
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           conversation:
             $ref: '#/$defs/P1ChatConversation'
+            description: Conversation.
       # search output
       - type: object
         additionalProperties: false
-        required: [action, success, results, query, count]
+        required: [ action, success, results, query, count ]
         properties:
           action:
             type: string
             const: search
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           results:
             type: array
             items:
               $ref: '#/$defs/SearchResult'
+            description: Results.
           query:
             type: string
+            description: Query.
           count:
             type: number
+            description: Count.
       # rename output
       - type: object
         additionalProperties: false
-        required: [action, success, title]
+        required: [ action, success, title ]
         properties:
           action:
             type: string
             const: rename
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           title:
             type: string
+            description: Title.
       # delete output
       - type: object
         additionalProperties: false
-        required: [action, success, deleted]
+        required: [ action, success, deleted ]
         properties:
           action:
             type: string
             const: delete
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           deleted:
             type: boolean
+            description: Deleted.
       # delete_all output
       - type: object
         additionalProperties: false
-        required: [action, success, deletedCount, message]
+        required: [ action, success, deletedCount, message ]
         properties:
           action:
             type: string
             const: delete_all
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           deletedCount:
             type: number
+            description: Deleted count.
           message:
             type: string
+            description: Message.
       # refresh output
       - type: object
         additionalProperties: false
-        required: [action, success, message]
+        required: [ action, success, message ]
         properties:
           action:
             type: string
             const: refresh
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           message:
             type: string
+            description: Message.
       # errors output
       - type: object
         additionalProperties: false
-        required: [action, success, sessionId, agentId, errorCount, errors]
+        required: [ action, success, sessionId, agentId, errorCount, errors ]
         properties:
           action:
             type: string
             const: errors
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           sessionId:
             type: string
+            description: Session ID.
           agentId:
             type: string
+            description: Agent ID.
           errorCount:
             type: number
+            description: Error count.
           errors:
             type: array
             items:
               $ref: '#/$defs/ToolExecutionError'
+            description: Errors.
       # set_agent_mode output
       - type: object
         additionalProperties: false
-        required: [action, success, autoApproveTools]
+        required: [ action, success, autoApproveTools ]
         properties:
           action:
             type: string
             const: set_agent_mode
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           autoApproveTools:
             type: boolean
+            description: Auto approve tools.
       # set_voice_mode output
       - type: object
         additionalProperties: false
-        required: [action, success, voiceMode]
+        required: [ action, success, voiceMode ]
         properties:
           action:
             type: string
             const: set_voice_mode
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           voiceMode:
             type: boolean
+            description: Voice mode.
       # set_provider_settings output
       - type: object
         additionalProperties: false
-        required: [action, success, providerSettings]
+        required: [ action, success, providerSettings ]
         properties:
           action:
             type: string
             const: set_provider_settings
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           providerSettings:
             $ref: '#/$defs/ProviderSettings'
+            description: Provider settings.
       # get_config output
       - type: object
         additionalProperties: false
-        required: [action, success, agentId]
+        required: [ action, success, agentId ]
         properties:
           action:
             type: string
             const: get_config
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           agentId:
             type: string
+            description: Agent ID.
           preferences:
             type: object
             additionalProperties: true
             properties:
               showBrowserStream:
                 type: boolean
+                description: Show browser stream.
               showTerminalStream:
                 type: boolean
+                description: Show terminal stream.
               hideToolUse:
                 type: boolean
+                description: Hide tool use.
+            description: Preferences.
           requireApiKey:
             type: boolean
+            description: Require API key.
           customThemeCss:
             type: string
+            description: Custom theme css.
       # update_config output
       - type: object
         additionalProperties: false
-        required: [action, success, agentId]
+        required: [ action, success, agentId ]
         properties:
           action:
             type: string
             const: update_config
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           agentId:
             type: string
+            description: Agent ID.
           preferences:
             type: object
             additionalProperties: true
             properties:
               showBrowserStream:
                 type: boolean
+                description: Show browser stream.
               showTerminalStream:
                 type: boolean
+                description: Show terminal stream.
               hideToolUse:
                 type: boolean
+                description: Hide tool use.
+            description: Preferences.
           requireApiKey:
             type: boolean
+            description: Require API key.
           customThemeCss:
             type: string
+            description: Custom theme css.
       # publish output
       - type: object
         additionalProperties: false
-        required: [action, success, agentId]
+        required: [ action, success, agentId ]
         properties:
           action:
             type: string
             const: publish
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           agentId:
             type: string
+            description: Agent ID.
           tunnelUrl:
             type: string
+            description: Tunnel URL.
           subdomain:
             type: string
+            description: Subdomain.
           domain:
             type: string
+            description: Domain.
           publicKey:
             type: string
+            description: Public key.
           publicChatUrl:
             type: string
-            description: "Public chat URL"
+            description: "Public chat URL."
           message:
             type: string
+            description: Message.
       # unpublish output
       - type: object
         additionalProperties: false
-        required: [action, success, agentId]
+        required: [ action, success, agentId ]
         properties:
           action:
             type: string
             const: unpublish
+            description: Action to perform.
           success:
             type: boolean
+            description: Success.
           agentId:
             type: string
+            description: Agent ID.
           message:
             type: string
+            description: Message.
     discriminator:
       propertyName: action
 # p1_system_chat_history - REMOVED (consolidated into p1_system_chat)
@@ -638,271 +751,383 @@ p1_chat:
 # Shared Type Definitions
 # =============================================================================
 $defs:
-      ProviderSettings:
+  ProviderSettings:
+    type: object
+    additionalProperties: true
+    properties:
+      chatProvider:
+        type: [ string, "null" ]
+        description: Chat provider.
+      chatModel:
+        type: [ string, "null" ]
+        description: Chat model.
+      visionProvider:
+        type: [ string, "null" ]
+        description: Vision provider.
+      visionModel:
+        type: [ string, "null" ]
+        description: Vision model.
+  P1ChatSessionContext:
+    type: object
+    additionalProperties: true
+    properties:
+      providerSettings:
+        $ref: '#/$defs/ProviderSettings'
+        description: Provider settings.
+      channel:
+        type: string
+        enum: [ local, public-chat, user-chat, remote-mcp, task ]
+        description: Channel.
+      autoApproveTools:
+        type: boolean
+        description: "Auto-approve tools."
+  ToolInfo:
+    type: object
+    additionalProperties: false
+    required: [ name, arguments ]
+    properties:
+      name:
+        type: string
+        description: Name.
+      resolvedId:
+        type: string
+        description: Resolved ID.
+      arguments:
         type: object
         additionalProperties: true
-        properties:
-          chatProvider:
-            type: [string, "null"]
-          chatModel:
-            type: [string, "null"]
-          visionProvider:
-            type: [string, "null"]
-          visionModel:
-            type: [string, "null"]
-      P1ChatSessionContext:
+        description: Arguments.
+  PausedAction:
+    type: object
+    additionalProperties: false
+    required: [ id, type, status, createdAt, agentId ]
+    properties:
+      id:
+        type: string
+        description: ID.
+      type:
+        type: string
+        description: Type.
+      status:
+        type: string
+        enum: [ pending, approved, rejected ]
+        description: Status.
+      createdAt:
+        type: string
+        description: Created at.
+      updatedAt:
+        type: string
+        description: Updated at.
+      agentId:
+        type: string
+        description: Agent ID.
+      sessionId:
+        type: string
+        description: Session ID.
+      tool:
+        $ref: '#/$defs/ToolInfo'
+        description: Tool.
+      message:
+        type: string
+        description: Message.
+  P1ChatConversationSummary:
+    type: object
+    additionalProperties: false
+    required:
+      [
+        id,
+        agentId,
+        agentName,
+        title,
+        lastActivity,
+        messageCount,
+        toolExecutionCount,
+        hasErrors,
+        status
+      ]
+    properties:
+      id:
+        type: string
+        description: ID.
+      agentId:
+        type: string
+        description: Agent ID.
+      agentName:
+        type: string
+        description: Agent name.
+      title:
+        type: string
+        description: Title.
+      lastActivity:
+        type: string
+        description: Last activity.
+      messageCount:
+        type: number
+        description: Message count.
+      toolExecutionCount:
+        type: number
+        description: Tool execution count.
+      hasErrors:
+        type: boolean
+        description: Has errors.
+      hasPendingApproval:
+        type: boolean
+        description: Has pending approval.
+      pausedAction:
+        $ref: '#/$defs/PausedAction'
+        description: Paused action.
+      preview:
+        type: string
+        description: Preview.
+      status:
+        type: string
+        enum: [ active, paused, completed ]
+        description: Status.
+      sessionContext:
+        $ref: '#/$defs/P1ChatSessionContext'
+        description: Session context.
+  P1ChatMessageAttachment:
+    type: object
+    additionalProperties: false
+    required: [ name ]
+    properties:
+      name:
+        type: string
+        description: Name.
+      mimeType:
+        type: string
+        description: Mime type.
+      size:
+        type: number
+        description: Size.
+      sessionAssetUri:
+        type: string
+        description: Session asset uri.
+      relativePath:
+        type: string
+        description: Relative path.
+      localUri:
+        type: string
+        description: Local uri.
+  P1ChatMessage:
+    type: object
+    additionalProperties: false
+    required: [ role, content, timestamp ]
+    properties:
+      role:
+        type: string
+        enum: [ user, assistant, system ]
+        description: Role.
+      content:
+        type: string
+        description: Content.
+      timestamp:
+        type: string
+        description: Timestamp.
+      toolUseId:
+        type: string
+        description: Tool use ID.
+      hidden:
+        type: boolean
+        description: Hidden.
+      attachments:
+        type: array
+        items:
+          $ref: '#/$defs/P1ChatMessageAttachment'
+        description: Attachments.
+      metadata:
         type: object
         additionalProperties: true
-        properties:
-          providerSettings:
-            $ref: '#/$defs/ProviderSettings'
-          channel:
-            type: string
-            enum: [local, public-chat, user-chat, remote-mcp, task]
-          autoApproveTools:
-            type: boolean
-            description: "Auto-approve tools"
-      ToolInfo:
+        description: Metadata.
+      messageType:
+        type: string
+        enum: [ thought, message ]
+        description: Message type.
+      finalized:
+        type: boolean
+        description: Finalized.
+      id:
+        type: string
+        description: ID.
+  P1ChatToolExecution:
+    type: object
+    additionalProperties: false
+    required: [ id, toolName, arguments, result, isError, timestamp, filePath ]
+    properties:
+      id:
+        type: string
+        description: ID.
+      toolName:
+        type: string
+        description: Tool name.
+      arguments:
         type: object
-        additionalProperties: false
-        required: [name, arguments]
-        properties:
-          name:
-            type: string
-          resolvedId:
-            type: string
-          arguments:
-            type: object
-            additionalProperties: true
-      PausedAction:
+        additionalProperties: true
+        description: Arguments.
+      result:
         type: object
-        additionalProperties: false
-        required: [id, type, status, createdAt, agentId]
-        properties:
-          id:
-            type: string
-          type:
-            type: string
-          status:
-            type: string
-            enum: [pending, approved, rejected]
-          createdAt:
-            type: string
-          updatedAt:
-            type: string
-          agentId:
-            type: string
-          sessionId:
-            type: string
-          tool:
-            $ref: '#/$defs/ToolInfo'
-          message:
-            type: string
-      P1ChatConversationSummary:
+        additionalProperties: true
+        description: Result.
+      isError:
+        type: boolean
+        description: Is error.
+      timestamp:
+        type: string
+        description: Timestamp.
+      filePath:
+        type: string
+        description: File path.
+      duration:
+        type: number
+        description: Duration.
+      displayName:
+        type: string
+        description: Display name.
+      metadata:
         type: object
-        additionalProperties: false
-        required: [id, agentId, agentName, title, lastActivity, messageCount, toolExecutionCount, hasErrors, status]
-        properties:
-          id:
-            type: string
-          agentId:
-            type: string
-          agentName:
-            type: string
-          title:
-            type: string
-          lastActivity:
-            type: string
-          messageCount:
-            type: number
-          toolExecutionCount:
-            type: number
-          hasErrors:
-            type: boolean
-          hasPendingApproval:
-            type: boolean
-          pausedAction:
-            $ref: '#/$defs/PausedAction'
-          preview:
-            type: string
-          status:
-            type: string
-            enum: [active, paused, completed]
-          sessionContext:
-            $ref: '#/$defs/P1ChatSessionContext'
-      P1ChatMessageAttachment:
+        additionalProperties: true
+        description: Metadata.
+      fullToolData:
         type: object
-        additionalProperties: false
-        required: [name]
-        properties:
-          name:
-            type: string
-          mimeType:
-            type: string
-          size:
-            type: number
-          sessionAssetUri:
-            type: string
-          relativePath:
-            type: string
-          localUri:
-            type: string
-      P1ChatMessage:
+        additionalProperties: true
+        description: Full tool data.
+      requiresApproval:
+        type: boolean
+        description: Requires approval.
+      approvalStatus:
+        type: string
+        enum: [ pending, approved, rejected ]
+        description: Approval status.
+      provider:
+        type: string
+        description: Provider.
+      hiddenFromConversation:
+        type: boolean
+        description: Hidden from conversation.
+      source:
+        type: string
+        enum: [ user, automation ]
+        description: Source.
+  P1ChatConversation:
+    type: object
+    additionalProperties: false
+    required:
+      [
+        id,
+        agentId,
+        agentName,
+        sessionPath,
+        startTime,
+        lastActivity,
+        title,
+        messages,
+        toolExecutions,
+        sessionContext
+      ]
+    properties:
+      id:
+        type: string
+        description: ID.
+      agentId:
+        type: string
+        description: Agent ID.
+      agentName:
+        type: string
+        description: Agent name.
+      sessionPath:
+        type: string
+        description: Session path.
+      startTime:
+        type: string
+        description: Start time.
+      lastActivity:
+        type: string
+        description: Last activity.
+      title:
+        type: string
+        description: Title.
+      messages:
+        type: array
+        items:
+          $ref: '#/$defs/P1ChatMessage'
+        description: Messages.
+      toolExecutions:
+        type: array
+        items:
+          $ref: '#/$defs/P1ChatToolExecution'
+        description: Tool executions.
+      pausedAction:
+        $ref: '#/$defs/PausedAction'
+        description: Paused action.
+      recordings:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+        description: Recordings.
+      sessionContext:
+        $ref: '#/$defs/P1ChatSessionContext'
+        description: Session context.
+      metadata:
+        $ref: '#/$defs/P1ChatSessionContext'
+        description: Metadata.
+      liveStreamSnapshots:
         type: object
-        additionalProperties: false
-        required: [role, content, timestamp]
-        properties:
-          role:
-            type: string
-            enum: [user, assistant, system]
-          content:
-            type: string
-          timestamp:
-            type: string
-          toolUseId:
-            type: string
-          hidden:
-            type: boolean
-          attachments:
-            type: array
-            items:
-              $ref: '#/$defs/P1ChatMessageAttachment'
-          metadata:
-            type: object
-            additionalProperties: true
-          messageType:
-            type: string
-            enum: [thought, message]
-          finalized:
-            type: boolean
-          id:
-            type: string
-      P1ChatToolExecution:
+        additionalProperties: true
+        description: Live stream snapshots.
+      followUpSuggestions:
+        type: array
+        items:
+          type: string
+        description: Follow up suggestions.
+      bugs:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+        description: Bugs.
+  SearchResult:
+    type: object
+    additionalProperties: false
+    required: [ id, agentId, title, snippet, lastActivity, score ]
+    properties:
+      id:
+        type: string
+        description: ID.
+      agentId:
+        type: string
+        description: Agent ID.
+      title:
+        type: string
+        description: Title.
+      snippet:
+        type: string
+        description: Snippet.
+      lastActivity:
+        type: string
+        description: Last activity.
+      score:
+        type: number
+        description: Score.
+  ToolExecutionError:
+    type: object
+    additionalProperties: false
+    required: [ toolName, timestamp, arguments, result ]
+    properties:
+      toolName:
+        type: string
+        description: Tool name.
+      timestamp:
+        type: string
+        description: Timestamp.
+      arguments:
         type: object
-        additionalProperties: false
-        required: [id, toolName, arguments, result, isError, timestamp, filePath]
-        properties:
-          id:
-            type: string
-          toolName:
-            type: string
-          arguments:
-            type: object
-            additionalProperties: true
-          result:
-            type: object
-            additionalProperties: true
-          isError:
-            type: boolean
-          timestamp:
-            type: string
-          filePath:
-            type: string
-          duration:
-            type: number
-          displayName:
-            type: string
-          metadata:
-            type: object
-            additionalProperties: true
-          fullToolData:
-            type: object
-            additionalProperties: true
-          requiresApproval:
-            type: boolean
-          approvalStatus:
-            type: string
-            enum: [pending, approved, rejected]
-          provider:
-            type: string
-          hiddenFromConversation:
-            type: boolean
-          source:
-            type: string
-            enum: [user, automation]
-      P1ChatConversation:
+        additionalProperties: true
+        description: Arguments.
+      result:
         type: object
-        additionalProperties: false
-        required:
-          [id, agentId, agentName, sessionPath, startTime, lastActivity, title, messages, toolExecutions, sessionContext]
-        properties:
-          id:
-            type: string
-          agentId:
-            type: string
-          agentName:
-            type: string
-          sessionPath:
-            type: string
-          startTime:
-            type: string
-          lastActivity:
-            type: string
-          title:
-            type: string
-          messages:
-            type: array
-            items:
-              $ref: '#/$defs/P1ChatMessage'
-          toolExecutions:
-            type: array
-            items:
-              $ref: '#/$defs/P1ChatToolExecution'
-          pausedAction:
-            $ref: '#/$defs/PausedAction'
-          recordings:
-            type: array
-            items:
-              type: object
-              additionalProperties: true
-          sessionContext:
-            $ref: '#/$defs/P1ChatSessionContext'
-          metadata:
-            $ref: '#/$defs/P1ChatSessionContext'
-          liveStreamSnapshots:
-            type: object
-            additionalProperties: true
-          followUpSuggestions:
-            type: array
-            items:
-              type: string
-          bugs:
-            type: array
-            items:
-              type: object
-              additionalProperties: true
-      SearchResult:
+        additionalProperties: true
+        description: Result.
+      metadata:
         type: object
-        additionalProperties: false
-        required: [id, agentId, title, snippet, lastActivity, score]
-        properties:
-          id:
-            type: string
-          agentId:
-            type: string
-          title:
-            type: string
-          snippet:
-            type: string
-          lastActivity:
-            type: string
-          score:
-            type: number
-      ToolExecutionError:
-        type: object
-        additionalProperties: false
-        required: [toolName, timestamp, arguments, result]
-        properties:
-          toolName:
-            type: string
-          timestamp:
-            type: string
-          arguments:
-            type: object
-            additionalProperties: true
-          result:
-            type: object
-            additionalProperties: true
-          metadata:
-            type: object
-            additionalProperties: true
+        additionalProperties: true
+        description: Metadata.

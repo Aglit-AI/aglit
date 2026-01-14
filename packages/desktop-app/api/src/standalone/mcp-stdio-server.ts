@@ -8,6 +8,8 @@
  * to access your tools while keeping your existing frontend/backend architecture.
  */
 
+import { executeTool } from '@aglit-ai/sdk';
+import { AgentToolContext, ALWAYS_ENABLED_TOOL_IDS, P1Agent_GetOutput } from '@aglit-ai/types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -16,16 +18,14 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { ALWAYS_ENABLED_TOOL_IDS, P1Agent_GetOutput, AgentToolContext } from '@aglit-ai/types';
-import { executeTool } from '@aglit-ai/sdk';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
 import * as path from 'path';
 import { URL } from 'url';
+import { runWithSessionId } from '../utils/logging-context';
 import { PathManager } from '../utils/path-manager';
 import { enforceReasonRequirementOnSchema } from '../utils/tool-reason-schema';
-import { runWithSessionId } from '../utils/logging-context';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -939,6 +939,30 @@ async function main() {
     process.exit(1);
   }
 }
+
+// Handle stdin close (parent process terminated)
+// This is critical for cleanup when the parent process (Claude, Codex, etc.) exits
+let stdinCloseCalled = false;
+const handleStdinClose = async () => {
+  if (stdinCloseCalled) return;
+  stdinCloseCalled = true;
+
+  process.stderr.write(`🛑 [MCP Stdio] stdin closed (parent process exited), shutting down...\n`);
+
+  // Cleanup background processes and browser sessions
+  try {
+    const cleanupUrl = resolveTargetUrl('/cleanup').toString();
+    await makeHttpRequest(cleanupUrl, { method: 'POST' });
+    process.stderr.write(`✅ [MCP Stdio] Cleanup completed\n`);
+  } catch {
+    // Ignore cleanup errors on stdin close
+  }
+
+  process.exit(0);
+};
+
+process.stdin.on('close', handleStdinClose);
+process.stdin.on('end', handleStdinClose);
 
 // Handle graceful shutdown
 process.on('SIGINT', async () => {

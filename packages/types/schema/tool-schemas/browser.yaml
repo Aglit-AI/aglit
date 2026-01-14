@@ -9,7 +9,7 @@
 
 p1_browser:
   displayName: Browser
-  description: "Browser automation and session management"
+  description: "Automate browser sessions."
   inputSchema:
     type: object
     properties:
@@ -27,134 +27,135 @@ p1_browser:
             view_logs,
             select_file,
             download_file,
-            check_download_progress,
+            check_download_progress
           ]
-        description: "The action to perform"
+        description: "Action to run."
       # Navigate params
       url:
         type: string
-        description: "The URL to navigate to (for"
+        description: "URL to open."
       windowId:
         type: string
-        description: "Browser instance ID (creates new if"
+        description: "Existing browser session ID."
       browserType:
         type: string
-        enum: [chrome, safari, firefox, edge]
-        description: "Browser to use (default chrome)"
+        enum: [ chrome, safari, firefox, edge ]
+        description: "Browser engine."
       displayNumber:
         type: number
-        description: "Which display to open browser on"
+        description: "Display index for new window."
       initialCookies:
         type: array
-        description: "Optional cookies to pre-load before navigation"
+        description: "Cookies to set before navigation."
       debugger:
         type: boolean
-        description: "Enable Playwright + Chrome DevTools Protocol"
+        description: "Enable Playwright debugger/DevTools."
       networkLogs:
         type: boolean
-        description: "Enable full network logging (restarts Chrome,"
+        description: "Capture full network logs (restarts)."
       pauseOnStart:
         type: boolean
-        description: "Pause execution at the first statement"
+        description: "Pause on first step."
       pauseOnExceptions:
         type: string
-        enum: [none, uncaught, all]
-        description: "When to pause on exceptions (debugger"
+        enum: [ none, uncaught, all ]
+        description: "Pause on exceptions."
       # JavaScript execution params
       code:
         type: string
-        description: "JavaScript code to execute in the"
+        description: "JavaScript to run in page."
       context:
         type: object
-        description: "Optional context variables for execution environment"
+        description: "Variables available to code."
       timeout:
         type: number
-        description: "Execution timeout in milliseconds (1000-60000)"
+        description: "Script timeout (ms)."
         minimum: 1000
         maximum: 60000
       # Tab params
       tabIndex:
         type: integer
-        description: "Tab index (0-based) for close/switch actions"
+        description: "Tab index (0-based)."
       # Log viewing params
       levels:
         type: array
         items:
           type: string
-        description: "Console levels to include (error, warn,"
+        description: "Console levels to include."
       page:
         type: number
-        description: "Page number (1-indexed)"
+        description: "Log page (1-based)."
       pageSize:
         type: number
-        description: "Number of log entries per page"
+        description: "Logs per page."
       search:
         type: string
-        description: "Case-insensitive search term"
+        description: "Search term."
       includeArguments:
         type: boolean
-        description: "Include serialized console arguments"
+        description: "Include console args."
       forceOpenConsole:
         type: boolean
-        description: "Toggle developer console before streaming"
+        description: "Open devtools console before stream."
       # File selection params
       filePath:
         type: string
-        description: "Absolute path to the file to"
+        description: "Absolute file path to upload."
       selector:
         type: string
-        description: "CSS selector for the file input"
+        description: "CSS selector for file input."
       # Download params
       file_name:
         type: string
-        description: "Optional filename hint (for download_file)"
+        description: "Download filename hint."
       streamId:
         type: string
-        description: "Download stream ID (for check_download_progress)"
+        description: "Download stream ID."
       sessionId:
         type: string
-        description: "Optional chat session ID (inferred when"
-    required: [action]
+        description: "Chat session ID."
+    required: [ action ]
+    additionalProperties: false
   outputSchema:
     type: object
     properties:
       success:
         type: boolean
-        description: "Whether operation succeeded"
+        description: "Whether it succeeded."
       action:
         type: string
-        description: "The action that was performed"
+        description: "Action that ran."
       # Navigate output
       windowId:
         type: string
-        description: "Browser session ID for subsequent operations"
+        description: "Browser session ID."
       url:
         type: string
-        description: "Current page URL"
+        description: "Current URL."
       title:
         type: string
-        description: "Page title"
+        description: "Page title."
       capturePath:
         type: string
-        description: "Directory with capture files"
+        description: "Capture directory."
       screenshotPath:
         type: string
-        description: "Path to screenshot"
+        description: "Screenshot path."
       traceZipPath:
         type: string
-        description: "Playwright trace ZIP (network, DOM, actions)"
+        description: "Playwright trace zip."
       consoleLogsPath:
         type: string
-        description: "Browser console JSON"
+        description: "Console log path."
       networkLogsPath:
         type: string
-        description: "Path to network log file"
+        description: "Network log path."
       debuggerEnabled:
         type: boolean
-        description: "Whether the debugger was initialized"
+        description: "Debugger enabled."
       scriptCount:
         type: integer
-        description: "Number of scripts detected by debugger"
+        description: "Scripts detected."
       # List output
       browsers:
         type: array
@@ -163,27 +164,32 @@ p1_browser:
           properties:
             windowId:
               type: string
+              description: Window ID.
             url:
               type: string
+              description: URL.
             title:
               type: string
+              description: Title.
             browserType:
               type: string
-        description: "List of open browser sessions"
+              description: Browser type.
+          additionalProperties: false
+        description: "Open browser sessions."
       count:
         type: integer
-        description: "Number of items returned"
+        description: "Items returned."
       # JavaScript execution output
       result:
-        description: "Return value from execute_javascript"
+        description: "Return value."
       consoleOutput:
         type: array
         items:
           type: string
-        description: "Console output during execution"
+        description: "Console output."
       error:
         type: string
-        description: "Error message if execution failed"
+        description: "Error message."
       # Tab output
       tabs:
         type: array
@@ -192,22 +198,27 @@ p1_browser:
           properties:
             index:
               type: integer
+              description: Index.
             title:
               type: string
+              description: Title.
             url:
               type: string
+              description: URL.
             active:
               type: boolean
-        description: "List of open tabs"
+              description: Active.
+          additionalProperties: false
+        description: "Open tabs."
       activeTabIndex:
         type: integer
-        description: "Index of the currently active tab"
+        description: "Active tab index."
       tabIndex:
         type: integer
-        description: "Index of the affected tab"
+        description: "Affected tab index."
       remainingTabs:
         type: integer
-        description: "Number of remaining tabs (for close_tab)"
+        description: "Remaining tab count."
       # Log output
       logs:
         type: array
@@ -216,33 +227,38 @@ p1_browser:
           properties:
             level:
               type: string
+              description: Level.
             message:
               type: string
+              description: Message.
             timestamp:
               type: string
-        description: "Console log entries"
+              description: Timestamp.
+          additionalProperties: false
+        description: "Console log entries."
       totalCount:
         type: integer
-        description: "Total number of log entries"
+        description: "Total log count."
       # File selection output
       fileName:
         type: string
-        description: "Uploaded file name"
+        description: "Uploaded file name."
       fileSize:
         type: integer
-        description: "Uploaded file size (bytes)"
+        description: "Uploaded file size (bytes)."
       fileType:
         type: string
-        description: "MIME type of the uploaded file"
+        description: "Uploaded MIME type."
       # Download output
       filePath:
         type: string
-        description: "Path where file will be saved"
+        description: "Saved file path."
       status:
         type: string
-        enum: [pending, downloading, completed, failed]
-        description: "Download status"
+        enum: [ pending, downloading, completed, failed ]
+        description: "Download status."
       progress:
         type: number
-        description: "Download progress (0-100)"
-    required: [success, action]
+        description: "Download progress (0-100)."
+    required: [ success, action ]
+    additionalProperties: false

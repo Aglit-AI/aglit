@@ -185,14 +185,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const externalQueueSignalRef = useRef<number | null>(null);
   const handleMicrophoneClick = useCallback(() => {
-    if (recordingState === 'idle') {
-      requestVoiceStart(sessionId);
+    if (isVoiceMode) {
+      requestVoiceStop(sessionId);
       return;
     }
-    if (recordingState === 'recording') {
-      requestVoiceStop(sessionId);
-    }
-  }, [recordingState, requestVoiceStart, requestVoiceStop, sessionId]);
+    requestVoiceStart(sessionId);
+  }, [isVoiceMode, requestVoiceStart, requestVoiceStop, sessionId]);
 
   const trimmedMessage = followUpMessage.trim();
   const hasSuggestedFollowUps = Boolean(suggestions?.suggestedFollowUps?.length);
@@ -328,7 +326,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             renderTrailing={
               <VoiceWaveButton
                 onClick={handleMicrophoneClick}
-                disabled={(isSending || isStreaming) && recordingState === 'idle'}
+                disabled={false}
                 recordingState={recordingState}
                 audioLevel={audioLevel}
                 size={32}
