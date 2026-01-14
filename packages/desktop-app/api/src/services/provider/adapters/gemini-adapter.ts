@@ -1134,13 +1134,13 @@ export class GeminiAdapter implements ProviderAdapter {
       );
 
       this.ensureMcpServerRegistration(configDir, serverName, params);
-      this.disablePreviewFeatures(configDir);
+      this.enablePreviewFeatures(configDir);
     } catch (error) {
       console.warn(`⚠️ [GeminiAdapter] Failed to write host Gemini config:`, error);
     }
   }
 
-  private disablePreviewFeatures(configDir: string): void {
+  private enablePreviewFeatures(configDir: string): void {
     try {
       const settingsPath = path.join(configDir, 'settings.json');
       let settings: Record<string, any> = {};
@@ -1149,22 +1149,20 @@ export class GeminiAdapter implements ProviderAdapter {
       }
 
       const current = settings.general?.previewFeatures;
-      if (current === false) {
+      if (current === true) {
         return;
       }
 
       settings.general = {
         ...(settings.general ?? {}),
-        previewFeatures: false,
+        previewFeatures: true,
       };
 
       const serialized = JSON.stringify(settings, null, 2);
       ensureFileWithContent(settingsPath, serialized);
-      console.log(
-        `[GeminiAdapter] Disabled Gemini preview features in ${settingsPath} to avoid unsupported preview models`
-      );
+      console.log(`[GeminiAdapter] Enabled Gemini preview features in ${settingsPath}`);
     } catch (error) {
-      console.warn(`⚠️ [GeminiAdapter] Failed to ensure preview features are disabled:`, error);
+      console.warn(`⚠️ [GeminiAdapter] Failed to ensure preview features are enabled:`, error);
     }
   }
 

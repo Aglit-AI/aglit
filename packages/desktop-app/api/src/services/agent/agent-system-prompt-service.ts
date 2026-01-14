@@ -17,15 +17,14 @@ export interface OpenAppInfo {
 
 // Shared finalize tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  "Call p1_system action \"finalize\" to submit your evaluation, optionally rewrite the agent's memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes.";
+  'Call p1_system action "finalize" to submit your evaluation, optionally rewrite the agent\'s memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
   'Call p1_system action "finalize" with summary, feedback, followUpSuggestions, and memory rewrite if enabled.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
   'Each agent can store a 5KB memory rewrite via p1_system action "finalize". Mention session IDs, relevant files or assets, and the lessons you want the agent to recall in later sessions.';
-const MEMORY_GUIDELINES_COMPACT =
-  'Memory rewrite <=5KB; include reusable context.';
+const MEMORY_GUIDELINES_COMPACT = 'Memory rewrite <=5KB; include reusable context.';
 
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
@@ -230,6 +229,10 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
     lines.push(`  Frontmost App: ${userInfo.frontMostApp}`);
   }
 
+  if (userInfo.frontMostAppTitle) {
+    lines.push(`  Window Title: ${userInfo.frontMostAppTitle}`);
+  }
+
   // Only return if we have actual user info beyond the header
   if (lines.length === 1) {
     return null;
@@ -246,7 +249,10 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
   lines.push('  ${knowledge:timezone} - Timezone');
   lines.push('  ${knowledge:currentTime} - Local time (hour:minute)');
   lines.push('  ${knowledge:locale} - Locale');
-  lines.push('  ${knowledge:frontMostApp} - Frontmost app');
+  lines.push('  ${knowledge:frontMostApp} - Frontmost app (includes window title if available)');
+  lines.push(
+    '  ${knowledge:frontMostAppTitle} - Window title only (document name, page title, etc.)'
+  );
   lines.push(
     'Fallback syntax: ${knowledge:firstName || \'friend\'} - Uses "friend" if firstName is not available'
   );
@@ -318,7 +324,10 @@ function parseAvatarTraitNames(traits: unknown): string[] | null {
   return names;
 }
 
-function resolveAvatarTraitNames(traits: unknown, fallback: readonly string[]): AvatarTraitResolution {
+function resolveAvatarTraitNames(
+  traits: unknown,
+  fallback: readonly string[]
+): AvatarTraitResolution {
   const hasConfiguredTraits = Array.isArray(traits) && traits.length > 0;
   const parsed = parseAvatarTraitNames(traits);
   if (!hasConfiguredTraits || parsed === null) {
@@ -344,7 +353,9 @@ function formatAvatarTraitsForSystemPrompt(agent: AgentConfig): string | null {
 
   lines.push(formatLine('Emotions', emotions));
   lines.push(formatLine('Actions', actions));
-  lines.push('Only use the listed emotions/actions. If a needed one is missing, ask the user or stick to neutral/idle.');
+  lines.push(
+    'Only use the listed emotions/actions. If a needed one is missing, ask the user or stick to neutral/idle.'
+  );
 
   return lines.join('\n');
 }
@@ -363,7 +374,10 @@ export interface UserInfo {
   email?: string;
   timezone?: string;
   locale?: string;
+  /** Full label with app name, window title (if available), and window ID */
   frontMostApp?: string;
+  /** Just the window title (document name, page title, etc.) for more specific context */
+  frontMostAppTitle?: string;
 }
 
 /**
@@ -578,7 +592,9 @@ export function buildSystemPromptWithAssets(
 
   // If evaluation is enabled, add the finalize tool description to the system prompt
   if (hasEvaluationEnabled) {
-    const baseFinalize = isRootAgent ? FINALIZE_MESSAGE_DESCRIPTION_COMPACT : FINALIZE_MESSAGE_DESCRIPTION;
+    const baseFinalize = isRootAgent
+      ? FINALIZE_MESSAGE_DESCRIPTION_COMPACT
+      : FINALIZE_MESSAGE_DESCRIPTION;
     const finalizeDescription = memoryEnabled
       ? `${baseFinalize}\n- Because this agent's memory is enabled, p1_system finalize will fail unless you include the \`memories\` rewrite (<=5KB).`
       : baseFinalize;
@@ -597,7 +613,11 @@ export function buildSystemPromptWithAssets(
 
   // Add voice mode prompt if enabled
   if (voiceMode) {
-    parts.push(isRootAgent ? buildVoiceModePromptCompact(voicePersonality) : buildVoiceModePrompt(voicePersonality));
+    parts.push(
+      isRootAgent
+        ? buildVoiceModePromptCompact(voicePersonality)
+        : buildVoiceModePrompt(voicePersonality)
+    );
   }
 
   return parts.join('\n\n');

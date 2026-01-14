@@ -13,7 +13,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { sseSubscriptionManager } from '../../hooks/internal/sseSubscriptionManager';
 import { ChatDialog } from '../chat/dialog/ChatDialog';
 import type { ChatUIMode } from '../chat/dialog/types';
 
@@ -31,6 +30,7 @@ interface WindowedChatAPI {
       examplePhraseTagFilter?: string | string[];
       skipIntroPhrase?: boolean;
       summonMessage?: string;
+      wakeWordDetected?: boolean;
     }) => void
   ) => () => void;
   getState: () => Promise<{
@@ -42,6 +42,7 @@ interface WindowedChatAPI {
     examplePhraseTagFilter?: string | string[];
     skipIntroPhrase?: boolean;
     summonMessage?: string;
+    wakeWordDetected?: boolean;
   }>;
 }
 
@@ -64,13 +65,34 @@ export function WindowedChatApp() {
   const [summonMessage, setSummonMessage] = useState<string | undefined>();
   const sessionIdGeneratedRef = useRef(false); // Track if we've already generated a session ID
   const [initCounter, setInitCounter] = useState(0); // Counter to force ChatDialog remount on every init
+  const [wakeGlowActive, setWakeGlowActive] = useState(false);
+  const [wakeGlowSequence, setWakeGlowSequence] = useState(0);
+  const wakeGlowTimeoutRef = useRef<number | null>(null);
+  const sessionGlowActive = Boolean(agentId && sessionId);
+
+  const triggerWakeGlow = useCallback(() => {
+    setWakeGlowActive(true);
+    setWakeGlowSequence(prev => prev + 1);
+    if (wakeGlowTimeoutRef.current !== null) {
+      window.clearTimeout(wakeGlowTimeoutRef.current);
+    }
+    wakeGlowTimeoutRef.current = window.setTimeout(() => {
+      setWakeGlowActive(false);
+    }, 1400);
+  }, []);
 
   useEffect(() => {
-    // Ensure overlay connects to SSE when main window is closed or not syncing.
-    const unsubscribe = sseSubscriptionManager.subscribe(() => {});
     return () => {
-      unsubscribe();
+      if (wakeGlowTimeoutRef.current !== null) {
+        window.clearTimeout(wakeGlowTimeoutRef.current);
+      }
     };
+  }, []);
+
+  useEffect(() => {
+    // Overlay relies on main window SSE + cross-window sync.
+    // Avoid opening a duplicate global SSE connection from the overlay.
+    return;
   }, []);
 
   // Handle minimize (X button minimizes to dock instead of closing)
@@ -160,6 +182,10 @@ export function WindowedChatApp() {
       setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       setSkipIntroPhrase(state.skipIntroPhrase ?? false);
       setSummonMessage(state.summonMessage);
+
+      if (state.wakeWordDetected ?? Boolean(state.summonMessage)) {
+        triggerWakeGlow();
+      }
     });
 
     // Get initial state as a fallback
@@ -237,6 +263,10 @@ export function WindowedChatApp() {
           return state.summonMessage;
         });
       }
+
+      if ((state.wakeWordDetected ?? Boolean(state.summonMessage)) && !wakeGlowTimeoutRef.current) {
+        triggerWakeGlow();
+      }
     });
 
     return () => {
@@ -274,7 +304,11 @@ export function WindowedChatApp() {
   // Use initCounter in key to force remount on every new init (handles preloaded window reuse)
   const chatKey = `chat-${initCounter}`;
   return (
-    <div className="w-full h-full">
+    <div className="relative w-full h-full">
+      {sessionGlowActive ? <div className="session-active-glow" aria-hidden="true" /> : null}
+      {wakeGlowActive ? (
+        <div key={wakeGlowSequence} className="wake-word-glow" aria-hidden="true" />
+      ) : null}
       <ChatDialog
         key={chatKey}
         isOpen={true}

@@ -124,10 +124,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
         throw new Error(`sendKey did not complete successfully: ${result}`);
       }
     } catch (error) {
-      console.error(
-        `❌ [MacOSDesktopAutomation] sendKey failed (keyCode: ${keyCode}):`,
-        error
-      );
+      console.error(`❌ [MacOSDesktopAutomation] sendKey failed (keyCode: ${keyCode}):`, error);
       throw error; // Re-throw so the caller knows it failed
     }
   }
@@ -210,17 +207,11 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     await this.prewarm();
     try {
       const windows = await enumerateWindows({ appId });
-      return windows
+      // Map first to preserve z-order index from CGWindowListCopyWindowInfo
+      // (windows are returned front-to-back by the OS)
+      const mapped = windows
         .filter((win: EnumeratedWindow) => win.bounds !== undefined)
-        .sort((a: EnumeratedWindow, b: EnumeratedWindow) => {
-          // Sort by window area (largest first) so that properly-sized windows
-          // are preferred over tiny transient UI elements or animation frames.
-          const areaA = (a.bounds?.width ?? 0) * (a.bounds?.height ?? 0);
-          const areaB = (b.bounds?.width ?? 0) * (b.bounds?.height ?? 0);
-          return areaB - areaA;
-        })
-        .map((win: EnumeratedWindow) => {
-          // Extract numeric window ID from the string format "window:123:0"
+        .map((win: EnumeratedWindow, zOrderIndex: number) => {
           const windowNumber = win.windowNumber ?? parseInt(win.id.split(':')[1] || '0', 10);
           return {
             id: windowNumber,
@@ -231,8 +222,18 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
             appId: win.appId,
             ownerProcessId: win.pid,
             isFrontmost: win.isFrontmost ?? false,
+            zOrderIndex, // Preserve front-to-back order for frontmost detection
           };
         });
+
+      // Sort by window area (largest first) so that properly-sized windows
+      // are preferred over tiny transient UI elements or animation frames.
+      // Note: zOrderIndex is preserved for frontmost detection fallback.
+      return mapped.sort((a, b) => {
+        const areaA = (a.bounds?.width ?? 0) * (a.bounds?.height ?? 0);
+        const areaB = (b.bounds?.width ?? 0) * (b.bounds?.height ?? 0);
+        return areaB - areaA;
+      });
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Failed to get windows for appId ${appId}:`, error);
       return [];

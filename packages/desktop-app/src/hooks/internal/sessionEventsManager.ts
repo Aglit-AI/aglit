@@ -194,12 +194,12 @@ class SessionEventsManager {
   private readonly NOTIFY_THROTTLE_MS = 100; // Throttle notifications to max 10/sec per session
   private readonly MAX_EVENTS_PER_SESSION = 2500;
   private recentHistoryRefreshTimer: number | null = null;
+  private recentEventSignatures: Map<string, { order: string[]; set: Set<string> }> = new Map();
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
 
-    const overlayAPI =
-      typeof window !== 'undefined' ? (window as any).avatarOverlayAPI : undefined;
+    const overlayAPI = typeof window !== 'undefined' ? (window as any).avatarOverlayAPI : undefined;
     if (overlayAPI?.onSessionEvent) {
       overlayAPI.onSessionEvent((incoming: { type: string; payload: unknown }) => {
         const { type, payload } = incoming;
@@ -213,7 +213,7 @@ class SessionEventsManager {
           (payloadRecord.sessionId as string | undefined) ||
           (forwardedEvent as { sessionId?: string } | undefined)?.sessionId;
         const eventToInject: SessionEvent | undefined =
-          forwardedEvent ?? ((payloadRecord as unknown) as SessionEvent);
+          forwardedEvent ?? (payloadRecord as unknown as SessionEvent);
 
         if (!forwardedSessionId || !eventToInject) {
           return;
@@ -317,6 +317,13 @@ class SessionEventsManager {
       `💉 [SessionEventsManager] Injecting event: ${normalizedType} for session ${sessionId}`
     );
 
+    if (this.isDuplicateEvent(sessionId, event)) {
+      sessionEventsDebugLog(
+        `🧹 [SessionEventsManager] Dropping duplicate injected event for session ${sessionId}`
+      );
+      return;
+    }
+
     // Store the event
     store.events.push(event);
     this.trimEvents(store);
@@ -334,6 +341,14 @@ class SessionEventsManager {
    * Start tracking events for a session
    */
   async subscribeToSession(sessionId: string, agentId: string): Promise<void> {
+    const isOverlay = typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
+    if (isOverlay) {
+      sessionEventsDebugLog(
+        `📡 [SessionEventsManager] Overlay skipping SSE subscription for session: ${sessionId}`
+      );
+      return;
+    }
+
     // Already subscribed
     if (this.subscriptions.has(sessionId) || this.electronUnsubscribes.has(sessionId)) {
       sessionEventsDebugLog(
@@ -374,8 +389,6 @@ class SessionEventsManager {
       }
     }
 
-    const isOverlay =
-      typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
     if (isOverlay) {
       console.log('[SessionEventsManager] Overlay subscribing', {
         sessionId,
@@ -712,8 +725,7 @@ class SessionEventsManager {
       event && typeof event === 'object'
         ? ((event as Record<string, unknown>).type as string | undefined)
         : undefined;
-    const isOverlay =
-      typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
+    const isOverlay = typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
     if (isOverlay) {
       if (normalizedType === 'live_stream_event' || normalizedType === 'live_stream_snapshot') {
         const payload = (event as Record<string, unknown>).event;
@@ -887,12 +899,20 @@ class SessionEventsManager {
       }
     }
 
+    if (this.isDuplicateEvent(sessionId, event)) {
+      sessionEventsDebugLog(
+        `🧹 [SessionEventsManager] Dropping duplicate SSE event for session ${sessionId}`
+      );
+      return;
+    }
+
     // Store event
     store.events.push(event);
     this.trimEvents(store);
     store.lastEventTime = Date.now();
 
-    const avatarMode = typeof window !== 'undefined' ? (window as any).electronAPI?.avatarMode : null;
+    const avatarMode =
+      typeof window !== 'undefined' ? (window as any).electronAPI?.avatarMode : null;
     if (avatarMode?.forwardSessionEvent && !(window as any).avatarOverlayAPI) {
       const eventType =
         (event as { type?: string } | undefined)?.type ??
@@ -956,6 +976,90 @@ class SessionEventsManager {
     store.events.splice(0, excess);
   }
 
+  private buildEventSignature(event: SessionEvent): string | null {
+    if (!event || typeof event !== 'object') {
+      return null;
+    }
+
+    const type =
+      typeof (event as { type?: unknown }).type === 'string'
+        ? ((event as { type?: string }).type ?? '').toLowerCase()
+        : 'event';
+    const rawTimestamp = (event as { timestamp?: unknown }).timestamp;
+    const timestamp =
+      typeof rawTimestamp === 'number'
+        ? rawTimestamp
+        : typeof rawTimestamp === 'string'
+          ? Date.parse(rawTimestamp) || rawTimestamp
+          : '';
+
+    const data = event as { data?: unknown; event?: unknown; message?: unknown } as {
+      data?: Record<string, unknown>;
+      event?: Record<string, unknown>;
+      message?: Record<string, unknown>;
+    };
+
+    const message = (data.message ?? data.data) as Record<string, unknown> | undefined;
+    const messageRole = typeof message?.role === 'string' ? message.role : '';
+    const messageContent =
+      typeof message?.content === 'string' ? message.content.trim().slice(0, 120) : '';
+
+    const toolData = (data.data ?? data.event) as Record<string, unknown> | undefined;
+    const toolId =
+      (typeof toolData?.id === 'string' && toolData.id) ||
+      (typeof toolData?.toolUseId === 'string' && toolData.toolUseId) ||
+      (typeof toolData?.tool_use_id === 'string' && toolData.tool_use_id) ||
+      '';
+    const toolName =
+      (typeof toolData?.toolName === 'string' && toolData.toolName) ||
+      (typeof (event as { toolName?: unknown }).toolName === 'string' &&
+        (event as { toolName?: string }).toolName) ||
+      '';
+
+    const streamId =
+      (typeof toolData?.streamId === 'string' && toolData.streamId) ||
+      (typeof (data.event as Record<string, unknown> | undefined)?.streamId === 'string' &&
+        ((data.event as Record<string, unknown>).streamId as string)) ||
+      '';
+
+    const approvalId =
+      (typeof toolData?.id === 'string' && toolData.id) ||
+      (typeof (event as { id?: unknown }).id === 'string' && (event as { id?: string }).id) ||
+      '';
+
+    return [type, timestamp, toolId, toolName, streamId, approvalId, messageRole, messageContent]
+      .filter(Boolean)
+      .join('|');
+  }
+
+  private isDuplicateEvent(sessionId: string, event: SessionEvent): boolean {
+    const signature = this.buildEventSignature(event);
+    if (!signature) {
+      return false;
+    }
+
+    let bucket = this.recentEventSignatures.get(sessionId);
+    if (!bucket) {
+      bucket = { order: [], set: new Set() };
+      this.recentEventSignatures.set(sessionId, bucket);
+    }
+
+    if (bucket.set.has(signature)) {
+      return true;
+    }
+
+    bucket.set.add(signature);
+    bucket.order.push(signature);
+    if (bucket.order.length > 200) {
+      const oldest = bucket.order.shift();
+      if (oldest) {
+        bucket.set.delete(oldest);
+      }
+    }
+
+    return false;
+  }
+
   /**
    * Unsubscribe from SSE stream but keep event data
    */
@@ -999,6 +1103,7 @@ class SessionEventsManager {
 
     // Remove store
     this.sessions.delete(sessionId);
+    this.recentEventSignatures.delete(sessionId);
   }
 
   /**

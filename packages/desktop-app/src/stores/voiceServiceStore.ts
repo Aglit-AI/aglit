@@ -45,6 +45,32 @@ interface AgentSubscription {
   onTTSAudio?: (audioData: ArrayBuffer) => void;
 }
 
+interface PendingTextMessage {
+  id: string;
+  text: string;
+  agentId: string;
+  sessionId: string;
+  enqueuedAt: number;
+}
+
+const buildConfigPayload = (
+  state: VoiceServiceState,
+  primarySub: AgentSubscription,
+  wakeWords: string[]
+): Record<string, unknown> => ({
+  type: 'config',
+  sessionId: primarySub.sessionId,
+  agentId: primarySub.agentId,
+  agentName: primarySub.agentName,
+  wakeWords,
+  serverLoop: primarySub.serverLoop,
+  interactiveLearningEnabled: state.interactiveLearningEnabled,
+  diarize: state.interactiveLearningDiarizationEnabled,
+  sampleRate: state.sampleRate,
+  activeSessionId: state.activeSessionId ?? undefined,
+  activeAgentId: state.activeAgentId ?? undefined,
+});
+
 interface VoiceServiceState {
   // Connection state
   connectionState: ConnectionState;
@@ -111,6 +137,9 @@ interface VoiceServiceState {
   _bargeInSent: boolean;
   _bargeInSpeechStart: number | null;
   _handleVoiceEvent: (msg: VoiceEvent) => void;
+  _pendingTextMessages: PendingTextMessage[];
+  _hasConfigAck: boolean;
+  _lastWakeWordEvent: { text: string; timestamp: number } | null;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -127,6 +156,58 @@ const TTS_SEND_NOISE_MARGIN = 0.0035;
 const BARGE_IN_NOISE_MARGIN = 0.006;
 const POST_TTS_SILENCE_MIN_ENERGY = 0.008;
 const POST_TTS_SILENCE_MS = 400;
+const MAX_PENDING_TEXT_MESSAGES = 25;
+const MAX_PENDING_TEXT_AGE_MS = 8000;
+
+function flushPendingTextMessages(
+  ws: WebSocket,
+  pending: PendingTextMessage[]
+): PendingTextMessage[] {
+  if (pending.length === 0) {
+    return pending;
+  }
+
+  const now = Date.now();
+  const remaining: PendingTextMessage[] = [];
+
+  for (const message of pending) {
+    if (now - message.enqueuedAt > MAX_PENDING_TEXT_AGE_MS) {
+      console.warn('🎤 [VoiceService] Dropping stale queued message', {
+        id: message.id,
+        sessionId: message.sessionId,
+        agentId: message.agentId,
+        ageMs: now - message.enqueuedAt,
+      });
+      continue;
+    }
+
+    try {
+      ws.send(
+        JSON.stringify({
+          type: 'text_message',
+          text: message.text,
+          agentId: message.agentId,
+          sessionId: message.sessionId,
+        })
+      );
+      console.log('🎤 [VoiceService] Flushed queued message', {
+        id: message.id,
+        sessionId: message.sessionId,
+        agentId: message.agentId,
+      });
+    } catch (error) {
+      console.warn('🎤 [VoiceService] Failed to flush queued message', {
+        id: message.id,
+        sessionId: message.sessionId,
+        agentId: message.agentId,
+        error,
+      });
+      remaining.push(message);
+    }
+  }
+
+  return remaining;
+}
 
 // Audio worklet processor code
 const AUDIO_WORKLET_CODE = `
@@ -169,9 +250,22 @@ registerProcessor('pcm-processor', PCMProcessor);
 
 // Lucas fuzzy patterns for wake word matching
 const LUCAS_FUZZY_PATTERNS = new Set([
-  'lucas', 'lukas', 'luke', 'luca', 'hey lucas', 'hey lukas', 'hey luke',
-  'look us', 'look as', 'lucas,', 'can you kiss', 'dukka', 'duka',
-  'nuka', 'ducas', 'lookas',
+  'lucas',
+  'lukas',
+  'luke',
+  'luca',
+  'hey lucas',
+  'hey lukas',
+  'hey luke',
+  'look us',
+  'look as',
+  'lucas,',
+  'can you kiss',
+  'dukka',
+  'duka',
+  'nuka',
+  'ducas',
+  'lookas',
 ]);
 
 // ─── Helper Functions ─────────────────────────────────────────────────────────
@@ -284,6 +378,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     _ttsNoiseFloor: 0,
     _bargeInSent: false,
     _bargeInSpeechStart: null,
+    _pendingTextMessages: [],
+    _hasConfigAck: false,
+    _lastWakeWordEvent: null,
 
     // ─── Actions ──────────────────────────────────────────────────────────────
 
@@ -312,7 +409,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const timeSinceClose = Date.now() - state._closedAt4000Timestamp;
         const cooldownMs = 5000;
         if (timeSinceClose < cooldownMs) {
-          console.log(`🎤 [VoiceService] Skipping connect - within ${cooldownMs}ms cooldown after 4000 close (${timeSinceClose}ms elapsed)`);
+          console.log(
+            `🎤 [VoiceService] Skipping connect - within ${cooldownMs}ms cooldown after 4000 close (${timeSinceClose}ms elapsed)`
+          );
           return;
         }
         // Cooldown expired, clear the timestamp
@@ -356,32 +455,33 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         // Don't send initial config here - wait for subscribe() to send it
         // This ensures config is sent with proper wake words from subscriptions
         // If there are existing subscriptions, send config now
-        if (state.subscriptions.size > 0) {
-          const allWakeWords = Array.from(state.subscriptions.values())
-            .flatMap(sub => sub.wakeWords);
+        const latestState = get();
+        if (latestState.subscriptions.size > 0) {
+          const allWakeWords = Array.from(latestState.subscriptions.values()).flatMap(
+            sub => sub.wakeWords
+          );
           const uniqueWakeWords = [...new Set(allWakeWords)];
 
           // Find the primary subscription (prefer serverLoop=true)
-          const primarySub = Array.from(state.subscriptions.values())
-            .find(s => s.serverLoop) || state.subscriptions.values().next().value;
+          const primarySub =
+            Array.from(latestState.subscriptions.values()).find(s => s.serverLoop) ||
+            latestState.subscriptions.values().next().value;
 
           if (primarySub) {
-            ws.send(JSON.stringify({
-              type: 'config',
+            console.log('🎤 [VoiceService] Sending config after connect', {
               sessionId: primarySub.sessionId,
               agentId: primarySub.agentId,
-              agentName: primarySub.agentName,
-              wakeWords: uniqueWakeWords,
               serverLoop: primarySub.serverLoop,
-              interactiveLearningEnabled: state.interactiveLearningEnabled,
-              diarize: state.interactiveLearningDiarizationEnabled,
-              sampleRate: state.sampleRate,
-            }));
+            });
+            ws.send(JSON.stringify(buildConfigPayload(latestState, primarySub, uniqueWakeWords)));
           }
         }
 
-        ws.onmessage = (event) => {
+        ws.onmessage = event => {
           const currentState = get();
+          if (currentState._ws !== ws) {
+            return;
+          }
 
           // Binary = TTS audio
           if (event.data instanceof ArrayBuffer || event.data instanceof Blob) {
@@ -420,11 +520,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           }
         };
 
-        ws.onclose = (event) => {
+        ws.onclose = event => {
           console.log('🎤 [VoiceService] WebSocket closed:', event.code);
-          set({ connectionState: 'disconnected', _ws: null, _connectionInProgress: false });
-
           const currentState = get();
+          if (currentState._ws !== ws) {
+            return;
+          }
+          set({ connectionState: 'disconnected', _ws: null, _connectionInProgress: false });
 
           // Server close codes 4000-4001 indicate intentional replacement:
           // - 4000: Connection replaced by new connection with same sessionId
@@ -438,7 +540,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
             // Only reconnect if we still have connection reasons (e.g., wake word listener)
             if (currentState.connectionReasons.size > 0) {
-              console.log(`🎤 [VoiceService] Connection closed by server (code ${event.code}), will retry in 5s`);
+              console.log(
+                `🎤 [VoiceService] Connection closed by server (code ${event.code}), will retry in 5s`
+              );
               const timeout = setTimeout(() => {
                 const state = get();
                 // Clear cooldown timestamp before reconnecting
@@ -453,7 +557,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             return;
           }
 
-          if (currentState._shouldReconnect && currentState._reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+          if (
+            currentState._shouldReconnect &&
+            currentState._reconnectAttempts < MAX_RECONNECT_ATTEMPTS
+          ) {
             set({ _reconnectAttempts: currentState._reconnectAttempts + 1 });
             const timeout = setTimeout(() => {
               if (get()._shouldReconnect) {
@@ -465,6 +572,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         };
 
         ws.onerror = () => {
+          const currentState = get();
+          if (currentState._ws !== ws) {
+            return;
+          }
           set({ error: 'WebSocket error', connectionState: 'error' });
         };
 
@@ -476,6 +587,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           _reconnectAttempts: 0,
           _closedAt4000Timestamp: null, // Clear cooldown on successful connection
           _connectionInProgress: false, // Clear in-progress flag on success
+          _hasConfigAck: false,
         });
 
         console.log('🎤 [VoiceService] Connected');
@@ -506,6 +618,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         _ws: null,
         connectionState: 'disconnected',
         _reconnectTimeout: null,
+        _hasConfigAck: false,
+        _pendingTextMessages: [],
       });
     },
 
@@ -581,18 +695,26 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           if (currentState.isTTSPlaying) {
             const timeSinceTTSStart = now - currentState._ttsStartTime;
             const baseline = currentState._ttsNoiseFloor;
-            const baselineBargeThreshold = Math.max(BARGE_IN_MIN_ENERGY, baseline + BARGE_IN_NOISE_MARGIN);
+            const baselineBargeThreshold = Math.max(
+              BARGE_IN_MIN_ENERGY,
+              baseline + BARGE_IN_NOISE_MARGIN
+            );
 
             if (energy <= baselineBargeThreshold + TTS_NOISE_FLOOR_HEADROOM) {
-              const blended = baseline === 0
-                ? energy
-                : baseline + (energy - baseline) * TTS_NOISE_FLOOR_ALPHA;
+              const blended =
+                baseline === 0 ? energy : baseline + (energy - baseline) * TTS_NOISE_FLOOR_ALPHA;
               set({ _ttsNoiseFloor: blended });
             }
 
             const updatedBaseline = get()._ttsNoiseFloor;
-            const bargeInThreshold = Math.max(BARGE_IN_MIN_ENERGY, updatedBaseline + BARGE_IN_NOISE_MARGIN);
-            const sendThreshold = Math.max(TTS_SEND_MIN_ENERGY, updatedBaseline + TTS_SEND_NOISE_MARGIN);
+            const bargeInThreshold = Math.max(
+              BARGE_IN_MIN_ENERGY,
+              updatedBaseline + BARGE_IN_NOISE_MARGIN
+            );
+            const sendThreshold = Math.max(
+              TTS_SEND_MIN_ENERGY,
+              updatedBaseline + TTS_SEND_NOISE_MARGIN
+            );
 
             if (timeSinceTTSStart >= BARGE_IN_GRACE_PERIOD_MS && energy >= bargeInThreshold) {
               // Barge-in detection
@@ -731,7 +853,12 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
     subscribe: (subscription: AgentSubscription) => {
       const state = get();
-      console.log('🎤 [VoiceService] Agent subscribed:', subscription.agentId, 'wakeWords:', subscription.wakeWords);
+      console.log(
+        '🎤 [VoiceService] Agent subscribed:',
+        subscription.agentId,
+        'wakeWords:',
+        subscription.wakeWords
+      );
 
       const newSubs = new Map(state.subscriptions);
       newSubs.set(subscription.agentId, subscription);
@@ -744,23 +871,11 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const allWakeWords = Array.from(newSubs.values()).flatMap(sub => sub.wakeWords);
         const uniqueWakeWords = [...new Set(allWakeWords)];
 
-        // Use the first subscription's sessionId or a global ID
-        // Wake word listener uses 'wake-word-summon-listener', voice chat uses actual session
         const primarySub = subscription.serverLoop
-          ? subscription  // Voice chat takes priority
+          ? subscription // Voice chat takes priority
           : Array.from(newSubs.values()).find(s => s.serverLoop) || subscription;
 
-        ws.send(JSON.stringify({
-          type: 'config',
-          sessionId: primarySub.sessionId,
-          agentId: primarySub.agentId,
-          agentName: primarySub.agentName,
-          wakeWords: uniqueWakeWords,
-          serverLoop: primarySub.serverLoop,
-          interactiveLearningEnabled: state.interactiveLearningEnabled,
-          diarize: state.interactiveLearningDiarizationEnabled,
-          sampleRate: state.sampleRate,
-        }));
+        ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
       }
 
       // Return unsubscribe function
@@ -779,6 +894,17 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       if (state.activeAgentId === agentId) {
         set({ activeAgentId: null, activeSessionId: null });
       }
+
+      const ws = state._ws;
+      if (ws?.readyState === WebSocket.OPEN && newSubs.size > 0) {
+        const allWakeWords = Array.from(newSubs.values()).flatMap(sub => sub.wakeWords);
+        const uniqueWakeWords = [...new Set(allWakeWords)];
+        const primarySub =
+          Array.from(newSubs.values()).find(s => s.serverLoop) || newSubs.values().next().value;
+        if (primarySub) {
+          ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+        }
+      }
     },
 
     setActiveAgent: (agentId: string, sessionId: string) => {
@@ -788,37 +914,60 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       // Update WebSocket config for this agent
       const state = get();
       const ws = state._ws;
-      const sub = state.subscriptions.get(agentId);
-
-      if (ws?.readyState === WebSocket.OPEN && sub) {
-        ws.send(JSON.stringify({
-          type: 'config',
-          sessionId: sub.sessionId,
-          agentId: sub.agentId,
-          agentName: sub.agentName,
-          wakeWords: sub.wakeWords,
-          serverLoop: sub.serverLoop,
-          interactiveLearningEnabled: state.interactiveLearningEnabled,
-          diarize: state.interactiveLearningDiarizationEnabled,
-          sampleRate: state.sampleRate,
-        }));
+      if (ws?.readyState === WebSocket.OPEN && state.subscriptions.size > 0) {
+        const allWakeWords = Array.from(state.subscriptions.values()).flatMap(sub => sub.wakeWords);
+        const uniqueWakeWords = [...new Set(allWakeWords)];
+        const primarySub =
+          Array.from(state.subscriptions.values()).find(s => s.serverLoop) ||
+          state.subscriptions.values().next().value;
+        if (primarySub) {
+          ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+        }
       }
     },
 
     sendTextMessage: (text: string, agentId: string, sessionId: string) => {
       const state = get();
       const ws = state._ws;
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        console.warn('🎤 [VoiceService] WebSocket not connected');
+      if (!ws || ws.readyState !== WebSocket.OPEN || !state._hasConfigAck) {
+        const queuedMessage: PendingTextMessage = {
+          id: crypto.randomUUID(),
+          text,
+          agentId,
+          sessionId,
+          enqueuedAt: Date.now(),
+        };
+        const nextQueue = [...state._pendingTextMessages, queuedMessage];
+        const trimmedQueue =
+          nextQueue.length > MAX_PENDING_TEXT_MESSAGES
+            ? nextQueue.slice(nextQueue.length - MAX_PENDING_TEXT_MESSAGES)
+            : nextQueue;
+        if (nextQueue.length !== trimmedQueue.length) {
+          console.warn('🎤 [VoiceService] Dropping oldest queued messages', {
+            dropped: nextQueue.length - trimmedQueue.length,
+          });
+        }
+        set({ _pendingTextMessages: trimmedQueue });
+        console.warn('🎤 [VoiceService] Queued text message (awaiting WS/config)', {
+          id: queuedMessage.id,
+          sessionId,
+          agentId,
+          queueSize: trimmedQueue.length,
+          wsReady: ws?.readyState === WebSocket.OPEN,
+          hasConfigAck: state._hasConfigAck,
+        });
         return;
       }
 
-      ws.send(JSON.stringify({
-        type: 'text_message',
-        text,
-        agentId,
-        sessionId,
-      }));
+      ws.send(
+        JSON.stringify({
+          type: 'text_message',
+          text,
+          agentId,
+          sessionId,
+        })
+      );
+      console.log('🎤 [VoiceService] Sent text message', { sessionId, agentId });
     },
 
     setTTSPlaying: (playing: boolean) => {
@@ -870,24 +1019,27 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       const allWakeWords = Array.from(state.subscriptions.values()).flatMap(sub => sub.wakeWords);
       const uniqueWakeWords = [...new Set(allWakeWords)];
-      const primarySub = Array.from(state.subscriptions.values()).find(s => s.serverLoop)
-        || state.subscriptions.values().next().value;
+      const primarySub =
+        Array.from(state.subscriptions.values()).find(s => s.serverLoop) ||
+        state.subscriptions.values().next().value;
 
       if (!primarySub) {
         return;
       }
 
-      ws.send(JSON.stringify({
-        type: 'config',
-        sessionId: primarySub.sessionId,
-        agentId: primarySub.agentId,
-        agentName: primarySub.agentName,
-        wakeWords: uniqueWakeWords,
-        serverLoop: primarySub.serverLoop,
-        interactiveLearningEnabled: state.interactiveLearningEnabled,
-        diarize: enabled,
-        sampleRate: state.sampleRate,
-      }));
+      ws.send(
+        JSON.stringify({
+          type: 'config',
+          sessionId: primarySub.sessionId,
+          agentId: primarySub.agentId,
+          agentName: primarySub.agentName,
+          wakeWords: uniqueWakeWords,
+          serverLoop: primarySub.serverLoop,
+          interactiveLearningEnabled: state.interactiveLearningEnabled,
+          diarize: enabled,
+          sampleRate: state.sampleRate,
+        })
+      );
     },
 
     clearActiveAgent: () => {
@@ -906,14 +1058,21 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       newReasons.add(reason);
       set({ connectionReasons: newReasons });
 
-      console.log('🎤 [VoiceService] Registered connection reason:', reason, 'total:', newReasons.size);
+      console.log(
+        '🎤 [VoiceService] Registered connection reason:',
+        reason,
+        'total:',
+        newReasons.size
+      );
 
       // Auto-connect if this is the first reason and not already connected
       if (wasEmpty && state.connectionState === 'disconnected') {
         console.log('🎤 [VoiceService] Auto-connecting (first reason registered)');
-        get().connect().catch(err => {
-          console.error('❌ [VoiceService] Auto-connect failed:', err);
-        });
+        get()
+          .connect()
+          .catch(err => {
+            console.error('❌ [VoiceService] Auto-connect failed:', err);
+          });
       }
     },
 
@@ -923,7 +1082,12 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       newReasons.delete(reason);
       set({ connectionReasons: newReasons });
 
-      console.log('🎤 [VoiceService] Unregistered connection reason:', reason, 'remaining:', newReasons.size);
+      console.log(
+        '🎤 [VoiceService] Unregistered connection reason:',
+        reason,
+        'remaining:',
+        newReasons.size
+      );
 
       // Auto-disconnect if no reasons remain
       if (newReasons.size === 0 && state.connectionState !== 'disconnected') {
@@ -959,6 +1123,17 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
           console.log('🎤 [VoiceService] Wake word detected:', wakeWord, 'text:', text);
 
+          const now = Date.now();
+          const last = state._lastWakeWordEvent;
+          if (last && last.text === text && now - last.timestamp < 1500) {
+            console.log('🎤 [VoiceService] Skipping duplicate wake word event', {
+              text,
+              deltaMs: now - last.timestamp,
+            });
+            return;
+          }
+          set({ _lastWakeWordEvent: { text, timestamp: now } });
+
           // Broadcast to all subscriptions that have matching wake words
           for (const sub of state.subscriptions.values()) {
             if (matchWakeWord(wakeWord, sub.wakeWords) || matchWakeWord(text, sub.wakeWords)) {
@@ -966,6 +1141,16 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               sub.onEvent?.(msg);
             }
           }
+          break;
+        }
+        case 'config_ack': {
+          const ws = state._ws;
+          set({ _hasConfigAck: true });
+          if (ws?.readyState === WebSocket.OPEN && state._pendingTextMessages.length > 0) {
+            const remaining = flushPendingTextMessages(ws, state._pendingTextMessages);
+            set({ _pendingTextMessages: remaining });
+          }
+          console.log('🎤 [VoiceService] Config acknowledged');
           break;
         }
 
@@ -996,11 +1181,25 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 export const selectIsConnected = (state: VoiceServiceState) =>
   state.connectionState === 'connected';
 
-export const selectIsCapturing = (state: VoiceServiceState) =>
-  state.isCapturing;
+export const selectIsCapturing = (state: VoiceServiceState) => state.isCapturing;
 
-export const selectAudioLevel = (state: VoiceServiceState) =>
-  state.audioLevel;
+export const selectAudioLevel = (state: VoiceServiceState) => state.audioLevel;
 
-export const selectActiveAgentId = (state: VoiceServiceState) =>
-  state.activeAgentId;
+export const selectActiveAgentId = (state: VoiceServiceState) => state.activeAgentId;
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    const state = useVoiceServiceStore.getState();
+    state.disconnect();
+    useVoiceServiceStore.setState({
+      connectionReasons: new Set(),
+      subscriptions: new Map(),
+      activeAgentId: null,
+      activeSessionId: null,
+      _pendingTextMessages: [],
+      _hasConfigAck: false,
+      error: null,
+    });
+    console.log('🎤 [VoiceService] HMR dispose: reset voice state');
+  });
+}

@@ -2,7 +2,12 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useEffect, useMemo, useState } from 'react';
 
-import { getToolSchema, LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import {
+  LiveStream,
+  SessionPausedAction,
+  ToolExecutionRecord,
+  getToolSchema,
+} from '@aglit-ai/types';
 import { Code2, FileText, Image, Wrench, X } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
@@ -61,7 +66,7 @@ const EMPTY_STREAMS: LiveStream[] = [];
  */
 function generateCurlCommand(toolName: string, args: Record<string, any>): string {
   const argsJson = JSON.stringify(args, null, 2);
-return `Use the local SDK (IPC) to execute this tool instead of raw HTTP.
+  return `Use the local SDK (IPC) to execute this tool instead of raw HTTP.
 AGLIT_SDK_IPC_CONFIG_PATH=\${AGLIT_SDK_IPC_CONFIG_PATH:-"\${HOME}/.aglit-ai/ipc/sdk-ipc.json"}
 node - <<'NODE'
 const { executeTool } = require('@aglit-ai/sdk');
@@ -553,17 +558,19 @@ function ToolDetailDialogComponent({
         {/* Fixed footer with approval buttons */}
         {isApprovalMode && onApprove && onReject && (
           <div className="flex-shrink-0 px-3 py-2 border-t border-slate-700/50 bg-slate-900/80">
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onApproveAll?.();
-                }}
-                disabled={!onApproveAll || isManualApproval || isApproving || isRejecting}
-                className="py-1.5 px-2 text-[10px] font-medium rounded border border-amber-400/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 disabled:opacity-60"
-              >
-                {isManualApproval ? 'Manual action' : t('common.toolDetail.approval.approveAll')}
-              </button>
+            <div className={`grid gap-1.5 ${isManualApproval ? 'grid-cols-2' : 'grid-cols-3'}`}>
+              {!isManualApproval && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onApproveAll?.();
+                  }}
+                  disabled={!onApproveAll || isApproving || isRejecting}
+                  className="py-1.5 px-2 text-[10px] font-medium rounded border border-amber-400/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 disabled:opacity-60"
+                >
+                  {t('common.toolDetail.approval.approveAll')}
+                </button>
+              )}
               <button
                 type="button"
                 className="py-1.5 px-2 text-[10px] font-medium rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-60"

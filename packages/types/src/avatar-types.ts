@@ -13,7 +13,14 @@ export type AvatarAction =
   | 'modify_material'
   | 'mimic';
 
-export type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
+export type AvatarEmotion =
+  | 'neutral'
+  | 'happy'
+  | 'sad'
+  | 'angry'
+  | 'surprised'
+  | 'thinking'
+  | 'confused';
 
 export type AvatarAnimation =
   | 'idle'
@@ -132,6 +139,31 @@ export interface MimicRequest {
   trackHands: boolean;
 }
 
+/** Animation marker from TTS response (action namespace) */
+export interface AvatarTTSAnimation {
+  name: string;
+  time: number;
+  loop?: boolean;
+  durationMs?: number;
+}
+
+/** Emotion marker from TTS response (emotion namespace) */
+export interface AvatarTTSEmotion {
+  name: string;
+  position: number;
+  intensity?: number;
+}
+
+/** Phoneme timing for lip sync */
+export interface AvatarTTSPhoneme {
+  /** IPA phoneme (e.g., "ə", "oʊ", "h") */
+  phoneme: string;
+  /** Start time in seconds */
+  start: number;
+  /** End time in seconds */
+  end: number;
+}
+
 export interface AvatarActionEvent {
   type: 'avatar_action';
   payload: {
@@ -146,6 +178,11 @@ export interface AvatarActionEvent {
     lighting?: LightingConfig;
     object?: SpawnedObject;
     material?: MaterialModification;
+    // TTS output for speak action (non-streaming)
+    audioPath?: string;
+    animations?: AvatarTTSAnimation[];
+    emotions?: AvatarTTSEmotion[];
+    phonemes?: AvatarTTSPhoneme[];
   };
   timestamp: number;
 }

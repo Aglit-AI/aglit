@@ -110,9 +110,7 @@ let isInitialized = false;
  * Initialize all API services.
  * This function is idempotent - calling it multiple times returns the same result.
  */
-export async function bootstrapServices(
-  options: BootstrapOptions = {}
-): Promise<BootstrapResult> {
+export async function bootstrapServices(options: BootstrapOptions = {}): Promise<BootstrapResult> {
   if (isInitialized && bootstrapResult) {
     console.log('[Bootstrap] Services already initialized, returning cached result');
     return bootstrapResult;
@@ -146,9 +144,8 @@ export async function bootstrapServices(
   container.registerInstance('SessionService', chatHistoryService);
   container.registerInstance('ChatHistoryService', chatHistoryService);
 
-  const conversationSearchService = container.resolve<ConversationSearchService>(
-    ConversationSearchService
-  );
+  const conversationSearchService =
+    container.resolve<ConversationSearchService>(ConversationSearchService);
   container.registerInstance('ConversationSearchService', conversationSearchService);
 
   // Initialize profile services
@@ -190,17 +187,16 @@ export async function bootstrapServices(
   const browserService = container.resolve<BrowserService>(BrowserService);
   container.registerInstance('BrowserService', browserService);
 
-  const desktopAppProfileService = container.resolve<DesktopAppProfileService>(
-    DesktopAppProfileService
-  );
+  const desktopAppProfileService =
+    container.resolve<DesktopAppProfileService>(DesktopAppProfileService);
   container.registerInstance('DesktopAppProfileService', desktopAppProfileService);
 
   const desktopCapturerService = container.resolve<WindowRecordingService>(WindowRecordingService);
   container.registerInstance('WindowRecordingService', desktopCapturerService);
 
-  if (!options.skipWarmup) {
-    desktopCapturerService.warmScreenshotWorker();
-  }
+  // Always warm the screen capture helper - it's a separate process that persists across HMR
+  // and the first capture is slow without warmup (SCShareableContent.current takes seconds)
+  desktopCapturerService.warmScreenshotWorker();
 
   // Initialize auth services
   const apiKeyService = container.resolve<ApiKeyService>(ApiKeyService);
@@ -210,12 +206,10 @@ export async function bootstrapServices(
   const terminalProfileService = container.resolve<TerminalProfileService>(TerminalProfileService);
 
   // Initialize terminal support services
-  const { TerminalSecurityService } = await import(
-    './services/core/terminal/terminal-security-service'
-  );
-  const { TerminalBacklogService } = await import(
-    './services/core/terminal/terminal-backlog-service'
-  );
+  const { TerminalSecurityService } =
+    await import('./services/core/terminal/terminal-security-service');
+  const { TerminalBacklogService } =
+    await import('./services/core/terminal/terminal-backlog-service');
   const terminalSecurityService =
     container.resolve<InstanceType<typeof TerminalSecurityService>>(TerminalSecurityService);
   const terminalBacklogService =
@@ -382,9 +376,8 @@ export async function bootstrapServices(
 
   // Initialize agent learning service
   const { AgentLearningService } = await import('./services/agent/agent-learning-service');
-  const agentLearningService = container.resolve<InstanceType<typeof AgentLearningService>>(
-    AgentLearningService
-  );
+  const agentLearningService =
+    container.resolve<InstanceType<typeof AgentLearningService>>(AgentLearningService);
   container.registerInstance('AgentLearningService', agentLearningService);
   agentLearningService.start();
   if (agentManagementService?.setAgentLearningService) {
@@ -399,7 +392,8 @@ export async function bootstrapServices(
   }
 
   // Initialize push notification service
-  const pushNotificationService = container.resolve<PushNotificationService>(PushNotificationService);
+  const pushNotificationService =
+    container.resolve<PushNotificationService>(PushNotificationService);
   container.registerInstance('PushNotificationService', pushNotificationService);
   if (agentManagementService?.setPushNotificationService) {
     agentManagementService.setPushNotificationService(pushNotificationService);
@@ -415,7 +409,8 @@ export async function bootstrapServices(
 
   // Start evaluation publisher
   try {
-    const { EvaluationPublishService } = await import('./services/agent/evaluation-publish-service');
+    const { EvaluationPublishService } =
+      await import('./services/agent/evaluation-publish-service');
     const evalPublisher = container.resolve(EvaluationPublishService);
     evalPublisher.start();
   } catch (error) {

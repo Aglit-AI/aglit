@@ -2788,6 +2788,31 @@ export function useChatDialogController({
     const existing =
       sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
     if (existing) {
+      const trimmedExisting = existing.trim();
+      if (trimmedExisting.length === 0) {
+        return null;
+      }
+      const shouldAdopt = sessionIdRef.current !== trimmedExisting || !sessionId;
+      if (shouldAdopt) {
+        sessionIdRef.current = trimmedExisting;
+        if (!sessionId) {
+          setSessionId(trimmedExisting);
+        }
+        const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+        if (targetAgentId && !sessionEventsManager.isSubscribed(trimmedExisting)) {
+          sessionEventsManager.subscribeToSession(trimmedExisting, targetAgentId).catch(error => {
+            console.warn('[ensureSessionForVoice] Failed to subscribe to existing session', {
+              trimmedExisting,
+              targetAgentId,
+              error,
+            });
+          });
+        }
+        void hydrateSession(trimmedExisting, { force: true });
+        if (targetAgentId) {
+          void hydrateSessionLiveStreams(targetAgentId, trimmedExisting, { force: false });
+        }
+      }
       return existing;
     }
     if (!agentId) {

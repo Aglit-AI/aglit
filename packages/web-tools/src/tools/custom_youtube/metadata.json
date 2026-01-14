@@ -1,10 +1,7 @@
 {
   "name": "YouTube",
   "description": "Action-based automation for youtube.com using Aglit browser + desktop tools.",
-  "categories": [
-    "Web",
-    "Streaming"
-  ],
+  "categories": ["Web", "Streaming"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_youtube",
@@ -13,16 +10,20 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": [
-          "open",
-          "search",
-          "play"
-        ],
+        "enum": ["open", "search", "play", "get_transcription"],
         "description": "Action to perform on YouTube."
       },
       "query": {
         "type": "string",
         "description": "Query string for search/play actions."
+      },
+      "videoUrl": {
+        "type": "string",
+        "description": "Direct YouTube URL for transcription."
+      },
+      "videoId": {
+        "type": "string",
+        "description": "YouTube video ID for transcription."
       },
       "windowId": {
         "type": "string",
@@ -30,12 +31,7 @@
       },
       "browserType": {
         "type": "string",
-        "enum": [
-          "chrome",
-          "safari",
-          "firefox",
-          "edge"
-        ],
+        "enum": ["chrome", "safari", "firefox", "edge"],
         "description": "Browser type override."
       },
       "displayNumber": {
@@ -53,9 +49,7 @@
         "description": "Include desktop view index metadata in output."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",

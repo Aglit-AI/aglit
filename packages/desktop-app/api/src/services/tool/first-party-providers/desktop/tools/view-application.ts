@@ -101,8 +101,9 @@ export class DesktopViewTool extends BaseDesktopTool {
   }
 
   validateArgs(args: any): void {
-    if (!args.appId || typeof args.appId !== 'string') {
-      throw new Error('appId is required and must be a string');
+    // appId is now optional - if omitted, we auto-detect the frontmost non-Aglit app
+    if (args.appId !== undefined && typeof args.appId !== 'string') {
+      throw new Error('appId must be a string');
     }
     // Coerce number windowId to string
     if (args.windowId !== undefined && typeof args.windowId === 'number') {
@@ -116,16 +117,88 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
   }
 
+  /**
+   * Resolve the frontmost non-Aglit app when appId is not provided.
+   * Filters out Aglit windows (prod: ai.aglit.desktop, dev: com.github.electron).
+   */
+  private async resolveFrontmostApp(): Promise<{ appId: string; windowId?: number } | null> {
+    const AGLIT_APP_ID = 'ai.aglit.desktop';
+    const ELECTRON_DEV_APP_ID = 'com.github.electron';
+
+    const isAglitWindow = (win: { appId?: string; ownerName?: string }): boolean => {
+      const appIdLower = win.appId?.toLowerCase() ?? '';
+      const ownerLower = win.ownerName?.toLowerCase() ?? '';
+      if (appIdLower === AGLIT_APP_ID) return true;
+      if (appIdLower === ELECTRON_DEV_APP_ID) return true;
+      if (ownerLower === 'electron') return true;
+      return false;
+    };
+
+    try {
+      const windows = await this.desktopService.getWindows();
+      if (!windows || windows.length === 0) {
+        return null;
+      }
+
+      // Find the frontmost non-Aglit window
+      let frontmost = windows.find(win => win.isFrontmost);
+
+      // If frontmost is Aglit, find the next non-Aglit window by z-order
+      if (frontmost && isAglitWindow(frontmost)) {
+        const nonAglitWindows = windows
+          .filter(win => win.appId && !isAglitWindow(win))
+          .sort((a, b) => (a.zOrderIndex ?? 999) - (b.zOrderIndex ?? 999));
+
+        frontmost = nonAglitWindows[0] ?? null;
+      }
+
+      if (!frontmost?.appId) {
+        return null;
+      }
+
+      const windowId =
+        typeof frontmost.id === 'number'
+          ? frontmost.id
+          : typeof frontmost.numericId === 'number'
+            ? frontmost.numericId
+            : undefined;
+
+      return { appId: frontmost.appId, windowId };
+    } catch (error) {
+      console.warn('⚠️ [DesktopView] Failed to resolve frontmost app:', error);
+      return null;
+    }
+  }
+
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     const totalStart = performance.now();
     this.checkMacOS();
     this.validateArgs(args);
-    const skipFocus = Boolean((args as { skipFocus?: boolean })?.skipFocus);
+    // Default to skipFocus=true to avoid bringing the app to front when viewing
+    const skipFocus = (args as { skipFocus?: boolean })?.skipFocus !== false;
 
     // Auto-generate session context if not provided
     const normalizedContext = this.normalizeContext(context);
 
-    const appId: string = args.appId;
+    // Auto-detect frontmost app if appId not provided
+    let appId: string = args.appId;
+    let autoDetectedWindowId: number | undefined;
+
+    if (!appId) {
+      const frontmost = await this.resolveFrontmostApp();
+      if (!frontmost) {
+        return this.formatErrorResult(
+          'No frontmost app detected. Ensure a non-Aglit application window is visible.',
+          {}
+        );
+      }
+      appId = frontmost.appId;
+      autoDetectedWindowId = frontmost.windowId;
+      console.log(
+        `[DesktopView] Auto-detected frontmost app: ${appId} (windowId: ${autoDetectedWindowId})`
+      );
+    }
+
     const normalizedBundleId = appId.trim().toLowerCase();
     if (normalizedBundleId === 'desktop') {
       return this.executeDesktopView(args, normalizedContext);
@@ -140,7 +213,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       const targetWindowIdStr: string | undefined = args.windowId;
       const targetWindowId: number | undefined = targetWindowIdStr
         ? parseInt(targetWindowIdStr, 10)
-        : undefined;
+        : autoDetectedWindowId; // Use auto-detected windowId if no explicit one provided
       const windows = await this.desktopService.getWindows(appId);
 
       if (windows.length === 0) {
@@ -201,7 +274,9 @@ export class DesktopViewTool extends BaseDesktopTool {
             window,
             skipFocus,
           });
-          console.log(`[Perf] prepareWindowForCapture took ${(performance.now() - prepareStart).toFixed(0)}ms`);
+          console.log(
+            `[Perf] prepareWindowForCapture took ${(performance.now() - prepareStart).toFixed(0)}ms`
+          );
 
           let reusedVisionMetadata: Record<string, unknown> | undefined;
           let screenshot: WindowScreenshotCapture | null = null;
@@ -215,7 +290,9 @@ export class DesktopViewTool extends BaseDesktopTool {
             sessionDirs,
             recordLatest: index === 0,
           });
-          console.log(`[Perf] tryReuseLiveStreamWindowCapture took ${(performance.now() - reuseStart).toFixed(0)}ms (reused=${!!reusedCapture})`);
+          console.log(
+            `[Perf] tryReuseLiveStreamWindowCapture took ${(performance.now() - reuseStart).toFixed(0)}ms (reused=${!!reusedCapture})`
+          );
 
           if (reusedCapture) {
             screenshot = reusedCapture.capture;
@@ -235,7 +312,9 @@ export class DesktopViewTool extends BaseDesktopTool {
               recordLatest: index === 0,
               sessionDirs,
             });
-            console.log(`[Perf] captureWindowScreenshot took ${(performance.now() - captureStart).toFixed(0)}ms`);
+            console.log(
+              `[Perf] captureWindowScreenshot took ${(performance.now() - captureStart).toFixed(0)}ms`
+            );
           }
 
           if (!screenshot) {
@@ -253,7 +332,9 @@ export class DesktopViewTool extends BaseDesktopTool {
               ...(reusedVisionMetadata ?? {}),
             },
           });
-          console.log(`[Perf] generateVisionIndex took ${(performance.now() - visionStart).toFixed(0)}ms`);
+          console.log(
+            `[Perf] generateVisionIndex took ${(performance.now() - visionStart).toFixed(0)}ms`
+          );
 
           const normalizedWindowId =
             typeof screenshot.windowId === 'number' ? screenshot.windowId : window.id;
@@ -278,10 +359,14 @@ export class DesktopViewTool extends BaseDesktopTool {
               windowName: screenshot.windowTitle,
               label: streamLabel,
             });
-            console.log(`[Perf] captureAppFrameAfterAction took ${(performance.now() - frameStart).toFixed(0)}ms`);
+            console.log(
+              `[Perf] captureAppFrameAfterAction took ${(performance.now() - frameStart).toFixed(0)}ms`
+            );
           }
 
-          console.log(`[Perf] Total window capture took ${(performance.now() - windowStart).toFixed(0)}ms`);
+          console.log(
+            `[Perf] Total window capture took ${(performance.now() - windowStart).toFixed(0)}ms`
+          );
 
           break; // Only capture top window
         } catch (error: any) {
@@ -342,9 +427,7 @@ export class DesktopViewTool extends BaseDesktopTool {
             capture.screenshot.screenshotSessionAssetUri ??
             this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
             capture.screenshot.screenshotPath,
-          vision: capture.vision
-            ? this.formatVisionPayload(capture.vision)
-            : null,
+          vision: capture.vision ? this.formatVisionPayload(capture.vision) : null,
         })),
         // Include all available windows so agent knows what other windows exist
         availableWindows: allWindowIds,
@@ -355,7 +438,13 @@ export class DesktopViewTool extends BaseDesktopTool {
       };
 
       // Annotate live streams
-      await this.annotateLiveStreams(normalizedContext, appId, captures, prioritizedWindows, result);
+      await this.annotateLiveStreams(
+        normalizedContext,
+        appId,
+        captures,
+        prioritizedWindows,
+        result
+      );
 
       const totalTime = performance.now() - totalStart;
 
@@ -656,28 +745,26 @@ export class DesktopViewTool extends BaseDesktopTool {
     const timestampIso = captureTimestamp.toISOString();
     const streamLabel = `Desktop ${timestampIso.substring(11, 19)}`;
 
-      const metadata = {
-        displays: captures.map(capture => ({
-          displayId: capture.displayId,
-          primary: capture.primary,
-          bounds: capture.bounds,
-          screenshot: capture.screenshot,
-          vision: capture.vision
-            ? this.formatVisionPayload(capture.vision)
-            : null,
-          visionMs: capture.visionMs,
-        })),
-        format,
-        timestamp: timestampIso,
-        streamLabel,
-        visualTarget: 'desktop',
-        appId: 'desktop',
-        desktopAppleBundleId: 'desktop',
-        visionTotalMs: Number.isFinite(totalVisionMs) ? Math.round(totalVisionMs) : undefined,
-        ...(primaryDisplayId !== undefined
-          ? { displayId: primaryDisplayId, screenId: primaryDisplayId }
-          : {}),
-      };
+    const metadata = {
+      displays: captures.map(capture => ({
+        displayId: capture.displayId,
+        primary: capture.primary,
+        bounds: capture.bounds,
+        screenshot: capture.screenshot,
+        vision: capture.vision ? this.formatVisionPayload(capture.vision) : null,
+        visionMs: capture.visionMs,
+      })),
+      format,
+      timestamp: timestampIso,
+      streamLabel,
+      visualTarget: 'desktop',
+      appId: 'desktop',
+      desktopAppleBundleId: 'desktop',
+      visionTotalMs: Number.isFinite(totalVisionMs) ? Math.round(totalVisionMs) : undefined,
+      ...(primaryDisplayId !== undefined
+        ? { displayId: primaryDisplayId, screenId: primaryDisplayId }
+        : {}),
+    };
 
     const baseResult = this.formatSuccessResult(lines.join('\n'), metadata, {
       action: 'view_desktop',
@@ -1181,9 +1268,8 @@ export class DesktopViewTool extends BaseDesktopTool {
     if (!context?.agentId || !context?.sessionId) return;
 
     try {
-      const { LiveStreamControllerService } = await import(
-        '../../../../live-stream/live-stream-controller-service'
-      );
+      const { LiveStreamControllerService } =
+        await import('../../../../live-stream/live-stream-controller-service');
       const streamControllerService = container.resolve(LiveStreamControllerService);
       const windowsToAnnotate = captures.length > 0 ? captures : prioritizedWindows;
 
@@ -1384,7 +1470,8 @@ export class DesktopViewTool extends BaseDesktopTool {
   }): NonNullable<AppViewWindow['vision']> {
     return {
       indexPath: vision.indexPath,
-      indexUri: vision.sessionAssetUri ?? this.toSessionAssetUri(vision.indexPath) ?? vision.indexPath,
+      indexUri:
+        vision.sessionAssetUri ?? this.toSessionAssetUri(vision.indexPath) ?? vision.indexPath,
       // Include actual content inline - compact format: s=[w,h], e=[{b,t,k,l}]
       // b=[x,y,width,height] bbox in pixels, t=text, k=kind (omit for text), l=label
       s: vision.payload.s,

@@ -853,25 +853,46 @@ export class AvatarTool extends BaseTool {
           let streamed = false;
           const voiceSessionId = context?.sessionId;
           // Stream via WebSocket if voice session is active - caching is handled by voice-tts-service
-          const canStreamTTS =
-            !output_path &&
-            Boolean(voiceSessionId && voiceWebSocketService.hasVoiceSession(voiceSessionId));
+          const hasVoiceSession = voiceSessionId
+            ? voiceWebSocketService.hasVoiceSession(voiceSessionId)
+            : false;
+          const canStreamTTS = !output_path && Boolean(voiceSessionId && hasVoiceSession);
+          console.log('[AvatarTool] TTS check:', {
+            sessionId: voiceSessionId,
+            output_path: !!output_path,
+            hasVoiceSession,
+            canStreamTTS,
+          });
 
           // Get custom TTS settings from agent first, then fall back to system settings
+          // IMPORTANT: Only use system's custom TTS if agent has NO ttsProvider set at all.
+          // If agent explicitly has ttsProvider (even if not 'custom'), don't inherit system's custom endpoint.
           try {
             let providerSettings = null;
+            let agentHasTTSProvider = false;
 
             // Check agent-level settings first
             if (context?.agentId) {
               const agentService = container.resolve(AgentManagementService);
               const agent = await agentService.getAgent(context.agentId);
-              if (agent?.providerSettings?.ttsProvider === 'custom') {
-                providerSettings = agent.providerSettings;
+              console.log('[AvatarTool] Agent TTS config:', {
+                agentId: context.agentId,
+                ttsProvider: agent?.providerSettings?.ttsProvider ?? 'not set',
+                hasProviderSettings: !!agent?.providerSettings,
+              });
+              // Check if agent has any TTS provider setting (custom, kokoro, or otherwise)
+              if (agent?.providerSettings?.ttsProvider) {
+                agentHasTTSProvider = true;
+                if (agent.providerSettings.ttsProvider === 'custom') {
+                  providerSettings = agent.providerSettings;
+                }
+                // If agent has ttsProvider but it's not 'custom', don't use custom TTS
               }
             }
 
-            // Fall back to system settings if agent doesn't have custom TTS
-            if (!providerSettings) {
+            // Only fall back to system settings if agent doesn't have ANY ttsProvider set
+            // This prevents root agent (which uses default Kokoro) from inheriting system's custom endpoint
+            if (!providerSettings && !agentHasTTSProvider) {
               const systemSettingsService = container.resolve(SystemSettingsService);
               const systemSettings = await systemSettingsService.getSettings();
               if (systemSettings.providerSettings?.ttsProvider === 'custom') {
@@ -924,16 +945,14 @@ export class AvatarTool extends BaseTool {
             // This ensures tool reasons are spoken BEFORE the actual speech content
             // Queue processing handles sentence-level chunking for low latency
             if (canStreamTTS && voiceSessionId && context?.sessionId) {
-              console.log('[AvatarTool] 🔊 Queueing speech via voice session queue');
-              // Parse animations from text BEFORE queueing (independent of TTS generation)
+              console.log(
+                '[AvatarTool] 🔊 Voice session active; streaming handled by provider events'
+              );
+              // Parse animations from text BEFORE streaming (independent of TTS generation)
               // ${action:wave}, ${action:nod:loop}, etc.
               const animations = parseActionMarkers(processedText);
 
-              // Queue the speech - will be processed with sentence chunking
-              // Don't await - we return immediately and let queue process async
-              void voiceWebSocketService.queueSpeech(context.sessionId, processedText);
-
-              // Mark as streamed (handled by queue processor)
+              // Mark as streamed; VoiceWebSocketService will speak on tool_start events.
               streamed = true;
               ttsResult = {
                 path: 'streamed',
@@ -981,6 +1000,25 @@ export class AvatarTool extends BaseTool {
           resultData.text = displayText;
           if (!streamed) {
             resultData.audioPath = audioPath;
+            // Emit speak event with audioPath for non-streaming TTS so client can play it
+            // This is important for smart summons where voice WebSocket isn't connected yet
+            if (sessionId && audioPath) {
+              console.log(
+                '[AvatarTool] 📢 Emitting speak event with audioPath for non-streaming TTS'
+              );
+              emitEventToSession(sessionId, {
+                type: 'avatar_action' as const,
+                payload: {
+                  action: 'speak',
+                  text: displayText,
+                  audioPath,
+                  animations: ttsResult?.animations,
+                  emotions: ttsResult?.emotions,
+                  phonemes: ttsResult?.phonemes,
+                },
+                timestamp: Date.now(),
+              });
+            }
           } else {
             resultData.audioPath = 'streamed';
             resultData.streamed = true;

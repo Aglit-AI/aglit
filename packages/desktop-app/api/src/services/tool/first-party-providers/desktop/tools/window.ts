@@ -122,7 +122,10 @@ function getAppDisplayNameFromBundleId(bundleId: string): string {
   if (parts.length > 0) {
     const lastPart = parts[parts.length - 1];
     // Handle common suffixes like "desktop", "staging", "app"
-    if (['desktop', 'staging', 'app', 'macos', 'mac'].includes(lastPart.toLowerCase()) && parts.length > 1) {
+    if (
+      ['desktop', 'staging', 'app', 'macos', 'mac'].includes(lastPart.toLowerCase()) &&
+      parts.length > 1
+    ) {
       return parts[parts.length - 2];
     }
     return lastPart;
@@ -274,7 +277,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   get autoExecute(): string[] {
-    return ['list', 'get', 'view', 'screenshot', 'get_menu', 'get_displays'];
+    return ['list', 'get', 'view', 'screenshot', 'get_menu', 'get_displays', 'accessibility'];
   }
 
   validateArgs(args: any): void {
@@ -293,7 +296,10 @@ export class DesktopWindowTool extends BaseDesktopTool {
     }
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const action = args.action as DesktopWindowAction;
     const appId = normalizeAppId(args.appId);
 

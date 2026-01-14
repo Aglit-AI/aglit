@@ -6,6 +6,8 @@ import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { PathManager } from '../../../../../utils/path-manager';
 import { setTimeout as delay } from 'timers/promises';
+import { execFile } from 'child_process';
+import { isMLXAvailable, synthesizeMLX, warmupMLX } from './kokoro-mlx-bridge';
 
 function getVenvDir(): string {
   return path.join(PathManager.getUserDataPath(), 'python-venvs', 'kokoro-tts');
@@ -86,6 +88,56 @@ async function cleanupStaleKokoroServer(): Promise<void> {
   }
 }
 
+async function listKokoroServerPids(): Promise<number[]> {
+  return new Promise(resolve => {
+    execFile('ps', ['-ax', '-o', 'pid=', '-o', 'command='], (err, stdout) => {
+      if (err || !stdout) {
+        resolve([]);
+        return;
+      }
+      const pids: number[] = [];
+      const lines = stdout.split('\n');
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        if (!trimmed.includes('kokoro_server.py')) continue;
+        const parts = trimmed.split(/\s+/, 2);
+        const pid = Number.parseInt(parts[0] || '', 10);
+        if (Number.isFinite(pid)) {
+          pids.push(pid);
+        }
+      }
+      resolve(pids);
+    });
+  });
+}
+
+async function cleanupOtherKokoroServers(): Promise<void> {
+  const pidFile = getKokoroPidFile();
+  let currentPid: number | null = null;
+  try {
+    if (fs.existsSync(pidFile)) {
+      const raw = fs.readFileSync(pidFile, 'utf8').trim();
+      const pid = Number.parseInt(raw, 10);
+      if (Number.isFinite(pid)) {
+        currentPid = pid;
+      }
+    }
+  } catch {
+    // Ignore pid file errors; we'll still scan processes
+  }
+
+  const pids = await listKokoroServerPids();
+  const stalePids = currentPid ? pids.filter(pid => pid !== currentPid) : pids;
+  if (stalePids.length === 0) {
+    return;
+  }
+
+  for (const pid of stalePids) {
+    await terminatePid(pid, 'detected duplicate kokoro_server.py process');
+  }
+}
+
 function resolveKokoroServerPath(): string {
   const dir = __dirname;
   const candidates: string[] = [];
@@ -126,7 +178,7 @@ function resolveKokoroServerPath(): string {
 }
 
 // ============================================================================
-// Persistent Kokoro TTS Server
+// Persistent Kokoro TTS Server (Python/ONNX fallback)
 // ============================================================================
 
 interface KokoroRequest {
@@ -302,6 +354,7 @@ class KokoroServer {
 
   private async _start(): Promise<void> {
     await cleanupStaleKokoroServer();
+    await cleanupOtherKokoroServers();
 
     // Ensure Python environment is ready
     await ensureKokoroEnvironment();
@@ -628,7 +681,6 @@ export const AVAILABLE_VOICES: Record<string, string> = {
   default: 'af_nicole',
 };
 
-const DEFAULT_VOICE = 'af_nicole:0.6+am_adam:0.4'; // Blended voice: more depth
 const DEFAULT_SPEED = 1.5;
 
 // ============================================================================
@@ -683,27 +735,28 @@ interface LanguageVoiceConfig {
 }
 
 // Language-specific voice mappings
-// Maps user-facing language codes to Kokoro-compatible lang codes
+// Maps user-facing language codes to Kokoro-compatible lang codes and default voices
+// These default voices are only used when agent config doesn't specify a voice
 const LANGUAGE_VOICES: Record<UserLangCode, LanguageVoiceConfig> = {
   // English variants
-  en: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'en-us' },
-  'en-us': { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'en-us' },
-  'en-gb': { voice: 'bf_emma:0.8+bm_george:0.2', lang: 'en-gb' },
+  en: { voice: 'af_nicole', lang: 'en-us' },
+  'en-us': { voice: 'af_nicole', lang: 'en-us' },
+  'en-gb': { voice: 'bf_emma', lang: 'en-gb' },
   // Asian languages
-  zh: { voice: 'zf_xiaoni:0.8+zm_yunxi:0.2', lang: 'cmn' }, // zh → cmn for Kokoro
-  ja: { voice: 'jf_alpha:0.8+jm_kumo:0.2', lang: 'ja' },
-  ko: { voice: 'hf_alpha:0.8+hm_omega:0.2', lang: 'ko' },
-  hi: { voice: 'hf_alpha:0.8+hm_omega:0.2', lang: 'hi' },
-  yue: { voice: 'zf_xiaoni:0.8+zm_yunxi:0.2', lang: 'yue' }, // Cantonese
+  zh: { voice: 'zf_xiaoni', lang: 'cmn' }, // zh → cmn for Kokoro
+  ja: { voice: 'jf_alpha', lang: 'ja' },
+  ko: { voice: 'hf_alpha', lang: 'ko' },
+  hi: { voice: 'hf_alpha', lang: 'hi' },
+  yue: { voice: 'zf_xiaoni', lang: 'yue' }, // Cantonese
   // European languages
-  es: { voice: 'ef_dora:0.8+em_alex:0.2', lang: 'es' },
+  es: { voice: 'ef_dora', lang: 'es' },
   fr: { voice: 'ff_siwis', lang: 'fr-fr' },
-  de: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'de' },
-  it: { voice: 'if_sara:0.8+im_nicola:0.2', lang: 'it' },
-  pt: { voice: 'pf_dora:0.8+pm_alex:0.2', lang: 'pt-br' },
-  ru: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'ru' },
-  pl: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'pl' },
-  nl: { voice: 'af_nicole:0.8+am_adam:0.2', lang: 'nl' },
+  de: { voice: 'af_nicole', lang: 'de' },
+  it: { voice: 'if_sara', lang: 'it' },
+  pt: { voice: 'pf_dora', lang: 'pt-br' },
+  ru: { voice: 'af_nicole', lang: 'ru' },
+  pl: { voice: 'af_nicole', lang: 'pl' },
+  nl: { voice: 'af_nicole', lang: 'nl' },
 };
 
 // Reverse mapping: voice prefix -> native language code for phonemization
@@ -1592,8 +1645,8 @@ export function getVoiceKey(language?: string, gender?: string, accent?: string)
   // Build voice key: lang-accent-gender
   const key = `${lang}-${accentVal}-${genderVal}`;
 
-  // Return the voice name if key exists, otherwise default
-  return AVAILABLE_VOICES[key] || DEFAULT_VOICE;
+  // Return the voice name if key exists, otherwise use simple English female voice
+  return AVAILABLE_VOICES[key] || 'af_nicole';
 }
 
 export interface SpeakResult {
@@ -1615,12 +1668,24 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
   try {
     const { text: rawText, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
     const text = preprocessText(rawText);
-    const voice = options.voice || DEFAULT_VOICE;
+    const voice = options.voice || 'af_nicole';
 
     // Generate output path
     const outputPath = options.outputPath || path.join(os.tmpdir(), `kokoro-${Date.now()}.wav`);
 
-    // Use persistent server for faster TTS
+    // Try Swift MLX first (5x faster than ONNX on Apple Silicon)
+    if (isMLXAvailable()) {
+      const mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
+      if (mlxResult) {
+        console.log(
+          `🔊 [KokoroBridge] MLX TTS: ${mlxResult.duration?.toFixed(2)}s audio in ${mlxResult.elapsed?.toFixed(2)}s`
+        );
+        return { outputPath: mlxResult.outputPath };
+      }
+      // MLX failed, fall through to Python/ONNX
+    }
+
+    // Fall back to Python/ONNX persistent server
     if (USE_PERSISTENT_TTS_SERVER) {
       try {
         const server = getKokoroServer();
@@ -1774,10 +1839,62 @@ export async function speakStreaming(
   try {
     const { text: rawText, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
     const text = preprocessText(rawText);
-    const voice = options.voice || DEFAULT_VOICE;
+    const voice = options.voice || 'af_nicole';
     const desiredChunkMs = handlers.chunkMs ?? 160;
 
-    // Use persistent server for faster TTS (avoids 5+ second cold start)
+    // Try MLX first (5x faster on Apple Silicon)
+    if (isMLXAvailable()) {
+      const tempPath = path.join(
+        os.tmpdir(),
+        `kokoro-mlx-stream-${Date.now()}-${randomUUID()}.wav`
+      );
+      const mlxResult = await synthesizeMLX(text, tempPath, { voice, speed, lang });
+
+      if (mlxResult) {
+        // Read the WAV file and stream in chunks
+        const wavData = fs.readFileSync(tempPath);
+        const wavInfo = parseWavInfo(wavData);
+
+        if (wavInfo) {
+          const bytesPerMs =
+            (wavInfo.sampleRate * wavInfo.numChannels * (wavInfo.bitsPerSample / 8)) / 1000;
+          const chunkSize = Math.max(1, Math.floor(bytesPerMs * desiredChunkMs));
+          let audioBuffer = wavData.subarray(wavInfo.dataOffset);
+
+          // Stream chunks
+          while (audioBuffer.length >= chunkSize) {
+            const slice = audioBuffer.subarray(0, chunkSize);
+            audioBuffer = audioBuffer.subarray(chunkSize);
+            const header = buildWavHeader(
+              slice.length,
+              wavInfo.sampleRate,
+              wavInfo.numChannels,
+              wavInfo.bitsPerSample
+            );
+            handlers.onChunk(Buffer.concat([header, slice]));
+          }
+
+          // Send remaining audio
+          if (audioBuffer.length > 0) {
+            const header = buildWavHeader(
+              audioBuffer.length,
+              wavInfo.sampleRate,
+              wavInfo.numChannels,
+              wavInfo.bitsPerSample
+            );
+            handlers.onChunk(Buffer.concat([header, audioBuffer]));
+          }
+        }
+
+        // Cleanup temp file
+        fs.unlink(tempPath, () => {});
+        handlers.onDone?.();
+        return {};
+      }
+      // MLX failed, fall through to Python/ONNX
+    }
+
+    // Fall back to Python/ONNX persistent server
     if (USE_PERSISTENT_TTS_SERVER) {
       try {
         const server = getKokoroServer();
@@ -2045,6 +2162,16 @@ export async function synthesizeToFile(
   const lang = options?.lang ?? 'en-us';
 
   try {
+    // Try MLX first (5x faster on Apple Silicon)
+    if (isMLXAvailable()) {
+      const mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
+      if (mlxResult) {
+        return { success: true };
+      }
+      // MLX failed, fall through to Python/ONNX
+    }
+
+    // Fall back to Python/ONNX
     if (USE_PERSISTENT_TTS_SERVER) {
       const server = getKokoroServer();
       await server.start();
@@ -2077,12 +2204,24 @@ export function warmupKokoroEnvironment(): void {
 
   const kickOff = async () => {
     try {
+      // Try MLX first (5x faster on Apple Silicon)
+      if (isMLXAvailable()) {
+        console.log('🔊 [KokoroBridge] Starting MLX TTS server (GPU-accelerated)...');
+        const mlxReady = await warmupMLX();
+        if (mlxReady) {
+          console.log('✅ [KokoroBridge] MLX TTS server ready');
+          return; // MLX is ready, no need for Python/ONNX
+        }
+        console.log('⚠️ [KokoroBridge] MLX warmup failed, falling back to Python/ONNX...');
+      }
+
+      // Fall back to Python/ONNX
       if (USE_PERSISTENT_TTS_SERVER) {
         // Start the persistent server (which preloads the model)
-        console.log('🔊 [KokoroBridge] Starting persistent TTS server...');
+        console.log('🔊 [KokoroBridge] Starting Python/ONNX TTS server...');
         const server = getKokoroServer();
         await server.start();
-        console.log('✅ [KokoroBridge] Persistent TTS server ready');
+        console.log('✅ [KokoroBridge] Python/ONNX TTS server ready');
       } else {
         // Legacy: just ensure environment is set up
         await ensureKokoroEnvironment();
@@ -2129,7 +2268,7 @@ export async function primeAgentVoice(options: {
   speed?: number;
   lang?: KokoroLangCode;
 }): Promise<void> {
-  const { voice = DEFAULT_VOICE, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
+  const { voice = 'af_nicole', speed = DEFAULT_SPEED, lang = 'en-us' } = options;
 
   try {
     const startTime = Date.now();

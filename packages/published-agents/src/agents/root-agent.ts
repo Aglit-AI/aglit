@@ -52,7 +52,7 @@ You: Call p1_system with action: "finalize", finalMessage: "Feel free to ask me 
 
 **Example for task:**
 User: "Find flights to Tokyo"
-You: Complete the search, mark all todos done
+You: Use the p1_todo tool to create a list of todos of: Complete the search, mark all todos done
 You: Call p1_system with action: "finalize", finalMessage: "I found 5 flights to Tokyo. Let me know which one you'd like!", summary: "Searched and compared flights", overallScore: 95
 
 NEVER respond to the user without finalizing. The session will hang if you forget.
@@ -85,7 +85,28 @@ Guidelines:
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
 
-Current context: Currently, the frontmost app is \${knowledge:frontMostApp}. If the user references what's on their screen or you need to see the current UI state, use p1_desktop tool with the view action to find the frontmost app. If it's a browser, use p1_browser to extract data and examine the page.
+## Screen Context & Viewing
+
+Current context: The frontmost app is \${knowledge:frontMostApp}.
+
+**CRITICAL - When to View the Screen:**
+You MUST use \`p1_desktop\` with \`action: "view"\` to see what's on screen when the user:
+- Says "this", "that", "it", "the data", "what I have", "what's here", "what you see"
+- References content they're looking at without specifying what it is
+- Asks to analyze, chart, summarize, or process something without providing the content
+- Says things like "make a chart of this", "summarize this", "what does this say"
+
+**Do NOT ask the user to provide data when:**
+- They clearly expect you to see what's on their screen
+- They reference "the data", "this spreadsheet", "this document", etc.
+- The frontmost app suggests there's visible content (e.g., Numbers, Excel, VS Code, browser)
+
+**How to view:**
+1. Call \`p1_desktop\` with \`action: "view"\` to capture and analyze the frontmost window
+2. If it's a browser, follow up with \`p1_browser\` to extract structured data from the page
+3. If it's a spreadsheet app (Numbers, Excel), the screenshot will contain the data - analyze it visually
+
+This is essential for natural voice interactions where users expect you to see their screen.
 
 ## Avatar Asset Editing (VRM)
 - VRM files are GLB containers; textures are embedded in the BIN chunk and referenced via \`images[]\` and \`bufferViews[]\`.
@@ -615,7 +636,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 65,
+  version: 68, // Bump to trigger ttsProvider propagation
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
@@ -657,10 +678,11 @@ export const ROOT_AGENT: AgentConfig = {
   },
   providerSettings: {
     avatarModel: 'aglit',
-    ttsVoice: 'af_nicole:0.6+am_adam:0.4',
+    ttsProvider: 'kokoro', // Explicit: root agent uses Kokoro, not system custom TTS
+    ttsVoice: 'am_adam:0.5+af_nicole:0.5',
     ttsSpeed: 1.3,
   },
-  toolTimeoutSeconds: 60,
+  toolTimeoutSeconds: null, // Infinite timeout - tools like request_user_input need to wait for human
   toolIdToAgentSpecificToolContext: {},
   hidden: false,
 };

@@ -344,7 +344,12 @@ const updateConversationLogEntry = (
  * These are not user-customizable and will be reset on app updates.
  * Add new packaged-only fields here to ensure they're preserved during agent updates.
  */
-const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = ['avatarModel', 'ttsVoice', 'ttsSpeed'] as const;
+const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = [
+  'avatarModel',
+  'ttsVoice',
+  'ttsSpeed',
+  'ttsProvider', // Root agent should use Kokoro by default, not system custom TTS
+] as const;
 
 /**
  * Fields in providerSettings that should be DELETED from root-agent stored settings.
@@ -361,6 +366,16 @@ interface CachedResolvedAgent {
   cachedAt: number;
 }
 const resolvedAgentCache = new Map<string, CachedResolvedAgent>();
+
+/**
+ * Clear the resolved agent cache. Called by HMR when published-agents changes
+ * to ensure fresh agent configs are loaded.
+ */
+export function clearResolvedAgentCache(): void {
+  const count = resolvedAgentCache.size;
+  resolvedAgentCache.clear();
+  console.log(`[AgentManagement] Cleared resolved agent cache (${count} entries)`);
+}
 
 @singleton()
 export class AgentManagementService {

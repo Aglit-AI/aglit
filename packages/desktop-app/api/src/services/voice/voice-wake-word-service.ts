@@ -197,6 +197,7 @@ class VoiceWakeWordService {
   /**
    * Check if any wake word appears in transcribed text.
    * Uses case-insensitive match with fuzzy phonetic matching for common mistranscriptions.
+   * Only matches whole words (not substrings within larger words).
    */
   checkForWakeWord(wakeWords: string[], text: string): WakeWordDetectionResult {
     const normalizedWakeWords = this.normalizeWakeWordsForMatch(wakeWords);
@@ -208,15 +209,15 @@ class VoiceWakeWordService {
 
     // Check each wake word variation (exact match first)
     for (const wakeWord of normalizedWakeWords) {
-      const wakeWordIndex = searchText.indexOf(wakeWord);
+      const matchResult = this.findWholeWordMatch(searchText, wakeWord);
 
-      if (wakeWordIndex !== -1) {
+      if (matchResult !== -1) {
         wakeWordLog(`👂 [WakeWord] Exact match: "${wakeWord}" in "${text}"`);
         return {
           detected: true,
           matchedWord: wakeWord,
           fullText: text,
-          matchIndex: wakeWordIndex,
+          matchIndex: matchResult,
           isFuzzyMatch: false,
         };
       }
@@ -226,14 +227,14 @@ class VoiceWakeWordService {
     const hasLucasWakeWord = normalizedWakeWords.some(w => w.includes('lucas'));
     if (hasLucasWakeWord) {
       for (const pattern of LUCAS_FUZZY_PATTERNS) {
-        const patternIndex = searchText.indexOf(pattern);
-        if (patternIndex !== -1) {
+        const matchResult = this.findWholeWordMatch(searchText, pattern);
+        if (matchResult !== -1) {
           wakeWordLog(`👂 [WakeWord] Fuzzy match: "${pattern}" in "${text}"`);
           return {
             detected: true,
             matchedWord: pattern,
             fullText: text,
-            matchIndex: patternIndex,
+            matchIndex: matchResult,
             isFuzzyMatch: true,
           };
         }
@@ -241,6 +242,19 @@ class VoiceWakeWordService {
     }
 
     return { detected: false, fullText: text };
+  }
+
+  /**
+   * Find a whole word match in text (not a substring within a larger word).
+   * Returns the index of the match, or -1 if not found.
+   */
+  private findWholeWordMatch(text: string, word: string): number {
+    // Escape special regex characters in the word
+    const escapedWord = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Use word boundary \b to match whole words only
+    const regex = new RegExp(`\\b${escapedWord}\\b`, 'i');
+    const match = regex.exec(text);
+    return match ? match.index : -1;
   }
 
   /**

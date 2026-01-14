@@ -20,6 +20,7 @@ interface SessionOverlayState {
   examplePhraseTagFilter?: string | string[]; // Filter for example phrases
   skipIntroPhrase?: boolean; // Skip playing intro phrase on load
   summonMessage?: string; // Wake word message to dispatch immediately
+  wakeWordDetected?: boolean; // Wake word trigger flag for UI affordances
 }
 
 interface SessionEvent {
@@ -36,6 +37,7 @@ interface OverlayStateResponse {
   examplePhraseTagFilter?: string | string[];
   skipIntroPhrase?: boolean;
   summonMessage?: string;
+  wakeWordDetected?: boolean;
   position: { x: number; y: number };
   isFocused: boolean;
   windowCount: number;

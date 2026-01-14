@@ -21,6 +21,13 @@ pnpm --filter @aglit-ai/published-agents run deploy:dev >/tmp/aglit-published-ag
   exit 1
 }
 
+# Start published-agents watch in background (auto-rebuilds on changes)
+echo "👀 Starting published-agents watcher in background..."
+> "$HOME/.aglit-ai-dev/logs/dev-published-agents.log"
+nohup pnpm --filter @aglit-ai/published-agents run dev >> "$HOME/.aglit-ai-dev/logs/dev-published-agents.log" 2>&1 &
+PUBLISHED_AGENTS_PID=$!
+echo "   PID: $PUBLISHED_AGENTS_PID (logs: ~/.aglit-ai-dev/logs/dev-published-agents.log)"
+
 # Build SDK XPC binaries for local IPC stability
 echo "🔧 Building SDK XPC binaries..."
 (cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-broker" && swift build -c release >/tmp/aglit-sdk-xpc-broker-build.log 2>&1) || {
@@ -31,6 +38,11 @@ echo "🔧 Building SDK XPC binaries..."
 (cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-client" && swift build -c release >/tmp/aglit-sdk-xpc-client-build.log 2>&1) || {
   echo "❌ Failed to build sdk-xpc-client. See /tmp/aglit-sdk-xpc-client-build.log"
   cat /tmp/aglit-sdk-xpc-client-build.log
+  exit 1
+}
+(cd "$PROJECT_ROOT/packages/desktop-app/native/screen-capture-helper" && swift build >/tmp/aglit-screen-capture-helper-build.log 2>&1) || {
+  echo "❌ Failed to build screen-capture-helper. See /tmp/aglit-screen-capture-helper-build.log"
+  cat /tmp/aglit-screen-capture-helper-build.log
   exit 1
 }
 
@@ -46,6 +58,7 @@ pkill -9 -f "aglit-ai.*vite" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*tsc.*--watch" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*nodemon" 2>/dev/null || true
 pkill -9 -f "Electron" 2>/dev/null || true
+pkill -9 -f "published-agents.*watch" 2>/dev/null || true
 
 # Clear old logs
 > "$LOG_DIR/dev-desktop.log"
@@ -94,6 +107,7 @@ echo "  $LOG_DIR/dev-desktop.log"
 echo "  $LOG_DIR/dev-public-api.log"
 echo "  $LOG_DIR/dev-web.log"
 echo "  $LOG_DIR/dev-mobile.log"
+echo "  $LOG_DIR/dev-published-agents.log (background watcher)"
 echo ""
 echo "Use 'pnpm run dev:logs' to dump logs for LLM analysis"
 echo ""

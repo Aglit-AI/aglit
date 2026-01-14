@@ -263,6 +263,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         skipMinimize?: boolean;
         skipIntroPhrase?: boolean;
         summonMessage?: string;
+        wakeWordDetected?: boolean;
       }
     ) =>
       ipcRenderer.invoke('avatar-mode:enable', {
@@ -276,6 +277,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         skipMinimize: initialData?.skipMinimize,
         skipIntroPhrase: initialData?.skipIntroPhrase,
         summonMessage: initialData?.summonMessage,
+        wakeWordDetected: initialData?.wakeWordDetected,
       }),
     updateSession: (agentId: string, sessionId: string) =>
       ipcRenderer.invoke('avatar-mode:update-session', { agentId, sessionId }),

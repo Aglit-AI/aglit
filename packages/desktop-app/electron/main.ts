@@ -128,7 +128,7 @@ let localSdkServer: net.Server | null = null;
 let localSdkServerConfig: LocalSdkServerHandle['config'] | null = null;
 let sdkXpcBrokerProcess: import('child_process').ChildProcess | null = null;
 let sdkXpcBrokerRestartTimer: NodeJS.Timeout | null = null;
-let sdkXpcBrokerRestartAttempts = 0;
+const sdkXpcBrokerRestartAttempts = 0;
 let sdkConsentServer: net.Server | null = null;
 const resolveLogRetentionDays = (): number => {
   const rawValue = (
@@ -1162,9 +1162,13 @@ const buildSdkXpcLaunchAgentPlist = (options: {
     <string>${options.trustedAppsPath}</string>
     <key>AGLIT_SDK_XPC_SERVICE_NAME</key>
     <string>${options.serviceName}</string>
-    ${options.allowedParentPaths ? `
+    ${
+      options.allowedParentPaths
+        ? `
     <key>AGLIT_SDK_ALLOWED_PARENT_PATHS</key>
-    <string>${options.allowedParentPaths}</string>` : ''}
+    <string>${options.allowedParentPaths}</string>`
+        : ''
+    }
   </dict>
 </dict>
 </plist>
@@ -1190,10 +1194,7 @@ const ensureSdkXpcLaunchAgent = (): void => {
   const serviceName = resolveSdkXpcServiceName();
   const label = resolveSdkXpcLaunchAgentLabel();
   const logPath = resolveSdkXpcBrokerLogPath();
-  const allowedParentPaths = [
-    process.execPath,
-    PathManager.getNodeExecutablePath(),
-  ]
+  const allowedParentPaths = [process.execPath, PathManager.getNodeExecutablePath()]
     .filter(Boolean)
     .map(value => value.trim())
     .filter(Boolean)
@@ -1247,8 +1248,7 @@ const resolveSdkConsentSocketPath = (): string => {
     return path.resolve(override.trim());
   }
   const ipcDir =
-    process.env.AGLIT_SDK_IPC_DIR?.trim() ||
-    path.join(PathManager.getUserDataPath(), 'ipc');
+    process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(PathManager.getUserDataPath(), 'ipc');
   return path.join(ipcDir, 'sdk-consent.sock');
 };
 
@@ -1286,11 +1286,10 @@ const saveTrustedApps = (apps: TrustedAppEntry[]): void => {
   const filePath = resolveTrustedAppsPath();
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(
-      filePath,
-      JSON.stringify({ version: 1, apps }, null, 2),
-      { encoding: 'utf8', mode: 0o600 }
-    );
+    fs.writeFileSync(filePath, JSON.stringify({ version: 1, apps }, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
   } catch (error) {
     console.warn('⚠️ [LocalSDK] Failed to save trusted apps:', error);
   }
@@ -1432,7 +1431,9 @@ const startSdkConsentServer = (): void => {
             decision = 'allow_always';
             if (bundleId !== 'Unknown' || teamId !== 'Unknown' || executablePath) {
               const apps = loadTrustedApps();
-              const normalizedExecutable = executablePath ? path.resolve(executablePath) : undefined;
+              const normalizedExecutable = executablePath
+                ? path.resolve(executablePath)
+                : undefined;
               const isDuplicate = apps.some(app => {
                 if (app.bundleId && app.teamId && bundleId !== 'Unknown' && teamId !== 'Unknown') {
                   return app.bundleId === bundleId && app.teamId === teamId;
@@ -1982,8 +1983,7 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
       }
 
       const webContents = ipcEvent.sender;
-      const resolvedStreamId =
-        streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
+      const resolvedStreamId = streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
 
       let streamBuffer = '';
       let parsedCount = 0;
@@ -2280,7 +2280,7 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
       const webContents = ipcEvent.sender;
       let streamBuffer = '';
       const controller = new AbortController();
-      let parsedCount = 0;
+      const parsedCount = 0;
 
       const sendToRenderer = (payload: any) => {
         if (!sessionId) {
@@ -3045,10 +3045,9 @@ async function initializeServices() {
       await toolsProviderService.refreshToolCache();
       console.log('✅ Tools provider cache primed');
 
-      const agentLearningService =
-        container.resolve<import('../api/src/services/agent/agent-learning-service').AgentLearningService>(
-          require('../api/src/services/agent/agent-learning-service').AgentLearningService
-        );
+      const agentLearningService = container.resolve<
+        import('../api/src/services/agent/agent-learning-service').AgentLearningService
+      >(require('../api/src/services/agent/agent-learning-service').AgentLearningService);
       container.registerInstance('AgentLearningService', agentLearningService);
       agentLearningService.start();
       if (agentManagementService?.setAgentLearningService) {
@@ -3188,1946 +3187,1962 @@ async function initializeServices() {
       if (!isSeparateAPI) {
         console.log('🚀 Starting Express Server...');
 
-      // Create Express app
-      const express = require('express');
-      const cors = require('cors');
-      const helmet = require('helmet');
+        // Create Express app
+        const express = require('express');
+        const cors = require('cors');
+        const helmet = require('helmet');
 
-      expressApp = express();
+        expressApp = express();
 
-      // Debug flag for verbose logging (set DEBUG_LOGS=true to enable full request/response logging)
-      const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true';
+        // Debug flag for verbose logging (set DEBUG_LOGS=true to enable full request/response logging)
+        const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true';
 
-      // Add comprehensive request/response logging middleware FIRST
-      if (DEBUG_LOGS) {
-        expressApp.use((req: any, res: any, next: any) => {
-          const startTime = Date.now();
+        // Add comprehensive request/response logging middleware FIRST
+        if (DEBUG_LOGS) {
+          expressApp.use((req: any, res: any, next: any) => {
+            const startTime = Date.now();
 
-          // Capture the full path immediately before any other middleware can modify it
-          const originalPath = req.originalUrl || req.url || req.path;
-          const hostHeader = req.get('Host') || '';
+            // Capture the full path immediately before any other middleware can modify it
+            const originalPath = req.originalUrl || req.url || req.path;
+            const hostHeader = req.get('Host') || '';
 
-          // Capture response data
-          const originalSend = res.send;
-          const originalJson = res.json;
-          const originalEnd = res.end;
-          let responseBody = '';
+            // Capture response data
+            const originalSend = res.send;
+            const originalJson = res.json;
+            const originalEnd = res.end;
+            let responseBody = '';
 
-          res.send = function (body: any) {
-            responseBody = typeof body === 'string' ? body : JSON.stringify(body);
-            return originalSend.call(this, body);
-          };
+            res.send = function (body: any) {
+              responseBody = typeof body === 'string' ? body : JSON.stringify(body);
+              return originalSend.call(this, body);
+            };
 
-          res.json = function (obj: any) {
-            responseBody = JSON.stringify(obj);
-            return originalJson.call(this, obj);
-          };
+            res.json = function (obj: any) {
+              responseBody = JSON.stringify(obj);
+              return originalJson.call(this, obj);
+            };
 
-          res.end = function (chunk?: any, encoding?: any) {
-            if (chunk && !responseBody) {
-              responseBody = typeof chunk === 'string' ? chunk : chunk.toString();
-            }
-            return originalEnd.call(this, chunk, encoding);
-          };
+            res.end = function (chunk?: any, encoding?: any) {
+              if (chunk && !responseBody) {
+                responseBody = typeof chunk === 'string' ? chunk : chunk.toString();
+              }
+              return originalEnd.call(this, chunk, encoding);
+            };
 
-          // Log everything in one line when response finishes
-          res.on('finish', async () => {
-            const duration = Date.now() - startTime;
-            const reqBody = req.body ? JSON.stringify(req.body) : '';
-            const agentId = req.resolvedAgent?.agentId;
+            // Log everything in one line when response finishes
+            res.on('finish', async () => {
+              const duration = Date.now() - startTime;
+              const reqBody = req.body ? JSON.stringify(req.body) : '';
+              const agentId = req.resolvedAgent?.agentId;
 
-            // Build full URL - prefer stable subdomain URL over tunnel URL
-            let fullUrl = originalPath;
+              // Build full URL - prefer stable subdomain URL over tunnel URL
+              let fullUrl = originalPath;
 
-            if (agentId && remoteAccessSvc) {
-              try {
-                // Get the agent's mapping to find the stable subdomain hash
-                const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
-                if (mapping?.subdomainHash) {
-                  // Use the stable aglit.ai subdomain instead of tunnel URL
-                  fullUrl = `https://${mapping.subdomainHash}.aglit.ai${originalPath}`;
-                } else {
-                  // Fallback to host header
+              if (agentId && remoteAccessSvc) {
+                try {
+                  // Get the agent's mapping to find the stable subdomain hash
+                  const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
+                  if (mapping?.subdomainHash) {
+                    // Use the stable aglit.ai subdomain instead of tunnel URL
+                    fullUrl = `https://${mapping.subdomainHash}.aglit.ai${originalPath}`;
+                  } else {
+                    // Fallback to host header
+                    const protocol = req.protocol || 'http';
+                    fullUrl = hostHeader
+                      ? `${protocol}://${hostHeader}${originalPath}`
+                      : originalPath;
+                  }
+                } catch (error) {
+                  // Fallback to host header on error
                   const protocol = req.protocol || 'http';
                   fullUrl = hostHeader
                     ? `${protocol}://${hostHeader}${originalPath}`
                     : originalPath;
                 }
-              } catch (error) {
-                // Fallback to host header on error
+              } else {
+                // No agent, use host header
                 const protocol = req.protocol || 'http';
                 fullUrl = hostHeader ? `${protocol}://${hostHeader}${originalPath}` : originalPath;
               }
-            } else {
-              // No agent, use host header
-              const protocol = req.protocol || 'http';
-              fullUrl = hostHeader ? `${protocol}://${hostHeader}${originalPath}` : originalPath;
-            }
 
-            // Add agent context if available
-            const agentContext = agentId ? ` | AGENT: ${agentId}` : '';
+              // Add agent context if available
+              const agentContext = agentId ? ` | AGENT: ${agentId}` : '';
 
-            console.log(
-              `📋 [FULL] ${req.method} ${fullUrl} ${res.statusCode} ${duration}ms${agentContext} | REQ_BODY: ${reqBody} | RES_BODY: ${responseBody}`
-            );
+              console.log(
+                `📋 [FULL] ${req.method} ${fullUrl} ${res.statusCode} ${duration}ms${agentContext} | REQ_BODY: ${reqBody} | RES_BODY: ${responseBody}`
+              );
+            });
+
+            next();
           });
-
-          next();
-        });
-      } else {
-        // Minimal logging - just method, path, and status code
-        expressApp.use((req: any, res: any, next: any) => {
-          const startTime = Date.now();
-          res.on('finish', () => {
-            const duration = Date.now() - startTime;
-            const isFrameAsset =
-              req.method === 'GET' &&
-              (req.path.includes('/frames/frame-') ||
-                /\.(jpg|jpeg|png|gif|webp|mp4)$/i.test(req.path));
-            if (isFrameAsset && res.statusCode >= 200 && res.statusCode < 400) {
-              return;
-            }
-            console.log(`📋 ${req.method} ${req.path} ${res.statusCode} ${duration}ms`);
+        } else {
+          // Minimal logging - just method, path, and status code
+          expressApp.use((req: any, res: any, next: any) => {
+            const startTime = Date.now();
+            res.on('finish', () => {
+              const duration = Date.now() - startTime;
+              const isFrameAsset =
+                req.method === 'GET' &&
+                (req.path.includes('/frames/frame-') ||
+                  /\.(jpg|jpeg|png|gif|webp|mp4)$/i.test(req.path));
+              if (isFrameAsset && res.statusCode >= 200 && res.statusCode < 400) {
+                return;
+              }
+              console.log(`📋 ${req.method} ${req.path} ${res.statusCode} ${duration}ms`);
+            });
+            next();
           });
-          next();
-        });
-      }
-
-      // Set the Express app in RemoteAccessService for router mounting
-      const remoteAccessSvc = container.resolve('RemoteAccessService') as RemoteAccessService;
-      remoteAccessSvc.setMainExpressApp();
-
-      // CSP middleware with wildcard for *.aglit.ai domains
-      expressApp.use((req: any, res: any, next: any) => {
-        const csp =
-          "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: file: http://localhost:* aglit-ai:; media-src 'self' data: blob: http://localhost:* https: file: aglit-ai:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
-        res.setHeader('Content-Security-Policy', csp);
-        if (DEBUG_LOGS) {
-          console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
         }
-        next();
-      });
 
-      // Setup other helmet middleware (without CSP since we handle it above)
-      expressApp.use(
-        helmet({
-          contentSecurityPolicy: false, // Disable helmet CSP since we handle it dynamically
-          frameguard: false, // Disable X-Frame-Options to allow our proxy content to be embedded in iframes
-          crossOriginResourcePolicy: { policy: 'cross-origin' }, // Allow cross-origin requests for assets
-        })
-      );
-      const desktopAppPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
-      console.log(
-        `🔧 [CORS] Configuring CORS for desktop app on port: ${desktopAppPort} (from env: ${process.env.VITE_DESKTOP_APP_PORT})`
-      );
-      // Web app port (app.aglit.ai in prod, localhost:6173 in dev)
-      const webAppPort = process.env.VITE_APP_PORT || '6173';
-      console.log(
-        `🔧 [CORS] Configuring CORS for web app on port: ${webAppPort} (from env: ${process.env.VITE_APP_PORT})`
-      );
-      expressApp.use(
-        cors({
-          origin: [
-            `http://localhost:${desktopAppPort}`,
-            'http://localhost:5174', // Explicit fallback for desktop app
-            `http://localhost:${webAppPort}`, // Web app (Anywhere Access iframe)
-            'http://localhost:6173', // Explicit fallback for web app
-            'http://localhost:5173', // Landing page
-            'http://localhost:3000',
-            'https://playground.ai.cloudflare.com',
-          ],
-          credentials: true,
-        })
-      );
-      expressApp.use(express.json({ limit: '50mb' }));
-      expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
+        // Set the Express app in RemoteAccessService for router mounting
+        const remoteAccessSvc = container.resolve('RemoteAccessService') as RemoteAccessService;
+        remoteAccessSvc.setMainExpressApp();
 
-      // Log request bodies for POST/PUT requests (after body parsing) - only in debug mode
-      if (DEBUG_LOGS) {
+        // CSP middleware with wildcard for *.aglit.ai domains
         expressApp.use((req: any, res: any, next: any) => {
-          if (['POST', 'PUT', 'PATCH'].includes(req.method) && req.body) {
-            console.log(
-              `📥 [REQUEST BODY] ${req.method} ${req.url}:`,
-              JSON.stringify(req.body, null, 2)
-            );
+          const csp =
+            "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: file: http://localhost:* aglit-ai:; media-src 'self' data: blob: http://localhost:* https: file: aglit-ai:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+          res.setHeader('Content-Security-Policy', csp);
+          if (DEBUG_LOGS) {
+            console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
           }
           next();
         });
-      }
 
-      // Setup CSRF middleware for external routers that need REST access
-      setupCSRFMiddleware(expressApp);
-      console.log('✅ CSRF middleware setup for external REST access');
-
-      // Remote access routing (subdomain, MCP, OAuth, chat) is now handled by
-      // the separate Remote Access Server on port 49118
-      // This main server only handles local UI and internal API routes
-
-      // Create agent and user routers first (needed by chat router)
-      console.log('🔧 Creating agent router...');
-      const agentRouter = createAgentRouter(
-        {
-          agentManagementService,
-        },
-        {
-          prefix: 'agents',
-        }
-      ) as any; // Type as any to access the exposed methods
-      console.log('✅ Agent router created');
-
-      // ChatOrchestratorService needed for later use
-      const sessionOrchestratorService = container.resolve(ChatOrchestratorService);
-
-      console.log('🔧 Creating user router...');
-      const userRouter = createUserRouter(
-        {
-          oauthManager,
-          toolsProviderService,
-          toolMetricsService,
-        },
-        {
-          prefix: 'user',
-        }
-      );
-      console.log('✅ User router created');
-
-      // Create tool providers router (ToolsProviderService already created earlier)
-      console.log('🔧 Creating tool providers router...');
-      const toolProvidersRouter = createToolProvidersRouter(
-        {
-          toolsProviderService,
-        },
-        {
-          prefix: 'tool-providers',
-        }
-      );
-      console.log('✅ Tool providers router created');
-
-      // Create OAuth router
-      console.log('🔧 Creating OAuth router...');
-      const oauthRouter = createUserOAuthRouter({
-        storageManager: storageManager,
-      });
-      console.log('✅ OAuth router created');
-
-      // Create subscription router
-      console.log('🔧 Creating subscription router...');
-      const subscriptionRouter = createSubscriptionRouter({
-        storageManager: storageManager,
-      });
-      console.log('✅ Subscription router created');
-
-      // Create user settings router
-      console.log('🔧 Creating user settings router...');
-      const userSettingsRouter = createUserSettingsRouter({
-        userService: userInformationService,
-        storageManager: storageManager,
-      });
-      console.log('✅ User settings router created');
-
-      // Create public API router
-      console.log('🔧 Creating public API router...');
-      const publicApiRouter = createPublicApiRouter({
-        agentManagementService,
-        sessionsService: sessionService,
-        conversationSearchService,
-        userService: userInformationService,
-        storageManager: storageManager,
-        remoteAccessService,
-      });
-      console.log('✅ Public API router created');
-
-      // Create remote user access router (OAuth-authenticated full user access)
-      console.log('🔧 Creating remote user access router...');
-      const remoteUserAccessRouter = createRemoteUserAccessRouter({
-        agentManagementService,
-        sessionsService: sessionService,
-        userService: userInformationService,
-        storageManager: storageManager,
-        remoteAccessService,
-      });
-      console.log('✅ Remote user access router created');
-
-      // Create push notification router (OAuth-authenticated device registration)
-      console.log('🔧 Creating push notification router...');
-      const pushNotificationRouter = createPushNotificationRouter({
-        userService: userInformationService,
-        storageManager: storageManager,
-        pushNotificationService,
-      });
-      console.log('✅ Push notification router created');
-
-      // Create and mount the system router
-      const systemRouter = createSystemRouter({ storageManager });
-
-      // Create and mount the performance metrics router
-      console.log('🔧 Creating performance metrics router...');
-      const performanceMetricsRouter = createPerformanceMetricsRouter();
-      console.log('✅ Performance metrics router created');
-
-      // Create and mount the remote access management router
-      const remoteAccessRouter = createRemoteAccessManagementRouter();
-
-      // Create and mount the setup router
-      const setupRouter = createSetupRouter({
-        enableSetupAPI: true,
-      });
-
-      // Create and mount the desktop session router
-      const desktopSessionRouter = createDesktopSessionRouter({
-        desktopService,
-        desktopCapturerService,
-      });
-
-      // Note: Terminal profile and desktop app profile routers removed
-      // Functionality migrated to first-party tools (see tool-schemas/system.yaml)
-
-      // Create and mount the terminal sessions router
-      const terminalSessionsRouter = createTerminalSessionsRouter({
-        terminalService,
-      });
-
-      // Note: live-stream-interaction routes are now mounted inside chats router
-
-      // Create and mount the chats router (combines session history + provider invocation functionality)
-      // All dependencies are resolved from the DI container
-      console.log('🔧 Creating chats router...');
-      const chatsRouter = createChatsRouter();
-      console.log('✅ Chats router created');
-
-      // Trigger background indexing of conversations for search
-      conversationSearchService.indexAllConversations().catch(error => {
-        console.warn('⚠️ Background conversation indexing failed:', error);
-      });
-
-      console.log('🔧 Creating session assets router...');
-      const sessionAssetsRouter = createSessionAssetsRouter(
-        {
-          storageManager,
-        },
-        {
-          prefix: 'session-assets',
-        }
-      );
-      console.log('✅ Session assets router created');
-
-      console.log('🔧 Creating session live stream router...');
-      // Services already registered earlier - just resolve them
-      const liveStreamEventStoreForRouter =
-        container.resolve<LiveStreamEventStore>(LiveStreamEventStore);
-      const liveStreamStateServiceForRouter =
-        container.resolve<StreamStateRepository>('StreamStateRepository');
-
-      const sessionLiveStreamRouter = createSessionLiveStreamRouter(
-        {
-          liveStreamEventStore: liveStreamEventStoreForRouter,
-          liveStreamStateService: liveStreamStateServiceForRouter,
-          terminalService,
-        },
-        {
-          prefix: 'session-live-streams',
-        }
-      );
-      console.log('✅ Session live stream router created');
-
-      console.log('🔧 Creating bug report router...');
-      const bugReportRouter = createBugReportRouter({
-        bugReportService: container.resolve(BugReportService),
-        storageManager,
-      });
-      console.log('✅ Bug report router created');
-
-      // Create and mount the tasks router
-      console.log('🔧 Creating tasks router...');
-      const taskService = container.resolve<TaskService>(TaskService);
-      const taskScheduler = container.resolve(TaskSchedulerService);
-      // Start evaluation publisher (daily)
-      try {
-        const evalPublisher = container.resolve(
-          require('../api/src/services/agent/evaluation-publish-service').EvaluationPublishService
+        // Setup other helmet middleware (without CSP since we handle it above)
+        expressApp.use(
+          helmet({
+            contentSecurityPolicy: false, // Disable helmet CSP since we handle it dynamically
+            frameguard: false, // Disable X-Frame-Options to allow our proxy content to be embedded in iframes
+            crossOriginResourcePolicy: { policy: 'cross-origin' }, // Allow cross-origin requests for assets
+          })
         );
-        evalPublisher.start();
-      } catch (error) {
-        console.warn('⚠️ [App] Failed to start evaluation publisher:', error);
-      }
-      taskScheduler.start();
-  app?.on?.('before-quit', async () => {
-      if (proactiveIdlePollInterval) {
-        clearInterval(proactiveIdlePollInterval);
-        proactiveIdlePollInterval = null;
-      }
-        console.log('🛑 [App] Shutting down services...');
-        taskScheduler.stop();
+        const desktopAppPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
+        console.log(
+          `🔧 [CORS] Configuring CORS for desktop app on port: ${desktopAppPort} (from env: ${process.env.VITE_DESKTOP_APP_PORT})`
+        );
+        // Web app port (app.aglit.ai in prod, localhost:6173 in dev)
+        const webAppPort = process.env.VITE_APP_PORT || '6173';
+        console.log(
+          `🔧 [CORS] Configuring CORS for web app on port: ${webAppPort} (from env: ${process.env.VITE_APP_PORT})`
+        );
+        expressApp.use(
+          cors({
+            origin: [
+              `http://localhost:${desktopAppPort}`,
+              'http://localhost:5174', // Explicit fallback for desktop app
+              `http://localhost:${webAppPort}`, // Web app (Anywhere Access iframe)
+              'http://localhost:6173', // Explicit fallback for web app
+              'http://localhost:5173', // Landing page
+              'http://localhost:3000',
+              'https://playground.ai.cloudflare.com',
+            ],
+            credentials: true,
+          })
+        );
+        expressApp.use(express.json({ limit: '50mb' }));
+        expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+        // Log request bodies for POST/PUT requests (after body parsing) - only in debug mode
+        if (DEBUG_LOGS) {
+          expressApp.use((req: any, res: any, next: any) => {
+            if (['POST', 'PUT', 'PATCH'].includes(req.method) && req.body) {
+              console.log(
+                `📥 [REQUEST BODY] ${req.method} ${req.url}:`,
+                JSON.stringify(req.body, null, 2)
+              );
+            }
+            next();
+          });
+        }
+
+        // Setup CSRF middleware for external routers that need REST access
+        setupCSRFMiddleware(expressApp);
+        console.log('✅ CSRF middleware setup for external REST access');
+
+        // Remote access routing (subdomain, MCP, OAuth, chat) is now handled by
+        // the separate Remote Access Server on port 49118
+        // This main server only handles local UI and internal API routes
+
+        // Create agent and user routers first (needed by chat router)
+        console.log('🔧 Creating agent router...');
+        const agentRouter = createAgentRouter(
+          {
+            agentManagementService,
+          },
+          {
+            prefix: 'agents',
+          }
+        ) as any; // Type as any to access the exposed methods
+        console.log('✅ Agent router created');
+
+        // ChatOrchestratorService needed for later use
+        const sessionOrchestratorService = container.resolve(ChatOrchestratorService);
+
+        console.log('🔧 Creating user router...');
+        const userRouter = createUserRouter(
+          {
+            oauthManager,
+            toolsProviderService,
+            toolMetricsService,
+          },
+          {
+            prefix: 'user',
+          }
+        );
+        console.log('✅ User router created');
+
+        // Create tool providers router (ToolsProviderService already created earlier)
+        console.log('🔧 Creating tool providers router...');
+        const toolProvidersRouter = createToolProvidersRouter(
+          {
+            toolsProviderService,
+          },
+          {
+            prefix: 'tool-providers',
+          }
+        );
+        console.log('✅ Tool providers router created');
+
+        // Create OAuth router
+        console.log('🔧 Creating OAuth router...');
+        const oauthRouter = createUserOAuthRouter({
+          storageManager: storageManager,
+        });
+        console.log('✅ OAuth router created');
+
+        // Create subscription router
+        console.log('🔧 Creating subscription router...');
+        const subscriptionRouter = createSubscriptionRouter({
+          storageManager: storageManager,
+        });
+        console.log('✅ Subscription router created');
+
+        // Create user settings router
+        console.log('🔧 Creating user settings router...');
+        const userSettingsRouter = createUserSettingsRouter({
+          userService: userInformationService,
+          storageManager: storageManager,
+        });
+        console.log('✅ User settings router created');
+
+        // Create public API router
+        console.log('🔧 Creating public API router...');
+        const publicApiRouter = createPublicApiRouter({
+          agentManagementService,
+          sessionsService: sessionService,
+          conversationSearchService,
+          userService: userInformationService,
+          storageManager: storageManager,
+          remoteAccessService,
+        });
+        console.log('✅ Public API router created');
+
+        // Create remote user access router (OAuth-authenticated full user access)
+        console.log('🔧 Creating remote user access router...');
+        const remoteUserAccessRouter = createRemoteUserAccessRouter({
+          agentManagementService,
+          sessionsService: sessionService,
+          userService: userInformationService,
+          storageManager: storageManager,
+          remoteAccessService,
+        });
+        console.log('✅ Remote user access router created');
+
+        // Create push notification router (OAuth-authenticated device registration)
+        console.log('🔧 Creating push notification router...');
+        const pushNotificationRouter = createPushNotificationRouter({
+          userService: userInformationService,
+          storageManager: storageManager,
+          pushNotificationService,
+        });
+        console.log('✅ Push notification router created');
+
+        // Create and mount the system router
+        const systemRouter = createSystemRouter({ storageManager });
+
+        // Create and mount the performance metrics router
+        console.log('🔧 Creating performance metrics router...');
+        const performanceMetricsRouter = createPerformanceMetricsRouter();
+        console.log('✅ Performance metrics router created');
+
+        // Create and mount the remote access management router
+        const remoteAccessRouter = createRemoteAccessManagementRouter();
+
+        // Create and mount the setup router
+        const setupRouter = createSetupRouter({
+          enableSetupAPI: true,
+        });
+
+        // Create and mount the desktop session router
+        const desktopSessionRouter = createDesktopSessionRouter({
+          desktopService,
+          desktopCapturerService,
+        });
+
+        // Note: Terminal profile and desktop app profile routers removed
+        // Functionality migrated to first-party tools (see tool-schemas/system.yaml)
+
+        // Create and mount the terminal sessions router
+        const terminalSessionsRouter = createTerminalSessionsRouter({
+          terminalService,
+        });
+
+        // Note: live-stream-interaction routes are now mounted inside chats router
+
+        // Create and mount the chats router (combines session history + provider invocation functionality)
+        // All dependencies are resolved from the DI container
+        console.log('🔧 Creating chats router...');
+        const chatsRouter = createChatsRouter();
+        console.log('✅ Chats router created');
+
+        // Trigger background indexing of conversations for search
+        conversationSearchService.indexAllConversations().catch(error => {
+          console.warn('⚠️ Background conversation indexing failed:', error);
+        });
+
+        console.log('🔧 Creating session assets router...');
+        const sessionAssetsRouter = createSessionAssetsRouter(
+          {
+            storageManager,
+          },
+          {
+            prefix: 'session-assets',
+          }
+        );
+        console.log('✅ Session assets router created');
+
+        console.log('🔧 Creating session live stream router...');
+        // Services already registered earlier - just resolve them
+        const liveStreamEventStoreForRouter =
+          container.resolve<LiveStreamEventStore>(LiveStreamEventStore);
+        const liveStreamStateServiceForRouter =
+          container.resolve<StreamStateRepository>('StreamStateRepository');
+
+        const sessionLiveStreamRouter = createSessionLiveStreamRouter(
+          {
+            liveStreamEventStore: liveStreamEventStoreForRouter,
+            liveStreamStateService: liveStreamStateServiceForRouter,
+            terminalService,
+          },
+          {
+            prefix: 'session-live-streams',
+          }
+        );
+        console.log('✅ Session live stream router created');
+
+        console.log('🔧 Creating bug report router...');
+        const bugReportRouter = createBugReportRouter({
+          bugReportService: container.resolve(BugReportService),
+          storageManager,
+        });
+        console.log('✅ Bug report router created');
+
+        // Create and mount the tasks router
+        console.log('🔧 Creating tasks router...');
+        const taskService = container.resolve<TaskService>(TaskService);
+        const taskScheduler = container.resolve(TaskSchedulerService);
+        // Start evaluation publisher (daily)
         try {
           const evalPublisher = container.resolve(
             require('../api/src/services/agent/evaluation-publish-service').EvaluationPublishService
           );
-          evalPublisher.stop();
+          evalPublisher.start();
         } catch (error) {
-          console.warn('⚠️ [App] Failed to stop evaluation publisher:', error);
+          console.warn('⚠️ [App] Failed to start evaluation publisher:', error);
         }
+        taskScheduler.start();
+        app?.on?.('before-quit', async () => {
+          if (proactiveIdlePollInterval) {
+            clearInterval(proactiveIdlePollInterval);
+            proactiveIdlePollInterval = null;
+          }
+          console.log('🛑 [App] Shutting down services...');
+          taskScheduler.stop();
+          try {
+            const evalPublisher = container.resolve(
+              require('../api/src/services/agent/evaluation-publish-service')
+                .EvaluationPublishService
+            );
+            evalPublisher.stop();
+          } catch (error) {
+            console.warn('⚠️ [App] Failed to stop evaluation publisher:', error);
+          }
 
-        // Shut down remote access resources (gateway proxies, tunnels, heartbeats)
-        try {
-          const remoteAccessService = container.resolve(RemoteAccessService);
-          await remoteAccessService.shutdown();
-        } catch (error) {
-          console.warn(
-            '⚠️ [App] Failed to shutdown remote access service:',
-            error instanceof Error ? error.message : error
-          );
-        }
+          // Shut down remote access resources (gateway proxies, tunnels, heartbeats)
+          try {
+            const remoteAccessService = container.resolve(RemoteAccessService);
+            await remoteAccessService.shutdown();
+          } catch (error) {
+            console.warn(
+              '⚠️ [App] Failed to shutdown remote access service:',
+              error instanceof Error ? error.message : error
+            );
+          }
 
-        try {
-          const homeAssistantService = container.resolve(HomeAssistantService);
-          await homeAssistantService.stop();
-        } catch (error) {
-          console.warn('⚠️ [App] Failed to stop Home Assistant:', error);
-        }
+          try {
+            const homeAssistantService = container.resolve(HomeAssistantService);
+            await homeAssistantService.stop();
+          } catch (error) {
+            console.warn('⚠️ [App] Failed to stop Home Assistant:', error);
+          }
 
-        stopSdkXpcBroker();
-        stopSdkConsentServer();
-        stopLocalSdkServer(localSdkServer);
-      });
+          stopSdkXpcBroker();
+          stopSdkConsentServer();
+          stopLocalSdkServer(localSdkServer);
+        });
 
-      // Task router removed - functionality consolidated into p1_system_task tool
+        // Task router removed - functionality consolidated into p1_system_task tool
 
-      console.log('🔧 Creating Gemini router...');
-      const geminiRouter = createGeminiRouter();
-      console.log('✅ Gemini router created');
+        console.log('🔧 Creating Gemini router...');
+        const geminiRouter = createGeminiRouter();
+        console.log('✅ Gemini router created');
 
-      // Remote MCP state management (security-first: disabled by default)
-      let remoteMCPEnabled = false;
-      let activeRouterPaths: string[] = [];
+        // Remote MCP state management (security-first: disabled by default)
+        let remoteMCPEnabled = false;
+        let activeRouterPaths: string[] = [];
 
-      // Security-first: only enable remote MCP when explicitly requested
-      const enableRemoteMCP = async () => {
-        if (remoteMCPEnabled) {
-          console.log('⚠️ Remote MCP already enabled');
-          return { success: false, message: 'Remote MCP already enabled' };
-        }
+        // Security-first: only enable remote MCP when explicitly requested
+        const enableRemoteMCP = async () => {
+          if (remoteMCPEnabled) {
+            console.log('⚠️ Remote MCP already enabled');
+            return { success: false, message: 'Remote MCP already enabled' };
+          }
 
-        try {
-          console.log('🔐 Enabling remote MCP access...');
+          try {
+            console.log('🔐 Enabling remote MCP access...');
 
-          // No OAuth routers needed - all OAuth functionality is in mcp-http-router
-          activeRouterPaths = [];
-          remoteMCPEnabled = true;
+            // No OAuth routers needed - all OAuth functionality is in mcp-http-router
+            activeRouterPaths = [];
+            remoteMCPEnabled = true;
 
-          console.log('✅ Remote MCP access enabled');
-          return {
-            success: true,
-            message: 'Remote MCP access enabled',
-            timestamp: new Date().toISOString(),
-            endpoints: activeRouterPaths,
-          };
-        } catch (error) {
-          console.error('❌ Failed to enable remote MCP:', error);
-          return {
-            success: false,
-            error: error instanceof Error ? error.message : 'Unknown error',
-          };
-        }
-      };
+            console.log('✅ Remote MCP access enabled');
+            return {
+              success: true,
+              message: 'Remote MCP access enabled',
+              timestamp: new Date().toISOString(),
+              endpoints: activeRouterPaths,
+            };
+          } catch (error) {
+            console.error('❌ Failed to enable remote MCP:', error);
+            return {
+              success: false,
+              error: error instanceof Error ? error.message : 'Unknown error',
+            };
+          }
+        };
 
-      // Security: immediate disable capability
-      const disableRemoteMCP = async () => {
-        if (!remoteMCPEnabled) {
-          console.log('⚠️ Remote MCP already disabled');
-          return { success: false, message: 'Remote MCP already disabled' };
-        }
+        // Security: immediate disable capability
+        const disableRemoteMCP = async () => {
+          if (!remoteMCPEnabled) {
+            console.log('⚠️ Remote MCP already disabled');
+            return { success: false, message: 'Remote MCP already disabled' };
+          }
 
-        try {
-          console.log('🛑 Disabling remote MCP access...');
+          try {
+            console.log('🛑 Disabling remote MCP access...');
 
-          // OAuth tokens are managed by mcp-http-router - no cleanup needed
+            // OAuth tokens are managed by mcp-http-router - no cleanup needed
 
-          // Remove routers from Express app (note: this is a simplified approach)
-          // In production, you'd want a more sophisticated router management system
-          activeRouterPaths.forEach(path => {
-            try {
-              const routerIndex = (expressApp._router?.stack || []).findIndex(
-                (layer: any) => layer.regexp && layer.regexp.test(path)
-              );
-              if (routerIndex !== -1) {
-                expressApp._router.stack.splice(routerIndex, 1);
+            // Remove routers from Express app (note: this is a simplified approach)
+            // In production, you'd want a more sophisticated router management system
+            activeRouterPaths.forEach(path => {
+              try {
+                const routerIndex = (expressApp._router?.stack || []).findIndex(
+                  (layer: any) => layer.regexp && layer.regexp.test(path)
+                );
+                if (routerIndex !== -1) {
+                  expressApp._router.stack.splice(routerIndex, 1);
+                }
+              } catch (routerError) {
+                console.warn(`⚠️ Could not remove router for path ${path}:`, routerError);
               }
-            } catch (routerError) {
-              console.warn(`⚠️ Could not remove router for path ${path}:`, routerError);
+            });
+
+            // Reset state
+            remoteMCPEnabled = false;
+            activeRouterPaths = [];
+
+            console.log('✅ Remote MCP access disabled');
+            return {
+              success: true,
+              message: 'Remote MCP access disabled',
+              timestamp: new Date().toISOString(),
+            };
+          } catch (error) {
+            console.error('❌ Failed to disable remote MCP:', error);
+            return {
+              success: false,
+              error: error instanceof Error ? error.message : 'Unknown error',
+            };
+          }
+        };
+
+        // Emergency kill switch
+        const killCloudflaredProcesses = () => {
+          try {
+            const { execSync } = require('child_process');
+            if (process.platform === 'win32') {
+              execSync('taskkill /F /IM cloudflared.exe /T', { stdio: 'ignore' });
+            } else {
+              execSync('pkill -f "cloudflared"', { stdio: 'ignore' });
             }
+          } catch {
+            // Ignore errors - process might not exist
+          }
+        };
+
+        const emergencyKillRemoteMCP = async () => {
+          console.log('🚨 EMERGENCY: Terminating all remote MCP access');
+          const result = await disableRemoteMCP();
+
+          // Additional emergency measures
+          killCloudflaredProcesses();
+
+          return { ...result, emergency: true };
+        };
+
+        // Connect remote MCP control functions to system router
+        if (typeof (systemRouter as any).setRemoteMCPCallbacks === 'function') {
+          (systemRouter as any).setRemoteMCPCallbacks({
+            enable: enableRemoteMCP,
+            disable: disableRemoteMCP,
+            emergency: emergencyKillRemoteMCP,
+            status: () => ({
+              enabled: remoteMCPEnabled,
+              available: true,
+              activeRouterPaths: activeRouterPaths,
+              timestamp: new Date().toISOString(),
+            }),
           });
-
-          // Reset state
-          remoteMCPEnabled = false;
-          activeRouterPaths = [];
-
-          console.log('✅ Remote MCP access disabled');
-          return {
-            success: true,
-            message: 'Remote MCP access disabled',
-            timestamp: new Date().toISOString(),
-          };
-        } catch (error) {
-          console.error('❌ Failed to disable remote MCP:', error);
-          return {
-            success: false,
-            error: error instanceof Error ? error.message : 'Unknown error',
-          };
+          console.log('✅ Remote MCP control callbacks registered with system router');
+        } else {
+          console.warn('⚠️ System router does not support remote MCP callbacks');
         }
-      };
 
-      // Emergency kill switch
-      const killCloudflaredProcesses = () => {
-        try {
-          const { execSync } = require('child_process');
-          if (process.platform === 'win32') {
-            execSync('taskkill /F /IM cloudflared.exe /T', { stdio: 'ignore' });
-          } else {
-            execSync('pkill -f "cloudflared"', { stdio: 'ignore' });
-          }
-        } catch {
-          // Ignore errors - process might not exist
-        }
-      };
+        // 404 handler (removed verbose logging)
 
-      const emergencyKillRemoteMCP = async () => {
-        console.log('🚨 EMERGENCY: Terminating all remote MCP access');
-        const result = await disableRemoteMCP();
-
-        // Additional emergency measures
-        killCloudflaredProcesses();
-
-        return { ...result, emergency: true };
-      };
-
-      // Connect remote MCP control functions to system router
-      if (typeof (systemRouter as any).setRemoteMCPCallbacks === 'function') {
-        (systemRouter as any).setRemoteMCPCallbacks({
-          enable: enableRemoteMCP,
-          disable: disableRemoteMCP,
-          emergency: emergencyKillRemoteMCP,
-          status: () => ({
-            enabled: remoteMCPEnabled,
-            available: true,
-            activeRouterPaths: activeRouterPaths,
+        // Add health check endpoint
+        expressApp.get('/health', (req: any, res: any) => {
+          res.json({
+            status: 'ok',
             timestamp: new Date().toISOString(),
-          }),
+            mcpServer: 'running',
+            services: ['mcp', 'agents', 'models', 'chat'],
+          });
         });
-        console.log('✅ Remote MCP control callbacks registered with system router');
-      } else {
-        console.warn('⚠️ System router does not support remote MCP callbacks');
-      }
 
-      // 404 handler (removed verbose logging)
+        // Add batch agent status endpoint for efficient polling
+        expressApp.post('/api/agent-status/batch', async (req: any, res: any) => {
+          try {
+            const { agentIds } = req.body;
+            if (!Array.isArray(agentIds)) {
+              return res.status(400).json({ error: 'agentIds must be an array' });
+            }
 
-      // Add health check endpoint
-      expressApp.get('/health', (req: any, res: any) => {
-        res.json({
-          status: 'ok',
-          timestamp: new Date().toISOString(),
-          mcpServer: 'running',
-          services: ['mcp', 'agents', 'models', 'chat'],
-        });
-      });
+            const statusMap: Record<string, any> = {};
 
-      // Add batch agent status endpoint for efficient polling
-      expressApp.post('/api/agent-status/batch', async (req: any, res: any) => {
-        try {
-          const { agentIds } = req.body;
-          if (!Array.isArray(agentIds)) {
-            return res.status(400).json({ error: 'agentIds must be an array' });
+            for (const agentId of agentIds) {
+              const status = await remoteAccessService.ensureAgentStatus(agentId);
+
+              statusMap[agentId] = status
+                ? {
+                    isOnline: status.isOnline,
+                    lastHeartbeat: status.lastHeartbeat,
+                    agentId: status.agentId,
+                    subdomainHash: status.subdomainHash,
+                  }
+                : {
+                    isOnline: false,
+                    lastHeartbeat: null,
+                    agentId,
+                    subdomainHash: null,
+                  };
+            }
+
+            res.json(statusMap);
+          } catch (error: any) {
+            console.error('❌ [AGENT_STATUS_BATCH] Error:', error);
+            res.status(500).json({ error: 'Internal server error' });
           }
+        });
 
-          const statusMap: Record<string, any> = {};
+        // Add agent status endpoint for OnlineStatusIndicator (single agent compatibility)
+        expressApp.get('/api/agent-status/:agentId', async (req: any, res: any) => {
+          try {
+            const { agentId } = req.params;
+            // Reduced log verbosity - only log for single agent requests
+            // console.log(`📊 [AGENT_STATUS] Getting status for agent: ${agentId}`);
 
-          for (const agentId of agentIds) {
             const status = await remoteAccessService.ensureAgentStatus(agentId);
 
-            statusMap[agentId] = status
-              ? {
-                  isOnline: status.isOnline,
-                  lastHeartbeat: status.lastHeartbeat,
-                  agentId: status.agentId,
-                  subdomainHash: status.subdomainHash,
-                }
-              : {
-                  isOnline: false,
-                  lastHeartbeat: null,
-                  agentId,
-                  subdomainHash: null,
-                };
-          }
+            if (!status) {
+              console.log(
+                `📊 [AGENT_STATUS] Agent ${agentId} not registered for remote access, returning offline`
+              );
+              res.json({
+                isOnline: false,
+                lastHeartbeat: null,
+              });
+              return;
+            }
 
-          res.json(statusMap);
-        } catch (error: any) {
-          console.error('❌ [AGENT_STATUS_BATCH] Error:', error);
-          res.status(500).json({ error: 'Internal server error' });
-        }
-      });
+            console.log(`📊 [AGENT_STATUS] Agent ${agentId} status:`, {
+              isOnline: status.isOnline,
+              lastHeartbeat: status.lastHeartbeat.toISOString(),
+            });
 
-      // Add agent status endpoint for OnlineStatusIndicator (single agent compatibility)
-      expressApp.get('/api/agent-status/:agentId', async (req: any, res: any) => {
-        try {
-          const { agentId } = req.params;
-          // Reduced log verbosity - only log for single agent requests
-          // console.log(`📊 [AGENT_STATUS] Getting status for agent: ${agentId}`);
-
-          const status = await remoteAccessService.ensureAgentStatus(agentId);
-
-          if (!status) {
-            console.log(
-              `📊 [AGENT_STATUS] Agent ${agentId} not registered for remote access, returning offline`
-            );
             res.json({
+              isOnline: status.isOnline,
+              lastHeartbeat: status.lastHeartbeat.toISOString(),
+            });
+          } catch (error) {
+            console.error(
+              `❌ [AGENT_STATUS] Failed to get agent status for ${req.params.agentId}:`,
+              error
+            );
+            res.status(500).json({
+              error: 'Failed to get agent status',
               isOnline: false,
               lastHeartbeat: null,
             });
-            return;
           }
+        });
 
-          console.log(`📊 [AGENT_STATUS] Agent ${agentId} status:`, {
-            isOnline: status.isOnline,
-            lastHeartbeat: status.lastHeartbeat.toISOString(),
-          });
-
-          res.json({
-            isOnline: status.isOnline,
-            lastHeartbeat: status.lastHeartbeat.toISOString(),
-          });
-        } catch (error) {
-          console.error(
-            `❌ [AGENT_STATUS] Failed to get agent status for ${req.params.agentId}:`,
-            error
-          );
-          res.status(500).json({
-            error: 'Failed to get agent status',
-            isOnline: false,
-            lastHeartbeat: null,
-          });
-        }
-      });
-
-      // Add Claude Desktop configuration endpoint
-      expressApp.post('/configure-claude-desktop', async (req: any, res: any) => {
-        try {
-          // Use the shared AgentManagementService from MCP router
-          const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
-
-          const configPath = await claudeDesktopManager.writeClaudeDesktopConfig();
-
-          res.json({
-            success: true,
-            configPath,
-            message: 'Claude Desktop configuration updated successfully',
-            mcpServers: await claudeDesktopManager.getMCPServerStatus(),
-          });
-        } catch (error: any) {
-          console.error('Failed to configure Claude Desktop:', error);
-          res.status(500).json({
-            success: false,
-            message: 'Failed to configure Claude Desktop',
-            error: error.message,
-          });
-        }
-      });
-
-      // Add ChatGPT Desktop configuration endpoint
-      expressApp.post('/configure-chatgpt-desktop', async (req: any, res: any) => {
-        try {
-          // Use the shared AgentManagementService from MCP router
-          const chatgptDesktopManager = new ChatGPTDesktopManager(agentManagementService);
-
-          const configPath = await chatgptDesktopManager.writeChatGPTDesktopConfig();
-
-          res.json({
-            success: true,
-            configPath,
-            message: 'ChatGPT Desktop configuration updated successfully',
-            mcpServers: await chatgptDesktopManager.getMCPServerStatus(),
-          });
-        } catch (error: any) {
-          console.error('Failed to configure ChatGPT Desktop:', error);
-          res.status(500).json({
-            success: false,
-            message: 'Failed to configure ChatGPT Desktop',
-            error: error.message,
-          });
-        }
-      });
-
-      // Mount routers
-      // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
-
-      // Shared subdomain app removed - each agent now has its own Express app with OAuth
-      // OAuth endpoints are handled by RemoteAccessService per-agent Express apps
-
-      // Mount MCP router with versioned URL structure: /agent-id/versions/version-id/mcp/*
-      // expressApp.use('/:agentId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
-      //   // Skip if agentId matches reserved static route names
-      //   const { agentId, versionId } = req.params;
-      //   const reservedNames = ['mcp', 'agents', 'users', 'chats', 'models', 'proxy', 'health'];
-
-      //   if (reservedNames.includes(agentId)) {
-      //     return next('route');
-      //   }
-
-      //   // Add agent and version info to request for MCP router to use
-      //   req.agentId = agentId;
-      //   req.agentVersion = versionId;
-      //   console.log(`🔍 [MCP Route] Matched versioned agent route with agentId: ${agentId}, version: ${versionId}`);
-      //   next();
-      // }, mcpRouterInstance);
-
-      // Mount static routes AFTER parameterized routes
-      // Helper function to validate router before mounting
-      const validateAndMountRouter = (path: string, router: any, name: string) => {
-        if (typeof router === 'function') {
-          expressApp.use(path, router);
-        } else {
-          console.error(`❌ Invalid ${name} router - not a function:`, router);
-          throw new Error(`${name} router is not a valid Express router function`);
-        }
-      };
-
-      // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
-      validateAndMountRouter('/agents', agentRouter, 'Agents');
-      validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
-      validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
-      validateAndMountRouter('/user', userRouter, 'User');
-      validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
-      validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
-      validateAndMountRouter('/public', publicApiRouter, 'Public API');
-      validateAndMountRouter('/remote-user-access', remoteUserAccessRouter, 'Remote User Access');
-      validateAndMountRouter('/me/push', pushNotificationRouter, 'Push Notifications');
-      // Mount setup routes before the broader /system router so the specific
-      // /system/setup paths aren't swallowed by the generic handler.
-      validateAndMountRouter('/system/setup', setupRouter, 'Setup');
-      validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
-      validateAndMountRouter('/system', systemRouter, 'System');
-      validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
-      // Note: live-stream-interactions is now mounted inside chats router at /chats/live-streams
-
-      // Note: /chat route is now handled by the separate Remote Access Server on port 49118
-      // Note: /browser-profiles, /terminals/profiles, /desktop-app-profiles routes
-      // migrated to first-party tools (see tool-schemas/system.yaml)
-
-      validateAndMountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
-      // Mount unified chats router (session history + provider invocation)
-      validateAndMountRouter('/chats', chatsRouter, 'Chats');
-      validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
-      validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
-      validateAndMountRouter(
-        '/session-live-streams',
-        sessionLiveStreamRouter,
-        'Session Live Streams'
-      );
-      // Session layouts router removed (deprecated)
-      validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
-      // VM routers removed - VMs too slow and can't screenshare
-      // Domain router removed - functionality consolidated into RemoteAccessService
-      validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
-      // OAuth Server router removed - OAuth discovery handled by MCP router
-      validateAndMountRouter('/terminal/sessions', terminalSessionsRouter, 'Terminal Sessions');
-
-      // Cleanup endpoint for finalizing sessions on MCP server shutdown
-      expressApp.post('/cleanup', async (req: any, res: any) => {
-        try {
-          console.log('🧹 [Main] /cleanup requested - will finalize all active sessions');
-
-          // Get active session count before responding
-          const activeSessions = getActiveProviderInvocations();
-          console.log(`🧹 [Main] Found ${activeSessions.length} active sessions to finalize`);
-
-          // Respond immediately so UI doesn't get stuck
-          res.json({
-            success: true,
-            total: activeSessions.length,
-            message: 'Cleanup initiated in background',
-            timestamp: new Date().toISOString(),
-          });
-
-          // Do finalization work in background after responding
-          setImmediate(async () => {
-            try {
-              // Resolve services from container
-              const liveStreamControllerService = container.resolve(LiveStreamControllerService);
-              const liveStreamEventStore = container.resolve(LiveStreamEventStore);
-              const storageManager = container.resolve<any>('StorageManager');
-
-              // Resolve optional services for finalization
-              let browserService: any;
-              try {
-                browserService = container.resolve<any>('BrowserService');
-              } catch {
-                browserService = undefined;
-              }
-
-              let terminalService: any;
-              try {
-                terminalService = container.resolve<any>('TerminalService');
-              } catch {
-                terminalService = undefined;
-              }
-
-              let desktopService: any;
-              try {
-                desktopService = container.resolve<any>('DesktopService');
-              } catch {
-                desktopService = undefined;
-              }
-
-              let desktopCapturerService: any;
-              try {
-                desktopCapturerService = container.resolve<any>('WindowRecordingService');
-              } catch {
-                desktopCapturerService = undefined;
-              }
-
-              // Finalize each session
-              const finalizedSessions: string[] = [];
-              const errors: Array<{ sessionId: string; error: string }> = [];
-
-              for (const session of activeSessions) {
-                if (!session.sessionId || !session.agentId) {
-                  console.warn(
-                    '⚠️ [Main] Skipping session with missing sessionId or agentId:',
-                    session
-                  );
-                  continue;
-                }
-
-                try {
-                  console.log(
-                    `🧹 [Main] Finalizing session ${session.sessionId} for agent ${session.agentId}`
-                  );
-
-                  const gracefullyFinished = await waitForSessionCompletion(
-                    session.sessionId,
-                    3600000
-                  );
-                  if (!gracefullyFinished) {
-                    console.log(
-                      `⏱️ [Main] Session ${session.sessionId} still active after grace period – forcing termination`
-                    );
-                    killProcessBySessionId(session.sessionId, 'SIGTERM');
-                  } else {
-                    console.log(
-                      `✅ [Main] Session ${session.sessionId} completed during cleanup grace period`
-                    );
-                  }
-
-                  // Finalize session replay
-                  await liveStreamControllerService.finalizeSessionBeforeCancel({
-                    sessionId: session.sessionId,
-                    agentId: session.agentId,
-                    desktopService,
-                    desktopCapturerService,
-                    terminalService,
-                    storageManager,
-                  });
-
-                  // Record session_stop event
-                  const stopTimestamp = Date.now();
-                  const stopEvent: LiveStream = {
-                    type: 'session_stop',
-                    streamId: session.sessionId,
-                    appId: 'session',
-                    appName: 'Session',
-                    windowId: session.sessionId,
-                    windowName: 'Session',
-                    status: 'ended',
-                    timestamp: stopTimestamp,
-                    sessionId: session.sessionId,
-                    agentId: session.agentId,
-                  };
-
-                  await liveStreamEventStore.appendEvent(
-                    session.agentId,
-                    session.sessionId,
-                    stopEvent
-                  );
-
-                  // Emit event to session
-                  emitEventToSession(session.sessionId, {
-                    type: 'session_stop',
-                    status: 'stopped',
-                    reason: 'cleanup',
-                    timestamp: new Date(stopTimestamp).toISOString(),
-                    agentId: session.agentId,
-                    sessionId: session.sessionId,
-                  });
-
-                  // Clean up persisted invocations
-                  removePersistedInvocationsForSession(session.sessionId);
-
-                  finalizedSessions.push(session.sessionId);
-                  console.log(`✅ [Main] Successfully finalized session ${session.sessionId}`);
-                } catch (error: any) {
-                  const errorMsg = error?.message || 'Unknown error';
-                  console.warn(`⚠️ [Main] Failed to finalize session ${session.sessionId}:`, error);
-                  errors.push({ sessionId: session.sessionId, error: errorMsg });
-                }
-              }
-
-              console.log(
-                `🧹 [Main] Cleanup complete: finalized ${finalizedSessions.length} of ${activeSessions.length} sessions`
-              );
-              if (errors.length > 0) {
-                console.warn(`⚠️ [Main] Cleanup had ${errors.length} errors:`, errors);
-              }
-            } catch (error: any) {
-              console.warn('⚠️ [Main] Background cleanup failed:', error);
-            }
-          });
-        } catch (error: any) {
-          console.warn('⚠️ [Main] Cleanup handler failed:', error);
-          res.status(500).json({
-            success: false,
-            error: error?.message || 'Failed to perform cleanup',
-            timestamp: new Date().toISOString(),
-          });
-        }
-      });
-
-      // Register global IPC handler for all routers
-      BaseRouter.registerGlobalIPCHandler();
-
-      try {
-        if (isSeparateAPI) {
-          process.env.AGLIT_DISABLE_LOCAL_SDK_IPC = '1';
-          console.log('🔐 [LocalSDK] Skipping local SDK IPC server in separate API mode');
-        } else {
-          const sdkHandle = startLocalSdkServer();
-          localSdkServer = sdkHandle?.server ?? null;
-          localSdkServerConfig = sdkHandle?.config ?? null;
-          startSdkConsentServer();
-          startSdkXpcBroker();
-        }
-      } catch (error) {
-        console.warn('⚠️ [LocalSDK] Failed to start local SDK IPC server:', error);
-      }
-
-      // Add installation info endpoint directly
-      expressApp.get('/installation-info', (req: any, res: any) => {
-        try {
-          const installationInfo = {
-            appInstallationPath: PathManager.getAppInstallationPath(),
-            mcpStandalonePath: PathManager.getMCPStandalonePath(),
-            mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
-            nodeExecutablePath: PathManager.getNodeExecutablePath(),
-            environment: {
-              AGLIT_AI_PATH: process.env.AGLIT_AI_PATH || null,
-              NODE_ENV: process.env.NODE_ENV || 'production',
-            },
-          };
-
-          console.log('📍 [Main] Installation info requested:', installationInfo);
-
-          res.json({
-            success: true,
-            installation: installationInfo,
-            timestamp: new Date().toISOString(),
-          });
-        } catch (error) {
-          console.error('❌ [Main] Failed to get installation info:', error);
-          res.status(500).json({
-            success: false,
-            error: error instanceof Error ? error.message : 'Failed to get installation info',
-            timestamp: new Date().toISOString(),
-          });
-        }
-      });
-
-      // App focus endpoint
-      expressApp.post('/app/focus', async (req: any, res: any) => {
-        try {
-          if (mainWindow) {
-            if (mainWindow.isMinimized()) mainWindow.restore();
-            mainWindow.show();
-            mainWindow.focus();
-            if (app) app.focus({ steal: true }); // macOS specific
-          }
-          res.json({ success: true });
-        } catch (error) {
-          res.status(500).json({ success: false, error: 'Failed to focus app' });
-        }
-      });
-
-      // Serve screenshots statically
-      const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
-      expressApp.use(
-        '/screenshots',
-        express.static(screenshotDir, {
-          maxAge: '1h', // Cache for 1 hour
-          setHeaders: (res: any) => {
-            res.set('Access-Control-Allow-Origin', '*');
-            res.set('Access-Control-Allow-Methods', 'GET');
-            res.set('Access-Control-Allow-Headers', 'Content-Type');
-          },
-        })
-      );
-
-      // Serve built frontend assets statically (images, CSS, JS)
-      // Always serve static files - needed for published chat pages even in dev mode
-      const distDir = path.join(__dirname, '../../../dist');
-      console.log(`📁 [STATIC] Serving static assets from: ${distDir}`);
-      expressApp.use(
-        '/',
-        express.static(distDir, {
-          maxAge: '1h', // Cache for 1 hour
-          setHeaders: (res: any) => {
-            res.set('Access-Control-Allow-Origin', '*');
-            res.set('Access-Control-Allow-Methods', 'GET');
-            res.set('Access-Control-Allow-Headers', 'Content-Type');
-          },
-        })
-      );
-
-      // Start the Express server
-      let port = Number.parseInt(process.env.SERVER_PORT || `${DEFAULT_SERVER_PORT}`, 10);
-      const host = process.env.SERVER_HOST || '127.0.0.1'; // Default to loopback; override via SERVER_HOST if needed
-
-      if (isDev) {
-        const explicitPort = process.env.SERVER_PORT;
-        if (!explicitPort || Number.parseInt(explicitPort, 10) === DEFAULT_SERVER_PORT) {
-          const availablePort = await findAvailablePort(port, host);
-          if (availablePort !== port) {
-            console.warn(
-              `⚠️ [DevServer] Port ${port} is in use. Automatically switching to ${availablePort}.`
-            );
-            port = availablePort;
-            process.env.SERVER_PORT = String(port);
-            if (
-              !process.env.AGLIT_API_URL ||
-              process.env.AGLIT_API_URL.endsWith(`:${DEFAULT_SERVER_PORT}`)
-            ) {
-              process.env.AGLIT_API_URL = `http://localhost:${port}`;
-            }
-            if (
-              !process.env.VITE_API_BASE_URL ||
-              process.env.VITE_API_BASE_URL.endsWith(`:${DEFAULT_SERVER_PORT}`)
-            ) {
-              process.env.VITE_API_BASE_URL = `http://localhost:${port}`;
-            }
-          }
-        }
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        httpServer = expressApp.listen(port, host, () => {
-          console.log(`🚀 Main Server (Local UI) running on http://${host}:${port}`);
-          console.log(`📊 Health check: http://${host}:${port}/health`);
-          console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
-          console.log(`👤 User endpoints: http://${host}:${port}/users/*`);
-          console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);
-          console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
-          console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
-          console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
-          console.log(`🔑 Domain verification: http://${host}:${port}/domains/*`);
-          console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
-          console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
-          console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
-
-          // Prewarm TTS immediately on server start (before WebSocket setup)
-          // This is the earliest point where we can safely import the module
-          if (!isSeparateAPI) {
-            try {
-              const {
-                warmupKokoroEnvironment,
-              } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
-              console.log('🔊 [Main] Starting Kokoro TTS warmup early...');
-              warmupKokoroEnvironment();
-            } catch (kokoroErr) {
-              console.warn('⚠️ [Main] Early Kokoro warmup failed:', kokoroErr);
-            }
-          } else {
-            console.log('🔊 [Main] Skipping Kokoro warmup in separate API mode');
-          }
-
-          // Set up WebSocket server for voice streaming
+        // Add Claude Desktop configuration endpoint
+        expressApp.post('/configure-claude-desktop', async (req: any, res: any) => {
           try {
-            const { WebSocketServer } = require('ws');
-            const {
-              voiceWebSocketService,
-            } = require('../api/src/services/voice/voice-websocket-service');
+            // Use the shared AgentManagementService from MCP router
+            const claudeDesktopManager = new ClaudeDesktopManager(agentManagementService);
 
-            const wss = new WebSocketServer({ noServer: true });
-            voiceWebSocketService.initialize(wss);
+            const configPath = await claudeDesktopManager.writeClaudeDesktopConfig();
 
-            // Handle WebSocket upgrade requests
-            httpServer.on('upgrade', (request: any, socket: any, head: any) => {
-              const url = new URL(request.url || '', `http://${request.headers.host}`);
-              const pathname = url.pathname;
+            res.json({
+              success: true,
+              configPath,
+              message: 'Claude Desktop configuration updated successfully',
+              mcpServers: await claudeDesktopManager.getMCPServerStatus(),
+            });
+          } catch (error: any) {
+            console.error('Failed to configure Claude Desktop:', error);
+            res.status(500).json({
+              success: false,
+              message: 'Failed to configure Claude Desktop',
+              error: error.message,
+            });
+          }
+        });
 
-              // Voice WebSocket endpoint
-              if (pathname === '/voice/ws') {
-                wss.handleUpgrade(request, socket, head, (ws: any) => {
-                  wss.emit('connection', ws, request);
-                });
-              } else {
-                // Not a recognized WebSocket endpoint
-                socket.destroy();
-              }
+        // Add ChatGPT Desktop configuration endpoint
+        expressApp.post('/configure-chatgpt-desktop', async (req: any, res: any) => {
+          try {
+            // Use the shared AgentManagementService from MCP router
+            const chatgptDesktopManager = new ChatGPTDesktopManager(agentManagementService);
+
+            const configPath = await chatgptDesktopManager.writeChatGPTDesktopConfig();
+
+            res.json({
+              success: true,
+              configPath,
+              message: 'ChatGPT Desktop configuration updated successfully',
+              mcpServers: await chatgptDesktopManager.getMCPServerStatus(),
+            });
+          } catch (error: any) {
+            console.error('Failed to configure ChatGPT Desktop:', error);
+            res.status(500).json({
+              success: false,
+              message: 'Failed to configure ChatGPT Desktop',
+              error: error.message,
+            });
+          }
+        });
+
+        // Mount routers
+        // IMPORTANT: Mount parameterized routes BEFORE static routes for proper matching
+
+        // Shared subdomain app removed - each agent now has its own Express app with OAuth
+        // OAuth endpoints are handled by RemoteAccessService per-agent Express apps
+
+        // Mount MCP router with versioned URL structure: /agent-id/versions/version-id/mcp/*
+        // expressApp.use('/:agentId/versions/:versionId/mcp', (req: any, res: any, next: any) => {
+        //   // Skip if agentId matches reserved static route names
+        //   const { agentId, versionId } = req.params;
+        //   const reservedNames = ['mcp', 'agents', 'users', 'chats', 'models', 'proxy', 'health'];
+
+        //   if (reservedNames.includes(agentId)) {
+        //     return next('route');
+        //   }
+
+        //   // Add agent and version info to request for MCP router to use
+        //   req.agentId = agentId;
+        //   req.agentVersion = versionId;
+        //   console.log(`🔍 [MCP Route] Matched versioned agent route with agentId: ${agentId}, version: ${versionId}`);
+        //   next();
+        // }, mcpRouterInstance);
+
+        // Mount static routes AFTER parameterized routes
+        // Helper function to validate router before mounting
+        const validateAndMountRouter = (path: string, router: any, name: string) => {
+          if (typeof router === 'function') {
+            expressApp.use(path, router);
+          } else {
+            console.error(`❌ Invalid ${name} router - not a function:`, router);
+            throw new Error(`${name} router is not a valid Express router function`);
+          }
+        };
+
+        // validateAndMountRouter('/mcp', mcpRouterInstance, 'MCP'); // Direct MCP path for external clients
+        validateAndMountRouter('/agents', agentRouter, 'Agents');
+        validateAndMountRouter('/api/agents', agentRouter, 'Agents (API compatibility)');
+        validateAndMountRouter('/user/settings', userSettingsRouter, 'User Settings');
+        validateAndMountRouter('/user', userRouter, 'User');
+        validateAndMountRouter('/oauth', oauthRouter, 'OAuth');
+        validateAndMountRouter('/subscriptions', subscriptionRouter, 'Subscription');
+        validateAndMountRouter('/public', publicApiRouter, 'Public API');
+        validateAndMountRouter('/remote-user-access', remoteUserAccessRouter, 'Remote User Access');
+        validateAndMountRouter('/me/push', pushNotificationRouter, 'Push Notifications');
+        // Mount setup routes before the broader /system router so the specific
+        // /system/setup paths aren't swallowed by the generic handler.
+        validateAndMountRouter('/system/setup', setupRouter, 'Setup');
+        validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
+        validateAndMountRouter('/system', systemRouter, 'System');
+        validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
+        // Note: live-stream-interactions is now mounted inside chats router at /chats/live-streams
+
+        // Note: /chat route is now handled by the separate Remote Access Server on port 49118
+        // Note: /browser-profiles, /terminals/profiles, /desktop-app-profiles routes
+        // migrated to first-party tools (see tool-schemas/system.yaml)
+
+        validateAndMountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
+        // Mount unified chats router (session history + provider invocation)
+        validateAndMountRouter('/chats', chatsRouter, 'Chats');
+        validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
+        validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
+        validateAndMountRouter(
+          '/session-live-streams',
+          sessionLiveStreamRouter,
+          'Session Live Streams'
+        );
+        // Session layouts router removed (deprecated)
+        validateAndMountRouter('/tool-providers', toolProvidersRouter, 'Tool Providers');
+        // VM routers removed - VMs too slow and can't screenshare
+        // Domain router removed - functionality consolidated into RemoteAccessService
+        validateAndMountRouter('/gemini', geminiRouter, 'Gemini');
+        // OAuth Server router removed - OAuth discovery handled by MCP router
+        validateAndMountRouter('/terminal/sessions', terminalSessionsRouter, 'Terminal Sessions');
+
+        // Cleanup endpoint for finalizing sessions on MCP server shutdown
+        expressApp.post('/cleanup', async (req: any, res: any) => {
+          try {
+            console.log('🧹 [Main] /cleanup requested - will finalize all active sessions');
+
+            // Get active session count before responding
+            const activeSessions = getActiveProviderInvocations();
+            console.log(`🧹 [Main] Found ${activeSessions.length} active sessions to finalize`);
+
+            // Respond immediately so UI doesn't get stuck
+            res.json({
+              success: true,
+              total: activeSessions.length,
+              message: 'Cleanup initiated in background',
+              timestamp: new Date().toISOString(),
             });
 
-            console.log('✅ Voice WebSocket server initialized');
-
-            // STT warmup is handled by the API server startup to avoid duplicate prewarm calls.
-          } catch (wsError) {
-            console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);
-          }
-
-          // Production startup validation
-          if (!isDev) {
-            console.log(`📦 [PRODUCTION] API routers initialized successfully`);
-            console.log(`📦 [PRODUCTION] Server startup validated - all endpoints active`);
-          }
-
-          // Create IPC handlers AFTER the server is listening
-          console.log('🔧 IPC handlers now provided by BaseRouter system');
-          // const ipcAdapter = createCommonIPCHandlers(expressApp, `http://${host}:${port}`); // Now using BaseRouter system
-          console.log('✅ IPC handlers available via BaseRouter');
-
-          // Add a simple test IPC handler to verify basic functionality
-          ipcMain.handle('testIPC', async (event: any, args: any) => {
-            return { success: true, message: 'IPC is working!', args };
-          });
-
-          // Add Node.js path handler
-          ipcMain.handle('getNodePath', async () => {
-            return {
-              success: true,
-              nodePath: process.execPath,
-              nodeVersion: process.version,
-              platform: process.platform,
-              arch: process.arch,
-            };
-          });
-
-          // Add notification handler
-          ipcMain.handle('showNotification', async (event: any, args: any) => {
-            try {
-              const { title, body, silent = false } = args;
-
-              // Normalize to strings to avoid invalid payloads (e.g., objects/buffers)
-              const normalizedTitle =
-                typeof title === 'string' && title.trim().length > 0 ? title : 'Aglit AI';
-              const normalizedBody =
-                typeof body === 'string' && body.trim().length > 0 ? body : 'Message completed';
-
-              // Check if notifications are supported
-              if (!Notification.isSupported()) {
-                console.warn('📢 [Main] Notifications not supported on this platform');
-                return { success: false, message: 'Notifications not supported' };
-              }
-
-              // On macOS, check if we have notification permission
-              if (process.platform === 'darwin' && systemPreferences) {
-                try {
-                  const notificationStatus =
-                    systemPreferences.getMediaAccessStatus('screen-recording');
-                  console.log(
-                    '📢 [Main] macOS notification permission status (using screen-recording as proxy):',
-                    notificationStatus
-                  );
-                } catch (statusError) {
-                  // Older macOS builds may not support this media type; don't block notifications.
-                  console.warn(
-                    '⚠️ [Main] Unable to query macOS notification permission status:',
-                    statusError
-                  );
-                }
-              }
-
-              console.log('📢 [Main] Showing notification:', {
-                title: normalizedTitle,
-                body: normalizedBody,
-              });
-
-              const notification = new Notification({
-                title: normalizedTitle,
-                body: normalizedBody,
-                silent: silent,
-                timeoutType: 'default',
-              });
-
-              notification.show();
-
-              console.log('📢 [Main] Notification.show() called successfully');
-
-              // Focus the window when notification is clicked
-              notification.on('click', () => {
-                console.log('📢 [Main] Notification clicked');
-                if (mainWindow) {
-                  if (mainWindow.isMinimized()) mainWindow.restore();
-                  mainWindow.focus();
-                }
-              });
-
-              // Add event listeners to track notification lifecycle
-              notification.on('show', () => {
-                console.log('📢 [Main] Notification shown event fired');
-              });
-
-              notification.on('close', () => {
-                console.log('📢 [Main] Notification closed event fired');
-              });
-
-              return { success: true, message: 'Notification shown' };
-            } catch (error) {
-              console.error('❌ [Main] Failed to show notification:', error);
-              return {
-                success: false,
-                error: error instanceof Error ? error.message : 'Unknown error',
-              };
-            }
-          });
-
-          ipcMain.handle(
-            'context-menu:show-edit',
-            async (event: any, options: { readOnly?: boolean } = {}) => {
+            // Do finalization work in background after responding
+            setImmediate(async () => {
               try {
-                const browserWindow = BrowserWindow.fromWebContents(event.sender);
-                if (!browserWindow) {
-                  return { success: false, message: 'No window available' };
-                }
+                // Resolve services from container
+                const liveStreamControllerService = container.resolve(LiveStreamControllerService);
+                const liveStreamEventStore = container.resolve(LiveStreamEventStore);
+                const storageManager = container.resolve<any>('StorageManager');
 
-                const isReadOnly = Boolean(options.readOnly);
-                const menuTemplate = [
-                  { role: 'undo', enabled: !isReadOnly },
-                  { role: 'redo', enabled: !isReadOnly },
-                  { type: 'separator' },
-                  { role: 'cut', enabled: !isReadOnly },
-                  { role: 'copy' },
-                  { role: 'paste', enabled: !isReadOnly },
-                  { type: 'separator' },
-                  { role: 'selectAll' },
-                ];
-
-                const menu = Menu.buildFromTemplate(menuTemplate);
-                menu.popup({ window: browserWindow });
-                return { success: true };
-              } catch (error) {
-                console.error('⚠️ [Main] Failed to show edit context menu:', error);
-                return {
-                  success: false,
-                  error: error instanceof Error ? error.message : String(error),
-                };
-              }
-            }
-          );
-
-          // Enable provider invocation streaming over IPC
-          ipcMain.removeAllListeners('provider-invocations:stream:cancel');
-          ipcMain.on(
-            'provider-invocations:stream:cancel',
-            (_cancelEvent: any, payload: { streamId?: string }) => {
-              const streamId = payload?.streamId;
-              if (!streamId) {
-                return;
-              }
-
-              console.log(`🛑 [IPC] Cancelling provider invocation stream: ${streamId}`);
-
-              // First, kill the CLI process in the backend
-              try {
-                const killed = killProviderInvocation(streamId);
-                if (killed) {
-                  console.log(`✅ [IPC] Successfully killed CLI process for streamId: ${streamId}`);
-                }
-              } catch (killError) {
-                console.warn('⚠️ [IPC] Failed to kill CLI process:', killError);
-              }
-
-              // Then abort the stream to clean up frontend
-              const stream = activeProviderInvocationStreams.get(streamId);
-              if (stream) {
+                // Resolve optional services for finalization
+                let browserService: any;
                 try {
-                  stream.abort();
-                } catch (abortError) {
-                  console.warn('⚠️ [IPC] Failed to abort provider invocation stream:', abortError);
-                }
-              }
-            }
-          );
-
-          ipcMain.removeHandler('provider-invocations:stream');
-          ipcMain.handle(
-            'provider-invocations:stream',
-            async (
-              ipcEvent: any,
-              args: {
-                agentId?: string;
-                query?: string;
-                attachments?: Array<{
-                  name: string;
-                  mimeType: string;
-                  size: number;
-                  base64: string;
-                }>;
-                sessionId?: string;
-                streamId?: string;
-                suppressUserMessageLog?: boolean;
-                reconnect?: boolean;
-                voiceMode?: boolean;
-              }
-            ) => {
-              const {
-                agentId,
-                query,
-                attachments,
-                sessionId,
-                streamId,
-                suppressUserMessageLog,
-                reconnect,
-                voiceMode,
-              } = args || {};
-
-              // If reconnect is true with sessionId, skip query validation
-              if (reconnect && sessionId && agentId) {
-                // Allow reconnection without query
-              } else if (!agentId || !query) {
-                throw new Error('agentId and query are required');
-              }
-
-              const routePath = '/chats/stream';
-              const registry = RouteRegistry.getInstance();
-              const routeMatch = registry.getRouteWithParams('POST', routePath);
-
-              if (!routeMatch) {
-                throw new Error(`chat stream route not found for ${routePath}`);
-              }
-
-              const { route } = routeMatch;
-              const webContents = ipcEvent.sender;
-              const resolvedStreamId =
-                streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
-
-              const requestEmitter = new EventEmitter();
-              const responseEmitter = new EventEmitter();
-
-              let responsePayload: any = null;
-              let headersSent = false;
-              let writableEnded = false;
-              let streamBuffer = '';
-              let parsedCount = 0;
-
-              const sendToRenderer = (payload: any) => {
-                if (!resolvedStreamId) {
-                  return;
+                  browserService = container.resolve<any>('BrowserService');
+                } catch {
+                  browserService = undefined;
                 }
 
-                if (webContents?.isDestroyed?.()) {
-                  const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
-                  existingStream?.abort();
-                  return;
-                }
-
-                const mainFrame = webContents?.mainFrame;
-                const frameDestroyed =
-                  !mainFrame ||
-                  (typeof (mainFrame as any).isDestroyed === 'function'
-                    ? (mainFrame as any).isDestroyed()
-                    : (mainFrame as any)?.destroyed === true);
-                if (frameDestroyed) {
-                  const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
-                  existingStream?.abort();
-                  return;
-                }
-
+                let terminalService: any;
                 try {
-                  webContents.send(resolvedStreamId, payload);
-                } catch (sendError) {
-                  console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
-                  const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
-                  existingStream?.abort();
-                }
-              };
-
-              const flushStreamBuffer = () => {
-                if (!streamBuffer) {
-                  return;
+                  terminalService = container.resolve<any>('TerminalService');
+                } catch {
+                  terminalService = undefined;
                 }
 
-                const segments = streamBuffer.split('\n\n');
-                streamBuffer = segments.pop() || '';
+                let desktopService: any;
+                try {
+                  desktopService = container.resolve<any>('DesktopService');
+                } catch {
+                  desktopService = undefined;
+                }
 
-                for (const segment of segments) {
-                  const trimmed = segment.trim();
-                  if (!trimmed || !trimmed.startsWith('data: ')) {
+                let desktopCapturerService: any;
+                try {
+                  desktopCapturerService = container.resolve<any>('WindowRecordingService');
+                } catch {
+                  desktopCapturerService = undefined;
+                }
+
+                // Finalize each session
+                const finalizedSessions: string[] = [];
+                const errors: Array<{ sessionId: string; error: string }> = [];
+
+                for (const session of activeSessions) {
+                  if (!session.sessionId || !session.agentId) {
+                    console.warn(
+                      '⚠️ [Main] Skipping session with missing sessionId or agentId:',
+                      session
+                    );
                     continue;
                   }
 
-                  const payload = trimmed.slice(6);
-
                   try {
-                    const parsedPayload = JSON.parse(payload);
-                    if (parsedCount < 5) {
-                      parsedCount += 1;
-                      console.log('📨 [IPC] Provider stream payload (local)', {
-                        streamId: resolvedStreamId,
-                        type:
-                          parsedPayload && typeof parsedPayload === 'object'
-                            ? (parsedPayload as { type?: string }).type
-                            : undefined,
-                      });
-                    }
-                    sendToRenderer(parsedPayload);
-                  } catch (parseError) {
-                    console.warn(
-                      '⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:',
-                      parseError
+                    console.log(
+                      `🧹 [Main] Finalizing session ${session.sessionId} for agent ${session.agentId}`
                     );
-                    sendToRenderer({ type: 'raw', data: payload });
-                  }
-                }
-              };
 
-              const destroyHandler = () => {
-                const stream = activeProviderInvocationStreams.get(resolvedStreamId);
-                if (stream) {
-                  stream.abort();
-                }
-              };
-
-              const cleanup = () => {
-                const existing = activeProviderInvocationStreams.get(resolvedStreamId);
-                if (!existing) {
-                  return;
-                }
-
-                activeProviderInvocationStreams.delete(resolvedStreamId);
-                if (webContents && !webContents.isDestroyed?.()) {
-                  webContents.removeListener('destroyed', destroyHandler);
-                }
-              };
-
-              const requestBody: Record<string, any> = {
-                query,
-                streamId: resolvedStreamId, // Pass streamId for process tracking
-              };
-
-              if (sessionId) {
-                requestBody.sessionId = sessionId;
-              }
-
-              if (suppressUserMessageLog) {
-                requestBody.suppressUserMessageLog = suppressUserMessageLog;
-              }
-
-              if (reconnect) {
-                requestBody.reconnect = reconnect;
-              }
-
-              if (attachments && attachments.length > 0) {
-                requestBody.attachments = attachments;
-              }
-
-              if (typeof voiceMode === 'boolean') {
-                requestBody.voiceMode = voiceMode;
-              }
-
-              const req: any = Object.assign(requestEmitter, {
-                params: {},
-                body: requestBody,
-                method: 'POST',
-                path: routePath,
-                headers: {},
-                query: { agentId },
-              });
-
-              const res: any = Object.assign(responseEmitter, {
-                status: (_code: number) => res,
-                json: (data: any) => {
-                  headersSent = true;
-                  responsePayload = data;
-                  writableEnded = true;
-                  responseEmitter.emit('close');
-                  return res;
-                },
-                setHeader: () => res,
-                write: (chunk: any) => {
-                  if (route.streaming) {
-                    headersSent = true;
-                    const text = typeof chunk === 'string' ? chunk : chunk?.toString?.() || '';
-                    streamBuffer += text;
-                    flushStreamBuffer();
-                  }
-                  return res;
-                },
-                end: () => {
-                  if (route.streaming && streamBuffer) {
-                    streamBuffer += '\n\n';
-                    flushStreamBuffer();
-                  }
-                  writableEnded = true;
-                  responseEmitter.emit('close');
-                  return res;
-                },
-              });
-
-              Object.defineProperty(res, 'headersSent', {
-                get: () => headersSent,
-              });
-
-              Object.defineProperty(res, 'writableEnded', {
-                get: () => writableEnded,
-              });
-
-              if (webContents && webContents.once) {
-                webContents.once('destroyed', destroyHandler);
-              }
-
-              activeProviderInvocationStreams.set(resolvedStreamId, {
-                abort: () => {
-                  try {
-                    requestEmitter.emit('aborted');
-                    if (!writableEnded) {
-                      responseEmitter.emit('close');
+                    const gracefullyFinished = await waitForSessionCompletion(
+                      session.sessionId,
+                      3600000
+                    );
+                    if (!gracefullyFinished) {
+                      console.log(
+                        `⏱️ [Main] Session ${session.sessionId} still active after grace period – forcing termination`
+                      );
+                      killProcessBySessionId(session.sessionId, 'SIGTERM');
+                    } else {
+                      console.log(
+                        `✅ [Main] Session ${session.sessionId} completed during cleanup grace period`
+                      );
                     }
-                  } finally {
-                    cleanup();
+
+                    // Finalize session replay
+                    await liveStreamControllerService.finalizeSessionBeforeCancel({
+                      sessionId: session.sessionId,
+                      agentId: session.agentId,
+                      desktopService,
+                      desktopCapturerService,
+                      terminalService,
+                      storageManager,
+                    });
+
+                    // Record session_stop event
+                    const stopTimestamp = Date.now();
+                    const stopEvent: LiveStream = {
+                      type: 'session_stop',
+                      streamId: session.sessionId,
+                      appId: 'session',
+                      appName: 'Session',
+                      windowId: session.sessionId,
+                      windowName: 'Session',
+                      status: 'ended',
+                      timestamp: stopTimestamp,
+                      sessionId: session.sessionId,
+                      agentId: session.agentId,
+                    };
+
+                    await liveStreamEventStore.appendEvent(
+                      session.agentId,
+                      session.sessionId,
+                      stopEvent
+                    );
+
+                    // Emit event to session
+                    emitEventToSession(session.sessionId, {
+                      type: 'session_stop',
+                      status: 'stopped',
+                      reason: 'cleanup',
+                      timestamp: new Date(stopTimestamp).toISOString(),
+                      agentId: session.agentId,
+                      sessionId: session.sessionId,
+                    });
+
+                    // Clean up persisted invocations
+                    removePersistedInvocationsForSession(session.sessionId);
+
+                    finalizedSessions.push(session.sessionId);
+                    console.log(`✅ [Main] Successfully finalized session ${session.sessionId}`);
+                  } catch (error: any) {
+                    const errorMsg = error?.message || 'Unknown error';
+                    console.warn(
+                      `⚠️ [Main] Failed to finalize session ${session.sessionId}:`,
+                      error
+                    );
+                    errors.push({ sessionId: session.sessionId, error: errorMsg });
                   }
-                },
-                cleanup,
-              });
-
-              try {
-                await route.handler(req, res);
-
-                if (route.streaming) {
-                  return { success: true, streamId: resolvedStreamId };
                 }
 
-                return responsePayload ?? { success: true };
-              } catch (handlerError) {
-                console.error('❌ [IPC] provider invocation handler failed:', handlerError);
-
-                if (route.streaming) {
-                  sendToRenderer({
-                    type: 'error',
-                    error: handlerError instanceof Error ? handlerError.message : 'Unknown error',
-                  });
+                console.log(
+                  `🧹 [Main] Cleanup complete: finalized ${finalizedSessions.length} of ${activeSessions.length} sessions`
+                );
+                if (errors.length > 0) {
+                  console.warn(`⚠️ [Main] Cleanup had ${errors.length} errors:`, errors);
                 }
+              } catch (error: any) {
+                console.warn('⚠️ [Main] Background cleanup failed:', error);
+              }
+            });
+          } catch (error: any) {
+            console.warn('⚠️ [Main] Cleanup handler failed:', error);
+            res.status(500).json({
+              success: false,
+              error: error?.message || 'Failed to perform cleanup',
+              timestamp: new Date().toISOString(),
+            });
+          }
+        });
 
-                throw handlerError;
-              } finally {
-                cleanup();
+        // Register global IPC handler for all routers
+        BaseRouter.registerGlobalIPCHandler();
+
+        try {
+          if (isSeparateAPI) {
+            process.env.AGLIT_DISABLE_LOCAL_SDK_IPC = '1';
+            console.log('🔐 [LocalSDK] Skipping local SDK IPC server in separate API mode');
+          } else {
+            const sdkHandle = startLocalSdkServer();
+            localSdkServer = sdkHandle?.server ?? null;
+            localSdkServerConfig = sdkHandle?.config ?? null;
+            startSdkConsentServer();
+            startSdkXpcBroker();
+          }
+        } catch (error) {
+          console.warn('⚠️ [LocalSDK] Failed to start local SDK IPC server:', error);
+        }
+
+        // Add installation info endpoint directly
+        expressApp.get('/installation-info', (req: any, res: any) => {
+          try {
+            const installationInfo = {
+              appInstallationPath: PathManager.getAppInstallationPath(),
+              mcpStandalonePath: PathManager.getMCPStandalonePath(),
+              mcpStandaloneRelativePath: PathManager.getMCPStandaloneRelativePath(),
+              nodeExecutablePath: PathManager.getNodeExecutablePath(),
+              environment: {
+                AGLIT_AI_PATH: process.env.AGLIT_AI_PATH || null,
+                NODE_ENV: process.env.NODE_ENV || 'production',
+              },
+            };
+
+            console.log('📍 [Main] Installation info requested:', installationInfo);
+
+            res.json({
+              success: true,
+              installation: installationInfo,
+              timestamp: new Date().toISOString(),
+            });
+          } catch (error) {
+            console.error('❌ [Main] Failed to get installation info:', error);
+            res.status(500).json({
+              success: false,
+              error: error instanceof Error ? error.message : 'Failed to get installation info',
+              timestamp: new Date().toISOString(),
+            });
+          }
+        });
+
+        // App focus endpoint
+        expressApp.post('/app/focus', async (req: any, res: any) => {
+          try {
+            if (mainWindow) {
+              if (mainWindow.isMinimized()) mainWindow.restore();
+              mainWindow.show();
+              mainWindow.focus();
+              if (app) app.focus({ steal: true }); // macOS specific
+            }
+            res.json({ success: true });
+          } catch (error) {
+            res.status(500).json({ success: false, error: 'Failed to focus app' });
+          }
+        });
+
+        // Serve screenshots statically
+        const screenshotDir = path.join(os.tmpdir(), 'aglit-ai-screenshots');
+        expressApp.use(
+          '/screenshots',
+          express.static(screenshotDir, {
+            maxAge: '1h', // Cache for 1 hour
+            setHeaders: (res: any) => {
+              res.set('Access-Control-Allow-Origin', '*');
+              res.set('Access-Control-Allow-Methods', 'GET');
+              res.set('Access-Control-Allow-Headers', 'Content-Type');
+            },
+          })
+        );
+
+        // Serve built frontend assets statically (images, CSS, JS)
+        // Always serve static files - needed for published chat pages even in dev mode
+        const distDir = path.join(__dirname, '../../../dist');
+        console.log(`📁 [STATIC] Serving static assets from: ${distDir}`);
+        expressApp.use(
+          '/',
+          express.static(distDir, {
+            maxAge: '1h', // Cache for 1 hour
+            setHeaders: (res: any) => {
+              res.set('Access-Control-Allow-Origin', '*');
+              res.set('Access-Control-Allow-Methods', 'GET');
+              res.set('Access-Control-Allow-Headers', 'Content-Type');
+            },
+          })
+        );
+
+        // Start the Express server
+        let port = Number.parseInt(process.env.SERVER_PORT || `${DEFAULT_SERVER_PORT}`, 10);
+        const host = process.env.SERVER_HOST || '127.0.0.1'; // Default to loopback; override via SERVER_HOST if needed
+
+        if (isDev) {
+          const explicitPort = process.env.SERVER_PORT;
+          if (!explicitPort || Number.parseInt(explicitPort, 10) === DEFAULT_SERVER_PORT) {
+            const availablePort = await findAvailablePort(port, host);
+            if (availablePort !== port) {
+              console.warn(
+                `⚠️ [DevServer] Port ${port} is in use. Automatically switching to ${availablePort}.`
+              );
+              port = availablePort;
+              process.env.SERVER_PORT = String(port);
+              if (
+                !process.env.AGLIT_API_URL ||
+                process.env.AGLIT_API_URL.endsWith(`:${DEFAULT_SERVER_PORT}`)
+              ) {
+                process.env.AGLIT_API_URL = `http://localhost:${port}`;
+              }
+              if (
+                !process.env.VITE_API_BASE_URL ||
+                process.env.VITE_API_BASE_URL.endsWith(`:${DEFAULT_SERVER_PORT}`)
+              ) {
+                process.env.VITE_API_BASE_URL = `http://localhost:${port}`;
               }
             }
-          );
+          }
+        }
 
-          // Add active sessions stream handler
-          ipcMain.removeHandler('provider-invocations:active-sessions-stream');
-          ipcMain.handle(
-            'provider-invocations:active-sessions-stream',
-            async (ipcEvent: any, args: { streamId: string }) => {
-              const { streamId } = args || {};
-              if (!streamId) {
-                throw new Error('streamId is required');
+        await new Promise<void>((resolve, reject) => {
+          httpServer = expressApp.listen(port, host, () => {
+            console.log(`🚀 Main Server (Local UI) running on http://${host}:${port}`);
+            console.log(`📊 Health check: http://${host}:${port}/health`);
+            console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
+            console.log(`👤 User endpoints: http://${host}:${port}/users/*`);
+            console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);
+            console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
+            console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
+            console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
+            console.log(`🔑 Domain verification: http://${host}:${port}/domains/*`);
+            console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
+            console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
+            console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
+
+            // Prewarm TTS immediately on server start (before WebSocket setup)
+            // This is the earliest point where we can safely import the module
+            if (!isSeparateAPI) {
+              try {
+                const {
+                  warmupKokoroEnvironment,
+                } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
+                console.log('🔊 [Main] Starting Kokoro TTS warmup early...');
+                warmupKokoroEnvironment();
+              } catch (kokoroErr) {
+                console.warn('⚠️ [Main] Early Kokoro warmup failed:', kokoroErr);
               }
+            } else {
+              console.log('🔊 [Main] Skipping Kokoro warmup in separate API mode');
+            }
 
-              const routePath = '/chats/active';
-              const registry = RouteRegistry.getInstance();
-              const routeMatch = registry.getRouteWithParams('GET', routePath);
+            // Set up WebSocket server for voice streaming
+            // Skip when using separate API mode to avoid duplicate voice servers + Kokoro instances.
+            if (!isSeparateAPI) {
+              try {
+                const { WebSocketServer } = require('ws');
+                const {
+                  voiceWebSocketService,
+                } = require('../api/src/services/voice/voice-websocket-service');
 
-              if (!routeMatch) {
-                throw new Error(`active sessions stream route not found for ${routePath}`);
+                const wss = new WebSocketServer({ noServer: true });
+                voiceWebSocketService.initialize(wss);
+
+                // Handle WebSocket upgrade requests
+                httpServer.on('upgrade', (request: any, socket: any, head: any) => {
+                  const url = new URL(request.url || '', `http://${request.headers.host}`);
+                  const pathname = url.pathname;
+
+                  // Voice WebSocket endpoint
+                  if (pathname === '/voice/ws') {
+                    wss.handleUpgrade(request, socket, head, (ws: any) => {
+                      wss.emit('connection', ws, request);
+                    });
+                  } else {
+                    // Not a recognized WebSocket endpoint
+                    socket.destroy();
+                  }
+                });
+
+                console.log('✅ Voice WebSocket server initialized');
+
+                // STT warmup is handled by the API server startup to avoid duplicate prewarm calls.
+              } catch (wsError) {
+                console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);
               }
+            } else {
+              console.log('🎤 [Main] Skipping voice WebSocket server in separate API mode');
+            }
 
-              const { route } = routeMatch;
-              const webContents = ipcEvent.sender;
+            // Production startup validation
+            if (!isDev) {
+              console.log(`📦 [PRODUCTION] API routers initialized successfully`);
+              console.log(`📦 [PRODUCTION] Server startup validated - all endpoints active`);
+            }
 
-              const requestEmitter = new EventEmitter();
-              const responseEmitter = new EventEmitter();
+            // Create IPC handlers AFTER the server is listening
+            console.log('🔧 IPC handlers now provided by BaseRouter system');
+            // const ipcAdapter = createCommonIPCHandlers(expressApp, `http://${host}:${port}`); // Now using BaseRouter system
+            console.log('✅ IPC handlers available via BaseRouter');
 
-              let streamBuffer = '';
-              let writableEnded = false;
+            // Add a simple test IPC handler to verify basic functionality
+            ipcMain.handle('testIPC', async (event: any, args: any) => {
+              return { success: true, message: 'IPC is working!', args };
+            });
 
-              const sendToRenderer = (payload: any) => {
+            // Add Node.js path handler
+            ipcMain.handle('getNodePath', async () => {
+              return {
+                success: true,
+                nodePath: process.execPath,
+                nodeVersion: process.version,
+                platform: process.platform,
+                arch: process.arch,
+              };
+            });
+
+            // Add notification handler
+            ipcMain.handle('showNotification', async (event: any, args: any) => {
+              try {
+                const { title, body, silent = false } = args;
+
+                // Normalize to strings to avoid invalid payloads (e.g., objects/buffers)
+                const normalizedTitle =
+                  typeof title === 'string' && title.trim().length > 0 ? title : 'Aglit AI';
+                const normalizedBody =
+                  typeof body === 'string' && body.trim().length > 0 ? body : 'Message completed';
+
+                // Check if notifications are supported
+                if (!Notification.isSupported()) {
+                  console.warn('📢 [Main] Notifications not supported on this platform');
+                  return { success: false, message: 'Notifications not supported' };
+                }
+
+                // On macOS, check if we have notification permission
+                if (process.platform === 'darwin' && systemPreferences) {
+                  try {
+                    const notificationStatus =
+                      systemPreferences.getMediaAccessStatus('screen-recording');
+                    console.log(
+                      '📢 [Main] macOS notification permission status (using screen-recording as proxy):',
+                      notificationStatus
+                    );
+                  } catch (statusError) {
+                    // Older macOS builds may not support this media type; don't block notifications.
+                    console.warn(
+                      '⚠️ [Main] Unable to query macOS notification permission status:',
+                      statusError
+                    );
+                  }
+                }
+
+                console.log('📢 [Main] Showing notification:', {
+                  title: normalizedTitle,
+                  body: normalizedBody,
+                });
+
+                const notification = new Notification({
+                  title: normalizedTitle,
+                  body: normalizedBody,
+                  silent: silent,
+                  timeoutType: 'default',
+                });
+
+                notification.show();
+
+                console.log('📢 [Main] Notification.show() called successfully');
+
+                // Focus the window when notification is clicked
+                notification.on('click', () => {
+                  console.log('📢 [Main] Notification clicked');
+                  if (mainWindow) {
+                    if (mainWindow.isMinimized()) mainWindow.restore();
+                    mainWindow.focus();
+                  }
+                });
+
+                // Add event listeners to track notification lifecycle
+                notification.on('show', () => {
+                  console.log('📢 [Main] Notification shown event fired');
+                });
+
+                notification.on('close', () => {
+                  console.log('📢 [Main] Notification closed event fired');
+                });
+
+                return { success: true, message: 'Notification shown' };
+              } catch (error) {
+                console.error('❌ [Main] Failed to show notification:', error);
+                return {
+                  success: false,
+                  error: error instanceof Error ? error.message : 'Unknown error',
+                };
+              }
+            });
+
+            ipcMain.handle(
+              'context-menu:show-edit',
+              async (event: any, options: { readOnly?: boolean } = {}) => {
+                try {
+                  const browserWindow = BrowserWindow.fromWebContents(event.sender);
+                  if (!browserWindow) {
+                    return { success: false, message: 'No window available' };
+                  }
+
+                  const isReadOnly = Boolean(options.readOnly);
+                  const menuTemplate = [
+                    { role: 'undo', enabled: !isReadOnly },
+                    { role: 'redo', enabled: !isReadOnly },
+                    { type: 'separator' },
+                    { role: 'cut', enabled: !isReadOnly },
+                    { role: 'copy' },
+                    { role: 'paste', enabled: !isReadOnly },
+                    { type: 'separator' },
+                    { role: 'selectAll' },
+                  ];
+
+                  const menu = Menu.buildFromTemplate(menuTemplate);
+                  menu.popup({ window: browserWindow });
+                  return { success: true };
+                } catch (error) {
+                  console.error('⚠️ [Main] Failed to show edit context menu:', error);
+                  return {
+                    success: false,
+                    error: error instanceof Error ? error.message : String(error),
+                  };
+                }
+              }
+            );
+
+            // Enable provider invocation streaming over IPC
+            ipcMain.removeAllListeners('provider-invocations:stream:cancel');
+            ipcMain.on(
+              'provider-invocations:stream:cancel',
+              (_cancelEvent: any, payload: { streamId?: string }) => {
+                const streamId = payload?.streamId;
                 if (!streamId) {
                   return;
                 }
 
-                if (webContents?.isDestroyed?.()) {
-                  return;
-                }
+                console.log(`🛑 [IPC] Cancelling provider invocation stream: ${streamId}`);
 
-                const mainFrame = webContents?.mainFrame;
-                const frameDestroyed =
-                  !mainFrame ||
-                  (typeof (mainFrame as any).isDestroyed === 'function'
-                    ? (mainFrame as any).isDestroyed()
-                    : (mainFrame as any)?.destroyed === true);
-                if (frameDestroyed) {
-                  return;
-                }
-
+                // First, kill the CLI process in the backend
                 try {
-                  webContents.send(streamId, payload);
-                } catch (sendError) {
-                  console.warn(
-                    '⚠️ [IPC] Failed to deliver active sessions stream payload:',
-                    sendError
-                  );
-                }
-              };
-
-              const flushStreamBuffer = () => {
-                if (!streamBuffer) {
-                  return;
-                }
-
-                const segments = streamBuffer.split('\n\n');
-                streamBuffer = segments.pop() || '';
-
-                for (const segment of segments) {
-                  const trimmed = segment.trim();
-                  if (!trimmed || !trimmed.startsWith('data: ')) {
-                    continue;
+                  const killed = killProviderInvocation(streamId);
+                  if (killed) {
+                    console.log(
+                      `✅ [IPC] Successfully killed CLI process for streamId: ${streamId}`
+                    );
                   }
+                } catch (killError) {
+                  console.warn('⚠️ [IPC] Failed to kill CLI process:', killError);
+                }
 
-                  const payload = trimmed.slice(6);
-
+                // Then abort the stream to clean up frontend
+                const stream = activeProviderInvocationStreams.get(streamId);
+                if (stream) {
                   try {
-                    sendToRenderer(JSON.parse(payload));
-                  } catch (parseError) {
+                    stream.abort();
+                  } catch (abortError) {
                     console.warn(
-                      '⚠️ [IPC] Failed to parse active sessions stream event:',
-                      parseError
+                      '⚠️ [IPC] Failed to abort provider invocation stream:',
+                      abortError
                     );
                   }
                 }
-              };
-
-              const mockRequest: any = {
-                ...requestEmitter,
-                method: 'GET',
-                url: routePath,
-                params: {},
-                query: {},
-                body: {},
-                headers: {},
-                get: (headerName: string) => '',
-                on: (event: string, handler: (...args: any[]) => void) => {
-                  requestEmitter.on(event, handler);
-                  return mockRequest;
-                },
-              };
-
-              const mockResponse: any = {
-                ...responseEmitter,
-                statusCode: 200,
-                headersSent: false,
-                writableEnded: false,
-                setHeader: (name: string, value: string | number | readonly string[]) => {
-                  return mockResponse;
-                },
-                flushHeaders: () => {},
-                write: (chunk: string) => {
-                  if (writableEnded) {
-                    return false;
-                  }
-                  streamBuffer += chunk;
-                  flushStreamBuffer();
-                  return true;
-                },
-                end: (chunk?: string) => {
-                  writableEnded = true;
-                  if (chunk) {
-                    streamBuffer += chunk;
-                    flushStreamBuffer();
-                  }
-                  if (streamBuffer) {
-                    flushStreamBuffer();
-                  }
-                  mockResponse.emit('finish');
-                },
-                on: (event: string, handler: (...args: any[]) => void) => {
-                  responseEmitter.on(event, handler);
-                  return mockResponse;
-                },
-                emit: (event: string, ...args: any[]) => {
-                  responseEmitter.emit(event, ...args);
-                },
-              };
-
-              try {
-                await route.handler(mockRequest, mockResponse);
-              } catch (error) {
-                console.error('❌ [IPC] Active sessions stream error:', error);
-                sendToRenderer({
-                  type: 'error',
-                  error: error instanceof Error ? error.message : 'Unknown error',
-                });
               }
-            }
-          );
+            );
 
-          // Add session events stream handler
-          ipcMain.removeHandler('provider-invocations:session-events-stream');
-          ipcMain.handle(
-            'provider-invocations:session-events-stream',
-            async (ipcEvent: any, args: { sessionId: string }) => {
-              const { sessionId } = args || {};
-              if (!sessionId) {
-                throw new Error('sessionId is required');
-              }
+            ipcMain.removeHandler('provider-invocations:stream');
+            ipcMain.handle(
+              'provider-invocations:stream',
+              async (
+                ipcEvent: any,
+                args: {
+                  agentId?: string;
+                  query?: string;
+                  attachments?: Array<{
+                    name: string;
+                    mimeType: string;
+                    size: number;
+                    base64: string;
+                  }>;
+                  sessionId?: string;
+                  streamId?: string;
+                  suppressUserMessageLog?: boolean;
+                  reconnect?: boolean;
+                  voiceMode?: boolean;
+                }
+              ) => {
+                const {
+                  agentId,
+                  query,
+                  attachments,
+                  sessionId,
+                  streamId,
+                  suppressUserMessageLog,
+                  reconnect,
+                  voiceMode,
+                } = args || {};
 
-              const routePath = `/chats/${encodeURIComponent(sessionId)}/events/stream`;
-              const registry = RouteRegistry.getInstance();
-              const routeMatch = registry.getRouteWithParams('GET', routePath);
-
-              if (!routeMatch) {
-                throw new Error(`session events stream route not found for ${routePath}`);
-              }
-
-              const { route, params } = routeMatch;
-              const webContents = ipcEvent.sender;
-
-              const requestEmitter = new EventEmitter();
-              const responseEmitter = new EventEmitter();
-
-              let streamBuffer = '';
-              let writableEnded = false;
-
-              const sendToRenderer = (payload: any) => {
-                if (!sessionId) {
-                  return;
+                // If reconnect is true with sessionId, skip query validation
+                if (reconnect && sessionId && agentId) {
+                  // Allow reconnection without query
+                } else if (!agentId || !query) {
+                  throw new Error('agentId and query are required');
                 }
 
-                if (webContents?.isDestroyed?.()) {
-                  return;
+                const routePath = '/chats/stream';
+                const registry = RouteRegistry.getInstance();
+                const routeMatch = registry.getRouteWithParams('POST', routePath);
+
+                if (!routeMatch) {
+                  throw new Error(`chat stream route not found for ${routePath}`);
                 }
 
-                const mainFrame = webContents?.mainFrame;
-                const frameDestroyed =
-                  !mainFrame ||
-                  (typeof (mainFrame as any).isDestroyed === 'function'
-                    ? (mainFrame as any).isDestroyed()
-                    : (mainFrame as any)?.destroyed === true);
-                if (frameDestroyed) {
-                  return;
-                }
+                const { route } = routeMatch;
+                const webContents = ipcEvent.sender;
+                const resolvedStreamId =
+                  streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
 
-                try {
-                  webContents.send(sessionId, payload);
-                } catch (sendError) {
-                  console.warn(
-                    '⚠️ [IPC] Failed to deliver session events stream payload:',
-                    sendError
-                  );
-                }
-              };
+                const requestEmitter = new EventEmitter();
+                const responseEmitter = new EventEmitter();
 
-              const flushStreamBuffer = () => {
-                if (!streamBuffer) {
-                  return;
-                }
+                let responsePayload: any = null;
+                let headersSent = false;
+                let writableEnded = false;
+                let streamBuffer = '';
+                let parsedCount = 0;
 
-                const segments = streamBuffer.split('\n\n');
-                streamBuffer = segments.pop() || '';
-
-                for (const segment of segments) {
-                  const trimmed = segment.trim();
-                  if (!trimmed || !trimmed.startsWith('data: ')) {
-                    continue;
+                const sendToRenderer = (payload: any) => {
+                  if (!resolvedStreamId) {
+                    return;
                   }
 
-                  const payload = trimmed.slice(6);
+                  if (webContents?.isDestroyed?.()) {
+                    const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+                    existingStream?.abort();
+                    return;
+                  }
+
+                  const mainFrame = webContents?.mainFrame;
+                  const frameDestroyed =
+                    !mainFrame ||
+                    (typeof (mainFrame as any).isDestroyed === 'function'
+                      ? (mainFrame as any).isDestroyed()
+                      : (mainFrame as any)?.destroyed === true);
+                  if (frameDestroyed) {
+                    const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+                    existingStream?.abort();
+                    return;
+                  }
 
                   try {
-                    const parsedPayload = JSON.parse(payload);
-                    if (parsedCount < 5) {
-                      parsedCount += 1;
-                      console.log('📨 [IPC] Session events payload', {
-                        sessionId,
-                        type:
-                          parsedPayload && typeof parsedPayload === 'object'
-                            ? (parsedPayload as { type?: string }).type
-                            : undefined,
-                      });
+                    webContents.send(resolvedStreamId, payload);
+                  } catch (sendError) {
+                    console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
+                    const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+                    existingStream?.abort();
+                  }
+                };
+
+                const flushStreamBuffer = () => {
+                  if (!streamBuffer) {
+                    return;
+                  }
+
+                  const segments = streamBuffer.split('\n\n');
+                  streamBuffer = segments.pop() || '';
+
+                  for (const segment of segments) {
+                    const trimmed = segment.trim();
+                    if (!trimmed || !trimmed.startsWith('data: ')) {
+                      continue;
                     }
-                    sendToRenderer(parsedPayload);
-                  } catch (parseError) {
+
+                    const payload = trimmed.slice(6);
+
+                    try {
+                      const parsedPayload = JSON.parse(payload);
+                      if (parsedCount < 5) {
+                        parsedCount += 1;
+                        console.log('📨 [IPC] Provider stream payload (local)', {
+                          streamId: resolvedStreamId,
+                          type:
+                            parsedPayload && typeof parsedPayload === 'object'
+                              ? (parsedPayload as { type?: string }).type
+                              : undefined,
+                        });
+                      }
+                      sendToRenderer(parsedPayload);
+                    } catch (parseError) {
+                      console.warn(
+                        '⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:',
+                        parseError
+                      );
+                      sendToRenderer({ type: 'raw', data: payload });
+                    }
+                  }
+                };
+
+                const destroyHandler = () => {
+                  const stream = activeProviderInvocationStreams.get(resolvedStreamId);
+                  if (stream) {
+                    stream.abort();
+                  }
+                };
+
+                const cleanup = () => {
+                  const existing = activeProviderInvocationStreams.get(resolvedStreamId);
+                  if (!existing) {
+                    return;
+                  }
+
+                  activeProviderInvocationStreams.delete(resolvedStreamId);
+                  if (webContents && !webContents.isDestroyed?.()) {
+                    webContents.removeListener('destroyed', destroyHandler);
+                  }
+                };
+
+                const requestBody: Record<string, any> = {
+                  query,
+                  streamId: resolvedStreamId, // Pass streamId for process tracking
+                };
+
+                if (sessionId) {
+                  requestBody.sessionId = sessionId;
+                }
+
+                if (suppressUserMessageLog) {
+                  requestBody.suppressUserMessageLog = suppressUserMessageLog;
+                }
+
+                if (reconnect) {
+                  requestBody.reconnect = reconnect;
+                }
+
+                if (attachments && attachments.length > 0) {
+                  requestBody.attachments = attachments;
+                }
+
+                if (typeof voiceMode === 'boolean') {
+                  requestBody.voiceMode = voiceMode;
+                }
+
+                const req: any = Object.assign(requestEmitter, {
+                  params: {},
+                  body: requestBody,
+                  method: 'POST',
+                  path: routePath,
+                  headers: {},
+                  query: { agentId },
+                });
+
+                const res: any = Object.assign(responseEmitter, {
+                  status: (_code: number) => res,
+                  json: (data: any) => {
+                    headersSent = true;
+                    responsePayload = data;
+                    writableEnded = true;
+                    responseEmitter.emit('close');
+                    return res;
+                  },
+                  setHeader: () => res,
+                  write: (chunk: any) => {
+                    if (route.streaming) {
+                      headersSent = true;
+                      const text = typeof chunk === 'string' ? chunk : chunk?.toString?.() || '';
+                      streamBuffer += text;
+                      flushStreamBuffer();
+                    }
+                    return res;
+                  },
+                  end: () => {
+                    if (route.streaming && streamBuffer) {
+                      streamBuffer += '\n\n';
+                      flushStreamBuffer();
+                    }
+                    writableEnded = true;
+                    responseEmitter.emit('close');
+                    return res;
+                  },
+                });
+
+                Object.defineProperty(res, 'headersSent', {
+                  get: () => headersSent,
+                });
+
+                Object.defineProperty(res, 'writableEnded', {
+                  get: () => writableEnded,
+                });
+
+                if (webContents && webContents.once) {
+                  webContents.once('destroyed', destroyHandler);
+                }
+
+                activeProviderInvocationStreams.set(resolvedStreamId, {
+                  abort: () => {
+                    try {
+                      requestEmitter.emit('aborted');
+                      if (!writableEnded) {
+                        responseEmitter.emit('close');
+                      }
+                    } finally {
+                      cleanup();
+                    }
+                  },
+                  cleanup,
+                });
+
+                try {
+                  await route.handler(req, res);
+
+                  if (route.streaming) {
+                    return { success: true, streamId: resolvedStreamId };
+                  }
+
+                  return responsePayload ?? { success: true };
+                } catch (handlerError) {
+                  console.error('❌ [IPC] provider invocation handler failed:', handlerError);
+
+                  if (route.streaming) {
+                    sendToRenderer({
+                      type: 'error',
+                      error: handlerError instanceof Error ? handlerError.message : 'Unknown error',
+                    });
+                  }
+
+                  throw handlerError;
+                } finally {
+                  cleanup();
+                }
+              }
+            );
+
+            // Add active sessions stream handler
+            ipcMain.removeHandler('provider-invocations:active-sessions-stream');
+            ipcMain.handle(
+              'provider-invocations:active-sessions-stream',
+              async (ipcEvent: any, args: { streamId: string }) => {
+                const { streamId } = args || {};
+                if (!streamId) {
+                  throw new Error('streamId is required');
+                }
+
+                const routePath = '/chats/active';
+                const registry = RouteRegistry.getInstance();
+                const routeMatch = registry.getRouteWithParams('GET', routePath);
+
+                if (!routeMatch) {
+                  throw new Error(`active sessions stream route not found for ${routePath}`);
+                }
+
+                const { route } = routeMatch;
+                const webContents = ipcEvent.sender;
+
+                const requestEmitter = new EventEmitter();
+                const responseEmitter = new EventEmitter();
+
+                let streamBuffer = '';
+                let writableEnded = false;
+
+                const sendToRenderer = (payload: any) => {
+                  if (!streamId) {
+                    return;
+                  }
+
+                  if (webContents?.isDestroyed?.()) {
+                    return;
+                  }
+
+                  const mainFrame = webContents?.mainFrame;
+                  const frameDestroyed =
+                    !mainFrame ||
+                    (typeof (mainFrame as any).isDestroyed === 'function'
+                      ? (mainFrame as any).isDestroyed()
+                      : (mainFrame as any)?.destroyed === true);
+                  if (frameDestroyed) {
+                    return;
+                  }
+
+                  try {
+                    webContents.send(streamId, payload);
+                  } catch (sendError) {
                     console.warn(
-                      '⚠️ [IPC] Failed to parse session events stream event:',
-                      parseError
+                      '⚠️ [IPC] Failed to deliver active sessions stream payload:',
+                      sendError
                     );
                   }
-                }
-              };
+                };
 
-              const mockRequest: any = {
-                ...requestEmitter,
-                method: 'GET',
-                url: routePath,
-                params,
-                query: {},
-                body: {},
-                headers: {},
-                get: (headerName: string) => '',
-                on: (event: string, handler: (...args: any[]) => void) => {
-                  requestEmitter.on(event, handler);
-                  return mockRequest;
-                },
-              };
-
-              const mockResponse: any = {
-                ...responseEmitter,
-                statusCode: 200,
-                headersSent: false,
-                writableEnded: false,
-                setHeader: (name: string, value: string | number | readonly string[]) => {
-                  return mockResponse;
-                },
-                flushHeaders: () => {},
-                write: (chunk: string) => {
-                  if (writableEnded) {
-                    return false;
+                const flushStreamBuffer = () => {
+                  if (!streamBuffer) {
+                    return;
                   }
-                  streamBuffer += chunk;
-                  flushStreamBuffer();
-                  return true;
-                },
-                end: (chunk?: string) => {
-                  writableEnded = true;
-                  if (chunk) {
+
+                  const segments = streamBuffer.split('\n\n');
+                  streamBuffer = segments.pop() || '';
+
+                  for (const segment of segments) {
+                    const trimmed = segment.trim();
+                    if (!trimmed || !trimmed.startsWith('data: ')) {
+                      continue;
+                    }
+
+                    const payload = trimmed.slice(6);
+
+                    try {
+                      sendToRenderer(JSON.parse(payload));
+                    } catch (parseError) {
+                      console.warn(
+                        '⚠️ [IPC] Failed to parse active sessions stream event:',
+                        parseError
+                      );
+                    }
+                  }
+                };
+
+                const mockRequest: any = {
+                  ...requestEmitter,
+                  method: 'GET',
+                  url: routePath,
+                  params: {},
+                  query: {},
+                  body: {},
+                  headers: {},
+                  get: (headerName: string) => '',
+                  on: (event: string, handler: (...args: any[]) => void) => {
+                    requestEmitter.on(event, handler);
+                    return mockRequest;
+                  },
+                };
+
+                const mockResponse: any = {
+                  ...responseEmitter,
+                  statusCode: 200,
+                  headersSent: false,
+                  writableEnded: false,
+                  setHeader: (name: string, value: string | number | readonly string[]) => {
+                    return mockResponse;
+                  },
+                  flushHeaders: () => {},
+                  write: (chunk: string) => {
+                    if (writableEnded) {
+                      return false;
+                    }
                     streamBuffer += chunk;
                     flushStreamBuffer();
-                  }
-                  if (streamBuffer) {
-                    flushStreamBuffer();
-                  }
-                  mockResponse.emit('finish');
-                },
-                on: (event: string, handler: (...args: any[]) => void) => {
-                  responseEmitter.on(event, handler);
-                  return mockResponse;
-                },
-                emit: (event: string, ...args: any[]) => {
-                  responseEmitter.emit(event, ...args);
-                },
-              };
+                    return true;
+                  },
+                  end: (chunk?: string) => {
+                    writableEnded = true;
+                    if (chunk) {
+                      streamBuffer += chunk;
+                      flushStreamBuffer();
+                    }
+                    if (streamBuffer) {
+                      flushStreamBuffer();
+                    }
+                    mockResponse.emit('finish');
+                  },
+                  on: (event: string, handler: (...args: any[]) => void) => {
+                    responseEmitter.on(event, handler);
+                    return mockResponse;
+                  },
+                  emit: (event: string, ...args: any[]) => {
+                    responseEmitter.emit(event, ...args);
+                  },
+                };
 
-              try {
-                await route.handler(mockRequest, mockResponse);
-              } catch (error) {
-                console.error('❌ [IPC] Session events stream error:', error);
-                sendToRenderer({
-                  type: 'error',
-                  error: error instanceof Error ? error.message : 'Unknown error',
-                });
+                try {
+                  await route.handler(mockRequest, mockResponse);
+                } catch (error) {
+                  console.error('❌ [IPC] Active sessions stream error:', error);
+                  sendToRenderer({
+                    type: 'error',
+                    error: error instanceof Error ? error.message : 'Unknown error',
+                  });
+                }
               }
-            }
-          );
-          console.log('✅ [IPC] Session events stream handler registered (local API mode)');
+            );
 
-          // Add app focus handler for OAuth success page
-          ipcMain.handle('app:focus', async (event: any) => {
-            try {
-              if (mainWindow) {
-                // Show and focus the main window
-                if (mainWindow.isMinimized()) mainWindow.restore();
-                mainWindow.show();
-                mainWindow.focus();
-
-                // Bring app to front (macOS specific)
-                if (app) {
-                  app.focus({ steal: true });
+            // Add session events stream handler
+            ipcMain.removeHandler('provider-invocations:session-events-stream');
+            ipcMain.handle(
+              'provider-invocations:session-events-stream',
+              async (ipcEvent: any, args: { sessionId: string }) => {
+                const { sessionId } = args || {};
+                if (!sessionId) {
+                  throw new Error('sessionId is required');
                 }
 
-                console.log('✅ Main process: Successfully focused main window');
-                return { success: true };
-              } else {
-                console.log('❌ Main process: No main window to focus');
-                return { success: false, error: 'No main window available' };
+                const routePath = `/chats/${encodeURIComponent(sessionId)}/events/stream`;
+                const registry = RouteRegistry.getInstance();
+                const routeMatch = registry.getRouteWithParams('GET', routePath);
+
+                if (!routeMatch) {
+                  throw new Error(`session events stream route not found for ${routePath}`);
+                }
+
+                const { route, params } = routeMatch;
+                const webContents = ipcEvent.sender;
+
+                const requestEmitter = new EventEmitter();
+                const responseEmitter = new EventEmitter();
+
+                let streamBuffer = '';
+                let writableEnded = false;
+
+                const sendToRenderer = (payload: any) => {
+                  if (!sessionId) {
+                    return;
+                  }
+
+                  if (webContents?.isDestroyed?.()) {
+                    return;
+                  }
+
+                  const mainFrame = webContents?.mainFrame;
+                  const frameDestroyed =
+                    !mainFrame ||
+                    (typeof (mainFrame as any).isDestroyed === 'function'
+                      ? (mainFrame as any).isDestroyed()
+                      : (mainFrame as any)?.destroyed === true);
+                  if (frameDestroyed) {
+                    return;
+                  }
+
+                  try {
+                    webContents.send(sessionId, payload);
+                  } catch (sendError) {
+                    console.warn(
+                      '⚠️ [IPC] Failed to deliver session events stream payload:',
+                      sendError
+                    );
+                  }
+                };
+
+                const flushStreamBuffer = () => {
+                  if (!streamBuffer) {
+                    return;
+                  }
+
+                  const segments = streamBuffer.split('\n\n');
+                  streamBuffer = segments.pop() || '';
+
+                  for (const segment of segments) {
+                    const trimmed = segment.trim();
+                    if (!trimmed || !trimmed.startsWith('data: ')) {
+                      continue;
+                    }
+
+                    const payload = trimmed.slice(6);
+
+                    try {
+                      const parsedPayload = JSON.parse(payload);
+                      if (parsedCount < 5) {
+                        parsedCount += 1;
+                        console.log('📨 [IPC] Session events payload', {
+                          sessionId,
+                          type:
+                            parsedPayload && typeof parsedPayload === 'object'
+                              ? (parsedPayload as { type?: string }).type
+                              : undefined,
+                        });
+                      }
+                      sendToRenderer(parsedPayload);
+                    } catch (parseError) {
+                      console.warn(
+                        '⚠️ [IPC] Failed to parse session events stream event:',
+                        parseError
+                      );
+                    }
+                  }
+                };
+
+                const mockRequest: any = {
+                  ...requestEmitter,
+                  method: 'GET',
+                  url: routePath,
+                  params,
+                  query: {},
+                  body: {},
+                  headers: {},
+                  get: (headerName: string) => '',
+                  on: (event: string, handler: (...args: any[]) => void) => {
+                    requestEmitter.on(event, handler);
+                    return mockRequest;
+                  },
+                };
+
+                const mockResponse: any = {
+                  ...responseEmitter,
+                  statusCode: 200,
+                  headersSent: false,
+                  writableEnded: false,
+                  setHeader: (name: string, value: string | number | readonly string[]) => {
+                    return mockResponse;
+                  },
+                  flushHeaders: () => {},
+                  write: (chunk: string) => {
+                    if (writableEnded) {
+                      return false;
+                    }
+                    streamBuffer += chunk;
+                    flushStreamBuffer();
+                    return true;
+                  },
+                  end: (chunk?: string) => {
+                    writableEnded = true;
+                    if (chunk) {
+                      streamBuffer += chunk;
+                      flushStreamBuffer();
+                    }
+                    if (streamBuffer) {
+                      flushStreamBuffer();
+                    }
+                    mockResponse.emit('finish');
+                  },
+                  on: (event: string, handler: (...args: any[]) => void) => {
+                    responseEmitter.on(event, handler);
+                    return mockResponse;
+                  },
+                  emit: (event: string, ...args: any[]) => {
+                    responseEmitter.emit(event, ...args);
+                  },
+                };
+
+                try {
+                  await route.handler(mockRequest, mockResponse);
+                } catch (error) {
+                  console.error('❌ [IPC] Session events stream error:', error);
+                  sendToRenderer({
+                    type: 'error',
+                    error: error instanceof Error ? error.message : 'Unknown error',
+                  });
+                }
               }
-            } catch (error) {
-              console.error('❌ Main process: Failed to focus window:', error);
-              return {
-                success: false,
-                error: error instanceof Error ? error.message : 'Unknown error',
-              };
-            }
+            );
+            console.log('✅ [IPC] Session events stream handler registered (local API mode)');
+
+            // Add app focus handler for OAuth success page
+            ipcMain.handle('app:focus', async (event: any) => {
+              try {
+                if (mainWindow) {
+                  // Show and focus the main window
+                  if (mainWindow.isMinimized()) mainWindow.restore();
+                  mainWindow.show();
+                  mainWindow.focus();
+
+                  // Bring app to front (macOS specific)
+                  if (app) {
+                    app.focus({ steal: true });
+                  }
+
+                  console.log('✅ Main process: Successfully focused main window');
+                  return { success: true };
+                } else {
+                  console.log('❌ Main process: No main window to focus');
+                  return { success: false, error: 'No main window available' };
+                }
+              } catch (error) {
+                console.error('❌ Main process: Failed to focus window:', error);
+                return {
+                  success: false,
+                  error: error instanceof Error ? error.message : 'Unknown error',
+                };
+              }
+            });
+
+            // Add openExternal handler for opening URLs in browser
+            ipcMain.handle('openExternal', async (event: any, url: any) => {
+              try {
+                console.log('📖 Main process: openExternal called with URL:', url);
+                const { shell } = require('electron');
+                await shell.openExternal(url);
+                console.log('📖 Main process: Successfully opened URL in external browser');
+                return { success: true, message: 'URL opened in external browser' };
+              } catch (error) {
+                console.error('📖 Main process: Failed to open external URL:', error);
+                return {
+                  success: false,
+                  error: error instanceof Error ? error.message : 'Unknown error',
+                };
+              }
+            });
+
+            ipcMain.handle('app:quit', async () => {
+              try {
+                console.log('🛑 Main process: Quit requested');
+                app.quit();
+                return { success: true };
+              } catch (error) {
+                console.error('❌ Main process: Failed to quit:', error);
+                return {
+                  success: false,
+                  error: error instanceof Error ? error.message : 'Unknown error',
+                };
+              }
+            });
+
+            // Add version handler
+            ipcMain.handle('app:get-version', () => {
+              // In development, app.getVersion() returns Electron version, not package version
+              // Read from package.json at the project root
+              try {
+                const path = require('path');
+                const packageJsonPath = path.join(__dirname, '..', '..', '..', 'package.json');
+                const packageJson = require(packageJsonPath);
+                console.log(`📦 App version from package.json: ${packageJson.version}`);
+                return packageJson.version || app.getVersion();
+              } catch (error) {
+                console.warn('Failed to read version from package.json:', error);
+                console.log(`📦 Falling back to app.getVersion(): ${app.getVersion()}`);
+                return app.getVersion();
+              }
+            });
+
+            // Initialize BrowserView handlers
+            setupBrowserViewHandlers();
+
+            // Note: Avatar Overlay mode handlers are initialized earlier in createWindow()
+            // to ensure they're available before the renderer tries to use them
+
+            // Initialize system auth IPC handlers (Touch ID, etc.)
+            setupSystemAuthHandlers();
+
+            // Initialize auto-updater IPC handlers
+            setupAutoUpdaterHandlers();
+
+            // Default agents are now initialized automatically in agent-router.ts via DEFAULT_AGENTS config
+            console.log(
+              '✅ Executive Assistant agent initialized with default tools via agent service'
+            );
+
+            console.log('🎉 MCP Server and Express Server are now ready!');
+            resolve();
           });
 
-          // Add openExternal handler for opening URLs in browser
-          ipcMain.handle('openExternal', async (event: any, url: any) => {
-            try {
-              console.log('📖 Main process: openExternal called with URL:', url);
-              const { shell } = require('electron');
-              await shell.openExternal(url);
-              console.log('📖 Main process: Successfully opened URL in external browser');
-              return { success: true, message: 'URL opened in external browser' };
-            } catch (error) {
-              console.error('📖 Main process: Failed to open external URL:', error);
-              return {
-                success: false,
-                error: error instanceof Error ? error.message : 'Unknown error',
-              };
-            }
+          httpServer.on('error', (error: Error) => {
+            console.error('❌ Failed to start Express server:', error);
+            reject(error);
           });
-
-          ipcMain.handle('app:quit', async () => {
-            try {
-              console.log('🛑 Main process: Quit requested');
-              app.quit();
-              return { success: true };
-            } catch (error) {
-              console.error('❌ Main process: Failed to quit:', error);
-              return {
-                success: false,
-                error: error instanceof Error ? error.message : 'Unknown error',
-              };
-            }
-          });
-
-          // Add version handler
-          ipcMain.handle('app:get-version', () => {
-            // In development, app.getVersion() returns Electron version, not package version
-            // Read from package.json at the project root
-            try {
-              const path = require('path');
-              const packageJsonPath = path.join(__dirname, '..', '..', '..', 'package.json');
-              const packageJson = require(packageJsonPath);
-              console.log(`📦 App version from package.json: ${packageJson.version}`);
-              return packageJson.version || app.getVersion();
-            } catch (error) {
-              console.warn('Failed to read version from package.json:', error);
-              console.log(`📦 Falling back to app.getVersion(): ${app.getVersion()}`);
-              return app.getVersion();
-            }
-          });
-
-          // Initialize BrowserView handlers
-          setupBrowserViewHandlers();
-
-          // Note: Avatar Overlay mode handlers are initialized earlier in createWindow()
-          // to ensure they're available before the renderer tries to use them
-
-          // Initialize system auth IPC handlers (Touch ID, etc.)
-          setupSystemAuthHandlers();
-
-          // Initialize auto-updater IPC handlers
-          setupAutoUpdaterHandlers();
-
-          // Default agents are now initialized automatically in agent-router.ts via DEFAULT_AGENTS config
-          console.log(
-            '✅ Executive Assistant agent initialized with default tools via agent service'
-          );
-
-          console.log('🎉 MCP Server and Express Server are now ready!');
-          resolve();
         });
 
-        httpServer.on('error', (error: Error) => {
-          console.error('❌ Failed to start Express server:', error);
-          reject(error);
-        });
-      });
-
-      console.log('✅ MCP Service and Express Server started successfully');
+        console.log('✅ MCP Service and Express Server started successfully');
       } // End of if (!isSeparateAPI) block
 
       // Start the Remote Access Server (separate server for published agents)

@@ -2,7 +2,10 @@
 import type { YoutubeToolInput, YoutubeToolOutput } from './shared/action-tool-types.js';
 import { resolveToolInput } from './shared/args.js';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
+import { execFile } from 'child_process';
 import * as fs from 'fs';
+import * as path from 'path';
+import { promisify } from 'util';
 
 type YoutubeAction = YoutubeToolInput['action'];
 
@@ -28,6 +31,41 @@ type ViewSummary = {
 
 const BASE_URL = 'https://www.youtube.com';
 const DEFAULT_WAIT_MS = 1200;
+const BROWSER_SCRIPT_TIMEOUT_MS = 60000;
+const CAPTION_FETCH_TIMEOUT_MS = 15000;
+const TRANSCRIPT_TIMEOUT_MS = 20000;
+const MAX_TRANSCRIPTION_ENTRIES = 20;
+const execFileAsync = promisify(execFile);
+const findRepoRoot = () => {
+  let current = process.cwd();
+  while (true) {
+    if (
+      fs.existsSync(path.join(current, 'pnpm-workspace.yaml')) ||
+      fs.existsSync(path.join(current, '.git'))
+    ) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return process.cwd();
+    }
+    current = parent;
+  }
+};
+
+type CaptionTrack = {
+  baseUrl: string;
+  languageCode?: string;
+  kind?: string;
+  name?: { simpleText?: string };
+};
+
+type CaptionMetadataResult = {
+  captionTracks?: CaptionTrack[];
+  apiKey?: string;
+  videoId?: string;
+  _debug?: Record<string, unknown>;
+};
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -44,6 +82,21 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
 };
+
+const sanitizeJsonString = (text: string): string => {
+  return text.replace(/[\x00-\x1F\x7F\u2028\u2029]/g, ' ');
+};
+
+const sanitizeTranscriptText = (text: string): string => {
+  return sanitizeJsonString(text).replace(/\s+/g, ' ').trim();
+};
+
+const safeStringify = (value: unknown) =>
+  JSON.stringify(
+    value,
+    (_key, val) => (typeof val === 'string' ? sanitizeJsonString(val) : val),
+    2
+  );
 
 type NormalizedInput = YoutubeToolInput & {
   action: YoutubeAction;
@@ -117,22 +170,34 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
     console.error(`[runBrowserScript] Executing: ${reason}`);
     const response = await runTool({
       toolName: 'p1_browser',
-      args: { action: 'execute_javascript', windowId, code },
+      args: {
+        action: 'execute_javascript',
+        windowId,
+        code,
+        timeout: BROWSER_SCRIPT_TIMEOUT_MS,
+      },
       reason,
     });
     console.error(`[runBrowserScript] Response received`);
 
     // Log the raw response for debugging
-    fs.writeFileSync('/tmp/youtube-raw-response.log', JSON.stringify(response, null, 2).substring(0, 5000));
+    fs.writeFileSync(
+      '/tmp/youtube-raw-response.log',
+      JSON.stringify(response, null, 2).substring(0, 5000)
+    );
 
     const result = unwrapToolResult(response);
     console.error(`[runBrowserScript] Unwrapped result:`, JSON.stringify(result).substring(0, 500));
 
     // Log the unwrapped result
-    fs.writeFileSync('/tmp/youtube-unwrapped-result.log', JSON.stringify(result, null, 2).substring(0, 5000));
+    fs.writeFileSync(
+      '/tmp/youtube-unwrapped-result.log',
+      JSON.stringify(result, null, 2).substring(0, 5000)
+    );
 
     // execute_javascript puts the JS return value in returnValue (from _meta) or structuredResponse.result
-    const returnVal = result?.returnValue ?? result?.structuredResponse?.result ?? result?.result ?? result;
+    const returnVal =
+      result?.returnValue ?? result?.structuredResponse?.result ?? result?.result ?? result;
     console.error(`[runBrowserScript] Return value type:`, typeof returnVal);
 
     return returnVal;
@@ -215,218 +280,386 @@ const formatSeconds = (seconds: number): string => {
   return [h, m, s].map(v => String(v).padStart(2, '0')).join(':');
 };
 
-const extractTranscription = async (windowId: string): Promise<CaptionEntry[] | { _debug: any }> => {
-  // Use natural async/await syntax - will be automatically transformed to polling by execute-javascript
-  // Strategy: First try to use ytInitialPlayerResponse (already in page), fallback to Innertube API
-  const script = `
-(async () => {
-  let debug = { method: 'unknown' };
+const decodeHtmlEntities = (text: string): string => {
+  let decoded = text
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ');
+  decoded = decoded.replace(/&#([0-9]+);/g, (_match, code) =>
+    String.fromCharCode(parseInt(code, 10))
+  );
+  decoded = decoded.replace(/&#x([0-9A-Fa-f]+);/g, (_match, code) =>
+    String.fromCharCode(parseInt(code, 16))
+  );
+  return decoded;
+};
 
-  const decodeHtmlEntities = (text) => {
-    let decoded = text
-      .replace(/&quot;/g, '"')
-      .replace(/&apos;/g, "'")
-      .replace(/&#39;/g, "'")
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&nbsp;/g, ' ');
-    decoded = decoded.replace(/&#([0-9]+);/g, (match, code) => {
-      return String.fromCharCode(parseInt(code, 10));
-    });
-    decoded = decoded.replace(/&#x([0-9A-Fa-f]+);/g, (match, code) => {
-      return String.fromCharCode(parseInt(code, 16));
-    });
-    return decoded;
-  };
+const parseCaptionXml = (captionText: string): CaptionEntry[] => {
+  const captions: CaptionEntry[] = [];
+  const textRegex = new RegExp('<text[^>]*start="([^"]*)"[^>]*>([\\s\\S]*?)<\\/text>', 'gi');
+  let match: RegExpExecArray | null;
 
-  const parseCaptionXml = (captionText) => {
-    const captions = [];
-    const textRegex = /<text[^>]*start="([^"]*)"[^>]*>([\\s\\S]*?)<\\/text>/gi;
-    let match;
+  while ((match = textRegex.exec(captionText)) !== null) {
+    const startSeconds = parseFloat(match[1]);
+    if (!Number.isFinite(startSeconds)) continue;
 
-    while ((match = textRegex.exec(captionText)) !== null) {
-      const startSeconds = parseFloat(match[1]);
-      if (!Number.isFinite(startSeconds)) continue;
-
-      let text = match[2]?.trim();
+    let text = match[2]?.trim();
+    if (text) {
+      text = decodeHtmlEntities(text).replace(/\\n/g, ' ').trim();
       if (text) {
-        text = decodeHtmlEntities(text).replace(/\\n/g, ' ').trim();
-        if (text) {
-          const h = Math.floor(startSeconds / 3600);
-          const m = Math.floor((startSeconds % 3600) / 60);
-          const s = Math.floor(startSeconds % 60);
-          const timestamp = [h, m, s].map(v => String(v).padStart(2, '0')).join(':');
-          captions.push({ timestamp, text });
-        }
+        captions.push({ timestamp: formatSeconds(startSeconds), text });
       }
     }
-    return captions;
-  };
+  }
+  return captions;
+};
 
-  const extractCaptions = async () => {
-    try {
-      // Method 1: Try to get caption tracks from ytInitialPlayerResponse (already in page)
+const parseCaptionJson = (captionText: string): CaptionEntry[] => {
+  const parsed = JSON.parse(captionText);
+  const events = Array.isArray(parsed?.events) ? parsed.events : [];
+  const captions: CaptionEntry[] = [];
+
+  for (const event of events) {
+    const startMs = event?.tStartMs;
+    if (typeof startMs !== 'number') {
+      continue;
+    }
+    const segments = Array.isArray(event?.segs) ? event.segs : [];
+    const text = segments
+      .map((seg: { utf8?: string }) => seg?.utf8 ?? '')
+      .join('')
+      .trim();
+
+    if (!text) {
+      continue;
+    }
+
+    captions.push({
+      timestamp: formatSeconds(startMs / 1000),
+      text: decodeHtmlEntities(text),
+    });
+  }
+
+  return captions;
+};
+
+const fetchWithTimeout = async (url: string, timeoutMs: number) => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    return response;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
+
+const extractCaptionMetadata = async (windowId: string): Promise<CaptionMetadataResult> => {
+  const script = `
+(() => {
+  const debug = { method: 'unknown' };
+  let captionTracks = null;
+
+  try {
+    if (typeof ytInitialPlayerResponse !== 'undefined' && ytInitialPlayerResponse?.captions) {
+      captionTracks = ytInitialPlayerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
       debug.method = 'ytInitialPlayerResponse';
-      let captionTracks = null;
-
-      if (typeof ytInitialPlayerResponse !== 'undefined' && ytInitialPlayerResponse?.captions) {
-        captionTracks = ytInitialPlayerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
-        debug.foundYtInitialPlayerResponse = true;
-      }
-
-      // Method 2: Try to extract from page HTML if ytInitialPlayerResponse not available
-      if (!captionTracks?.length) {
-        debug.method = 'html-extraction';
-        const pageHtml = document.documentElement.innerHTML;
-        const playerResponseMatch = pageHtml.match(/ytInitialPlayerResponse\\s*=\\s*(\\{.+?\\});/);
-        if (playerResponseMatch?.[1]) {
-          try {
-            const parsed = JSON.parse(playerResponseMatch[1]);
-            captionTracks = parsed?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
-            debug.parsedFromHtml = true;
-          } catch (e) {
-            debug.htmlParseError = e.message;
-          }
-        }
-      }
-
-      // Method 3: Fall back to Innertube API if still no tracks
-      if (!captionTracks?.length) {
-        debug.method = 'innertube-api';
-
-        const pageHtml = document.documentElement.innerHTML;
-        const apiKeyMatch = pageHtml.match(/"INNERTUBE_API_KEY":"([a-zA-Z0-9_-]+)"/);
-        if (!apiKeyMatch?.[1]) {
-          return { captions: [], _debug: { ...debug, error: 'No INNERTUBE_API_KEY found' } };
-        }
-
-        const apiKey = apiKeyMatch[1];
-        const videoIdMatch = window.location.href.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
-        if (!videoIdMatch?.[1]) {
-          return { captions: [], _debug: { ...debug, error: 'Could not extract video ID' } };
-        }
-
-        const videoId = videoIdMatch[1];
-        debug.videoId = videoId;
-
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-        const response = await fetch('https://www.youtube.com/youtubei/v1/player?key=' + apiKey, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            context: { client: { clientName: 'WEB', clientVersion: '2.20241230.00.00', hl: 'en' } },
-            videoId: videoId
-          })
-        });
-        clearTimeout(timeoutId);
-
-        if (!response.ok) {
-          return { captions: [], _debug: { ...debug, error: 'API failed: ' + response.status } };
-        }
-
-        const playerResponse = await response.json();
-        captionTracks = playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
-        debug.apiCallSuccess = true;
-      }
-
-      if (!captionTracks?.length) {
-        return { captions: [], _debug: { ...debug, error: 'No caption tracks available', noCaptions: true } };
-      }
-
-      debug.captionTracksFound = captionTracks.length;
-
-      // Prefer English captions, fall back to first available
-      let selectedTrack = captionTracks.find(t => t.languageCode === 'en' || t.languageCode?.startsWith('en'));
-      if (!selectedTrack) selectedTrack = captionTracks[0];
-
-      debug.selectedLanguage = selectedTrack.languageCode;
-      const captionUrl = selectedTrack.baseUrl;
-
-      const captionResponse = await fetch(captionUrl);
-      if (!captionResponse.ok) {
-        return { captions: [], _debug: { ...debug, error: 'Caption fetch failed: ' + captionResponse.status } };
-      }
-
-      const captionText = await captionResponse.text();
-      debug.captionDataReceived = true;
-
-      const captions = parseCaptionXml(captionText);
-      debug.captionsParsed = captions.length;
-
-      return { captions, _debug: debug };
-
-    } catch (error) {
-      return {
-        captions: [],
-        _debug: {
-          ...debug,
-          error: error instanceof Error ? error.message : String(error),
-          errorType: error?.constructor?.name
-        }
-      };
     }
-  };
+  } catch (error) {
+    debug.ytInitialPlayerResponseError = error?.message || String(error);
+  }
 
-  return await extractCaptions();
+  if (!captionTracks?.length) {
+    debug.method = 'html-extraction';
+    try {
+      const pageHtml = document.documentElement.innerHTML;
+      const playerResponseMatch = pageHtml.match(/ytInitialPlayerResponse\\s*=\\s*(\\{[\\s\\S]*?\\});/);
+      if (playerResponseMatch?.[1]) {
+        const parsed = JSON.parse(playerResponseMatch[1]);
+        captionTracks = parsed?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+        debug.parsedFromHtml = true;
+      }
+    } catch (error) {
+      debug.htmlParseError = error?.message || String(error);
+    }
+  }
+
+  let apiKey = null;
+  try {
+    if (window.ytcfg && typeof window.ytcfg.get === 'function') {
+      apiKey = window.ytcfg.get('INNERTUBE_API_KEY');
+    }
+  } catch (error) {
+    debug.apiKeyError = error?.message || String(error);
+  }
+
+  if (!apiKey) {
+    try {
+      const pageHtml = document.documentElement.innerHTML;
+      const apiKeyMatch = pageHtml.match(/"INNERTUBE_API_KEY":"([a-zA-Z0-9_-]+)"/);
+      apiKey = apiKeyMatch?.[1] || null;
+    } catch (error) {
+      debug.apiKeyParseError = error?.message || String(error);
+    }
+  }
+
+  let videoId = null;
+  try {
+    videoId = ytInitialPlayerResponse?.videoDetails?.videoId || null;
+  } catch {
+    videoId = null;
+  }
+  if (!videoId) {
+    const urlMatch = window.location.href.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
+    videoId = urlMatch?.[1] || null;
+  }
+
+  return {
+    captionTracks,
+    apiKey,
+    videoId,
+    _debug: debug
+  };
 })();
   `;
 
-  const result = await runBrowserScript(windowId, script, 'Extract YouTube captions using Innertube API');
+  const result = await runBrowserScript(windowId, script, 'Extract YouTube caption metadata');
+  const scriptResult = (
+    result && typeof result === 'object' ? result : null
+  ) as CaptionMetadataResult | null;
 
-  // The browser tool returns a complex response object with the JavaScript result embedded somewhere
-  // Try to find the actual return value from the IIFE
-  let scriptResult = null;
-
-  if (result && typeof result === 'object') {
-    // Try direct properties first
-    if (result._debug !== undefined || result.captions !== undefined) {
-      scriptResult = result;
-    }
-    // Try structuredResponse
-    else if (result.structuredResponse && (result.structuredResponse._debug !== undefined || result.structuredResponse.captions !== undefined)) {
-      scriptResult = result.structuredResponse;
-    }
-    // Try returnValue
-    else if (result.returnValue && typeof result.returnValue === 'object') {
-      scriptResult = result.returnValue;
-    }
-    // Check _meta which sometimes contains the script response
-    else if (result._meta && (result._meta._debug !== undefined || result._meta.captions !== undefined)) {
-      scriptResult = result._meta;
-    }
+  if (!scriptResult) {
+    return { _debug: { error: 'No metadata returned from browser script.' } };
   }
 
-  const captions = scriptResult?.captions;
-  const debugInfo = scriptResult?._debug;
+  return scriptResult;
+};
 
-  // Log what we found
-  fs.writeFileSync('/tmp/youtube-extraction-debug.log', JSON.stringify({
-    found: !!scriptResult,
-    scriptResultKeys: scriptResult ? Object.keys(scriptResult) : null,
-    scriptResultType: scriptResult ? typeof scriptResult : null,
-    hasCaptions: Array.isArray(captions),
-    captionCount: captions?.length || 0,
-    hasDebug: !!debugInfo,
-    debugMethod: debugInfo?.method,
-    debugKeys: debugInfo ? Object.keys(debugInfo).slice(0, 15) : null,
-    fullScriptResult: JSON.stringify(scriptResult).substring(0, 500)
-  }, null, 2));
+const fetchCaptionTracksFromApi = async (apiKey: string, videoId: string) => {
+  const response = await fetchWithTimeout(
+    `https://www.youtube.com/youtubei/v1/player?key=${apiKey}`,
+    CAPTION_FETCH_TIMEOUT_MS
+  );
 
-  // If captions were extracted from the browser via Innertube API, return them
-  if (Array.isArray(captions) && captions.length > 0) {
-    return captions;
+  if (!response.ok) {
+    throw new Error(`API failed: ${response.status}`);
   }
 
-  // Return debug info if no captions found
-  if (debugInfo) {
-    return { _debug: debugInfo } as any;
-  }
+  const playerResponse = await response.json();
+  return playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? null;
+};
 
-  return [];
+const fetchTranscriptViaPython = async (videoId: string, language = 'en') => {
+  const scriptPath = path.join(process.cwd(), 'get_transcript.py');
+  const repoRoot = findRepoRoot();
+  const defaultPythonPath = path.join(repoRoot, '.venv', 'bin', 'python3');
+  const pythonPath =
+    process.env.AGLIT_YOUTUBE_PYTHON ??
+    (process.env.VIRTUAL_ENV
+      ? path.join(process.env.VIRTUAL_ENV, 'bin', 'python3')
+      : fs.existsSync(defaultPythonPath)
+        ? defaultPythonPath
+        : 'python3');
+  try {
+    const { stdout } = await execFileAsync(pythonPath, [scriptPath, videoId, language], {
+      timeout: TRANSCRIPT_TIMEOUT_MS,
+    });
+
+    const parsed = JSON.parse(stdout.trim());
+    if (!parsed?.success) {
+      throw new Error(parsed?.error || 'YouTube transcript API failed.');
+    }
+
+    return parsed.captions as CaptionEntry[];
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('No module named') && message.includes('youtube_transcript_api')) {
+      throw new Error(
+        'Missing youtube-transcript-api. Run: python3 -m pip install youtube-transcript-api'
+      );
+    }
+    throw error;
+  }
+};
+
+const fetchCaptionTextInBrowser = async (
+  windowId: string,
+  captionUrl: string
+): Promise<{ ok: boolean; status: number; text: string; contentType: string | null } | null> => {
+  const script = `
+(async () => {
+  const response = await fetch(${JSON.stringify(captionUrl)});
+  return {
+    ok: response.ok,
+    status: response.status,
+    text: await response.text(),
+    contentType: response.headers.get('content-type')
+  };
+})()
+  `;
+  const result = await runBrowserScript(windowId, script, 'Fetch YouTube caption text');
+  if (!result || typeof result !== 'object') {
+    return null;
+  }
+  const record = result as {
+    ok?: boolean;
+    status?: number;
+    text?: string;
+    contentType?: string | null;
+  };
+  if (typeof record.text !== 'string') {
+    return null;
+  }
+  return {
+    ok: Boolean(record.ok),
+    status: typeof record.status === 'number' ? record.status : 0,
+    text: record.text,
+    contentType: record.contentType ?? null,
+  };
+};
+
+const extractTranscription = async (
+  windowId: string
+): Promise<CaptionEntry[] | { _debug: any }> => {
+  const debugInfo: Record<string, unknown> = { stage: 'starting_extraction' };
+
+  try {
+    const metadata = await extractCaptionMetadata(windowId);
+    debugInfo.metadata = {
+      hasCaptionTracks: Array.isArray(metadata.captionTracks),
+      captionTrackCount: metadata.captionTracks?.length || 0,
+      hasApiKey: Boolean(metadata.apiKey),
+      hasVideoId: Boolean(metadata.videoId),
+      metadataDebug: metadata._debug,
+    };
+
+    let captionTracks = metadata.captionTracks ?? null;
+
+    if (!captionTracks?.length && metadata.apiKey && metadata.videoId) {
+      debugInfo.stage = 'fetching_innertube';
+      try {
+        captionTracks = await fetchCaptionTracksFromApi(metadata.apiKey, metadata.videoId);
+        debugInfo.innertubeSuccess = true;
+        debugInfo.innertubeTrackCount = captionTracks?.length || 0;
+      } catch (error) {
+        debugInfo.innertubeError = error instanceof Error ? error.message : String(error);
+      }
+    }
+
+    if (!captionTracks?.length) {
+      debugInfo.stage = 'no_caption_tracks';
+      return { _debug: debugInfo };
+    }
+
+    debugInfo.captionTracksFound = captionTracks.length;
+    debugInfo.captionTrackSummary = captionTracks.map((track: CaptionTrack) => ({
+      languageCode: track.languageCode ?? null,
+      kind: track.kind ?? null,
+      name: track.name?.simpleText ?? null,
+    }));
+    fs.writeFileSync('/tmp/youtube-caption-tracks.log', JSON.stringify(captionTracks, null, 2));
+
+    const selectedTrack =
+      captionTracks.find((track: CaptionTrack) =>
+        track.languageCode ? track.languageCode.startsWith('en') && track.kind !== 'asr' : false
+      ) ??
+      captionTracks.find((track: CaptionTrack) =>
+        track.languageCode ? track.languageCode.startsWith('en') : false
+      ) ??
+      captionTracks[0];
+
+    debugInfo.selectedLanguage = selectedTrack?.languageCode ?? 'unknown';
+    const captionUrl = selectedTrack?.baseUrl;
+    if (!captionUrl) {
+      debugInfo.stage = 'missing_caption_url';
+      return { _debug: debugInfo };
+    }
+    debugInfo.captionUrl = captionUrl;
+
+    debugInfo.stage = 'fetching_captions';
+    const captionResponse = await fetchWithTimeout(captionUrl, CAPTION_FETCH_TIMEOUT_MS);
+    if (!captionResponse.ok) {
+      debugInfo.stage = 'caption_fetch_failed';
+      debugInfo.captionFetchStatus = captionResponse.status;
+      return { _debug: debugInfo };
+    }
+    debugInfo.captionContentType = captionResponse.headers.get('content-type');
+
+    let captionText = await captionResponse.text();
+    fs.writeFileSync('/tmp/youtube-caption-response.log', captionText.substring(0, 5000));
+    if (!captionText.trim() && !captionUrl.includes('fmt=')) {
+      debugInfo.captionRetry = 'fmt_json3';
+      const retryUrl = `${captionUrl}&fmt=json3`;
+      const retryResponse = await fetchWithTimeout(retryUrl, CAPTION_FETCH_TIMEOUT_MS);
+      debugInfo.captionRetryStatus = retryResponse.status;
+      if (retryResponse.ok) {
+        const retryText = await retryResponse.text();
+        if (retryText.trim()) {
+          captionText = retryText;
+          fs.writeFileSync('/tmp/youtube-caption-response.log', retryText.substring(0, 5000));
+        }
+      }
+    }
+
+    let captions = parseCaptionXml(captionText);
+    if (!captions.length) {
+      const trimmed = captionText.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          captions = parseCaptionJson(trimmed);
+          debugInfo.captionFormat = 'json';
+        } catch (error) {
+          debugInfo.captionJsonError = error instanceof Error ? error.message : String(error);
+        }
+      }
+    }
+    if (!captions.length) {
+      debugInfo.captionFallback = 'browser_fetch';
+      try {
+        const browserResult = await fetchCaptionTextInBrowser(windowId, captionUrl);
+        if (browserResult?.text) {
+          debugInfo.captionFallbackStatus = browserResult.status;
+          debugInfo.captionFallbackContentType = browserResult.contentType;
+          fs.writeFileSync(
+            '/tmp/youtube-caption-response.log',
+            browserResult.text.substring(0, 5000)
+          );
+          captions = parseCaptionXml(browserResult.text);
+          if (!captions.length) {
+            const trimmed = browserResult.text.trim();
+            if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+              try {
+                captions = parseCaptionJson(trimmed);
+                debugInfo.captionFormat = 'json';
+              } catch (error) {
+                debugInfo.captionJsonError = error instanceof Error ? error.message : String(error);
+              }
+            }
+          }
+        }
+      } catch (error) {
+        debugInfo.captionFallbackError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    debugInfo.stage = 'captions_parsed';
+    debugInfo.captionsParsed = captions.length;
+
+    if (captions.length > 0) {
+      return captions;
+    }
+
+    return { _debug: debugInfo };
+  } catch (error) {
+    debugInfo.stage = 'extraction_failed';
+    debugInfo.extractionError = error instanceof Error ? error.message : String(error);
+    return { _debug: debugInfo };
+  } finally {
+    fs.writeFileSync('/tmp/youtube-extraction-debug.log', JSON.stringify(debugInfo, null, 2));
+  }
 };
 
 const run = async () => {
@@ -464,36 +697,46 @@ const run = async () => {
     data = await clickFirstVideo(nav.windowId);
   } else if (input.action === 'get_transcription') {
     try {
-      // Skip the wait - navigation already waited, and we'll use shorter timeout
-      // Immediately try to extract captions
-
-      // Extract captions - skip debug script to save time
       let transcription: CaptionEntry[] = [];
-      let debugInfo: any = {
-        stage: 'starting_extraction'
+      let transcriptionTotal = 0;
+      let transcriptionPath: string | undefined;
+      const debugInfo: any = {
+        stage: 'starting_transcript_api',
       };
-      try {
-        const extractionResult = await extractTranscription(nav.windowId);
 
-        // Check what we got back
-        if (Array.isArray(extractionResult)) {
-          transcription = extractionResult;
-        } else if (extractionResult && typeof extractionResult === 'object' && '_debug' in extractionResult) {
-          // Got debug info from extraction script
-          debugInfo.extraction = (extractionResult as any)._debug;
-          transcription = [];
-        } else {
-          // Unknown format
-          debugInfo.extractionResult = typeof extractionResult;
-        }
-
-        debugInfo.stage = 'extraction_completed';
-        debugInfo.transcriptionCount = transcription.length;
-      } catch (e) {
-        // Log error for debugging
-        debugInfo.extractionError = e instanceof Error ? e.message : String(e);
-        debugInfo.stage = 'extraction_failed';
+      if (input.query) {
+        await clickFirstVideo(nav.windowId);
+        await sleep(1200);
       }
+
+      const currentUrl = input.videoUrl
+        ? input.videoUrl
+        : await runBrowserScript(
+            nav.windowId,
+            '(() => window.location.href)()',
+            'Read YouTube URL'
+          );
+      const resolvedVideoId =
+        input.videoId ?? (currentUrl ? extractVideoId(String(currentUrl)) : undefined);
+
+      if (!resolvedVideoId) {
+        throw new Error('Unable to resolve videoId for transcript fetch.');
+      }
+
+      transcription = await fetchTranscriptViaPython(resolvedVideoId);
+      transcription = transcription.map(entry => ({
+        ...entry,
+        text: sanitizeTranscriptText(entry.text),
+      }));
+      transcriptionTotal = transcription.length;
+      if (transcriptionTotal > MAX_TRANSCRIPTION_ENTRIES) {
+        transcriptionPath = '/tmp/youtube-transcription.json';
+        fs.writeFileSync(transcriptionPath, safeStringify(transcription));
+        transcription = transcription.slice(0, MAX_TRANSCRIPTION_ENTRIES);
+      }
+      debugInfo.stage = 'transcript_api_completed';
+      debugInfo.transcriptionCount = transcription.length;
+      debugInfo.transcriptionTotal = transcriptionTotal;
 
       // Use the page title from navigation as video title (it usually contains the video title)
       const pageTitle = nav.title || 'Unknown Title';
@@ -507,10 +750,15 @@ const run = async () => {
       data = {
         title: videoTitle,
         transcription: transcription.length > 0 ? transcription : undefined,
+        transcriptionTotal: transcriptionTotal || undefined,
+        transcriptionTruncated: transcriptionTotal > MAX_TRANSCRIPTION_ENTRIES ? true : undefined,
+        transcriptionPath,
         _debug: debugInfo,
       };
     } catch (error) {
-      throw new Error(`Failed to extract transcription: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(
+        `Failed to extract transcription: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   }
 
@@ -518,11 +766,18 @@ const run = async () => {
 
   // Log debug info to file for debugging
   if (input.action === 'get_transcription' && data) {
-    fs.writeFileSync('/tmp/youtube-extraction.log', JSON.stringify({
-      transcriptionLength: (data as any)?.transcription?.length || 0,
-      debugInfo: (data as any)?._debug,
-      fullData: data
-    }, null, 2));
+    fs.writeFileSync(
+      '/tmp/youtube-extraction.log',
+      JSON.stringify(
+        {
+          transcriptionLength: (data as any)?.transcription?.length || 0,
+          debugInfo: (data as any)?._debug,
+          fullData: data,
+        },
+        null,
+        2
+      )
+    );
   }
 
   const output: YoutubeToolOutput = {
@@ -539,7 +794,9 @@ const run = async () => {
     data,
   };
 
-  console.log(JSON.stringify(output, null, 2));
+  const outputText = safeStringify(output);
+  fs.writeFileSync('/tmp/youtube-tool-output.json', outputText);
+  console.log(outputText);
   process.exit(0);
 };
 
@@ -556,20 +813,24 @@ run().catch(error => {
         error: errorMessage,
         errorStack: errorStack.substring(0, 500),
         errorType: error?.constructor?.name,
-      }
+      },
     } as any,
   };
-  console.log(JSON.stringify(output, null, 2));
+  const outputText = safeStringify(output);
+  fs.writeFileSync('/tmp/youtube-tool-output.json', outputText);
+  console.log(outputText);
   process.exit(1);
 });
 
 // Also catch unhandled promise rejections
-process.on('unhandledRejection', (reason) => {
+process.on('unhandledRejection', reason => {
   const output: YoutubeToolOutput = {
     success: false,
     action: 'open',
     error: `Unhandled rejection: ${reason instanceof Error ? reason.message : String(reason)}`,
   };
-  console.log(JSON.stringify(output, null, 2));
+  const outputText = safeStringify(output);
+  fs.writeFileSync('/tmp/youtube-tool-output.json', outputText);
+  console.log(outputText);
   process.exit(1);
 });

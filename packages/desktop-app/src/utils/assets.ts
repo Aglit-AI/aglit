@@ -1,5 +1,3 @@
-const base = import.meta.env.BASE_URL ?? '/';
-
 /**
  * Get the remote chat mode scope prefix.
  * Returns the prefix for remote-access paths, or null if not in remote mode.
@@ -30,14 +28,12 @@ export function getAssetPath(fileName: string): string {
     return `${remotePrefix}/${cleanFileName}`;
   }
 
-  // In local/desktop mode, use the Vite base URL
-  const effectiveBase = base;
-
+  // In local/desktop mode, use absolute paths for reliable resolution
+  // The Vite base URL './' can cause issues when resolved against certain contexts
+  // (e.g., 'http:' protocol without host), so we normalize to '/' prefix
   if (!fileName) {
-    return effectiveBase;
+    return '/';
   }
-
-  return effectiveBase.endsWith('/')
-    ? `${effectiveBase}${fileName}`
-    : `${effectiveBase}/${fileName}`;
+  const cleanFileName = fileName.startsWith('/') ? fileName.slice(1) : fileName;
+  return `/${cleanFileName}`;
 }

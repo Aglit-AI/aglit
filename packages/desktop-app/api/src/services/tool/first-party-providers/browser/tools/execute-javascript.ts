@@ -194,7 +194,10 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     const pollIntervalMs = 2000;
 
     while (Date.now() - startTime < maxWaitMs) {
-      const pollResult = await this.browserService.executeJavaScript(windowId, transformed.pollScript);
+      const pollResult = await this.browserService.executeJavaScript(
+        windowId,
+        transformed.pollScript
+      );
 
       if (pollResult.success && pollResult.returnValue) {
         const state = pollResult.returnValue;
@@ -298,9 +301,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
           `✅ [ExecuteJavaScript] Live stream frame captured after action (windowId: ${windowId}) at ${captureResult.hostPath}`
         );
       } else {
-        console.log(
-          `[ExecuteJavaScript] No post-action frame captured for windowId ${windowId}`
-        );
+        console.log(`[ExecuteJavaScript] No post-action frame captured for windowId ${windowId}`);
       }
     } catch (error) {
       console.warn(`⚠️ [ExecuteJavaScript] Failed to capture live stream frame:`, error);
@@ -323,7 +324,11 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
 
     // Execute JavaScript with automatic async/await support
     // If script uses async/await, it gets transformed to state-based polling
-    const jsResult = await this.executeScriptWithAsyncSupport(windowId, code);
+    const maxWaitMs =
+      typeof args?.timeout === 'number' && Number.isFinite(args.timeout)
+        ? Math.min(Math.max(args.timeout, 1000), 60000)
+        : undefined;
+    const jsResult = await this.executeScriptWithAsyncSupport(windowId, code, maxWaitMs ?? 30000);
 
     const executionTime = Date.now() - startTime;
 

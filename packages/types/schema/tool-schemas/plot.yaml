@@ -1,0 +1,87 @@
+# =============================================================================
+# SOURCE FILE - Edit this file directly
+# =============================================================================
+# Plot Tools - Interactive Chart Creation
+# Provider: p1_plot
+#
+# Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
+# To regenerate after editing: pnpm --filter @aglit-ai/types run build
+# =============================================================================
+
+p1_plot:
+  displayName: Create Plots
+  description: "Create interactive Plotly charts as standalone HTML pages with modern business styling."
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [create, update, render, open, close]
+        description: "The action to perform"
+
+      plot_id:
+        type: string
+        description: "ID of the plot to modify or render"
+
+      library:
+        type: string
+        enum: [plotly]
+        description: "Charting library to use (default: plotly)"
+
+      theme:
+        type: string
+        enum: [business_light, business_dark]
+        description: "Default visual theme for the chart"
+
+      title:
+        type: string
+        description: "Title for the plot"
+
+      data:
+        type: array
+        description: "Plotly trace array (data series)"
+        items:
+          type: object
+
+      layout:
+        type: object
+        description: "Plotly layout overrides"
+
+      config:
+        type: object
+        description: "Plotly config overrides"
+
+      width:
+        type: number
+        description: "Plot width in pixels"
+
+      height:
+        type: number
+        description: "Plot height in pixels"
+
+      output_path:
+        type: string
+        description: "Path to write the HTML file"
+
+      file_path:
+        type: string
+        description: "Path to an HTML file to open"
+
+    required: [action]
+
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: "Whether the action succeeded"
+      plot_id:
+        type: string
+        description: "ID of the plot"
+      path:
+        type: string
+        description: "HTML file path for render/open actions"
+      message:
+        type: string
+        description: "Human-readable status message"
+    required: [success]

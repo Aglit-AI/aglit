@@ -22,14 +22,13 @@ from typing import Optional
 # Suppress warnings
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
-# Configure ONNX runtime - use multiple threads for faster inference
-# On M-series Macs, 4 threads provides good balance of speed vs memory
-os.environ['OMP_NUM_THREADS'] = '4'
+# Configure ONNX runtime - single thread uses less memory (~140MB less) with minimal speed penalty
+os.environ['OMP_NUM_THREADS'] = '1'
 os.environ['OMP_WAIT_POLICY'] = 'PASSIVE'  # Reduce CPU spin-wait
 
-# CoreML disabled - only 43% node coverage causes 129 partition switches between
-# CoreML and CPU, resulting in "Context leak" errors and inconsistent performance.
-# Pure CPU inference is more predictable and often faster for this model.
+# CoreML disabled - testing shows only ~5% speedup but 6x slower model loading (12s vs 2s).
+# The partition overhead (129 switches between CoreML and CPU) negates potential benefits.
+# Pure CPU inference is more predictable for this model.
 USE_COREML = False
 
 # Try to load espeakng-loader for multilingual support

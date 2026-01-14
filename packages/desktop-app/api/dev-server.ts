@@ -190,18 +190,33 @@ function clearPublishedAgentsCache(): number {
   const toDelete: string[] = [];
 
   for (const key of Object.keys(require.cache)) {
-    // Clear published-agents dist modules
-    if (key.includes('@aglit-ai/published-agents') || key.includes('published-agents/dist')) {
+    // Clear published-agents dist modules (both symlink path and resolved path)
+    if (
+      key.includes('@aglit-ai/published-agents') ||
+      key.includes('published-agents/dist') ||
+      key.includes('published-agents/src') ||
+      key.includes('/packages/published-agents/')
+    ) {
       toDelete.push(key);
     }
     // Clear desktop-app modules that import from published-agents
     if (key.includes('/api/src/services/agent/')) {
       toDelete.push(key);
     }
+    // Also clear the default-agent-service and any agent-related modules
+    if (key.includes('default-agent') || key.includes('root-agent')) {
+      toDelete.push(key);
+    }
   }
 
   for (const key of toDelete) {
     delete require.cache[key];
+  }
+
+  // Log sample of cleared paths for debugging
+  if (toDelete.length > 0) {
+    const samples = toDelete.slice(0, 5).map(k => k.split('/').slice(-3).join('/'));
+    console.log(`[HMR] Cache sample: ${samples.join(', ')}${toDelete.length > 5 ? '...' : ''}`);
   }
 
   return toDelete.length;
@@ -285,6 +300,26 @@ async function loadApp(isInitial: boolean = false) {
     // Initialize voice WebSocket
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
+
+    if (isInitial && process.env.AGLIT_API_HMR_SKIP_STT_WARMUP !== 'true') {
+      try {
+        const { prewarmWhisper } = require('./src/services/stt-bridge');
+        prewarmWhisper().catch((err: any) => {
+          console.warn('[HMR] STT prewarm failed:', err.message);
+        });
+      } catch (err) {
+        console.warn('[HMR] Failed to import STT bridge:', err);
+      }
+
+      try {
+        const { prewarmStreamingSTT } = require('./src/services/streaming-stt-bridge');
+        prewarmStreamingSTT().catch((err: any) => {
+          console.warn('[HMR] Streaming STT prewarm failed:', err.message);
+        });
+      } catch (err) {
+        console.warn('[HMR] Failed to import streaming STT bridge:', err);
+      }
+    }
 
     if (isInitial) {
       try {
@@ -516,6 +551,14 @@ async function reloadPublishedAgents(changedFiles: string[]): Promise<boolean> {
   const agentCleared = clearPublishedAgentsCache();
   const apiCleared = clearApiCache();
   console.log(`[HMR] Cleared ${agentCleared} published-agents + ${apiCleared} api modules`);
+
+  // Clear the resolved agent config cache to ensure fresh configs are loaded
+  try {
+    const { clearResolvedAgentCache } = require('./src/services/agent/agent-management-service');
+    clearResolvedAgentCache();
+  } catch (e) {
+    console.warn('[HMR] Could not clear agent cache:', e);
+  }
 
   try {
     const { bootstrapServices } = require('./src/bootstrap');

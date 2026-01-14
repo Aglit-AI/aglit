@@ -7,15 +7,14 @@
  * Uses the centralized voiceServiceStore for audio capture - does NOT
  * create its own WebSocket connection.
  */
-
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-
 import { typedApi } from '@/api/desktop-api';
 import { useToast } from '@/hooks/useToast';
-import { useAgentStore, type Agent } from '@/stores/agentStore';
+import { type Agent, useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
+import { type VoiceEvent, useVoiceServiceStore } from '@/stores/voiceServiceStore';
 import { useVoiceSessionStore } from '@/stores/voiceSessionStore';
-import { useVoiceServiceStore, type VoiceEvent } from '@/stores/voiceServiceStore';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const SUMMON_COOLDOWN_MS = 8000;
 
@@ -46,8 +45,7 @@ type WakeWordAgent = {
 
 const normalizeWakeWord = (value: string): string => value.trim().toLowerCase();
 
-const escapeRegExp = (value: string): string =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const stripWakeWordPrefix = (fullText: string, wakeWord?: string): string => {
   const trimmed = fullText.trim();
@@ -86,9 +84,7 @@ const getAgentWakeWords = (agent: Agent): string[] => {
 export function WakeWordSummonListener() {
   const { error: showErrorToast } = useToast();
   const agents = useAgentStore(state => state.agents);
-  const wakeWordSummonEnabled = useProviderSettingsStore(
-    state => state.wakeWordSummonEnabled
-  );
+  const wakeWordSummonEnabled = useProviderSettingsStore(state => state.wakeWordSummonEnabled);
   const interactiveLearningEnabled = useProviderSettingsStore(
     state => state.interactiveLearningEnabled
   );
@@ -100,7 +96,8 @@ export function WakeWordSummonListener() {
   const isDesktop =
     typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
   const isOverlayWindow =
-    typeof window !== 'undefined' && Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
+    typeof window !== 'undefined' &&
+    Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
   const [overlayVoiceActive, setOverlayVoiceActive] = useState(false);
 
   // Voice service store
@@ -116,15 +113,14 @@ export function WakeWordSummonListener() {
   const setInteractiveLearningDiarizationEnabled = useVoiceServiceStore(
     state => state.setInteractiveLearningDiarizationEnabled
   );
-  const registerConnectionReason = useVoiceServiceStore(
-    state => state.registerConnectionReason
-  );
+  const registerConnectionReason = useVoiceServiceStore(state => state.registerConnectionReason);
   const unregisterConnectionReason = useVoiceServiceStore(
     state => state.unregisterConnectionReason
   );
 
   // Check if a real voice session is active (not this listener)
-  const hasActiveVoiceSession = activeAgentId !== null && activeAgentId !== 'wake-word-summon-listener';
+  const hasActiveVoiceSession =
+    activeAgentId !== null && activeAgentId !== 'wake-word-summon-listener';
 
   // Build wake word data from agents
   const wakeWordData = useMemo(() => {
@@ -135,9 +131,7 @@ export function WakeWordSummonListener() {
       if (agent.deletedAt || agent.disabled) {
         continue;
       }
-      const wakeWords = getAgentWakeWords(agent)
-        .map(normalizeWakeWord)
-        .filter(Boolean);
+      const wakeWords = getAgentWakeWords(agent).map(normalizeWakeWord).filter(Boolean);
       if (wakeWords.length === 0) {
         continue;
       }
@@ -260,6 +254,7 @@ export function WakeWordSummonListener() {
             agentName: target.name ?? undefined,
             skipIntroPhrase: Boolean(summonMessage),
             summonMessage: summonMessage || undefined,
+            wakeWordDetected: true,
           });
           if (result?.success !== true) {
             const errorMessage =
@@ -279,7 +274,14 @@ export function WakeWordSummonListener() {
         pendingAgentsRef.current.delete(target.id);
       }
     },
-    [debugEnabled, isDesktop, isOverlayWindow, resolveAgentForWakeWord, showErrorToast, wakeWordSummonEnabled]
+    [
+      debugEnabled,
+      isDesktop,
+      isOverlayWindow,
+      resolveAgentForWakeWord,
+      showErrorToast,
+      wakeWordSummonEnabled,
+    ]
   );
 
   // Track overlay state so the main window doesn't capture audio while voice overlay is active.
@@ -327,7 +329,8 @@ export function WakeWordSummonListener() {
     if (!isDesktop || isOverlayWindow) return;
 
     // Register wake word summon reason if enabled and we have wake words
-    const shouldRegister = wakeWordSummonEnabled && wakeWordData.wakeWords.length > 0;
+    const shouldRegister =
+      wakeWordSummonEnabled && wakeWordData.wakeWords.length > 0 && !overlayVoiceActive;
     if (shouldRegister) {
       registerConnectionReason('wakeWordSummon');
     }
@@ -338,13 +341,21 @@ export function WakeWordSummonListener() {
         unregisterConnectionReason('wakeWordSummon');
       }
     };
-  }, [wakeWordSummonEnabled, wakeWordData.wakeWords.length, isDesktop, isOverlayWindow, registerConnectionReason, unregisterConnectionReason]);
+  }, [
+    wakeWordSummonEnabled,
+    wakeWordData.wakeWords.length,
+    overlayVoiceActive,
+    isDesktop,
+    isOverlayWindow,
+    registerConnectionReason,
+    unregisterConnectionReason,
+  ]);
 
   // Register interactive learning connection reason separately
   useEffect(() => {
     if (!isDesktop || isOverlayWindow) return;
 
-    const shouldRegister = interactiveLearningEnabled;
+    const shouldRegister = interactiveLearningEnabled && !overlayVoiceActive;
     if (shouldRegister) {
       registerConnectionReason('interactiveLearning');
     }
@@ -355,7 +366,14 @@ export function WakeWordSummonListener() {
         unregisterConnectionReason('interactiveLearning');
       }
     };
-  }, [interactiveLearningEnabled, isDesktop, isOverlayWindow, registerConnectionReason, unregisterConnectionReason]);
+  }, [
+    interactiveLearningEnabled,
+    overlayVoiceActive,
+    isDesktop,
+    isOverlayWindow,
+    registerConnectionReason,
+    unregisterConnectionReason,
+  ]);
 
   // Subscribe to voice service for wake word events
   useEffect(() => {
@@ -363,6 +381,7 @@ export function WakeWordSummonListener() {
       (wakeWordSummonEnabled || interactiveLearningEnabled) &&
       isDesktop &&
       !isOverlayWindow &&
+      !overlayVoiceActive &&
       (interactiveLearningEnabled || wakeWordData.wakeWords.length > 0);
 
     if (!shouldListen) {
@@ -394,6 +413,7 @@ export function WakeWordSummonListener() {
     wakeWordSummonEnabled,
     interactiveLearningEnabled,
     interactiveLearningDiarizationEnabled,
+    overlayVoiceActive,
     isDesktop,
     isOverlayWindow,
     wakeWordData.wakeWords,

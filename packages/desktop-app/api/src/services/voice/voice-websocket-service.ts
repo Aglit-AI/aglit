@@ -83,10 +83,7 @@ import {
   transcribeAudioWithDiarization,
   TranscribeOptions,
   WhisperSpeakerSegment,
-  // Streaming STT
   createStreamingSession,
-  prewarmStreamingSTT,
-  prewarmWhisper,
   StreamingSession,
   STTStreamEvent,
 } from './voice-stt-service';
@@ -191,6 +188,10 @@ export interface VoiceWebSocketConfig {
   /** Chat session ID - REQUIRED for voice approval and context */
   sessionId: string;
   agentId?: string; // Optional - for context only, not used for LLM
+  /** Active session to route wake-word invocations to */
+  activeSessionId?: string;
+  /** Active agent to route wake-word invocations to */
+  activeAgentId?: string;
   language?: string;
   sampleRate?: number;
   /** Enable speaker diarization (default: false for faster response) */
@@ -378,6 +379,7 @@ class VoiceWebSocketService {
   private activeTtsStreams = new Set<string>();
   private wss: WebSocketServer | null = null;
   private warmupsStarted = false;
+  private invocationInFlight = new Set<string>();
   private _debugSampleCount = 0;
   private _voiceIntentHandler: VoiceIntentHandler | null = null;
   private _voiceInterruptHandler: VoiceInterruptHandler | null = null;
@@ -480,23 +482,26 @@ class VoiceWebSocketService {
     if (!this.warmupsStarted) {
       this.warmupsStarted = true;
 
-      // Prewarm streaming STT worker for faster first response
-      if (STREAMING_STT_ENABLED) {
-        prewarmStreamingSTT().catch(err => {
-          console.warn('⚠️ [VoiceWS] Failed to prewarm streaming STT:', err.message);
-        });
-      }
-
       // Prewarm TTS and STT environments in background (installs if needed)
       warmupKokoroEnvironment();
-      void prewarmWhisper();
 
       // Prewarm TTS cache for filler phrases after Kokoro is ready (reduces first-speak latency)
-      // Delay slightly to let Kokoro server start
-      setTimeout(() => {
-        prewarmTTSCache().catch(err => {
+      // Use root agent's configured voice for prewarming
+      setTimeout(async () => {
+        try {
+          const agentService = container.resolve(AgentManagementService);
+          const rootAgent = await agentService.getAgent('root-agent');
+          const voiceConfig = rootAgent?.providerSettings?.ttsVoice
+            ? {
+                voice: rootAgent.providerSettings.ttsVoice,
+                speed: rootAgent.providerSettings.ttsSpeed || 1.3,
+                lang: 'en-us',
+              }
+            : undefined;
+          await prewarmTTSCache(undefined, voiceConfig);
+        } catch (err: any) {
           console.warn('⚠️ [VoiceWS] Failed to prewarm TTS cache:', err.message);
-        });
+        }
       }, 5000);
     }
 
@@ -942,6 +947,8 @@ class VoiceWebSocketService {
         session.config = {
           sessionId: newSessionId,
           agentId: msg.agentId || session.config.agentId,
+          activeSessionId: msg.activeSessionId || session.config.activeSessionId,
+          activeAgentId: msg.activeAgentId || session.config.activeAgentId,
           agentName: msg.agentName || session.config.agentName,
           language: msg.language, // Allow Whisper to auto-detect if not specified
           sampleRate: msg.sampleRate || SAMPLE_RATE,
@@ -1015,23 +1022,26 @@ class VoiceWebSocketService {
         this.chatSessionIndex.set(session.config.sessionId, session.id);
 
         // Initialize TTS service session with callbacks and voice config for WebSocket streaming
-        voiceTTSService.initSession(
-          session.config.sessionId,
-          {
-            startStream: (format: string) => this.startTTSStream(session.config.sessionId, format),
-            sendChunk: (chunk: Buffer) => this.sendTTSChunk(session.config.sessionId, chunk),
-            endStream: (format: string) => this.endTTSStream(session.config.sessionId, format),
-            isDisabled: () => session.ttsDisabled ?? false,
-          },
-          {
-            voice: session.config.ttsVoice || '',
-            lang: session.config.language || 'en',
-            speed: session.config.ttsSpeed || 1.3,
-            language: session.config.language,
-            ttsVoice: session.config.ttsVoice,
-            ttsSpeed: session.config.ttsSpeed,
-          }
-        );
+        if (session.config.sessionId) {
+          voiceTTSService.initSession(
+            session.config.sessionId,
+            {
+              startStream: (format: string) =>
+                this.startTTSStream(session.config.sessionId, format),
+              sendChunk: (chunk: Buffer) => this.sendTTSChunk(session.config.sessionId, chunk),
+              endStream: (format: string) => this.endTTSStream(session.config.sessionId, format),
+              isDisabled: () => session.ttsDisabled ?? false,
+            },
+            {
+              voice: session.config.ttsVoice || '',
+              lang: session.config.language || 'en',
+              speed: session.config.ttsSpeed || 1.3,
+              language: session.config.language,
+              ttsVoice: session.config.ttsVoice,
+              ttsSpeed: session.config.ttsSpeed,
+            }
+          );
+        }
 
         // Subscribe to global session events to receive events even before stream subscriber is ready
         // This ensures we get notified immediately when events arrive, avoiding race conditions
@@ -1404,7 +1414,11 @@ class VoiceWebSocketService {
           text,
           timestamp: Date.now(),
         });
-        await this.processWakeWordUtterance(session, text);
+        const route = this.resolveInvocationRoute(session, {
+          suggestedSessionId: typeof msg.sessionId === 'string' ? msg.sessionId : undefined,
+          suggestedAgentId: typeof msg.agentId === 'string' ? msg.agentId : undefined,
+        });
+        await this.processWakeWordUtterance(session, text, route ?? undefined);
         break;
       }
 
@@ -2791,6 +2805,8 @@ class VoiceWebSocketService {
       return;
     }
 
+    this.ensureTtsRouting(session, chatSessionId);
+
     // Delegate to centralized TTS service
     // Config is stored per session in voiceTTSService, so no need to pass it
     voiceLog(`🔊 [VoiceWS] TTS queued via service: "${cleaned.slice(0, 50)}..."`);
@@ -2806,15 +2822,26 @@ class VoiceWebSocketService {
   public queueSpeech(chatSessionId: string, text: string): Promise<void> {
     const voiceSessionId = this.chatSessionIndex.get(chatSessionId);
     if (!voiceSessionId) {
+      voiceConsoleLog(
+        `🗣️ [VoiceWS] queueSpeech SKIPPED: no voiceSessionId for chatSessionId=${chatSessionId}`
+      );
       return Promise.resolve(); // No voice session, skip silently
     }
     const session = this.sessions.get(voiceSessionId);
     if (!session || session.ws.readyState !== WebSocket.OPEN) {
+      voiceConsoleLog(
+        `🗣️ [VoiceWS] queueSpeech SKIPPED: no session or ws not open for voiceSessionId=${voiceSessionId}`
+      );
       return Promise.resolve();
     }
 
+    this.ensureTtsRouting(session, chatSessionId);
+
     // Delegate to voiceTTSService - config is stored per session
     voiceLog(`🗣️ [VoiceWS] Queued speech: "${text.slice(0, 50)}..."`);
+    voiceConsoleLog(
+      `🗣️ [VoiceWS] queueSpeech delegating to TTS service: "${text.slice(0, 50)}..."`
+    );
     return voiceTTSService.queueSpeech(chatSessionId, text);
   }
 
@@ -2943,17 +2970,36 @@ class VoiceWebSocketService {
     return options[Math.floor(Math.random() * options.length)];
   }
 
+  private buildQueuedAck(): string {
+    const variants = [
+      'Got it, adding that now.',
+      'Okay, I will include that.',
+      'Understood. I will add it in.',
+      'Got it. I will keep that in mind.',
+      'Noted. I will add that to the request.',
+      'Thanks, adding that now.',
+    ];
+    return this.pickRandom(variants);
+  }
+
   private async startServerSideInvocation(
     session: VoiceSession,
     text: string,
     agentId: string,
     chatSessionId: string
-  ): Promise<void> {
+  ): Promise<boolean> {
     const invocationStartTime = Date.now();
     voiceLog(`⏱️ [VoiceWS] startServerSideInvocation BEGIN: "${text.slice(0, 50)}..."`);
 
     if (!text || !text.trim()) {
-      return;
+      return false;
+    }
+
+    if (this.invocationInFlight.has(chatSessionId)) {
+      voiceLog(
+        `⏱️ [VoiceWS] startServerSideInvocation skipped: already in flight for ${chatSessionId}`
+      );
+      return false;
     }
 
     const existing = getActiveProviderInvocations().find(
@@ -2965,244 +3011,263 @@ class VoiceWebSocketService {
         message: 'Session already active; skipping server-side voice invocation.',
         timestamp: Date.now(),
       });
-      return;
+      return false;
     }
 
-    // Immediately send a filler phrase to reduce perceived latency
-    // The filler is both shown in dialog (llm_chunk) and spoken (TTS)
-    const fillerPhrases = await this.getFillerPhrases(agentId);
-    const filler = fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
-    voiceConsoleLog(
-      `🗣️ [VoiceWS] FILLER: Sending "${filler}" (${fillerPhrases.length} phrases available)`
-    );
-    voiceLog(`🗣️ [VoiceWS] FILLER: Sending "${filler}"`);
+    this.invocationInFlight.add(chatSessionId);
+    this.ensureTtsRouting(session, chatSessionId);
 
-    // Send filler to dialog immediately (strip action markers for display)
-    const fillerDisplay = stripNamespaceMarkers(filler);
-    this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-    this.sendJson(session.ws, { type: 'llm_chunk', text: fillerDisplay, timestamp: Date.now() });
-    voiceConsoleLog(`🗣️ [VoiceWS] FILLER: Sent llm_start and llm_chunk to client`);
+    try {
+      // Immediately send a filler phrase to reduce perceived latency
+      // The filler is both shown in dialog (llm_chunk) and spoken (TTS)
+      const fillerPhrases = await this.getFillerPhrases(agentId);
+      const filler = fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
+      voiceConsoleLog(
+        `🗣️ [VoiceWS] FILLER: Sending "${filler}" (${fillerPhrases.length} phrases available)`
+      );
+      voiceLog(`🗣️ [VoiceWS] FILLER: Sending "${filler}"`);
 
-    // Generate and stream filler TTS in background (don't await - let invocation proceed)
-    // NOTE: speakFiller is called but not awaited - TTS plays while invocation proceeds
-    const fillerPromise = this.speakFiller(session, filler, session.config.language || 'en');
-    fillerPromise.catch(err => console.error(`🗣️ [VoiceWS] FILLER TTS error:`, err));
+      // Send filler to dialog immediately (strip action markers for display)
+      const fillerDisplay = stripNamespaceMarkers(filler);
+      this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+      this.sendJson(session.ws, { type: 'llm_chunk', text: fillerDisplay, timestamp: Date.now() });
+      voiceConsoleLog(`🗣️ [VoiceWS] FILLER: Sent llm_start and llm_chunk to client`);
 
-    // Session is created lazily by invokeSession when the first message is sent
-    // No explicit session creation needed - the session ID is just an identifier
+      // Generate and stream filler TTS in background (don't await - let invocation proceed)
+      // NOTE: speakFiller is called but not awaited - TTS plays while invocation proceeds
+      const fillerPromise = this.speakFiller(session, filler, session.config.language || 'en');
+      fillerPromise.catch(err => console.error(`🗣️ [VoiceWS] FILLER TTS error:`, err));
 
-    this.clearProviderSubscription(session);
+      // Session is created lazily by invokeSession when the first message is sent
+      // No explicit session creation needed - the session ID is just an identifier
 
-    const streamId = `voice-${chatSessionId}-${Date.now()}`;
-    const ws = session.ws;
-    let llmStarted = false;
+      this.clearProviderSubscription(session);
 
-    const subscriber = (event: Record<string, unknown>) => {
-      if (ws.readyState !== WebSocket.OPEN) {
-        return;
-      }
+      const streamId = `voice-${chatSessionId}-${Date.now()}`;
+      const ws = session.ws;
+      let llmStarted = false;
 
-      const type = event.type as string | undefined;
-      if (type && type.startsWith('tool_')) {
-        voiceLog(`⏱️ [VoiceWS] Tool event: ${type} (+${Date.now() - invocationStartTime}ms)`);
-
-        // Extract speak text from avatar speak tool to show in chat dialog
-        // This ensures the user sees what the assistant said in voice mode
-        const data = event.data as Record<string, unknown> | undefined;
-        const toolName = (data?.toolName as string) || (data?.name as string) || '';
-        const args = data?.arguments as Record<string, unknown> | undefined;
-        const isAvatarSpeak =
-          (toolName === 'p1_avatar' || toolName === 'p1_system_speak') &&
-          args?.action === 'speak' &&
-          typeof args?.text === 'string';
-
-        if (isAvatarSpeak && type === 'tool_start') {
-          const speakText = args?.text as string;
-          voiceLog(`🗣️ [VoiceWS] Avatar speak detected: "${speakText.slice(0, 50)}..."`);
-
-          // Send llm_start immediately (synchronously) to clear any filler text from the UI
-          // This prevents "dangling ellipses" from filler phrases like "Let me think about that..."
-          if (!llmStarted) {
-            llmStarted = true;
-            this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
-          }
-
-          // Process text: substitute variables (e.g. ${knowledge:currentTime}) then strip markers for display
-          // Don't await - send display text async to avoid blocking the event handler
-          console.log('[VoiceWS] speakText before substitution:', JSON.stringify(speakText));
-          void substituteVariables(speakText)
-            .then(processedText => {
-              console.log(
-                '[VoiceWS] processedText after substitution:',
-                JSON.stringify(processedText)
-              );
-              const displayText = stripNamespaceMarkers(processedText);
-              console.log(
-                '[VoiceWS] displayText after stripNamespaceMarkers:',
-                JSON.stringify(displayText)
-              );
-              // Send the processed text as llm response so it appears in chat dialog
-              this.sendJson(ws, { type: 'llm_chunk', text: displayText, timestamp: Date.now() });
-            })
-            .catch(err => {
-              console.error('[VoiceWS] Error in substituteVariables:', err);
-            });
-          // Queue TTS synthesis for the speak text (TTS will also process variables)
-          if (!session.ttsDisabled) {
-            voiceLog(`🔊 [VoiceWS] TTS queued for speak tool: "${speakText.slice(0, 50)}..."`);
-            this.queueTTSSegment(session, speakText);
-          }
+      const subscriber = (event: Record<string, unknown>) => {
+        if (ws.readyState !== WebSocket.OPEN) {
+          return;
         }
 
-        // Clear pending text buffer on tool_start (the tool will generate its own output)
-        // NOTE: Do NOT set ttsDisabled here - let queued audio (filler phrases) play to completion
-        // Only barge-in (user interrupt) should stop currently playing audio
-        if (type === 'tool_start') {
-          session.ttsBuffer = '';
-        }
-        return;
-      }
-      if (type === 'message_start') {
-        voiceLog(
-          `📝 [VoiceWS] message_start: enabling TTS (+${Date.now() - invocationStartTime}ms)`
-        );
-        if (!llmStarted) {
-          llmStarted = true;
-          voiceLog(`⏱️ [VoiceWS] LLM FIRST TOKEN: +${Date.now() - invocationStartTime}ms`);
-          this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
-        }
-        session.ttsDisabled = false;
-        session.ttsBuffer = '';
-        // NOTE: Do NOT clear ttsQueue or increment ttsGenerationId here!
-        // Filler phrases and other queued audio should continue playing to completion.
-        // Only barge-in (user interrupt) should stop queued audio.
-        return;
-      }
-      if (type === 'text_delta') {
-        const delta = (event as { delta?: string }).delta;
-        if (typeof delta === 'string' && delta.length > 0) {
-          if (!llmStarted) {
-            llmStarted = true;
-            this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
-          }
-          this.sendJson(ws, { type: 'llm_chunk', text: delta, timestamp: Date.now() });
-          if (!session.ttsDisabled) {
-            const updated = `${session.ttsBuffer ?? ''}${delta}`;
-            const extracted = this.extractSpeakableChunk(updated);
-            // Cap ttsBuffer size to prevent memory leaks (10KB max)
-            const MAX_TTS_BUFFER_SIZE = 10000;
-            session.ttsBuffer =
-              extracted.rest.length > MAX_TTS_BUFFER_SIZE
-                ? extracted.rest.slice(-MAX_TTS_BUFFER_SIZE)
-                : extracted.rest;
-            if (extracted.chunk) {
-              voiceLog(`🔊 [VoiceWS] TTS queued: "${extracted.chunk.slice(0, 50)}..."`);
-              this.queueTTSSegment(session, extracted.chunk);
+        const type = event.type as string | undefined;
+        if (type && type.startsWith('tool_')) {
+          voiceLog(`⏱️ [VoiceWS] Tool event: ${type} (+${Date.now() - invocationStartTime}ms)`);
+
+          // Extract speak text from avatar speak tool to show in chat dialog
+          // This ensures the user sees what the assistant said in voice mode
+          const data = event.data as Record<string, unknown> | undefined;
+          const toolName = (data?.toolName as string) || (data?.name as string) || '';
+          const args = data?.arguments as Record<string, unknown> | undefined;
+          const isAvatarSpeak =
+            (toolName === 'p1_avatar' || toolName === 'p1_system_speak') &&
+            args?.action === 'speak' &&
+            typeof args?.text === 'string';
+
+          if (isAvatarSpeak && type === 'tool_start') {
+            const speakText = args?.text as string;
+            voiceLog(`🗣️ [VoiceWS] Avatar speak detected: "${speakText.slice(0, 50)}..."`);
+
+            // Send llm_start immediately (synchronously) to clear any filler text from the UI
+            // This prevents "dangling ellipses" from filler phrases like "Let me think about that..."
+            if (!llmStarted) {
+              llmStarted = true;
+              this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
+            }
+
+            // Process text: substitute variables (e.g. ${knowledge:currentTime}) then strip markers for display
+            // Don't await - send display text async to avoid blocking the event handler
+            console.log('[VoiceWS] speakText before substitution:', JSON.stringify(speakText));
+            void substituteVariables(speakText)
+              .then(processedText => {
+                console.log(
+                  '[VoiceWS] processedText after substitution:',
+                  JSON.stringify(processedText)
+                );
+                const displayText = stripNamespaceMarkers(processedText);
+                console.log(
+                  '[VoiceWS] displayText after stripNamespaceMarkers:',
+                  JSON.stringify(displayText)
+                );
+                // Send the processed text as llm response so it appears in chat dialog
+                this.sendJson(ws, { type: 'llm_chunk', text: displayText, timestamp: Date.now() });
+              })
+              .catch(err => {
+                console.error('[VoiceWS] Error in substituteVariables:', err);
+              });
+            // Queue TTS synthesis for the speak text (TTS will also process variables)
+            if (!session.ttsDisabled) {
+              voiceLog(`🔊 [VoiceWS] TTS queued for speak tool: "${speakText.slice(0, 50)}..."`);
+              this.queueTTSSegment(session, speakText);
             }
           }
-        }
-        return;
-      }
-      if (type === 'message_added') {
-        const message = (event as { message?: { content?: string; isReasoning?: boolean } })
-          .message;
-        if (message?.content) {
-          // Send reasoning text for thought bubble display (don't trigger llm_end or TTS for reasoning)
-          if (message.isReasoning) {
-            this.sendJson(ws, {
-              type: 'reasoning_text',
-              text: message.content,
-              timestamp: Date.now(),
-            });
-            return;
-          }
-          this.sendJson(ws, { type: 'llm_end', text: message.content, timestamp: Date.now() });
-          if (!session.ttsDisabled) {
-            // NOTE: Only flush the remaining ttsBuffer (text after last sentence boundary).
-            // Do NOT include message.content - that was already queued via text_delta chunks!
-            // Including it would cause duplicate speech (same text spoken twice).
-            const remaining = (session.ttsBuffer ?? '').trim();
+
+          // Clear pending text buffer on tool_start (the tool will generate its own output)
+          // NOTE: Do NOT set ttsDisabled here - let queued audio (filler phrases) play to completion
+          // Only barge-in (user interrupt) should stop currently playing audio
+          if (type === 'tool_start') {
             session.ttsBuffer = '';
-            if (remaining) {
-              voiceLog(`🔊 [VoiceWS] TTS flush remaining: "${remaining.slice(0, 50)}..."`);
-              this.queueTTSSegment(session, remaining);
+          }
+          return;
+        }
+        if (type === 'message_start') {
+          voiceLog(
+            `📝 [VoiceWS] message_start: enabling TTS (+${Date.now() - invocationStartTime}ms)`
+          );
+          if (!llmStarted) {
+            llmStarted = true;
+            voiceLog(`⏱️ [VoiceWS] LLM FIRST TOKEN: +${Date.now() - invocationStartTime}ms`);
+            this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
+          }
+          session.ttsDisabled = false;
+          session.ttsBuffer = '';
+          // NOTE: Do NOT clear ttsQueue or increment ttsGenerationId here!
+          // Filler phrases and other queued audio should continue playing to completion.
+          // Only barge-in (user interrupt) should stop queued audio.
+          return;
+        }
+        if (type === 'text_delta') {
+          const delta = (event as { delta?: string }).delta;
+          if (typeof delta === 'string' && delta.length > 0) {
+            if (!llmStarted) {
+              llmStarted = true;
+              this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
             }
-          } else {
-            voiceLog(`⚠️ [VoiceWS] TTS disabled at message_added, skipping`);
+            this.sendJson(ws, { type: 'llm_chunk', text: delta, timestamp: Date.now() });
+            if (!session.ttsDisabled) {
+              const updated = `${session.ttsBuffer ?? ''}${delta}`;
+              const extracted = this.extractSpeakableChunk(updated);
+              // Cap ttsBuffer size to prevent memory leaks (10KB max)
+              const MAX_TTS_BUFFER_SIZE = 10000;
+              session.ttsBuffer =
+                extracted.rest.length > MAX_TTS_BUFFER_SIZE
+                  ? extracted.rest.slice(-MAX_TTS_BUFFER_SIZE)
+                  : extracted.rest;
+              if (extracted.chunk) {
+                voiceLog(`🔊 [VoiceWS] TTS queued: "${extracted.chunk.slice(0, 50)}..."`);
+                this.queueTTSSegment(session, extracted.chunk);
+              }
+            }
+          }
+          return;
+        }
+        if (type === 'message_added') {
+          const message = (event as { message?: { content?: string; isReasoning?: boolean } })
+            .message;
+          if (message?.content) {
+            // Send reasoning text for thought bubble display (don't trigger llm_end or TTS for reasoning)
+            if (message.isReasoning) {
+              this.sendJson(ws, {
+                type: 'reasoning_text',
+                text: message.content,
+                timestamp: Date.now(),
+              });
+              return;
+            }
+            this.sendJson(ws, { type: 'llm_end', text: message.content, timestamp: Date.now() });
+            if (!session.ttsDisabled) {
+              // NOTE: Only flush the remaining ttsBuffer (text after last sentence boundary).
+              // Do NOT include message.content - that was already queued via text_delta chunks!
+              // Including it would cause duplicate speech (same text spoken twice).
+              const remaining = (session.ttsBuffer ?? '').trim();
+              session.ttsBuffer = '';
+              if (remaining) {
+                voiceLog(`🔊 [VoiceWS] TTS flush remaining: "${remaining.slice(0, 50)}..."`);
+                this.queueTTSSegment(session, remaining);
+              }
+            } else {
+              voiceLog(`⚠️ [VoiceWS] TTS disabled at message_added, skipping`);
+            }
+            this.startConversationGracePeriod(session);
+          }
+          return;
+        }
+        if (type === 'provider_error') {
+          const payload = event as { message?: string; details?: { isUnexpectedCrash?: boolean } };
+          const isUnexpectedCrash = payload.details?.isUnexpectedCrash === true;
+          if (isUnexpectedCrash && payload.message && !session.ttsDisabled) {
+            voiceLog(`🛑 [VoiceWS] Provider crash; speaking fallback message`);
+            void this.queueSpeech(chatSessionId, payload.message);
           }
           this.startConversationGracePeriod(session);
+          return;
         }
-        return;
-      }
-      if (type === 'session_stop') {
-        this.clearProviderSubscription(session);
-      }
-      // Handle session_pause or paused_action_created (tool requiring approval)
-      // Notify client so voice mode can show approval UI or exit gracefully
-      if (type === 'session_pause' || type === 'paused_action_created') {
-        const reason = (event as { reason?: string }).reason || 'pending_approval';
-        voiceLog(`⏸️ [VoiceWS] Session paused (${type}): ${reason}`);
-        this.sendJson(ws, {
-          type: 'session_paused',
-          reason: reason || 'pending_approval',
-          timestamp: Date.now(),
-        });
-        // NOTE: Do NOT disable TTS here - approval prompt should still play
-        // Only clear the text buffer, let queued audio complete
-        session.ttsBuffer = '';
-      }
-    };
-
-    session.activeStreamId = streamId;
-    session.streamSubscriber = subscriber;
-
-    voiceLog(`⏱️ [VoiceWS] Calling invokeSession... (+${Date.now() - invocationStartTime}ms)`);
-    const invokeStart = Date.now();
-    const invocationPromise = invokeSession({
-      agentId,
-      sessionId: chatSessionId,
-      query: text,
-      voiceMode: true, // Enable voice mode so LLM uses speak tool for responses
-      streamId,
-    })
-      .then(invocationStarted => {
-        voiceLog(
-          `⏱️ [VoiceWS] invokeSession returned: ${invocationStarted} (${
-            Date.now() - invokeStart
-          }ms)`
-        );
-        if (!invocationStarted) {
+        if (type === 'session_stop') {
           this.clearProviderSubscription(session);
         }
-        return invocationStarted;
+        // Handle session_pause or paused_action_created (tool requiring approval)
+        // Notify client so voice mode can show approval UI or exit gracefully
+        if (type === 'session_pause' || type === 'paused_action_created') {
+          const reason = (event as { reason?: string }).reason || 'pending_approval';
+          voiceLog(`⏸️ [VoiceWS] Session paused (${type}): ${reason}`);
+          this.sendJson(ws, {
+            type: 'session_paused',
+            reason: reason || 'pending_approval',
+            timestamp: Date.now(),
+          });
+          // NOTE: Do NOT disable TTS here - approval prompt should still play
+          // Only clear the text buffer, let queued audio complete
+          session.ttsBuffer = '';
+        }
+      };
+
+      session.activeStreamId = streamId;
+      session.streamSubscriber = subscriber;
+
+      voiceLog(`⏱️ [VoiceWS] Calling invokeSession... (+${Date.now() - invocationStartTime}ms)`);
+      const invokeStart = Date.now();
+      const invocationPromise = invokeSession({
+        agentId,
+        sessionId: chatSessionId,
+        query: text,
+        voiceMode: true, // Enable voice mode so LLM uses speak tool for responses
+        streamId,
       })
-      .catch(error => {
-        voiceLog('❌ [VoiceWS] invokeSession error:', error);
+        .then(invocationStarted => {
+          voiceLog(
+            `⏱️ [VoiceWS] invokeSession returned: ${invocationStarted} (${
+              Date.now() - invokeStart
+            }ms)`
+          );
+          if (!invocationStarted) {
+            this.clearProviderSubscription(session);
+          }
+          return invocationStarted;
+        })
+        .catch(error => {
+          voiceLog('❌ [VoiceWS] invokeSession error:', error);
+          this.clearProviderSubscription(session);
+          return false;
+        });
+
+      const waitStart = Date.now();
+      const registeredStreamId = await this.waitForStreamRegistration(streamId, chatSessionId);
+      voiceLog(`⏱️ [VoiceWS] waitForStreamRegistration: ${Date.now() - waitStart}ms`);
+      if (!registeredStreamId) {
         this.clearProviderSubscription(session);
         return false;
-      });
+      }
 
-    const waitStart = Date.now();
-    const registeredStreamId = await this.waitForStreamRegistration(streamId, chatSessionId);
-    voiceLog(`⏱️ [VoiceWS] waitForStreamRegistration: ${Date.now() - waitStart}ms`);
-    if (!registeredStreamId) {
-      this.clearProviderSubscription(session);
-      return;
+      if (registeredStreamId !== session.activeStreamId) {
+        this.clearProviderSubscription(session);
+        session.activeStreamId = registeredStreamId;
+        session.streamSubscriber = subscriber;
+      }
+
+      const subscribed = addSubscriber(registeredStreamId, subscriber);
+      if (!subscribed) {
+        this.clearProviderSubscription(session);
+        return false;
+      }
+
+      // Fire-and-forget: we already subscribed; log final status when ready
+      void invocationPromise;
+      return await invocationPromise;
+    } finally {
+      this.invocationInFlight.delete(chatSessionId);
     }
-
-    if (registeredStreamId !== session.activeStreamId) {
-      this.clearProviderSubscription(session);
-      session.activeStreamId = registeredStreamId;
-      session.streamSubscriber = subscriber;
-    }
-
-    const subscribed = addSubscriber(registeredStreamId, subscriber);
-    if (!subscribed) {
-      this.clearProviderSubscription(session);
-    }
-
-    // Fire-and-forget: we already subscribed; log final status when ready
-    void invocationPromise;
   }
 
   /**
@@ -3791,6 +3856,12 @@ class VoiceWebSocketService {
     fullText: string,
     _matchIndex: number
   ): void {
+    if (session.wakeWordDetected) {
+      voiceLog(`👂 [WakeWord] Duplicate detection ignored: "${matchedWord}"`);
+      return;
+    }
+
+    session.wakeWordDetected = true;
     voiceConsoleLog(
       `👂 [WakeWord] Detected "${matchedWord}" - processing: "${fullText.slice(0, 60)}..."`
     );
@@ -3808,8 +3879,9 @@ class VoiceWebSocketService {
     });
 
     // Try to handle approval intents immediately when approvals are pending
-    const chatSessionId = session.config.sessionId;
-    const agentId = session.config.agentId;
+    const route = this.resolveInvocationRoute(session);
+    const chatSessionId = route?.sessionId;
+    const agentId = route?.agentId;
     if (chatSessionId && agentId) {
       const { PausedToolService: PTS } = require('../agent/paused-tool-service');
       const pausedToolService = container.resolve(PTS) as any;
@@ -3867,7 +3939,12 @@ class VoiceWebSocketService {
             }
 
             // Fall back to normal processing
-            void this.processWakeWordUtterance(session, fullText.trim());
+            const fallbackRoute = this.resolveInvocationRoute(session);
+            void this.processWakeWordUtterance(
+              session,
+              fullText.trim(),
+              fallbackRoute ?? undefined
+            );
           })();
           return;
         }
@@ -3875,15 +3952,88 @@ class VoiceWebSocketService {
     }
 
     // Process immediately - the transcription already has the complete query
-    void this.processWakeWordUtterance(session, fullText.trim());
+    const fallbackRoute = this.resolveInvocationRoute(session);
+    void this.processWakeWordUtterance(session, fullText.trim(), fallbackRoute ?? undefined);
   }
 
   /**
    * Process complete wake word utterance.
    * Sends to the normal transcription pipeline.
    */
-  private async processWakeWordUtterance(session: VoiceSession, text: string): Promise<void> {
-    if (!text || text.trim().length === 0) return;
+  private resolveInvocationRoute(
+    session: VoiceSession,
+    opts?: {
+      suggestedSessionId?: string;
+      suggestedAgentId?: string;
+    }
+  ): { sessionId: string; agentId?: string } | null {
+    const suggestedSessionId = opts?.suggestedSessionId?.trim();
+    if (suggestedSessionId) {
+      return {
+        sessionId: suggestedSessionId,
+        agentId: opts?.suggestedAgentId || session.config.activeAgentId || session.config.agentId,
+      };
+    }
+
+    const activeSessionId = session.config.activeSessionId?.trim();
+    if (activeSessionId) {
+      return {
+        sessionId: activeSessionId,
+        agentId: session.config.activeAgentId || session.config.agentId,
+      };
+    }
+
+    const fallbackSessionId = session.config.sessionId?.trim();
+    if (fallbackSessionId) {
+      return { sessionId: fallbackSessionId, agentId: session.config.agentId };
+    }
+
+    return null;
+  }
+
+  private ensureTtsRouting(session: VoiceSession, chatSessionId: string): void {
+    if (!chatSessionId) {
+      return;
+    }
+
+    if (this.chatSessionIndex.get(chatSessionId) !== session.id) {
+      this.chatSessionIndex.set(chatSessionId, session.id);
+    }
+
+    const callbacks = {
+      startStream: (format: string) => this.startTTSStream(chatSessionId, format),
+      sendChunk: (chunk: Buffer) => this.sendTTSChunk(chatSessionId, chunk),
+      endStream: (format: string) => this.endTTSStream(chatSessionId, format),
+      isDisabled: () => session.ttsDisabled ?? false,
+    };
+
+    const config = {
+      voice: session.config.ttsVoice || '',
+      lang: session.config.language || 'en',
+      speed: session.config.ttsSpeed || 1.3,
+      language: session.config.language,
+      ttsVoice: session.config.ttsVoice,
+      ttsSpeed: session.config.ttsSpeed,
+    };
+
+    if (voiceTTSService.hasSession(chatSessionId)) {
+      voiceTTSService.updateCallbacks(chatSessionId, callbacks);
+      voiceTTSService.updateConfig(chatSessionId, config);
+      return;
+    }
+
+    voiceTTSService.initSession(chatSessionId, callbacks, config);
+  }
+
+  private async processWakeWordUtterance(
+    session: VoiceSession,
+    text: string,
+    route?: { sessionId: string; agentId?: string }
+  ): Promise<void> {
+    if (!text || text.trim().length === 0) {
+      session.wakeWordDetected = false;
+      return;
+    }
 
     const cleanText = text.trim();
     const normalizedText = this.normalizeWakeWordText(session, cleanText);
@@ -3906,146 +4056,140 @@ class VoiceWebSocketService {
       session.config.agentName
     );
 
-    if (displayText.length > 0 && session.config.sessionId) {
-      try {
-        const pendingService = container.resolve(PendingUserMessageService);
-        pendingService.queue(session.config.sessionId, displayText);
-        voiceLog(`🧩 [WakeWord] Queued wake-word message for next tool response`);
-      } catch (error) {
-        voiceLog('⚠️ [WakeWord] Failed to queue wake-word message:', error);
+    const resetWakeWordLatch = () => {
+      session.wakeWordDetected = false;
+    };
+
+    try {
+      const target = route || this.resolveInvocationRoute(session);
+      if (!target?.sessionId) {
+        voiceLog(`⚠️ [WakeWord] No target session for wake-word utterance; skipping invoke`);
+        return;
       }
-    }
 
-    // Send transcription to client for UI display (stripped of wake word)
-    // Only send if there's actual content after stripping (not just "Lucas" with no command)
-    if (displayText.length > 0) {
-      this.sendJson(session.ws, {
-        type: 'transcription',
-        text: displayText,
-        timestamp: Date.now(),
-        fromWakeWord: true, // Flag to indicate this came from wake word detection
-      });
-    }
+      this.ensureTtsRouting(session, target.sessionId);
 
-    // Replay request handling - do not invoke LLM, just replay last audio/transcription
-    if (isReplayRequest(normalizedText)) {
-      await this.handleReplayLastAudio(session);
-      return;
-    }
+      if (displayText.length > 0) {
+        try {
+          const pendingService = container.resolve(PendingUserMessageService);
+          pendingService.queue(target.sessionId, displayText);
+          voiceLog(`🧩 [WakeWord] Queued wake-word message for next tool response`);
+        } catch (error) {
+          voiceLog('⚠️ [WakeWord] Failed to queue wake-word message:', error);
+        }
+      }
 
-    // If server loop is enabled, invoke the session
-    if (session.config.serverLoop) {
-      try {
-        const agentId = session.config.agentId || 'root-agent';
-        const chatSessionId = session.config.sessionId;
+      // Send transcription to client for UI display (stripped of wake word)
+      // Only send if there's actual content after stripping (not just "Lucas" with no command)
+      if (displayText.length > 0) {
+        this.sendJson(session.ws, {
+          type: 'transcription',
+          text: displayText,
+          timestamp: Date.now(),
+          fromWakeWord: true, // Flag to indicate this came from wake word detection
+        });
+      }
 
-        const existing = getActiveProviderInvocations().find(
-          entry => entry.sessionId === chatSessionId && entry.status === 'active'
-        );
-        if (existing) {
-          this.sendJson(session.ws, {
-            type: 'warning',
-            message: 'Session already active; skipping wake-word invocation.',
-            timestamp: Date.now(),
-          });
+      // Replay request handling - do not invoke LLM, just replay last audio/transcription
+      if (isReplayRequest(normalizedText)) {
+        await this.handleReplayLastAudio(session);
+        return;
+      }
+
+      // If server loop is enabled, invoke the session
+      if (session.config.serverLoop) {
+        try {
+          const agentId = target.agentId || 'root-agent';
+          const chatSessionId = target.sessionId;
+
+          const existing = getActiveProviderInvocations().find(
+            entry => entry.sessionId === chatSessionId && entry.status === 'active'
+          );
+          if (existing) {
+            const ackText = this.buildQueuedAck();
+            this.sendJson(session.ws, {
+              type: 'queued_message',
+              text: ackText,
+              timestamp: Date.now(),
+            });
+            void this.queueSpeech(chatSessionId, ackText);
+            this.sendJson(session.ws, {
+              type: 'warning',
+              message: 'Session already active; skipping wake-word invocation.',
+              timestamp: Date.now(),
+            });
+            this.sendJson(session.ws, {
+              type: 'wake_word_listening',
+              active: true,
+              wakeWords: session.wakeWords,
+            });
+            return;
+          }
+
+          // Check for pending approvals before invoking
+          // If there's a pending approval, notify the user instead of trying to invoke
+          const { PausedToolService: PTS } = require('../agent/paused-tool-service');
+          const pausedToolService = container.resolve(PTS) as any;
+          const pendingApprovals =
+            pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
+
+          if (pendingApprovals.length > 0) {
+            voiceLog(
+              `⏸️ [WakeWord] Session has ${pendingApprovals.length} pending approval(s) - notifying user`
+            );
+            // Notify client that there's a pending approval
+            this.sendJson(session.ws, {
+              type: 'session_paused',
+              reason: 'pending_approval',
+              message: 'There is a pending tool approval. Please approve or reject it first.',
+              timestamp: Date.now(),
+            });
+            // Send as LLM response so it shows in the dialog
+            this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+            this.sendJson(session.ws, {
+              type: 'llm_chunk',
+              text: 'There is a pending approval. Please check the approval dialog.',
+              timestamp: Date.now(),
+            });
+            this.sendJson(session.ws, {
+              type: 'llm_end',
+              text: 'There is a pending approval. Please check the approval dialog.',
+              timestamp: Date.now(),
+            });
+            return;
+          }
+
+          await this.startServerSideInvocation(session, normalizedText, agentId, chatSessionId);
+
+          // Response complete - awaitingWakeWord is already true, just log
+          voiceLog(`👂 [WakeWord] Response complete - continuing to await wake word`);
+
+          // Notify client that we're ready for next wake word
           this.sendJson(session.ws, {
             type: 'wake_word_listening',
             active: true,
             wakeWords: session.wakeWords,
           });
-          return;
+        } catch (err) {
+          voiceLog(`⚠️ [WakeWord] Failed to invoke session:`, err);
+          // awaitingWakeWord is already true, just notify client
+          this.sendJson(session.ws, {
+            type: 'wake_word_listening',
+            active: true,
+            wakeWords: session.wakeWords,
+          });
         }
-
-        // Check for pending approvals before invoking
-        // If there's a pending approval, notify the user instead of trying to invoke
-        const { PausedToolService: PTS } = require('../agent/paused-tool-service');
-        const pausedToolService = container.resolve(PTS) as any;
-        const pendingApprovals =
-          pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
-
-        if (pendingApprovals.length > 0) {
-          voiceLog(
-            `⏸️ [WakeWord] Session has ${pendingApprovals.length} pending approval(s) - notifying user`
-          );
-          // Notify client that there's a pending approval
-          this.sendJson(session.ws, {
-            type: 'session_paused',
-            reason: 'pending_approval',
-            message: 'There is a pending tool approval. Please approve or reject it first.',
-            timestamp: Date.now(),
-          });
-          // Send as LLM response so it shows in the dialog
-          this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-          this.sendJson(session.ws, {
-            type: 'llm_chunk',
-            text: 'There is a pending approval. Please check the approval dialog.',
-            timestamp: Date.now(),
-          });
-          this.sendJson(session.ws, {
-            type: 'llm_end',
-            text: 'There is a pending approval. Please check the approval dialog.',
-            timestamp: Date.now(),
-          });
-          return;
-        }
-
-        const streamId = randomUUID();
-        session.activeStreamId = streamId;
-
-        // Send filler phrase to reduce perceived latency
-        const fillerPhrases = await this.getFillerPhrases(agentId);
-        const filler = fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
-        voiceConsoleLog(`🗣️ [WakeWord] FILLER: Sending "${filler}"`);
-
-        // Send filler to dialog (strip action markers for display)
-        const fillerDisplay = stripNamespaceMarkers(filler);
-        this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-        this.sendJson(session.ws, {
-          type: 'llm_chunk',
-          text: fillerDisplay,
-          timestamp: Date.now(),
-        });
-
-        // Speak filler in background (don't await)
-        const lang = session.config.language || 'en';
-        this.speakFiller(session, filler, lang).catch(err =>
-          console.error(`🗣️ [WakeWord] FILLER TTS error:`, err)
-        );
-
-        await invokeSession({
-          agentId,
-          sessionId: chatSessionId,
-          query: normalizedText,
-          voiceMode: true,
-          streamId,
-        });
-
-        // Response complete - awaitingWakeWord is already true, just log
-        voiceLog(`👂 [WakeWord] Response complete - continuing to await wake word`);
-
-        // Notify client that we're ready for next wake word
-        this.sendJson(session.ws, {
-          type: 'wake_word_listening',
-          active: true,
-          wakeWords: session.wakeWords,
-        });
-      } catch (err) {
-        voiceLog(`⚠️ [WakeWord] Failed to invoke session:`, err);
-        // awaitingWakeWord is already true, just notify client
+      } else {
+        // If not in server loop mode, client will handle the response
+        // awaitingWakeWord stays true, notify client
         this.sendJson(session.ws, {
           type: 'wake_word_listening',
           active: true,
           wakeWords: session.wakeWords,
         });
       }
-    } else {
-      // If not in server loop mode, client will handle the response
-      // awaitingWakeWord stays true, notify client
-      this.sendJson(session.ws, {
-        type: 'wake_word_listening',
-        active: true,
-        wakeWords: session.wakeWords,
-      });
+    } finally {
+      resetWakeWordLatch();
     }
   }
 

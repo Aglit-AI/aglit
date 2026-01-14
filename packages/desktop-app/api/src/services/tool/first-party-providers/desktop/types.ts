@@ -143,6 +143,8 @@ export interface DesktopWindow {
   isFrontmost: boolean;
   memoryUsage?: number;
   platform?: string;
+  /** Z-order index from CGWindowListCopyWindowInfo (0 = frontmost, higher = further back) */
+  zOrderIndex?: number;
 }
 
 /**

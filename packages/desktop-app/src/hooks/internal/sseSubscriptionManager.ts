@@ -600,6 +600,8 @@ class SSESubscriptionManager {
       return;
     }
 
+    const hasSessionSubscription = sessionEventsManager.isSubscribed(sessionId);
+
     if (eventType === 'session_stop' || eventType === 'session_finalized') {
       // Session ended - mark as ended and remove from active sessions
       if (session) {
@@ -620,7 +622,9 @@ class SSESubscriptionManager {
       // Forward to sessionEventsManager so per-session handlers receive it
       // This is critical: the per-session SSE might not be ready yet, but the global
       // stream is always active. By forwarding, we ensure the event is processed.
-      sessionEventsManager.injectEvent(sessionId, event);
+      if (!hasSessionSubscription) {
+        sessionEventsManager.injectEvent(sessionId, event);
+      }
     } else if (eventType === 'paused_action_resolved') {
       // Tool approval resolved
       if (session) {
@@ -628,6 +632,11 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
       // Forward to sessionEventsManager
+      if (!hasSessionSubscription) {
+        sessionEventsManager.injectEvent(sessionId, event);
+      }
+    } else if (!hasSessionSubscription) {
+      // Forward other events only if no per-session SSE subscription exists.
       sessionEventsManager.injectEvent(sessionId, event);
     }
   }

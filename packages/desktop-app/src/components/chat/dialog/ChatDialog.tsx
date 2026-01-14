@@ -20,6 +20,7 @@ import {
 } from '@aglit-ai/types';
 import { GripVertical, Settings, Volume2, X } from 'lucide-react';
 
+import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
@@ -483,6 +484,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedPendingCount,
     queueing,
     ensureSessionForVoice,
+    syncSessionId,
   } = useChatDialogController({ ...props, providerArgs });
 
   const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
@@ -775,7 +777,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [currentSession?.id, initialSession?.id, sessionId]
   );
 
-  const appendMessageToStore = useSessionConversationStore(state => state.appendMessage);
   const updateLastAssistantMessage = useSessionConversationStore(
     state => state.updateLastAssistantMessage
   );
@@ -990,6 +991,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const partialCommitTimerRef = useRef<number | null>(null);
   const lastPartialRef = useRef<string>('');
   const earlyCommitRef = useRef<{ text: string; timestamp: number } | null>(null);
+  const lastTranscriptionRef = useRef<{ text: string; timestamp: number } | null>(null);
 
   const playTTSAudioFromUrl = useCallback(
     async (audioPath: string) => {
@@ -999,11 +1001,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         resolveSessionAssetSrc([audioPath]) ??
         (audioPath.startsWith('/session-assets/') ? audioPath : null);
       if (!resolved) {
+        console.warn('[playTTSAudioFromUrl] Unable to resolve audio path', { audioPath });
         return;
       }
 
       try {
+        console.log('[playTTSAudioFromUrl] Fetching audio buffer', { audioPath, resolved });
         const audioBuffer = await fetchArrayBufferWithSignedHeaders(resolved);
+        console.log('[playTTSAudioFromUrl] Queueing TTS audio', {
+          audioPath,
+          resolved,
+          size: audioBuffer.byteLength,
+        });
         queueTTSAudio(audioBuffer);
       } catch (err) {
         console.error('[playTTSAudioFromUrl] Error:', err);
@@ -1024,6 +1033,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const voiceSessionId =
     currentSession?.id ?? sessionId ?? initialSession?.id ?? fallbackVoiceSessionId;
   const voiceServerLoopEnabled = ENABLE_VOICE_SERVER_LOOP;
+
+  useEffect(() => {
+    if (!isVoiceMode) {
+      return;
+    }
+    if (!voiceSessionId || sessionId) {
+      return;
+    }
+    syncSessionId(voiceSessionId);
+  }, [isVoiceMode, sessionId, syncSessionId, voiceSessionId]);
 
   // Selected audio input device for voice recording
   const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState<string | undefined>(
@@ -1066,6 +1085,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!trimmed || trimmed.length < 2) {
         return;
       }
+      const now = Date.now();
+      const lastTranscription = lastTranscriptionRef.current;
+      if (
+        lastTranscription &&
+        lastTranscription.text === trimmed &&
+        now - lastTranscription.timestamp < 1500
+      ) {
+        return;
+      }
+      lastTranscriptionRef.current = { text: trimmed, timestamp: now };
       if (partialCommitTimerRef.current !== null) {
         window.clearTimeout(partialCommitTimerRef.current);
         partialCommitTimerRef.current = null;
@@ -1102,13 +1131,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             agentName: agent?.name ?? agentId,
             lastActivity: Date.now(),
             isStreaming: true,
-          });
-          // Sync user message to session store for real-time cross-mode visibility
-          // Voice server loop handles the backend, but frontend store needs the message too
-          appendMessageToStore(activeSessionId, {
-            role: 'user',
-            content: trimmed,
-            timestamp: new Date(),
           });
         }
       }
@@ -1212,6 +1234,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
       }
 
+      if (event.type === 'queued_message') {
+        if (event.text) {
+          setVoiceAssistantResponse(event.text);
+        }
+      }
+
       // Handle filtered transcriptions (noise, background speech, etc.)
       // Just ignore silently - could add UI feedback later if needed
 
@@ -1243,6 +1271,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       console.log('[ChatDialog] Barge-in: stopping TTS playback');
       stopTTSPlayback();
     },
+  });
+
+  const { sendUserText } = useConversationPipeline({
+    isVoiceMode,
+    serverLoopEnabled: voiceServerLoopEnabled,
+    ensureSessionForVoice,
+    sendTextMessageViaWs,
   });
 
   // Combined TTS state: true if either file-based TTS or WebSocket TTS is playing
@@ -1281,6 +1316,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     clearStreamClick,
     clearSuggestion,
     clearWakeWordMessage,
+    setLastSummonKey,
     setSessionMetadata,
     setApprovalLoading,
     clearVoiceCommand,
@@ -1448,6 +1484,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const pendingWakeWordMessageDirect = useVoiceSessionStore(
     state => state.sessions[voiceSessionId ?? '']?.pendingWakeWordMessage ?? null
   );
+  const wakeWordMessageDispatched = useVoiceSessionStore(
+    state => state.sessions[voiceSessionId ?? '']?.wakeWordMessageDispatched ?? false
+  );
 
   // Handle stream click trigger from VoiceChatContainer
   useEffect(() => {
@@ -1481,6 +1520,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     lastStreamingOutputRef.current = '';
     lastPartialRef.current = '';
     earlyCommitRef.current = null;
+    lastTranscriptionRef.current = null;
     if (partialCommitTimerRef.current !== null) {
       window.clearTimeout(partialCommitTimerRef.current);
       partialCommitTimerRef.current = null;
@@ -2141,6 +2181,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const pendingMessage = pendingWakeWordMessageDirect;
     if (!voiceSessionId || !pendingMessage) return;
 
+    // In windowed mode, prefer the summonMessage prop and avoid double-dispatch.
+    // If summonMessage is present, clear the pending store message and exit.
+    if (windowed && summonMessage) {
+      clearWakeWordMessage(voiceSessionId);
+      return;
+    }
+
     console.log(`[ChatDialog] Store-based wake word dispatch firing: "${pendingMessage}"`);
     const trimmed = pendingMessage.trim();
     if (!trimmed) {
@@ -2160,27 +2207,39 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }, 5000);
     }
 
-    // Always use HTTP API for wake word summon - more reliable than WebSocket
-    // which may not be fully connected when the overlay first opens
-    void sendVoiceMessage(trimmed);
+    if (!isVoiceMode || !voiceServerLoopEnabled) {
+      console.warn('[ChatDialog] Wake word summon skipped (voice server loop disabled)', {
+        sessionId: voiceSessionId,
+        isVoiceMode,
+        voiceServerLoopEnabled,
+      });
+      return;
+    }
+
+    // Server loop already invoked the backend; avoid double-dispatching.
+    // The transcription event updates local UI state.
+    console.log('[ChatDialog] Wake word message handled by server loop; skipping sendUserText');
   }, [
     avatarOverlayActive,
     windowed,
     voiceSessionId,
     pendingWakeWordMessageDirect,
+    summonMessage,
     clearWakeWordMessage,
     isVoiceMode,
-    sendVoiceMessage,
+    voiceServerLoopEnabled,
   ]);
 
   // Handle summonMessage prop directly (bypasses store for reliability in windowed mode)
   // Track which session+message combo was dispatched to handle HMR and window reuse
   const dispatchedSummonKeyRef = useRef<string | null>(null);
-  // Use ref for sendVoiceMessage to avoid effect re-runs when function reference changes
+  // Use refs to avoid effect re-runs when function references change
   const sendVoiceMessageRef = useRef(sendVoiceMessage);
   const sendTextMessageRef = useRef(sendTextMessage);
+  const sendTextMessageViaWsRef = useRef(sendTextMessageViaWs);
   sendVoiceMessageRef.current = sendVoiceMessage;
   sendTextMessageRef.current = sendTextMessage;
+  sendTextMessageViaWsRef.current = sendTextMessageViaWs;
 
   useEffect(() => {
     // Only dispatch in windowed mode with a summonMessage
@@ -2188,9 +2247,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     const trimmed = summonMessage.trim();
     if (!trimmed) return;
+    if (!voiceSessionId) return;
+
+    if (wakeWordMessageDispatched && isVoiceMode && voiceServerLoopEnabled) {
+      console.log(
+        `[ChatDialog] Skipping summon dispatch - wake word already handled for session ${voiceSessionId}`
+      );
+      return;
+    }
 
     // Create a unique key for this session + message combo
     const summonKey = `${voiceSessionId}:${trimmed}`;
+    const summonState = useVoiceSessionStore.getState().sessions[voiceSessionId ?? ''];
+    if (
+      summonState?.lastSummonKey === summonKey &&
+      summonState.lastSummonAt &&
+      Date.now() - summonState.lastSummonAt < 30_000
+    ) {
+      return;
+    }
 
     // Skip if this exact session+message was already dispatched
     if (dispatchedSummonKeyRef.current === summonKey) {
@@ -2199,9 +2274,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     // Mark this session+message as dispatched
     dispatchedSummonKeyRef.current = summonKey;
+    setLastSummonKey(voiceSessionId, summonKey, Date.now());
 
     console.log(
-      `[ChatDialog] Dispatching summon: "${trimmed}", session=${voiceSessionId}, voiceMode=${isVoiceMode}`
+      `[ChatDialog] Dispatching summon: "${trimmed}", session=${voiceSessionId}, voiceMode=${isVoiceMode}, serverLoop=${voiceServerLoopEnabled}, wsConnected=${isWebSocketConnected}`
     );
 
     if (isVoiceMode) {
@@ -2214,12 +2290,45 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }, 5000);
     }
 
-    // Send via HTTP API using ref to avoid dependency on sendVoiceMessage
-    const sendFn = isVoiceMode ? sendVoiceMessageRef.current : sendTextMessageRef.current;
-    sendFn(trimmed)
-      .then(() => console.log(`[ChatDialog] sendSummonMessage completed`))
-      .catch(err => console.error(`[ChatDialog] sendSummonMessage failed:`, err));
-  }, [windowed, summonMessage, voiceSessionId, isVoiceMode]);
+    // Route through WebSocket when voice server loop is enabled (plays filler phrases)
+    // Otherwise fall back to HTTP API
+    const dispatchSummon = async () => {
+      if (isVoiceMode) {
+        const ensuredSessionId = await ensureSessionForVoice();
+        if (!ensuredSessionId) {
+          console.warn('[ChatDialog] sendSummonMessage: no session available for voice mode');
+          return;
+        }
+      }
+
+      if (isVoiceMode && voiceServerLoopEnabled) {
+        // Voice server loop: use WebSocket path which triggers startServerSideInvocation
+        // This plays filler phrases and handles TTS streaming properly
+        void sendUserText(trimmed, { source: 'summon-prop' });
+      } else {
+        // HTTP path (text mode or voice server loop disabled)
+        const sendFn = isVoiceMode ? sendVoiceMessageRef.current : sendTextMessageRef.current;
+        Promise.resolve(sendFn(trimmed))
+          .then(() => console.log(`[ChatDialog] sendSummonMessage via HTTP completed`))
+          .catch((err: unknown) =>
+            console.error(`[ChatDialog] sendSummonMessage via HTTP failed:`, err)
+          );
+      }
+    };
+
+    void dispatchSummon();
+  }, [
+    windowed,
+    summonMessage,
+    voiceSessionId,
+    wakeWordMessageDispatched,
+    isVoiceMode,
+    voiceServerLoopEnabled,
+    isWebSocketConnected,
+    ensureSessionForVoice,
+    sendUserText,
+    setLastSummonKey,
+  ]);
 
   const handleAvatarApproveTool = useCallback(() => {
     if (!effectivePendingApproval) {
@@ -2608,14 +2717,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             lastActivity: Date.now(),
             isStreaming: true,
           });
-          // Sync user message to session store for real-time UI visibility
-          appendMessageToStore(activeSessionId, {
-            role: 'user',
-            content: trimmedMessage,
-            timestamp: new Date(),
-          });
         }
-        await sendTextMessageViaWs(trimmedMessage);
+        await sendUserText(trimmedMessage, { source: 'voice-input' });
       } else {
         // HTTP path with voiceMode flag - client-side TTS queueing handles speech
         await sendVoiceMessage(trimmedMessage);
@@ -2636,7 +2739,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId,
     agent?.name,
     markSessionActive,
-    appendMessageToStore,
     attachmentSessionId,
     clearPendingAttachment,
     getPendingAttachment,
@@ -3694,7 +3796,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isRejecting={approvalLoadingState.isRejecting}
         resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
         onApproveAll={() => {
-          void handleAutoApproveChange(true);
+          void handleAvatarApproveAllTools();
         }}
       />
     ) : null;

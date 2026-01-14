@@ -56,6 +56,7 @@ export interface VoiceEvent {
     | 'voice_approval_result'
     | 'wake_word_listening'
     | 'wake_word_detected'
+    | 'queued_message'
     | 'warning'
     | 'error'
     | 'pong';

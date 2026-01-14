@@ -25,6 +25,7 @@ interface AvatarWindowState {
   mode: OverlayMode;
   summonMessage?: string; // Wake word message to dispatch (stored for getState fallback)
   skipIntroPhrase?: boolean; // Skip intro phrase on load
+  wakeWordDetected?: boolean; // Trigger wake word UI affordances in overlay
   streamDockWindow?: BrowserWindow | null; // Companion window for live streams (right side)
   streamDockPayload?: {
     streams: Array<{ streamId: string; type: string; title?: string }>;
@@ -373,7 +374,8 @@ export async function enableSessionOverlay(
   examplePhrases?: string[],
   examplePhraseTagFilter?: string | string[],
   skipIntroPhrase?: boolean,
-  summonMessage?: string
+  summonMessage?: string,
+  wakeWordDetected?: boolean
 ): Promise<{ success: boolean; error?: string; windowKey: string }> {
   try {
     const windowKey = generateWindowKey(agentId, sessionId);
@@ -511,6 +513,7 @@ export async function enableSessionOverlay(
       mode,
       summonMessage,
       skipIntroPhrase,
+      wakeWordDetected,
     });
 
     // Load content only if not using preloaded window
@@ -539,6 +542,7 @@ export async function enableSessionOverlay(
       examplePhraseTagFilter,
       skipIntroPhrase, // Skip intro phrase when summoned via wake word with message
       summonMessage, // Wake word message to dispatch immediately (avoids store sync timing issues)
+      wakeWordDetected,
     });
 
     // Show the window (needed for preloaded windows that start hidden)
@@ -631,11 +635,14 @@ export async function disableSessionOverlay(
 
     if (sessionIdOrKey) {
       console.log('[SessionOverlay] disableSessionOverlay looking for:', sessionIdOrKey);
-      console.log('[SessionOverlay] Current windows:', Array.from(state.windows.entries()).map(([k, ws]) => ({
-        key: k,
-        agentId: ws.agentId,
-        sessionId: ws.sessionId,
-      })));
+      console.log(
+        '[SessionOverlay] Current windows:',
+        Array.from(state.windows.entries()).map(([k, ws]) => ({
+          key: k,
+          agentId: ws.agentId,
+          sessionId: ws.sessionId,
+        }))
+      );
 
       // Try to find by exact key first
       let windowState = state.windows.get(sessionIdOrKey);
@@ -653,11 +660,16 @@ export async function disableSessionOverlay(
       // NOTE: Don't lookup by agentId here - that would close windows when ChatDialog
       // remounts (mode switch). Windows should only be closed by exact key or sessionId.
 
-      console.log('[SessionOverlay] Found window:', windowState ? {
-        key: windowState.windowKey,
-        agentId: windowState.agentId,
-        sessionId: windowState.sessionId,
-      } : 'NOT FOUND');
+      console.log(
+        '[SessionOverlay] Found window:',
+        windowState
+          ? {
+              key: windowState.windowKey,
+              agentId: windowState.agentId,
+              sessionId: windowState.sessionId,
+            }
+          : 'NOT FOUND'
+      );
 
       if (windowState && !windowState.window.isDestroyed()) {
         // Wait for window to actually close (this ensures beforeunload + flushSync complete)
@@ -1246,6 +1258,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
   windowCount: number;
   summonMessage?: string;
   skipIntroPhrase?: boolean;
+  wakeWordDetected?: boolean;
 } {
   if (sessionIdOrKey) {
     const windowState = findWindowState(sessionIdOrKey);
@@ -1260,6 +1273,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
         windowCount: state.windows.size,
         summonMessage: windowState.summonMessage,
         skipIntroPhrase: windowState.skipIntroPhrase,
+        wakeWordDetected: windowState.wakeWordDetected,
       };
     }
   }
@@ -1270,6 +1284,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
   let focusedMode: 'text' | 'voice' | undefined;
   let focusedSummonMessage: string | undefined;
   let focusedSkipIntroPhrase: boolean | undefined;
+  let focusedWakeWordDetected: boolean | undefined;
   if (state.focusedWindowKey) {
     const focused = state.windows.get(state.focusedWindowKey);
     if (focused) {
@@ -1278,6 +1293,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
       focusedMode = focused.mode;
       focusedSummonMessage = focused.summonMessage;
       focusedSkipIntroPhrase = focused.skipIntroPhrase;
+      focusedWakeWordDetected = focused.wakeWordDetected;
     }
   }
 
@@ -1291,6 +1307,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
     windowCount: state.windows.size,
     summonMessage: focusedSummonMessage,
     skipIntroPhrase: focusedSkipIntroPhrase,
+    wakeWordDetected: focusedWakeWordDetected,
   };
 }
 
@@ -1461,6 +1478,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         skipMinimize,
         skipIntroPhrase,
         summonMessage,
+        wakeWordDetected,
       }: {
         agentId: string;
         sessionId?: string | null;
@@ -1472,6 +1490,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         skipMinimize?: boolean;
         skipIntroPhrase?: boolean;
         summonMessage?: string;
+        wakeWordDetected?: boolean;
       }
     ) => {
       try {
@@ -1486,7 +1505,8 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           examplePhrases,
           examplePhraseTagFilter,
           skipIntroPhrase,
-          summonMessage
+          summonMessage,
+          wakeWordDetected
         );
 
         // Minimize the main window when the overlay is successfully enabled

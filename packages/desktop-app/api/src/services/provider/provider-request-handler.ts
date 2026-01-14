@@ -283,9 +283,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Frontmost app resolution - uses prewarmed cache from server startup
       // Cache TTL is 30 seconds, so this should be fast (~1-5ms) after initial warmup
       try {
-        const frontMostApp = await resolveFrontmostApp();
-        if (frontMostApp) {
-          userInfo.frontMostApp = frontMostApp;
+        const frontMostAppInfo = await resolveFrontmostApp();
+        if (frontMostAppInfo) {
+          userInfo.frontMostApp = frontMostAppInfo.label;
+          userInfo.frontMostAppTitle = frontMostAppInfo.title ?? undefined;
         }
       } catch {
         // Ignore errors - frontmost app is optional
@@ -299,34 +300,89 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   };
 
   const AGLIT_APP_ID = 'ai.aglit.desktop';
-  const OVERLAY_MAX_WIDTH = 520;
-  const OVERLAY_MAX_HEIGHT = 520;
+  const ELECTRON_DEV_APP_ID = 'com.github.electron';
 
-  const isLikelyWindowedOverlay = (win: DesktopWindow): boolean => {
-    if (!win.appId || win.appId.toLowerCase() !== AGLIT_APP_ID) {
-      return false;
-    }
+  // System UI apps that should be excluded from frontmost detection
+  const SYSTEM_UI_APPS = new Set([
+    'control center',
+    'controlcenter',
+    'notification center',
+    'notificationcenter',
+    'system preferences',
+    'systempreferences',
+    'system settings',
+    'systemsettings',
+    'spotlight',
+    'siri',
+    'dock',
+    'window server',
+    'windowserver',
+    'loginwindow',
+    'screencaptureui',
+    'universalcontrol',
+  ]);
 
-    const title = typeof win.title === 'string' ? win.title.trim() : '';
-    if (title.length === 0) {
+  /**
+   * Check if a window should be excluded from frontmost detection.
+   * This includes:
+   * - Aglit app windows (overlay, main window)
+   * - System UI elements (Control Center, Notification Center, etc.)
+   */
+  const shouldExcludeFromFrontmost = (win: DesktopWindow): boolean => {
+    const appIdLower = win.appId?.toLowerCase() ?? '';
+    const ownerLower = win.ownerName?.toLowerCase() ?? '';
+    const titleLower = win.title?.toLowerCase() ?? '';
+
+    // Exclude system UI apps
+    if (SYSTEM_UI_APPS.has(ownerLower) || SYSTEM_UI_APPS.has(ownerLower.replace(/\s+/g, ''))) {
       return true;
     }
 
-    const { width, height } = win.bounds ?? { width: 0, height: 0 };
-    return width <= OVERLAY_MAX_WIDTH || height <= OVERLAY_MAX_HEIGHT;
+    // Check bundle ID (prod: ai.aglit.desktop, dev: com.github.electron)
+    if (appIdLower === AGLIT_APP_ID) return true;
+
+    // In dev mode, Electron uses the generic com.github.electron bundle ID.
+    // Filter ALL Electron dev windows - it's unlikely users are using Aglit
+    // to interact with another Electron app in development.
+    // Production Electron apps have unique bundle IDs and won't be affected.
+    if (appIdLower === ELECTRON_DEV_APP_ID) return true;
+
+    // Also filter by owner name in case bundle ID detection fails
+    if (ownerLower === 'electron') return true;
+
+    return false;
   };
 
-  const formatFrontmostAppLabel = (win: DesktopWindow): string | null => {
+  // Alias for backwards compatibility
+  const isAglitWindow = shouldExcludeFromFrontmost;
+
+  interface FrontmostAppInfo {
+    label: string;
+    title: string | null;
+  }
+
+  const formatFrontmostAppInfo = (win: DesktopWindow): FrontmostAppInfo | null => {
     const appName = win.ownerName || win.appId;
     if (!appName) {
       return null;
     }
 
     const windowId = typeof win.id === 'number' ? win.id : win.numericId;
-    return windowId ? `${appName} (Window Id ${windowId})` : appName;
+    const title = typeof win.title === 'string' && win.title.trim() ? win.title.trim() : null;
+
+    // Build label with app name, window title (if available), and window ID
+    let label = appName;
+    if (title) {
+      label += ` - "${title}"`;
+    }
+    if (windowId) {
+      label += ` (Window Id ${windowId})`;
+    }
+
+    return { label, title };
   };
 
-  const resolveFrontmostApp = async (): Promise<string | null> => {
+  const resolveFrontmostApp = async (): Promise<FrontmostAppInfo | null> => {
     if (!desktopService) {
       return null;
     }
@@ -339,14 +395,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       let frontmost = windows.find(win => win.isFrontmost) ?? windows[0];
 
-      if (frontmost?.appId && isLikelyWindowedOverlay(frontmost)) {
-        const fallback = windows.find(win => win.appId && win.appId.toLowerCase() !== AGLIT_APP_ID);
-        if (fallback) {
-          frontmost = fallback;
+      // If frontmost is Aglit (overlay or main), find the next non-Aglit window
+      // Use zOrderIndex to get the window that's visually behind the overlay
+      if (frontmost?.appId && isAglitWindow(frontmost)) {
+        // Filter to non-Aglit windows and sort by z-order (lowest index = frontmost)
+        const nonAglitWindows = windows
+          .filter(win => win.appId && !isAglitWindow(win))
+          .sort((a, b) => (a.zOrderIndex ?? 999) - (b.zOrderIndex ?? 999));
+
+        if (nonAglitWindows.length > 0) {
+          frontmost = nonAglitWindows[0];
+        } else {
+          // All windows are Aglit, return null - no useful frontmost context
+          return null;
         }
       }
 
-      return frontmost ? formatFrontmostAppLabel(frontmost) : null;
+      return frontmost ? formatFrontmostAppInfo(frontmost) : null;
     } catch (error) {
       console.warn('⚠️ [ProviderRequestHandler] Failed to resolve frontmost app:', error);
       return null;
@@ -1894,6 +1959,66 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             });
 
             let jsonLineBuffer = '';
+            let firstParsedEventLogged = false;
+            let firstContentEventLogged = false;
+            const formatEventPreview = (event: unknown, maxLength = 500): string => {
+              try {
+                const serialized = JSON.stringify(event, (_key, value) => {
+                  if (typeof value === 'string' && value.length > 200) {
+                    return `${value.slice(0, 200)}…`;
+                  }
+                  return value;
+                });
+                if (!serialized) {
+                  return '';
+                }
+                return serialized.length > maxLength
+                  ? `${serialized.slice(0, maxLength)}…`
+                  : serialized;
+              } catch (error) {
+                return `[unserializable event: ${String(error)}]`;
+              }
+            };
+            const extractEventText = (event: any): string | null => {
+              if (!event || typeof event !== 'object') {
+                return null;
+              }
+              if (typeof event.text === 'string') {
+                return event.text;
+              }
+              if (typeof event.content === 'string') {
+                return event.content;
+              }
+              if (event.delta) {
+                if (typeof event.delta.text === 'string') {
+                  return event.delta.text;
+                }
+                if (typeof event.delta.content === 'string') {
+                  return event.delta.content;
+                }
+              }
+              if (event.event?.delta?.text && typeof event.event.delta.text === 'string') {
+                return event.event.delta.text;
+              }
+              if (event.content?.text && typeof event.content.text === 'string') {
+                return event.content.text;
+              }
+              if (Array.isArray(event.message?.content)) {
+                for (const content of event.message.content) {
+                  if (content?.text && typeof content.text === 'string') {
+                    return content.text;
+                  }
+                }
+              }
+              if (Array.isArray(event.content)) {
+                for (const content of event.content) {
+                  if (content?.text && typeof content.text === 'string') {
+                    return content.text;
+                  }
+                }
+              }
+              return null;
+            };
             const flushBufferedJsonEvent = (label: string) => {
               const remaining = jsonLineBuffer.trim();
               if (!remaining) {
@@ -1970,6 +2095,24 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               if (!event || typeof event !== 'object') {
                 return;
               }
+              if (!firstParsedEventLogged) {
+                firstParsedEventLogged = true;
+                console.log(
+                  `🧾 [ProviderInvocationRouter] First parsed event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}, type=${event?.type ?? 'unknown'}):`,
+                  formatEventPreview(event).replace(/\n/g, '\\n')
+                );
+              }
+              if (!firstContentEventLogged) {
+                const content = extractEventText(event);
+                if (content) {
+                  firstContentEventLogged = true;
+                  const preview = content.length > 500 ? `${content.slice(0, 500)}…` : content;
+                  console.log(
+                    `🧾 [ProviderInvocationRouter] First content event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}):`,
+                    preview.replace(/\n/g, '\\n')
+                  );
+                }
+              }
 
               const streamResult = sessionOrchestratorService.handleStreamEvent(
                 effectiveProviderForAgent as Provider,
@@ -2018,6 +2161,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             };
 
             invocationHandle.stdout.on('data', (data: string | Buffer) => {
+              const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+              const strippedChunk = stripAnsi(rawChunk);
+
               if (!firstOutputReceived) {
                 firstOutputReceived = true;
                 console.log(
@@ -2026,14 +2172,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 console.log(
                   `⏱️ [E2E:TIMING] Request received → first output: ${(performance.now() - requestReceivedAt).toFixed(0)}ms`
                 );
+                const preview =
+                  strippedChunk.length > 500 ? `${strippedChunk.slice(0, 500)}…` : strippedChunk;
+                console.log(
+                  `🧾 [ProviderInvocationRouter] First output chunk (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}, bytes=${rawChunk.length}):`,
+                  preview.replace(/\n/g, '\\n')
+                );
               }
-              const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
               safeWrite({
                 type: 'output',
                 data: rawChunk,
               });
-
-              const strippedChunk = stripAnsi(rawChunk);
 
               try {
                 adapter.handleStdoutChunk?.(
@@ -2169,18 +2318,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               // 3. NOT a user-initiated termination (exit code 143 = SIGTERM from stop button)
               const isUserInitiatedStop = code === 143; // SIGTERM (128 + 15)
               if (!success && !providerEventPayload && !isUserInitiatedStop) {
-                const providerLabel =
-                  adapter.displayName || effectiveProviderForAgent?.toString() || 'Provider';
-                const fallbackMessage =
-                  typeof code === 'number'
-                    ? `${providerLabel} exited unexpectedly (code ${code}).`
-                    : `${providerLabel} exited unexpectedly.`;
+                const fallbackMessage = 'Sorry, something went wrong. Please try again later.';
                 providerEventPayload = {
                   type: 'provider_error',
                   message: fallbackMessage,
                   details: {
                     exitCode: code,
                     signal,
+                    isUnexpectedCrash: true,
                   },
                 };
               }

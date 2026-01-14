@@ -191,3 +191,13 @@ coverage/
 
 .gemini/
 gha-creds-*.json
+
+# Swift build artifacts for native helpers
+packages/desktop-app/native/kokoro-tts-helper/.build/
+packages/desktop-app/native/kokoro-tts-helper/.swiftpm/
+
+# Temporary and generated output files
+packages/desktop-app/.tmp-*
+*.xlsx
+plotly-*.html
+*_chart.html

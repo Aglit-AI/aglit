@@ -94,6 +94,7 @@ import { WaitTool } from './tools/wait-tool';
 import { GetLearningProposalsTool } from './tools/get-learning-proposals-tool';
 import { SlidesTool } from './tools/slides-tool';
 import { SpreadsheetsTool } from './tools/spreadsheets-tool';
+import { PlotTool } from './tools/plot-tool';
 import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
 // Debug tools
 import { ExecuteAppJsTool } from './tools/execute-app-js-tool';
@@ -140,6 +141,7 @@ export class SystemToolsProvider {
   private learningProposalsTool: GetLearningProposalsTool;
   private slidesTool: SlidesTool;
   private spreadsheetsTool: SpreadsheetsTool;
+  private plotTool: PlotTool;
 
   // Consolidated tools
   // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
@@ -205,6 +207,7 @@ export class SystemToolsProvider {
     this.learningProposalsTool = new GetLearningProposalsTool();
     this.slidesTool = new SlidesTool();
     this.spreadsheetsTool = new SpreadsheetsTool();
+    this.plotTool = new PlotTool();
 
     // Consolidated tools
     // ChatHistoryTool must be created first since ChatTool delegates to it
@@ -260,6 +263,7 @@ export class SystemToolsProvider {
       this.avatarTool,
       this.slidesTool,
       this.spreadsheetsTool,
+      this.plotTool,
     ].map(tool => this.toProviderTool(tool));
 
     // Consolidated tools (Builder category)
@@ -293,7 +297,10 @@ export class SystemToolsProvider {
     const debugTools = [
       { ...this.toProviderTool(this.executeAppJsTool), categories: ['System', 'Debug'] },
       { ...this.toProviderTool(this.viewAppLogsTool), categories: ['System', 'Debug'] },
-      { ...this.toProviderTool(this.emulateVoiceInputTool), categories: ['System', 'Debug', 'Voice'] },
+      {
+        ...this.toProviderTool(this.emulateVoiceInputTool),
+        categories: ['System', 'Debug', 'Voice'],
+      },
     ];
 
     const tools: ProviderTool[] = [
@@ -363,6 +370,8 @@ export class SystemToolsProvider {
         return this.avatarTool.execute(args, context);
       case 'p1_spreadsheets':
         return this.spreadsheetsTool.execute(args, context);
+      case 'p1_plot':
+        return this.plotTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // CONSOLIDATED CORE TOOL
@@ -1334,8 +1343,7 @@ export class SystemToolsProvider {
             feedback: typeof feedback === 'string' ? feedback : undefined,
             overallScore: overallScore ?? undefined,
             subscores: resolvedSubscores ?? undefined,
-            followUpSuggestions:
-              followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+            followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
             bugs,
             suggestedExamplePhrases: Array.isArray(suggestedExamplePhrasesInput)
               ? suggestedExamplePhrasesInput
@@ -1520,7 +1528,8 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const windowSecondsRaw = typeof args?.windowSeconds === 'number' ? args.windowSeconds : undefined;
+    const windowSecondsRaw =
+      typeof args?.windowSeconds === 'number' ? args.windowSeconds : undefined;
     const windowSeconds = Math.max(5, Math.min(windowSecondsRaw ?? 60, 600));
     const copyToSession = args?.copy_to_session !== false; // default true
 
@@ -1561,9 +1570,7 @@ export class SystemToolsProvider {
     _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const endMs =
-      typeof args.endTime === 'string' && args.endTime
-        ? Date.parse(args.endTime)
-        : Date.now();
+      typeof args.endTime === 'string' && args.endTime ? Date.parse(args.endTime) : Date.now();
     const windowSeconds =
       typeof args.windowSeconds === 'number' && args.windowSeconds > 0
         ? Math.min(Math.max(args.windowSeconds, 5), 600)
@@ -2350,9 +2357,7 @@ export class SystemToolsProvider {
       selectedActionLabel: chosenLabel,
       cutoffSuspected: cutoffSignal.suspected,
       cutoffSnippets: cutoffSignal.entries,
-      message: chosenLabel
-        ? `User selected: ${chosenLabel}`
-        : 'User input received.',
+      message: chosenLabel ? `User selected: ${chosenLabel}` : 'User input received.',
     };
 
     return {
