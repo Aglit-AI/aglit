@@ -460,6 +460,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const wakeWordMessageDispatched = storeState.wakeWordMessageDispatched;
   const clearSummonGreeting = useVoiceSessionStore(state => state.clearSummonGreeting);
 
+  // Queued message filler trigger (set by controller when message is queued during active response)
+  const pendingQueuedMessageFiller = storeState.pendingQueuedMessageFiller;
+  const clearQueuedMessageFiller = useVoiceSessionStore(state => state.clearQueuedMessageFiller);
+
   // UI configuration from store (set by ChatDialog)
   const disableSpeechQueue = storeState.voiceServerLoopEnabled;
   const compact = storeState.isCompact;
@@ -1235,6 +1239,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
     prevUserMessageCountRef.current = currentCount;
   }, [userMessageQueue.length, disableSpeechQueue, isPlayingIntro, effectiveIsTTSPlaying]);
+
+  // Queued message filler - triggered when user sends a follow-up during active response
+  // This provides acknowledgment that the message was received and will be addressed
+  useEffect(() => {
+    if (!pendingQueuedMessageFiller || !voiceSessionId) return;
+
+    // Queue the filler speech with 'ack' priority
+    queueSpeech(pendingQueuedMessageFiller, 'ack');
+
+    // Clear the trigger
+    clearQueuedMessageFiller(voiceSessionId);
+  }, [pendingQueuedMessageFiller, voiceSessionId, queueSpeech, clearQueuedMessageFiller]);
 
   // Clear isWaitingForResponse when we get streaming text, loading ends, or TTS starts
   // This ensures thinking animation stops when response arrives

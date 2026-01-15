@@ -300,6 +300,13 @@ export interface SessionMessageAttachment extends AttachmentIdentity {
   localUri?: string | null;
 }
 
+/**
+ * Status for user messages in the conversation
+ * - 'queued': Message is waiting to be sent (follow-up during active response)
+ * - 'sent': Message has been sent to the agent
+ */
+export type SessionMessageStatus = 'queued' | 'sent';
+
 export interface SessionMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -319,6 +326,18 @@ export interface SessionMessage {
   finalized?: boolean;
   /** Unique identifier for this message */
   id?: string;
+  /**
+   * Client-generated unique ID for deduplication and status tracking.
+   * Used to match queued messages when they are sent.
+   */
+  clientMessageId?: string;
+  /**
+   * Status of user messages:
+   * - 'queued': Follow-up message waiting for current response to finish
+   * - 'sent': Message has been sent to the agent
+   * Only relevant for user messages. Defaults to 'sent' if not specified.
+   */
+  status?: SessionMessageStatus;
 }
 
 /**

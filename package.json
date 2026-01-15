@@ -103,8 +103,8 @@
   "dependencies": {
     "@anthropic-ai/claude-code": "^2.0.76",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
-    "@google/gemini-cli": "^0.22.4",
-    "@google/gemini-cli-core": "^0.22.4",
+    "@google/gemini-cli": "^0.24.0",
+    "@google/gemini-cli-core": "^0.24.0",
     "@openai/codex": "^0.77.0",
     "@qwen-code/qwen-code": "^0.6.0",
     "http-proxy-middleware": "^3.0.5",

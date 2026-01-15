@@ -1429,7 +1429,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const pendingApprovalBanner =
       pendingToolApproval && onOpenApprovalDialog ? (
         <div className="mt-4 flex w-full justify-start px-1 sm:px-3">
-          <div className="w-full max-w-[720px] flex items-center gap-3 rounded-xl border border-blue-400/40 bg-slate-900/95 px-4 py-3 shadow-lg">
+          <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div>
               <p className="text-sm font-semibold text-white">
                 {pendingToolApproval.type === 'manual'
@@ -1456,7 +1456,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const thinkingBanner =
       showStreamingBanner && !pendingToolApproval ? (
         <div className="mt-4 flex w-full justify-start px-1 sm:px-3">
-          <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+          <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
               <Bot size={14} className="text-emerald-400" />
               <span className="text-xs font-semibold uppercase text-emerald-300">
@@ -1615,11 +1615,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Show pending approval banner at bottom when there's a pending tool
   // Shows even when approval dialog is open (visible behind the dialog)
   const pendingApprovalBannerElement = pendingToolApproval ? (
-    <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
-      <div className="w-full max-w-[720px] flex items-center gap-3 rounded-xl border border-blue-400/40 bg-slate-900/95 px-4 py-3 shadow-lg">
+    <div className="pb-4 last:pb-0 flex w-full justify-start px-1 sm:px-3">
+      <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div>
-          <p className="text-sm font-semibold text-white">Tool approval pending</p>
-          <p className="text-xs text-slate-300/80">Review the request to approve or reject.</p>
+          <p className="text-sm font-semibold text-white">
+            {pendingToolApproval.type === 'manual' ? 'Manual action required' : 'Tool approval pending'}
+          </p>
+          <p className="text-xs text-slate-300/80">
+            {pendingToolApproval.type === 'manual'
+              ? 'Complete the manual step to continue.'
+              : 'Review the request to approve or reject.'}
+          </p>
         </div>
         {onOpenApprovalDialog ? (
           <button
@@ -1679,8 +1685,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const showThinkingBanner = showStreamingBanner && !pendingToolApproval;
   const thinkingText = 'thinking…';
   const thinkingBannerElement = showThinkingBanner ? (
-    <div className="mt-4 flex w-full justify-start px-1 sm:px-3 pb-4">
-      <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-5 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+    <div className="pb-4 last:pb-0 flex w-full justify-start px-1 sm:px-3">
+      <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
           <Bot size={14} className="text-emerald-400" />
           <span className="text-xs font-semibold uppercase text-emerald-300">

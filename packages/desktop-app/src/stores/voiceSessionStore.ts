@@ -142,6 +142,9 @@ export interface VoiceSessionState {
   pendingStreamClick: string | null;
   pendingSuggestion: string | null;
   showReasoningDialog: boolean;
+
+  // Queued message filler trigger (set by controller, consumed by VoiceChatContainer)
+  pendingQueuedMessageFiller: string | null;
 }
 
 interface VoiceSessionActions {
@@ -204,6 +207,10 @@ interface VoiceSessionActions {
   clearSuggestion: (sessionId: string) => void;
   setShowReasoningDialog: (sessionId: string, show: boolean) => void;
 
+  // Queued message filler (controller triggers, VoiceChatContainer consumes)
+  triggerQueuedMessageFiller: (sessionId: string, fillerText: string) => void;
+  clearQueuedMessageFiller: (sessionId: string) => void;
+
   // Cleanup
   clearSession: (sessionId: string) => void;
 
@@ -249,6 +256,7 @@ const DEFAULT_SESSION_STATE: VoiceSessionState = {
   pendingStreamClick: null,
   pendingSuggestion: null,
   showReasoningDialog: false,
+  pendingQueuedMessageFiller: null,
 };
 
 export const useVoiceSessionStore = create<VoiceSessionStore>()(
@@ -693,6 +701,30 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             showReasoningDialog: show,
+          },
+        },
+      }));
+    },
+
+    triggerQueuedMessageFiller: (sessionId, fillerText) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            pendingQueuedMessageFiller: fillerText,
+          },
+        },
+      }));
+    },
+
+    clearQueuedMessageFiller: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            pendingQueuedMessageFiller: null,
           },
         },
       }));

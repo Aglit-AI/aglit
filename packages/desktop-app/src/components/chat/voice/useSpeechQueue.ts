@@ -380,3 +380,11 @@ export function getRandomFillerPhrase(): string {
   const pool = useShort ? SHORT_FILLERS : LONGER_FILLERS;
   return pool[Math.floor(Math.random() * pool.length)];
 }
+
+/** Get a random filler phrase from agent config, with fallback */
+export function getAgentFillerPhrase(fillerPhrases?: string[]): string {
+  if (fillerPhrases && fillerPhrases.length > 0) {
+    return fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
+  }
+  return getRandomFillerPhrase();
+}

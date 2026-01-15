@@ -24,6 +24,24 @@ interface SessionConversationState {
   updateLastAssistantMessage: (sessionId: string, content: string) => void;
   clearConversation: (sessionId: string) => void;
   getConversation: (sessionId: string) => SessionConversation | null;
+  /**
+   * Mark a queued message as sent by its clientMessageId.
+   * Called when the queued message is actually sent to the agent.
+   */
+  markMessageAsSent: (sessionId: string, clientMessageId: string) => void;
+  /**
+   * Check if a session has any queued messages waiting to be sent.
+   */
+  hasQueuedMessages: (sessionId: string) => boolean;
+  /**
+   * Get the count of queued messages for a session.
+   */
+  getQueuedMessageCount: (sessionId: string) => number;
+  /**
+   * Remove all queued assistant messages (placeholders) for a session.
+   * Called when the real response starts streaming.
+   */
+  removeQueuedAssistantMessages: (sessionId: string) => void;
 }
 
 export const useSessionConversationStore = create<SessionConversationState>()(
@@ -135,6 +153,64 @@ export const useSessionConversationStore = create<SessionConversationState>()(
 
     getConversation: sessionId => {
       return get().conversations[sessionId] ?? null;
+    },
+
+    markMessageAsSent: (sessionId, clientMessageId) => {
+      set(state => {
+        const existing = state.conversations[sessionId];
+        if (!existing?.messages) return state;
+
+        const messages = existing.messages.map(msg => {
+          if (msg.clientMessageId === clientMessageId && msg.status === 'queued') {
+            return { ...msg, status: 'sent' as const };
+          }
+          return msg;
+        });
+
+        return {
+          conversations: {
+            ...state.conversations,
+            [sessionId]: {
+              ...existing,
+              messages,
+            },
+          },
+        };
+      });
+    },
+
+    hasQueuedMessages: sessionId => {
+      const conversation = get().conversations[sessionId];
+      if (!conversation?.messages) return false;
+      return conversation.messages.some(msg => msg.status === 'queued');
+    },
+
+    getQueuedMessageCount: sessionId => {
+      const conversation = get().conversations[sessionId];
+      if (!conversation?.messages) return 0;
+      return conversation.messages.filter(msg => msg.status === 'queued').length;
+    },
+
+    removeQueuedAssistantMessages: sessionId => {
+      set(state => {
+        const existing = state.conversations[sessionId];
+        if (!existing?.messages) return state;
+
+        // Filter out assistant messages with status 'queued' (placeholders)
+        const messages = existing.messages.filter(
+          msg => !(msg.role === 'assistant' && msg.status === 'queued')
+        );
+
+        return {
+          conversations: {
+            ...state.conversations,
+            [sessionId]: {
+              ...existing,
+              messages,
+            },
+          },
+        };
+      });
     },
   }))
 );

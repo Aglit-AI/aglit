@@ -1605,9 +1605,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Skip reset - recent override
     } else {
       voiceModeOverrideRef.current = null;
-      // Always default to text mode when switching sessions unless explicitly opened in voice mode.
-      // Don't auto-restore voice mode from session context - user should explicitly enable it.
-      if (mode !== 'voice') {
+      // Restore voice mode from session context if available, otherwise use the mode prop
+      const sessionVoiceMode = currentSession?.sessionContext?.voiceMode;
+      if (mode === 'voice') {
+        // Explicitly opened in voice mode - stay in voice mode
+        setIsVoiceMode(true);
+      } else if (sessionVoiceMode === true) {
+        // Session was previously in voice mode - restore it
+        setIsVoiceMode(true);
+      } else if (sessionVoiceMode === false) {
+        // Session was previously in text mode - restore it
+        setIsVoiceMode(false);
+      } else {
+        // No session context - default to text mode for new sessions
         setIsVoiceMode(false);
       }
     }

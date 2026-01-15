@@ -41,7 +41,7 @@ import { typedApi } from '../../../api/desktop-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
-import { getRandomFillerPhrase } from '../voice/useSpeechQueue';
+import { getAgentFillerPhrase, getRandomFillerPhrase } from '../voice/useSpeechQueue';
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useToast } from '../../../hooks/useToast';
@@ -55,6 +55,7 @@ import {
 } from '../../../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
@@ -112,6 +113,8 @@ type PendingStreamPayload = {
   suppressUserMessageLog?: boolean;
   recordUserMessage?: boolean;
   voiceMode?: boolean;
+  /** Client message ID for tracking queued messages in the UI */
+  clientMessageId?: string;
 };
 
 /**
@@ -769,13 +772,27 @@ const conversationToEvents = (conversation: SessionConversation): SessionEvent[]
 const CLIENT_MESSAGE_ID_KEY = '__clientMessageId';
 
 const ensureClientMessageId = (message: SessionMessage): string => {
+  // Check official clientMessageId field first
+  if (message.clientMessageId && message.clientMessageId.length > 0) {
+    return message.clientMessageId;
+  }
+  // Fall back to legacy hidden property
   const existing = (message as any)[CLIENT_MESSAGE_ID_KEY];
   if (typeof existing === 'string' && existing.length > 0) {
     return existing;
   }
   const id = `client-msg:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
   (message as any)[CLIENT_MESSAGE_ID_KEY] = id;
+  // Also set the official field for new messages
+  message.clientMessageId = id;
   return id;
+};
+
+/**
+ * Generate a unique client message ID for tracking queued messages
+ */
+const generateClientMessageId = (): string => {
+  return `client-msg:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
 };
 
 const buildMessageSignature = (message: SessionMessage): string => {
@@ -4496,6 +4513,8 @@ export function useChatDialogController({
       recordUserMessage?: boolean;
       attachments?: AttachmentPayload[] | null;
       voiceMode?: boolean;
+      /** Client message ID for tracking queued messages */
+      clientMessageId?: string;
     }) => {
       // E2E Frontend timing
       const feTimingStart = performance.now();
@@ -4507,11 +4526,15 @@ export function useChatDialogController({
         recordUserMessage = true,
         attachments,
         voiceMode = false,
+        clientMessageId: queuedMessageId,
       } = payload;
       const trimmed = userMessage.trim();
       if (!trimmed) {
         return;
       }
+
+      // Check if this is a previously queued message being sent
+      const isQueuedMessage = Boolean(queuedMessageId);
 
       const normalizedSessionProvider = normalizeProviderInput(
         currentSession?.sessionContext?.providerSettings?.chatProvider ?? undefined
@@ -4530,12 +4553,53 @@ export function useChatDialogController({
           showError('Please wait for the current response before sending attachments.');
           return;
         }
+
+        // Generate a unique ID for this queued message
+        const queuedClientMessageId = generateClientMessageId();
+
+        // Get a filler phrase from agent config (for both text and voice)
+        const fillerPhrase = getAgentFillerPhrase(resolvedAgent?.fillerPhrases);
+
+        // Immediately show the queued message in the timeline
+        const queuedSessionId = sessionId || currentSession?.id;
+        if (queuedSessionId && recordUserMessage !== false) {
+          // Add user message
+          const queuedUserMessage: SessionMessage = {
+            role: 'user',
+            content: trimmed,
+            timestamp: new Date(),
+            clientMessageId: queuedClientMessageId,
+            status: 'queued',
+          };
+          useSessionConversationStore.getState().appendMessage(queuedSessionId, queuedUserMessage);
+
+          // Add placeholder assistant message with filler
+          const placeholderAssistantId = generateClientMessageId();
+          const placeholderAssistantMessage: SessionMessage = {
+            role: 'assistant',
+            content: fillerPhrase,
+            timestamp: new Date(),
+            clientMessageId: placeholderAssistantId,
+            status: 'queued', // Mark as queued so it can be identified/removed later
+          };
+          useSessionConversationStore.getState().appendMessage(queuedSessionId, placeholderAssistantMessage);
+        }
+
         pendingStreamQueueRef.current.push({
           message: trimmed,
           suppressUserMessageLog,
           recordUserMessage,
           voiceMode,
+          clientMessageId: queuedClientMessageId,
         });
+
+        // In voice mode, trigger the filler speech via voiceSessionStore
+        if (voiceMode && queuedSessionId) {
+          useVoiceSessionStore
+            .getState()
+            .triggerQueuedMessageFiller(queuedSessionId, fillerPhrase);
+        }
+
         info('Message queued. It will send after the current response finishes.');
         return;
       }
@@ -4693,6 +4757,13 @@ export function useChatDialogController({
         isStreaming: true,
       });
 
+      // If this was a previously queued message, mark it as sent and remove placeholder assistant
+      if (isQueuedMessage && queuedMessageId) {
+        useSessionConversationStore.getState().markMessageAsSent(resolvedSessionId, queuedMessageId);
+        // Remove placeholder assistant messages - real response will stream in
+        useSessionConversationStore.getState().removeQueuedAssistantMessages(resolvedSessionId);
+      }
+
       const controller = new AbortController(); // For HTTP request cancellation only
       activeStreamControllerRef.current = controller;
 
@@ -4714,20 +4785,27 @@ export function useChatDialogController({
             }))
           : null;
 
-      const userMessageRecord: SessionMessage | null = shouldRecordUser
-        ? ({
-            role: 'user',
-            content: trimmed,
-            timestamp: new Date(),
-            ...(uiAttachments && uiAttachments.length > 0 ? { attachments: uiAttachments } : {}),
-          } as SessionMessage)
-        : null;
+      // Don't create a new user message record if this was a queued message (already in store)
+      const userMessageRecord: SessionMessage | null =
+        shouldRecordUser && !isQueuedMessage
+          ? ({
+              role: 'user',
+              content: trimmed,
+              timestamp: new Date(),
+              ...(uiAttachments && uiAttachments.length > 0 ? { attachments: uiAttachments } : {}),
+            } as SessionMessage)
+          : null;
       if (userMessageRecord) {
         ensureClientMessageId(userMessageRecord);
       }
 
       const baseMessages = sourceSession?.messages ?? [];
-      const nextMessages = shouldRecordUser ? [...baseMessages, userMessageRecord!] : baseMessages;
+      // For queued messages, user message is already in baseMessages (from the store)
+      // Only add userMessageRecord for fresh messages
+      const nextMessages =
+        shouldRecordUser && userMessageRecord
+          ? [...baseMessages, userMessageRecord]
+          : baseMessages;
 
       const fallbackTitle = trimmed.substring(0, 60);
       const baseSession: SessionConversation = sourceSession
