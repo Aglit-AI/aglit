@@ -103,28 +103,36 @@ const navigateTo = async (
 
 const runBrowserScript = async (windowId: string, code: string, reason: string) => {
   const response = await runTool({
-    toolName: 'p1_browser',
-    args: { action: 'execute_javascript', windowId, code },
-    reason,
-  });
-  const result = unwrapToolResult(response);
-  return result?.result ?? result;
-};
+const sendPrompt = async (windowId: string, prompt: string) => {
+  const script = `(() => {
+  const input = document.querySelector('div[contenteditable="true"][aria-label*="prompt"], div[contenteditable="true"].ql-editor, textarea, [contenteditable="true"]');
+  if (!input) {
+    return { sent: false, error: 'Input not found' };
+  }
+  
+  input.focus();
+  if (input instanceof HTMLTextAreaElement) {
+    input.value = ${JSON.stringify(prompt)};
+  } else {
+    input.innerText = ${JSON.stringify(prompt)};
+  }
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
 
-const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
-  if (!appId) return {};
-  const response = await runTool({
-    toolName: 'p1_desktop',
-    args: { action: 'view', appId },
-    reason,
-  });
-  const viewResult = unwrapToolResult(response) || {};
-  const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
-  const vision = window?.vision || viewResult.vision || null;
-  return {
-    indexPath: vision?.indexPath,
-    indexUri: vision?.indexUri,
-    windowId: window?.windowId || viewResult.windowId,
+  // Try to find the send button. 
+  const button = document.querySelector('button[aria-label*="Send message"], button.send-button, button[aria-label*="Send"], button[data-testid*="send-button"], button[type="submit"]');
+  
+  if (button) {
+    button.click();
+    return { sent: true, method: 'button' };
+  }
+  
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, keyCode: 13, which: 13 }));
+  return { sent: true, method: 'enter' };
+})()`;
+
+  return runBrowserScript(windowId, script, 'Send Gemini prompt');
+};
   };
 };
 

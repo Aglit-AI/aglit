@@ -125,34 +125,38 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
     indexPath: vision?.indexPath,
     indexUri: vision?.indexUri,
     windowId: window?.windowId || viewResult.windowId,
-  };
-};
-
 const sendPrompt = async (windowId: string, prompt: string) => {
   const script = `(() => {
-  const input = document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
+  const input = document.getElementById('prompt-textarea') || document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
   if (!input) {
-    return { sent: false };
+    return { sent: false, error: 'Input not found' };
   }
+  
+  input.focus();
   if (input instanceof HTMLTextAreaElement) {
-    input.focus();
     input.value = ${JSON.stringify(prompt)};
-    input.dispatchEvent(new Event('input', { bubbles: true }));
   } else {
-    input.focus();
-    input.textContent = ${JSON.stringify(prompt)};
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    // For contenteditable, we might need to set innerText or textContent
+    input.innerText = ${JSON.stringify(prompt)};
   }
-  const button = document.querySelector('button[aria-label*="Send"], button[data-testid="send-button"], button[type="submit"]');
-  if (button instanceof HTMLButtonElement) {
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+
+  // Try to find the send button. It often has data-testid="send-button" or aria-label="Send prompt"
+  const button = document.querySelector('button[data-testid="send-button"], button[aria-label*="Send prompt"], button[aria-label*="Send"], button[data-testid*="send-button"], button[type="submit"]');
+  
+  if (button) {
     button.click();
-    return { sent: true, method: 'button' };
+    return { sent: true, method: 'button', selector: button.outerHTML.substring(0, 100) };
   }
-  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+  
+  // Fallback to Enter key
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, keyCode: 13, which: 13 }));
   return { sent: true, method: 'enter' };
 })()`;
 
   return runBrowserScript(windowId, script, 'Send ChatGPT prompt');
+};
 };
 
 const searchConversations = async (windowId: string, query: string, openFirst: boolean) => {

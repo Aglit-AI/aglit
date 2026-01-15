@@ -1760,6 +1760,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const exampleChipsVisible = useMemo(() => {
+    // Hide while session is being hydrated (prevents flicker on reopen)
+    if (hydratingSession) {
+      return false;
+    }
     // Hide when loading/thinking (applies to all modes including avatar)
     if (loading) {
       return false;
@@ -1773,7 +1777,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return timelineItems.length === 0;
     }
     return timelineItems.length === 0;
-  }, [isVoiceMode, loading, streamingOutput, timelineItems.length]);
+  }, [hydratingSession, isVoiceMode, loading, streamingOutput, timelineItems.length]);
 
   // Note: hasActiveToolExecution was used for filler phrase timing, now handled server-side
 

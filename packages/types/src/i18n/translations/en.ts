@@ -1555,6 +1555,7 @@ export const en = {
         success: 'Success',
         operation: 'Operation',
         result: 'Result',
+        response: 'Response',
         window: 'Window',
         session: 'Session',
         content: 'Content',

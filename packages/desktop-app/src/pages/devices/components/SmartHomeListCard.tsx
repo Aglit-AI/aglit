@@ -87,9 +87,10 @@ export const SmartHomeListCard = memo(function SmartHomeListCard({
       {capabilityEntries.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {capabilityEntries.map(([key, entries]) => (
-            <button
+            <span
               key={key}
-              type="button"
+              role="button"
+              tabIndex={0}
               onClick={event => {
                 event.stopPropagation();
                 onCapabilityClick({
@@ -97,10 +98,20 @@ export const SmartHomeListCard = memo(function SmartHomeListCard({
                   entries,
                 });
               }}
-              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors border-slate-700/60 bg-slate-900/60 text-slate-300 hover:border-slate-600 hover:bg-slate-800/60"
+              onKeyDown={event => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onCapabilityClick({
+                    label: CAPABILITY_LABELS[key] ?? key,
+                    entries,
+                  });
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors border-slate-700/60 bg-slate-900/60 text-slate-300 hover:border-slate-600 hover:bg-slate-800/60 cursor-pointer"
             >
               {CAPABILITY_LABELS[key] ?? key} ({entries.length})
-            </button>
+            </span>
           ))}
           {capabilityMap.size > MAX_CAPABILITIES && (
             <span className="inline-flex items-center rounded-full border border-slate-700/60 px-2 py-0.5 text-[10px] text-slate-400">

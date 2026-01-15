@@ -1808,7 +1808,10 @@ export function useChatDialogController({
 
     const status = storeActiveSession.status;
     if (status === 'stopped' || status === 'ended') {
-      return liveStreamsRunning;
+      // Session has ended - don't block sending follow-up messages just because
+      // live streams (e.g., terminal) are still running. The user should be able
+      // to continue the conversation after the agent finishes.
+      return false;
     }
 
     if (storeActiveSession.hasPendingApproval) {

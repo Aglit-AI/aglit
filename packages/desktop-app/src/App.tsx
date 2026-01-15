@@ -25,6 +25,7 @@ import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
+import { WakeWordUpsellDialog } from './pages/agent/components/shared/WakeWordUpsellDialog';
 import { getApiBaseUrl } from './config/api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
@@ -161,6 +162,11 @@ export default function App() {
   const [chromeJsPolling, setChromeJsPolling] = useState(false);
   const chromeJsCheckDoneRef = useRef(false);
   const chromeJsPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Wake word upsell dialog
+  const [showWakeWordUpsellDialog, setShowWakeWordUpsellDialog] = useState(false);
+  const wakeWordCheckDoneRef = useRef(false);
+
   // TBA: Chrome extension setup (temporarily disabled)
   // const [showChromeExtensionSetupDialog, setShowChromeExtensionSetupDialog] = useState(false);
   // const [chromeExtensionPolling, setChromeExtensionPolling] = useState(false);
@@ -247,6 +253,8 @@ export default function App() {
     state => state.interactiveLearningEnabled
   );
   const proactiveAgentModeEnabled = providerSettingsStore(state => state.proactiveAgentModeEnabled);
+  const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
+  const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
   useActiveSessionsStream(isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved);
 
   // Subscription sync
@@ -585,6 +593,25 @@ export default function App() {
     const timer = setTimeout(checkChromeJsAccess, 2000);
     return () => clearTimeout(timer);
   }, []);
+
+  // Check if wake word is disabled on startup and show upsell dialog
+  useEffect(() => {
+    if (wakeWordCheckDoneRef.current) return;
+    wakeWordCheckDoneRef.current = true;
+
+    // Only check on desktop
+    if (!isDesktop) return;
+
+    // Delay to let other setup dialogs appear first
+    const timer = setTimeout(() => {
+      // Only show if wake word is not enabled
+      if (!wakeWordSummonEnabled) {
+        setShowWakeWordUpsellDialog(true);
+      }
+    }, 3000);
+
+    return () => clearTimeout(timer);
+  }, [isDesktop, wakeWordSummonEnabled]);
 
   // TBA: Check Chrome extension install status on startup (macOS only) - temporarily disabled
   // useEffect(() => {
@@ -1171,6 +1198,15 @@ export default function App() {
     setShowChromeJsSetupDialog(false);
   }, []);
 
+  const handleWakeWordEnable = useCallback(() => {
+    setWakeWordSummonEnabled(true);
+    setShowWakeWordUpsellDialog(false);
+  }, [setWakeWordSummonEnabled]);
+
+  const handleCloseWakeWordUpsell = useCallback(() => {
+    setShowWakeWordUpsellDialog(false);
+  }, []);
+
   // TBA: Chrome extension setup handlers (temporarily disabled)
   // const handleChromeExtensionSetup = useCallback(async () => {
   //   try {
@@ -1574,6 +1610,13 @@ export default function App() {
             </div>
           </div>
         </Dialog>
+
+        {/* Wake Word Upsell Dialog */}
+        <WakeWordUpsellDialog
+          isOpen={showWakeWordUpsellDialog}
+          onClose={handleCloseWakeWordUpsell}
+          onEnable={handleWakeWordEnable}
+        />
 
         {/* Temporarily disable the Chrome extension setup dialog.
         <Dialog

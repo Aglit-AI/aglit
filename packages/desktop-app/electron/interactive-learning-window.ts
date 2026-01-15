@@ -421,7 +421,7 @@ function listLearningFrames(
               start: typeof seg?.start === 'number' ? seg.start : 0,
               end: typeof seg?.end === 'number' ? seg.end : 0,
             }))
-            .filter(seg => seg.text.trim().length > 0)
+            .filter((seg: { speaker: string; text: string; start: number; end: number }) => seg.text.trim().length > 0)
         : undefined;
       frames.push({
         timestamp: parsed.timestamp,

@@ -137,6 +137,14 @@ export const Sidebar = memo(function Sidebar({
       const isExistingSession = Boolean(conversation?.messages && conversation.messages.length > 0);
       const sessionId = isExistingSession ? conversation?.id ?? null : null;
 
+      // Determine mode from session context - default to text for existing sessions, voice for new
+      const sessionVoiceMode = conversation?.sessionContext?.voiceMode;
+      const mode: 'text' | 'voice' = isExistingSession
+        ? sessionVoiceMode === true
+          ? 'voice'
+          : 'text'
+        : 'voice'; // New sessions default to voice
+
       // Open directly in windowed overlay only (no in-app dialog fallback)
       const electronAPI = (
         window as {
@@ -155,7 +163,7 @@ export const Sidebar = memo(function Sidebar({
 
       if (electronAPI?.avatarMode?.enable) {
         try {
-          const result = await electronAPI.avatarMode.enable(resolvedAgentId, sessionId, 'voice', {
+          const result = await electronAPI.avatarMode.enable(resolvedAgentId, sessionId, mode, {
             // Don't minimize when opening existing sessions
             skipMinimize: isExistingSession,
           });

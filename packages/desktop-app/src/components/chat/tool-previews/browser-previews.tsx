@@ -236,19 +236,17 @@ interface BrowserJavaScriptPreviewProps {
 }
 
 /** Request preview - shows only the code */
-export const BrowserJavaScriptPreview = memo(({ code, reason }: BrowserJavaScriptPreviewProps) => (
-  <div className="space-y-3">
-    <div className="flex items-center gap-2 text-amber-300">
-      <Code size={16} />
-      <span className="font-medium">Execute JavaScript</span>
+export const BrowserJavaScriptPreview = memo(({ code }: BrowserJavaScriptPreviewProps) => (
+  <div className="space-y-1">
+    <div className="flex items-center gap-1.5 text-amber-300">
+      <Code size={12} />
+      <span className="font-medium text-[11px]">Execute JavaScript</span>
     </div>
-    {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
     <CodePreview
       value={code}
       language="javascript"
-      showLineNumbers
       textSize="xs"
-      className="max-h-[300px]"
+      className="max-h-[120px] rounded border border-slate-700/60"
     />
   </div>
 ));
@@ -263,29 +261,24 @@ interface BrowserJavaScriptResponsePreviewProps {
 export const BrowserJavaScriptResponsePreview = memo(
   ({ stdout, stderr }: BrowserJavaScriptResponsePreviewProps) => {
     return (
-      <div className="space-y-3">
+      <div className="space-y-1">
         {stderr && (
-          <div className="rounded-lg border border-rose-500/40 overflow-hidden">
-            <div className="px-3 py-2 bg-rose-500/20 border-b border-rose-500/40">
-              <span className="text-xs text-rose-300 uppercase tracking-wide">stderr</span>
-            </div>
-            <CodePreview value={stderr} language="text" textSize="xs" className="max-h-[200px]" />
-          </div>
+          <CodePreview
+            value={stderr}
+            language="text"
+            textSize="xs"
+            className="max-h-[100px] rounded border border-rose-500/40"
+          />
         )}
         {stdout && (
-          <div className="rounded-lg border border-emerald-500/40 overflow-hidden">
-            <div className="px-3 py-2 bg-emerald-500/20 border-b border-emerald-500/40">
-              <span className="text-xs text-emerald-300 uppercase tracking-wide">stdout</span>
-            </div>
-            <CodePreview
-              value={typeof stdout === 'string' ? stdout : JSON.stringify(stdout, null, 2)}
-              language="json"
-              textSize="xs"
-              className="max-h-[300px]"
-            />
-          </div>
+          <CodePreview
+            value={typeof stdout === 'string' ? stdout : JSON.stringify(stdout, null, 2)}
+            language="json"
+            textSize="xs"
+            className="max-h-[120px] rounded border border-slate-700/60"
+          />
         )}
-        {!stdout && !stderr && <div className="text-slate-500 text-sm italic">No output</div>}
+        {!stdout && !stderr && <div className="text-slate-500 text-[10px] italic">No output</div>}
       </div>
     );
   }

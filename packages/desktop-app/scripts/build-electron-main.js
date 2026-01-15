@@ -3,6 +3,7 @@
 const esbuild = require('esbuild');
 const path = require('path');
 const fs = require('fs');
+const { execSync } = require('child_process');
 
 const packageDir = path.resolve(__dirname, '..');
 const electronDir = path.join(packageDir, 'electron');
@@ -68,6 +69,23 @@ if (!shouldBundleRobotjs) {
 
 async function build() {
   try {
+    // Type-check first to catch TypeScript errors before bundling
+    // esbuild only transpiles and doesn't perform type checking
+    const skipTypeCheck = process.env.AGLIT_SKIP_ELECTRON_TYPE_CHECK === '1';
+    if (!skipTypeCheck) {
+      console.log('[build-electron-main] Running TypeScript type check...');
+      try {
+        execSync('npx tsc -p tsconfig.electron.json --noEmit', {
+          cwd: packageDir,
+          stdio: 'inherit',
+        });
+        console.log('[build-electron-main] Type check passed');
+      } catch (typeError) {
+        console.error('[build-electron-main] TypeScript type check failed');
+        process.exit(1);
+      }
+    }
+
     // Write to a temporary directory and atomically replace the target dir to
     // avoid consumers (e.g., electron-builder) observing a half-written bundle.
     const tempOutDir = path.join(outDir, '..', '_electron-tmp');

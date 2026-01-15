@@ -88,7 +88,15 @@ export default defineConfig(async ({ mode }) => {
       watch: {
         // Use native file watching for better performance
         usePolling: false,
-        ignored: ['**/__tests__/**', '**/*.test.*', '**/*.spec.*', '**/tests/**'],
+        ignored: [
+          '**/__tests__/**',
+          '**/*.test.*',
+          '**/*.spec.*',
+          '**/tests/**',
+          // Ignore types package dist folder to prevent full reloads on build
+          // (we resolve to source via aliases, so dist changes are irrelevant)
+          '**/packages/types/dist/**',
+        ],
       },
       fs: {
         // Allow serving files from workspace packages (for shared-ui HMR)

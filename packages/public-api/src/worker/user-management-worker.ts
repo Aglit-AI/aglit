@@ -1403,6 +1403,10 @@ app.post('/create-with-oauth', async c => {
         'http://127.0.0.1:49117',
         'http://localhost:49118',
         'http://127.0.0.1:49118',
+        'http://localhost:49217', // Dev server
+        'http://127.0.0.1:49217',
+        'http://localhost:49218', // Dev remote access server
+        'http://127.0.0.1:49218',
         'http://localhost:6173',
         'http://127.0.0.1:6173',
         'http://localhost:8787', // Local dev public-api worker

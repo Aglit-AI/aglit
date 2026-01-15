@@ -421,7 +421,7 @@ const baseComponents: Components = {
       return (
         <code
           className={cn(
-            'px-1.5 py-0.5 rounded border border-slate-800/80 bg-slate-950/70 font-mono text-[0.85em] text-slate-100',
+            'px-1 py-0.5 rounded border border-slate-800/80 bg-slate-950/70 font-mono text-[inherit] text-slate-100',
             className
           )}
           {...props}

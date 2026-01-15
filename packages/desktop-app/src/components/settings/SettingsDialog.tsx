@@ -749,84 +749,85 @@ export const SettingsDialog = memo(function SettingsDialog({
                   </div>
                 </div>
 
-                {/* Anywhere Access Card */}
-                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-                  <div className="flex items-center gap-2.5 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
-                      <Earth size={16} className="text-slate-300" />
+                <div className="grid grid-cols-2 gap-3">
+                  {/* Anywhere Access Card */}
+                  <div className="flex flex-col rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
+                        <Earth size={16} className="text-slate-300" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
+                        <p className="text-[11px] text-slate-400 ">
+                          Web & mobile access with 2FA and E2E encryption.
+                        </p>
+                      </div>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
-                      <p className="text-[11px] text-slate-400 ">
-                        Web & mobile access to control and manage your agents with 2FA support and
-                        end to end encryption.
-                      </p>
-                    </div>
-                  </div>
-                  {user ? (
-                    <div className="space-y-2">
-                      <div
-                        className="flex items-center justify-between"
-                        title="Require two-factor authentication (2FA) for each new remote session. A 6-digit code will be shown on your desktop that must be entered on the mobile/web app."
-                      >
-                        <span className="text-xs text-slate-400 cursor-help">2FA Required</span>
+                    {user ? (
+                      <div className="flex flex-col flex-1 space-y-2">
+                        <div
+                          className="flex items-center justify-between"
+                          title="Require two-factor authentication (2FA) for each new remote session. A 6-digit code will be shown on your desktop that must be entered on the mobile/web app."
+                        >
+                          <span className="text-xs text-slate-400 cursor-help">2FA Required</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)
+                            }
+                            disabled={isSavingBuilderAccess}
+                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                              ${builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                                builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </button>
+                        </div>
                         <button
                           type="button"
-                          onClick={() =>
-                            handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)
-                          }
+                          onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
                           disabled={isSavingBuilderAccess}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
-                            ${builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                          title="Enable remote access to your desktop app from web and mobile devices. All communication is encrypted end-to-end."
+                          className={`mt-auto w-full px-3 py-1.5 text-xs font-medium rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60
+                            ${
+                              builderAccessEnabled
+                                ? 'text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30'
+                                : 'text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40'
                             }`}
-                          />
+                        >
+                          {builderAccessEnabled ? 'Disable' : 'Enable'}
                         </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                        disabled={isSavingBuilderAccess}
-                        title="Enable remote access to your desktop app from web and mobile devices. All communication is encrypted end-to-end."
-                        className={`w-full px-3 py-1.5 text-xs font-medium rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60
-                          ${
-                            builderAccessEnabled
-                              ? 'text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30'
-                              : 'text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40'
-                          }`}
-                      >
-                        {builderAccessEnabled ? 'Disable' : 'Enable'}
-                      </button>
-                    </div>
-                  ) : (
-                    <p className="text-[11px] text-slate-500">Sign in required</p>
-                  )}
-                </div>
-
-                {/* Delete Account */}
-                <div className="rounded-xl border border-red-500/20 bg-slate-800/40 p-4">
-                  <div className="flex items-center gap-2.5 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-red-500/10 flex items-center justify-center">
-                      <Trash2 size={16} className="text-red-300" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Delete Account</p>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        Permanently remove your account
-                      </p>
-                    </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">Sign in required</p>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleDeleteAccount}
-                    disabled={isDeletingAccount}
-                    className="w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {isDeletingAccount ? 'Deleting…' : 'Delete Account'}
-                  </button>
+
+                  {/* Delete Account */}
+                  <div className="flex flex-col rounded-xl border border-red-500/20 bg-slate-800/40 p-4">
+                    <div className="flex items-center gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-lg bg-red-500/10 flex items-center justify-center">
+                        <Trash2 size={16} className="text-red-300" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-slate-100">Delete Account</p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          Permanently remove your account
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDeleteAccount}
+                      disabled={isDeletingAccount}
+                      className="mt-auto w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isDeletingAccount ? 'Deleting…' : 'Delete Account'}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -1121,7 +1122,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
             {/* System Tab */}
             {settingsTab === 'system' && (
-              <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
                 {/* App Version & Updates */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">
@@ -1309,7 +1310,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
             {/* Developer Tab */}
             {settingsTab === 'developer' && (
-              <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">
                     <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">

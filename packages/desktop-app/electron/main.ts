@@ -1912,7 +1912,7 @@ const registerExternalApiIpcHandlers = () => {
   ipcMain.handle(
     'api',
     async (
-      _event,
+      _event: Electron.IpcMainInvokeEvent,
       request: {
         method: string;
         path: string;
@@ -2280,7 +2280,6 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
       const webContents = ipcEvent.sender;
       let streamBuffer = '';
       const controller = new AbortController();
-      const parsedCount = 0;
 
       const sendToRenderer = (payload: any) => {
         if (!sessionId) {
@@ -3546,7 +3545,7 @@ async function initializeServices() {
         try {
           const evalPublisher = container.resolve(
             require('../api/src/services/agent/evaluation-publish-service').EvaluationPublishService
-          );
+          ) as { start: () => void; stop: () => void };
           evalPublisher.start();
         } catch (error) {
           console.warn('⚠️ [App] Failed to start evaluation publisher:', error);
@@ -3563,7 +3562,7 @@ async function initializeServices() {
             const evalPublisher = container.resolve(
               require('../api/src/services/agent/evaluation-publish-service')
                 .EvaluationPublishService
-            );
+            ) as { start: () => void; stop: () => void };
             evalPublisher.stop();
           } catch (error) {
             console.warn('⚠️ [App] Failed to stop evaluation publisher:', error);
@@ -4905,6 +4904,7 @@ async function initializeServices() {
 
                 let streamBuffer = '';
                 let writableEnded = false;
+                let parsedCount = 0;
 
                 const sendToRenderer = (payload: any) => {
                   if (!sessionId) {

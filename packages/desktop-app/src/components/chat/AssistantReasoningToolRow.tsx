@@ -241,13 +241,29 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
       <span className="pointer-events-none absolute left-0 top-3 inline-flex h-4 w-4 -translate-y-1/2 items-center justify-center">
         <span className={`h-2.5 w-2.5 rounded-full border-2 ${dotColorClass}`} />
       </span>
-      <div className="ml-6 flex flex-col gap-2 text-xs sm:text-[13px] text-slate-300">
-        <div className="flex items-start gap-3">
-          <p className="min-w-0 flex-1 text-xs sm:text-[13px] leading-relaxed text-slate-100">
+      <div className="ml-6 flex flex-col gap-1.5 text-[11px] sm:text-xs text-slate-300">
+        <div className="flex items-start gap-2">
+          <p className="min-w-0 flex-1 text-[11px] sm:text-xs leading-relaxed text-slate-100">
             {row.text}
           </p>
-          <span className="shrink-0 whitespace-nowrap text-right text-xs text-slate-500">
-            {timestampLabel}
+          <span className="shrink-0 text-right text-[8px] text-slate-500 leading-tight">
+            {(() => {
+              // Split into date and time parts, keep time+AM/PM together
+              const clean = timestampLabel.replace(/,/g, '');
+              const parts = clean.split(' ');
+              const timeIdx = parts.findIndex(p => p.includes(':'));
+              if (timeIdx > 0) {
+                const dateParts = parts.slice(0, timeIdx).join(' ');
+                const timeParts = parts.slice(timeIdx).join(' ');
+                return (
+                  <>
+                    <span className="block">{dateParts}</span>
+                    <span className="block">{timeParts}</span>
+                  </>
+                );
+              }
+              return clean;
+            })()}
           </span>
         </div>
         <div className="flex items-center">

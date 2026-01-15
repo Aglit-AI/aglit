@@ -7,6 +7,8 @@ import { memo } from 'react';
 
 import { Eye, File, FileEdit, ImageIcon, Pencil, Trash2, XCircle } from 'lucide-react';
 
+import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
+import { SecureImage } from '../../../../shared/SecureMedia';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
@@ -222,6 +224,7 @@ export const FileImageAnalyzeResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
     const { t } = useTypedTranslation();
     const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
+    const query = typeof args.query === 'string' ? args.query : undefined;
     const output = extractTypedOutput<{
       success?: boolean;
       filePath?: string;
@@ -240,23 +243,55 @@ export const FileImageAnalyzeResponse = memo(
     const hasError = output?.success === false || rawIsError === true || isError;
     const success = !hasError;
     const displayAnalysis = analysis || contentText;
+    // Resolve the image URL for display
+    const imageUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
     return (
-      <div className="space-y-1.5 rounded border border-purple-900/60 bg-purple-950/20 p-2">
+      <div className="space-y-2 rounded border border-purple-900/60 bg-purple-950/20 p-2">
         <div className={`flex items-center gap-1.5 ${success ? 'text-purple-300' : 'text-rose-300'}`}>
           {hasError ? <XCircle size={12} /> : <ImageIcon size={12} />}
           <span className="font-medium text-xs">
             {success ? t('toolResponse.imageAnalyzed') : t('toolResponse.analysisFailed')}
           </span>
         </div>
-        {filePath && (
-          <div className="rounded border border-purple-900/60 bg-purple-950/30 px-2 py-1.5 text-[10px] text-purple-100/80 font-mono break-all">
-            {filePath}
+        {imageUrl && (
+          <div className="rounded overflow-hidden border border-purple-900/60">
+            <SecureImage
+              src={imageUrl}
+              alt={t('toolResponse.imageAnalyzed')}
+              className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
+            />
           </div>
         )}
-        <KeyValueGrid
-          rows={[{ label: t('toolResponse.labels.regions'), value: boundingBoxes?.length }]}
-        />
-        {displayAnalysis && <div className="text-[10px] text-slate-300">{displayAnalysis}</div>}
+        {filePath && (
+          <div className="rounded border border-purple-900/60 bg-purple-950/30 px-2 py-1 text-[9px] text-purple-100/60 font-mono break-all">
+            {formatPath(filePath)}
+          </div>
+        )}
+        {query && (
+          <div className="space-y-1">
+            <div className="text-[10px] font-medium text-purple-300/80">
+              {t('toolRequest.labels.query')}
+            </div>
+            <div className="rounded border border-purple-900/40 bg-purple-950/40 px-2 py-1.5 text-[11px] text-slate-200">
+              {query}
+            </div>
+          </div>
+        )}
+        {displayAnalysis && (
+          <div className="space-y-1">
+            <div className="text-[10px] font-medium text-purple-300/80">
+              {t('toolResponse.labels.response')}
+            </div>
+            <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 text-[11px] text-slate-300 max-h-[200px] overflow-y-auto">
+              {displayAnalysis}
+            </div>
+          </div>
+        )}
+        {boundingBoxes && boundingBoxes.length > 0 && (
+          <KeyValueGrid
+            rows={[{ label: t('toolResponse.labels.regions'), value: boundingBoxes.length }]}
+          />
+        )}
       </div>
     );
   }

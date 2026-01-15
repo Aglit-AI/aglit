@@ -1242,14 +1242,19 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Queued message filler - triggered when user sends a follow-up during active response
   // This provides acknowledgment that the message was received and will be addressed
+  // We add a 2-second delay to let the window fully open before speaking
   useEffect(() => {
     if (!pendingQueuedMessageFiller || !voiceSessionId) return;
 
-    // Queue the filler speech with 'ack' priority
-    queueSpeech(pendingQueuedMessageFiller, 'ack');
+    const timeoutId = setTimeout(() => {
+      // Queue the filler speech with 'ack' priority
+      queueSpeech(pendingQueuedMessageFiller, 'ack');
+    }, 2000);
 
-    // Clear the trigger
+    // Clear the trigger immediately (we've captured the filler text)
     clearQueuedMessageFiller(voiceSessionId);
+
+    return () => clearTimeout(timeoutId);
   }, [pendingQueuedMessageFiller, voiceSessionId, queueSpeech, clearQueuedMessageFiller]);
 
   // Clear isWaitingForResponse when we get streaming text, loading ends, or TTS starts

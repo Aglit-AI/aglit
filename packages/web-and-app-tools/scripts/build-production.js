@@ -1,15 +1,10 @@
-#!/usr/bin/env node
+import { execSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-/**
- * Production Build Script for Web and App Tools
- *
- * Compiles TypeScript, minifies, and obfuscates the output
- * for production deployment.
- */
-
-const { execSync } = require('child_process');
-const fs = require('fs');
-const path = require('path');
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const ROOT_DIR = path.join(__dirname, '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
@@ -43,14 +38,14 @@ const OBFUSCATION_CONFIG = {
 };
 
 async function obfuscateFile(filePath) {
-  const JavaScriptObfuscator = require('javascript-obfuscator');
+  const { default: JavaScriptObfuscator } = await import('javascript-obfuscator');
   try {
     const code = fs.readFileSync(filePath, 'utf8');
     const result = JavaScriptObfuscator.obfuscate(code, OBFUSCATION_CONFIG);
     fs.writeFileSync(filePath, result.getObfuscatedCode(), 'utf8');
     return true;
   } catch (error) {
-    console.error(`  Failed: ${path.basename(filePath)} - ${error.message}`);
+    console.error(`  Failed: ${path.basename(filePath)} - \${error.message}`);
     return false;
   }
 }
@@ -83,11 +78,11 @@ async function main() {
     try {
       // Use ESM format for this package
       execSync(
-        `npx esbuild "${file}" --outfile="${file}" --allow-overwrite --minify --target=es2022 --format=esm`,
+        `npx esbuild "\${file}" --outfile="\${file}" --allow-overwrite --minify --target=es2022 --format=esm`,
         { cwd: ROOT_DIR, stdio: 'pipe' }
       );
     } catch (error) {
-      console.error(`  Failed to minify: ${path.basename(file)}`);
+      console.error(`  Failed to minify: \${path.basename(file)}`);
     }
   }
 
@@ -105,7 +100,7 @@ async function main() {
       }
     }
 
-    console.log(`   Obfuscated: ${success} files, Failed: ${failed} files`);
+    console.log(`   Obfuscated: \${success} files, Failed: \${failed} files`);
   } else {
     console.log('4. Skipping obfuscation (--skip-obfuscation flag)');
   }

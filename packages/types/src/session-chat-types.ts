@@ -23,6 +23,12 @@ export const INTENT_CLASSIFIER_AGENT_PREFIX = 'voice-intent-classifier';
 export const APPROVAL_CLASSIFIER_AGENT_PREFIX = 'voice-approval-intent-classifier';
 
 /**
+ * Agent ID prefix for agent learning agents (session learning, tool builder).
+ * These agents and their sessions should be filtered from UI unless showHiddenChats is enabled.
+ */
+export const AGENT_LEARNING_AGENT_PREFIX = 'agent-learning-';
+
+/**
  * Check if a session ID represents a hidden/ephemeral session.
  */
 export function isHiddenSessionId(sessionId: string | null | undefined): boolean {
@@ -36,7 +42,8 @@ export function isHiddenAgentId(agentId: string | null | undefined): boolean {
   if (!agentId) return false;
   return (
     agentId.startsWith(INTENT_CLASSIFIER_AGENT_PREFIX) ||
-    agentId.startsWith(APPROVAL_CLASSIFIER_AGENT_PREFIX)
+    agentId.startsWith(APPROVAL_CLASSIFIER_AGENT_PREFIX) ||
+    agentId.startsWith(AGENT_LEARNING_AGENT_PREFIX)
   );
 }
 

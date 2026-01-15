@@ -52,12 +52,34 @@ export const useSessionConversationStore = create<SessionConversationState>()(
     conversations: {},
 
     updateConversation: (sessionId, conversation) => {
-      set(state => ({
-        conversations: {
-          ...state.conversations,
-          [sessionId]: conversation,
-        },
-      }));
+      set(state => {
+        const existing = state.conversations[sessionId];
+
+        // Preserve any queued messages that haven't been sent yet
+        // These are client-side only and would be lost on server updates
+        const queuedMessages = existing?.messages?.filter(msg => msg.status === 'queued') ?? [];
+
+        if (queuedMessages.length === 0) {
+          // No queued messages to preserve, just replace
+          return {
+            conversations: {
+              ...state.conversations,
+              [sessionId]: conversation,
+            },
+          };
+        }
+
+        // Merge: new conversation messages + preserved queued messages at the end
+        return {
+          conversations: {
+            ...state.conversations,
+            [sessionId]: {
+              ...conversation,
+              messages: [...(conversation.messages ?? []), ...queuedMessages],
+            },
+          },
+        };
+      });
     },
 
     appendMessage: (sessionId, message) => {

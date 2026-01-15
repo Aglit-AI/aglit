@@ -481,17 +481,33 @@ export const AssistantReasoningTimeline = memo(
                       }`}
                     />
                   </span>
-                  <div className="ml-6 flex flex-col gap-3 text-xs sm:text-[13px] text-slate-100">
-                    <div className="flex items-start gap-3">
-                      <div className="basis-3/4 min-w-0">
+                  <div className="ml-6 flex flex-col gap-2 text-[11px] sm:text-xs text-slate-100">
+                    <div className="flex items-start gap-2">
+                      <div className="flex-1 min-w-0">
                         <MarkdownRenderer
                           content={row.text}
-                          className="prose prose-invert prose-xs sm:prose-sm max-w-none"
+                          className="prose prose-invert prose-xs max-w-none"
                           enableBreaks
                         />
                       </div>
-                      <span className="basis-1/4 text-right text-xs text-slate-500 whitespace-nowrap">
-                        {timestampLabel}
+                      <span className="shrink-0 text-right text-[8px] text-slate-500 leading-tight">
+                        {(() => {
+                          // Split into date and time parts, keep time+AM/PM together
+                          const clean = timestampLabel.replace(/,/g, '');
+                          const parts = clean.split(' ');
+                          const timeIdx = parts.findIndex(p => p.includes(':'));
+                          if (timeIdx > 0) {
+                            const dateParts = parts.slice(0, timeIdx).join(' ');
+                            const timeParts = parts.slice(timeIdx).join(' ');
+                            return (
+                              <>
+                                <span className="block">{dateParts}</span>
+                                <span className="block">{timeParts}</span>
+                              </>
+                            );
+                          }
+                          return clean;
+                        })()}
                       </span>
                     </div>
                   </div>

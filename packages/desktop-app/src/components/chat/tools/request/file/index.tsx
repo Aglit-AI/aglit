@@ -185,37 +185,24 @@ export const FileImageAnalyzeRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const query = typeof args.query === 'string' ? args.query : undefined;
-  const provider = typeof args.provider === 'string' ? args.provider : undefined;
-  const model = typeof args.model === 'string' ? args.model : undefined;
-  const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
-    <div className="space-y-1.5 rounded border border-purple-900/60 bg-purple-950/20 p-2">
-      <div className="flex flex-wrap items-center gap-1.5 text-purple-200">
-        <ImageIcon size={12} />
-        <span className="font-medium text-xs">{t('toolRequest.analyzeImage')}</span>
-        {filePath && (
-          <span className="text-[11px] font-mono text-purple-200/70">{formatPath(filePath)}</span>
-        )}
+    <div className="space-y-1 rounded border border-purple-900/60 bg-purple-950/20 p-1.5">
+      <div className="flex flex-wrap items-center gap-1 text-purple-200">
+        <ImageIcon size={10} />
+        <span className="font-medium text-[10px]">{t('toolRequest.analyzeImage')}</span>
       </div>
-      {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
+      {reason && <div className="text-[9px] text-slate-500 italic">{reason}</div>}
       {filePath && (
-        <div className="rounded border border-purple-900/60 bg-purple-950/30 px-2 py-1.5 text-[10px] text-purple-100/80 font-mono break-all">
-          {filePath}
+        <div className="rounded border border-purple-900/60 bg-purple-950/30 px-1.5 py-1 text-[9px] text-purple-100/70 font-mono break-all">
+          {formatPath(filePath)}
         </div>
       )}
       {query && (
-        <div className="text-[10px] text-slate-300">
-          {t('toolRequest.labels.query')}: {query}
+        <div className="text-[9px] text-slate-400 line-clamp-2">
+          {query}
         </div>
       )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.provider'), value: provider },
-          { label: t('toolRequest.labels.model'), value: model },
-          { label: t('toolRequest.labels.window'), value: windowId, mono: true },
-        ]}
-      />
     </div>
   );
 });

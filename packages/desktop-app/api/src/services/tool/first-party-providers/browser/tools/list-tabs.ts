@@ -33,6 +33,10 @@ export class ListTabsTool extends BaseBrowserTool {
     return 'system';
   }
 
+  get autoExecute(): boolean {
+    return true;
+  }
+
   validateArgs(_args: any): void {
     // No arguments to validate
   }

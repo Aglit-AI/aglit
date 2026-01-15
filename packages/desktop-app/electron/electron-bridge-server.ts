@@ -143,13 +143,19 @@ export async function startElectronBridgeServer(
 
       switch (type) {
         case 'message':
-          result = await dialog.showMessageBox(mainWindow || undefined, options);
+          result = mainWindow
+            ? await dialog.showMessageBox(mainWindow, options)
+            : await dialog.showMessageBox(options);
           break;
         case 'open':
-          result = await dialog.showOpenDialog(mainWindow || undefined, options);
+          result = mainWindow
+            ? await dialog.showOpenDialog(mainWindow, options)
+            : await dialog.showOpenDialog(options);
           break;
         case 'save':
-          result = await dialog.showSaveDialog(mainWindow || undefined, options);
+          result = mainWindow
+            ? await dialog.showSaveDialog(mainWindow, options)
+            : await dialog.showSaveDialog(options);
           break;
         case 'error':
           dialog.showErrorBox(options.title || 'Error', options.content || '');
