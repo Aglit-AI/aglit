@@ -9,11 +9,11 @@ import { searchContacts as searchContactsBridge, ContactRecord } from './contact
  */
 export class ContactsTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_app_contacts';
+    return 'office_app_contacts';
   }
 
   get name(): string {
-    return 'p1_app_contacts';
+    return 'office_app_contacts';
   }
 
   get displayName(): string {

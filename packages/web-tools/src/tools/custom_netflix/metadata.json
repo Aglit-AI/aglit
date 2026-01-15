@@ -16,13 +16,23 @@
         "enum": [
           "open",
           "search",
-          "play"
+          "play",
+          "always_play",
+          "stop_always_play"
         ],
-        "description": "Action to perform on Netflix."
+        "description": "Action to perform on Netflix. Use 'always_play' for continuous playback on ADB devices (Android TV)."
       },
       "query": {
         "type": "string",
-        "description": "Query string for search/play actions."
+        "description": "Query string for search/play/always_play actions."
+      },
+      "deviceId": {
+        "type": "string",
+        "description": "ADB device ID for Android TV playback (e.g., '192.168.1.100:5555'). If provided, uses ADB-based continuous playback instead of browser."
+      },
+      "monitorId": {
+        "type": "string",
+        "description": "Monitor ID returned by always_play. Required for stop_always_play action."
       },
       "windowId": {
         "type": "string",
@@ -107,6 +117,18 @@
       },
       "error": {
         "type": "string"
+      },
+      "monitorId": {
+        "type": "string",
+        "description": "Monitor ID for continuous playback. Use with stop_always_play to stop."
+      },
+      "deviceId": {
+        "type": "string",
+        "description": "ADB device ID being used for playback."
+      },
+      "status": {
+        "type": "string",
+        "description": "Status of continuous playback (running, stopped, etc.)."
       }
     }
   },
@@ -141,6 +163,18 @@
       "utterance": "open netflix on {browserType}",
       "fixedInputs": {
         "action": "open"
+      }
+    },
+    {
+      "utterance": "always play {query} on netflix on the tv",
+      "fixedInputs": {
+        "action": "always_play"
+      }
+    },
+    {
+      "utterance": "keep {query} playing on netflix",
+      "fixedInputs": {
+        "action": "always_play"
       }
     }
   ],

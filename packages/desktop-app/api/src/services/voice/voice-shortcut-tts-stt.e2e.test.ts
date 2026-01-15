@@ -1,7 +1,7 @@
 /**
  * Voice Shortcut E2E (TTS -> STT -> Chat)
  *
- * Uses avatar TTS (Kokoro) to generate audio, transcribes via p1_system_transcribe_speech,
+ * Uses avatar TTS (Kokoro) to generate audio, transcribes via p1_office (tool=transcribe),
  * then feeds the transcript into a chat stream to verify shortcut execution.
  *
  * Prerequisites:
@@ -78,8 +78,8 @@ function isWhisperAvailable(): boolean {
 
 async function transcribeAudio(harness: TestHarness, audioPath: string): Promise<string> {
   const result = await harness.executeTool(
-    'p1_system_transcribe_speech',
-    { audio_path: audioPath, model: 'small' },
+    'p1_office',
+    { tool: 'transcribe', action: 'file', audio_path: audioPath, model: 'small' },
     ROOT_AGENT_ID,
     { timeout: 180000 }
   );

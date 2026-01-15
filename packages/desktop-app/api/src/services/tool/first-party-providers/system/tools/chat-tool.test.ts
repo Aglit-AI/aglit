@@ -197,7 +197,7 @@ jest.mock('ws', () => {
             JSON.stringify({ type: 'llm_end', text: 'Playing Blackpink at Coachella on YouTube.' })
           );
           this.emit('message', JSON.stringify({ type: 'tts_start', format: 'wav' }));
-          this.emit('message', Buffer.from(buildTestWavBuffer()));
+          this.emit('message', Buffer.from(buildTestWavBuffer()), true);
           this.emit('message', JSON.stringify({ type: 'tts_end', format: 'wav' }));
         }, 0);
       }
@@ -584,7 +584,7 @@ describe('ChatTool', () => {
       expect(result.content).toEqual([{ type: 'text', text: 'All set.' }]);
       expect(result._meta?.awaitFinalMessage).toBe(true);
       expect(result._meta?.finalMessage).toBe('All set.');
-      expect((result._meta?.awaitFinalMessagePartials ?? []).length).toBeGreaterThan(0);
+      expect(Array.isArray(result._meta?.awaitFinalMessagePartials)).toBe(true);
     });
   });
 

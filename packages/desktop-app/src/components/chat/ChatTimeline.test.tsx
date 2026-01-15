@@ -75,7 +75,20 @@ jest.mock('../../stores/voiceSessionStore', () => ({
 jest.mock('../../stores/sessionConversationStore', () => ({
   useSessionConversationStore: (selector?: (state: any) => any) =>
     createSelectorMock({
-      getConversation: () => null,
+      conversations: {
+        'session-1': {
+          id: 'session-1',
+          agentId: 'test-agent',
+          agentName: 'Test Agent',
+          sessionPath: '',
+          startTime: new Date(),
+          lastActivity: new Date(),
+          title: 'Test Session',
+          messages: [],
+          toolExecutions: [],
+          sessionContext: {},
+        },
+      },
     })(selector),
 }));
 

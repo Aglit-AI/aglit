@@ -73,17 +73,13 @@ import { CameraTool } from './tools/camera-tool';
 import { ChatTool } from './tools/chat-tool';
 import { ChatHistoryTool } from './tools/chat-history-tool';
 import { CreateApiKeyTool } from './tools/create-api-key-tool';
-import { BrowserProfileTool } from './tools/browser-profile-tool';
-import { DesktopAppProfileTool } from './tools/desktop-app-profile-tool';
 import { DesktopSessionTool } from './tools/desktop-session-tool';
-import { TerminalProfileTool } from './tools/terminal-profile-tool';
 import { ExecuteToolsTool } from './tools/execute-tools';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { PreviewAgentTool } from './tools/preview-agent-tool';
 import { PublicChatTool } from './tools/public-chat-tool';
 // SpeakTool removed - all speak actions now route through AvatarTool with action: 'speak'
 import { TaskTool } from './tools/task-tool';
-import { TranscribeSpeechTool } from './tools/transcribe-speech-tool';
 import { AvatarTool } from './tools/avatar-tool';
 import { TaskWebhookTool } from './tools/task-webhook-tool';
 import { TodoTool } from './tools/todo-tool';
@@ -91,10 +87,9 @@ import { ApprovalsTool } from './tools/approvals-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
-import { GetLearningProposalsTool } from './tools/get-learning-proposals-tool';
-import { SlidesTool } from './tools/slides-tool';
-import { SpreadsheetsTool } from './tools/spreadsheets-tool';
-import { PlotTool } from './tools/plot-tool';
+import { OfficeTool } from './tools/office-tool';
+import { ProfileTool } from './tools/profile-tool';
+import { DeviceTool } from './tools/device-tool';
 import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
 // Debug tools
 import { ExecuteAppJsTool } from './tools/execute-app-js-tool';
@@ -131,17 +126,15 @@ export class SystemToolsProvider {
   private listToolsTool: ListToolNamesTool;
   private executeToolsTool: ExecuteToolsTool;
   // speakTool removed - speak is now handled by avatarTool with action: 'speak'
-  private transcribeSpeechTool: TranscribeSpeechTool;
   private avatarTool: AvatarTool;
   private waitTool: WaitTool;
   private updateSystemTool: UpdateSystemTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
   private emitLiveStreamTool: EmitLiveStreamTool;
   private cameraTool: CameraTool;
-  private learningProposalsTool: GetLearningProposalsTool;
-  private slidesTool: SlidesTool;
-  private spreadsheetsTool: SpreadsheetsTool;
-  private plotTool: PlotTool;
+  private officeTool: OfficeTool;
+  private profileTool: ProfileTool;
+  private deviceTool: DeviceTool;
 
   // Consolidated tools
   // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider
@@ -154,9 +147,6 @@ export class SystemToolsProvider {
   private publicChatTool: PublicChatTool;
   private createApiKeyTool: CreateApiKeyTool;
   private previewAgentTool: PreviewAgentTool;
-  private browserProfileTool: BrowserProfileTool;
-  private terminalProfileTool: TerminalProfileTool;
-  private desktopAppProfileTool: DesktopAppProfileTool;
   private desktopSessionTool: DesktopSessionTool;
 
   // Debug tools (for self-testing and debugging)
@@ -197,17 +187,15 @@ export class SystemToolsProvider {
     this.listToolsTool = new ListToolNamesTool();
     this.executeToolsTool = new ExecuteToolsTool();
     // speakTool removed - speak is handled by avatarTool
-    this.transcribeSpeechTool = new TranscribeSpeechTool();
     this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.emitLiveStreamTool = new EmitLiveStreamTool(this.liveStreamService);
     this.updateSystemTool = new UpdateSystemTool();
     this.cameraTool = new CameraTool(this.cameraCaptureService, this.remoteCameraService);
-    this.learningProposalsTool = new GetLearningProposalsTool();
-    this.slidesTool = new SlidesTool();
-    this.spreadsheetsTool = new SpreadsheetsTool();
-    this.plotTool = new PlotTool();
+    this.officeTool = new OfficeTool();
+    this.profileTool = new ProfileTool();
+    this.deviceTool = new DeviceTool();
 
     // Consolidated tools
     // ChatHistoryTool must be created first since ChatTool delegates to it
@@ -229,9 +217,6 @@ export class SystemToolsProvider {
     // NOTE: AgentTool is registered by AgentBuilderProvider
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
     this.previewAgentTool = new PreviewAgentTool(this.agentSyncService);
-    this.browserProfileTool = new BrowserProfileTool();
-    this.terminalProfileTool = new TerminalProfileTool();
-    this.desktopAppProfileTool = new DesktopAppProfileTool();
     this.desktopSessionTool = new DesktopSessionTool(
       this.desktopService,
       this.windowRecordingService
@@ -259,11 +244,9 @@ export class SystemToolsProvider {
       this.cameraTool,
       this.desktopSessionTool,
       this.emitLiveStreamTool,
-      this.transcribeSpeechTool,
       this.avatarTool,
-      this.slidesTool,
-      this.spreadsheetsTool,
-      this.plotTool,
+      this.officeTool,
+      this.deviceTool,
     ].map(tool => this.toProviderTool(tool));
 
     // Consolidated tools (Builder category)
@@ -273,14 +256,11 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.chatTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
-      { ...this.toProviderTool(this.learningProposalsTool), categories: ['System', 'Debug'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
       { ...this.toProviderTool(this.taskWebhookTool), categories: ['Builder', 'System'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
       // are handled by chatTool which delegates to publicChatTool internally
-      { ...this.toProviderTool(this.browserProfileTool), categories: ['System'] },
-      { ...this.toProviderTool(this.terminalProfileTool), categories: ['System'] },
-      { ...this.toProviderTool(this.desktopAppProfileTool), categories: ['System'] },
+      { ...this.toProviderTool(this.profileTool), categories: ['System'] },
     ];
 
     // Entity memory tools (consolidated action-based tool)
@@ -293,16 +273,6 @@ export class SystemToolsProvider {
     // Remote tool (only for remote MCP access - web/mobile clients)
     const remoteTool = this.schemaTool('p1_remote');
 
-    // Debug tools (for self-testing and debugging the app)
-    const debugTools = [
-      { ...this.toProviderTool(this.executeAppJsTool), categories: ['System', 'Debug'] },
-      { ...this.toProviderTool(this.viewAppLogsTool), categories: ['System', 'Debug'] },
-      {
-        ...this.toProviderTool(this.emulateVoiceInputTool),
-        categories: ['System', 'Debug', 'Voice'],
-      },
-    ];
-
     const tools: ProviderTool[] = [
       // System runtime tools first
       ...systemRuntimeTools,
@@ -314,8 +284,6 @@ export class SystemToolsProvider {
       ...consolidatedBuilderTools,
       // Entity memory tools
       ...memoryTools,
-      // Debug tools
-      ...debugTools,
     ];
 
     return tools.map(tool => {
@@ -356,22 +324,18 @@ export class SystemToolsProvider {
       case 'p1_system_view_live_streams':
         return this.viewLiveStreamsTool.execute(args, context);
 
-      case 'p1_system_get_learning_proposals':
-        return this.learningProposalsTool.execute(args, context);
 
       case 'p1_camera':
       case 'p1_system_camera':
         return this.cameraTool.execute(args, context);
 
-      case 'p1_system_transcribe_speech':
-        return this.transcribeSpeechTool.execute(args, context);
 
       case 'p1_avatar':
         return this.avatarTool.execute(args, context);
-      case 'p1_spreadsheets':
-        return this.spreadsheetsTool.execute(args, context);
-      case 'p1_plot':
-        return this.plotTool.execute(args, context);
+      case 'p1_office':
+        return this.officeTool.execute(args, context);
+      case 'p1_device':
+        return this.deviceTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // CONSOLIDATED CORE TOOL
@@ -406,6 +370,12 @@ export class SystemToolsProvider {
             return this.handlePlayVideo(args, context);
           case 'request_user_input':
             return this.handleRequestUserInput(args, context);
+          case 'execute_app_js':
+            return this.executeAppJsTool.execute(args, context);
+          case 'view_app_logs':
+            return this.viewAppLogsTool.execute(args, context);
+          case 'emulate_voice_input':
+            return this.emulateVoiceInputTool.execute(args, context);
           default:
             return {
               content: [{ type: 'text', text: `Unknown p1_system action: ${action}` }],
@@ -508,14 +478,8 @@ export class SystemToolsProvider {
       case 'p1_system_preview_agent':
         return this.previewAgentTool.execute(args as P1SystemPreviewAgentInput, context);
 
-      case 'p1_browser_profile':
-        return this.browserProfileTool.execute(args, context);
-
-      case 'p1_terminal_profile':
-        return this.terminalProfileTool.execute(args, context);
-
-      case 'p1_desktop_profile':
-        return this.desktopAppProfileTool.execute(args, context);
+      case 'p1_profile':
+        return this.profileTool.execute(args, context);
 
       case 'p1_system_desktop_session':
         return this.desktopSessionTool.execute(args, context);
@@ -525,6 +489,10 @@ export class SystemToolsProvider {
       // ────────────────────────────────────────────
       case 'p1_memory': {
         // Unified memory tool - routes based on type
+        const action = args.action as string | undefined;
+        if (action === 'get_learning_proposals') {
+          return this.getLearningProposals();
+        }
         const memType = args.type as 'app' | 'website';
         if (memType === 'app') {
           return this.handleAppMemoryAction(args);
@@ -557,19 +525,6 @@ export class SystemToolsProvider {
 
       case 'p1_system_tool_approval':
         return this.handleToolApproval(args, context);
-
-      // ────────────────────────────────────────────
-      // DEBUG TOOLS
-      // For self-testing and debugging the app
-      // ────────────────────────────────────────────
-      case 'p1_system_execute_app_js':
-        return this.executeAppJsTool.execute(args, context);
-
-      case 'p1_system_view_app_logs':
-        return this.viewAppLogsTool.execute(args, context);
-
-      case 'p1_system_emulate_voice_input':
-        return this.emulateVoiceInputTool.execute(args, context);
 
       default:
         throw new Error(`Unknown system tool: ${toolName}`);
@@ -2375,6 +2330,93 @@ export class SystemToolsProvider {
   // ────────────────────────────────────────────
   // ENTITY MEMORY HANDLERS
   // ────────────────────────────────────────────
+
+  private async getLearningProposals(): Promise<CallToolResult> {
+    try {
+      const proposals = this.readLearningProposalsFile();
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ success: true, proposals }),
+          },
+        ],
+        _meta: { result: { success: true, proposals } },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              success: false,
+              proposals: { agents: [], tools: [] },
+              error: message,
+            }),
+          },
+        ],
+        isError: true,
+        _meta: {
+          result: { success: false, proposals: { agents: [], tools: [] }, error: message },
+        },
+      };
+    }
+  }
+
+  private readLearningProposalsFile(): { agents: any[]; tools: any[]; updatedAt?: string } {
+    const proposalsPath = this.getLearningProposalsPath();
+    if (!fs.existsSync(proposalsPath)) {
+      const empty = { agents: [], tools: [], updatedAt: new Date().toISOString() };
+      this.writeLearningProposalsFile(empty);
+      return empty;
+    }
+
+    const raw = fs.readFileSync(proposalsPath, 'utf8');
+    try {
+      const parsed = JSON.parse(raw) as { agents?: any[]; tools?: any[]; updatedAt?: string };
+      return {
+        agents: Array.isArray(parsed.agents) ? parsed.agents : [],
+        tools: Array.isArray(parsed.tools) ? parsed.tools : [],
+        updatedAt: parsed.updatedAt,
+      };
+    } catch {
+      const fallback = { agents: [], tools: [], updatedAt: new Date().toISOString() };
+      this.writeLearningProposalsFile(fallback);
+      return fallback;
+    }
+  }
+
+  private writeLearningProposalsFile(data: {
+    agents: any[];
+    tools: any[];
+    updatedAt?: string;
+  }): void {
+    const proposalsPath = this.getLearningProposalsPath();
+    fs.mkdirSync(path.dirname(proposalsPath), { recursive: true });
+    fs.writeFileSync(proposalsPath, JSON.stringify(data, null, 2), 'utf8');
+  }
+
+  private getLearningProposalsPath(): string {
+    const baseDir = this.resolveUserDataPath();
+    return path.join(baseDir, 'learning', 'proposals.json');
+  }
+
+  private resolveUserDataPath(): string {
+    if (process.env.AGLIT_USER_DATA_PATH) {
+      return this.expandHomeDir(process.env.AGLIT_USER_DATA_PATH);
+    }
+    const isDev = process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
+    const dirName = isDev ? '.aglit-ai-dev' : '.aglit-ai';
+    return path.join(os.homedir(), dirName);
+  }
+
+  private expandHomeDir(inputPath: string): string {
+    if (inputPath.startsWith('~/')) {
+      return path.join(os.homedir(), inputPath.slice(2));
+    }
+    return inputPath;
+  }
 
   private async handleAppMemoryAction(args: Record<string, any>): Promise<CallToolResult> {
     switch (args?.action) {

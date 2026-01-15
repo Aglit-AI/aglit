@@ -5,7 +5,7 @@
 
 // Built-in tool prefixes (first-party tools)
 export const BUILTIN_PREFIXES = [
-  'p1_app_',
+  'p1_office',
   'p1_asset_',
   'p1_browser_',
   'p1_desktop_',
@@ -19,6 +19,9 @@ export const BUILTIN_PREFIXES = [
  * Check if a tool ID is a built-in (first-party) tool
  */
 export function isBuiltInTool(toolId: string): boolean {
+  if (toolId.startsWith('p1_')) {
+    return true;
+  }
   return BUILTIN_PREFIXES.some(
     prefix => toolId.startsWith(prefix) || toolId.includes(`__${prefix.replace('p1_', '')}`)
   );

@@ -1,4 +1,4 @@
-import type { ChatDialogMode } from '@/components/chat/dialog/types';
+import type { ChatUIMode } from '@/components/chat/dialog/types';
 
 import { ReactNode, useState } from 'react';
 
@@ -45,7 +45,7 @@ interface PublishingTabProps {
   onLaunchAgent?: (
     agentId: string,
     message?: string,
-    mode?: ChatDialogMode,
+    mode?: ChatUIMode,
     windowed?: boolean
   ) => void;
 }

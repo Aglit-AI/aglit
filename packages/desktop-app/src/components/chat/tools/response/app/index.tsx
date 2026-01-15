@@ -1,24 +1,13 @@
 /**
- * App tool response components - Apple app integrations
+ * Office app response components - macOS app integrations.
  */
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import {
-  Bell,
-  Calendar,
-  Image,
-  Mail,
-  MapPin,
-  MessageSquare,
-  Phone,
-  StickyNote,
-  Terminal,
-  Users,
-} from 'lucide-react';
+import { Bell, Calendar, Image, Mail, StickyNote, Users } from 'lucide-react';
 
-import { BaseResponsePreview, CodeBlock } from '../../components/BaseToolPreview';
+import { BaseResponsePreview } from '../../components/BaseToolPreview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 const formatDateRange = (start?: string, end?: string) => {
@@ -26,39 +15,7 @@ const formatDateRange = (start?: string, end?: string) => {
   return start || end || '';
 };
 
-// p1_app_execute_applescript
-export const ExecuteApplescriptResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const result = extractTypedOutput<{ result?: unknown; executionTime?: number }>(
-    _meta?.result,
-    _meta
-  );
-  return (
-    <BaseResponsePreview
-      icon={<Terminal size={12} className={isError ? 'text-rose-400' : 'text-purple-400'} />}
-      title={t('toolResponse.appleScriptResult')}
-      isError={isError}
-    >
-      {result?.result !== undefined && (
-        <CodeBlock
-          code={
-            typeof result.result === 'string'
-              ? result.result
-              : JSON.stringify(result.result, null, 2)
-          }
-        />
-      )}
-      {result?.executionTime && (
-        <div className="text-xs text-slate-500">
-          {t('toolResponse.executedIn', { ms: result.executionTime })}
-        </div>
-      )}
-    </BaseResponsePreview>
-  );
-});
-ExecuteApplescriptResponse.displayName = 'ExecuteApplescriptResponse';
-
-// p1_app_calendar
+// Office app: calendar
 export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -122,7 +79,7 @@ export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProp
 });
 CalendarResponse.displayName = 'CalendarResponse';
 
-// p1_app_reminders
+// Office app: reminders
 export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -189,7 +146,7 @@ export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponsePro
 });
 RemindersResponse.displayName = 'RemindersResponse';
 
-// p1_app_notes
+// Office app: notes
 export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -246,7 +203,7 @@ export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
 });
 NotesResponse.displayName = 'NotesResponse';
 
-// p1_app_mail
+// Office app: mail
 export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -305,70 +262,7 @@ export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
 });
 MailResponse.displayName = 'MailResponse';
 
-// p1_app_messages
-export const MessagesResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const action = args.action as string;
-  const result = extractTypedOutput<{
-    messages?: Array<{
-      id?: string;
-      text?: string;
-      sender?: string;
-      date?: string;
-      isFromMe?: boolean;
-    }>;
-    message?: string;
-    success?: boolean;
-    operation?: string;
-  }>(_meta?.result, _meta);
-  const previewMessages = Array.isArray(result?.messages) ? result.messages.slice(0, 3) : [];
-  return (
-    <BaseResponsePreview
-      icon={<MessageSquare size={12} className={isError ? 'text-rose-400' : 'text-green-400'} />}
-      title={t('toolResponse.messagesAction', { action: action || 'View' })}
-      isError={isError}
-    >
-      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
-        <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
-        </span>
-        {result?.operation && (
-          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
-            {result.operation}
-          </span>
-        )}
-      </div>
-      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
-      {previewMessages.length > 0 && (
-        <div className="space-y-1.5">
-          {previewMessages.map((message, index) => (
-            <div
-              key={`${message.id || message.text || index}`}
-              className={`max-w-[85%] rounded-xl px-2 py-1.5 text-[10px] ${
-                message.isFromMe
-                  ? 'ml-auto rounded-br-sm bg-emerald-500/20 text-emerald-100'
-                  : 'rounded-bl-sm bg-slate-800 text-slate-200'
-              }`}
-            >
-              <div className="font-semibold text-[11px] text-slate-300">
-                {message.isFromMe
-                  ? t('toolResponse.you')
-                  : message.sender || t('toolResponse.sender')}
-              </div>
-              <div>{message.text || t('toolResponse.message')}</div>
-              {message.date && (
-                <div className="mt-1 text-[10px] text-slate-400">{message.date}</div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </BaseResponsePreview>
-  );
-});
-MessagesResponse.displayName = 'MessagesResponse';
-
-// p1_app_contacts
+// Office app: contacts
 export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -441,7 +335,7 @@ export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProp
 });
 ContactsResponse.displayName = 'ContactsResponse';
 
-// p1_app_photos
+// Office app: photos
 export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -526,104 +420,3 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
 });
 PhotosResponse.displayName = 'PhotosResponse';
 
-// p1_app_maps (LEGACY - no schema exists, kept for reference)
-export const MapsResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const action = args.action as string;
-  const result = extractTypedOutput<{
-    results?: Array<{
-      name?: string;
-      address?: string;
-      latitude?: number;
-      longitude?: number;
-    }>;
-    directions?: { distance?: string; duration?: string; steps?: string[] };
-    message?: string;
-    success?: boolean;
-    operation?: string;
-  }>(_meta?.result, _meta);
-  const previewResults = Array.isArray(result?.results) ? result.results.slice(0, 3) : [];
-  return (
-    <BaseResponsePreview
-      icon={<MapPin size={12} className={isError ? 'text-rose-400' : 'text-green-500'} />}
-      title={t('toolResponse.mapsAction', { action: action || 'Search' })}
-      isError={isError}
-    >
-      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
-        <span className="rounded-full bg-slate-800 px-2 py-0.5">
-          {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
-        </span>
-        {result?.operation && (
-          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
-            {result.operation}
-          </span>
-        )}
-        {result?.directions?.distance && (
-          <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {result.directions.distance}
-          </span>
-        )}
-        {result?.directions?.duration && (
-          <span className="rounded-full bg-slate-800 px-2 py-0.5">
-            {result.directions.duration}
-          </span>
-        )}
-      </div>
-      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
-      {previewResults.length > 0 && (
-        <div className="space-y-1.5">
-          {previewResults.map((item, index) => (
-            <div
-              key={`${item.name || item.address || index}`}
-              className="rounded border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
-            >
-              <div className="font-semibold text-slate-100">
-                {item.name || t('toolResponse.result')}
-              </div>
-              {item.address && <div className="text-slate-400">{item.address}</div>}
-              {item.latitude !== undefined && item.longitude !== undefined && (
-                <div className="text-[11px] text-slate-500">
-                  {item.latitude.toFixed(4)}, {item.longitude.toFixed(4)}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      {result?.directions?.steps && result.directions.steps.length > 0 && (
-        <div className="rounded border border-emerald-500/20 bg-slate-900/70 p-2 text-xs text-slate-300">
-          <div className="mb-1 font-semibold text-emerald-100">{t('toolResponse.directions')}</div>
-          <ol className="space-y-1">
-            {result.directions.steps.slice(0, 4).map((step, index) => (
-              <li key={`${step}-${index}`} className="text-slate-300">
-                {index + 1}. {step}
-              </li>
-            ))}
-            {result.directions.steps.length > 4 && (
-              <li className="text-slate-500">
-                {t('toolResponse.more', { count: result.directions.steps.length - 4 })}
-              </li>
-            )}
-          </ol>
-        </div>
-      )}
-    </BaseResponsePreview>
-  );
-});
-MapsResponse.displayName = 'MapsResponse';
-
-// p1_app_make_call
-export const MakeCallResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const result = extractTypedOutput<{ success?: boolean; message?: string }>(_meta?.result, _meta);
-  return (
-    <BaseResponsePreview
-      icon={<Phone size={12} className={isError ? 'text-rose-400' : 'text-green-400'} />}
-      title={t('toolResponse.makeCall')}
-      isError={isError}
-    >
-      {result?.message && <div className="text-[10px] text-slate-400">{result.message}</div>}
-    </BaseResponsePreview>
-  );
-});
-MakeCallResponse.displayName = 'MakeCallResponse';

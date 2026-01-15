@@ -161,6 +161,8 @@ interface VoiceSessionActions {
     schedule: TTSPhoneme[] | null,
     startTime: number | null
   ) => void;
+  /** Update just the audioStartTime (for when TTS actually starts playing) */
+  updateAudioStartTime: (sessionId: string, startTime: number) => void;
 
   // Transcription
   setVoiceTranscription: (sessionId: string, text: string | null) => void;
@@ -364,6 +366,18 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             phonemeSchedule: schedule,
+            audioStartTime: startTime,
+          },
+        },
+      }));
+    },
+
+    updateAudioStartTime: (sessionId, startTime) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             audioStartTime: startTime,
           },
         },

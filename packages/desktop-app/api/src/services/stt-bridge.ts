@@ -1355,17 +1355,18 @@ async function manualInstallation(): Promise<void> {
       );
     }
 
-    // Verify installation (mlx_whisper import can take 4-5s on first load)
+    // Verify installation (mlx_whisper import can be slow with GPU init)
     const verifyResult = spawnSync(getVenvPython(), ['-c', 'import mlx_whisper; print("ok")'], {
       encoding: 'utf8',
-      timeout: 15000,
+      timeout: 300000, // 5 minutes - GPU init can be very slow
     });
 
     if (verifyResult.status !== 0) {
       const stderr = verifyResult.stderr?.trim();
       const stdout = verifyResult.stdout?.trim();
+      const signal = verifyResult.signal;
       throw new Error(
-        `Failed to verify mlx-whisper installation.` +
+        `Failed to verify mlx-whisper installation (status=${verifyResult.status}, signal=${signal}).` +
           (stderr ? ` stderr: ${stderr}` : '') +
           (stdout ? ` stdout: ${stdout}` : '')
       );

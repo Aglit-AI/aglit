@@ -1,0 +1,708 @@
+# =============================================================================
+# System Tool - Core (Consolidated)
+# =============================================================================
+# p1_system_finalize_message - REMOVED (use p1_system with action: finalize)
+# p1_system_speak - REMOVED (use p1_avatar with action: speak)
+# p1_system_wait - REMOVED (use p1_system with action: wait)
+# p1_system_view_live_streams - REMOVED (use p1_system_desktop_session with action: windows)
+# p1_system_copy_message - REMOVED (use p1_remote_mcp with action: copy_message)
+# p1_system_tool_approval - REMOVED (use p1_system with action: approve or reject)
+# p1_system_remote - REMOVED (moved to p1_remote_mcp)
+
+p1_system:
+  displayName: System
+  description: "Core session/system actions."
+  inputSchema:
+    type: object
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: wait
+            description: Action to perform.
+          seconds:
+            type: number
+            description: "Seconds to wait (1-30)."
+            minimum: 1
+            maximum: 30
+      - type: object
+        additionalProperties: false
+        required: [ action, finalMessage ]
+        properties:
+          action:
+            type: string
+            const: finalize
+            description: "Finalize the session."
+          finalMessage:
+            type: string
+            description: "Final message."
+          summary:
+            type: string
+            description: "Brief summary."
+          feedback:
+            type: string
+            description: "Detailed notes about what worked."
+          overallScore:
+            type: number
+            description: "Score between 0-100."
+          followUpSuggestions:
+            type: array
+            items:
+              type: string
+            description: "Optional follow-up phrases to display as."
+          bugs:
+            type: array
+            description: "Bug reports array."
+            items:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: Name.
+                description:
+                  type: string
+                  description: Description.
+                date:
+                  type: string
+                  description: Date.
+                stacktrace:
+                  type: string
+                  description: Stacktrace.
+              required: [ name, description, date, stacktrace ]
+              additionalProperties: false
+          memories:
+            type: string
+            description: "Global memory for cross-app knowledge."
+          appSpecificMemories:
+            type: array
+            items:
+              type: object
+            description: "App-specific memories keyed by bundle ID."
+          websiteSpecificMemories:
+            type: array
+            items:
+              type: object
+            description: "Website-specific memories keyed by domain."
+          subscores:
+            type: object
+            description: Subscores.
+          suggestedExamplePhrases:
+            type: array
+            items:
+              type: object
+              properties:
+                phrase:
+                  type: string
+                  description: "The example phrase text."
+                tags:
+                  type: array
+                  items:
+                    type: string
+                  description: "Optional tags for categorization (e.g., [\"suggested\"])."
+              required: [ phrase ]
+              additionalProperties: false
+            description: "3 suggested example phrases for the."
+            maxItems: 3
+          suggestedIntroductionPhrase:
+            type: string
+            description: "A personalized introduction phrase for the."
+      - type: object
+        additionalProperties: false
+        required: [ action, toolExecutionId ]
+        properties:
+          action:
+            type: string
+            const: approve
+            description: Action to perform.
+          toolExecutionId:
+            type: string
+            description: "The ID of the tool execution."
+          manualActionId:
+            type: string
+            description: "Optional action identifier when resolving a."
+          tool:
+            type: object
+            description: "Tool info as fallback."
+          targetSessionId:
+            type: string
+            description: "Session ID where the tool is."
+      - type: object
+        additionalProperties: false
+        required: [ action, toolExecutionId ]
+        properties:
+          action:
+            type: string
+            const: reject
+            description: Action to perform.
+          toolExecutionId:
+            type: string
+            description: "The ID of the tool execution."
+          reason:
+            type: string
+            description: "Reason for rejection."
+          tool:
+            type: object
+            description: "Tool info as fallback."
+          targetSessionId:
+            type: string
+            description: "Session ID where the tool is."
+      # Request user input action
+      - type: object
+        additionalProperties: false
+        required: [ action, summary ]
+        properties:
+          action:
+            type: string
+            const: request_user_input
+            description: Action to perform.
+          summary:
+            type: string
+            description: "Short description of what input is."
+          details:
+            type: string
+            description: "Additional context for the manual step."
+          detect_cutoff:
+            type: boolean
+            description: "When true."
+          actions:
+            type: array
+            description: "Up to 2 manual action choices."
+            maxItems: 2
+            minItems: 1
+            items:
+              type: object
+              additionalProperties: false
+              required: [ id, label ]
+              properties:
+                id:
+                  type: string
+                  description: "Stable identifier for the action choice."
+                label:
+                  type: string
+                  description: "Action label shown to the user."
+                  pattern: '^\\s*\\S+(\\s+\\S+){0,2}\\s*$'
+      # Stop session action
+      - type: object
+        additionalProperties: false
+        required: [ action, sessionId ]
+        properties:
+          action:
+            type: string
+            const: stop_session
+            description: Action to perform.
+          sessionId:
+            type: string
+            description: "Session ID to stop."
+      # Execute app JS action
+      - type: object
+        additionalProperties: false
+        required: [ action, code ]
+        properties:
+          action:
+            type: string
+            const: execute_app_js
+            description: Action to perform.
+          code:
+            type: string
+            description: "JavaScript code to execute."
+          timeout:
+            type: number
+            minimum: 1000
+            maximum: 60000
+            description: "Execution timeout (ms)."
+      # View app logs action
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: view_app_logs
+            description: Action to perform.
+          source:
+            type: string
+            enum: [ main, desktop, public-api, web, mobile, voice, mcp-stdio, all ]
+            description: "Log source."
+          lines:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            description: "Lines to read."
+          level:
+            type: string
+            enum: [ all, error, warn, info, debug ]
+            description: "Minimum log level."
+          search:
+            type: string
+            description: "Filter string."
+          since:
+            type: string
+            description: "Start time filter."
+          until:
+            type: string
+            description: "End time filter."
+          errorsOnly:
+            type: boolean
+            description: "Only error logs."
+      # Emulate voice input action
+      - type: object
+        additionalProperties: false
+        required: [ action, text ]
+        properties:
+          action:
+            type: string
+            const: emulate_voice_input
+            description: Action to perform.
+          text:
+            type: string
+            description: "Text to inject."
+          sessionId:
+            type: string
+            description: "Target session ID."
+          treatAsVoiceCommand:
+            type: boolean
+            description: "Treat input as voice command."
+          agentId:
+            type: string
+            description: "Target agent ID."
+      # View recent speech transcripts
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: view_speech
+            description: Action to perform.
+          startTime:
+            type: string
+            format: date-time
+            description: "ISO timestamp to start from."
+          endTime:
+            type: string
+            format: date-time
+            description: "ISO timestamp to end at."
+          windowSeconds:
+            type: integer
+            minimum: 5
+            maximum: 600
+            description: "Fallback window in seconds when startTime."
+      # Update action (merged from p1_system_update_system)
+      - type: object
+        additionalProperties: false
+        required: [ action, updateAction ]
+        properties:
+          action:
+            type: string
+            const: update
+            description: Action to perform.
+          updateAction:
+            type: string
+            enum: [ check, download, install ]
+            description: "Update operation: \"check\" to check."
+      # Expand live stream action
+      - type: object
+        additionalProperties: false
+        required: [ action, stream_id ]
+        properties:
+          action:
+            type: string
+            const: expand_live_stream
+            description: Action to perform.
+          stream_id:
+            type: string
+            description: "The ID of the live stream."
+      # Collapse live stream action
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: collapse_live_stream
+            description: Action to perform.
+          stream_id:
+            type: string
+            description: "Optional stream ID to collapse."
+      # Replay speech action
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: replay_speech
+            description: Action to perform.
+          windowSeconds:
+            type: number
+            minimum: 5
+            maximum: 600
+            default: 60
+            description: "Look back this many seconds for."
+          copy_to_session:
+            type: boolean
+            default: true
+            description: "If true, copy the audio to."
+      # Play audio action
+      - type: object
+        additionalProperties: false
+        required: [ action, path ]
+        properties:
+          action:
+            type: string
+            const: play_audio
+            description: Action to perform.
+          path:
+            type: string
+            description: "Path to the audio file to."
+          start_time:
+            type: number
+            description: "Start time in seconds."
+            minimum: 0
+          end_time:
+            type: number
+            description: "End time in seconds."
+            minimum: 0
+          duration:
+            type: number
+            description: "Duration in seconds to play."
+            minimum: 0
+          copy_to_session:
+            type: boolean
+            default: false
+            description: "If true, copy the file to."
+      # Play video action
+      - type: object
+        additionalProperties: false
+        required: [ action, path ]
+        properties:
+          action:
+            type: string
+            const: play_video
+            description: Action to perform.
+          path:
+            type: string
+            description: "Path to the video file to."
+          start_time:
+            type: number
+            description: "Start time in seconds."
+            minimum: 0
+          end_time:
+            type: number
+            description: "End time in seconds."
+            minimum: 0
+          duration:
+            type: number
+            description: "Duration in seconds to play."
+            minimum: 0
+          copy_to_session:
+            type: boolean
+            default: true
+            description: "If true."
+    discriminator:
+      propertyName: action
+  outputSchema:
+    type: object
+    oneOf:
+      - type: object
+        properties:
+          action:
+            type: string
+            const: wait
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          waited:
+            type: number
+            description: Waited.
+        required: [ action, success, waited ]
+        additionalProperties: false
+      - type: object
+        properties:
+          action:
+            type: string
+            const: finalize
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          sessionId:
+            type: string
+            description: Session ID.
+        required: [ action, success ]
+        additionalProperties: false
+      - type: object
+        properties:
+          action:
+            type: string
+            const: approve
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          toolExecutionId:
+            type: string
+            description: Tool execution ID.
+          message:
+            type: string
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
+      - type: object
+        properties:
+          action:
+            type: string
+            const: reject
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          toolExecutionId:
+            type: string
+            description: Tool execution ID.
+          message:
+            type: string
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
+      # Request user input action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: request_user_input
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          selectedActionId:
+            type: string
+            description: "The selected action identifier (if resolved)."
+          selectedActionLabel:
+            type: string
+            description: "The selected action label (if resolved)."
+          message:
+            type: string
+            description: "Status or confirmation message."
+        required: [ action, success ]
+        additionalProperties: false
+      # Stop session action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: stop_session
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          sessionId:
+            type: string
+            description: Session ID.
+          message:
+            type: string
+            description: Message.
+        required: [ action, success ]
+        additionalProperties: false
+      # Execute app JS output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: execute_app_js
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          result:
+            description: "Execution result."
+          error:
+            type: string
+            description: "Error message."
+        required: [ action, success ]
+        additionalProperties: false
+      # View app logs output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: view_app_logs
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          logs:
+            type: array
+            items:
+              type: object
+            description: "Log entries."
+          error:
+            type: string
+            description: "Error message."
+        required: [ action, success ]
+        additionalProperties: false
+      # Emulate voice input output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: emulate_voice_input
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          sessionId:
+            type: string
+            description: "Session ID."
+          messageId:
+            type: string
+            description: "Message ID."
+          error:
+            type: string
+            description: "Error message."
+        required: [ action, success ]
+        additionalProperties: false
+      # Update action output (merged from p1_system_update_system)
+      - type: object
+        properties:
+          action:
+            type: string
+            const: update
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          updateAction:
+            type: string
+            description: "The update operation that was performed."
+          updateAvailable:
+            type: boolean
+            description: "Whether an update is available."
+          currentVersion:
+            type: string
+            description: "Current app version."
+          availableVersion:
+            type: string
+            description: "Available update version."
+          updateDownloaded:
+            type: boolean
+            description: "Whether an update has been downloaded."
+          message:
+            type: string
+            description: "Human-readable status message."
+        required: [ action, success, message ]
+        additionalProperties: false
+      # Expand live stream action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: expand_live_stream
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          stream_id:
+            type: string
+            description: "The stream ID that was expanded."
+          message:
+            type: string
+            description: "Status message."
+        required: [ action, success, stream_id ]
+        additionalProperties: false
+      # Collapse live stream action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: collapse_live_stream
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          stream_id:
+            type: string
+            description: "The stream ID that was collapsed."
+          message:
+            type: string
+            description: "Status message."
+        required: [ action, success ]
+        additionalProperties: false
+      # Play audio action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: play_audio
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          path:
+            type: string
+            description: "The path to the audio file."
+          sessionAssetUri:
+            type: string
+            description: "Session asset URI if file was."
+          duration:
+            type: number
+            description: "Duration of the audio in seconds."
+          message:
+            type: string
+            description: "Status message."
+        required: [ action, success ]
+        additionalProperties: false
+      # Replay speech action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: replay_speech
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          path:
+            type: string
+            description: "Path to the replayed audio file."
+          sessionAssetUri:
+            type: string
+            description: "Session asset URI if file was."
+          windowSeconds:
+            type: number
+            description: "Lookback window used to find the."
+          message:
+            type: string
+            description: "Status message."
+        required: [ action, success ]
+        additionalProperties: false
+      # Play video action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: play_video
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          path:
+            type: string
+            description: "The path to the video file."
+          sessionAssetUri:
+            type: string
+            description: "Session asset URI if file was."
+          duration:
+            type: number
+            description: "Duration of the video in seconds."
+          message:
+            type: string
+            description: "Status message."
+        required: [ action, success ]
+        additionalProperties: false
+    discriminator:
+      propertyName: action

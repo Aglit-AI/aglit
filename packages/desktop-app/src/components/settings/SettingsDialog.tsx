@@ -43,7 +43,7 @@ import {
 
 import { typedApi } from '../../api/desktop-api';
 import { getApiUrl } from '../../config/api';
-import { systemTools } from '../../generated/tool-client';
+import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import { useUserContext } from '../../hooks/useUser';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
@@ -1158,7 +1158,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                         onClick={
                           updateStatus.version
                             ? async () => {
-                                await systemTools.system(
+                                await p1_systemTools.system(
                                   { action: 'update', updateAction: 'download' },
                                   'User clicked download update button'
                                 );
@@ -1203,7 +1203,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       if (
                         window.confirm('This will clear all local session history. Are you sure?')
                       ) {
-                        await systemTools.chat(
+                        await p1_chatTools.chat(
                           { action: 'delete_all' },
                           'User requested clear all sessions'
                         );

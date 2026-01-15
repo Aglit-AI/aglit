@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { DesktopAppSecurityCard } from '@aglit-ai/shared-ui';
 
-import { systemTools } from '../../../../generated/tool-client';
+import { p1_profileTools } from '../../../../generated/tool-client';
 import { requireTouchId, shouldRequireTouchId } from '../../../../utils/touchId';
 
 interface DesktopAppProfile {
@@ -61,15 +61,18 @@ export function AppAccessSettingsTab({
         .map(appId => appId.trim())
         .filter(appId => appId.length > 0);
 
-      const result = await systemTools.desktopProfile(
+      const result = await p1_profileTools.profile(
         {
+          profile: 'desktop',
           action: 'update',
-          profileId: item.id,
-          settings: {
-            ...item.settings,
-            securitySettings: {
-              ...(item.settings?.securitySettings || {}),
-              allowedAppIds: sanitizedAppIds,
+          args: {
+            profileId: item.id,
+            settings: {
+              ...item.settings,
+              securitySettings: {
+                ...(item.settings?.securitySettings || {}),
+                allowedAppIds: sanitizedAppIds,
+              },
             },
           },
         },

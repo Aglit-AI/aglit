@@ -39,7 +39,7 @@ interface AppViewResult {
   /** All available windows for this app (use windowId to target specific windows) */
   availableWindows: { id: string; title: string }[];
   failedWindows: { windowId: number; title: string; reason: string }[];
-  // Note: accessibilityTree moved to separate p1_desktop_accessibility tool (was too slow: 3-10s)
+  // Note: accessibility tree moved to p1_desktop action=accessibility (slow: 3-10s)
   /** Scripting capabilities and automation hints */
   scriptingInfo?: AppScriptingInfo;
   /** App-specific memories (universal - available to all agents) */
@@ -81,11 +81,11 @@ export class DesktopViewTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return "Capture app window screenshots with vision index (OCR/element detection), accessibility tree, and scripting info. Returns index.json with bbox coordinates for clicking. Use appId='desktop' for full screen capture.";
+    return "Capture app window screenshots with vision index (OCR/element detection) and scripting info. Returns index.json with bbox coordinates for clicking. Use appId='desktop' for full screen capture. Use p1_desktop action=accessibility for accessibility trees.";
   }
 
   get shortDescription(): string {
-    return 'App screenshots, accessibility tree, and scripting info';
+    return 'App screenshots and scripting info';
   }
 
   get categories(): string[] {
@@ -432,7 +432,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         // Include all available windows so agent knows what other windows exist
         availableWindows: allWindowIds,
         failedWindows: failures,
-        // Note: accessibilityTree removed - use p1_desktop_accessibility for accessibility tree (slow: 3-10s)
+        // Note: accessibilityTree removed - use p1_desktop action=accessibility (slow: 3-10s)
         scriptingInfo: scriptingInfo || undefined,
         memories: appMemories.length > 0 ? appMemories : undefined,
       };

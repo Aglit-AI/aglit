@@ -30,8 +30,8 @@ describe('CallTool E2E', () => {
   });
 
   it('should have correct metadata', () => {
-    expect(tool.id).toBe('p1_app_call');
-    expect(tool.name).toBe('p1_app_call');
+    expect(tool.id).toBe('office_app_call');
+    expect(tool.name).toBe('office_app_call');
     expect(tool.displayName).toBe('Call');
   });
 

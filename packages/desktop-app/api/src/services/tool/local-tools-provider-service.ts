@@ -255,6 +255,9 @@ interface ActionToolMetadata {
   dependencies?: Record<string, unknown>;
 }
 
+const ACTION_TOOLS_WATCH_KEY = '__aglit_action_tools_watchers__';
+const ACTION_TOOLS_WATCH_DEBOUNCE_MS = 200;
+
 @singleton()
 export class LocalToolsProviderService implements ToolProviderAdapter {
   private userData: string;
@@ -263,6 +266,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private actionToolsCache: Map<string, ActionToolMetadata> = new Map();
   private actionToolDirectories: Map<string, string> = new Map();
   private actionToolsInitialized = false;
+  private actionToolsWatchTimer: NodeJS.Timeout | null = null;
 
   // Cache for listTools result to avoid repeated file I/O
   private listToolsCache: ProviderTool[] | null = null;
@@ -285,6 +289,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     this.toolStorageRoot = path.join(this.userData, CUSTOM_TOOL_STORAGE_DIR);
     this.ensureDirectory(this.toolStorageRoot);
     this.initializeActionToolsPath();
+    this.startActionToolsWatcher();
     // Start background app cache refresh (fire and forget)
     this.startAppCacheRefresh();
   }
@@ -358,6 +363,98 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     } finally {
       this.isRefreshingAppCache = false;
     }
+  }
+
+  private countActionToolMetadata(): number {
+    let count = 0;
+    for (const toolsRoot of this.actionToolsRoots) {
+      if (!fs.existsSync(toolsRoot)) continue;
+      const toolDirs = fs.readdirSync(toolsRoot, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name);
+      for (const toolDir of toolDirs) {
+        const metadataPath = path.join(toolsRoot, toolDir, 'metadata.json');
+        if (fs.existsSync(metadataPath)) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }
+
+  private async refreshActionToolsCacheIfStale(): Promise<void> {
+    if (this.actionToolsRoots.length === 0) {
+      return;
+    }
+    if (!this.actionToolsInitialized) {
+      await this.loadActionTools();
+      return;
+    }
+
+    const discoveredCount = this.countActionToolMetadata();
+    if (discoveredCount !== this.actionToolsCache.size) {
+      this.invalidateActionToolsCache(`metadata-count-mismatch:${discoveredCount}`);
+      await this.loadActionTools();
+    }
+  }
+
+  private invalidateActionToolsCache(reason: string): void {
+    this.actionToolsInitialized = false;
+    this.actionToolsCache.clear();
+    this.actionToolDirectories.clear();
+    this.listToolsCache = null;
+    this.listToolsCacheTime = 0;
+    console.log(`[ACTION-TOOLS] Cache invalidated (${reason})`);
+  }
+
+  private startActionToolsWatcher(): void {
+    if (this.actionToolsRoots.length === 0) {
+      return;
+    }
+
+    const globalAny = globalThis as unknown as {
+      [ACTION_TOOLS_WATCH_KEY]?: fs.FSWatcher[];
+    };
+
+    if (globalAny[ACTION_TOOLS_WATCH_KEY]) {
+      globalAny[ACTION_TOOLS_WATCH_KEY]?.forEach(watcher => watcher.close());
+    }
+
+    const watchers: fs.FSWatcher[] = [];
+    const scheduleInvalidate = (reason: string) => {
+      if (this.actionToolsWatchTimer) {
+        clearTimeout(this.actionToolsWatchTimer);
+      }
+      this.actionToolsWatchTimer = setTimeout(() => {
+        this.invalidateActionToolsCache(reason);
+      }, ACTION_TOOLS_WATCH_DEBOUNCE_MS);
+    };
+
+    const shouldReloadForFile = (fileName: string | null): boolean => {
+      if (!fileName) return true;
+      return /\.(json|ts|js|yaml|yml)$/i.test(fileName);
+    };
+
+    for (const root of this.actionToolsRoots) {
+      try {
+        watchers.push(
+          fs.watch(root, { recursive: true }, (_event, filename) => {
+            if (shouldReloadForFile(filename)) {
+              scheduleInvalidate('fs-watch');
+            }
+          })
+        );
+      } catch (error) {
+        console.warn(`[ACTION-TOOLS] Watch failed for ${root}:`, error);
+        watchers.push(
+          fs.watch(root, () => {
+            scheduleInvalidate('fs-watch');
+          })
+        );
+      }
+    }
+
+    globalAny[ACTION_TOOLS_WATCH_KEY] = watchers;
   }
 
   /**
@@ -537,7 +634,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
    */
   private async getActionToolsAsCustomTools(): Promise<CustomToolApiModel[]> {
     const totalStart = performance.now();
-    await this.loadActionTools();
+    await this.refreshActionToolsCacheIfStale();
 
     // Build tools list - app installation checks are synchronous from cache
     const tools: CustomToolApiModel[] = [];
@@ -582,6 +679,56 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return tools;
   }
 
+  private async loadActionToolRecord(toolId: string): Promise<CustomToolApiModel | null> {
+    const toolDir = this.getActionToolDirectory(toolId);
+    if (!toolDir) {
+      return null;
+    }
+    const metadataPath = path.join(toolDir, 'metadata.json');
+    if (!fs.existsSync(metadataPath)) {
+      return null;
+    }
+    try {
+      const metadata: ActionToolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
+      if (metadata.appId && !this.isAppInstalled(metadata.appId)) {
+        return null;
+      }
+      this.actionToolsCache.set(toolId, metadata);
+      this.actionToolDirectories.set(toolId, toolDir);
+      const now = new Date().toISOString();
+      return {
+        id: toolId,
+        tool: {
+          id: toolId,
+          name: metadata.name,
+          normalizedName: normalizeToolName(metadata.name),
+          description: metadata.description,
+          categories: metadata.categories || ['Web'],
+          inputSchema: metadata.inputSchema,
+          outputSchema: metadata.outputSchema,
+          type: 'script',
+          ...(Array.isArray(metadata.sampleUtterances)
+            ? { sampleUtterances: metadata.sampleUtterances }
+            : {}),
+          appId: metadata.appId,
+          website: metadata.website,
+        },
+        createdAt: now,
+        updatedAt: now,
+        testCases: [],
+        version: 1,
+        isLatest: true,
+        storage: {
+          sessionId: metadata.sessionId,
+          relativePath: metadata.storagePath,
+        },
+      };
+    } catch (error) {
+      console.warn(`[ACTION-TOOLS] Failed to load metadata for ${toolId}:`, error);
+      return null;
+    }
+  }
+
   /**
    * Get action tool directory path
    */
@@ -604,6 +751,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
    * Get action tool metadata
    */
   public async getActionToolMetadata(toolId: string): Promise<ActionToolMetadata | null> {
+    await this.loadActionTools();
+    const cached = this.actionToolsCache.get(toolId);
+    if (cached) {
+      return cached;
+    }
+    // Tool might have been added after initial cache load.
+    this.invalidateActionToolsCache(`metadata-miss:${toolId}`);
     await this.loadActionTools();
     return this.actionToolsCache.get(toolId) || null;
   }
@@ -1976,10 +2130,20 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
 
     // Check action tools from web-and-app-tools
-    const actionTools = await this.getActionToolsAsCustomTools();
-    const actionTool = actionTools.find(t => t.id === toolId);
+    let actionTools = await this.getActionToolsAsCustomTools();
+    let actionTool = actionTools.find(t => t.id === toolId);
+    if (!actionTool) {
+      this.invalidateActionToolsCache(`custom-tool-miss:${toolId}`);
+      actionTools = await this.getActionToolsAsCustomTools();
+      actionTool = actionTools.find(t => t.id === toolId);
+    }
     if (actionTool) {
       return actionTool;
+    }
+
+    const directActionTool = await this.loadActionToolRecord(toolId);
+    if (directActionTool) {
+      return directActionTool;
     }
 
     return null;

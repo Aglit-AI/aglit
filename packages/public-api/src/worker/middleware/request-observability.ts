@@ -99,8 +99,14 @@ export const createRequestObservabilityMiddleware = (
 
       const env = (c.env ?? {}) as DatadogMetricsEnv;
       const sendPromise = sendDatadogMetrics(env, metrics);
-      const executionCtx = (c as { executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } })
-        .executionCtx;
+      const executionCtx = (() => {
+        try {
+          return (c as { executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } })
+            .executionCtx;
+        } catch {
+          return undefined;
+        }
+      })();
       if (executionCtx?.waitUntil) {
         executionCtx.waitUntil(sendPromise);
       } else {

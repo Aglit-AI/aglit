@@ -37,10 +37,11 @@ describe('runAgentScenario', () => {
         sessionId: 'session-abc',
         userHidden: false,
         hiddenFromConversation: false,
-        x_aglit_tool_reason: expect.stringContaining('Demo Scenario'),
+        x_aglit_tool_reason: 'UI: Launch scenario Demo Scenario',
         args: {
           foo: 'override',
           extra: '1',
+          __userInitiated: true,
           context: '{"name":"Pat"}',
           entryPoint: 'main.ts',
           env: {

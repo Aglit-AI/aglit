@@ -42,7 +42,7 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
-import { systemTools } from '../../generated/tool-client';
+import { p1_profileTools } from '../../generated/tool-client';
 import { useAgents } from '../../hooks/useAgents';
 import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
@@ -709,8 +709,8 @@ const SecurityTabContent = React.memo(
 
       void (async () => {
         try {
-          const result = await systemTools.terminalProfile(
-            { action: 'list' as const },
+          const result = await p1_profileTools.profile(
+            { profile: 'terminal', action: 'list' as const },
             'UI: List terminal profiles for tool security'
           );
 

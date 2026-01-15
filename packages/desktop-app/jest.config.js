@@ -55,6 +55,18 @@ module.exports = {
     '^tests/(.*)$': '<rootDir>/packages/desktop-app/src/testing/$1',
     '^@aglit-ai/published-agents$': '<rootDir>/packages/published-agents/src/index.ts',
     '^mime$': '<rootDir>/packages/desktop-app/src/testing/mocks/mime.ts',
+    '^react-i18next$': '<rootDir>/packages/desktop-app/src/testing/mocks/react-i18next.ts',
+    '^react-markdown$': '<rootDir>/packages/desktop-app/src/testing/mocks/react-markdown.tsx',
+    '^exceljs$': '<rootDir>/packages/desktop-app/src/testing/mocks/exceljs.ts',
+    '^@modelcontextprotocol/sdk/(.*)$':
+      '<rootDir>/packages/desktop-app/src/testing/mocks/mcp-sdk.ts',
+    '^@/config/api$': '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
+    '^(?:\\.{1,2}/)+config/api$':
+      '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
+    '^@/hooks/internal/sseSubscriptionManager$':
+      '<rootDir>/packages/desktop-app/src/testing/mocks/sseSubscriptionManager.ts',
+    '^(?:\\.{1,2}/)+hooks/internal/sseSubscriptionManager$':
+      '<rootDir>/packages/desktop-app/src/testing/mocks/sseSubscriptionManager.ts',
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
   collectCoverageFrom: [

@@ -42,10 +42,14 @@ export const usePrinterStore = create<PrinterStoreState>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const result = await executeTool({
-        toolName: 'p1_printers',
+        toolName: 'p1_device',
         args: {
+          device: 'printers',
           action: 'list_printers',
-          includeOffline: options.includeOffline !== undefined ? Boolean(options.includeOffline) : true,
+          args: {
+            includeOffline:
+              options.includeOffline !== undefined ? Boolean(options.includeOffline) : true,
+          },
         },
         x_aglit_tool_reason: 'UI: List printers',
       });

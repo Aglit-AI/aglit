@@ -1,0 +1,157 @@
+# =============================================================================
+# System Tool - Camera
+# =============================================================================
+
+p1_camera:
+  displayName: Camera
+  description: "Create, update, delete, or list camera."
+  inputSchema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum: [ list, get, create, update, delete ]
+        description: "CRUD action to perform."
+      source:
+        type: string
+        enum: [ desktop, remote ]
+        default: desktop
+        description: "Camera source to use:."
+      streamId:
+        type: string
+        description: "Stream ID for get/update/delete."
+      deviceId:
+        type: string
+        description: "Camera device identifier (create/update, desktop only)."
+      fps:
+        type: integer
+        description: "Frames per second."
+        minimum: 1
+        maximum: 30
+      width:
+        type: integer
+        description: "Requested capture width in pixels."
+        minimum: 1
+      height:
+        type: integer
+        description: "Requested capture height in pixels."
+        minimum: 1
+      label:
+        type: string
+        description: "Display label for the camera stream."
+      facingMode:
+        type: string
+        enum: [ user, environment ]
+        description: "Preferred camera facing mode."
+      includeDevices:
+        type: boolean
+        description: "Whether list action should include available."
+    required: [ action ]
+    additionalProperties: false
+  outputSchema:
+    type: object
+    properties:
+      success:
+        type: boolean
+        description: "Whether the operation succeeded."
+      cameras:
+        type: array
+        description: "Available camera devices (list operation)."
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+              description: "Device identifier."
+            name:
+              type: string
+              description: "Human-readable camera name."
+            position:
+              type: string
+              description: "Camera position."
+            isConnected:
+              type: boolean
+              description: "Whether the device is connected."
+            isSuspended:
+              type: boolean
+              description: "Whether the device is suspended/unavailable."
+          additionalProperties: false
+      streams:
+        type: array
+        description: "Active camera streams (list operation)."
+        items:
+          type: object
+          properties:
+            streamId:
+              type: string
+              description: Stream ID.
+            deviceId:
+              type: string
+              description: Device ID.
+            label:
+              type: string
+              description: Label.
+            fps:
+              type: integer
+              description: Fps.
+            width:
+              type: integer
+              description: Width.
+            height:
+              type: integer
+              description: Height.
+            outputDir:
+              type: string
+              description: Output dir.
+            status:
+              type: string
+              enum: [ running, stopped, error ]
+              description: Status.
+            startedAt:
+              type: string
+              description: Started at.
+            updatedAt:
+              type: string
+              description: Updated at.
+          additionalProperties: false
+      stream:
+        type: object
+        description: "Stream details for get/create/update/delete."
+        properties:
+          streamId:
+            type: string
+            description: Stream ID.
+          deviceId:
+            type: string
+            description: Device ID.
+          label:
+            type: string
+            description: Label.
+          fps:
+            type: integer
+            description: Fps.
+          width:
+            type: integer
+            description: Width.
+          height:
+            type: integer
+            description: Height.
+          outputDir:
+            type: string
+            description: Output dir.
+          status:
+            type: string
+            enum: [ running, stopped, error ]
+            description: Status.
+          startedAt:
+            type: string
+            description: Started at.
+          updatedAt:
+            type: string
+            description: Updated at.
+        additionalProperties: false
+      message:
+        type: string
+        description: "Result message."
+    required: [ success ]
+    additionalProperties: false

@@ -49,13 +49,16 @@ export const useTvStore = create<TvStoreState>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const result = await executeTool({
-        toolName: 'p1_tv',
+        toolName: 'p1_device',
         args: {
+          device: 'tv',
           action: 'list_tvs',
-          includeOffline: true,
-          includePackages: Boolean(options.includePackages),
-          includeMdns: options.includeMdns !== undefined ? Boolean(options.includeMdns) : true,
-          mdnsTimeoutMs: options.mdnsTimeoutMs,
+          args: {
+            includeOffline: true,
+            includePackages: Boolean(options.includePackages),
+            includeMdns: options.includeMdns !== undefined ? Boolean(options.includeMdns) : true,
+            mdnsTimeoutMs: options.mdnsTimeoutMs,
+          },
         },
         x_aglit_tool_reason: 'UI: List TV devices',
       });

@@ -266,9 +266,13 @@ export interface ExplorerTransaction {
 
 export interface ChatgptToolInput {
   /** Action to perform on ChatGPT. */
-  action: "open" | "ask";
+  action: "open" | "ask" | "search_conversations";
   /** Prompt to send for ask action. */
   prompt?: string;
+  /** Conversation name query for search_conversations. */
+  query?: string;
+  /** Open the first matching conversation after search. */
+  openFirst?: boolean;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -285,6 +289,7 @@ export interface ChatgptToolOutput {
   success?: boolean;
   action?: string;
   prompt?: string;
+  query?: string;
   url?: string;
   title?: string;
   windowId?: string;
@@ -302,9 +307,13 @@ export interface ChatgptToolOutput {
 
 export interface ClaudeToolInput {
   /** Action to perform on Claude. */
-  action: "open" | "ask";
+  action: "open" | "ask" | "search_conversations";
   /** Prompt to send for ask action. */
   prompt?: string;
+  /** Conversation name query for search_conversations. */
+  query?: string;
+  /** Open the first matching conversation after search. */
+  openFirst?: boolean;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -321,6 +330,7 @@ export interface ClaudeToolOutput {
   success?: boolean;
   action?: string;
   prompt?: string;
+  query?: string;
   url?: string;
   title?: string;
   windowId?: string;
@@ -497,9 +507,13 @@ export interface FoxnewsToolOutput {
 
 export interface GeminiToolInput {
   /** Action to perform on Gemini. */
-  action: "open" | "ask";
+  action: "open" | "ask" | "search_conversations";
   /** Prompt to send for ask action. */
   prompt?: string;
+  /** Conversation name query for search_conversations. */
+  query?: string;
+  /** Open the first matching conversation after search. */
+  openFirst?: boolean;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -516,6 +530,7 @@ export interface GeminiToolOutput {
   success?: boolean;
   action?: string;
   prompt?: string;
+  query?: string;
   url?: string;
   title?: string;
   windowId?: string;
@@ -568,9 +583,13 @@ export interface GoogleToolOutput {
 
 export interface GrokToolInput {
   /** Action to perform on Grok. */
-  action: "open" | "ask";
+  action: "open" | "ask" | "search_conversations";
   /** Prompt to send for ask action. */
   prompt?: string;
+  /** Conversation name query for search_conversations. */
+  query?: string;
+  /** Open the first matching conversation after search. */
+  openFirst?: boolean;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -587,6 +606,7 @@ export interface GrokToolOutput {
   success?: boolean;
   action?: string;
   prompt?: string;
+  query?: string;
   url?: string;
   title?: string;
   windowId?: string;
@@ -604,9 +624,25 @@ export interface GrokToolOutput {
 
 export interface LinkedinToolInput {
   /** Action to perform on LinkedIn. */
-  action: "open" | "search";
+  action: "open" | "search" | "view_feed" | "view_post" | "make_post" | "delete_post" | "view_messages" | "send_message";
   /** Query string for search actions. */
   query?: string;
+  /** Text for new LinkedIn posts. */
+  postText?: string;
+  /** LinkedIn post URL for view/delete actions. */
+  postUrl?: string;
+  /** LinkedIn post activity ID (digits). */
+  postId?: string;
+  /** LinkedIn post URN (urn:li:activity:...). */
+  postUrn?: string;
+  /** Message text for LinkedIn messaging. */
+  messageText?: string;
+  /** Recipient profile URL for sending messages. */
+  recipientProfileUrl?: string;
+  /** LinkedIn messaging thread URL. */
+  threadUrl?: string;
+  /** Confirm deletion prompt when removing a post. */
+  confirmDelete?: boolean;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -623,6 +659,13 @@ export interface LinkedinToolOutput {
   success?: boolean;
   action?: string;
   query?: string;
+  postText?: string;
+  postUrl?: string;
+  postId?: string;
+  postUrn?: string;
+  messageText?: string;
+  recipientProfileUrl?: string;
+  threadUrl?: string;
   url?: string;
   title?: string;
   windowId?: string;
@@ -634,6 +677,7 @@ export interface LinkedinToolOutput {
   indexUri?: string;
   windowId?: string;
 };
+  data?: Record<string, string>;
   error?: string;
 }
 
@@ -884,6 +928,56 @@ export interface SpotifyToolOutput {
   error?: string;
 }
 
+export interface SunoToolInput {
+  /** Action to perform on Suno. */
+  action: "open" | "generate_song" | "list_songs" | "play_song";
+  /** Prompt or description for generating a song. */
+  prompt?: string;
+  /** Custom lyrics to use when generating a song. */
+  lyrics?: string;
+  /** Style or tags for the song (genre, mood, etc.). */
+  style?: string;
+  /** Optional song title. */
+  title?: string;
+  /** Whether to generate an instrumental track. */
+  instrumental?: boolean;
+  /** Suno song URL for play actions. */
+  songUrl?: string;
+  /** Suno song ID for play actions. */
+  songId?: string;
+  /** Reuse an existing browser window ID. */
+  windowId?: string;
+  /** Browser type override. */
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
+  /** Display number to open the browser on (0 = primary). */
+  displayNumber?: number;
+  /** Wait time after navigation. */
+  waitMs?: number;
+  /** Include desktop view index metadata in output. */
+  returnView?: boolean;
+}
+
+export interface SunoToolOutput {
+  success?: boolean;
+  action?: string;
+  prompt?: string;
+  songUrl?: string;
+  songId?: string;
+  url?: string;
+  title?: string;
+  windowId?: string;
+  appId?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+  view?: {
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
+  data?: Record<string, string>;
+  error?: string;
+}
+
 export interface WeatherToolInput {
   /** Action to perform on Weather.com. */
   action: "open" | "search";
@@ -1118,6 +1212,10 @@ export type CustomSmarttvCrunchyrollToolResponse = SmartTvCrunchyrollToolOutput;
 export type CustomSpotifyToolRequest = SpotifyToolInput;
 
 export type CustomSpotifyToolResponse = SpotifyToolOutput;
+
+export type CustomSunoToolRequest = SunoToolInput;
+
+export type CustomSunoToolResponse = SunoToolOutput;
 
 export type CustomWeatherToolRequest = WeatherToolInput;
 

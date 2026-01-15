@@ -12,7 +12,7 @@ const TEST_TIMEOUT_MS = 120000;
 
 const getToolResult = (result: any) => result.rawResult?._meta?.result ?? result.rawResult;
 
-describe('p1_system_get_learning_proposals (e2e)', () => {
+describe('p1_memory get_learning_proposals (e2e)', () => {
   const harness = new TestHarness();
   let serverAvailable = false;
   let testAgentId: string | null = null;
@@ -23,7 +23,7 @@ describe('p1_system_get_learning_proposals (e2e)', () => {
 
     const agent = await harness.createTestAgent({
       name: 'Learning Proposals Test Agent',
-      toolIds: ['p1_chat', 'p1_system_get_learning_proposals'],
+      toolIds: ['p1_chat', 'p1_memory'],
       hidden: true,
     });
     testAgentId = agent.id;
@@ -51,8 +51,8 @@ describe('p1_system_get_learning_proposals (e2e)', () => {
       expect(processResponse.ok).toBe(true);
 
       const proposalsResult = await harness.executeTool(
-        'p1_system_get_learning_proposals',
-        {},
+        'p1_memory',
+        { action: 'get_learning_proposals' },
         testAgentId
       );
 

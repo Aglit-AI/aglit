@@ -47,7 +47,7 @@ import {
   type TerminalSessionDescriptor,
   type TerminalStreamStatus,
 } from '../../components/terminal/InteractiveTerminal';
-import { systemTools } from '../../generated/tool-client';
+import { p1_profileTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
@@ -830,8 +830,8 @@ export function ContainersPage() {
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const result = await systemTools.terminalProfile(
-        { action: 'list' as const },
+      const result = await p1_profileTools.profile(
+        { profile: 'terminal', action: 'list' as const },
         'Loading terminal profiles'
       );
       if (!result.success || !result.data) {
@@ -879,12 +879,15 @@ export function ContainersPage() {
           throw new Error('Touch ID is required to create profiles.');
         }
       }
-      const result = await systemTools.terminalProfile(
+      const result = await p1_profileTools.profile(
         {
+          profile: 'terminal',
           action: 'create' as const,
-          name: candidateName,
-          description: '',
-          securitySettings: defaultSecurity,
+          args: {
+            name: candidateName,
+            description: '',
+            securitySettings: defaultSecurity,
+          },
         },
         'Quick creating terminal profile'
       );
@@ -916,13 +919,16 @@ export function ContainersPage() {
         return;
       }
     }
-    const result = await systemTools.terminalProfile(
+    const result = await p1_profileTools.profile(
       {
+        profile: 'terminal',
         action: 'create' as const,
-        name: body.name,
-        description: body.description,
-        securitySettings: body.settings?.securitySettings,
-        settings: body.settings,
+        args: {
+          name: body.name,
+          description: body.description,
+          securitySettings: body.settings?.securitySettings,
+          settings: body.settings,
+        },
       },
       'Creating terminal profile from wizard'
     );
@@ -976,8 +982,8 @@ export function ContainersPage() {
         markProfileLaunching(profileId, true);
 
         // Use the dedicated terminal profile launch tool
-        const result = await systemTools.terminalProfile(
-          { action: 'launch' as const, profileId },
+        const result = await p1_profileTools.profile(
+          { profile: 'terminal', action: 'launch' as const, args: { profileId } },
           'Launching terminal profile'
         );
 
@@ -1110,8 +1116,8 @@ export function ContainersPage() {
     }
 
     try {
-      const result = await systemTools.terminalProfile(
-        { action: 'delete', profileId },
+      const result = await p1_profileTools.profile(
+        { profile: 'terminal', action: 'delete', args: { profileId } },
         'Deleting terminal profile'
       );
       if (!result.success) {
@@ -1183,8 +1189,12 @@ export function ContainersPage() {
             throw new Error('Touch ID is required to save terminal security settings.');
           }
         }
-        const result = await systemTools.terminalProfile(
-          { action: 'update' as const, profileId, securitySettings: securityPayload },
+        const result = await p1_profileTools.profile(
+          {
+            profile: 'terminal',
+            action: 'update' as const,
+            args: { profileId, securitySettings: securityPayload },
+          },
           'Updating terminal profile security settings'
         );
 
@@ -1230,13 +1240,16 @@ export function ContainersPage() {
             throw new Error('Touch ID is required to save profiles.');
           }
         }
-        const result = await systemTools.terminalProfile(
+        const result = await p1_profileTools.profile(
           {
+            profile: 'terminal',
             action: 'update' as const,
-            profileId,
-            name: trimmedName,
-            description: trimmedDescription,
-            settings: { metadata },
+            args: {
+              profileId,
+              name: trimmedName,
+              description: trimmedDescription,
+              settings: { metadata },
+            },
           },
           'Updating terminal profile details'
         );
@@ -1542,13 +1555,16 @@ export function ContainersPage() {
       // Extract security settings for the tool API
       const { securitySettings, ...otherSettings } = clonedSettings;
 
-      const result = await systemTools.terminalProfile(
+      const result = await p1_profileTools.profile(
         {
+          profile: 'terminal',
           action: 'create' as const,
-          name: cloneName,
-          description: selectedProfile.description || '',
-          securitySettings,
-          settings: otherSettings,
+          args: {
+            name: cloneName,
+            description: selectedProfile.description || '',
+            securitySettings,
+            settings: otherSettings,
+          },
         },
         'Cloning terminal profile'
       );
@@ -1577,8 +1593,8 @@ export function ContainersPage() {
     try {
       setIsClosingAllContainers(true);
 
-      const response = await systemTools.terminalProfile(
-        { action: 'list_sessions' as const },
+      const response = await p1_profileTools.profile(
+        { profile: 'terminal', action: 'list_sessions' as const },
         'UI: List terminal sessions for closing all containers'
       );
 
@@ -1615,9 +1631,12 @@ export function ContainersPage() {
       let failures = 0;
       await Promise.all(
         Array.from(sessionIdsToClose).map(sessionId =>
-          systemTools
-            .terminalProfile({ action: 'close_session', sessionId }, 'UI: Close container session')
-            .catch(error => {
+          p1_profileTools
+            .profile(
+              { profile: 'terminal', action: 'close_session', args: { sessionId } },
+              'UI: Close container session'
+            )
+            .catch((error: unknown) => {
               failures += 1;
               console.error(`Failed to close container session ${sessionId}:`, error);
             })

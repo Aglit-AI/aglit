@@ -180,7 +180,7 @@ describe('Security Compliance Tests', () => {
 
   describe('Package Dependencies', () => {
     it('should have required CSRF dependencies', async () => {
-      const packagePath = path.join(__dirname, '../../../../package.json');
+      const packagePath = path.join(__dirname, '../../../package.json');
       const content = await fs.readFile(packagePath, 'utf-8');
       const packageJson = JSON.parse(content);
 

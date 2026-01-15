@@ -1,0 +1,126 @@
+# =============================================================================
+# System Tools - Office (Consolidated)
+# =============================================================================
+
+p1_office:
+  displayName: Office
+  description: "Create office content, run macOS app actions, and transcribe speech."
+  inputSchema:
+    type: object
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [tool, action]
+        properties:
+          tool:
+            type: string
+            enum: [slides, spreadsheets, plot]
+            description: "Office tool."
+          action:
+            type: string
+            description: "Tool action."
+          args:
+            type: object
+            description: "Tool-specific arguments."
+            additionalProperties: true
+      - type: object
+        additionalProperties: false
+        required: [tool, app, action]
+        properties:
+          tool:
+            type: string
+            const: app
+            description: "Run a macOS app action."
+          app:
+            type: string
+            enum: [calendar, reminders, notes, mail, contacts, photos, call]
+            description: "Target app."
+          action:
+            type: string
+            enum:
+              [
+                list,
+                list_all,
+                list_folders,
+                list_lists,
+                list_albums,
+                get_recent_photos,
+                get_photo_info,
+                search,
+                search_photos,
+                create,
+                create_list,
+                create_album,
+                update,
+                delete,
+                complete,
+                read,
+                send,
+                add_to_album,
+                export_photo,
+                get_details,
+                start,
+                view,
+                end
+              ]
+            description: "App action."
+          args:
+            type: object
+            description: "App-specific arguments."
+            additionalProperties: true
+      - type: object
+        additionalProperties: false
+        required: [tool, action]
+        properties:
+          tool:
+            type: string
+            const: transcribe
+            description: "Transcribe audio to text."
+          action:
+            type: string
+            enum: [ file, start, stop, status ]
+            description: "Transcription mode/action."
+          app:
+            type: string
+            description: "For action='start': App to capture audio."
+          audio_path:
+            type: string
+            description: "For file mode: Path to the."
+          model:
+            type: string
+            enum: [ tiny, base, small, medium, large-v2, large-v3, turbo ]
+            default: base
+            description: "Whisper model to use."
+          language:
+            type: string
+            description: "Language code."
+          diarize:
+            type: boolean
+            default: false
+            description: "For file mode: Enable speaker diarization."
+          num_speakers:
+            type: integer
+            minimum: 1
+            maximum: 20
+            description: "Hint for the expected number of."
+          word_timestamps:
+            type: boolean
+            default: false
+            description: "Include word-level timestamps in the output."
+          live_stream:
+            type: boolean
+            default: false
+            description: "Enable live streaming of transcription results."
+  outputSchema:
+    type: object
+    additionalProperties: true
+    properties:
+      success:
+        type: boolean
+        description: "Whether it succeeded."
+      result:
+        description: "Tool response."
+      error:
+        type: string
+        description: "Error message."
+    required: [success]

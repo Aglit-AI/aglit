@@ -1,0 +1,306 @@
+/**
+ * mcp-sse-router.ts
+ *
+ * SSE-based MCP server endpoint for persistent connections.
+ * This allows Gemini CLI to connect via HTTP/SSE instead of spawning
+ * a new stdio subprocess for each message, reducing TTFT significantly.
+ *
+ * Usage:
+ * 1. Start desktop app with dev server
+ * 2. Configure Gemini to use SSE transport:
+ *    gemini mcp add aglit http://localhost:49217/mcp/sse --transport sse --trust
+ */
+
+import { Router, Request, Response } from 'express';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
+import {
+  ListToolsRequestSchema,
+  CallToolRequestSchema,
+  ListResourcesRequestSchema,
+  ReadResourceRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
+import { container } from 'tsyringe';
+
+import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { AgentManagementService } from '../services/agent/agent-management-service';
+import { executeTool } from '@aglit-ai/sdk';
+import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext } from '@aglit-ai/types';
+
+const router = Router();
+
+// Store active SSE transports by session ID
+const activeTransports = new Map<string, SSEServerTransport>();
+const activeServers = new Map<string, Server>();
+
+// Tool alias mapping (same as stdio server)
+const toolAliasToOriginal = new Map<string, string>();
+const originalToAlias = new Map<string, string>();
+
+function sanitizeToolName(name: string): string {
+  // Replace invalid characters with underscores
+  return name.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function registerToolAlias(originalName: string): string {
+  const sanitized = sanitizeToolName(originalName);
+  if (sanitized !== originalName) {
+    toolAliasToOriginal.set(sanitized, originalName);
+    originalToAlias.set(originalName, sanitized);
+  }
+  return sanitized;
+}
+
+function resolveOriginalToolName(aliasOrOriginal: string): string {
+  return toolAliasToOriginal.get(aliasOrOriginal) || aliasOrOriginal;
+}
+
+/**
+ * Setup MCP handlers for a server instance.
+ */
+function setupMCPHandlers(
+  server: Server,
+  agentId: string,
+  sessionId: string,
+  toolsProviderService: ToolsProviderService,
+  agentManagementService: AgentManagementService
+) {
+  const toolRequiresApprovalMap = new Map<string, boolean>();
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    console.log(`[MCP-SSE] ListTools for agent: ${agentId}, session: ${sessionId}`);
+
+    try {
+      // Get agent configuration
+      const agent = await agentManagementService.getAgent(agentId);
+      if (!agent) {
+        throw new Error(`Agent not found: ${agentId}`);
+      }
+
+      // Get tool IDs from agent config
+      const agentToolIds = agent.toolIds || [];
+      const toolIdSet = new Set<string>([...agentToolIds, ...ALWAYS_ENABLED_TOOL_IDS]);
+      const toolContexts: Partial<Record<string, Partial<AgentToolContext>>> =
+        agent.toolIdToAgentSpecificToolContext || {};
+
+      // Filter out remote_mcp_only tools
+      const toolIds = Array.from(toolIdSet).filter(id => {
+        const ctx = toolContexts[id];
+        return ctx?.remote_mcp_only !== true;
+      });
+
+      console.log(`[MCP-SSE] Agent has ${toolIds.length} tools`);
+
+      // Fetch tool metadata
+      const allTools = await toolsProviderService.getAllProviderTools();
+      const toolIdLookup = new Set(toolIds);
+
+      const tools = toolIds.map((stableId: string) => {
+        const context: Partial<AgentToolContext> = toolContexts[stableId] || {};
+        const toolMetadata = allTools.find((t: any) => {
+          if (t.id === stableId || t.name === stableId) return true;
+          if (t.name?.endsWith(`_${stableId}`)) return true;
+          return false;
+        });
+
+        const fullToolName = toolMetadata?.name || stableId;
+        const sanitizedName = registerToolAlias(fullToolName);
+        const requiresApprovalFlag = context?.requires_approval === true;
+        toolRequiresApprovalMap.set(sanitizedName, requiresApprovalFlag);
+
+        const fallbackDescription =
+          context.customDescription || toolMetadata?.description || `Tool: ${fullToolName}`;
+        const decoratedDescription = requiresApprovalFlag
+          ? `${fallbackDescription}\n\n⚠️ This tool requires manual approval before it will run.`
+          : fallbackDescription;
+
+        return {
+          name: sanitizedName,
+          description: decoratedDescription,
+          inputSchema: toolMetadata?.inputSchema || { type: 'object', properties: {} },
+        };
+      });
+
+      console.log(`[MCP-SSE] Returning ${tools.length} tools`);
+      return { tools };
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      console.error(`[MCP-SSE] Failed to fetch tools: ${errorMsg}`);
+      throw new Error(`Failed to fetch tools: ${errorMsg}`);
+    }
+  });
+
+  server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
+    try {
+      const aliasName = request.params.name;
+      const toolId = resolveOriginalToolName(aliasName);
+      const args = request.params.arguments || {};
+
+      console.log(`[MCP-SSE] Executing tool: ${toolId} for session: ${sessionId}`);
+
+      // Execute tool via the SDK
+      const { data: response } = await executeTool({
+        agentId,
+        timeoutMs: 2147483647,
+        request: {
+          jsonrpc: '2.0',
+          id: '1',
+          params: {
+            name: toolId,
+            arguments: {
+              ...args,
+              x_aglit_tool_reason: args.x_aglit_tool_reason || `MCP-SSE: Execute ${toolId}`,
+            },
+          },
+          context: {
+            sessionId,
+            agentId,
+          },
+          _meta: {
+            userId: '3p-integration',
+            sessionId,
+            conversationSessionId: sessionId,
+          },
+        },
+      });
+
+      console.log(`[MCP-SSE] Tool execution completed: ${toolId}`);
+      return response?.result ?? { content: [{ type: 'text', text: 'Tool executed successfully' }] };
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      console.error(`[MCP-SSE] Tool execution failed: ${errorMsg}`);
+      return {
+        content: [{ type: 'text', text: `Tool execution failed: ${errorMsg}` }],
+        isError: true,
+      };
+    }
+  });
+
+  server.setRequestHandler(ListResourcesRequestSchema, async () => {
+    return { resources: [] };
+  });
+
+  server.setRequestHandler(ReadResourceRequestSchema, async () => {
+    throw new Error('Resource reading not implemented');
+  });
+}
+
+/**
+ * GET /mcp/sse - Establish SSE connection
+ * Query params:
+ *   - agentId: The agent ID to use
+ *   - sessionId: Optional session ID (generated if not provided)
+ */
+router.get('/sse', async (req: Request, res: Response) => {
+  const agentId = (req.query.agentId as string) || 'root-agent';
+
+  console.log(`[MCP-SSE] New SSE connection for agent: ${agentId}`);
+
+  try {
+    // Create SSE transport - it generates its own sessionId
+    const transport = new SSEServerTransport('/mcp/message', res);
+    // Use the transport's sessionId (this is what it sends in the endpoint event)
+    const sessionId = transport.sessionId;
+    activeTransports.set(sessionId, transport);
+    console.log(`[MCP-SSE] Transport created with session: ${sessionId}`);
+
+    // Create MCP server
+    const server = new Server(
+      {
+        name: `aglit-mcp-sse-${agentId}`,
+        version: '1.0.0',
+      },
+      {
+        capabilities: {
+          tools: {},
+          resources: {},
+        },
+      }
+    );
+
+    // Get services
+    const toolsProviderService = container.resolve(ToolsProviderService);
+    const agentManagementService = container.resolve(AgentManagementService);
+
+    // Setup handlers
+    setupMCPHandlers(server, agentId, sessionId, toolsProviderService, agentManagementService);
+
+    // Connect server to transport
+    await server.connect(transport);
+    activeServers.set(sessionId, server);
+
+    console.log(`[MCP-SSE] SSE connection established for session: ${sessionId}`);
+
+    // Handle connection close
+    res.on('close', () => {
+      console.log(`[MCP-SSE] SSE connection closed for session: ${sessionId}`);
+      activeTransports.delete(sessionId);
+      activeServers.delete(sessionId);
+      server.close().catch(console.error);
+    });
+  } catch (error) {
+    console.error(`[MCP-SSE] Failed to establish SSE connection:`, error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to establish SSE connection' });
+    }
+  }
+});
+
+/**
+ * POST /mcp/message - Receive messages from client
+ * Query params:
+ *   - sessionId: The session ID for this connection
+ */
+router.post('/message', async (req: Request, res: Response) => {
+  const sessionId = req.query.sessionId as string;
+
+  if (!sessionId) {
+    res.status(400).json({ error: 'Missing sessionId query parameter' });
+    return;
+  }
+
+  const transport = activeTransports.get(sessionId);
+  if (!transport) {
+    res.status(404).json({ error: `No active session found for sessionId: ${sessionId}` });
+    return;
+  }
+
+  try {
+    await transport.handlePostMessage(req, res, req.body);
+  } catch (error) {
+    console.error(`[MCP-SSE] Failed to handle message:`, error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to handle message' });
+    }
+  }
+});
+
+/**
+ * GET /mcp/health - Health check endpoint
+ */
+router.get('/health', (_req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    activeSessions: activeTransports.size,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+/**
+ * GET /mcp/sessions - List active sessions
+ */
+router.get('/sessions', (_req: Request, res: Response) => {
+  res.json({
+    sessions: Array.from(activeTransports.keys()),
+    count: activeTransports.size,
+  });
+});
+
+export default router;
+
+/**
+ * Factory function for consistent router creation pattern.
+ */
+export function createMcpSseRouter(): Router {
+  return router;
+}

@@ -36,11 +36,12 @@ import {
   normalizeProviderInput,
 } from '@aglit-ai/types';
 import { chatAPI } from '../../../api/chat-api';
-import { systemTools } from '../../../generated/tool-client';
+import { p1_chatTools, p1_todoTools } from '../../../generated/tool-client';
 import { typedApi } from '../../../api/desktop-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
+import { getRandomFillerPhrase } from '../voice/useSpeechQueue';
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useToast } from '../../../hooks/useToast';
@@ -1522,6 +1523,37 @@ export function useChatDialogController({
   // Buffer for throttled streaming output updates (reduces UI flashing)
   const streamingBufferRef = useRef('');
   const streamingThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Filler phrase timer - shows filler text after 4 seconds if no streaming text
+  const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const FILLER_DELAY_MS = 4000;
+
+  // Effect to manage filler phrase timer
+  useEffect(() => {
+    // Clear existing timer
+    if (fillerTimerRef.current) {
+      clearTimeout(fillerTimerRef.current);
+      fillerTimerRef.current = null;
+    }
+
+    // Start timer if loading and no streaming output yet
+    if (loading && !streamingOutput && !streamingBufferRef.current) {
+      fillerTimerRef.current = setTimeout(() => {
+        // Only set filler if still no streaming output
+        if (!streamingBufferRef.current) {
+          setStreamingOutput(getRandomFillerPhrase());
+        }
+      }, FILLER_DELAY_MS);
+    }
+
+    return () => {
+      if (fillerTimerRef.current) {
+        clearTimeout(fillerTimerRef.current);
+        fillerTimerRef.current = null;
+      }
+    };
+  }, [loading, streamingOutput]);
+
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   // Track local abort state to immediately suppress active UI when stop is pressed
   // This avoids the flash where store hasn't updated yet but local state has
@@ -1656,7 +1688,7 @@ export function useChatDialogController({
 
       // Use p1_todo tool to load todos (HTTP route was removed)
       try {
-        const result = await systemTools.todo({ action: 'view' }, 'UI: Load session todos', {
+        const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
           agentId,
           sessionId: activeSessionId,
           source: 'user',
@@ -2638,7 +2670,7 @@ export function useChatDialogController({
 
       try {
         // Use p1_system_chat tool with 'get' action (HTTP route was removed)
-        const result = await systemTools.chat(
+        const result = await p1_chatTools.chat(
           { action: 'get', sessionId: targetSessionId, agentId },
           'UI: Hydrate session history'
         );
@@ -5038,7 +5070,7 @@ export function useChatDialogController({
     try {
       // Use the p1_chat tool with queue_message action to queue message
       // for injection into the next tool response as x_aglit_user_msg
-      const result = await systemTools.chat(
+      const result = await p1_chatTools.chat(
         { action: 'queue_message', session_id: activeSessionId, message: trimmed },
         'User queuing message for next tool response'
       );
@@ -5070,7 +5102,7 @@ export function useChatDialogController({
     }
 
     try {
-      const result = await systemTools.chat(
+      const result = await p1_chatTools.chat(
         { action: 'queue_message', session_id: activeSessionId, message: trimmed },
         'User queuing message for next tool response'
       );

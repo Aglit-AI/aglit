@@ -6,7 +6,7 @@ import {
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
 } from '../../../config/api';
-import { terminalTools } from '../../../generated/tool-client';
+import { p1_terminalTools } from '../../../generated/tool-client';
 import {
   decryptPayload,
   isEncryptedEnvelope,
@@ -483,7 +483,7 @@ export function useTerminalStream({
         return;
       }
 
-      void terminalTools
+      void p1_terminalTools
         .terminal(
           {
             action: 'type',

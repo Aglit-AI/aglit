@@ -24,6 +24,8 @@ interface DialogProps {
   contentClassName?: string;
   overlayPaddingClassName?: string;
   zIndex?: number;
+  /** Offset from top of viewport (e.g., to position below a header). Use CSS value like '64px' or '4rem' */
+  topOffset?: string;
 }
 
 export const Dialog = memo(function Dialog({
@@ -42,6 +44,7 @@ export const Dialog = memo(function Dialog({
   contentClassName,
   overlayPaddingClassName,
   zIndex = 100002,
+  topOffset,
 }: DialogProps) {
   const { t } = useTypedTranslation();
   useEscapeToClose(isOpen, onClose, zIndex);
@@ -116,15 +119,15 @@ export const Dialog = memo(function Dialog({
 
   const dialogContent = (
     <div
-      className={`fixed inset-0 flex items-center justify-center ${overlayPadding} animate-fade-in-up ${overlayClassName ?? overlayBaseClasses}`}
-      style={{ zIndex }}
+      className={`fixed inset-0 flex items-center justify-center ${overlayPadding} animate-fade-in-up ${overlayBaseClasses} ${overlayClassName ?? ''}`}
+      style={{ zIndex, top: topOffset ?? 0 }}
     >
       {/* Close button floating on backdrop (top right of viewport) */}
       {showCloseButton && (
         <button
           type="button"
           onClick={onClose}
-          className="fixed top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))] p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50"
+          className="fixed top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))] p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50 pointer-events-auto"
           style={{ zIndex: zIndex + 1 }}
           aria-label={t('dialogs.closeDialog')}
         >
@@ -133,7 +136,7 @@ export const Dialog = memo(function Dialog({
       )}
 
       <div
-        className={`relative w-full max-h-[96vh] sm:max-h-[94vh] flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''}`.trim()}
+        className={`relative w-full max-h-[96vh] sm:max-h-[94vh] flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''} pointer-events-auto`.trim()}
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}

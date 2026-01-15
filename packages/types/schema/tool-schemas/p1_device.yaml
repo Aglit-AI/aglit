@@ -1,0 +1,36 @@
+# =============================================================================
+# System Tools - Device (Consolidated)
+# =============================================================================
+
+p1_device:
+  displayName: Device
+  description: "Control smart home, TVs, and printers."
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [device, action]
+    properties:
+      device:
+        type: string
+        enum: [smart_home, tv, printers]
+        description: "Device type."
+      action:
+        type: string
+        description: "Device action."
+      args:
+        type: object
+        description: "Device-specific arguments."
+        additionalProperties: true
+  outputSchema:
+    type: object
+    additionalProperties: true
+    properties:
+      success:
+        type: boolean
+        description: "Whether it succeeded."
+      result:
+        description: "Tool response."
+      error:
+        type: string
+        description: "Error message."
+    required: [success]

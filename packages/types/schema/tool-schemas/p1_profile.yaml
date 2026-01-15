@@ -1,0 +1,36 @@
+# =============================================================================
+# System Tools - Profiles (Consolidated)
+# =============================================================================
+
+p1_profile:
+  displayName: Profile
+  description: "Manage browser/terminal/desktop profiles."
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [profile, action]
+    properties:
+      profile:
+        type: string
+        enum: [browser, terminal, desktop]
+        description: "Profile type."
+      action:
+        type: string
+        description: "Profile action."
+      args:
+        type: object
+        description: "Profile-specific arguments."
+        additionalProperties: true
+  outputSchema:
+    type: object
+    additionalProperties: true
+    properties:
+      success:
+        type: boolean
+        description: "Whether it succeeded."
+      result:
+        description: "Tool response."
+      error:
+        type: string
+        description: "Error message."
+    required: [success]

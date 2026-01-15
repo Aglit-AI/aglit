@@ -1,4 +1,4 @@
-import type { ChatDialogMode } from '@/components/chat/dialog/types';
+import type { ChatUIMode } from '@/components/chat/dialog/types';
 import { getAssetPath } from '@/utils/assets';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -41,7 +41,7 @@ interface ConnectorsTabProps {
   onLaunchAgent: (
     agentId: string,
     message?: string,
-    mode?: ChatDialogMode,
+    mode?: ChatUIMode,
     windowed?: boolean
   ) => void;
 }

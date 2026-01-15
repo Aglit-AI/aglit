@@ -45,11 +45,11 @@ const pendingRequests = new Map<
  */
 export class CallTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_app_call';
+    return 'office_app_call';
   }
 
   get name(): string {
-    return 'p1_app_call';
+    return 'office_app_call';
   }
 
   get displayName(): string {

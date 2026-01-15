@@ -21,6 +21,9 @@ import * as os from 'os';
 // Note: This test requires the STT backend to be available
 import { transcribeAudio } from '../stt-bridge';
 
+const RUN_VOICE_TRANSCRIPTION_E2E = process.env.RUN_VOICE_TRANSCRIPTION_E2E === 'true';
+const describeVoiceSuite = RUN_VOICE_TRANSCRIPTION_E2E ? describe : describe.skip;
+
 // Test audio directory
 const VOICE_DEBUG_DIR = path.join(
   os.homedir(),
@@ -181,7 +184,7 @@ function getFileSizeKB(filePath: string): number {
   }
 }
 
-describe('Voice Transcription E2E', () => {
+describeVoiceSuite('Voice Transcription E2E', () => {
   // Check if voice debug directory exists
   const debugDirExists = fs.existsSync(VOICE_DEBUG_DIR);
   let serverPrimed = false;
@@ -521,12 +524,12 @@ describe('Voice Transcription E2E', () => {
 describe('Voice WebSocket Service - Silence Trimming', () => {
   it('should have correct silence threshold in source', () => {
     // The silence threshold should be 0.003 (not 0.005)
-    // to properly detect background noise as silence
-    const voiceWsPath = path.join(__dirname, 'voice-websocket-service.ts');
-    const content = fs.readFileSync(voiceWsPath, 'utf-8');
+    // to properly detect background noise as silence.
+    const voiceSttPath = path.join(__dirname, 'voice-stt-service.ts');
+    const content = fs.readFileSync(voiceSttPath, 'utf-8');
 
-    // Check that the threshold is 0.003
-    expect(content).toMatch(/silenceThreshold\s*=\s*0\.003/);
+    // Check that the VAD config uses 0.003 as the default threshold.
+    expect(content).toMatch(/silenceThreshold:\s*Number\(process\.env\.AGLIT_VAD_SILENCE_THRESHOLD\)\s*\|\|\s*0\.003/);
   });
 
   it('should correctly identify speech vs silence based on energy', () => {

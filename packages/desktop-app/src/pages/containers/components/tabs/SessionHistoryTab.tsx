@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Terminal, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import { systemTools } from '../../../../generated/tool-client';
+import { p1_profileTools } from '../../../../generated/tool-client';
 
 interface ContainerProfile {
   id: string;
@@ -73,8 +73,12 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
 
         // Get container session data from the terminal service using tools API
         try {
-          const result = await systemTools.terminalProfile(
-            { action: 'get_sessions' as const, profileId: item.id },
+          const result = await p1_profileTools.profile(
+            {
+              profile: 'terminal',
+              action: 'get_sessions' as const,
+              args: { profileId: item.id },
+            },
             'UI: Get terminal profile sessions for history tab'
           );
 
@@ -216,8 +220,8 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       });
 
       try {
-        await systemTools.terminalProfile(
-          { action: 'close_session', sessionId },
+        await p1_profileTools.profile(
+          { profile: 'terminal', action: 'close_session', args: { sessionId } },
           'UI: Close terminal session from session history'
         );
         await loadSessionHistory({ silent: true });
@@ -250,9 +254,12 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
     try {
       await Promise.all(
         sessionIds.map(sessionId =>
-          systemTools
-            .terminalProfile({ action: 'close_session', sessionId }, 'UI: Close terminal session from close all')
-            .catch(error => {
+          p1_profileTools
+            .profile(
+              { profile: 'terminal', action: 'close_session', args: { sessionId } },
+              'UI: Close terminal session from close all'
+            )
+            .catch((error: unknown) => {
               console.error(`Failed to close container session ${sessionId}:`, error);
             })
         )

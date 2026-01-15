@@ -1,9 +1,9 @@
-import { CallToolResult, getToolSchema, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
-// All valid actions for p1_system_desktop_app_profile
+// All valid actions for desktop app profile operations
 type DesktopAppProfileAction =
   | 'list'
   | 'get'
@@ -40,11 +40,11 @@ export class DesktopAppProfileTool extends BaseAgentBuilderTool {
   private profileService?: DesktopAppProfileService;
 
   get id(): string {
-    return 'p1_desktop_profile';
+    return 'internal_profile_desktop';
   }
 
   get name(): string {
-    return 'p1_desktop_profile';
+    return 'internal_profile_desktop';
   }
 
   get displayName(): string {
@@ -52,16 +52,15 @@ export class DesktopAppProfileTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Unified desktop app profile management. Use action parameter to list, get, create, update, delete profiles, and manage resources.';
+    return 'Unified desktop app profile management. Use action to list, get, create, update, delete profiles, and manage resources.';
   }
 
   get inputSchema(): ExtendedJSONSchema {
-    const schema = getToolSchema('p1_desktop_profile')?.inputSchema;
-    return schema ?? { type: 'object', properties: {}, required: [] };
+    return { type: 'object', properties: {}, required: [] };
   }
 
   get outputSchema(): ExtendedJSONSchema | undefined {
-    return getToolSchema('p1_desktop_profile')?.outputSchema ?? undefined;
+    return undefined;
   }
 
   get autoExecute(): string[] {

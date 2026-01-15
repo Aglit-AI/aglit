@@ -4,23 +4,23 @@ This directory contains **SOURCE FILES** that define input/output schemas for fi
 
 ## File Organization
 
-Each YAML file defines schemas for tools from a specific provider:
+Each YAML file defines exactly one first-party tool schema (1:1 with tool IDs):
 
-| File | Provider | Description |
-|------|----------|-------------|
-| `terminal.yaml` | p1_terminal | Terminal session tools |
-| `browser.yaml` | p1_browser | Browser automation tools |
-| `desktop.yaml` | p1_desktop | Desktop automation tools |
-| `file.yaml` | p1_file | File operation tools |
-| `system.yaml` | p1_system | System-level tools |
-| `app.yaml` | p1_app | macOS app automation tools |
+| File | Tool ID | Description |
+|------|---------|-------------|
+| `p1_terminal.yaml` | p1_terminal | Terminal session tools |
+| `p1_browser.yaml` | p1_browser | Browser automation tools |
+| `p1_desktop.yaml` | p1_desktop | Desktop automation tools |
+| `p1_file.yaml` | p1_file | File operation tools |
+| `p1_system.yaml` | p1_system | Core system actions |
+| `p1_office.yaml` | p1_office | Office content + macOS app actions + transcription |
 
 ## Action-Based Tool Convention
 
 Tools are consolidated using **action-based discriminated unions**. Instead of many separate tools, we use one tool per domain with an `action` parameter:
 
 ```yaml
-p1_file_session:
+p1_file:
   inputSchema:
     type: object
     oneOf:
@@ -53,11 +53,11 @@ p1_file_session:
 
 | Consolidated Tool | Replaces | Actions |
 |------------------|----------|---------|
-| `p1_file_session` | p1_file_view, p1_file_write, etc. | view, write, update, delete, search, annotate |
-| `p1_system_core` | p1_system_speak, p1_system_wait, p1_system_finalize_message | speak, wait, finalize |
-| `p1_system_tool` | p1_system_execute_tool, p1_system_list_tools, etc. | execute, list, list_names, approval |
-| `p1_system_agent` | p1_system_create_agent, p1_system_list_agents, etc. | create, list, get, update, delete, preview |
-| `p1_browser_session` | (browser tools) | open, navigate, click, type, etc. |
+| `p1_file` | p1_file_view, p1_file_write, etc. | view, write, update, delete, search, annotate |
+| `p1_system` | p1_system_speak, p1_system_wait, p1_system_finalize_message | speak, wait, finalize |
+| `p1_tool` | p1_system_execute_tool, p1_system_list_tools, etc. | execute, list, list_names, approval |
+| `p1_agent` | p1_system_create_agent, p1_system_list_agents, etc. | create, list, get, update, delete, preview |
+| `p1_browser` | browser tools | navigate, execute_javascript, list_tabs, open_tab, etc. |
 
 ### Removed Tools
 

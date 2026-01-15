@@ -25,7 +25,7 @@ import {
   TabConfig,
 } from '../../components/layouts';
 import { SessionHistoryTab } from '../../components/shared/SessionHistoryTab';
-import { systemTools } from '../../generated/tool-client';
+import { p1_profileTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { AppAccessSettingsTab } from './components/tabs/AppAccessSettingsTab';
@@ -81,8 +81,8 @@ export function AppsPage() {
     try {
       setLoading(true);
 
-      const result = await systemTools.desktopProfile(
-        { action: 'list' as const },
+      const result = await p1_profileTools.profile(
+        { profile: 'desktop', action: 'list' as const },
         'Loading desktop app profiles'
       );
 
@@ -205,8 +205,12 @@ export function AppsPage() {
 
     try {
       setIsDeleting(true);
-      const result = await systemTools.desktopProfile(
-        { action: 'delete', profileId: selectedProfile.id },
+      const result = await p1_profileTools.profile(
+        {
+          profile: 'desktop',
+          action: 'delete',
+          args: { profileId: selectedProfile.id },
+        },
         'Deleting desktop app profile'
       );
 
@@ -249,12 +253,15 @@ export function AppsPage() {
           throw new Error('Touch ID is required to create profiles.');
         }
       }
-      const result = await systemTools.desktopProfile(
+      const result = await p1_profileTools.profile(
         {
+          profile: 'desktop',
           action: 'create',
-          name: newProfileName.trim(),
-          description: newProfileDescription.trim(),
-          allowedAppIds,
+          args: {
+            name: newProfileName.trim(),
+            description: newProfileDescription.trim(),
+            allowedAppIds,
+          },
         },
         'Creating desktop app profile'
       );
@@ -288,17 +295,20 @@ export function AppsPage() {
           throw new Error('Touch ID is required to save profiles.');
         }
       }
-      const result = await systemTools.desktopProfile(
+      const result = await p1_profileTools.profile(
         {
+          profile: 'desktop',
           action: 'update',
-          profileId,
-          name: details.name,
-          description: details.description,
-          settings: {
-            ...(selectedProfile?.settings || {}),
-            metadata: {
-              ...(selectedProfile?.settings?.metadata || {}),
-              categories: details.categories,
+          args: {
+            profileId,
+            name: details.name,
+            description: details.description,
+            settings: {
+              ...(selectedProfile?.settings || {}),
+              metadata: {
+                ...(selectedProfile?.settings?.metadata || {}),
+                categories: details.categories,
+              },
             },
           },
         },
@@ -320,8 +330,12 @@ export function AppsPage() {
 
       if (selectedProfileId) {
         // Close app resources for the selected profile
-        const result = await systemTools.desktopProfile(
-          { action: 'close_resources', profileId: selectedProfileId },
+        const result = await p1_profileTools.profile(
+          {
+            profile: 'desktop',
+            action: 'close_resources',
+            args: { profileId: selectedProfileId },
+          },
           'Closing desktop app profile resources'
         );
         if (!result.success) {
@@ -330,9 +344,13 @@ export function AppsPage() {
       } else {
         // Close resources for all profiles
         for (const profile of profiles) {
-          await systemTools
-            .desktopProfile(
-              { action: 'close_resources', profileId: profile.id },
+          await p1_profileTools
+            .profile(
+              {
+                profile: 'desktop',
+                action: 'close_resources',
+                args: { profileId: profile.id },
+              },
               'Closing desktop app profile resources'
             )
             .catch((error: unknown) => {

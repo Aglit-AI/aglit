@@ -5,7 +5,7 @@ import { Clock, Earth as Globe, PlayCircle, Timer, X } from 'lucide-react';
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Dialog } from '../../../../components/Dialog';
 import { SecureImage } from '../../../../components/shared/SecureMedia';
-import { systemTools } from '../../../../generated/tool-client';
+import { p1_profileTools } from '../../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../../utils/sessionAssetUtils';
 
 interface BrowserProfile {
@@ -151,8 +151,12 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
 
         // Get browser session data using tools API
         try {
-          const result = await systemTools.browserProfile(
-            { action: 'get_sessions' as const, profileId: item.id },
+          const result = await p1_profileTools.profile(
+            {
+              profile: 'browser',
+              action: 'get_sessions' as const,
+              args: { profileId: item.id },
+            },
             'UI: Get browser profile sessions for history tab'
           );
 
@@ -298,8 +302,8 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
       console.log(`Closing all browser sessions for profile ${item.id}...`);
 
       // Close browser resources for this profile using tools API
-      await systemTools.browserProfile(
-        { action: 'close_resources', profileId: item.id },
+      await p1_profileTools.profile(
+        { profile: 'browser', action: 'close_resources', args: { profileId: item.id } },
         'UI: Close all browser profile resources'
       );
 

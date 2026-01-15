@@ -7,6 +7,7 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
+import { Download, Trash2, X } from 'lucide-react';
 
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { buildSessionExportData, downloadJson } from '../../../utils/downloadUtils';
@@ -158,10 +159,43 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   );
 
   const customHeader = (
-    <div className="flex items-center px-3 sm:px-4 py-2.5 sm:py-3 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
-      <h2 className="text-sm sm:text-base font-semibold bg-gradient-to-r from-blue-300 to-cyan-300 bg-clip-text text-transparent">
+    <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-800/60 border-b border-slate-700/40 flex-shrink-0">
+      <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">
         {t('common.sessionSettings.title')}
       </h2>
+      <div className="flex items-center gap-1">
+        {hasExportData && (
+          <button
+            type="button"
+            onClick={handleDownloadExport}
+            className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors"
+            aria-label={t('common.sessionSettings.download')}
+            title={t('common.sessionSettings.download')}
+          >
+            <Download size={14} />
+          </button>
+        )}
+        {onDeleteChat && (
+          <button
+            type="button"
+            onClick={onDeleteChat}
+            disabled={deleteDisabled}
+            className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
+            aria-label={t('common.sessionSettings.delete')}
+            title={t('common.sessionSettings.delete')}
+          >
+            <Trash2 size={14} />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={handleDialogClose}
+          className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors"
+          aria-label={t('dialogs.closeDialog')}
+        >
+          <X size={14} />
+        </button>
+      </div>
     </div>
   );
 
@@ -172,6 +206,11 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
       headerContent={customHeader}
       maxWidth="3xl"
       zIndex={100015}
+      showCloseButton={false}
+      variant="floating-window"
+      overlayClassName="pointer-events-none"
+      contentClassName="pointer-events-auto px-3 sm:px-4 py-3 sm:py-4"
+      topOffset="80px"
     >
       <div className="space-y-3 text-xs sm:text-sm">
         <div className="overflow-x-auto -mx-3 sm:-mx-6 px-3 sm:px-6">

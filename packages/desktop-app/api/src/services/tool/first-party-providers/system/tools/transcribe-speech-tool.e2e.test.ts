@@ -2,7 +2,7 @@
  * E2E Test for TranscribeSpeechTool
  *
  * This test uses Piper TTS to generate audio, then transcribes it using
- * the p1_system_transcribe_speech tool.
+ * the p1_office tool with tool=transcribe.
  *
  * Prerequisites:
  *   - Piper TTS environment: node scripts/setup-python-deps.js --env piper-tts
@@ -130,6 +130,21 @@ describe('TranscribeSpeechTool E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   const tempFiles: string[] = [];
+  const executeTranscribe = (
+    args: Record<string, any>,
+    agentIdOrOptions?: string | { timeout?: number },
+    options?: { timeout?: number }
+  ) => {
+    const agentId = typeof agentIdOrOptions === 'string' ? agentIdOrOptions : 'root-agent';
+    const resolvedOptions = typeof agentIdOrOptions === 'string' ? options : agentIdOrOptions;
+    const { action = 'file', ...rest } = args;
+    return harness.executeTool(
+      'p1_office',
+      { tool: 'transcribe', action, ...rest },
+      agentId,
+      resolvedOptions
+    );
+  };
 
   beforeAll(async () => {
     harness = new TestHarness();
@@ -180,8 +195,7 @@ describe('TranscribeSpeechTool E2E', () => {
         expect(fs.existsSync(speakResult.outputPath)).toBe(true);
 
         // Step 2: Transcribe using the tool
-        const result = await harness.executeTool(
-          'p1_system_transcribe_speech',
+        const result = await executeTranscribe(
           {
             audio_path: speakResult.outputPath,
             model: 'base',
@@ -228,8 +242,7 @@ describe('TranscribeSpeechTool E2E', () => {
 
         expect(speakResult.error).toBeUndefined();
 
-        const result = await harness.executeTool(
-          'p1_system_transcribe_speech',
+        const result = await executeTranscribe(
           {
             audio_path: speakResult.outputPath,
             model: 'base',
@@ -260,8 +273,7 @@ describe('TranscribeSpeechTool E2E', () => {
 
         expect(speakResult.error).toBeUndefined();
 
-        const result = await harness.executeTool(
-          'p1_system_transcribe_speech',
+        const result = await executeTranscribe(
           {
             audio_path: speakResult.outputPath,
             model: 'base',
@@ -291,8 +303,7 @@ describe('TranscribeSpeechTool E2E', () => {
           throw new Error('Server not available. Start with "pnpm run dev".');
         }
 
-        const result = await harness.executeTool(
-          'p1_system_transcribe_speech',
+        const result = await executeTranscribe(
           {
             audio_path: '/nonexistent/path/to/audio.wav',
             model: 'base',
@@ -366,8 +377,7 @@ describe('TranscribeSpeechTool E2E', () => {
           await concatenateWavFiles(audioFiles, combinedPath);
 
           // Transcribe with diarization
-          const result = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const result = await executeTranscribe(
             {
               audio_path: combinedPath,
               model: 'base',
@@ -494,8 +504,7 @@ describe('TranscribeSpeechTool E2E', () => {
 
           // Step 1: Start recording
           console.log('\n--- Starting Live Recording Test ---');
-          const startResult = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const startResult = await executeTranscribe(
             {
               action: 'start',
               num_speakers: 2,
@@ -511,8 +520,7 @@ describe('TranscribeSpeechTool E2E', () => {
           console.log(`Recording started: session=${startMeta?.sessionId}`);
 
           // Step 2: Check status
-          const statusResult = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const statusResult = await executeTranscribe(
             { action: 'status' },
             'root-agent',
             { timeout: 10000 }
@@ -529,8 +537,7 @@ describe('TranscribeSpeechTool E2E', () => {
           await new Promise(resolve => setTimeout(resolve, 2000));
 
           // Step 4: Stop recording
-          const stopResult = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const stopResult = await executeTranscribe(
             {
               action: 'stop',
               model: 'base',
@@ -569,8 +576,7 @@ describe('TranscribeSpeechTool E2E', () => {
 
           // Step 2: Start recording system audio
           console.log('Starting live recording...');
-          const startResult = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const startResult = await executeTranscribe(
             {
               action: 'start',
               num_speakers: 2,
@@ -596,8 +602,7 @@ describe('TranscribeSpeechTool E2E', () => {
 
           // Step 5: Stop recording and get transcription
           console.log('Stopping recording and transcribing...');
-          const stopResult = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const stopResult = await executeTranscribe(
             {
               action: 'stop',
               model: 'base',
@@ -651,8 +656,7 @@ describe('TranscribeSpeechTool E2E', () => {
             throw new Error('Server not available. Start with "pnpm run dev".');
           }
 
-          const result = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const result = await executeTranscribe(
             { action: 'stop' },
             'root-agent',
             { timeout: 10000 }
@@ -668,8 +672,7 @@ describe('TranscribeSpeechTool E2E', () => {
             throw new Error('Server not available. Start with "pnpm run dev".');
           }
 
-          const result = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const result = await executeTranscribe(
             { action: 'status' },
             'root-agent',
             { timeout: 10000 }
@@ -686,8 +689,7 @@ describe('TranscribeSpeechTool E2E', () => {
           }
 
           // Start first recording
-          const start1 = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const start1 = await executeTranscribe(
             { action: 'start' },
             'root-agent',
             { timeout: 30000 }
@@ -695,8 +697,7 @@ describe('TranscribeSpeechTool E2E', () => {
           expect(start1.success).toBe(true);
 
           // Try to start second recording
-          const start2 = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const start2 = await executeTranscribe(
             { action: 'start' },
             'root-agent',
             { timeout: 10000 }
@@ -705,8 +706,7 @@ describe('TranscribeSpeechTool E2E', () => {
           expect(start2.error?.toLowerCase()).toContain('already recording');
 
           // Clean up - stop the first recording
-          const stopResult = await harness.executeTool(
-            'p1_system_transcribe_speech',
+          const stopResult = await executeTranscribe(
             { action: 'stop' },
             'root-agent',
             { timeout: 120000 }

@@ -10,7 +10,7 @@ describe('Desktop allow-list security', () => {
   // Use a dedicated session per run so session files exist for policy checks
   const sessionId = randomId('desktop-security');
   const restrictedProfileId = DEFAULT_DESKTOP_APP_PROFILE_IDS.BROWSER_ONLY;
-  const requiredTools = ['p1_desktop', 'p1_app_notes'];
+  const requiredTools = ['p1_desktop', 'p1_office'];
   let harness: TestHarness;
   let serverAvailable = false;
 
@@ -61,8 +61,8 @@ describe('Desktop allow-list security', () => {
     expect(desktopMessage).toMatch(/com\.apple\.Notes/);
 
     const unauthorizedAppleTool = await harness.executeTool(
-      'p1_app_notes',
-      { action: 'list' },
+      'p1_office',
+      { tool: 'app', app: 'notes', action: 'list' },
       agentId,
       { sessionId }
     );

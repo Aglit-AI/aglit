@@ -552,9 +552,9 @@ export const ROOT_AGENT_FILLER_PHRASES: string[] = [
 
 export const ROOT_AGENT_ID = 'root-agent';
 
-// All first-party tools (p1_*) from the generated tool-ids, excluding p1_remote
+// All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals
 export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter(
-  (id): id is ToolId => id.startsWith('p1_') && id !== 'p1_remote'
+  (id): id is ToolId => id.startsWith('p1_') && id !== 'p1_remote' && id !== 'p1_approvals'
 );
 
 export const ALL_ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
@@ -700,4 +700,3 @@ export {
   ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID,
   ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS
 };
-

@@ -1,6 +1,8 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args.js';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
+// Netflix Android TV package name
+const NETFLIX_ANDROID_PACKAGE = 'com.netflix.ninja';
 const BASE_URL = 'https://www.netflix.com';
 const DEFAULT_WAIT_MS = 1200;
 const parseString = (value) => {
@@ -21,7 +23,7 @@ const parseBoolean = (value) => {
 };
 const normalizeInput = (raw) => {
     const action = (parseString(raw.action) || 'open');
-    const allowed = ['open', 'search', 'play'];
+    const allowed = ['open', 'search', 'play', 'always_play', 'stop_always_play'];
     if (!allowed.includes(action)) {
         throw new Error(`Unsupported action "${action}".`);
     }
@@ -29,6 +31,8 @@ const normalizeInput = (raw) => {
     return {
         action,
         query: parseString(raw.query),
+        deviceId: parseString(raw.deviceId),
+        monitorId: parseString(raw.monitorId),
         windowId: parseString(raw.windowId),
         browserType: parseString(raw.browserType),
         displayNumber: parseNumber(raw.displayNumber),
@@ -105,9 +109,101 @@ const clickFirstTitle = async (windowId) => {
 })()`;
     return runBrowserScript(windowId, script, 'Play Netflix result');
 };
+/**
+ * Check if the deviceId is an ADB device (Android TV).
+ * ADB devices are typically in the format IP:PORT or serial number.
+ */
+const isAdbDevice = (deviceId) => {
+    if (!deviceId)
+        return false;
+    // Check for IP:PORT format or typical ADB serial patterns
+    const ipPortPattern = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?$/;
+    const serialPattern = /^[a-zA-Z0-9]+$/;
+    return ipPortPattern.test(deviceId) || serialPattern.test(deviceId);
+};
+/**
+ * Start always_play mode using p1_tv continuous_play for ADB devices.
+ * This monitors the device and ensures Netflix keeps playing.
+ */
+const startAlwaysPlay = async (input) => {
+    const { deviceId, query } = input;
+    if (!deviceId) {
+        throw new Error('deviceId is required for always_play action (Android TV ADB device ID).');
+    }
+    if (!isAdbDevice(deviceId)) {
+        throw new Error(`Invalid deviceId format: "${deviceId}". Expected IP:PORT or ADB serial.`);
+    }
+    // Build Netflix deep link URL for the query
+    // Netflix uses netflix://www.netflix.com/search?q=<query> for search
+    // or netflix://www.netflix.com/watch/<id> for direct playback
+    const netflixAppLink = query
+        ? `netflix://www.netflix.com/search?q=${encodeURIComponent(query)}`
+        : undefined;
+    // Call p1_tv with continuous_play action
+    const tvResponse = await runTool({
+        toolName: 'p1_tv',
+        args: {
+            action: 'continuous_play',
+            mode: 'start',
+            deviceId,
+            packageName: NETFLIX_ANDROID_PACKAGE,
+            appLink: netflixAppLink,
+            intervalMs: 3000, // Check every 3 seconds
+        },
+        reason: 'Start Netflix continuous playback on Android TV',
+    });
+    const result = unwrapToolResult(tvResponse) || {};
+    return {
+        success: result.success ?? true,
+        action: 'always_play',
+        query,
+        deviceId,
+        monitorId: result.monitorId,
+        status: result.status || 'running',
+        data: result,
+    };
+};
+/**
+ * Stop always_play mode by stopping the continuous_play monitor.
+ */
+const stopAlwaysPlay = async (input) => {
+    const { deviceId, monitorId } = input;
+    // Call p1_tv with continuous_play stop action
+    const tvResponse = await runTool({
+        toolName: 'p1_tv',
+        args: {
+            action: 'continuous_play',
+            mode: 'stop',
+            deviceId,
+            monitorId,
+        },
+        reason: 'Stop Netflix continuous playback',
+    });
+    const result = unwrapToolResult(tvResponse) || {};
+    return {
+        success: result.success ?? true,
+        action: 'stop_always_play',
+        deviceId,
+        monitorId,
+        status: 'stopped',
+        data: result,
+    };
+};
 const run = async () => {
     const rawInput = resolveToolInput();
     const input = normalizeInput(rawInput);
+    // Handle ADB-based always_play actions
+    if (input.action === 'always_play') {
+        const output = await startAlwaysPlay(input);
+        console.log(JSON.stringify(output, null, 2));
+        return;
+    }
+    if (input.action === 'stop_always_play') {
+        const output = await stopAlwaysPlay(input);
+        console.log(JSON.stringify(output, null, 2));
+        return;
+    }
+    // Browser-based actions
     let targetUrl = BASE_URL;
     if (input.action === 'search' || input.action === 'play') {
         if (!input.query) {

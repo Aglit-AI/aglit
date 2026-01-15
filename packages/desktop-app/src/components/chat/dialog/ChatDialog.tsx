@@ -980,6 +980,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // In overlay window (windowed=true): always play audio
     // In main window: disable when not focused to prevent duplicate audio
     disabled: !windowed && !windowFocused,
+    // Update audioStartTime when TTS actually starts playing (for accurate lip sync)
+    onPlaybackStart: () => {
+      if (voiceSessionId) {
+        updateAudioStartTime(voiceSessionId, Date.now());
+      }
+    },
   });
 
   // Legacy auto-speak refs - still used for cleanup during interrupts
@@ -1300,6 +1306,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setMicAudioLevel,
     setTTSPlaying,
     setTTSAudioLevel,
+    updateAudioStartTime,
     setVoiceTranscription: storeSetVoiceTranscription,
     setVoiceAssistantResponse: storeSetVoiceAssistantResponse,
     setLastUserMessage: storeSetLastUserMessage,
@@ -1598,13 +1605,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Skip reset - recent override
     } else {
       voiceModeOverrideRef.current = null;
-      // Restore voice mode from session context when switching sessions
-      // This preserves the user's last toggled mode for each session
-      const storedVoiceMode = currentSession?.sessionContext?.voiceMode;
-      if (typeof storedVoiceMode === 'boolean') {
-        setIsVoiceMode(storedVoiceMode);
-      } else if (previousSessionId && previousSessionId !== activeSessionId && mode !== 'voice') {
-        // No stored mode - default to text mode when switching sessions
+      // Always default to text mode when switching sessions unless explicitly opened in voice mode.
+      // Don't auto-restore voice mode from session context - user should explicitly enable it.
+      if (mode !== 'voice') {
         setIsVoiceMode(false);
       }
     }

@@ -16,7 +16,6 @@ function createProviderWithStubs(): SystemToolsProvider {
 
   return new SystemToolsProvider(
     {} as any, // AgentManagementService
-    {} as any, // EvaluationStorageService
     {} as any, // SessionManager
     {} as any, // ChatOrchestratorService
     {} as any, // RemoteMcpSessionService

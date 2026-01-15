@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { LiveStream } from '@aglit-ai/types';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreVertical } from 'lucide-react';
 
-import { systemTools } from '../../../generated/tool-client';
+import { p1_profileTools } from '../../../generated/tool-client';
 import { useToast } from '../../../hooks/useToast';
 import { Dialog } from '../../Dialog';
 import { SecureImage } from '../../shared/SecureMedia';
@@ -424,11 +424,14 @@ const SettingsTab = memo(function SettingsTab({
     }
     setLaunching(true);
     try {
-      const result = await systemTools.browserProfile(
+      const result = await p1_profileTools.profile(
         {
+          profile: 'browser',
           action: 'launch',
-          profileId: browserProfileId,
-          headless: false,
+          args: {
+            profileId: browserProfileId,
+            headless: false,
+          },
         },
         'UI: Launch browser profile from live stream debugger'
       );

@@ -1,0 +1,106 @@
+import { CallToolResult, getToolSchema } from '@aglit-ai/types';
+import { container } from 'tsyringe';
+import { BaseTool } from '../../base-tool';
+import { ToolExecutionContext } from '../../../tool-provider-types';
+import { AppleProvider } from '../../app/apple/apple-provider';
+import { PlotTool } from './plot-tool';
+import { SlidesTool } from './slides-tool';
+import { SpreadsheetsTool } from './spreadsheets-tool';
+import { TranscribeSpeechTool } from './transcribe-speech-tool';
+
+type OfficeTarget = 'slides' | 'spreadsheets' | 'plot' | 'app' | 'transcribe';
+type AppTarget = 'calendar' | 'reminders' | 'notes' | 'mail' | 'contacts' | 'photos' | 'call';
+
+/**
+ * Consolidated office tool for slides, spreadsheets, and plots.
+ */
+export class OfficeTool extends BaseTool {
+  private readonly tools: Map<OfficeTarget, BaseTool>;
+
+  constructor() {
+    super();
+    this.tools = new Map<OfficeTarget, BaseTool>([
+      ['slides', new SlidesTool()],
+      ['spreadsheets', new SpreadsheetsTool()],
+      ['plot', new PlotTool()],
+      ['transcribe', new TranscribeSpeechTool()],
+    ]);
+  }
+
+  get id(): string {
+    return 'p1_office';
+  }
+
+  get name(): string {
+    return 'p1_office';
+  }
+
+  get displayName(): string {
+    return getToolSchema('p1_office')?.displayName ?? 'Office';
+  }
+
+  get description(): string {
+    return getToolSchema('p1_office')?.description ?? 'Create slides, spreadsheets, and charts.';
+  }
+
+  get categories(): string[] {
+    return ['System'];
+  }
+
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const { tool, action, args: nestedArgs, ...rest } = args ?? {};
+    if (!tool) {
+      return this.createErrorResult('tool is required');
+    }
+    if (!action) {
+      return this.createErrorResult('action is required');
+    }
+
+    const target = String(tool) as OfficeTarget;
+    if (target === 'app') {
+      return this.executeAppAction(action, nestedArgs ?? {}, rest, context);
+    }
+    const delegate = this.tools.get(target);
+    if (!delegate) {
+      return this.createErrorResult(`Unsupported office tool: ${tool}`);
+    }
+
+    const forwardedArgs = { action, ...(nestedArgs ?? {}), ...rest };
+    return delegate.execute(forwardedArgs, context);
+  }
+
+  private async executeAppAction(
+    action: string,
+    nestedArgs: Record<string, any>,
+    rest: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const app = rest.app ?? nestedArgs.app;
+    if (!app) {
+      return this.createErrorResult('app is required for tool=app');
+    }
+
+    const appTarget = String(app) as AppTarget;
+    const toolIdMap: Record<AppTarget, string> = {
+      calendar: 'office_app_calendar',
+      reminders: 'office_app_reminders',
+      notes: 'office_app_notes',
+      mail: 'office_app_mail',
+      contacts: 'office_app_contacts',
+      photos: 'office_app_photos',
+      call: 'office_app_call',
+    };
+
+    const toolId = toolIdMap[appTarget];
+    if (!toolId) {
+      return this.createErrorResult(`Unsupported app: ${app}`);
+    }
+
+    const provider = container.resolve(AppleProvider);
+    const forwardedArgs = { action, ...nestedArgs, ...rest };
+    return provider.callTool(toolId, forwardedArgs, context);
+  }
+}

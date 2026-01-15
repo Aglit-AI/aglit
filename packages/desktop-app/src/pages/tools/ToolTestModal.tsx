@@ -12,7 +12,7 @@ import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/Markdown
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '../../components/chat/dialog/types';
 import { TabContent } from '../../components/layouts/TabContent';
-import { systemTools } from '../../generated/tool-client';
+import { p1_profileTools, type ToolExecutionResult } from '../../generated/tool-client';
 import type { ApiAgent } from '../../types/api';
 import { MCPTool } from '../../types/toolTypes';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
@@ -793,9 +793,12 @@ async function requestBrowserProfiles(): Promise<BrowserProfile[]> {
   }
 
   if (!browserProfilesPromise) {
-    browserProfilesPromise = systemTools
-      .browserProfile({ action: 'list' as const }, 'UI: List browser profiles for tool test modal')
-      .then(result => {
+    browserProfilesPromise = p1_profileTools
+      .profile(
+        { profile: 'browser', action: 'list' as const },
+        'UI: List browser profiles for tool test modal'
+      )
+      .then((result: ToolExecutionResult) => {
         const data = result.data as
           | {
               profiles?: Array<{
@@ -832,12 +835,12 @@ async function requestContainerProfiles(): Promise<ContainerProfile[]> {
   }
 
   if (!containerProfilesPromise) {
-    containerProfilesPromise = systemTools
-      .terminalProfile(
-        { action: 'list' as const },
+    containerProfilesPromise = p1_profileTools
+      .profile(
+        { profile: 'terminal', action: 'list' as const },
         'UI: List terminal profiles for tool test modal'
       )
-      .then(result => {
+      .then((result: ToolExecutionResult) => {
         const data = result.data as
           | {
               profiles?: Array<{
@@ -1021,7 +1024,7 @@ export function ToolTestModal({
     setLoadingProfiles(needsNetworkFetch);
 
     if (loadBrowserProfiles && cachedBrowserProfiles) {
-      setBrowserProfiles(cachedBrowserProfiles);
+      setBrowserProfiles(cachedBrowserProfiles ?? []);
       const defaultBrowserProfile = selectDefaultBrowserProfileId(cachedBrowserProfiles);
       const nextBrowserProfile = cachedBrowserProfiles.some(
         profile => profile.id === preferredBrowserProfileId
@@ -1035,7 +1038,7 @@ export function ToolTestModal({
     }
 
     if (loadContainerProfiles && cachedContainerProfiles) {
-      setContainerProfiles(cachedContainerProfiles);
+      setContainerProfiles(cachedContainerProfiles ?? []);
       const activeContainer = cachedContainerProfiles.find(profile => profile.isActive);
       const fallbackContainer =
         activeContainer ||

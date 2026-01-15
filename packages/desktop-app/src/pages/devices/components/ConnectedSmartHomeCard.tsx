@@ -126,11 +126,14 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
 
       try {
         const result = await executeTool({
-          toolName: 'p1_smart_home',
+          toolName: 'p1_device',
           args: {
+            device: 'smart_home',
             action: 'list_devices',
-            limit: 50,
-            cursor: mode === 'append' ? nextCursor : undefined,
+            args: {
+              limit: 50,
+              cursor: mode === 'append' ? nextCursor : undefined,
+            },
           },
           x_aglit_tool_reason: 'UI: List smart home devices',
         });

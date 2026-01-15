@@ -9,11 +9,11 @@ import { EXECUTION_TIMEOUTS } from '../../constants';
  */
 export class MailTool extends BaseMailTool {
   get id(): string {
-    return 'p1_app_mail';
+    return 'office_app_mail';
   }
 
   get name(): string {
-    return 'p1_app_mail';
+    return 'office_app_mail';
   }
 
   get displayName(): string {

@@ -56,6 +56,6 @@ describe('VoiceIntentHandler fallback', () => {
     expect(approvalsSpy).toHaveBeenCalledTimes(1);
     expect(result.intent).toBe('approve');
     expect(result.handled).toBe(true);
-    expect(result.spokenResponse).toMatch(/approved/i);
+    expect(result.spokenResponse).toContain('${action:head_nod_yes}');
   });
 });

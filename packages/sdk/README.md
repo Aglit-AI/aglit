@@ -234,7 +234,7 @@ await executeTool({
 });
 ```
 
-### App automations (macOS)
+### Office app automations (macOS)
 
 ```ts
 await executeTool({
@@ -244,10 +244,12 @@ await executeTool({
     jsonrpc: '2.0',
     id: 'app-01',
     params: {
-      name: 'p1_app_execute_applescript',
+      name: 'p1_office',
       arguments: {
-        script: 'return "sdk-ok"',
-        x_aglit_tool_reason: 'SDK example: test AppleScript runner',
+        tool: 'app',
+        app: 'calendar',
+        action: 'list',
+        x_aglit_tool_reason: 'SDK example: list calendar events',
       },
     },
     context: { sessionId: 'sdk-app', agentId: 'root-agent' },

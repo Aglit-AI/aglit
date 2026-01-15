@@ -375,7 +375,7 @@ export function deriveToolIcon(toolName?: string | null): string | null {
   }
 
   // App tools (macOS native apps)
-  if (normalized.startsWith('p1_app_')) {
+  if (normalized === 'p1_office' || normalized.startsWith('p1_office_')) {
     return TOOL_ICON_APP;
   }
 

@@ -319,7 +319,7 @@ describe('ProviderRequestHandler shortcut matching', () => {
     expect(speakCall[0].body.params.name).toBe('p1_avatar');
     expect(speakCall[0].body.params.arguments.text).toBe(spokenOverview);
     expect(toolCall[0].body.params.name).toBe(toolId);
-    expect(toolCall[0].body.params.arguments.x_aglit_tool_reason).toContain('Sample utterance');
+    expect(toolCall[0].body.params.arguments.x_aglit_tool_reason).toContain('Using Start Local Dev');
 
     fs.rmSync(storageRoot, { recursive: true, force: true });
   });
@@ -361,7 +361,7 @@ describe('ProviderRequestHandler shortcut matching', () => {
     expect(apiSpy).toHaveBeenCalledTimes(2);
     const [, toolCall] = apiSpy.mock.calls;
     expect(toolCall[0].body.params.name).toBe(toolId);
-    expect(toolCall[0].body.params.arguments.x_aglit_tool_reason).toContain('fuzzy');
+    expect(toolCall[0].body.params.arguments.x_aglit_tool_reason).toContain('Using Start Local Dev');
 
     fs.rmSync(storageRoot, { recursive: true, force: true });
   });

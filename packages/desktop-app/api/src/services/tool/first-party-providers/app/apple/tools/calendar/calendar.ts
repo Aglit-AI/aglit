@@ -12,11 +12,11 @@ const MAX_NOTES_LENGTH = 400;
  */
 export class CalendarTool extends BaseAppleTool {
   get id(): string {
-    return 'p1_app_calendar';
+    return 'office_app_calendar';
   }
 
   get name(): string {
-    return 'p1_app_calendar';
+    return 'office_app_calendar';
   }
 
   get displayName(): string {

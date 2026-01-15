@@ -21,7 +21,7 @@ const parseBoolean = (value) => {
 };
 const normalizeInput = (raw) => {
     const action = (parseString(raw.action) || 'open');
-    const allowed = ['open', 'ask'];
+    const allowed = ['open', 'ask', 'search_conversations'];
     if (!allowed.includes(action)) {
         throw new Error(`Unsupported action "${action}".`);
     }
@@ -29,11 +29,13 @@ const normalizeInput = (raw) => {
     return {
         action,
         prompt: parseString(raw.prompt),
+        query: parseString(raw.query),
         windowId: parseString(raw.windowId),
         browserType: parseString(raw.browserType),
         displayNumber: parseNumber(raw.displayNumber),
         waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
         returnView: parseBoolean(raw.returnView) ?? false,
+        openFirst: parseBoolean(raw.openFirst) ?? false,
     };
 };
 const navigateTo = async (url, input, reason) => {
@@ -90,7 +92,7 @@ const captureView = async (appId, reason) => {
 };
 const sendPrompt = async (windowId, prompt) => {
     const script = `(() => {
-  const input = document.querySelector('textarea, [contenteditable="true"]');
+  const input = document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
   if (!input) {
     return { sent: false };
   }
@@ -113,6 +115,40 @@ const sendPrompt = async (windowId, prompt) => {
 })()`;
     return runBrowserScript(windowId, script, 'Send Grok prompt');
 };
+const searchConversations = async (windowId, query, openFirst) => {
+    const script = `(() => {
+  const normalized = ${JSON.stringify(query.toLowerCase())};
+  const scope = document.querySelector('nav, aside, [aria-label*="chat history" i], [data-testid*="sidebar" i]') || document.body;
+  const elements = Array.from(scope.querySelectorAll('a, button, [role="button"], [role="link"]'));
+  const matches = [];
+  const seen = new Set();
+  let firstMatchEl = null;
+
+  for (const el of elements) {
+    const text = (el.textContent || '').trim();
+    if (!text) continue;
+    const lower = text.toLowerCase();
+    if (!lower.includes(normalized)) continue;
+    const href = el instanceof HTMLAnchorElement ? el.href : el.getAttribute('href');
+    const key = text + '::' + (href || '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    matches.push({ title: text, href: href || null });
+    if (!firstMatchEl) {
+      firstMatchEl = el;
+    }
+  }
+
+  let opened = false;
+  if (${openFirst ? 'true' : 'false'} && firstMatchEl) {
+    firstMatchEl.click();
+    opened = true;
+  }
+
+  return { query: ${JSON.stringify(query)}, count: matches.length, matches, opened };
+})()`;
+    return runBrowserScript(windowId, script, 'Search Grok conversations');
+};
 const run = async () => {
     const rawInput = resolveToolInput();
     const input = normalizeInput(rawInput);
@@ -127,11 +163,18 @@ const run = async () => {
         }
         data = await sendPrompt(nav.windowId, input.prompt);
     }
+    else if (input.action === 'search_conversations') {
+        if (!input.query) {
+            throw new Error('query is required for search_conversations action.');
+        }
+        data = await searchConversations(nav.windowId, input.query, input.openFirst);
+    }
     const view = input.returnView ? await captureView(nav.appId, 'Capture Grok view') : undefined;
     const output = {
         success: true,
         action: input.action,
         prompt: input.prompt,
+        query: input.query,
         url: nav.url,
         title: nav.title,
         windowId: nav.windowId,
@@ -142,6 +185,7 @@ const run = async () => {
         data,
     };
     console.log(JSON.stringify(output, null, 2));
+    process.exit(0);
 };
 run().catch(error => {
     console.error('[custom_grok] Failed:', error);
@@ -151,5 +195,5 @@ run().catch(error => {
         error: error instanceof Error ? error.message : String(error),
     };
     console.log(JSON.stringify(output, null, 2));
-    process.exitCode = 1;
+    process.exit(1);
 });

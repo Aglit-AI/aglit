@@ -1,24 +1,13 @@
 /**
- * App tool request components - Apple app integrations
+ * Office app request components - macOS app integrations.
  */
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import {
-  Bell,
-  Calendar,
-  Image,
-  Mail,
-  MapPin,
-  MessageSquare,
-  Phone,
-  StickyNote,
-  Terminal,
-  Users,
-} from 'lucide-react';
+import { Bell, Calendar, Image, Mail, StickyNote, Users } from 'lucide-react';
 
-import { BaseRequestPreview, CodeBlock, KeyValueRow } from '../../components/BaseToolPreview';
+import { BaseRequestPreview } from '../../components/BaseToolPreview';
 import { ToolRequestProps } from '../../shared';
 
 const formatDateRange = (start?: string, end?: string, notSet?: string) => {
@@ -47,25 +36,7 @@ const TagList = ({ items }: { items: string[] }) => {
   );
 };
 
-// p1_app_execute_applescript
-export const ExecuteApplescriptRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const script = args.script as string;
-  const reason = args.x_aglit_tool_reason as string | undefined;
-  return (
-    <div className="space-y-1.5">
-      <BaseRequestPreview
-        icon={<Terminal size={12} className="text-purple-400" />}
-        title={t('toolRequest.executeAppleScript')}
-        reason={reason}
-      />
-      {script && <CodeBlock code={script.length > 500 ? script.slice(0, 500) + '...' : script} />}
-    </div>
-  );
-});
-ExecuteApplescriptRequest.displayName = 'ExecuteApplescriptRequest';
-
-// p1_app_calendar
+// Office app: calendar
 export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -125,7 +96,7 @@ export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
 });
 CalendarRequest.displayName = 'CalendarRequest';
 
-// p1_app_reminders
+// Office app: reminders
 export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -198,7 +169,7 @@ export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
 });
 RemindersRequest.displayName = 'RemindersRequest';
 
-// p1_app_notes
+// Office app: notes
 export const NotesRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -254,7 +225,7 @@ export const NotesRequest = memo(({ args }: ToolRequestProps) => {
 });
 NotesRequest.displayName = 'NotesRequest';
 
-// p1_app_mail
+// Office app: mail
 export const MailRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -315,49 +286,7 @@ export const MailRequest = memo(({ args }: ToolRequestProps) => {
 });
 MailRequest.displayName = 'MailRequest';
 
-// p1_app_messages
-export const MessagesRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const action = args.action as string;
-  const reason = args.x_aglit_tool_reason as string | undefined;
-  const message = args.message as string | undefined;
-  const limit =
-    typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
-  return (
-    <div className="space-y-1.5">
-      <BaseRequestPreview
-        icon={<MessageSquare size={12} className="text-green-400" />}
-        title={t('toolRequest.messagesAction', { action: action || 'View' })}
-        reason={reason}
-      />
-      <div className="rounded border border-emerald-500/20 bg-slate-900/70 p-2">
-        <div className="flex flex-col gap-1.5 text-[10px] text-slate-300">
-          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-xs font-semibold text-slate-100">
-              {args.recipient ? (args.recipient as string) : t('toolRequest.recipient')}
-            </div>
-            {limit && (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-200">
-                {t('toolRequest.labels.limit')}: {limit}
-              </span>
-            )}
-          </div>
-          {message && (
-            <div className="self-start rounded-2xl rounded-bl-sm bg-emerald-500/15 px-3 py-2 text-xs text-emerald-100">
-              {message}
-            </div>
-          )}
-          <div className="text-[11px] text-slate-500">
-            {t('toolRequest.labels.action')}: {action || 'view'}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-});
-MessagesRequest.displayName = 'MessagesRequest';
-
-// p1_app_contacts
+// Office app: contacts
 export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -417,7 +346,7 @@ export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
 });
 ContactsRequest.displayName = 'ContactsRequest';
 
-// p1_app_photos
+// Office app: photos
 export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
@@ -470,82 +399,3 @@ export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
   );
 });
 PhotosRequest.displayName = 'PhotosRequest';
-
-// p1_app_maps (LEGACY - no schema exists, kept for reference)
-export const MapsRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const action = args.action as string;
-  const reason = args.x_aglit_tool_reason as string | undefined;
-  const startAddress = args.startAddress as string | undefined;
-  const endAddress = args.endAddress as string | undefined;
-  const transportType = args.transportType as string | undefined;
-  const latitude =
-    typeof args.latitude === 'number' && Number.isFinite(args.latitude)
-      ? args.latitude.toFixed(4)
-      : undefined;
-  const longitude =
-    typeof args.longitude === 'number' && Number.isFinite(args.longitude)
-      ? args.longitude.toFixed(4)
-      : undefined;
-  return (
-    <div className="space-y-1.5">
-      <BaseRequestPreview
-        icon={<MapPin size={12} className="text-green-500" />}
-        title={t('toolRequest.mapsAction', { action: action || 'Search' })}
-        reason={reason}
-      />
-      <div className="rounded border border-emerald-500/20 bg-slate-900/70 p-2">
-        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="text-xs font-semibold text-slate-100">
-            {args.query ? (args.query as string) : t('toolRequest.location')}
-          </div>
-          {transportType && (
-            <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-200">
-              {transportType}
-            </span>
-          )}
-        </div>
-        <div className="mt-1.5 space-y-1 text-[10px] text-slate-300">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-slate-500">{t('toolRequest.labels.start')}</span>
-            <span className="text-right">{startAddress || '—'}</span>
-          </div>
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-slate-500">{t('toolRequest.labels.end')}</span>
-            <span className="text-right">{endAddress || '—'}</span>
-          </div>
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-slate-500">{t('toolRequest.labels.coordinates')}</span>
-            <span className="text-right">
-              {latitude && longitude ? `${latitude}, ${longitude}` : '—'}
-            </span>
-          </div>
-        </div>
-        <div className="mt-1.5 h-24 rounded border border-slate-700/60 bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.2),transparent_60%),linear-gradient(120deg,rgba(15,23,42,0.8),rgba(30,41,59,0.9))]" />
-      </div>
-    </div>
-  );
-});
-MapsRequest.displayName = 'MapsRequest';
-
-// p1_app_make_call
-export const MakeCallRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
-  const reason = args.x_aglit_tool_reason as string | undefined;
-  return (
-    <BaseRequestPreview
-      icon={<Phone size={12} className="text-green-400" />}
-      title={t('toolRequest.makeCall')}
-      reason={reason}
-    >
-      {args.phoneNumber && (
-        <KeyValueRow
-          label={t('toolRequest.labels.number')}
-          value={args.phoneNumber as string}
-          mono
-        />
-      )}
-    </BaseRequestPreview>
-  );
-});
-MakeCallRequest.displayName = 'MakeCallRequest';

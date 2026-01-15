@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
-import { systemTools } from '../generated/tool-client';
+import { p1_chatTools } from '../generated/tool-client';
 import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
@@ -652,7 +652,7 @@ export const Sidebar = memo(function Sidebar({
                   }
 
                   try {
-                    const result = await systemTools.chat(
+                    const result = await p1_chatTools.chat(
                       { action: 'get', sessionId, agentId },
                       'UI: Load conversation from history'
                     );

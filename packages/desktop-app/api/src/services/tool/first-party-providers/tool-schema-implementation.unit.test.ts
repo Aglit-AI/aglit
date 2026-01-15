@@ -10,22 +10,11 @@ import { collectFirstPartyToolIds } from './tool-manifest';
  * to regenerate the tool types.
  */
 const EXPECTED_TOOL_IDS = [
-  // App tools (7)
-  'p1_app_calendar',
-  'p1_app_call',
-  'p1_app_contacts',
-  'p1_app_mail',
-  'p1_app_notes',
-  'p1_app_photos',
-  'p1_app_reminders',
-
-  // Browser tools (2)
+  // Browser tools (1)
   'p1_browser', // consolidated browser automation
-  'p1_browser_profile', // browser profile management
 
-  // Desktop tools (2)
+  // Desktop tools (1)
   'p1_desktop', // consolidated desktop automation
-  'p1_desktop_profile', // desktop profile management
 
   // File tools (1)
   'p1_file', // consolidated file operations
@@ -33,33 +22,27 @@ const EXPECTED_TOOL_IDS = [
   // Model management (1)
   'p1_model', // consolidated model + provider management
 
-  // System tools (18)
+  // System tools (17)
   'p1_approvals', // approval requests
   'p1_agent', // agent management
   'p1_avatar', // avatar control and animation
   'p1_camera', // camera streams
   'p1_chat', // chat + config + public chat
   'p1_custom', // custom tools runner
+  'p1_device', // device control (smart home/tv/printers)
   'p1_mcp', // MCP server management
   'p1_memory', // memory operations
+  'p1_office', // slides/spreadsheets/plot
+  'p1_profile', // profile management (browser/terminal/desktop)
   'p1_remote', // remote access management
   'p1_system', // core utilities + update
-  'p1_system_emulate_voice_input', // emulate voice input
-  'p1_system_execute_app_js', // execute app JS
-  'p1_system_get_learning_proposals', // learning proposals
-  'p1_system_transcribe_speech', // speech-to-text transcription
-  'p1_system_view_app_logs', // view app logs
+  'p1_system_emit_live_stream', // emit live stream events
   'p1_task', // task management
   'p1_todo', // todo operations
   'p1_tool', // tool discovery/execution
-  // Device tools (3)
-  'p1_smart_home', // smart home control
-  'p1_tv', // TV provider
-  'p1_printers', // printer provider
 
-  // Terminal tools (2)
+  // Terminal tools (1)
   'p1_terminal', // terminal operations
-  'p1_terminal_profile', // terminal profile management
 ] as const;
 
 describe('First-party tool schema coverage', () => {
@@ -75,13 +58,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 36 first-party tools', () => {
+  it('verifies the schema has exactly 22 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(36);
+    expect(firstPartyIds.length).toBe(22);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 
@@ -110,14 +93,6 @@ describe('First-party tool schema coverage', () => {
     // - Internal-only (used by remote MCP server, not exposed to agents)
     // - Removed from schema (marked as _REMOVED in YAML)
     const KNOWN_NON_SCHEMA_TOOLS = new Set([
-      // Legacy individual message tools - replaced by consolidated Messages tool (which is REMOVED)
-      'p1_app_send_message',
-      'p1_app_list_messages',
-
-      // Legacy phone tools - replaced by p1_app_call
-      'p1_app_phone_list_calls',
-      'p1_app_make_call',
-
       // Legacy individual file tools - replaced by p1_file_session
       'p1_file_annotate',
       'p1_file_view',
@@ -199,8 +174,15 @@ describe('First-party tool schema coverage', () => {
       'p1_system_stop_session',
       'p1_system_tool_approval',
 
-      // Maps tool - marked as REMOVED in schema
-      'p1_app_maps',
+      // Legacy office tools - replaced by p1_office
+      'p1_slides',
+      'p1_spreadsheets',
+      'p1_plot',
+
+      // Legacy device tools - replaced by p1_device
+      'p1_smart_home',
+      'p1_tv',
+      'p1_printers',
 
       // Legacy individual browser tools - not yet consolidated to schema
       'p1_browser_action',
@@ -227,6 +209,12 @@ describe('First-party tool schema coverage', () => {
       'p1_system_task_webhook',
       'p1_system_update_chat_config',
       'p1_system_update_system',
+
+      // Legacy debug tools - replaced by p1_system actions
+      'p1_system_execute_app_js',
+      'p1_system_view_app_logs',
+      'p1_system_emulate_voice_input',
+
     ]);
 
     const unexpectedNonSchemaTools = implementationIds

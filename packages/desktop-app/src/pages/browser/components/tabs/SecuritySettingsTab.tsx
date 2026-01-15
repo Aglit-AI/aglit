@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { BrowserSecurityCard } from '@aglit-ai/shared-ui';
 
-import { systemTools } from '../../../../generated/tool-client';
+import { p1_profileTools } from '../../../../generated/tool-client';
 import { SYSTEM_DEFAULT_TOOLTIP } from '../../../../utils/buildAction';
 import { requireTouchId, shouldRequireTouchId } from '../../../../utils/touchId';
 
@@ -110,18 +110,21 @@ export function SecuritySettingsTab({
         .map(origin => origin.trim())
         .filter(origin => origin.length > 0);
 
-      await systemTools.browserProfile(
+      await p1_profileTools.profile(
         {
+          profile: 'browser',
           action: 'update',
-          profileId: item.id,
-          securitySettings: {
-            ...(item.settings?.securitySettings || {}),
-            allowedOrigins: sanitizedOrigins,
-          },
-          settings: {
-            ...(item.settings || {}),
-            sessionOptions: {
-              ...(item.settings?.sessionOptions || {}),
+          args: {
+            profileId: item.id,
+            securitySettings: {
+              ...(item.settings?.securitySettings || {}),
+              allowedOrigins: sanitizedOrigins,
+            },
+            settings: {
+              ...(item.settings || {}),
+              sessionOptions: {
+                ...(item.settings?.sessionOptions || {}),
+              },
             },
           },
         },

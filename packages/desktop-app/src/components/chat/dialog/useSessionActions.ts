@@ -3,7 +3,7 @@ import { useCallback } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
-import { systemTools } from '../../../generated/tool-client';
+import { p1_profileTools, p1_todoTools } from '../../../generated/tool-client';
 
 interface SessionProfiles {
   browserProfileId?: string | null;
@@ -41,7 +41,7 @@ export function useSessionActions({
       }
 
       try {
-        const result = await systemTools.todo(
+        const result = await p1_todoTools.todo(
           {
             action: 'mark_done',
             todoId,
@@ -93,16 +93,19 @@ export function useSessionActions({
 
       if (sessionProfileIds.browserProfileId) {
         closeTasks.push(
-          systemTools
-            .browserProfile(
+          p1_profileTools
+            .profile(
               {
+                profile: 'browser',
                 action: 'close_resources',
-                profileId: sessionProfileIds.browserProfileId,
-                sessionId: targetSessionId,
+                args: {
+                  profileId: sessionProfileIds.browserProfileId,
+                  sessionId: targetSessionId,
+                },
               },
               'Closing browser resources for session'
             )
-            .catch(error => {
+            .catch((error: unknown) => {
               console.warn('⚠️ Failed to close browser resources:', error);
             })
         );
@@ -110,16 +113,19 @@ export function useSessionActions({
 
       if (sessionProfileIds.terminalProfileId) {
         closeTasks.push(
-          systemTools
-            .terminalProfile(
+          p1_profileTools
+            .profile(
               {
+                profile: 'terminal',
                 action: 'close_resources',
-                profileId: sessionProfileIds.terminalProfileId,
-                sessionId: targetSessionId,
+                args: {
+                  profileId: sessionProfileIds.terminalProfileId,
+                  sessionId: targetSessionId,
+                },
               },
               'Closing terminal resources for session'
             )
-            .catch(error => {
+            .catch((error: unknown) => {
               console.warn('⚠️ Failed to close terminal resources:', error);
             })
         );
@@ -127,12 +133,16 @@ export function useSessionActions({
 
       if (sessionProfileIds.desktopAppProfileId) {
         closeTasks.push(
-          systemTools
-            .desktopProfile(
-              { action: 'close_resources', profileId: sessionProfileIds.desktopAppProfileId },
+          p1_profileTools
+            .profile(
+              {
+                profile: 'desktop',
+                action: 'close_resources',
+                args: { profileId: sessionProfileIds.desktopAppProfileId },
+              },
               'Closing desktop app resources for session'
             )
-            .catch(error => {
+            .catch((error: unknown) => {
               console.warn('⚠️ Failed to close desktop app resources:', error);
             })
         );

@@ -54,7 +54,7 @@ export const resolveToolId = (execution: ToolExecutionRecord): string => {
 
 export const isBrowserToolExecution = (execution: ToolExecutionRecord): boolean => {
   const normalizedToolId = normalizeToolIdentifier(execution.toolId || execution.toolName || '');
-  return normalizedToolId.startsWith('p1_browser') || normalizedToolId.startsWith('p1_app_browser');
+  return normalizedToolId.startsWith('p1_browser');
 };
 
 export const getToolResultImagesDefault: GetToolResultImages = (

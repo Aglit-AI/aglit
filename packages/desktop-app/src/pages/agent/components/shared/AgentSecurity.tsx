@@ -14,7 +14,7 @@ import { Earth as Globe, Monitor, Terminal } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import { systemTools } from '../../../../generated/tool-client';
+import { p1_profileTools } from '../../../../generated/tool-client';
 import { Agent } from '../../../../stores/agentStore';
 
 // Note: BrowserProfile is defined in the backend service for now
@@ -83,8 +83,8 @@ export function AgentSecurity({
 
       // Load browser profiles
       try {
-        const browserResult = await systemTools.browserProfile(
-          { action: 'list' as const },
+        const browserResult = await p1_profileTools.profile(
+          { profile: 'browser', action: 'list' as const },
           'Loading browser profiles for agent security'
         );
         const browserData = browserResult.data as { profiles?: BrowserProfile[] } | undefined;
@@ -96,8 +96,8 @@ export function AgentSecurity({
 
       // Load terminal profiles
       try {
-        const terminalResult = await systemTools.terminalProfile(
-          { action: 'list' as const },
+        const terminalResult = await p1_profileTools.profile(
+          { profile: 'terminal', action: 'list' as const },
           'Loading terminal profiles for agent security'
         );
         const terminalData = terminalResult.data as { profiles?: TerminalProfile[] } | undefined;
@@ -109,8 +109,8 @@ export function AgentSecurity({
 
       // Load desktop app profiles
       try {
-        const desktopResult = await systemTools.desktopProfile(
-          { action: 'list' as const },
+        const desktopResult = await p1_profileTools.profile(
+          { profile: 'desktop', action: 'list' as const },
           'Loading desktop app profiles for agent security'
         );
         const desktopData = desktopResult.data as { profiles?: DesktopAppProfile[] } | undefined;

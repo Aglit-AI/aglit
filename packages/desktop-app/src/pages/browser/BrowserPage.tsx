@@ -33,7 +33,7 @@ import {
   SearchListLayout,
   TabConfig,
 } from '../../components/layouts';
-import { systemTools } from '../../generated/tool-client';
+import { p1_profileTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
@@ -618,8 +618,8 @@ export function BrowserPage() {
   const loadProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const result = await systemTools.browserProfile(
-        { action: 'list' },
+      const result = await p1_profileTools.profile(
+        { profile: 'browser', action: 'list' },
         'Loading browser profiles'
       );
 
@@ -680,13 +680,16 @@ export function BrowserPage() {
       }
     }
 
-    const result = await systemTools.browserProfile(
+    const result = await p1_profileTools.profile(
       {
+        profile: 'browser',
         action: 'create' as const,
-        name: payload.name,
-        description: payload.description,
-        settings: Object.keys(settings).length > 0 ? settings : undefined,
-        securitySettings: Object.keys(securitySettings).length > 0 ? securitySettings : undefined,
+        args: {
+          name: payload.name,
+          description: payload.description,
+          settings: Object.keys(settings).length > 0 ? settings : undefined,
+          securitySettings: Object.keys(securitySettings).length > 0 ? securitySettings : undefined,
+        },
       },
       'Creating browser profile from wizard'
     );
@@ -727,8 +730,12 @@ export function BrowserPage() {
           throw new Error('Touch ID is required to create browser profiles.');
         }
       }
-      const result = await systemTools.browserProfile(
-        { action: 'create' as const, name: candidateName, description: '' },
+      const result = await p1_profileTools.profile(
+        {
+          profile: 'browser',
+          action: 'create' as const,
+          args: { name: candidateName, description: '' },
+        },
         'Quick creating browser profile'
       );
 
@@ -868,13 +875,16 @@ export function BrowserPage() {
             throw new Error('Touch ID is required to save browser profiles.');
           }
         }
-        const result = await systemTools.browserProfile(
+        const result = await p1_profileTools.profile(
           {
+            profile: 'browser',
             action: 'update' as const,
-            profileId,
-            name: trimmedName,
-            description: trimmedDescription,
-            settings: { metadata: nextMetadata },
+            args: {
+              profileId,
+              name: trimmedName,
+              description: trimmedDescription,
+              settings: { metadata: nextMetadata },
+            },
           },
           'Updating browser profile details'
         );
@@ -976,12 +986,15 @@ export function BrowserPage() {
   const handleLaunchProfile = async (profileId: string) => {
     setLaunchingProfiles(prev => new Set(prev).add(profileId));
     try {
-      const result = await systemTools.browserProfile(
+      const result = await p1_profileTools.profile(
         {
+          profile: 'browser',
           action: 'launch',
-          profileId,
-          url: 'https://google.com', // Navigate to Google automatically
-          headless: false,
+          args: {
+            profileId,
+            url: 'https://google.com', // Navigate to Google automatically
+            headless: false,
+          },
         },
         'User launched browser profile from UI'
       );
@@ -1016,8 +1029,8 @@ export function BrowserPage() {
 
     if (confirm(t('common.confirm.delete'))) {
       try {
-        const result = await systemTools.browserProfile(
-          { action: 'delete', profileId: selectedProfile.id },
+        const result = await p1_profileTools.profile(
+          { profile: 'browser', action: 'delete', args: { profileId: selectedProfile.id } },
           'User deleted browser profile from UI'
         );
 
@@ -1106,13 +1119,16 @@ export function BrowserPage() {
         clonedSettings.metadata = restMetadata;
       }
 
-      const result = await systemTools.browserProfile(
+      const result = await p1_profileTools.profile(
         {
+          profile: 'browser',
           action: 'create' as const,
-          name: cloneName,
-          description: selectedProfile.description || '',
-          settings: clonedSettings,
-          cloneFrom: selectedProfile.id,
+          args: {
+            name: cloneName,
+            description: selectedProfile.description || '',
+            settings: clonedSettings,
+            cloneFrom: selectedProfile.id,
+          },
         },
         'User cloned browser profile from UI'
       );
@@ -1254,8 +1270,12 @@ export function BrowserPage() {
 
       if (selectedProfileId) {
         // Close browser resources for the selected profile
-        const result = await systemTools.browserProfile(
-          { action: 'close_resources', profileId: selectedProfileId },
+        const result = await p1_profileTools.profile(
+          {
+            profile: 'browser',
+            action: 'close_resources',
+            args: { profileId: selectedProfileId },
+          },
           'User closed browser resources from UI'
         );
         if (!result.success) {
@@ -1264,12 +1284,16 @@ export function BrowserPage() {
       } else {
         // Close resources for all profiles
         for (const profile of profiles) {
-          await systemTools
-            .browserProfile(
-              { action: 'close_resources', profileId: profile.id },
+          await p1_profileTools
+            .profile(
+              {
+                profile: 'browser',
+                action: 'close_resources',
+                args: { profileId: profile.id },
+              },
               'User closed all browser resources from UI'
             )
-            .catch(error => {
+            .catch((error: unknown) => {
               console.warn(`Failed to close browsers for profile ${profile.id}:`, error);
             });
         }

@@ -1780,7 +1780,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
     }
 
-    if (normalizedToolId.startsWith('p1_app_')) {
+    if (normalizedToolId === 'p1_office' || normalizedToolId.startsWith('p1_office_')) {
       const target = appMatch();
       if (target) {
         return target;
@@ -1848,7 +1848,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
     // Any bundle ID (including browsers like com.google.Chrome) is an app
     if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
-      return 'p1_app_view_application';
+      return 'p1_office';
     }
     return 'p1_desktop_window';
   }

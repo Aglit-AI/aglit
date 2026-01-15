@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import type { AgentSecurityConfig, SessionConversation } from '@aglit-ai/types';
 
-import { systemTools } from '../../../generated/tool-client';
+import { p1_profileTools } from '../../../generated/tool-client';
 
 type ToolMap = Map<string, { id?: string; name: string }>;
 
@@ -121,9 +121,9 @@ export function useSessionProfiles({
       return;
     }
 
-    const canFetchBrowserProfile = availableToolsById.has('p1_browser_profile');
-    const canFetchTerminalProfile = availableToolsById.has('p1_terminal_profile');
-    const canFetchDesktopProfile = availableToolsById.has('p1_desktop_profile');
+    const canFetchBrowserProfile = availableToolsById.has('p1_profile');
+    const canFetchTerminalProfile = availableToolsById.has('p1_profile');
+    const canFetchDesktopProfile = availableToolsById.has('p1_profile');
 
     if (!canFetchBrowserProfile && !canFetchTerminalProfile && !canFetchDesktopProfile) {
       return;
@@ -134,8 +134,12 @@ export function useSessionProfiles({
 
       if (canFetchBrowserProfile && sessionProfileIds.browserProfileId) {
         try {
-          const result = await systemTools.browserProfile(
-            { action: 'get' as const, profileId: sessionProfileIds.browserProfileId },
+          const result = await p1_profileTools.profile(
+            {
+              profile: 'browser',
+              action: 'get' as const,
+              args: { profileId: sessionProfileIds.browserProfileId },
+            },
             'Fetching browser profile for session'
           );
           const profile = (result.data as { profile?: unknown } | undefined)?.profile as any;
@@ -154,8 +158,12 @@ export function useSessionProfiles({
 
       if (canFetchTerminalProfile && sessionProfileIds.terminalProfileId) {
         try {
-          const result = await systemTools.terminalProfile(
-            { action: 'get' as const, profileId: sessionProfileIds.terminalProfileId },
+          const result = await p1_profileTools.profile(
+            {
+              profile: 'terminal',
+              action: 'get' as const,
+              args: { profileId: sessionProfileIds.terminalProfileId },
+            },
             'Fetching terminal profile for session'
           );
           const profile = (result.data as { profile?: unknown } | undefined)?.profile as any;
@@ -176,8 +184,12 @@ export function useSessionProfiles({
 
       if (canFetchDesktopProfile && sessionProfileIds.desktopAppProfileId) {
         try {
-          const result = await systemTools.desktopProfile(
-            { action: 'get' as const, profileId: sessionProfileIds.desktopAppProfileId },
+          const result = await p1_profileTools.profile(
+            {
+              profile: 'desktop',
+              action: 'get' as const,
+              args: { profileId: sessionProfileIds.desktopAppProfileId },
+            },
             'Fetching desktop app profile for session'
           );
           const profile = (result.data as { profile?: unknown } | undefined)?.profile as any;

@@ -1546,9 +1546,7 @@ export class AgentManagementService {
       }
 
       // Tools that are internal/debug-only and should not be exposed to the LLM
-      const HIDDEN_FROM_LLM_TOOLS = new Set([
-        'p1_system_emulate_voice_input', // Debug tool for testing voice input
-      ]);
+      const HIDDEN_FROM_LLM_TOOLS = new Set<string>([]);
 
       const firstPartyTools = tools.filter(tool => {
         const providerType =
@@ -2152,6 +2150,7 @@ export class AgentManagementService {
 
     // Persist to storage
     await this.saveAgentsToDisk();
+    resolvedAgentCache.delete(agentId);
     verboseLog(`🔧 [AGENT-MANAGEMENT] Agent ${agentId} updated and persisted to disk`);
     verboseLog('🔧 [AGENT-MANAGEMENT] Updated agent:', {
       agentId,
@@ -2192,6 +2191,7 @@ export class AgentManagementService {
       };
 
       this.userCreatedAgents.set(agentId, tombstone);
+      resolvedAgentCache.delete(agentId);
       verboseLog('🗑️ [AGENT-MANAGEMENT] Soft-deleted default agent:', {
         agentId,
         timestamp: now,
@@ -2209,6 +2209,7 @@ export class AgentManagementService {
         updatedAt: now,
       };
       this.userCreatedAgents.set(agentId, tombstonedAgent);
+      resolvedAgentCache.delete(agentId);
       verboseLog('🗑️ [AGENT-MANAGEMENT] Soft-deleted agent:', { agentId, timestamp: now });
       await this.saveAgentsToDisk();
       return true;

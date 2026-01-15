@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 
-import { systemTools } from '../../generated/tool-client';
+import { p1_profileTools } from '../../generated/tool-client';
 import { typedApi } from '../../api/desktop-api';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
@@ -261,12 +261,18 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                 setSessions([]);
                 return;
               }
-              const browserResult = await systemTools.browserProfile(
-                { action: 'get_sessions' as const, profileId },
+              const browserResult = await p1_profileTools.profile(
+                {
+                  profile: 'browser',
+                  action: 'get_sessions' as const,
+                  args: { profileId },
+                },
                 'UI: Get browser profile sessions for history tab'
               );
               if (browserResult.success && browserResult.data) {
-                response = { sessions: (browserResult.data as { sessions: any[] }).sessions };
+                response = {
+                  sessions: ((browserResult.data as unknown) as { sessions: any[] }).sessions,
+                };
               }
               break;
             }
@@ -275,12 +281,18 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                 setSessions([]);
                 return;
               }
-              const terminalResult = await systemTools.terminalProfile(
-                { action: 'get_sessions' as const, profileId },
+              const terminalResult = await p1_profileTools.profile(
+                {
+                  profile: 'terminal',
+                  action: 'get_sessions' as const,
+                  args: { profileId },
+                },
                 'UI: Get terminal profile sessions for history tab'
               );
               if (terminalResult.success && terminalResult.data) {
-                response = { sessions: (terminalResult.data as { sessions: any[] }).sessions };
+                response = {
+                  sessions: ((terminalResult.data as unknown) as { sessions: any[] }).sessions,
+                };
               }
               break;
             }
@@ -444,16 +456,16 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
       switch (sessionType) {
         case 'browser':
           if (profileId) {
-            await systemTools.browserProfile(
-              { action: 'close_resources', profileId },
+            await p1_profileTools.profile(
+              { profile: 'browser', action: 'close_resources', args: { profileId } },
               'UI: Close all browser profile resources'
             );
           }
           break;
         case 'terminal':
           if (profileId) {
-            await systemTools.terminalProfile(
-              { action: 'close_resources', profileId },
+            await p1_profileTools.profile(
+              { profile: 'terminal', action: 'close_resources', args: { profileId } },
               'UI: Close all terminal profile resources'
             );
           }

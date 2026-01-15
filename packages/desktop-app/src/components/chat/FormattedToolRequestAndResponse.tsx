@@ -71,6 +71,8 @@ import {
   CloseTerminalResponse,
   CompareAgentVersionsRequest,
   CompareAgentVersionsResponse,
+  CalendarRequest,
+  CalendarResponse,
   ContactsRequest,
   ContactsResponse,
   // System (publishing)
@@ -128,6 +130,23 @@ import {
   // System (browser profiles)
   ListBrowserProfilesRequest,
   ListBrowserProfilesResponse,
+  // System (terminal profiles)
+  ListTerminalProfilesRequest,
+  ListTerminalProfilesResponse,
+  GetTerminalProfileRequest,
+  GetTerminalProfileResponse,
+  CreateOrUpdateTerminalProfileRequest,
+  CreateOrUpdateTerminalProfileResponse,
+  DeleteTerminalProfileRequest,
+  DeleteTerminalProfileResponse,
+  LaunchTerminalProfileRequest,
+  LaunchTerminalProfileResponse,
+  GetTerminalProfileSessionsRequest,
+  GetTerminalProfileSessionsResponse,
+  GetTerminalProfileResourcesRequest,
+  GetTerminalProfileResourcesResponse,
+  CloseTerminalProfileResourcesRequest,
+  CloseTerminalProfileResourcesResponse,
   ListDesktopAppProfilesRequest,
   ListDesktopAppProfilesResponse,
   ListDesktopSessionsRequest,
@@ -136,6 +155,8 @@ import {
   ListTasksResponse,
   MarkTodoDoneRequest,
   MarkTodoDoneResponse,
+  MailRequest,
+  MailResponse,
   NotesRequest,
   NotesResponse,
   // Terminal
@@ -1378,239 +1399,369 @@ function FormattedToolRequestAndResponseComponent({
       return null;
     }
 
-    // System - Browser Profiles (unified)
-    case 'p1_browser_profile': {
-      const browserAction = (args as { action?: string }).action;
-      const actionComponents: Record<
-        string,
-        { request: React.ReactNode; response: React.ReactNode }
-      > = {
-        list: {
-          request: <ListBrowserProfilesRequest args={args} />,
-          response: (
-            <ListBrowserProfilesResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        get: {
-          request: <GetBrowserProfileRequest args={args} />,
-          response: (
-            <GetBrowserProfileResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        create: {
-          request: <CreateOrUpdateBrowserProfileRequest args={args} />,
-          response: (
-            <CreateOrUpdateBrowserProfileResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        update: {
-          request: <CreateOrUpdateBrowserProfileRequest args={args} />,
-          response: (
-            <CreateOrUpdateBrowserProfileResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        launch: {
-          request: <LaunchBrowserProfileRequest args={args} />,
-          response: (
-            <LaunchBrowserProfileResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        list_sessions: {
-          request: <GetBrowserProfileSessionsRequest args={args} />,
-          response: (
-            <GetBrowserProfileSessionsResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        get_sessions: {
-          request: <GetBrowserProfileSessionsRequest args={args} />,
-          response: (
-            <GetBrowserProfileSessionsResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        get_resources: {
-          request: <GetBrowserProfileResourcesRequest args={args} />,
-          response: (
-            <GetBrowserProfileResourcesResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        close_resources: {
-          request: <CloseBrowserProfileResourcesRequest args={args} />,
-          response: (
-            <CloseBrowserProfileResourcesResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        close_session: {
-          request: <CloseBrowserSessionRequest args={args} />,
-          response: (
-            <CloseBrowserSessionResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
+    // System - Profile (browser/terminal/desktop)
+    case 'p1_profile': {
+      const profileType = (args as { profile?: string }).profile;
+      const profileAction = (args as { action?: string }).action;
+      const resolvedArgs = {
+        ...(typeof (args as any).args === 'object' ? (args as any).args : {}),
+        ...args,
       };
-      const component = browserAction ? actionComponents[browserAction] : null;
-      if (!component) return null;
-      return (showResponse ? component.response : component.request) as React.ReactElement | null;
-    }
+      delete (resolvedArgs as { args?: unknown }).args;
 
-    // System - Desktop App Profiles (unified)
-    case 'p1_desktop_profile': {
-      const desktopProfileAction = (args as { action?: string }).action;
-      const actionComponents: Record<
-        string,
-        { request: React.ReactNode; response: React.ReactNode }
-      > = {
-        list: {
-          request: <ListDesktopAppProfilesRequest args={args} />,
-          response: (
-            <ListDesktopAppProfilesResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        get: {
-          request: <GetDesktopAppProfileRequest args={args} />,
-          response: (
-            <GetDesktopAppProfileResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        create: {
-          request: <CreateOrUpdateDesktopAppProfileRequest args={args} />,
-          response: (
-            <CreateOrUpdateDesktopAppProfileResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        update: {
-          request: <CreateOrUpdateDesktopAppProfileRequest args={args} />,
-          response: (
-            <CreateOrUpdateDesktopAppProfileResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        delete: {
-          request: <DeleteDesktopAppProfileRequest args={args} />,
-          response: (
-            <DeleteDesktopAppProfileResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        get_resources: {
-          request: <GetDesktopAppProfileResourcesRequest args={args} />,
-          response: (
-            <GetDesktopAppProfileResourcesResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        close_resources: {
-          request: <CloseDesktopAppProfileResourcesRequest args={args} />,
-          response: (
-            <CloseDesktopAppProfileResourcesResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        list_sessions: {
-          request: <ListDesktopSessionsRequest args={args} />,
-          response: (
-            <ListDesktopSessionsResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-        close_session: {
-          request: <CloseDesktopSessionRequest args={args} />,
-          response: (
-            <CloseDesktopSessionResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={previewMeta}
-            />
-          ),
-        },
-      };
-      const component = desktopProfileAction ? actionComponents[desktopProfileAction] : null;
-      if (!component) return null;
-      return (showResponse ? component.response : component.request) as React.ReactElement | null;
+      if (profileType === 'browser') {
+        const actionComponents: Record<
+          string,
+          { request: React.ReactNode; response: React.ReactNode }
+        > = {
+          list: {
+            request: <ListBrowserProfilesRequest args={resolvedArgs} />,
+            response: (
+              <ListBrowserProfilesResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          get: {
+            request: <GetBrowserProfileRequest args={resolvedArgs} />,
+            response: (
+              <GetBrowserProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          create: {
+            request: <CreateOrUpdateBrowserProfileRequest args={resolvedArgs} />,
+            response: (
+              <CreateOrUpdateBrowserProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          update: {
+            request: <CreateOrUpdateBrowserProfileRequest args={resolvedArgs} />,
+            response: (
+              <CreateOrUpdateBrowserProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          launch: {
+            request: <LaunchBrowserProfileRequest args={resolvedArgs} />,
+            response: (
+              <LaunchBrowserProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          list_sessions: {
+            request: <GetBrowserProfileSessionsRequest args={resolvedArgs} />,
+            response: (
+              <GetBrowserProfileSessionsResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          get_sessions: {
+            request: <GetBrowserProfileSessionsRequest args={resolvedArgs} />,
+            response: (
+              <GetBrowserProfileSessionsResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          get_resources: {
+            request: <GetBrowserProfileResourcesRequest args={resolvedArgs} />,
+            response: (
+              <GetBrowserProfileResourcesResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          close_resources: {
+            request: <CloseBrowserProfileResourcesRequest args={resolvedArgs} />,
+            response: (
+              <CloseBrowserProfileResourcesResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          close_session: {
+            request: <CloseBrowserSessionRequest args={resolvedArgs} />,
+            response: (
+              <CloseBrowserSessionResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+        };
+        const component = profileAction ? actionComponents[profileAction] : null;
+        if (!component) return null;
+        return (showResponse ? component.response : component.request) as React.ReactElement | null;
+      }
+
+      if (profileType === 'terminal') {
+        const actionComponents: Record<
+          string,
+          { request: React.ReactNode; response: React.ReactNode }
+        > = {
+          list: {
+            request: <ListTerminalProfilesRequest args={resolvedArgs} />,
+            response: (
+              <ListTerminalProfilesResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          get: {
+            request: <GetTerminalProfileRequest args={resolvedArgs} />,
+            response: (
+              <GetTerminalProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          create: {
+            request: <CreateOrUpdateTerminalProfileRequest args={resolvedArgs} />,
+            response: (
+              <CreateOrUpdateTerminalProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          update: {
+            request: <CreateOrUpdateTerminalProfileRequest args={resolvedArgs} />,
+            response: (
+              <CreateOrUpdateTerminalProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          delete: {
+            request: <DeleteTerminalProfileRequest args={resolvedArgs} />,
+            response: (
+              <DeleteTerminalProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          launch: {
+            request: <LaunchTerminalProfileRequest args={resolvedArgs} />,
+            response: (
+              <LaunchTerminalProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          list_sessions: {
+            request: <GetTerminalProfileSessionsRequest args={resolvedArgs} />,
+            response: (
+              <GetTerminalProfileSessionsResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          get_sessions: {
+            request: <GetTerminalProfileSessionsRequest args={resolvedArgs} />,
+            response: (
+              <GetTerminalProfileSessionsResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          get_resources: {
+            request: <GetTerminalProfileResourcesRequest args={resolvedArgs} />,
+            response: (
+              <GetTerminalProfileResourcesResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          close_resources: {
+            request: <CloseTerminalProfileResourcesRequest args={resolvedArgs} />,
+            response: (
+              <CloseTerminalProfileResourcesResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+        };
+        const component = profileAction ? actionComponents[profileAction] : null;
+        if (!component) return null;
+        return (showResponse ? component.response : component.request) as React.ReactElement | null;
+      }
+
+      if (profileType === 'desktop') {
+        const actionComponents: Record<
+          string,
+          { request: React.ReactNode; response: React.ReactNode }
+        > = {
+          list: {
+            request: <ListDesktopAppProfilesRequest args={resolvedArgs} />,
+            response: (
+              <ListDesktopAppProfilesResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          get: {
+            request: <GetDesktopAppProfileRequest args={resolvedArgs} />,
+            response: (
+              <GetDesktopAppProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          create: {
+            request: <CreateOrUpdateDesktopAppProfileRequest args={resolvedArgs} />,
+            response: (
+              <CreateOrUpdateDesktopAppProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          update: {
+            request: <CreateOrUpdateDesktopAppProfileRequest args={resolvedArgs} />,
+            response: (
+              <CreateOrUpdateDesktopAppProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          delete: {
+            request: <DeleteDesktopAppProfileRequest args={resolvedArgs} />,
+            response: (
+              <DeleteDesktopAppProfileResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          get_resources: {
+            request: <GetDesktopAppProfileResourcesRequest args={resolvedArgs} />,
+            response: (
+              <GetDesktopAppProfileResourcesResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          close_resources: {
+            request: <CloseDesktopAppProfileResourcesRequest args={resolvedArgs} />,
+            response: (
+              <CloseDesktopAppProfileResourcesResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          list_sessions: {
+            request: <ListDesktopSessionsRequest args={resolvedArgs} />,
+            response: (
+              <ListDesktopSessionsResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+          close_session: {
+            request: <CloseDesktopSessionRequest args={resolvedArgs} />,
+            response: (
+              <CloseDesktopSessionResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ),
+          },
+        };
+        const component = profileAction ? actionComponents[profileAction] : null;
+        if (!component) return null;
+        return (showResponse ? component.response : component.request) as React.ReactElement | null;
+      }
+
+      return null;
     }
 
     // MCP Tools (unified: search, integrate, list, get, create, delete, status, etc.)
@@ -1793,58 +1944,89 @@ function FormattedToolRequestAndResponseComponent({
       return <CreateOrUpdateTaskRequest args={args} />;
     }
 
-    // App tools
-    case 'p1_app_reminders':
-      if (showResponse) {
-        return (
-          <RemindersResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <RemindersRequest args={args} />;
+    // Office tool (macOS app actions)
+    case 'p1_office': {
+      const officeArgs = args as { tool?: string; app?: string; args?: Record<string, any> };
+      const resolvedArgs = {
+        ...(officeArgs.args ?? {}),
+        ...officeArgs,
+      } as Record<string, any>;
+      delete resolvedArgs.args;
 
-    case 'p1_app_notes':
-      if (showResponse) {
-        return (
-          <NotesResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
+      if (resolvedArgs.tool === 'app') {
+        switch (resolvedArgs.app) {
+          case 'calendar':
+            return showResponse ? (
+              <CalendarResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ) : (
+              <CalendarRequest args={resolvedArgs} />
+            );
+          case 'reminders':
+            return showResponse ? (
+              <RemindersResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ) : (
+              <RemindersRequest args={resolvedArgs} />
+            );
+          case 'notes':
+            return showResponse ? (
+              <NotesResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ) : (
+              <NotesRequest args={resolvedArgs} />
+            );
+          case 'mail':
+            return showResponse ? (
+              <MailResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ) : (
+              <MailRequest args={resolvedArgs} />
+            );
+          case 'contacts':
+            return showResponse ? (
+              <ContactsResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ) : (
+              <ContactsRequest args={resolvedArgs} />
+            );
+          case 'photos':
+            return showResponse ? (
+              <PhotosResponse
+                args={resolvedArgs}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            ) : (
+              <PhotosRequest args={resolvedArgs} />
+            );
+          default:
+            return showResponse ? fallbackResponse : fallbackRequest;
+        }
       }
-      return <NotesRequest args={args} />;
-
-    case 'p1_app_contacts':
-      if (showResponse) {
-        return (
-          <ContactsResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <ContactsRequest args={args} />;
-
-    case 'p1_app_photos':
-      if (showResponse) {
-        return (
-          <PhotosResponse
-            args={args}
-            result={result}
-            isError={execution.isError}
-            _meta={previewMeta}
-          />
-        );
-      }
-      return <PhotosRequest args={args} />;
+      return showResponse ? fallbackResponse : fallbackRequest;
+    }
 
     default:
       return showResponse ? fallbackResponse : fallbackRequest;

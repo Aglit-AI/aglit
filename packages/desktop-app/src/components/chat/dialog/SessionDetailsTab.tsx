@@ -10,7 +10,7 @@ import {
   getVisionModels,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { Bot, Download } from 'lucide-react';
+import { Bot } from 'lucide-react';
 
 import { getAssetPath } from '../../../utils/assets';
 import {
@@ -72,6 +72,14 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   providerSettingsDisabledReason = 'Stop the session before changing providers.',
 }: SessionDetailsTabProps) {
   const { t } = useTypedTranslation();
+
+  // Suppress unused prop warnings - these are handled in the parent dialog header now
+  void onCloseResources;
+  void closeResourcesLoading;
+  void hasExportData;
+  void onDownloadExport;
+  void onDeleteChat;
+  void deleteDisabled;
 
   // Local state for chat title editing
   const [localTitle, setLocalTitle] = useState(stripPastedTags(chatTitle ?? ''));
@@ -227,60 +235,125 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             )}
           </div>
         </div>
-        {/* Provider + Model row */}
-        <div className="flex flex-col border-b border-slate-800/50">
-          <div className="flex items-start justify-between px-3 py-2">
-            <span className="text-[11px] sm:text-xs text-slate-400">
-              {t('common.sessionSettings.chatAiProvider')}
-            </span>
-            <div className="flex items-start gap-2 text-left text-right justify-end w-full max-w-[260px]">
-              {sessionConfigSummary.providerRaw && (
-                <div className="mt-0.5 h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
+        {/* Chat AI / Vision AI columns */}
+        <div className="grid grid-cols-2 gap-3 px-3 py-2 border-b border-slate-800/50">
+          {/* Chat AI column */}
+          <div className="space-y-1.5">
+            <span className="text-[11px] sm:text-xs text-slate-400">Chat AI</span>
+            <div className="flex items-center gap-1.5">
+              {(chatProvider || sessionConfigSummary.providerRaw) && (
+                <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center shrink-0">
                   <img
-                    src={getAssetPath(getProviderLogoFile(sessionConfigSummary.providerRaw))}
-                    alt={sessionConfigSummary.provider ?? t('common.sessionSettings.provider')}
+                    src={getAssetPath(getProviderLogoFile(chatProvider ?? sessionConfigSummary.providerRaw!))}
+                    alt=""
                     className="h-full w-full object-contain"
                   />
                 </div>
               )}
-              <div className="flex flex-col items-end gap-0.5 max-w-[220px]">
-                <span className="text-xs sm:text-sm font-semibold text-slate-100 leading-tight">
-                  {sessionConfigSummary.provider ?? t('common.sessionSettings.unknown')}
-                </span>
-                <span className="text-[11px] sm:text-xs text-slate-300 truncate w-full text-right">
-                  {sessionConfigSummary.model ?? t('common.sessionSettings.notRecorded')}
-                </span>
-              </div>
+              <select
+                value={chatProvider ?? ''}
+                onChange={event => handleChatProviderChange(event.target.value)}
+                disabled={providerSettingsDisabled}
+                className="flex-1 min-w-0 appearance-none rounded-md border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] sm:text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60 cursor-pointer"
+              >
+                <option value="">{sessionConfigSummary.provider ?? 'Default'}</option>
+                {availableProviders.map((provider: Provider) => (
+                  <option key={provider} value={provider}>
+                    {providerDisplayLabel(provider)}
+                  </option>
+                ))}
+              </select>
             </div>
+            <input
+              type="text"
+              value={chatModel}
+              onChange={event => {
+                setChatModel(event.target.value);
+                setProviderDirty(true);
+                setProviderError(null);
+              }}
+              disabled={providerSettingsDisabled || !chatProvider}
+              placeholder={sessionConfigSummary.model ?? 'Model'}
+              list={chatProvider ? `chat-model-options-${chatProvider}` : undefined}
+              className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
+            />
+            {chatProvider && chatModelSuggestions.length > 0 ? (
+              <datalist id={`chat-model-options-${chatProvider}`}>
+                {chatModelSuggestions.map((model: string) => (
+                  <option key={model} value={model} />
+                ))}
+              </datalist>
+            ) : null}
           </div>
-          <div className="flex items-start justify-between px-3 py-2">
-            <span className="text-[11px] sm:text-xs text-slate-400">
-              {t('common.sessionSettings.visionAiProvider')}
-            </span>
-            <div className="flex items-start gap-2 text-left text-right justify-end w-full max-w-[260px]">
-              {sessionConfigSummary.visionProviderRaw && (
-                <div className="mt-0.5 h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center">
+          {/* Vision AI column */}
+          <div className="space-y-1.5">
+            <span className="text-[11px] sm:text-xs text-slate-400">Vision AI</span>
+            <div className="flex items-center gap-1.5">
+              {(visionProvider || sessionConfigSummary.visionProviderRaw) && (
+                <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center shrink-0">
                   <img
-                    src={getAssetPath(getProviderLogoFile(sessionConfigSummary.visionProviderRaw))}
-                    alt={
-                      sessionConfigSummary.visionProvider ??
-                      t('common.sessionSettings.visionProvider')
-                    }
+                    src={getAssetPath(getProviderLogoFile(visionProvider ?? sessionConfigSummary.visionProviderRaw!))}
+                    alt=""
                     className="h-full w-full object-contain"
                   />
                 </div>
               )}
-              <div className="flex flex-col items-end gap-0.5 max-w-[220px]">
-                <span className="text-xs sm:text-sm font-semibold text-slate-100 leading-tight">
-                  {sessionConfigSummary.visionProvider ?? t('common.sessionSettings.unknown')}
-                </span>
-                <span className="text-[11px] sm:text-xs text-slate-300 truncate w-full text-right">
-                  {sessionConfigSummary.visionModel ?? t('common.sessionSettings.notRecorded')}
-                </span>
-              </div>
+              <select
+                value={visionProvider ?? ''}
+                onChange={event => handleVisionProviderChange(event.target.value)}
+                disabled={providerSettingsDisabled}
+                className="flex-1 min-w-0 appearance-none rounded-md border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] sm:text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60 cursor-pointer"
+              >
+                <option value="">{sessionConfigSummary.visionProvider ?? 'Default'}</option>
+                {availableProviders.map((provider: Provider) => (
+                  <option key={provider} value={provider}>
+                    {providerDisplayLabel(provider)}
+                  </option>
+                ))}
+              </select>
             </div>
+            <input
+              type="text"
+              value={visionModel}
+              onChange={event => {
+                setVisionModel(event.target.value);
+                setProviderDirty(true);
+                setProviderError(null);
+              }}
+              disabled={providerSettingsDisabled || !visionProvider}
+              placeholder={sessionConfigSummary.visionModel ?? 'Model'}
+              list={visionProvider ? `vision-model-options-${visionProvider}` : undefined}
+              className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
+            />
+            {visionProvider && visionModelSuggestions.length > 0 ? (
+              <datalist id={`vision-model-options-${visionProvider}`}>
+                {visionModelSuggestions.map((model: string) => (
+                  <option key={model} value={model} />
+                ))}
+              </datalist>
+            ) : null}
           </div>
         </div>
+        {/* Provider save row (only shown when dirty) */}
+        {providerDirty && (
+          <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50">
+            {providerError ? (
+              <span className="text-[11px] text-rose-300">{providerError}</span>
+            ) : providerSettingsDisabled ? (
+              <span className="text-[11px] text-slate-500">{providerSettingsDisabledReason}</span>
+            ) : (
+              <span />
+            )}
+            <button
+              type="button"
+              onClick={() => void handleProviderSave()}
+              disabled={providerSettingsDisabled || providerSaving || !onProviderSettingsChange}
+              className="rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
+            >
+              {providerSaving ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        )}
         {/* Approval Mode row */}
         <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/50">
           <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">
@@ -331,147 +404,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             </button>
           </div>
         </div>
-      </div>
-
-      <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 px-3 py-3 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-[11px] sm:text-xs text-slate-400">
-            {t('common.sessionSettings.chatAiProvider')} /{' '}
-            {t('common.sessionSettings.visionAiProvider')}
-          </div>
-          {providerSettingsDisabled ? (
-            <span className="text-[11px] text-slate-500">{providerSettingsDisabledReason}</span>
-          ) : null}
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-2">
-            <div className="text-[11px] sm:text-xs text-slate-400">Chat provider</div>
-            <select
-              value={chatProvider ?? ''}
-              onChange={event => handleChatProviderChange(event.target.value)}
-              disabled={providerSettingsDisabled}
-              className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
-            >
-              <option value="">Use default</option>
-              {availableProviders.map((provider: Provider) => (
-                <option key={provider} value={provider}>
-                  {providerDisplayLabel(provider)}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={chatModel}
-              onChange={event => {
-                setChatModel(event.target.value);
-                setProviderDirty(true);
-                setProviderError(null);
-              }}
-              disabled={providerSettingsDisabled || !chatProvider}
-              placeholder="Model"
-              list={chatProvider ? `chat-model-options-${chatProvider}` : undefined}
-              className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
-            />
-            {chatProvider && chatModelSuggestions.length > 0 ? (
-              <datalist id={`chat-model-options-${chatProvider}`}>
-                {chatModelSuggestions.map((model: string) => (
-                  <option key={model} value={model} />
-                ))}
-              </datalist>
-            ) : null}
-          </div>
-          <div className="space-y-2">
-            <div className="text-[11px] sm:text-xs text-slate-400">Vision provider</div>
-            <select
-              value={visionProvider ?? ''}
-              onChange={event => handleVisionProviderChange(event.target.value)}
-              disabled={providerSettingsDisabled}
-              className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
-            >
-              <option value="">Use default</option>
-              {availableProviders.map((provider: Provider) => (
-                <option key={provider} value={provider}>
-                  {providerDisplayLabel(provider)}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={visionModel}
-              onChange={event => {
-                setVisionModel(event.target.value);
-                setProviderDirty(true);
-                setProviderError(null);
-              }}
-              disabled={providerSettingsDisabled || !visionProvider}
-              placeholder="Vision model"
-              list={visionProvider ? `vision-model-options-${visionProvider}` : undefined}
-              className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
-            />
-            {visionProvider && visionModelSuggestions.length > 0 ? (
-              <datalist id={`vision-model-options-${visionProvider}`}>
-                {visionModelSuggestions.map((model: string) => (
-                  <option key={model} value={model} />
-                ))}
-              </datalist>
-            ) : null}
-          </div>
-        </div>
-        {providerError ? <div className="text-[11px] text-rose-300">{providerError}</div> : null}
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => void handleProviderSave()}
-            disabled={
-              providerSettingsDisabled ||
-              providerSaving ||
-              !providerDirty ||
-              !onProviderSettingsChange
-            }
-            className="rounded-md bg-sky-600 px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
-          >
-            {providerSaving ? 'Saving…' : 'Save providers'}
-          </button>
-        </div>
-      </div>
-      {/* Download and Delete buttons */}
-      <div className="flex flex-wrap sm:flex-row gap-2 mt-1">
-        {onCloseResources ? (
-          <button
-            type="button"
-            onClick={onCloseResources}
-            disabled={closeResourcesLoading}
-            className="inline-flex flex-1 min-w-[140px] items-center justify-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
-          >
-            {closeResourcesLoading
-              ? t('common.sessionSettings.closing')
-              : t('common.sessionSettings.closeResources')}
-          </button>
-        ) : null}
-        {hasExportData ? (
-          <button
-            type="button"
-            onClick={onDownloadExport}
-            className="inline-flex flex-1 min-w-[140px] items-center justify-center gap-2 rounded-lg border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-white"
-          >
-            <Download size={16} />
-            {t('common.sessionSettings.download')}
-          </button>
-        ) : (
-          <p className="text-xs sm:text-sm text-slate-400 flex-1">
-            {t('common.sessionSettings.noExportData')}
-          </p>
-        )}
-        {onDeleteChat ? (
-          <button
-            type="button"
-            onClick={onDeleteChat}
-            disabled={deleteDisabled}
-            className="inline-flex flex-1 min-w-[140px] items-center justify-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-500/10 px-3 py-2 text-xs sm:text-sm font-semibold text-rose-100 transition hover:bg-rose-500/20 disabled:opacity-60"
-          >
-            {t('common.sessionSettings.delete')}
-          </button>
-        ) : null}
       </div>
     </div>
   );

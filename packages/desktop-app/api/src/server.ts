@@ -40,6 +40,7 @@ import { createSessionLiveStreamRouter } from './routers/session-live-stream-rou
 import { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
 import { createGeminiRouter } from './routers/gemini-router';
 import { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
+import { createMcpSseRouter } from './routers/mcp-sse-router';
 
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
 import { container } from 'tsyringe';
@@ -149,6 +150,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildTerminalSessionsRouter = () => createTerminalSessionsRouter({ terminalService });
   const buildGeminiRouter = () => createGeminiRouter();
   const buildPerformanceMetricsRouter = () => createPerformanceMetricsRouter();
+  const buildMcpSseRouter = () => createMcpSseRouter();
 
   return [
     { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
@@ -175,6 +177,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { path: '/gemini', name: 'Gemini', build: buildGeminiRouter },
     { path: '/terminal/sessions', name: 'Terminal Sessions', build: buildTerminalSessionsRouter },
     { path: '/performance', name: 'Performance Metrics', build: buildPerformanceMetricsRouter },
+    { path: '/mcp', name: 'MCP SSE', build: buildMcpSseRouter },
   ];
 }
 

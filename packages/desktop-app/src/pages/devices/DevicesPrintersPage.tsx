@@ -157,8 +157,12 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
       if (options) args.options = options;
 
       const result = await executeTool({
-        toolName: 'p1_printers',
-        args,
+        toolName: 'p1_device',
+        args: {
+          device: 'printers',
+          action: 'print',
+          args,
+        },
         x_aglit_tool_reason: 'UI: Print file',
       });
 

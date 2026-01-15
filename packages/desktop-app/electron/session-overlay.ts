@@ -1430,6 +1430,8 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
   // Remove existing handlers to prevent duplicates on HMR
   const handlersToRemove = [
     'avatar-mode:enable',
+    'avatar-mode:update-session',
+    'avatar-mode:send-agent-info',
     'avatar-mode:disable',
     'avatar-mode:get-state',
     'avatar-mode:get-agent-state',
@@ -1440,6 +1442,10 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     'dialog-overlay:hide',
     'session-overlay:start-drag',
     'session-overlay:update-streams',
+    'session-overlay:get-focused-agent',
+    'session-overlay:open-stream-in-main',
+    'session-overlay:resize',
+    'stream-dock:show',
     'stream-dock:hide',
     'stream-dock:close',
     'stream-dock:set-ignore-mouse',

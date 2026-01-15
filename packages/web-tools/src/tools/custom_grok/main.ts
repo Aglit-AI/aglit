@@ -43,11 +43,12 @@ type NormalizedInput = GrokToolInput & {
   action: GrokAction;
   waitMs: number;
   returnView: boolean;
+  openFirst: boolean;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as GrokAction;
-  const allowed: GrokAction[] = ['open', 'ask'];
+  const allowed: GrokAction[] = ['open', 'ask', 'search_conversations'];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -57,11 +58,13 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   return {
     action,
     prompt: parseString(raw.prompt),
+    query: parseString(raw.query),
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as GrokToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
     waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
     returnView: parseBoolean(raw.returnView) ?? false,
+    openFirst: parseBoolean(raw.openFirst) ?? false,
   };
 };
 
@@ -127,7 +130,7 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
 
 const sendPrompt = async (windowId: string, prompt: string) => {
   const script = `(() => {
-  const input = document.querySelector('textarea, [contenteditable="true"]');
+  const input = document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
   if (!input) {
     return { sent: false };
   }
@@ -152,6 +155,42 @@ const sendPrompt = async (windowId: string, prompt: string) => {
   return runBrowserScript(windowId, script, 'Send Grok prompt');
 };
 
+const searchConversations = async (windowId: string, query: string, openFirst: boolean) => {
+  const script = `(() => {
+  const normalized = ${JSON.stringify(query.toLowerCase())};
+  const scope = document.querySelector('nav, aside, [aria-label*="chat history" i], [data-testid*="sidebar" i]') || document.body;
+  const elements = Array.from(scope.querySelectorAll('a, button, [role="button"], [role="link"]'));
+  const matches = [];
+  const seen = new Set();
+  let firstMatchEl = null;
+
+  for (const el of elements) {
+    const text = (el.textContent || '').trim();
+    if (!text) continue;
+    const lower = text.toLowerCase();
+    if (!lower.includes(normalized)) continue;
+    const href = el instanceof HTMLAnchorElement ? el.href : el.getAttribute('href');
+    const key = text + '::' + (href || '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    matches.push({ title: text, href: href || null });
+    if (!firstMatchEl) {
+      firstMatchEl = el;
+    }
+  }
+
+  let opened = false;
+  if (${openFirst ? 'true' : 'false'} && firstMatchEl) {
+    firstMatchEl.click();
+    opened = true;
+  }
+
+  return { query: ${JSON.stringify(query)}, count: matches.length, matches, opened };
+})()`;
+
+  return runBrowserScript(windowId, script, 'Search Grok conversations');
+};
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
@@ -168,6 +207,11 @@ const run = async () => {
       throw new Error('prompt is required for ask action.');
     }
     data = await sendPrompt(nav.windowId, input.prompt);
+  } else if (input.action === 'search_conversations') {
+    if (!input.query) {
+      throw new Error('query is required for search_conversations action.');
+    }
+    data = await searchConversations(nav.windowId, input.query, input.openFirst);
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Grok view') : undefined;
@@ -176,6 +220,7 @@ const run = async () => {
     success: true,
     action: input.action,
     prompt: input.prompt,
+    query: input.query,
     url: nav.url,
     title: nav.title,
     windowId: nav.windowId,
@@ -187,6 +232,7 @@ const run = async () => {
   };
 
   console.log(JSON.stringify(output, null, 2));
+  process.exit(0);
 };
 
 run().catch(error => {
@@ -197,5 +243,5 @@ run().catch(error => {
     error: error instanceof Error ? error.message : String(error),
   };
   console.log(JSON.stringify(output, null, 2));
-  process.exitCode = 1;
+  process.exit(1);
 });

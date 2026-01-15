@@ -176,11 +176,11 @@ function resolveAudioCaptureHelper(): string {
  */
 export class TranscribeSpeechTool extends BaseTool {
   get id(): string {
-    return 'p1_system_transcribe_speech';
+    return 'office_transcribe';
   }
 
   get name(): string {
-    return 'p1_system_transcribe_speech';
+    return 'office_transcribe';
   }
 
   get displayName(): string {
@@ -213,7 +213,8 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      const action = args.action as string | undefined;
+      const actionRaw = args.action as string | undefined;
+      const action = actionRaw === 'file' ? undefined : actionRaw;
 
       // If action is specified, handle live recording
       if (action) {

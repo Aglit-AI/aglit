@@ -15,13 +15,51 @@
         "type": "string",
         "enum": [
           "open",
-          "search"
+          "search",
+          "view_feed",
+          "view_post",
+          "make_post",
+          "delete_post",
+          "view_messages",
+          "send_message"
         ],
         "description": "Action to perform on LinkedIn."
       },
       "query": {
         "type": "string",
         "description": "Query string for search actions."
+      },
+      "postText": {
+        "type": "string",
+        "description": "Text for new LinkedIn posts."
+      },
+      "postUrl": {
+        "type": "string",
+        "description": "LinkedIn post URL for view/delete actions."
+      },
+      "postId": {
+        "type": "string",
+        "description": "LinkedIn post activity ID (digits)."
+      },
+      "postUrn": {
+        "type": "string",
+        "description": "LinkedIn post URN (urn:li:activity:...)."
+      },
+      "messageText": {
+        "type": "string",
+        "description": "Message text for LinkedIn messaging."
+      },
+      "recipientProfileUrl": {
+        "type": "string",
+        "description": "Recipient profile URL for sending messages."
+      },
+      "threadUrl": {
+        "type": "string",
+        "description": "LinkedIn messaging thread URL."
+      },
+      "confirmDelete": {
+        "type": "boolean",
+        "description": "Confirm deletion prompt when removing a post."
       },
       "windowId": {
         "type": "string",
@@ -68,6 +106,27 @@
       "query": {
         "type": "string"
       },
+      "postText": {
+        "type": "string"
+      },
+      "postUrl": {
+        "type": "string"
+      },
+      "postId": {
+        "type": "string"
+      },
+      "postUrn": {
+        "type": "string"
+      },
+      "messageText": {
+        "type": "string"
+      },
+      "recipientProfileUrl": {
+        "type": "string"
+      },
+      "threadUrl": {
+        "type": "string"
+      },
       "url": {
         "type": "string"
       },
@@ -100,6 +159,10 @@
           }
         }
       },
+      "data": {
+        "type": "object",
+        "additionalProperties": true
+      },
       "error": {
         "type": "string"
       }
@@ -108,6 +171,42 @@
   "entryPoint": "main.js",
   "language": "javascript",
   "sampleUtterances": [
+    {
+      "utterance": "view linkedin feed",
+      "fixedInputs": {
+        "action": "view_feed"
+      }
+    },
+    {
+      "utterance": "make a post on linkedin",
+      "fixedInputs": {
+        "action": "make_post"
+      }
+    },
+    {
+      "utterance": "delete my linkedin post {postUrl}",
+      "fixedInputs": {
+        "action": "delete_post"
+      }
+    },
+    {
+      "utterance": "view linkedin post {postUrl}",
+      "fixedInputs": {
+        "action": "view_post"
+      }
+    },
+    {
+      "utterance": "view linkedin messages",
+      "fixedInputs": {
+        "action": "view_messages"
+      }
+    },
+    {
+      "utterance": "send a linkedin message",
+      "fixedInputs": {
+        "action": "send_message"
+      }
+    },
     {
       "utterance": "search {query} on linkedin",
       "fixedInputs": {

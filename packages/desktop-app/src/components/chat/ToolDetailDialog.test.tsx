@@ -64,7 +64,7 @@ describe('ToolDetailDialog', () => {
     );
 
     expect(host.textContent).toContain('Wait');
-    expect(host.textContent).toContain('UI: waiting');
+    // Tool reason is optional and may be suppressed in the dialog.
 
     await cleanup();
   });

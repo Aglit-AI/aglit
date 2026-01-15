@@ -12,10 +12,6 @@ const PROVIDER_DEFINITIONS = {
     prefix: 'p1_browser_',
     description: 'Browser automation: navigation, tabs, JavaScript execution, downloads',
   },
-  p1_app: {
-    prefix: 'p1_app_',
-    description: 'Apple macOS apps: Calendar, Reminders, Notes, Mail, Messages, Contacts, Photos',
-  },
   p1_desktop: {
     prefix: 'p1_desktop_',
     description: 'Desktop automation: click, type, scroll, screenshot, window management',
@@ -33,21 +29,21 @@ const PROVIDER_DEFINITIONS = {
     description:
       'System tools: agent/tool/task management, speak, wait, finalize, profiles, MCP integration',
   },
+  p1_profile: {
+    prefix: 'p1_profile',
+    description: 'Profile management: browser, terminal, and desktop profiles',
+  },
+  p1_office: {
+    prefix: 'p1_office',
+    description: 'Office content: slides, spreadsheets, and plots',
+  },
+  p1_device: {
+    prefix: 'p1_device',
+    description: 'Device control: smart home, TVs, and printers',
+  },
   p1_asset: {
     prefix: 'p1_asset_',
     description: 'Asset tools: annotate and cite from PDF/document assets',
-  },
-  p1_tv: {
-    prefix: 'p1_tv',
-    description: 'Android TV control over ADB (launch apps, key events, text input)',
-  },
-  p1_printers: {
-    prefix: 'p1_printers',
-    description: 'Printer discovery and print job submission',
-  },
-  p1_smart_home: {
-    prefix: 'p1_smart_home',
-    description: 'Smart home control via Home Assistant (list entities, read state, call services)',
   },
   // Aggregate types
   local: {
@@ -118,8 +114,11 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
         const providerDef = PROVIDER_DEFINITIONS[provider as ProviderKey];
         filteredTools = filteredTools.filter(tool => {
           const id = tool.id || '';
-          // Check if matches prefix
-          return id.startsWith(providerDef.prefix);
+          const prefix = providerDef.prefix;
+          if (prefix.endsWith('_')) {
+            return id.startsWith(prefix);
+          }
+          return id === prefix || id.startsWith(`${prefix}_`);
         });
       }
 

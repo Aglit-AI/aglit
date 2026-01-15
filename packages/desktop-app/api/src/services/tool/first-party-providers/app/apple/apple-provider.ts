@@ -1,54 +1,20 @@
-import {
-  CallToolResult,
-  ManualSetupConfig,
-  SetupContext,
-  SetupResult,
-  SetupStatus,
-  getToolSchema,
-} from '@aglit-ai/types';
+import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../../utils/mcp-logger';
-import {
-  ProviderTool,
-  ToolExecutionContext,
-  deriveProviderMetadata,
-} from '../../../tool-provider-types';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AppleTool } from './types';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { formatAppStreamLabel } from '../../desktop/base-desktop-tool';
 import { DesktopAppSecurityService } from '../../../../core/desktop/desktop-app-security-service';
-// MakeCallTool removed - use CallTool with operation: start instead (p1_app_make_call is not in schema)
+// Legacy call/message tools removed; call transcription is handled by CallTool.
 import { PhotosTool } from './tools/photos';
-
-// Consolidated Call Tool (includes transcription with start/view/end operations)
-// Note: Individual message tools (SendMessageTool, ListMessagesTool) are NOT in schema
-//       Messages is marked as _p1_app_messages_REMOVED in app.yaml
 import { CallTool } from './tools/phone';
-// Note: ListPhoneCallsTool returns p1_app_phone_list_calls which is NOT in schema
-
-// Modular Contacts Tools
 import { ContactsTool } from './tools/contacts/contacts';
-// import { CreateContactTool } from './tools/contacts/create-contact'; // HIDDEN - use ContactsTool action=create
-// import { GetContactsDatabaseTool } from './tools/contacts/get-contacts-database'; // HIDDEN - use ContactsTool
-
-// Modular Maps Tools
-
-// Unified Notes Tool (action-based)
 import { NotesTool } from './tools/notes/notes';
-// Individual note tools are now consolidated into NotesTool
-// import { CreateNoteTool, DeleteNoteTool, ListNoteFoldersTool, ListNotesTool, ReadNoteTool, SearchNotesTool, UpdateNoteTool } from './tools/notes';
-
-// Unified Reminders Tool (action-based)
 import { RemindersTool } from './tools/reminders/reminders';
-// Individual reminder tools are now consolidated into RemindersTool
-// import { CreateReminderTool, ListRemindersTool, SearchRemindersTool, CompleteReminderTool, DeleteReminderTool } from './tools/reminders';
-
-// Unified Calendar Tool (action-based, replaces individual tools)
 import { CalendarTool } from './tools/calendar/calendar';
-
-// Unified Mail Tool (action-based, replaces individual tools)
 import { MailTool } from './tools/mail/mail';
 
 import { REQUIRED_PERMISSIONS } from './constants';
@@ -80,27 +46,14 @@ export class AppleProvider {
   ) {
     this.desktopService = desktopService;
 
-    // Register consolidated Apple Script tools
-    // NOTE: Only tools with IDs in the schema (packages/types/schema/tool-schemas/app.yaml)
-    // are registered. Individual/legacy tools are NOT registered:
-    // - SendMessageTool (p1_app_send_message) - Messages is REMOVED from schema
-    // - ListMessagesTool (p1_app_list_messages) - Messages is REMOVED from schema
-    // - ListPhoneCallsTool (p1_app_phone_list_calls) - not in schema
-    // - MakeCallTool (p1_app_make_call) - use CallTool with operation: start
+    // Register macOS app tools for internal dispatch (not exposed in schema).
     this.registerTools([
-      // Unified Call Tool (includes transcription with start/view/end operations)
       CallTool,
-      // Photos Tool
       PhotosTool,
-      // Modular Contacts Tools
       ContactsTool,
-      // Unified Notes Tool (replaces individual List/Read/Create/Search/Update/Delete tools)
       NotesTool,
-      // Unified Reminders Tool (replaces individual Create/List/Search/Complete/Delete tools)
       RemindersTool,
-      // Unified Calendar Tool (replaces individual Create/List/Delete/Update tools)
       CalendarTool,
-      // Unified Mail Tool (replaces individual Send/Read/Search/List tools)
       MailTool,
     ]);
 
@@ -228,39 +181,8 @@ export class AppleProvider {
   }
 
   // ToolProvider interface implementation
-  getTools(): ProviderTool[] {
-    // Don't show Apple tools on non-macOS platforms
-    if (process.platform !== 'darwin') {
-      return [];
-    }
-
-    return Array.from(this.tools.values()).map(tool => {
-      const { providerType, providerName } = deriveProviderMetadata(tool.id);
-      const spec = getToolSchema(tool.id);
-      const description = spec?.description || tool.description || '';
-      const shortDescription =
-        description
-          .split(/\r?\n/g)
-          .map(line => line.trim())
-          .filter(Boolean)[0] || '';
-
-      return {
-        id: tool.id,
-        name: tool.name,
-        displayName: spec?.displayName || tool.displayName,
-        description,
-        shortDescription,
-        categories: tool.categories || ['Apple'],
-        providerId: providerType,
-        providerType,
-        providerName,
-        requiresAuth: this.requiresAuth,
-        autoExecute: tool.autoExecute,
-        inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
-        outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
-        desktopAppleBundleId: tool.desktopAppleBundleId,
-      };
-    });
+  getTools() {
+    return [];
   }
 
   async executeTool(
@@ -617,6 +539,7 @@ Some tools may require user permissions on first use:
   private resolveSecurityBundleId(tool?: AppleTool, args?: Record<string, any>): string | null {
     const candidates = [
       tool?.desktopAppleBundleId,
+      args?.app,
       args?.bundleId,
       args?.appBundleId,
       args?.appId,

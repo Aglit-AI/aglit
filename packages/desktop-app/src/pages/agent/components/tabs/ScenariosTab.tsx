@@ -4,7 +4,7 @@ import type { AgentScenario } from '@aglit-ai/types';
 import { Check, Plus, Trash2 } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
-import type { ChatDialogMode } from '../../../../components/chat/dialog/types';
+import type { ChatUIMode } from '../../../../components/chat/dialog/types';
 import { useToast } from '../../../../hooks/useToast';
 import { executeTool } from '../../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../../types/api';
@@ -68,7 +68,7 @@ interface ScenariosTabProps {
   onLaunchAgent?: (
     agentId: string,
     message?: string,
-    mode?: ChatDialogMode,
+    mode?: ChatUIMode,
     windowed?: boolean
   ) => void;
   onLaunchScenario?: (agentId: string, scenario: AgentScenario, context?: string | null) => void;

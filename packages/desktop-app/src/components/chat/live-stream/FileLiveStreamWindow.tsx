@@ -4,7 +4,7 @@ import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { File, FileText, Save } from 'lucide-react';
 
-import { fileTools } from '../../../generated/tool-client';
+import { p1_fileTools } from '../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage, SecureVideo } from '../../shared/SecureMedia';
 import { CodePreview } from './CodePreview';
@@ -839,7 +839,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
     setIsSaving(true);
     try {
-      await fileTools.file(
+      await p1_fileTools.file(
         {
           action: 'update',
           file_path: filePath,

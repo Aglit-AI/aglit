@@ -1634,13 +1634,13 @@ The template uses the Aglit SDK (\`@aglit-ai/sdk\`) for invoking other tools via
 import { executeTool } from '@aglit-ai/sdk';
 
 // Use the invokeTool helper (defined in the template)
-const result = await invokeTool('p1_browser_session', {
-  operation: 'navigate',
+const result = await invokeTool('p1_browser', {
+  action: 'navigate',
   url: 'https://example.com'
 }, 'Opening page');
 
 // Terminal commands
-const termResult = await invokeTool('p1_terminal_session', {
+const termResult = await invokeTool('p1_terminal', {
   command: 'ls -la'
 }, 'Listing directory');
 \`\`\`
@@ -1649,15 +1649,11 @@ const termResult = await invokeTool('p1_terminal_session', {
 
 | Tool ID | Description |
 |---------|-------------|
-| \`p1_browser_session\` | Browser automation (navigate, click, type, screenshot) |
-| \`p1_terminal_session\` | Run terminal commands |
-| \`p1_desktop_input\` | Mouse/keyboard input |
-| \`p1_desktop_window\` | Window management and screenshots |
-| \`p1_file_read\` | Read files |
-| \`p1_file_write\` | Write files |
-| \`p1_app_calendar\` | macOS Calendar |
-| \`p1_app_reminders\` | macOS Reminders |
-| \`p1_app_notes\` | macOS Notes |
+| \`p1_browser\` | Browser automation (navigate, tabs, JS, downloads) |
+| \`p1_terminal\` | Run terminal commands |
+| \`p1_desktop\` | Mouse/keyboard input and window management |
+| \`p1_file\` | Read/write/update/search files |
+| \`p1_office\` | Office content + macOS apps + transcription |
 
 ## Environment Variables
 

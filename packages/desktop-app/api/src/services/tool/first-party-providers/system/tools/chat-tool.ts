@@ -1253,15 +1253,22 @@ export class ChatTool extends ChatInvocationTool {
           typeof ttsSpeed === 'number' && Number.isFinite(ttsSpeed) ? ttsSpeed : undefined;
         const fallbackPath = path.join(
           path.dirname(audioPath),
-          `voice-fallback-${sessionId}-${Date.now()}.wav`
-        );
-        const ttsResult = await synthesizeToFile(fallbackResponse, fallbackPath, {
-          voice,
-          speed,
-          lang,
-        });
-        if (ttsResult.success && fs.existsSync(fallbackPath)) {
-          const wavBuffer = fs.readFileSync(fallbackPath);
+    const normalizedMessage = message.trim().toLowerCase();
+    const normalizedAnswer = answer.trim().toLowerCase();
+
+    const lines: string[] = [];
+
+    if (normalizedMessage === normalizedAnswer) {
+      lines.push(answer);
+    } else {
+      lines.push(
+        '**Request**',
+        message,
+        '',
+        '**Response**',
+        answer,
+      );
+    }
           const inputDurationMs = (pcm.length / 2 / sampleRate) * 1000;
           ttsSegments.push({
             startMs: runStart + inputDurationMs + 250,

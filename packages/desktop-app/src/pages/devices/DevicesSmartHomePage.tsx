@@ -138,11 +138,14 @@ export function DevicesSmartHomePage() {
 
       while (pages < 5) {
         const result = await executeTool({
-          toolName: 'p1_smart_home',
+          toolName: 'p1_device',
           args: {
+            device: 'smart_home',
             action: 'list_devices',
-            limit: 100,
-            cursor,
+            args: {
+              limit: 100,
+              cursor,
+            },
           },
           x_aglit_tool_reason: 'UI: List smart home devices',
         });
@@ -230,9 +233,11 @@ export function DevicesSmartHomePage() {
 
     try {
       const result = await executeTool({
-        toolName: 'p1_smart_home',
+        toolName: 'p1_device',
         args: {
+          device: 'smart_home',
           action: 'list_providers',
+          args: {},
         },
         x_aglit_tool_reason: 'UI: List smart home providers',
       });
@@ -433,10 +438,11 @@ export function DevicesSmartHomePage() {
                 setIntegrationLoading(true);
                 try {
                   const result = await executeTool({
-                    toolName: 'p1_smart_home',
+                    toolName: 'p1_device',
                     args: {
+                      device: 'smart_home',
                       action: 'start_integration',
-                      providerId: selectedProviderItem.provider.id,
+                      args: { providerId: selectedProviderItem.provider.id },
                     },
                     x_aglit_tool_reason: 'UI: Start smart home integration',
                   });

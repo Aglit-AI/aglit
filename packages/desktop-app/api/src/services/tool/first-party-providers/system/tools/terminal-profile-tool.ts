@@ -1,9 +1,9 @@
-import { CallToolResult, getToolSchema, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
-// All valid actions for p1_system_terminal_profile
+// All valid actions for terminal profile operations
 type TerminalProfileAction =
   | 'list'
   | 'get'
@@ -44,11 +44,11 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
   private profileService?: TerminalProfileService;
 
   get id(): string {
-    return 'p1_terminal_profile';
+    return 'internal_profile_terminal';
   }
 
   get name(): string {
-    return 'p1_terminal_profile';
+    return 'internal_profile_terminal';
   }
 
   get displayName(): string {
@@ -56,16 +56,15 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
   }
 
   get description(): string {
-    return 'Unified terminal profile management. Use action parameter to list, get, create, update, delete profiles, launch sessions, and manage resources.';
+    return 'Unified terminal profile management. Use action to list, get, create, update, delete profiles, launch sessions, and manage resources.';
   }
 
   get inputSchema(): ExtendedJSONSchema {
-    const schema = getToolSchema('p1_terminal_profile')?.inputSchema;
-    return schema ?? { type: 'object', properties: {}, required: [] };
+    return { type: 'object', properties: {}, required: [] };
   }
 
   get outputSchema(): ExtendedJSONSchema | undefined {
-    return getToolSchema('p1_terminal_profile')?.outputSchema ?? undefined;
+    return undefined;
   }
 
   get autoExecute(): string[] {

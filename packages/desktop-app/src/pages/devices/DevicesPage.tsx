@@ -122,11 +122,14 @@ const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
   const handleOpenApp = useCallback(
     async (appId: string) => {
       await executeTool({
-        toolName: 'p1_tv',
+        toolName: 'p1_device',
         args: {
+          device: 'tv',
           action: 'launch_app',
-          deviceId: device.id,
-          packageName: appId,
+          args: {
+            deviceId: device.id,
+            packageName: appId,
+          },
         },
         x_aglit_tool_reason: 'UI: Launch TV app',
       });
@@ -293,14 +296,17 @@ export function DevicesPage() {
     setPairingStatus(null);
     try {
       await executeTool({
-        toolName: 'p1_tv',
+        toolName: 'p1_device',
         args: {
+          device: 'tv',
           action: 'pair',
-          ip: pairingIp,
-          port: Number(pairingPort),
-          pairingPort: Number(pairingPort),
-          pairingCode,
-          pairingProtocol: isRemotePairing ? 'androidtv-remote' : 'adb',
+          args: {
+            ip: pairingIp,
+            port: Number(pairingPort),
+            pairingPort: Number(pairingPort),
+            pairingCode,
+            pairingProtocol: isRemotePairing ? 'androidtv-remote' : 'adb',
+          },
         },
         x_aglit_tool_reason: 'UI: Pair Android TV device',
       });
@@ -330,11 +336,14 @@ export function DevicesPage() {
     try {
       if (!isRemotePairing) {
         await executeTool({
-          toolName: 'p1_tv',
+          toolName: 'p1_device',
           args: {
+            device: 'tv',
             action: 'connect',
-            ip: pairingIp,
-            port: Number(connectPort),
+            args: {
+              ip: pairingIp,
+              port: Number(connectPort),
+            },
           },
           x_aglit_tool_reason: 'UI: Connect Android TV device',
         });

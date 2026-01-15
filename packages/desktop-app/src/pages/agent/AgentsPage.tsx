@@ -31,18 +31,17 @@ import {
   DownloadCloud,
   MessageSquare,
   Plus,
-  Settings,
   Share2,
   Sparkles,
   Trash2,
   Wrench,
+  Settings,
 } from 'lucide-react';
-
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
-import { DocsButton } from '../../components/DocsButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
-import type { ChatDialogMode, ChatUIMode } from '../../components/chat/dialog/types';
+import type { ChatUIMode } from '../../components/chat/dialog/types';
+import { DocsButton } from '../../components/DocsButton';
 import { DocsExamples } from '../../components/docs/DocsExamples';
 import { VoiceBarsIcon } from '../../components/icons/VoiceBarsIcon';
 import {
@@ -56,7 +55,7 @@ import {
   TabConfig,
 } from '../../components/layouts';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
-import { systemTools } from '../../generated/tool-client';
+import { p1_agentTools } from '../../generated/tool-client';
 import {
   agentKeys,
   deleteAgentMemories as deleteAgentMemoriesApi,
@@ -611,7 +610,7 @@ interface ScenariosTabContentProps {
   onLaunchAgent?: (
     agentId: string,
     message?: string,
-    mode?: ChatDialogMode,
+    mode?: ChatUIMode,
     windowed?: boolean
   ) => void;
   onLaunchScenario?: (agentId: string, scenario: AgentScenario, context?: string | null) => void;
@@ -3739,7 +3738,7 @@ export function AgentsPage() {
                   if (!current) return;
                   try {
                     // Use the agent tool in clone mode
-                    const result = await systemTools.agent(
+                    const result = await p1_agentTools.agent(
                       { action: 'clone', cloneFrom: current.id },
                       'Cloning agent from Agents page UI',
                       { agentId: ROOT_AGENT_ID, userInitiated: true }

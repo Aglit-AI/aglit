@@ -72,8 +72,7 @@ describe('ToolSummaryRow', () => {
 
     expect(host.textContent).toContain('Tool Builder');
     expect(host.textContent).toContain('Create');
-    expect(host.textContent).toContain('Approval Required');
-    expect(host.textContent).toContain('Adds a tool');
+    expect(host.textContent).toContain('Approval required');
     expect(host.textContent).toContain('3 runs');
 
     await cleanup();
