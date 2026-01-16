@@ -65,6 +65,10 @@ export class GeminiAdapter implements ProviderAdapter {
   >();
   private readonly sessionConfigState = new Map<string, SessionOverlayState>();
 
+  // Track loop detection occurrences per session to allow retries
+  private readonly loopDetectionCounts = new Map<string, number>();
+  private readonly MAX_LOOP_DETECTION_RETRIES = 2;
+
   // Time in ms to wait after last chunk before auto-flushing as a thought.
   // Set high enough to avoid splitting mid-sentence during normal streaming pauses,
   // but low enough to flush before tool execution starts.
@@ -1303,6 +1307,25 @@ export class GeminiAdapter implements ProviderAdapter {
     if (event.type === 'error' && event.error) {
       const message = typeof event.error === 'string' ? event.error : JSON.stringify(event.error);
 
+      // Handle "Loop detected" errors from Gemini CLI with retry logic.
+      // The loop detection in Gemini CLI can trigger false positives on legitimate
+      // repeated tool calls, so we allow up to MAX_LOOP_DETECTION_RETRIES before stopping.
+      const isLoopDetectedError = message.toLowerCase().includes('loop detected');
+      if (isLoopDetectedError) {
+        const currentCount = this.loopDetectionCounts.get(sessionId) ?? 0;
+        const newCount = currentCount + 1;
+        this.loopDetectionCounts.set(sessionId, newCount);
+
+        if (newCount <= this.MAX_LOOP_DETECTION_RETRIES) {
+          verboseLog(
+            `[GeminiAdapter] Ignoring loop detection (${newCount}/${this.MAX_LOOP_DETECTION_RETRIES}) from Gemini CLI`
+          );
+          return { handled: true };
+        }
+        // After max retries, let the error through to stop execution
+        verboseLog(`[GeminiAdapter] Loop detected ${newCount} times, stopping execution`);
+      }
+
       // Check if this is a "Prompt is too long" error
       const isPromptTooLongError =
         message.toLowerCase().includes('prompt') && message.toLowerCase().includes('too long');
@@ -1563,6 +1586,8 @@ export class GeminiAdapter implements ProviderAdapter {
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
     this.cancelThoughtFlush(context.sessionId);
     this.finalizeStreamState(context.sessionId, context, { clear: true });
+    // Clean up loop detection count for this session
+    this.loopDetectionCounts.delete(context.sessionId);
     const runtime = this.getRuntime(context);
     const assistantOutput = context.getAssistantOutput()?.trim();
     let assistantResponse: string | undefined;

@@ -2259,6 +2259,9 @@ components:
           type: boolean
         wakeWordSummonEnabled:
           type: boolean
+        wakeWordSummonMode:
+          type: string
+          enum: [voice, text]
         interactiveLearningEnabled:
           type: boolean
         interactiveLearningDiarizationEnabled:

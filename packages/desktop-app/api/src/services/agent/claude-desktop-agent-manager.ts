@@ -321,8 +321,8 @@ export class ClaudeDesktopAgentManager {
     }
 
     try {
-      // Backup existing config to ~/.aglit-ai/backups/claude-desktop
-      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'claude-desktop');
+      // Backup existing config to backups/claude-desktop
+      const backupDir = path.join(PathManager.getUserDataPath(), 'backups', 'claude-desktop');
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
       const backupPath = path.join(backupDir, `claude_desktop_config.backup.${timestamp}.json`);
 
@@ -388,7 +388,7 @@ export class ClaudeDesktopAgentManager {
     backupFilename: string
   ): Promise<{ success: boolean; message: string; error?: string }> {
     try {
-      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'claude-desktop');
+      const backupDir = path.join(PathManager.getUserDataPath(), 'backups', 'claude-desktop');
       const backupPath = path.join(backupDir, backupFilename);
       const configPath = path.join(
         os.homedir(),

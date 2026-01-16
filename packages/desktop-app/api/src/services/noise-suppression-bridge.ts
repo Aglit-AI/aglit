@@ -59,7 +59,7 @@ function log(...args: unknown[]): void {
 }
 
 function getVenvDir(): string {
-  return path.join(PathManager.getUserDataPath(), 'python-venvs', 'deepfilter');
+  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'deepfilter');
 }
 
 function getVenvPython(): string {
@@ -214,96 +214,92 @@ class DeepFilterServer {
   }
 
   private async _start(): Promise<void> {
-    return new Promise(async (resolve, reject) => {
-      try {
-        const venvPython = await this.ensureVenv();
-        const scriptPath = resolveServerPath();
+    const venvPython = await this.ensureVenv();
+    const scriptPath = resolveServerPath();
 
-        if (!fs.existsSync(scriptPath)) {
-          throw new Error(`Server script not found: ${scriptPath}`);
-        }
+    if (!fs.existsSync(scriptPath)) {
+      throw new Error(`Server script not found: ${scriptPath}`);
+    }
 
-        log(`Starting server: ${venvPython} ${scriptPath}`);
+    log(`Starting server: ${venvPython} ${scriptPath}`);
 
-        this.process = spawn(venvPython, [scriptPath], {
-          stdio: ['pipe', 'pipe', 'pipe'],
-          env: { ...process.env, PYTHONUNBUFFERED: '1' },
-        });
+    return new Promise((resolve, reject) => {
+      this.process = spawn(venvPython, [scriptPath], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, PYTHONUNBUFFERED: '1' },
+      });
 
-        this.readline = readline.createInterface({
-          input: this.process.stdout!,
-          crlfDelay: Infinity,
-        });
+      this.readline = readline.createInterface({
+        input: this.process.stdout!,
+        crlfDelay: Infinity,
+      });
 
-        this.readline.on('line', line => {
-          try {
-            const response = JSON.parse(line) as EnhanceResponse & { status?: string };
+      this.readline.on('line', line => {
+        try {
+          const response = JSON.parse(line) as EnhanceResponse & { status?: string };
 
-            // Initial ready signal
-            if (response.status === 'ready') {
-              this.isReady = true;
-              this.restartCount = 0;
-              log('Server ready');
-              resolve();
-              return;
-            }
-
-            // Response to pending request
-            const pending = this.pendingRequests.get(response.id);
-            if (pending) {
-              clearTimeout(pending.timeout);
-              this.pendingRequests.delete(response.id);
-              pending.resolve(response);
-            }
-          } catch {
-            log(`Invalid response: ${line}`);
+          // Initial ready signal
+          if (response.status === 'ready') {
+            this.isReady = true;
+            this.restartCount = 0;
+            log('Server ready');
+            resolve();
+            return;
           }
-        });
 
-        this.process.stderr?.on('data', data => {
-          const msg = data.toString().trim();
-          if (msg) {
-            log(`[Server] ${msg}`);
-          }
-        });
-
-        this.process.on('error', err => {
-          log(`Process error: ${err.message}`);
-          this.cleanup();
-          reject(err);
-        });
-
-        this.process.on('exit', (code, signal) => {
-          log(`Process exited (code=${code}, signal=${signal})`);
-          this.cleanup();
-
-          // Reject pending requests
-          for (const [id, pending] of this.pendingRequests) {
+          // Response to pending request
+          const pending = this.pendingRequests.get(response.id);
+          if (pending) {
             clearTimeout(pending.timeout);
-            pending.reject(new Error('Server process exited'));
+            this.pendingRequests.delete(response.id);
+            pending.resolve(response);
           }
-          this.pendingRequests.clear();
+        } catch {
+          log(`Invalid response: ${line}`);
+        }
+      });
 
-          // Attempt restart
-          if (this.restartCount < MAX_RESTARTS && !signal) {
-            this.restartCount++;
-            log(`Attempting restart ${this.restartCount}/${MAX_RESTARTS}...`);
-            this.startPromise = null;
-            this.start().catch(console.error);
-          }
-        });
+      this.process.stderr?.on('data', data => {
+        const msg = data.toString().trim();
+        if (msg) {
+          log(`[Server] ${msg}`);
+        }
+      });
 
-        // Startup timeout
-        setTimeout(() => {
-          if (!this.isReady) {
-            log('Startup timeout');
-            this.cleanup();
-            reject(new Error('Server startup timeout'));
-          }
-        }, STARTUP_TIMEOUT_MS);
-      } catch (err) {
+      this.process.on('error', err => {
+        log(`Process error: ${err.message}`);
+        this.cleanup();
         reject(err);
-      }
+      });
+
+      this.process.on('exit', (code, signal) => {
+        log(`Process exited (code=${code}, signal=${signal})`);
+        this.cleanup();
+
+        // Reject pending requests
+        for (const [id, pending] of this.pendingRequests) {
+          clearTimeout(pending.timeout);
+          pending.reject(new Error('Server process exited'));
+        }
+        this.pendingRequests.clear();
+
+        // Attempt restart
+        if (this.restartCount < MAX_RESTARTS && !signal) {
+          this.restartCount++;
+          log(`Attempting restart ${this.restartCount}/${MAX_RESTARTS}...`);
+          this.startPromise = null;
+          this.start().catch(console.error);
+        }
+      });
+
+      // Startup timeout
+      setTimeout(() => {
+        if (!this.isReady) {
+          log('Startup timeout');
+          this.cleanup();
+          reject(new Error('Server startup timeout'));
+        }
+      }, STARTUP_TIMEOUT_MS);
     });
   }
 
@@ -335,7 +331,10 @@ class DeepFilterServer {
    * @param sampleRate Sample rate (default 16000)
    * @returns Enhanced audio buffer
    */
-  async enhance(audioBuffer: Buffer, sampleRate = 16000): Promise<{ audio: Buffer; timeMs: number }> {
+  async enhance(
+    audioBuffer: Buffer,
+    sampleRate = 16000
+  ): Promise<{ audio: Buffer; timeMs: number }> {
     if (!this.isReady || !this.process) {
       await this.start();
     }

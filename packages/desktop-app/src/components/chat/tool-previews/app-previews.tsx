@@ -2,8 +2,8 @@ import { memo } from 'react';
 
 import { AppWindow, MousePointer, Scroll, Type } from 'lucide-react';
 
-import { ScreenshotPreview } from './screenshot-preview';
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
+import { ScreenshotPreview } from './screenshot-preview';
 
 interface AppViewPreviewProps {
   appId?: string;
@@ -56,7 +56,18 @@ interface AppClickPreviewProps {
 }
 
 export const AppClickPreview = memo(
-  ({ appId, appName, reason, x, y, screenshotUrl, frameSrc, overlay, streamLabel, streamIcon }: AppClickPreviewProps) => {
+  ({
+    appId,
+    appName,
+    reason,
+    x,
+    y,
+    screenshotUrl,
+    frameSrc,
+    overlay,
+    streamLabel,
+    streamIcon,
+  }: AppClickPreviewProps) => {
     const coordinateBlock =
       x !== undefined && y !== undefined ? (
         <div className="flex items-center gap-2 text-sm">
@@ -130,25 +141,15 @@ interface AppTypePreviewProps {
 }
 
 export const AppTypePreview = memo(
-  ({ appId, appName, text, reason, screenshotUrl }: AppTypePreviewProps) => (
+  ({ appName, text, reason, screenshotUrl }: AppTypePreviewProps) => (
     <ScreenshotPreview
       title={appName ? `Type in ${appName}` : 'App Type'}
       icon={<Type size={16} />}
       reason={reason}
       screenshotUrl={screenshotUrl}
     >
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {appId && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">App ID:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {appId}
-            </code>
-          </div>
-        )}
-        <div className="rounded bg-purple-500/20 border border-purple-500/40 px-3 py-2">
-          <span className="text-sm text-purple-200 font-mono">{text}</span>
-        </div>
+      <div className="rounded bg-sky-500/20 border border-sky-500/40 px-3 py-2">
+        <span className="text-xs text-sky-200 font-mono">{text}</span>
       </div>
     </ScreenshotPreview>
   )
@@ -208,7 +209,13 @@ interface AppOpenRequestPreviewProps {
 }
 
 export const AppOpenRequestPreview = memo(
-  ({ appId, appName, reason, waitForLaunch = true, activateApp = false }: AppOpenRequestPreviewProps) => (
+  ({
+    appId,
+    appName,
+    reason,
+    waitForLaunch = true,
+    activateApp = false,
+  }: AppOpenRequestPreviewProps) => (
     <div className="space-y-3">
       <div className="flex items-center gap-2 text-blue-300">
         <AppWindow size={16} />
@@ -338,11 +345,7 @@ export const AppOpenResponsePreview = memo(
     });
 
     const headerTone = success ? 'text-emerald-300' : 'text-rose-300';
-    const title = success
-      ? appName
-        ? `Opened ${appName}`
-        : 'Open App Result'
-      : 'Open App Failed';
+    const title = success ? (appName ? `Opened ${appName}` : 'Open App Result') : 'Open App Failed';
     const previewSource = streamFrameSrc ?? screenshotUrl;
     const showStreamPreview = Boolean(previewSource || streamLabel);
 

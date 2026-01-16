@@ -98,6 +98,9 @@ export interface VoiceSessionState {
   isVoiceMode: boolean;
   // Voice command trigger (start/stop) set by UI components
   voiceCommand: 'start' | 'stop' | null;
+  // Text mode dictation (mic input without switching to voice mode)
+  isDictating: boolean;
+  dictationCommand: 'start' | 'stop' | null;
 
   // TTS playback
   isTTSPlaying: boolean;
@@ -155,6 +158,11 @@ interface VoiceSessionActions {
   requestVoiceStart: (sessionId: string) => void;
   requestVoiceStop: (sessionId: string) => void;
   clearVoiceCommand: (sessionId: string) => void;
+  // Dictation (text mode mic input)
+  setDictating: (sessionId: string, enabled: boolean) => void;
+  requestDictationStart: (sessionId: string) => void;
+  requestDictationStop: (sessionId: string) => void;
+  clearDictationCommand: (sessionId: string) => void;
 
   // TTS
   setTTSPlaying: (sessionId: string, playing: boolean) => void;
@@ -227,6 +235,8 @@ const DEFAULT_SESSION_STATE: VoiceSessionState = {
   micAudioLevel: 0,
   isVoiceMode: false,
   voiceCommand: null,
+  isDictating: false,
+  dictationCommand: null,
   isTTSPlaying: false,
   ttsAudioLevel: 0,
   phonemeSchedule: null,
@@ -338,6 +348,54 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             voiceCommand: null,
+          },
+        },
+      }));
+    },
+
+    setDictating: (sessionId, enabled) => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            isDictating: enabled,
+          },
+        },
+      }));
+    },
+
+    requestDictationStart: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            dictationCommand: 'start',
+          },
+        },
+      }));
+    },
+
+    requestDictationStop: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            dictationCommand: 'stop',
+          },
+        },
+      }));
+    },
+
+    clearDictationCommand: sessionId => {
+      set(store => ({
+        sessions: {
+          ...store.sessions,
+          [sessionId]: {
+            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
+            dictationCommand: null,
           },
         },
       }));
@@ -515,6 +573,8 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             pendingWakeWordMessage: null,
+            // Also reset the dispatched flag so new wake words can trigger summons
+            wakeWordMessageDispatched: false,
           },
         },
       }));

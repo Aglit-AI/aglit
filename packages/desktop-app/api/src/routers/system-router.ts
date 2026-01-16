@@ -1245,6 +1245,7 @@ export function createSystemRouter(
             toolApprovalMode: systemSettings.toolApprovalMode ?? 'all',
             proactiveAgentModeEnabled: systemSettings.proactiveAgentModeEnabled ?? false,
             wakeWordSummonEnabled: systemSettings.wakeWordSummonEnabled ?? false,
+            wakeWordSummonMode: systemSettings.wakeWordSummonMode ?? 'voice',
             interactiveLearningEnabled: systemSettings.interactiveLearningEnabled ?? false,
             interactiveLearningDiarizationEnabled:
               systemSettings.interactiveLearningDiarizationEnabled ?? false,
@@ -1764,6 +1765,7 @@ export function createSystemRouter(
         toolApprovalMode,
         proactiveAgentModeEnabled,
         wakeWordSummonEnabled,
+        wakeWordSummonMode,
         interactiveLearningEnabled,
         interactiveLearningDiarizationEnabled,
         providerSettings,
@@ -1771,6 +1773,7 @@ export function createSystemRouter(
         toolApprovalMode?: 'all' | 'read_only' | 'none';
         proactiveAgentModeEnabled?: boolean;
         wakeWordSummonEnabled?: boolean;
+        wakeWordSummonMode?: 'voice' | 'text';
         interactiveLearningEnabled?: boolean;
         interactiveLearningDiarizationEnabled?: boolean;
         providerSettings?: ProviderModelSettings;
@@ -1786,6 +1789,9 @@ export function createSystemRouter(
       }
       if (typeof wakeWordSummonEnabled === 'boolean') {
         updates.wakeWordSummonEnabled = wakeWordSummonEnabled;
+      }
+      if (wakeWordSummonMode === 'voice' || wakeWordSummonMode === 'text') {
+        updates.wakeWordSummonMode = wakeWordSummonMode;
       }
       if (typeof interactiveLearningEnabled === 'boolean') {
         updates.interactiveLearningEnabled = interactiveLearningEnabled;
@@ -1814,6 +1820,7 @@ export function createSystemRouter(
           toolApprovalMode: settings.toolApprovalMode ?? 'all',
           proactiveAgentModeEnabled: settings.proactiveAgentModeEnabled ?? false,
           wakeWordSummonEnabled: settings.wakeWordSummonEnabled ?? false,
+          wakeWordSummonMode: settings.wakeWordSummonMode ?? 'voice',
           interactiveLearningEnabled: settings.interactiveLearningEnabled ?? false,
           interactiveLearningDiarizationEnabled:
             settings.interactiveLearningDiarizationEnabled ?? false,
@@ -2702,7 +2709,7 @@ export function createSystemRouter(
         const path = require('path');
         const os = require('os');
 
-        const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', provider);
+        const backupDir = path.join(PathManager.getUserDataPath(), 'backups', provider);
 
         // Check if backup directory exists
         if (!fs.existsSync(backupDir)) {
@@ -2774,7 +2781,7 @@ export function createSystemRouter(
         const path = require('path');
         const os = require('os');
 
-        const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', provider);
+        const backupDir = path.join(PathManager.getUserDataPath(), 'backups', provider);
         const backupPath = path.join(backupDir, backupFilename);
 
         // Security check: ensure filename doesn't contain path traversal
@@ -2888,7 +2895,7 @@ export function createSystemRouter(
       }
 
       // Create backup of current config before restoring
-      const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', provider);
+      const backupDir = path.join(PathManager.getUserDataPath(), 'backups', provider);
       if (!fs.existsSync(backupDir)) {
         fs.mkdirSync(backupDir, { recursive: true });
       }
@@ -2951,7 +2958,7 @@ export function createSystemRouter(
         }
 
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', backupFolder);
+        const backupDir = path.join(PathManager.getUserDataPath(), 'backups', backupFolder);
         const backupPath = path.join(backupDir, `${backupFolder}.cleanup.${timestamp}.json`);
         fs.mkdirSync(backupDir, { recursive: true });
         fs.copyFileSync(configPath, backupPath);
@@ -3505,6 +3512,74 @@ export function createSystemRouter(
     path: '/voice/stt/preview',
     method: 'POST',
     handler: sttPreviewHandler,
+  });
+
+  // STT Corrections - get corrections for an agent
+  const sttCorrectionsGetHandler = async (req: Request, res: Response): Promise<void> => {
+    const { agentId } = req.query as { agentId?: string };
+
+    try {
+      const { sttCorrectionsService } = await import('../services/voice/stt-corrections-service');
+
+      if (agentId) {
+        // Get corrections for specific agent
+        const corrections = await sttCorrectionsService.getCorrections(agentId);
+        res.json({ success: true, agentId, corrections });
+      } else {
+        // Get all corrections
+        const allCorrections = await sttCorrectionsService.getAllCorrections();
+        res.json({ success: true, corrections: allCorrections });
+      }
+    } catch (error) {
+      console.error('❌ [SystemRouter] STT corrections GET failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to get STT corrections',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/voice/stt/corrections',
+    method: 'GET',
+    handler: sttCorrectionsGetHandler,
+  });
+
+  // STT Corrections - update corrections for an agent
+  const sttCorrectionsPutHandler = async (req: Request, res: Response): Promise<void> => {
+    const { agentId, corrections } = req.body as {
+      agentId?: string;
+      corrections?: Record<string, string>;
+    };
+
+    if (!agentId) {
+      res.status(400).json({ success: false, error: 'agentId is required' });
+      return;
+    }
+
+    if (!corrections || typeof corrections !== 'object') {
+      res.status(400).json({ success: false, error: 'corrections object is required' });
+      return;
+    }
+
+    try {
+      const { sttCorrectionsService } = await import('../services/voice/stt-corrections-service');
+
+      await sttCorrectionsService.setCorrections(agentId, corrections);
+      res.json({ success: true, agentId, corrections });
+    } catch (error) {
+      console.error('❌ [SystemRouter] STT corrections PUT failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to update STT corrections',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/voice/stt/corrections',
+    method: 'PUT',
+    handler: sttCorrectionsPutHandler,
   });
 
   // Mount BaseRouter routes on the main router

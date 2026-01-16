@@ -6,17 +6,12 @@ const https = require('https');
 const os = require('os');
 
 /**
- * Get user data path with tilde expansion support.
- * Uses AGLIT_USER_DATA_PATH env var if set, otherwise defaults to ~/.aglit-ai
+ * Get the Electron app directory where Python venvs should be installed.
+ * This script is at packages/desktop-app/scripts/setup-vision-assets.js
+ * Go up 1 level to get to packages/desktop-app/
  */
-function getUserDataPath() {
-  const override = process.env.AGLIT_USER_DATA_PATH;
-  if (override) {
-    return override.startsWith('~/')
-      ? path.join(os.homedir(), override.slice(2))
-      : override;
-  }
-  return path.join(os.homedir(), '.aglit-ai');
+function getAppDirectory() {
+  return path.resolve(__dirname, '..');
 }
 
 const ROOT = path.resolve(__dirname, '..');
@@ -53,7 +48,7 @@ const defaultModelName = 'yolov8n.pt';
 const defaultModelUrl =
   process.env.AGLIT_VISION_MODEL_URL ||
   'https://github.com/ultralytics/assets/releases/download/v0.0.0/yolov8n.pt';
-const venvDir = path.join(getUserDataPath(), 'python-venvs', 'vision');
+const venvDir = path.join(getAppDirectory(), 'python-venvs', 'vision');
 const MAX_REDIRECTS = 5;
 
 function log(msg, prefix = '[setup-vision-assets]') {
@@ -104,13 +99,23 @@ async function ensurePip(prefix) {
     return false;
   }
 
-  const pipBootstrapped = await spawnAsync(venvPython, ['-m', 'ensurepip', '--upgrade'], {}, prefix);
+  const pipBootstrapped = await spawnAsync(
+    venvPython,
+    ['-m', 'ensurepip', '--upgrade'],
+    {},
+    prefix
+  );
   if (!pipBootstrapped) {
     warn('Failed to bootstrap pip inside the vision virtual environment', prefix);
     return false;
   }
 
-  const pipUpgraded = await spawnAsync(venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip'], {}, prefix);
+  const pipUpgraded = await spawnAsync(
+    venvPython,
+    ['-m', 'pip', 'install', '--upgrade', 'pip'],
+    {},
+    prefix
+  );
   if (!pipUpgraded) {
     warn('Failed to upgrade pip inside the vision virtual environment', prefix);
     return false;
@@ -151,7 +156,10 @@ async function installPythonDeps(prefix) {
     prefix
   );
   if (!depsInstalled) {
-    warn('pip install for vision dependencies failed; detector will fall back to placeholders.', prefix);
+    warn(
+      'pip install for vision dependencies failed; detector will fall back to placeholders.',
+      prefix
+    );
     return false;
   }
   log('Vision dependencies installed successfully', prefix);

@@ -27,6 +27,7 @@ import {
   stopLocalSdkServer,
   type LocalSdkServerHandle,
 } from './src/services/sdk/local-sdk-server';
+import { PathManager } from './src/utils/path-manager';
 
 const execAsync = promisify(exec);
 
@@ -39,8 +40,11 @@ const SERVER_HOST = '0.0.0.0';
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 const API_SRC_DIR = path.resolve(__dirname, 'src');
 const PUBLISHED_AGENTS_SRC_DIR = path.resolve(__dirname, '../../published-agents/src');
-const userDataPath = process.env.AGLIT_USER_DATA_PATH || path.join(os.homedir(), '.aglit-ai-dev');
+// Use PathManager for consistent path resolution
+const userDataPath = PathManager.getUserDataPath();
+console.log('[HMR Dev] userDataPath:', userDataPath);
 const baseIpcDir = process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(userDataPath, 'ipc');
+console.log('[HMR Dev] baseIpcDir:', baseIpcDir);
 const apiIpcDir = process.env.AGLIT_API_SDK_IPC_DIR?.trim() || baseIpcDir;
 const apiIpcConfigPath =
   process.env.AGLIT_API_SDK_IPC_CONFIG_PATH?.trim() || path.join(apiIpcDir, 'sdk-ipc.json');
@@ -451,8 +455,23 @@ async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
     return false;
   }
 
-  const clearCount = clearApiCacheForPaths(toolFiles);
-  console.log(`[HMR] Cleared ${clearCount} cached tool modules`);
+  // Extract unique provider directories from changed files
+  // e.g., /services/tool/first-party-providers/custom/custom-tool.ts -> custom
+  const providerDirs = new Set<string>();
+  for (const file of toolFiles) {
+    const match = file.match(/\/first-party-providers\/([^/]+)\//);
+    if (match) {
+      providerDirs.add(match[1]);
+    }
+  }
+
+  // Clear cache for ALL files in affected provider directories, not just the changed files
+  // This ensures the provider module that imports the tool is also reloaded
+  const providerPatterns = Array.from(providerDirs).map(dir => `/first-party-providers/${dir}/`);
+  const clearCount = clearApiCacheForProviderDirs(providerPatterns);
+  console.log(
+    `[HMR] Cleared ${clearCount} cached modules for providers: ${Array.from(providerDirs).join(', ')}`
+  );
 
   try {
     const toolsProviderService = cachedServices?.toolsProviderService;
@@ -470,6 +489,35 @@ async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
   }
 
   return false;
+}
+
+/**
+ * Clear require cache for all files in specified provider directories.
+ * This ensures both tool files AND provider files that import them are cleared.
+ */
+function clearApiCacheForProviderDirs(patterns: string[]): number {
+  if (!patterns.length) {
+    return 0;
+  }
+
+  const toDelete: string[] = [];
+
+  for (const key of Object.keys(require.cache)) {
+    if (!key.includes('/api/src/')) {
+      continue;
+    }
+
+    const normalizedKey = key.replace(/\\/g, '/');
+    if (patterns.some(pattern => normalizedKey.includes(pattern))) {
+      toDelete.push(key);
+    }
+  }
+
+  for (const key of toDelete) {
+    delete require.cache[key];
+  }
+
+  return toDelete.length;
 }
 
 async function reloadServices(changedFiles: string[]): Promise<boolean> {

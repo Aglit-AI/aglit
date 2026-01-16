@@ -338,9 +338,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
         command: 'start' | 'stop';
       }) => void
     ) => {
-      ipcRenderer.on('session-overlay:voice-command', (_event, data) => callback(data));
+      console.log(
+        '🎤 [Preload] Setting up onVoiceCommand listener, callback type:',
+        typeof callback
+      );
+      const handler = (_event: any, data: any) => {
+        console.log('🎤 [Preload] Received voice-command IPC:', data);
+        try {
+          console.log('🎤 [Preload] Calling callback...');
+          callback(data);
+          console.log('🎤 [Preload] Callback completed');
+        } catch (err) {
+          console.error('🎤 [Preload] Callback error:', err);
+        }
+      };
+      ipcRenderer.on('session-overlay:voice-command', handler);
       return () => {
-        ipcRenderer.removeAllListeners('session-overlay:voice-command');
+        console.log('🎤 [Preload] Removing onVoiceCommand listener');
+        ipcRenderer.removeListener('session-overlay:voice-command', handler);
       };
     },
     onOverlayClosed: (callback: (data: { sessionId: string | null; agentId: string }) => void) => {

@@ -41,7 +41,17 @@ type WakeWordAgent = {
   id: string;
   name: string | null;
   wakeWords: string[];
+  greetingPhrases: string[];
 };
+
+// Default greeting phrases when agent doesn't have custom ones
+const DEFAULT_GREETING_PHRASES = [
+  '${action:greet} Hey ${knowledge:firstName}! ${emotion:happy} What can I help you with?',
+  '${action:wave} Hi there ${knowledge:firstName}! ${emotion:cheerful} How can I assist you today?',
+  '${emotion:friendly} Hey! ${action:greet} What do you need help with?',
+  '${action:salute} At your service, ${knowledge:firstName}! ${emotion:eager} What would you like me to do?',
+  "${emotion:warm} Hello ${knowledge:firstName}! ${action:wave} I'm ready when you are.",
+];
 
 const normalizeWakeWord = (value: string): string => value.trim().toLowerCase();
 
@@ -85,6 +95,7 @@ export function WakeWordSummonListener() {
   const { error: showErrorToast } = useToast();
   const agents = useAgentStore(state => state.agents);
   const wakeWordSummonEnabled = useProviderSettingsStore(state => state.wakeWordSummonEnabled);
+  const wakeWordSummonMode = useProviderSettingsStore(state => state.wakeWordSummonMode);
   const interactiveLearningEnabled = useProviderSettingsStore(
     state => state.interactiveLearningEnabled
   );
@@ -140,6 +151,10 @@ export function WakeWordSummonListener() {
         id: agent.id,
         name: agent.name ?? null,
         wakeWords,
+        greetingPhrases:
+          agent.greetingPhrases && agent.greetingPhrases.length > 0
+            ? agent.greetingPhrases
+            : DEFAULT_GREETING_PHRASES,
       };
 
       if (wakeWords.some(word => word.includes('lucas'))) {
@@ -199,14 +214,32 @@ export function WakeWordSummonListener() {
         return;
       }
 
-      if (pendingAgentsRef.current.has(target.id)) {
+      // Early cooldown check to prevent duplicate summons from rapid-fire events
+      const now = Date.now();
+      const lastSummonAt = lastSummonRef.current[target.id] ?? 0;
+      if (now - lastSummonAt < SUMMON_COOLDOWN_MS) {
+        if (debugEnabled) {
+          console.log('[WakeWordSummon] Skipping - in cooldown:', {
+            agentId: target.id,
+            elapsed: now - lastSummonAt,
+            cooldown: SUMMON_COOLDOWN_MS,
+          });
+        }
         return;
       }
+
+      // Check and add to pending set atomically (no await in between)
+      if (pendingAgentsRef.current.has(target.id)) {
+        if (debugEnabled) {
+          console.log('[WakeWordSummon] Skipping - already pending:', target.id);
+        }
+        return;
+      }
+      pendingAgentsRef.current.add(target.id);
 
       const summonMessage =
         typeof fullText === 'string' ? stripWakeWordPrefix(fullText, wakeWord) : '';
 
-      pendingAgentsRef.current.add(target.id);
       try {
         if (debugEnabled) {
           console.log('[WakeWordSummon] Summoning agent:', {
@@ -221,14 +254,27 @@ export function WakeWordSummonListener() {
           target.id
         );
         if (overlayState?.isActive && overlayState?.mode === 'voice') {
+          // Overlay already active - if we have a message, inject it into the existing session
+          if (summonMessage && overlayState.sessionId) {
+            if (debugEnabled) {
+              console.log('[WakeWordSummon] Injecting message into existing session:', {
+                sessionId: overlayState.sessionId,
+                message: summonMessage,
+              });
+            }
+            // Forward the message to the overlay to inject into the voice session
+            const avatarMode = (window as any).electronAPI?.avatarMode;
+            avatarMode?.forwardSessionEvent?.(
+              overlayState.sessionId,
+              'wake_word_text_inject',
+              { text: summonMessage },
+              false
+            );
+          }
           return;
         }
 
-        const now = Date.now();
-        const lastSummonAt = lastSummonRef.current[target.id] ?? 0;
-        if (now - lastSummonAt < SUMMON_COOLDOWN_MS) {
-          return;
-        }
+        // Update cooldown timestamp now that we're proceeding with summon
         lastSummonRef.current[target.id] = now;
 
         const init = await typedApi.post(
@@ -242,18 +288,36 @@ export function WakeWordSummonListener() {
           return;
         }
 
+        // Determine if we need a greeting phrase (wake word only, no message)
+        let summonGreeting: string | undefined;
+        if (!summonMessage && target.greetingPhrases.length > 0) {
+          // Pick a random greeting phrase
+          const randomIndex = Math.floor(Math.random() * target.greetingPhrases.length);
+          summonGreeting = target.greetingPhrases[randomIndex];
+          if (debugEnabled) {
+            console.log('[WakeWordSummon] Using greeting phrase:', summonGreeting);
+          }
+        }
+
         // Set dispatched flag to prevent intro phrase from playing
-        if (summonMessage) {
+        if (summonMessage || summonGreeting) {
           const voiceSessionStore = useVoiceSessionStore.getState();
           voiceSessionStore.setWakeWordMessageDispatched(init.sessionId, true);
+          // Also set the summon greeting for the voice session to speak
+          if (summonGreeting) {
+            voiceSessionStore.setSummonGreeting(init.sessionId, summonGreeting);
+          }
         }
 
         const avatarMode = (window as any).electronAPI?.avatarMode;
         if (avatarMode?.enable) {
-          const result = await avatarMode.enable(target.id, init.sessionId, 'voice', {
+          // Use configured summon mode (voice or text)
+          const openMode = wakeWordSummonMode || 'voice';
+          const result = await avatarMode.enable(target.id, init.sessionId, openMode, {
             agentName: target.name ?? undefined,
-            skipIntroPhrase: Boolean(summonMessage),
+            skipIntroPhrase: Boolean(summonMessage || summonGreeting),
             summonMessage: summonMessage || undefined,
+            summonGreeting: summonGreeting || undefined,
             wakeWordDetected: true,
           });
           if (result?.success !== true) {
@@ -281,6 +345,7 @@ export function WakeWordSummonListener() {
       resolveAgentForWakeWord,
       showErrorToast,
       wakeWordSummonEnabled,
+      wakeWordSummonMode,
     ]
   );
 
@@ -329,8 +394,8 @@ export function WakeWordSummonListener() {
     if (!isDesktop || isOverlayWindow) return;
 
     // Register wake word summon reason if enabled and we have wake words
-    const shouldRegister =
-      wakeWordSummonEnabled && wakeWordData.wakeWords.length > 0 && !overlayVoiceActive;
+    // Keep registered even when overlay is active - we still want to detect OTHER agents' wake words
+    const shouldRegister = wakeWordSummonEnabled && wakeWordData.wakeWords.length > 0;
     if (shouldRegister) {
       registerConnectionReason('wakeWordSummon');
     }
@@ -344,7 +409,6 @@ export function WakeWordSummonListener() {
   }, [
     wakeWordSummonEnabled,
     wakeWordData.wakeWords.length,
-    overlayVoiceActive,
     isDesktop,
     isOverlayWindow,
     registerConnectionReason,
@@ -355,7 +419,8 @@ export function WakeWordSummonListener() {
   useEffect(() => {
     if (!isDesktop || isOverlayWindow) return;
 
-    const shouldRegister = interactiveLearningEnabled && !overlayVoiceActive;
+    // Keep registered even when overlay is active - we still need the connection
+    const shouldRegister = interactiveLearningEnabled;
     if (shouldRegister) {
       registerConnectionReason('interactiveLearning');
     }
@@ -368,7 +433,6 @@ export function WakeWordSummonListener() {
     };
   }, [
     interactiveLearningEnabled,
-    overlayVoiceActive,
     isDesktop,
     isOverlayWindow,
     registerConnectionReason,
@@ -376,12 +440,12 @@ export function WakeWordSummonListener() {
   ]);
 
   // Subscribe to voice service for wake word events
+  // Keep subscription active even when overlay is active - we still want to detect OTHER agents' wake words
   useEffect(() => {
     const shouldListen =
       (wakeWordSummonEnabled || interactiveLearningEnabled) &&
       isDesktop &&
       !isOverlayWindow &&
-      !overlayVoiceActive &&
       (interactiveLearningEnabled || wakeWordData.wakeWords.length > 0);
 
     if (!shouldListen) {
@@ -413,7 +477,6 @@ export function WakeWordSummonListener() {
     wakeWordSummonEnabled,
     interactiveLearningEnabled,
     interactiveLearningDiarizationEnabled,
-    overlayVoiceActive,
     isDesktop,
     isOverlayWindow,
     wakeWordData.wakeWords,
@@ -437,21 +500,9 @@ export function WakeWordSummonListener() {
       return;
     }
 
-    if (overlayVoiceActive) {
-      if (isCapturing) {
-        console.log('[WakeWordSummon] Pausing capture - voice overlay active');
-        stopCapture();
-      }
-      return;
-    }
-
-    // If there's an active voice session (overlay is handling audio), pause our capture
-    // The active session will handle audio capture and we'll just listen for events
-    if (hasActiveVoiceSession) {
-      if (isCapturing) {
-        console.log('[WakeWordSummon] Pausing capture - voice session active:', activeAgentId);
-        stopCapture();
-      }
+    // If there's an overlay or active voice session, they own the audio capture
+    // Don't interfere - just yield control and listen for wake word events via subscription
+    if (overlayVoiceActive || hasActiveVoiceSession) {
       return;
     }
 

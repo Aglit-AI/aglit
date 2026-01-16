@@ -74,6 +74,7 @@ export interface Agent {
   scenarios?: AgentScenario[];
   introductionPhrases?: string[];
   fillerPhrases?: string[];
+  greetingPhrases?: string[];
   wakeWords?: string[];
   assets?: AgentAsset[];
   avatarEmotions?: AvatarTraitItem[];

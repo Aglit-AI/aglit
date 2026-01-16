@@ -661,6 +661,11 @@ def synthesize(
         voice_emb = get_voice_embedding(voice)
         samples, sr = kokoro.create(processed_text, voice=voice_emb, speed=speed, lang=lang, is_phonemes=is_phonemes)
 
+        # Ensure parent directory exists before writing
+        output_dir = os.path.dirname(output_path)
+        if output_dir and not os.path.exists(output_dir):
+            os.makedirs(output_dir, exist_ok=True)
+
         sf.write(output_path, samples, sr)
 
         duration = len(samples) / sr

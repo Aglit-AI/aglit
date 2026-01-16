@@ -1,6 +1,7 @@
 import { singleton } from 'tsyringe';
 import path from 'path';
 import os from 'os';
+import { PathManager } from '../../utils/path-manager';
 
 // Type definitions for the pipeline
 type FeatureExtractionPipeline = (
@@ -36,12 +37,18 @@ export class SemanticMatchingService {
         // @ts-ignore - Dynamic import of ESM module
         const importStart = performance.now();
         this.transformersModule = await import('@xenova/transformers');
-        console.log(`[PERF] SemanticMatchingService import @xenova/transformers: ${(performance.now() - importStart).toFixed(1)}ms`);
+        console.log(
+          `[PERF] SemanticMatchingService import @xenova/transformers: ${(performance.now() - importStart).toFixed(1)}ms`
+        );
 
         if (this.transformersModule) {
           // Configure cache directory to be in user home to avoid permission issues
           // especially in packaged applications
-          this.transformersModule.env.cacheDir = path.join(os.homedir(), '.aglit-ai', 'cache', 'transformers');
+          this.transformersModule.env.cacheDir = path.join(
+            PathManager.getUserDataPath(),
+            'cache',
+            'transformers'
+          );
           this.transformersModule.env.allowLocalModels = false; // Force download/cache
 
           const pipelineStart = performance.now();
@@ -50,13 +57,19 @@ export class SemanticMatchingService {
             this.MODEL_NAME,
             { quantized: true }
           );
-          console.log(`[PERF] SemanticMatchingService pipeline load: ${(performance.now() - pipelineStart).toFixed(1)}ms`);
+          console.log(
+            `[PERF] SemanticMatchingService pipeline load: ${(performance.now() - pipelineStart).toFixed(1)}ms`
+          );
 
-          console.log(`[PERF] SemanticMatchingService.initialize() COMPLETED: ${(performance.now() - initStart).toFixed(1)}ms total`);
+          console.log(
+            `[PERF] SemanticMatchingService.initialize() COMPLETED: ${(performance.now() - initStart).toFixed(1)}ms total`
+          );
           console.log('[SemanticMatchingService] Model initialized:', this.MODEL_NAME);
         }
       } catch (error) {
-        console.log(`[PERF] SemanticMatchingService.initialize() FAILED: ${(performance.now() - initStart).toFixed(1)}ms`);
+        console.log(
+          `[PERF] SemanticMatchingService.initialize() FAILED: ${(performance.now() - initStart).toFixed(1)}ms`
+        );
         console.error('[SemanticMatchingService] Failed to initialize transformers:', error);
         // Fallback or just stay uninitialized (service will degrade gracefully)
       }
@@ -67,7 +80,7 @@ export class SemanticMatchingService {
 
   async getEmbedding(text: string): Promise<Float32Array | null> {
     if (!text) return null;
-    
+
     // Check cache first
     const cached = this.embeddingCache.get(text);
     if (cached) return cached;
@@ -76,7 +89,7 @@ export class SemanticMatchingService {
     if (!this.pipeline) {
       await this.initialize();
     }
-    
+
     if (!this.pipeline) return null;
 
     try {
@@ -84,10 +97,10 @@ export class SemanticMatchingService {
       // mean_pooling=true, normalize=true for cosine similarity
       const output = await this.pipeline(text, { pooling: 'mean', normalize: true });
       const embedding = output.data;
-      
+
       // Cache it
       this.embeddingCache.set(text, embedding);
-      
+
       // Basic LRU-ish cleanup if cache gets too big (simple approach)
       if (this.embeddingCache.size > 1000) {
         const firstKey = this.embeddingCache.keys().next().value;
@@ -107,7 +120,7 @@ export class SemanticMatchingService {
    */
   cosineSimilarity(vecA: Float32Array, vecB: Float32Array): number {
     if (vecA.length !== vecB.length) return 0;
-    
+
     // Since we used { normalize: true }, dot product == cosine similarity
     let dot = 0;
     for (let i = 0; i < vecA.length; i++) {

@@ -18,8 +18,11 @@ p1_terminal:
     properties:
       action:
         type: string
-        enum: [ open, type, list, close ]
+        enum: [ open, type, list, close, change_directory ]
         description: "The action to perform."
+      path:
+        type: string
+        description: "Target directory path (change_directory action)."
       text:
         type: string
         description: "The command or keystrokes to send."

@@ -419,6 +419,15 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
 
   taskScheduler.start();
 
+  // Initialize STT corrections with defaults
+  try {
+    const { sttCorrectionsService } = await import('./services/voice/stt-corrections-service');
+    await sttCorrectionsService.initializeDefaults();
+    console.log('[Bootstrap] STT corrections initialized');
+  } catch (error) {
+    console.warn('[Bootstrap] Failed to initialize STT corrections:', error);
+  }
+
   const elapsed = Date.now() - startTime;
   console.log(`[Bootstrap] Services initialized in ${elapsed}ms`);
 

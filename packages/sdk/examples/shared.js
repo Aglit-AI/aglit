@@ -25,7 +25,19 @@ async function enableAutoApproveTools(sessionId, agent = agentId, base = baseUrl
         : override
     );
   }
-  // Prefer dev path first, then prod
+  // Use platform-standard paths (matches Electron's app.getPath('userData'))
+  if (process.platform === 'darwin') {
+    userDataRoots.push(path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)'));
+    userDataRoots.push(path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI'));
+  } else if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    userDataRoots.push(path.join(appData, 'Aglit AI (Dev)'));
+    userDataRoots.push(path.join(appData, 'Aglit AI'));
+  } else {
+    userDataRoots.push(path.join(os.homedir(), '.config', 'Aglit AI (Dev)'));
+    userDataRoots.push(path.join(os.homedir(), '.config', 'Aglit AI'));
+  }
+  // Legacy paths for backward compatibility
   userDataRoots.push(path.join(os.homedir(), '.aglit-ai-dev'));
   userDataRoots.push(path.join(os.homedir(), '.aglit-ai'));
 

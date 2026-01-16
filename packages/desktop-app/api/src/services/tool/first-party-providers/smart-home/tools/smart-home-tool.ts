@@ -73,7 +73,10 @@ const buildTextResponse = (summary: string, payload: Record<string, unknown>): C
   },
 });
 
-const buildErrorResponse = (summary: string, details?: Record<string, unknown>): CallToolResult => ({
+const buildErrorResponse = (
+  summary: string,
+  details?: Record<string, unknown>
+): CallToolResult => ({
   content: [
     {
       type: 'text',
@@ -189,7 +192,8 @@ export class SmartHomeTool {
     const accessToken = accessTokenProvided ? String(args.accessToken || '').trim() : undefined;
 
     const settingsService = this.getSettingsService();
-    const existing = (await settingsService.getSetting<SmartHomeSettings>('smartHomeSettings')) || {};
+    const existing =
+      (await settingsService.getSetting<SmartHomeSettings>('smartHomeSettings')) || {};
     const { accessToken: _storedToken, ...rest } = existing;
     const nextSettings: SmartHomeSettings = {
       ...rest,
@@ -253,7 +257,9 @@ export class SmartHomeTool {
     ]);
 
     const deviceEntries = (devices as HomeAssistantDeviceEntry[]).slice();
-    deviceEntries.sort((a, b) => (a.name_by_user || a.name || '').localeCompare(b.name_by_user || b.name || ''));
+    deviceEntries.sort((a, b) =>
+      (a.name_by_user || a.name || '').localeCompare(b.name_by_user || b.name || '')
+    );
 
     const entityRegistryEntries = entityRegistry as HomeAssistantEntityRegistryEntry[];
     const entityStateMap = new Map(
@@ -345,8 +351,7 @@ export class SmartHomeTool {
       descriptionsResult = { status: 'rejected', reason: error };
     }
 
-    const flowHandlers =
-      flowHandlersResult.status === 'fulfilled' ? flowHandlersResult.value : [];
+    const flowHandlers = flowHandlersResult.status === 'fulfilled' ? flowHandlersResult.value : [];
     const integrationDescriptions =
       descriptionsResult.status === 'fulfilled' ? descriptionsResult.value : {};
 
@@ -715,7 +720,10 @@ except Exception as exc:
     };
   }
 
-  private extractCapabilities(domain: string, attributes: Record<string, unknown>): Record<string, unknown> {
+  private extractCapabilities(
+    domain: string,
+    attributes: Record<string, unknown>
+  ): Record<string, unknown> {
     const capabilities: Record<string, unknown> = {};
 
     const supportedColorModes = Array.isArray(attributes.supported_color_modes)
@@ -752,9 +760,13 @@ except Exception as exc:
     return capabilities;
   }
 
-  private buildRecommendedServices(entities: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  private buildRecommendedServices(
+    entities: Array<Record<string, unknown>>
+  ): Array<Record<string, unknown>> {
     const domains = new Set(
-      entities.map(entity => (typeof entity.domain === 'string' ? entity.domain : '')).filter(Boolean)
+      entities
+        .map(entity => (typeof entity.domain === 'string' ? entity.domain : ''))
+        .filter(Boolean)
     );
     const recommended: Array<Record<string, unknown>> = [];
 
@@ -854,7 +866,11 @@ except Exception as exc:
   }
 
   private findHomeAssistantComponentsDir(): string | null {
-    const venvDir = path.join(PathManager.getUserDataPath(), 'python-venvs', 'home-assistant');
+    const venvDir = path.join(
+      PathManager.getAppInstallationPath(),
+      'python-venvs',
+      'home-assistant'
+    );
     const libDir = path.join(venvDir, 'lib');
     if (!fs.existsSync(libDir)) {
       return null;
@@ -904,7 +920,11 @@ except Exception as exc:
     );
   }
 
-  private async withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  private async withTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    message: string
+  ): Promise<T> {
     let timeoutId: NodeJS.Timeout | null = null;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timeoutId = setTimeout(() => reject(new Error(message)), timeoutMs);
@@ -978,7 +998,10 @@ except Exception as exc:
     return response.json();
   }
 
-  private async requestHomeAssistantWebsocket(commandType: string, allowRetry = true): Promise<any> {
+  private async requestHomeAssistantWebsocket(
+    commandType: string,
+    allowRetry = true
+  ): Promise<any> {
     const settings = await this.ensureConfig();
     const baseUrl = this.normalizeBaseUrl(settings.baseUrl || DEFAULT_BASE_URL);
     const wsUrl = baseUrl.replace(/^http/i, 'ws') + '/api/websocket';

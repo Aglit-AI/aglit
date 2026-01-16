@@ -1,10 +1,7 @@
 {
   "name": "Claude",
   "description": "Action-based automation for claude.ai using Aglit browser + desktop tools.",
-  "categories": [
-    "Web",
-    "AI"
-  ],
+  "categories": ["Web", "AI", "Claude", "Anthropic"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_claude",
@@ -13,11 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": [
-          "open",
-          "ask",
-          "search_conversations"
-        ],
+        "enum": ["open", "ask", "search_conversations"],
         "description": "Action to perform on Claude."
       },
       "prompt": {
@@ -38,12 +31,7 @@
       },
       "browserType": {
         "type": "string",
-        "enum": [
-          "chrome",
-          "safari",
-          "firefox",
-          "edge"
-        ],
+        "enum": ["chrome", "safari", "firefox", "edge"],
         "description": "Browser type override."
       },
       "displayNumber": {
@@ -61,9 +49,7 @@
         "description": "Include desktop view index metadata in output."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",
@@ -125,5 +111,49 @@
   "language": "javascript",
   "website": "claude.ai",
   "dependencyAlias": "aglit-tool-deps:custom_claude",
-  "dependencies": {}
+  "dependencies": {},
+  "sampleUtterances": [
+    {
+      "utterance": "open claude",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "ask claude {prompt}",
+      "fixedInputs": {
+        "action": "ask"
+      }
+    },
+    {
+      "utterance": "ask claude to {prompt}",
+      "fixedInputs": {
+        "action": "ask"
+      }
+    },
+    {
+      "utterance": "use claude to {prompt}",
+      "fixedInputs": {
+        "action": "ask"
+      }
+    },
+    {
+      "utterance": "send a message to claude",
+      "fixedInputs": {
+        "action": "ask"
+      }
+    },
+    {
+      "utterance": "chat with claude",
+      "fixedInputs": {
+        "action": "ask"
+      }
+    },
+    {
+      "utterance": "search claude conversations",
+      "fixedInputs": {
+        "action": "search_conversations"
+      }
+    }
+  ]
 }

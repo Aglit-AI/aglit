@@ -126,6 +126,23 @@ module.exports = async function beforePack(context) {
     console.warn('  ⚠️  @img packages not found in root node_modules');
   }
 
+  // Bundle Python virtual environments for the target platform
+  console.log('📦 Bundling Python virtual environments...');
+  const platform = context.electronPlatformName; // darwin, win32, linux
+  try {
+    const { spawnSync } = require('child_process');
+    const bundleScript = path.join(__dirname, 'bundle-python-venvs.js');
+    const result = spawnSync('node', [bundleScript, '--platform', platform], {
+      stdio: 'inherit',
+      cwd: path.join(__dirname, '..'),
+    });
+    if (result.status !== 0) {
+      console.warn('⚠️  Python venv bundling failed, continuing without bundled venvs');
+    }
+  } catch (error) {
+    console.warn('⚠️  Python venv bundling error:', error.message);
+  }
+
   console.log('✅ beforePack completed');
 };
 

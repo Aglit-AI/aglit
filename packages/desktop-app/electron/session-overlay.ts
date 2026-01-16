@@ -446,9 +446,14 @@ export async function enableSessionOverlay(
     // Use preloaded window from pool if available (much faster)
     if (state.preloadedWindows.length > 0) {
       console.log(
-        `[SessionOverlay] Using preloaded window (${state.preloadedWindows.length} in pool)`
+        `[SessionOverlay] Using preloaded window (${state.preloadedWindows.length} in pool), webContents:`,
+        state.preloadedWindows.map(w => w.webContents?.id).join(', ')
       );
       avatarWindow = state.preloadedWindows.shift()!;
+      console.log(
+        `[SessionOverlay] Took window with webContents ${avatarWindow.webContents?.id}, pool now has:`,
+        state.preloadedWindows.map(w => w.webContents?.id).join(', ') || 'empty'
+      );
       needsLoading = false;
 
       // Immediately start refilling the pool - don't wait for window setup
@@ -503,6 +508,9 @@ export async function enableSessionOverlay(
     // Store window state
     const [x, y] = avatarWindow.getPosition();
     const [width, height] = avatarWindow.getSize();
+    console.log(
+      `[SessionOverlay] Adding window to map: key=${windowKey}, webContents=${avatarWindow.webContents?.id}`
+    );
     state.windows.set(windowKey, {
       window: avatarWindow,
       agentId,
@@ -515,6 +523,12 @@ export async function enableSessionOverlay(
       skipIntroPhrase,
       wakeWordDetected,
     });
+    console.log(
+      `[SessionOverlay] Windows map now has ${state.windows.size} entries:`,
+      Array.from(state.windows.entries())
+        .map(([k, v]) => `${k}:${v.window.webContents?.id}`)
+        .join(', ')
+    );
 
     // Load content only if not using preloaded window
     if (needsLoading) {
@@ -1385,9 +1399,13 @@ export function getFocusedWindowKey(): string | null {
  * Checks both main overlay windows and companion windows (stream dock, dialog panel)
  */
 function findSenderWindowState(sender: Electron.WebContents): AvatarWindowState | null {
+  const senderId = sender.id;
+
+  // First check registered session windows
   for (const [_key, ws] of state.windows) {
     // Check main window
     if (!ws.window.isDestroyed() && ws.window.webContents === sender) {
+      console.log(`[SessionOverlay] Found sender ${senderId} in windows map: ${_key}`);
       return ws;
     }
     // Check stream dock companion window
@@ -1407,6 +1425,39 @@ function findSenderWindowState(sender: Electron.WebContents): AvatarWindowState 
       return ws;
     }
   }
+
+  // Debug: log what's in the windows map
+  console.log(
+    `[SessionOverlay] Sender ${senderId} NOT in windows map. Windows:`,
+    Array.from(state.windows.entries())
+      .map(([k, v]) => `${k}:${v.window.webContents?.id}`)
+      .join(', ') || 'empty'
+  );
+
+  // Also check preloaded windows pool (they may send IPCs before being assigned to a session)
+  for (const preloadWindow of state.preloadedWindows) {
+    if (!preloadWindow.isDestroyed() && preloadWindow.webContents === sender) {
+      // Return a minimal state for preloaded windows - they don't have session info yet
+      // This allows IPC to work but handlers should check if sessionId exists
+      console.log(
+        `[SessionOverlay] IPC from preloaded window ${senderId} (not yet assigned to session)`
+      );
+      return {
+        window: preloadWindow,
+        agentId: '',
+        sessionId: null,
+        windowKey: 'preloaded',
+        position: { x: 0, y: 0 },
+        size: { width: 0, height: 0 },
+        mode: 'voice',
+      };
+    }
+  }
+
+  console.log(
+    `[SessionOverlay] Sender ${senderId} not found anywhere. Preloaded pool:`,
+    state.preloadedWindows.map(w => w.webContents?.id).join(', ') || 'empty'
+  );
   return null;
 }
 
@@ -1602,6 +1653,23 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       if (!sessionIdOrKey) {
         const sender = findSenderWindowState(_event.sender);
         if (sender) {
+          // If caller is a preloaded window (not yet assigned to a session),
+          // return an uninitialized state to prevent it from rendering ChatDialog
+          // with another window's state
+          if (sender.windowKey === 'preloaded' || !sender.sessionId) {
+            console.log(
+              '[SessionOverlay] getState called from preloaded window - returning uninitialized state'
+            );
+            return {
+              isActive: false,
+              agentId: null,
+              sessionId: null,
+              mode: undefined,
+              position: { x: -1, y: -1 },
+              isFocused: false,
+              windowCount: state.windows.size,
+            };
+          }
           sessionIdOrKey = sender.windowKey;
         }
       }
@@ -1878,19 +1946,42 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
   // Handle voice input start request from overlay
   ipcMain.on('session-overlay:start-voice', _event => {
     const sender = findSenderWindowState(_event.sender);
-    if (!mainWindow.isDestroyed() && sender) {
-      mainWindow.webContents.send('session-overlay:voice-command', {
-        sessionId: sender.sessionId,
-        agentId: sender.agentId,
-        command: 'start',
-      });
+    if (!sender) {
+      console.warn('[SessionOverlay] Could not find sender window state for start-voice');
+      return;
     }
+    // Skip if from preloaded window (not yet assigned to a session)
+    if (!sender.sessionId || !sender.agentId) {
+      console.log('[SessionOverlay] Ignoring start-voice from preloaded/uninitialized window');
+      return;
+    }
+    if (mainWindow.isDestroyed()) {
+      console.warn('[SessionOverlay] Main window is destroyed, cannot forward voice command');
+      return;
+    }
+    console.log('[SessionOverlay] Forwarding voice-command to main window:', {
+      sessionId: sender.sessionId,
+      agentId: sender.agentId,
+      command: 'start',
+    });
+    mainWindow.webContents.send('session-overlay:voice-command', {
+      sessionId: sender.sessionId,
+      agentId: sender.agentId,
+      command: 'start',
+    });
   });
 
   // Handle voice input stop request from overlay
   ipcMain.on('session-overlay:stop-voice', _event => {
     const sender = findSenderWindowState(_event.sender);
-    if (!mainWindow.isDestroyed() && sender) {
+    if (!sender) {
+      return;
+    }
+    // Skip if from preloaded window (not yet assigned to a session)
+    if (!sender.sessionId || !sender.agentId) {
+      return;
+    }
+    if (!mainWindow.isDestroyed()) {
       mainWindow.webContents.send('session-overlay:voice-command', {
         sessionId: sender.sessionId,
         agentId: sender.agentId,

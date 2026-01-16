@@ -3,7 +3,7 @@ import type { GeminiToolInput, GeminiToolOutput } from './shared/action-tool-typ
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
 
-type GeminiAction = GeminiToolInput['action'];
+type GeminiAction = GeminiToolInput['action'] | 'send_chat' | 'generate_image';
 
 type NavigationResult = {
   windowId: string;
@@ -44,11 +44,19 @@ type NormalizedInput = GeminiToolInput & {
   waitMs: number;
   returnView: boolean;
   openFirst: boolean;
+  waitForResponse: boolean;
+  responseTimeoutMs: number;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as GeminiAction;
-  const allowed: GeminiAction[] = ['open', 'ask', 'search_conversations'];
+  const allowed: GeminiAction[] = [
+    'open',
+    'ask',
+    'search_conversations',
+    'send_chat',
+    'generate_image',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -65,6 +73,8 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
     returnView: parseBoolean(raw.returnView) ?? false,
     openFirst: parseBoolean(raw.openFirst) ?? false,
+    waitForResponse: parseBoolean(raw.waitForResponse) ?? false,
+    responseTimeoutMs: parseNumber(raw.responseTimeoutMs) ?? 30000,
   };
 };
 
@@ -103,13 +113,38 @@ const navigateTo = async (
 
 const runBrowserScript = async (windowId: string, code: string, reason: string) => {
   const response = await runTool({
+    toolName: 'p1_browser',
+    args: { action: 'execute_javascript', windowId, code },
+    reason,
+  });
+  const result = unwrapToolResult(response);
+  return result?.result ?? result;
+};
+
+const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
+  if (!appId) return {};
+  const response = await runTool({
+    toolName: 'p1_desktop',
+    args: { action: 'view', appId },
+    reason,
+  });
+  const viewResult = unwrapToolResult(response) || {};
+  const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
+  const vision = window?.vision || viewResult.vision || null;
+  return {
+    indexPath: vision?.indexPath,
+    indexUri: vision?.indexUri,
+    windowId: window?.windowId || viewResult.windowId,
+  };
+};
+
 const sendPrompt = async (windowId: string, prompt: string) => {
   const script = `(() => {
-  const input = document.querySelector('div[contenteditable="true"][aria-label*="prompt"], div[contenteditable="true"].ql-editor, textarea, [contenteditable="true"]');
+  const input = document.querySelector('div[contenteditable="true"][aria-label*="prompt"], div[contenteditable="true"].ql-editor, rich-textarea textarea, textarea, [contenteditable="true"]');
   if (!input) {
     return { sent: false, error: 'Input not found' };
   }
-  
+
   input.focus();
   if (input instanceof HTMLTextAreaElement) {
     input.value = ${JSON.stringify(prompt)};
@@ -119,48 +154,67 @@ const sendPrompt = async (windowId: string, prompt: string) => {
   input.dispatchEvent(new Event('input', { bubbles: true }));
   input.dispatchEvent(new Event('change', { bubbles: true }));
 
-  // Try to find the send button. 
+  // Try to find the send button
   const button = document.querySelector('button[aria-label*="Send message"], button.send-button, button[aria-label*="Send"], button[data-testid*="send-button"], button[type="submit"]');
-  
+
   if (button) {
     button.click();
     return { sent: true, method: 'button' };
   }
-  
+
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, keyCode: 13, which: 13 }));
   return { sent: true, method: 'enter' };
 })()`;
 
   return runBrowserScript(windowId, script, 'Send Gemini prompt');
 };
-  };
-};
 
-const sendPrompt = async (windowId: string, prompt: string) => {
-  const script = `(() => {
-  const input = document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
-  if (!input) {
-    return { sent: false };
-  }
-  if (input instanceof HTMLTextAreaElement) {
-    input.focus();
-    input.value = ${JSON.stringify(prompt)};
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  } else {
-    input.focus();
-    input.textContent = ${JSON.stringify(prompt)};
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-  const button = document.querySelector('button[aria-label*="Send"], button[data-testid="send-button"], button[type="submit"]');
-  if (button instanceof HTMLButtonElement) {
-    button.click();
-    return { sent: true, method: 'button' };
-  }
-  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-  return { sent: true, method: 'enter' };
-})()`;
+const waitForResponse = async (
+  windowId: string,
+  timeoutMs: number = 30000
+): Promise<{ response?: string; images?: string[]; error?: string }> => {
+  const startTime = Date.now();
+  const pollInterval = 1000;
 
-  return runBrowserScript(windowId, script, 'Send Gemini prompt');
+  while (Date.now() - startTime < timeoutMs) {
+    const script = `(() => {
+      // Check if still loading (look for loading indicators)
+      const loading = document.querySelector('[aria-label*="loading"], .loading, [data-loading="true"], .animate-pulse');
+      if (loading) {
+        return { loading: true };
+      }
+
+      // Find the latest response - Gemini typically shows responses in message containers
+      const responses = document.querySelectorAll('model-response, [data-message-author-role="assistant"], .response-content, .message-content');
+      if (!responses.length) {
+        return { loading: true };
+      }
+
+      const lastResponse = responses[responses.length - 1];
+      const text = lastResponse?.textContent?.trim() || '';
+
+      // Look for generated images in the response
+      const images = Array.from(lastResponse?.querySelectorAll('img[src*="blob:"], img[src*="data:image"], img.generated-image') || [])
+        .map(img => img.src)
+        .filter(src => src && src.length > 0);
+
+      return {
+        response: text,
+        images: images.length > 0 ? images : undefined,
+        loading: false
+      };
+    })()`;
+
+    const result = await runBrowserScript(windowId, script, 'Check for Gemini response');
+
+    if (result && !result.loading && (result.response || result.images)) {
+      return { response: result.response, images: result.images };
+    }
+
+    await sleep(pollInterval);
+  }
+
+  return { error: 'Response timeout' };
 };
 
 const searchConversations = async (windowId: string, query: string, openFirst: boolean) => {
@@ -210,11 +264,36 @@ const run = async () => {
   }
 
   let data: GeminiToolOutput['data'] | undefined;
-  if (input.action === 'ask') {
+
+  if (input.action === 'ask' || input.action === 'send_chat') {
     if (!input.prompt) {
-      throw new Error('prompt is required for ask action.');
+      throw new Error('prompt is required for ask/send_chat action.');
     }
-    data = await sendPrompt(nav.windowId, input.prompt);
+    const sendResult = await sendPrompt(nav.windowId, input.prompt);
+    data = { ...sendResult };
+
+    // If waitForResponse is enabled, wait for and capture the response
+    if (input.waitForResponse && sendResult?.sent) {
+      await sleep(2000); // Initial wait for response to start
+      const responseResult = await waitForResponse(nav.windowId, input.responseTimeoutMs);
+      data = { ...data, ...responseResult };
+    }
+  } else if (input.action === 'generate_image') {
+    if (!input.prompt) {
+      throw new Error('prompt is required for generate_image action.');
+    }
+    // Gemini uses the same chat interface for image generation
+    const imagePrompt = input.prompt.toLowerCase().includes('generate')
+      ? input.prompt
+      : `Generate an image: ${input.prompt}`;
+
+    const sendResult = await sendPrompt(nav.windowId, imagePrompt);
+    data = { ...sendResult };
+
+    // Wait for image generation (images can take longer)
+    await sleep(3000);
+    const responseResult = await waitForResponse(nav.windowId, input.responseTimeoutMs || 60000);
+    data = { ...data, ...responseResult };
   } else if (input.action === 'search_conversations') {
     if (!input.query) {
       throw new Error('query is required for search_conversations action.');

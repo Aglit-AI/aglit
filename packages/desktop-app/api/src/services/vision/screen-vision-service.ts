@@ -82,7 +82,9 @@ export class ScreenVisionService {
     const downscaleTarget =
       typeof params.downscaleWidth === 'number'
         ? params.downscaleWidth
-        : (Number.isFinite(envDownscale) && envDownscale > 0 ? envDownscale : 1280);
+        : Number.isFinite(envDownscale) && envDownscale > 0
+          ? envDownscale
+          : 1280;
     const { sourceImagePath, resizedSize } = await this.prepareSourceImage(
       params.imagePath,
       params.outputDir,
@@ -160,7 +162,13 @@ export class ScreenVisionService {
 
   private async getImageSize(imagePath: string): Promise<{ width: number; height: number } | null> {
     try {
-      const { stdout } = await execFileAsync('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', imagePath]);
+      const { stdout } = await execFileAsync('sips', [
+        '-g',
+        'pixelWidth',
+        '-g',
+        'pixelHeight',
+        imagePath,
+      ]);
       const widthMatch = stdout.match(/pixelWidth: (\d+)/);
       const heightMatch = stdout.match(/pixelHeight: (\d+)/);
       if (widthMatch && heightMatch) {
@@ -189,13 +197,8 @@ export class ScreenVisionService {
     const targetHeight = Math.max(1, Math.round(originalSize.height * scale));
     const baseName = path.basename(imagePath, path.extname(imagePath));
     const originalFormat = path.extname(imagePath).replace('.', '').toLowerCase();
-    const resizedFormat = ['png', 'jpg', 'jpeg'].includes(originalFormat)
-      ? originalFormat
-      : 'jpeg';
-    const resizedPath = path.join(
-      outputDir,
-      `resized-${baseName}.${resizedFormat}`
-    );
+    const resizedFormat = ['png', 'jpg', 'jpeg'].includes(originalFormat) ? originalFormat : 'jpeg';
+    const resizedPath = path.join(outputDir, `resized-${baseName}.${resizedFormat}`);
 
     try {
       const args = [
@@ -281,12 +284,12 @@ export class ScreenVisionService {
     }
 
     // Use venv Python - require it to be installed
+    const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
     const venvPythonPath = path.join(
-      os.homedir(),
-      '.aglit-ai',
+      PathManager.getAppInstallationPath(),
       'python-venvs',
       'vision',
-      'bin',
+      binDir,
       'python'
     );
 
@@ -320,7 +323,12 @@ export class ScreenVisionService {
     ];
 
     // Prefer the trained UI detector model packaged with the vision venv
-    const venvModelsDir = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'vision', 'models');
+    const venvModelsDir = path.join(
+      PathManager.getAppInstallationPath(),
+      'python-venvs',
+      'vision',
+      'models'
+    );
     const modelOverride = process.env.AGLIT_VISION_MODEL;
     let modelPath: string | undefined;
     if (modelOverride) {
@@ -391,12 +399,12 @@ export class ScreenVisionService {
       ? path.resolve(scriptOverride)
       : PathManager.getDesktopResourcesPath('vision', 'detector.py');
 
+    const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
     const venvPythonPath = path.join(
-      os.homedir(),
-      '.aglit-ai',
+      PathManager.getAppInstallationPath(),
       'python-venvs',
       'vision',
-      'bin',
+      binDir,
       'python'
     );
     const pythonExec = process.env.AGLIT_VISION_PYTHON ?? venvPythonPath;
@@ -408,8 +416,7 @@ export class ScreenVisionService {
       modelArgs = ['--model', modelOverride];
     } else {
       const venvModelsDir = path.join(
-        os.homedir(),
-        '.aglit-ai',
+        PathManager.getAppInstallationPath(),
         'python-venvs',
         'vision',
         'models'
@@ -428,7 +435,9 @@ export class ScreenVisionService {
     const child = spawn(pythonExec, [scriptPath, '--server', ...modelArgs], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    console.log(`[Perf] Vision worker spawn call took ${(performance.now() - spawnStart).toFixed(0)}ms`);
+    console.log(
+      `[Perf] Vision worker spawn call took ${(performance.now() - spawnStart).toFixed(0)}ms`
+    );
 
     // Capture stderr for debugging - Python errors would otherwise be silent
     child.stderr.on('data', (data: Buffer) => {
@@ -461,7 +470,9 @@ export class ScreenVisionService {
           if (parsed.status === 'ready') {
             clearTimeout(readyTimeout);
             rl.off('line', onLine);
-            console.log(`[Perf] Vision worker cold start (model load) took ${(performance.now() - workerStartTime).toFixed(0)}ms`);
+            console.log(
+              `[Perf] Vision worker cold start (model load) took ${(performance.now() - workerStartTime).toFixed(0)}ms`
+            );
             resolve();
           }
         } catch {
@@ -549,8 +560,7 @@ export class ScreenVisionService {
       let modelPath = process.env.AGLIT_VISION_MODEL;
       if (!modelPath) {
         const venvModelsDir = path.join(
-          os.homedir(),
-          '.aglit-ai',
+          PathManager.getAppInstallationPath(),
           'python-venvs',
           'vision',
           'models'
@@ -573,7 +583,9 @@ export class ScreenVisionService {
         ocr_lang: process.env.AGLIT_VISION_OCR_LANG,
         model: modelPath,
       };
-      console.log(`[Vision] Dispatching request ${requestId} to worker (image=${params.imagePath})`);
+      console.log(
+        `[Vision] Dispatching request ${requestId} to worker (image=${params.imagePath})`
+      );
 
       await fs.promises.mkdir(params.outputDir, { recursive: true });
 
@@ -589,7 +601,9 @@ export class ScreenVisionService {
 
       worker.process.stdin.write(`${JSON.stringify(request)}\n`);
       const result = await promise;
-      console.log(`[Perf] Vision worker inference took ${(performance.now() - requestStart).toFixed(0)}ms`);
+      console.log(
+        `[Perf] Vision worker inference took ${(performance.now() - requestStart).toFixed(0)}ms`
+      );
       return result;
     } catch (error) {
       return null;

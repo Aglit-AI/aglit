@@ -51,18 +51,23 @@ type OperationFor<
 
 type PathParamsFor<Op> = Op extends { parameters: { path: infer Params } } ? Params : never;
 type QueryParamsFor<Op> = Op extends { parameters: { query?: infer Params } } ? Params : never;
-type RequestBodyFor<Op> = Op extends { requestBody: { content: { 'application/json': infer Body } } } ? Body : never;
+type RequestBodyFor<Op> = Op extends {
+  requestBody: { content: { 'application/json': infer Body } };
+}
+  ? Body
+  : never;
 
-type JsonOkResponseFor<Op> =
-  Op extends { responses: { 200: { content: { 'application/json': infer R } } } }
+type JsonOkResponseFor<Op> = Op extends {
+  responses: { 200: { content: { 'application/json': infer R } } };
+}
+  ? R
+  : Op extends { responses: { 201: { content: { 'application/json': infer R } } } }
     ? R
-    : Op extends { responses: { 201: { content: { 'application/json': infer R } } } }
+    : Op extends { responses: { 202: { content: { 'application/json': infer R } } } }
       ? R
-      : Op extends { responses: { 202: { content: { 'application/json': infer R } } } }
-        ? R
-        : Op extends { responses: { 204: any } }
-          ? null
-          : unknown;
+      : Op extends { responses: { 204: any } }
+        ? null
+        : unknown;
 
 export type LocalClientRequestOptions<Op> = {
   params?: {
@@ -86,6 +91,7 @@ const DEFAULT_TIMEOUT_MS = 2147483647;
 const HANDSHAKE_TYPE = 'handshake';
 
 const resolveUserDataPath = (): string => {
+  // AGLIT_USER_DATA_PATH is set by Electron main process or dev scripts
   const override = process.env.AGLIT_USER_DATA_PATH;
   if (override) {
     if (override.startsWith('~/')) {
@@ -96,15 +102,22 @@ const resolveUserDataPath = (): string => {
     }
     return override;
   }
-  return path.join(os.homedir(), '.aglit-ai');
+  // Fallback: use Electron's standard userData path (macOS: ~/Library/Application Support/...)
+  // Prod uses "Aglit AI", dev uses "Aglit AI (Dev)"
+  const appName = process.env.NODE_ENV === 'production' ? 'Aglit AI' : 'Aglit AI (Dev)';
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', appName);
+  } else if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), appName);
+  }
+  return path.join(os.homedir(), '.config', appName);
 };
 
 const resolveConfigPath = (override?: string): string => {
   if (override && override.trim()) {
     return path.resolve(override.trim());
   }
-  const ipcDir =
-    process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(resolveUserDataPath(), 'ipc');
+  const ipcDir = process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(resolveUserDataPath(), 'ipc');
   return path.join(ipcDir, 'sdk-ipc.json');
 };
 
@@ -484,12 +497,7 @@ const callViaHelper = async (
   configPath: string,
   timeoutMs: number
 ): Promise<unknown> => {
-  let config: LocalSdkIpcConfig;
-  try {
-    config = loadConfig(configPath);
-  } catch (error) {
-    throw error;
-  }
+  const config = loadConfig(configPath);
 
   const helperPath = resolveHelperPath(config);
   if (!helperPath || !fs.existsSync(helperPath)) {
@@ -540,10 +548,7 @@ const allowSocketFallback = (): boolean => {
   return process.env.NODE_ENV === 'development';
 };
 
-const SOCKET_RETRYABLE_PATTERNS = [
-  /Local SDK IPC connection closed/i,
-  /Local SDK IPC timeout/i,
-];
+const SOCKET_RETRYABLE_PATTERNS = [/Local SDK IPC connection closed/i, /Local SDK IPC timeout/i];
 
 const shouldRetrySocket = (message: string): boolean =>
   SOCKET_RETRYABLE_PATTERNS.some(pattern => pattern.test(message));
@@ -555,9 +560,7 @@ const isHelperMissingError = (error: unknown): boolean => {
   const message = (error as Error).message || '';
   const code = (error as NodeJS.ErrnoException).code || '';
   return (
-    message.includes('helper not available') ||
-    message.includes('ENOENT') ||
-    code === 'ENOENT'
+    message.includes('helper not available') || message.includes('ENOENT') || code === 'ENOENT'
   );
 };
 
@@ -600,7 +603,11 @@ class PersistentIpcConnection {
 
   private ensureConfig() {
     const latest = loadConfig(this.configPath);
-    if (!this.config || latest.endpoint !== this.config.endpoint || latest.token !== this.config.token) {
+    if (
+      !this.config ||
+      latest.endpoint !== this.config.endpoint ||
+      latest.token !== this.config.token
+    ) {
       this.config = latest;
       this.restart();
     }

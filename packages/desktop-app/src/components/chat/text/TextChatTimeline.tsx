@@ -15,8 +15,9 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
-import { Bot, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Bot, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 
+import { useAuth } from '../../../hooks/useAuth';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -31,6 +32,7 @@ import {
   resolvePendingToolReason,
   resolveToolReason,
 } from '../utils/toolReason';
+import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { MessageItem } from './TextMessageItem';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
 
@@ -200,7 +202,9 @@ export function buildTimelineItems(session: SessionConversation | null): TextCha
     if (fallbackThought) {
       const primaryTool = (visibleTools.length > 0 ? visibleTools : session.toolExecutions)[0];
       const toolTimestamp = primaryTool ? resolveToolTimestamp(primaryTool) : 0;
-      const messageTimestamp = toolTimestamp ? new Date(toolTimestamp) : new Date(session.lastActivity);
+      const messageTimestamp = toolTimestamp
+        ? new Date(toolTimestamp)
+        : new Date(session.lastActivity);
       items.push({
         type: 'message',
         timestamp: messageTimestamp,
@@ -743,6 +747,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (session.agentName) return session.agentName;
     return null;
   }, [agent?.name, session.agentName]);
+
+  // Get user info for variable substitution in streaming text
+  const { user } = useAuth();
+  const userInfoForSubstitution = useMemo(
+    (): UserInfoForSubstitution => ({
+      firstName: user?.firstName,
+      lastName: user?.lastName,
+      name:
+        user?.firstName && user?.lastName ? `${user.firstName} ${user.lastName}` : user?.firstName,
+      email: user?.email,
+    }),
+    [user?.firstName, user?.lastName, user?.email]
+  );
 
   const examplePhrases = useMemo(() => {
     // Use filtered example phrases if provided (already filtered by ChatDialog controller)
@@ -1619,7 +1636,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div>
           <p className="text-sm font-semibold text-white">
-            {pendingToolApproval.type === 'manual' ? 'Manual action required' : 'Tool approval pending'}
+            {pendingToolApproval.type === 'manual'
+              ? 'Manual action required'
+              : 'Tool approval pending'}
           </p>
           <p className="text-xs text-slate-300/80">
             {pendingToolApproval.type === 'manual'
@@ -1659,19 +1678,24 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Streaming text element - styled to match regular assistant messages
   // Shows at most 3 lines of streaming text, no animated dots
   // Only show if we don't already have an assistant message displayed
+  // Strip TTS formatting and substitute knowledge variables for clean display
+  const cleanStreamingText = streamingText
+    ? stripAllTTSFormatting(streamingText, userInfoForSubstitution)
+    : '';
   const streamingTextElement =
-    hasStreamingText && !lastItemIsAssistantWithContent ? (
+    hasStreamingText && !lastItemIsAssistantWithContent && cleanStreamingText ? (
       <div className="pb-4 last:pb-0">
         <div className="flex justify-start px-1 sm:px-3">
           <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
             <div className="relative z-10">
               <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
-                <Bot size={16} className="text-sky-300" />
+                <MessageCircle size={16} className="text-sky-300" />
                 <span className="text-slate-200 font-semibold">{derivedAgentName}</span>
+                <span className="text-[11px] text-slate-500">{formatTimestamp(new Date())}</span>
               </div>
               <div className="relative break-words">
                 <div className="text-sm text-slate-200 whitespace-pre-wrap break-words italic assistant-text-glow transition-opacity duration-100 line-clamp-3">
-                  {streamingText}
+                  {cleanStreamingText}
                 </div>
               </div>
             </div>

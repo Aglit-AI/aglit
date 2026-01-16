@@ -11,6 +11,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
+import { PathManager } from '../../utils/path-manager';
 import {
   transcribeAudio,
   transcribeAudioBuffer,
@@ -55,7 +56,7 @@ export {
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
 const VOICE_DEBUG_ENABLED = false;
-const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-stt.log');
+const VOICE_LOG_PATH = path.join(PathManager.getUserDataPath(), 'logs', 'voice-stt.log');
 
 function sttLog(...args: unknown[]): void {
   if (!VOICE_DEBUG_ENABLED) return;

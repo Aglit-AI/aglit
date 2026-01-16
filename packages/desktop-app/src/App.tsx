@@ -25,7 +25,6 @@ import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
-import { WakeWordUpsellDialog } from './pages/agent/components/shared/WakeWordUpsellDialog';
 import { getApiBaseUrl } from './config/api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
@@ -36,6 +35,7 @@ import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync } from './hooks/useUser';
 import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
+import { WakeWordUpsellDialog } from './pages/agent/components/shared/WakeWordUpsellDialog';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
@@ -45,10 +45,12 @@ import { DevicesSmartHomePage } from './pages/devices/DevicesSmartHomePage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
+import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
 import { useTvStore } from './stores/tvStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
+import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
 import {
@@ -253,7 +255,6 @@ export default function App() {
     state => state.interactiveLearningEnabled
   );
   const proactiveAgentModeEnabled = providerSettingsStore(state => state.proactiveAgentModeEnabled);
-  const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
   useActiveSessionsStream(isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved);
 
@@ -527,6 +528,151 @@ export default function App() {
     return cleanup;
   }, [isDesktop, setPendingAgentImport, setCurrentView]);
 
+  // Handle voice commands from overlay windows
+  // Overlay sends start/stop commands via IPC, main window controls the WebSocket
+  // and forwards voice events back to overlay via IPC
+  const overlaySubscriptionRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    console.log('🎤 [App] Voice command effect running:', { isDesktop, isOverlayWindow });
+    if (!isDesktop || isOverlayWindow) {
+      console.log('🎤 [App] Skipping voice command listener setup');
+      return;
+    }
+
+    const electronAPI = (
+      window as {
+        electronAPI?: {
+          avatarMode?: {
+            onVoiceCommand?: (
+              callback: (data: {
+                sessionId?: string | null;
+                agentId?: string;
+                command: 'start' | 'stop';
+              }) => void
+            ) => () => void;
+          };
+        };
+      }
+    ).electronAPI;
+
+    if (!electronAPI?.avatarMode?.onVoiceCommand) {
+      console.log('🎤 [App] electronAPI.avatarMode.onVoiceCommand not available');
+      return;
+    }
+
+    console.log('🎤 [App] Setting up voice command listener');
+    const cleanup = electronAPI.avatarMode.onVoiceCommand(async data => {
+      console.log('🎤 [App] Voice command from overlay:', data);
+      try {
+        const voiceService = useVoiceServiceStore.getState();
+
+        if (data.command === 'start') {
+          if (!data.agentId || !data.sessionId) {
+            console.warn('🎤 [App] Missing agentId or sessionId in voice command');
+            return;
+          }
+
+          console.log('🎤 [App] Starting voice capture for overlay session:', data.sessionId);
+
+          // Look up agent details for subscription
+          const agent = useAgentStore.getState().agents.find(a => a.id === data.agentId);
+
+          // Subscribe to ensure config is sent to backend
+          // This creates a "proxy" subscription that routes events to overlay via IPC forwarding
+          if (overlaySubscriptionRef.current) {
+            overlaySubscriptionRef.current();
+          }
+          overlaySubscriptionRef.current = voiceService.subscribe({
+            agentId: data.agentId,
+            sessionId: data.sessionId,
+            agentName: agent?.name ?? data.agentId,
+            wakeWords: agent?.wakeWords ?? [],
+            serverLoop: true, // Overlay typically uses server loop for voice mode
+            // Callbacks are no-ops since events are forwarded to overlay via IPC
+            onTranscription: () => {},
+            onEvent: () => {},
+            onTTSAudio: () => {},
+          });
+
+          // Set active agent and start capture
+          voiceService.setActiveAgent(data.agentId, data.sessionId);
+          console.log('🎤 [App] Calling voiceService.startCapture()');
+          await voiceService.startCapture();
+          console.log('🎤 [App] startCapture completed');
+        } else {
+          // Stop capture and clean up subscription
+          voiceService.stopCapture();
+          if (overlaySubscriptionRef.current) {
+            overlaySubscriptionRef.current();
+            overlaySubscriptionRef.current = null;
+          }
+        }
+      } catch (err) {
+        console.error('🎤 [App] Error handling voice command:', err);
+      }
+    });
+
+    return () => {
+      cleanup();
+      // Clean up subscription on unmount
+      if (overlaySubscriptionRef.current) {
+        overlaySubscriptionRef.current();
+        overlaySubscriptionRef.current = null;
+      }
+    };
+  }, [isDesktop, isOverlayWindow]);
+
+  // Listen for user messages from overlay windows and forward to voice WebSocket
+  useEffect(() => {
+    if (!isDesktop || isOverlayWindow) {
+      return;
+    }
+
+    const electronAPI = (
+      window as {
+        electronAPI?: {
+          avatarMode?: {
+            onUserMessage?: (
+              callback: (data: {
+                sessionId?: string | null;
+                agentId?: string;
+                message: string;
+              }) => void
+            ) => () => void;
+          };
+        };
+      }
+    ).electronAPI;
+
+    if (!electronAPI?.avatarMode?.onUserMessage) {
+      console.log('🎤 [App] electronAPI.avatarMode.onUserMessage not available');
+      return;
+    }
+
+    console.log('🎤 [App] Setting up user message listener for overlay');
+    const cleanup = electronAPI.avatarMode.onUserMessage(data => {
+      console.log('🎤 [App] User message from overlay:', data);
+      if (!data.message?.trim()) {
+        return;
+      }
+
+      const voiceService = useVoiceServiceStore.getState();
+      const agentId = data.agentId ?? voiceService.activeAgentId;
+      const sessionId = data.sessionId ?? voiceService.activeSessionId;
+
+      if (!agentId || !sessionId) {
+        console.warn('🎤 [App] Missing agentId or sessionId for user message');
+        return;
+      }
+
+      // Send through the voice WebSocket
+      voiceService.sendTextMessage(data.message.trim(), agentId, sessionId);
+    });
+
+    return cleanup;
+  }, [isDesktop, isOverlayWindow]);
+
   const findEditableElement = useCallback((target: EventTarget | null): HTMLElement | null => {
     if (!(target instanceof HTMLElement)) {
       return null;
@@ -595,23 +741,30 @@ export default function App() {
   }, []);
 
   // Check if wake word is disabled on startup and show upsell dialog
+  const isSettingsInitialized = providerSettingsStore(state => state.isInitialized);
   useEffect(() => {
     if (wakeWordCheckDoneRef.current) return;
-    wakeWordCheckDoneRef.current = true;
 
     // Only check on desktop
     if (!isDesktop) return;
 
+    // Wait for settings to be loaded before checking
+    if (!isSettingsInitialized) return;
+
+    // Mark as done now that settings are initialized
+    wakeWordCheckDoneRef.current = true;
+
     // Delay to let other setup dialogs appear first
     const timer = setTimeout(() => {
-      // Only show if wake word is not enabled
-      if (!wakeWordSummonEnabled) {
+      // Check current value from store (not stale closure)
+      const currentEnabled = providerSettingsStore.getState().wakeWordSummonEnabled;
+      if (!currentEnabled) {
         setShowWakeWordUpsellDialog(true);
       }
     }, 3000);
 
     return () => clearTimeout(timer);
-  }, [isDesktop, wakeWordSummonEnabled]);
+  }, [isDesktop, isSettingsInitialized]);
 
   // TBA: Check Chrome extension install status on startup (macOS only) - temporarily disabled
   // useEffect(() => {

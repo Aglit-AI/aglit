@@ -10,19 +10,18 @@ const os = require('os');
 const path = require('path');
 
 /**
- * Get user data path with tilde expansion support.
- * Uses AGLIT_USER_DATA_PATH env var if set, otherwise defaults to ~/.aglit-ai
+ * Get the Electron app directory where Python venvs should be installed.
+ * In development: packages/desktop-app/python-venvs/
+ * In production: Inside the app bundle resources
  */
-function getUserDataPath() {
-  const override = process.env.AGLIT_USER_DATA_PATH;
-  if (override) {
-    return override.startsWith('~/') ? path.join(os.homedir(), override.slice(2)) : override;
-  }
-  return path.join(os.homedir(), '.aglit-ai');
+function getAppDirectory() {
+  // This script is at packages/desktop-app/api/scripts/setup-python-deps.js
+  // Go up 2 levels to get to packages/desktop-app/
+  return path.resolve(__dirname, '..', '..');
 }
 
-const VENV_BASE = path.join(getUserDataPath(), 'python-venvs');
-const STATUS_DIR = path.join(getUserDataPath(), 'status');
+const VENV_BASE = path.join(getAppDirectory(), 'python-venvs');
+const STATUS_DIR = path.join(getAppDirectory(), 'status');
 
 function writeStatusMarker(name) {
   try {
@@ -45,6 +44,8 @@ const ENVIRONMENTS = [
     packages: ['mlx-whisper'],
     testImport: 'import mlx_whisper',
     description: 'Speech-to-text with MLX Whisper (Apple Silicon GPU, 99 languages)',
+    // Install compatible coverage version for numba (coverage 8+ removed types.Tracer)
+    postPipInstall: ['coverage<8'],
   },
   {
     name: 'whisper-diarize-local',
@@ -52,62 +53,14 @@ const ENVIRONMENTS = [
     testImport:
       'from faster_whisper import WhisperModel; from resemblyzer import VoiceEncoder; import librosa',
     description: 'Speech-to-text with LOCAL speaker diarization (no API needed)',
-  },
-  {
-    name: 'whisper-diarize',
-    packages: ['whisperx'],
-    testImport: 'import whisperx',
-    description: 'Speech-to-text with speaker diarization (requires HF token)',
-    postInstall: async venvPython => {
-      console.log('ℹ️  Diarization requires a HuggingFace token.');
-      console.log('   Get one at: https://huggingface.co/settings/tokens');
-      console.log('   Then set HF_TOKEN environment variable or pass --hf-token to the script.');
-      console.log('');
-      console.log('   You also need to accept the pyannote model licenses:');
-      console.log('   - https://huggingface.co/pyannote/speaker-diarization-3.1');
-      console.log('   - https://huggingface.co/pyannote/segmentation-3.0');
-    },
+    // Remove coverage to fix numba compatibility (coverage 8+ removed types.Tracer)
+    removePackages: ['coverage'],
   },
   {
     name: 'eventkit',
     packages: ['pyobjc-framework-EventKit', 'pyobjc-framework-Contacts'],
     testImport: 'from EventKit import EKEventStore',
     description: 'Apple Calendar/Contacts integration',
-  },
-  {
-    name: 'piper-tts',
-    packages: ['piper-tts'],
-    testImport: 'import piper',
-    description: 'Text-to-speech with Piper',
-    postInstall: async venvPython => {
-      // Download the default voice model (en_US-lessac-medium)
-      console.log('📥 Downloading en_US-lessac-medium voice model (default)...');
-      const modelDir = path.join(VENV_BASE, 'piper-tts', 'models');
-      fs.mkdirSync(modelDir, { recursive: true });
-
-      const modelUrl =
-        'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx';
-      const configUrl =
-        'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json';
-
-      // Use curl to download
-      const modelPath = path.join(modelDir, 'en_US-lessac-medium.onnx');
-      const configPath = path.join(modelDir, 'en_US-lessac-medium.onnx.json');
-
-      if (!fs.existsSync(modelPath)) {
-        const result = spawnSync('curl', ['-L', '-o', modelPath, modelUrl], { stdio: 'inherit' });
-        if (result.status !== 0) {
-          console.warn('⚠️  Failed to download voice model');
-        }
-      }
-
-      if (!fs.existsSync(configPath)) {
-        const result = spawnSync('curl', ['-L', '-o', configPath, configUrl], { stdio: 'inherit' });
-        if (result.status !== 0) {
-          console.warn('⚠️  Failed to download voice config');
-        }
-      }
-    },
   },
   {
     name: 'home-assistant',
@@ -222,6 +175,19 @@ function findSystemPython() {
     candidates.push(process.env.PYTHON3.trim());
   }
 
+  // Prefer Python 3.11/3.12 for numba/mlx-whisper compatibility (3.13+ has issues)
+  if (process.platform === 'darwin') {
+    // Python.org installer paths (installed by scripts/install-python.js)
+    candidates.push('/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11');
+    candidates.push('/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12');
+    // Homebrew paths - arm64 first, then intel
+    candidates.push('/opt/homebrew/bin/python3.11');
+    candidates.push('/opt/homebrew/bin/python3.12');
+    candidates.push('/usr/local/bin/python3.11');
+    candidates.push('/usr/local/bin/python3.12');
+  }
+  candidates.push('python3.11', 'python3.12');
+  // Fall back to python3/python only if 3.11/3.12 not found
   candidates.push('python3', 'python');
 
   for (const cmd of candidates) {
@@ -334,6 +300,35 @@ async function setupEnvironment(env, retryCount = 0) {
       return setupEnvironment(env, retryCount + 1);
     }
     return false;
+  }
+
+  // Remove problematic packages that cause compatibility issues
+  const { removePackages } = env;
+  if (removePackages && removePackages.length > 0) {
+    console.log(`🗑️  Removing incompatible packages: ${removePackages.join(', ')}...`);
+    const uninstallResult = spawnSync(
+      venvPython,
+      ['-m', 'pip', 'uninstall', '-y', ...removePackages],
+      { encoding: 'utf8', stdio: 'pipe' }
+    );
+    // Don't fail if uninstall fails - the package might not be installed
+    if (uninstallResult.status === 0) {
+      console.log(`✓ Removed ${removePackages.join(', ')}`);
+    }
+  }
+
+  // Install compatibility packages after main installation
+  const { postPipInstall } = env;
+  if (postPipInstall && postPipInstall.length > 0) {
+    console.log(`📦 Installing compatibility packages: ${postPipInstall.join(', ')}...`);
+    const postInstallResult = spawnSync(
+      venvPython,
+      ['-m', 'pip', 'install', '--no-cache-dir', ...postPipInstall],
+      { encoding: 'utf8', stdio: 'inherit' }
+    );
+    if (postInstallResult.status !== 0) {
+      console.warn(`⚠️  Failed to install some compatibility packages`);
+    }
   }
 
   // Verify installation

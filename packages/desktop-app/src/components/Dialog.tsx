@@ -136,7 +136,10 @@ export const Dialog = memo(function Dialog({
       )}
 
       <div
-        className={`relative w-full max-h-[96vh] sm:max-h-[94vh] flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''} pointer-events-auto`.trim()}
+        className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''} pointer-events-auto`.trim()}
+        style={{
+          maxHeight: topOffset ? `calc(96vh - ${topOffset})` : '96vh',
+        }}
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}

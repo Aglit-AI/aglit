@@ -13,12 +13,14 @@ import {
   createSessionFileBackup,
   assertPathAllowedForWrite,
 } from '../file-tool-service';
+import { FileEditorUIService } from '../file-editor-ui-service';
 
 interface FileWriteArgs {
   file_path: string;
   content: string;
   windowId?: string;
   overwrite?: boolean;
+  open_in_ide?: boolean;
 }
 
 export class FileWriteTool {
@@ -49,6 +51,9 @@ export class FileWriteTool {
     }
     if (args.overwrite !== undefined && typeof args.overwrite !== 'boolean') {
       throw new Error('overwrite must be a boolean when provided.');
+    }
+    if (args.open_in_ide !== undefined && typeof args.open_in_ide !== 'boolean') {
+      throw new Error('open_in_ide must be a boolean when provided.');
     }
   }
 
@@ -151,6 +156,22 @@ export class FileWriteTool {
       console.log(
         `✅ [FileWriteTool:${executionId}] Wrote ${bytesWritten} bytes to ${absolutePath}`
       );
+
+      // Open file in IDE if requested
+      if (args.open_in_ide) {
+        const ideResult = await FileEditorUIService.openInEditor({
+          filePath: absolutePath,
+          line: 1, // Open at the beginning for new files
+        });
+        if (ideResult.success && ideResult.ide) {
+          (result._meta as any).openedInIDE = ideResult.ide;
+          console.log(`🖥️ [FileWriteTool:${executionId}] Opened in ${ideResult.displayName}`);
+        } else if (ideResult.error) {
+          console.warn(
+            `⚠️ [FileWriteTool:${executionId}] Failed to open in IDE: ${ideResult.error}`
+          );
+        }
+      }
 
       return result;
     } catch (error: any) {

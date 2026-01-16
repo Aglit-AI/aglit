@@ -4,7 +4,7 @@
   "private": false,
   "description": "Aglit AI SDK helpers + OpenAPI-driven client generation entrypoints",
   "author": "Aglit AI <support@aglit.ai>",
-  "license": "MIT",
+  "license": "Aglit AI Commercial License",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "type": "commonjs",

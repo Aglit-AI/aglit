@@ -33,6 +33,7 @@ type AvatarAnimation =
   | 'arm_stretching'
   | 'neck_stretching'
   | 'thinking'
+  | 'dance'
   | 'celebrate'
   | 'listening'
   | 'typing'
@@ -77,6 +78,17 @@ interface AnimationRefs {
   phonemeSchedule: PhonemeScheduleEntry[] | null;
   audioStartTime: number | null;
 }
+
+const AVATAR_BASE_ROTATION_Y = Math.PI / 4;
+const AVATAR_BASE_POSITION_Z = 0.3;
+const CAMERA_BASE_DISTANCE = 1.2;
+const CAMERA_BASE_AZIMUTH = -2.364;
+const CAMERA_BASE_POLAR = 1.5449;
+
+const getCameraOffset = (distance: number) =>
+  new THREE.Vector3().setFromSpherical(
+    new THREE.Spherical(distance, CAMERA_BASE_POLAR, CAMERA_BASE_AZIMUTH)
+  );
 
 /**
  * Detect if we're in a mobile WebView where blob URLs may be restricted.
@@ -146,8 +158,8 @@ export async function preloadVRM(modelPath: string): Promise<boolean> {
           return;
         }
 
-        // Rotate VRM to face camera (VRM models face +Z by default)
-        vrm.scene.rotation.y = Math.PI;
+        vrm.scene.rotation.y = AVATAR_BASE_ROTATION_Y;
+        vrm.scene.position.z = AVATAR_BASE_POSITION_Z;
 
         const cached: CachedVRM = { vrm, gltf, loadedAt: Date.now() };
         vrmCache.set(modelPath, cached);
@@ -293,6 +305,7 @@ const ANIMATION_FILES: Record<string, string> = {
   walking: 'models/walking.fbx',
   greeting: 'models/greeting.fbx',
   wave: 'models/greeting.fbx',
+  dance: 'models/samba_dancing.fbx',
   nod: 'models/head_nod_yes.fbx',
   head_nod_yes: 'models/head_nod_yes.fbx',
   shake_head: 'models/shake_head_no.fbx',
@@ -539,6 +552,12 @@ export const VRMAvatar = memo(function VRMAvatar({
   const hasAppliedIdlePoseRef = useRef(false);
   const [isSceneReady, setIsSceneReady] = useState(false);
   const [isVRMLoaded, setIsVRMLoaded] = useState(false);
+  const isUserCameraControlRef = useRef(false);
+  const loggedCameraRotationRef = useRef(false);
+  const lastCameraAnglesRef = useRef<{ azimuth: number; polar: number }>({
+    azimuth: 0,
+    polar: 0,
+  });
 
   // Scene modification refs
   const ambientLightRef = useRef<THREE.AmbientLight | null>(null);
@@ -631,12 +650,13 @@ export const VRMAvatar = memo(function VRMAvatar({
     // Camera - positioned to show avatar face with desk/computer visible to the left
     // Desk is angled at avatar's left, camera from front-right captures both
     const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 1000);
-    camera.position.set(0.7, 1.1, 1.8); // Front-right, looking at face
+    const baseTarget = new THREE.Vector3(0, 1.0, AVATAR_BASE_POSITION_Z);
+    camera.position.copy(baseTarget.clone().add(getCameraOffset(CAMERA_BASE_DISTANCE)));
     cameraRef.current = camera;
 
     // Controls
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 1.0, 0); // Look at avatar's face/upper body
+    controls.target.copy(baseTarget); // Look at avatar's face/upper body
     controls.enablePan = false;
     controls.enableZoom = true;
     controls.enableRotate = true;
@@ -645,18 +665,59 @@ export const VRMAvatar = memo(function VRMAvatar({
     controls.update();
     controlsRef.current = controls;
 
+    const handleCameraControlStart = () => {
+      isUserCameraControlRef.current = true;
+      loggedCameraRotationRef.current = false;
+      lastCameraAnglesRef.current = {
+        azimuth: controls.getAzimuthalAngle(),
+        polar: controls.getPolarAngle(),
+      };
+    };
+
+    const handleCameraControlEnd = () => {
+      isUserCameraControlRef.current = false;
+      loggedCameraRotationRef.current = false;
+    };
+
+    const handleCameraControlChange = () => {
+      if (!isUserCameraControlRef.current || loggedCameraRotationRef.current) {
+        return;
+      }
+
+      const current = {
+        azimuth: controls.getAzimuthalAngle(),
+        polar: controls.getPolarAngle(),
+      };
+      const delta =
+        Math.abs(current.azimuth - lastCameraAnglesRef.current.azimuth) +
+        Math.abs(current.polar - lastCameraAnglesRef.current.polar);
+
+      if (delta > 0.01) {
+        console.log(
+          `[VRMAvatar] User rotated camera azimuth=${current.azimuth.toFixed(4)} polar=${current.polar.toFixed(4)}`
+        );
+        loggedCameraRotationRef.current = true;
+      }
+
+      lastCameraAnglesRef.current = current;
+    };
+
+    controls.addEventListener('start', handleCameraControlStart);
+    controls.addEventListener('end', handleCameraControlEnd);
+    controls.addEventListener('change', handleCameraControlChange);
+
     // Lighting - brighter for better avatar visibility
     const directionalLight = new THREE.DirectionalLight(0xffffff, 1.2);
-    directionalLight.position.set(1, 2, 1);
+    directionalLight.position.set(1.4, 2.2, -1.6);
     scene.add(directionalLight);
     directionalLightRef.current = directionalLight;
 
     // Add fill light from the other side
     const fillLight = new THREE.DirectionalLight(0xffffff, 0.5);
-    fillLight.position.set(-1, 1, 0.5);
+    fillLight.position.set(-1.2, 1.3, -0.8);
     scene.add(fillLight);
 
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
     scene.add(ambientLight);
     ambientLightRef.current = ambientLight;
 
@@ -694,6 +755,9 @@ export const VRMAvatar = memo(function VRMAvatar({
 
       renderer.dispose();
       container.removeChild(renderer.domElement);
+      controls.removeEventListener('start', handleCameraControlStart);
+      controls.removeEventListener('end', handleCameraControlEnd);
+      controls.removeEventListener('change', handleCameraControlChange);
     };
   }, []);
 
@@ -751,8 +815,8 @@ export const VRMAvatar = memo(function VRMAvatar({
         currentActionRef.current = null;
         loadedAnimationsRef.current.clear();
 
-        // Rotate to face camera (VRM models face +Z by default)
-        vrm.scene.rotation.y = Math.PI;
+        vrm.scene.rotation.y = AVATAR_BASE_ROTATION_Y;
+        vrm.scene.position.z = AVATAR_BASE_POSITION_Z;
 
         // Add to scene
         sceneRef.current?.add(vrm.scene);
@@ -843,9 +907,12 @@ export const VRMAvatar = memo(function VRMAvatar({
 
               // Target at center of view range
               const targetY = waistY + viewHeight / 2;
+              const centerX = 0;
+              const centerZ = AVATAR_BASE_POSITION_Z;
 
-              cameraRef.current.position.set(0, targetY, cameraDistance);
-              controlsRef.current.target.set(0, targetY, 0);
+              const target = new THREE.Vector3(centerX, targetY, centerZ);
+              cameraRef.current.position.copy(target.clone().add(getCameraOffset(cameraDistance)));
+              controlsRef.current.target.copy(target);
               cameraRef.current.aspect = aspect;
               cameraRef.current.updateProjectionMatrix();
               controlsRef.current.update();
@@ -912,7 +979,7 @@ export const VRMAvatar = memo(function VRMAvatar({
           // Cache the loaded model for future use
           const vrm = gltf.userData.vrm as VRM | undefined;
           if (vrm) {
-            vrm.scene.rotation.y = Math.PI;
+            vrm.scene.rotation.y = AVATAR_BASE_ROTATION_Y;
             vrmCache.set(modelPath, { vrm, gltf, loadedAt: Date.now() });
           }
           handleVRMLoaded(gltf);
@@ -1339,6 +1406,7 @@ export const VRMAvatar = memo(function VRMAvatar({
         'head_nod_yes',
         'shake_head',
         'shake_head_no',
+        'dance',
         'celebrate',
         'arm_stretching',
         'neck_stretching',
@@ -1722,12 +1790,12 @@ export const VRMAvatar = memo(function VRMAvatar({
         ? upperArmPos.distanceTo(lowerArmPos)
         : (upperArmPos.y - hipsPos.y) * 0.4; // Estimate if no lower arm bone
       const elbowHeight = upperArmPos.y - upperArmLength * 0.9;
-      const deskTopY = elbowHeight - 0.02; // Desk slightly below elbow
+      const deskTopY = elbowHeight - 0.06; // Desk slightly below elbow
 
       // Desk positioned to avatar's left-front at angle
       const deskAngle = Math.PI * 0.22; // ~40 degrees
       const deskCenterX = -0.35; // To avatar's left
-      const deskCenterZ = spinePos.z - 0.4; // In front of spine
+      const deskCenterZ = spinePos.z - 0.18; // In front of spine
 
       // Desk top
       const deskTop = objects.get('office-desk-top');
@@ -1749,8 +1817,8 @@ export const VRMAvatar = memo(function VRMAvatar({
       }
 
       // Monitor with stand - on desk
-      const monitorZ = deskCenterZ - 0.12;
-      const monitorX = deskCenterX - 0.08;
+      const monitorZ = deskCenterZ - 0.45;
+      const monitorX = deskCenterX - 0.16;
 
       // Stand base on desk
       const standBase = objects.get('office-monitor-stand-base');
@@ -1769,7 +1837,7 @@ export const VRMAvatar = memo(function VRMAvatar({
       // Monitor panel
       const monitor = objects.get('office-monitor');
       const monitorScreen = objects.get('office-monitor-screen');
-      const monitorY = deskTopY + 0.25;
+      const monitorY = deskTopY + 0.12;
       if (monitor) {
         monitor.position.set(monitorX, monitorY, monitorZ);
         monitor.rotation.set(0, deskAngle, 0);

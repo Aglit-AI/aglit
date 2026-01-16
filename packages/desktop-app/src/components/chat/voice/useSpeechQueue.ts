@@ -18,7 +18,7 @@ export type SpeechPriority = 'intro' | 'ack' | 'tool' | 'thought';
 export type SpeechItem = {
   text: string;
   priority: SpeechPriority;
-  id: string
+  id: string;
 };
 
 /** Animation marker from TTS response - synced with speech */
@@ -233,7 +233,7 @@ export type UserMessageItem = {
   id: string;
   text: string;
   timestamp: number;
-  fading: boolean
+  fading: boolean;
 };
 
 /** Message display and fade duration constants */
@@ -344,7 +344,11 @@ export function trackIntroQueued(agentId: string, sessionId: string | null, moun
   introQueuedForSession.set(key, true);
 }
 
-export function wasIntroQueued(agentId: string, sessionId: string | null, mountId: string): boolean {
+export function wasIntroQueued(
+  agentId: string,
+  sessionId: string | null,
+  mountId: string
+): boolean {
   // Check both the session key and the mount key (for lazy session that gets upgraded)
   const sessionKey = sessionId ? `${agentId}:${sessionId}` : null;
   const mountKey = `${agentId}:mount:${mountId}`;
@@ -356,35 +360,10 @@ export function wasIntroQueued(agentId: string, sessionId: string | null, mountI
 
 // ==================== Filler Phrases ====================
 
-/** Short filler phrases for immediate feedback */
-export const SHORT_FILLERS = [
-  'Hmm, let me think...',
-  'Okay, one moment...',
-  'Alright, let me check...',
-  'Sure, give me a sec...',
-  'Let me see...',
-] as const;
-
-/** Longer filler phrases for more natural conversation */
-export const LONGER_FILLERS = [
-  'Okay, give me just a moment to think about that...',
-  'Let me look into that for you...',
-  'Hmm, let me figure this out...',
-  'Alright, working on it...',
-  'One moment while I check...',
-] as const;
-
-/** Get a random filler phrase (70% short, 30% long) */
-export function getRandomFillerPhrase(): string {
-  const useShort = Math.random() < 0.7;
-  const pool = useShort ? SHORT_FILLERS : LONGER_FILLERS;
-  return pool[Math.floor(Math.random() * pool.length)];
-}
-
-/** Get a random filler phrase from agent config, with fallback */
-export function getAgentFillerPhrase(fillerPhrases?: string[]): string {
+/** Get a random filler phrase from agent config (returns undefined if none configured) */
+export function getAgentFillerPhrase(fillerPhrases?: string[]): string | undefined {
   if (fillerPhrases && fillerPhrases.length > 0) {
     return fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
   }
-  return getRandomFillerPhrase();
+  return undefined;
 }

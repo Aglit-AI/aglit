@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { P1AvatarInput, P1SystemInput } from '@aglit-ai/types';
 
+import type { P1AvatarInput, P1SystemInput } from '@aglit-ai/types';
 import type {
   AvatarActionEvent,
   AvatarAnimation,
@@ -59,6 +59,7 @@ function getComputerToolCategory(toolName: string): ComputerToolCategory | null 
 const ANIMATION_PRIORITY: Record<AvatarAnimation, number> = {
   greeting: 100, // Highest - entrance animation
   wave: 90,
+  dance: 85,
   celebrate: 80,
   typing: 70, // Tool execution
   walking: 60,
@@ -192,8 +193,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
         return;
       }
 
-      const stretch: AvatarAnimation =
-        Math.random() < 0.5 ? 'arm_stretching' : 'neck_stretching';
+      const stretch: AvatarAnimation = Math.random() < 0.5 ? 'arm_stretching' : 'neck_stretching';
       setCurrentAnimation(stretch);
     }, delayMs);
   }, [setCurrentAnimation]);
@@ -213,13 +213,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
       clearTimeout(idleStretchTimerRef.current);
       idleStretchTimerRef.current = null;
     }
-  }, [
-    currentAnimation,
-    isSpeaking,
-    toolExecutionState.isActive,
-    isMimicking,
-    scheduleIdleStretch,
-  ]);
+  }, [currentAnimation, isSpeaking, toolExecutionState.isActive, isMimicking, scheduleIdleStretch]);
 
   // Scene modification functions
   const setBackground = useCallback((config: BackgroundConfig) => {

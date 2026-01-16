@@ -10,7 +10,7 @@ import { execFile } from 'child_process';
 import { isMLXAvailable, synthesizeMLX, warmupMLX } from './kokoro-mlx-bridge';
 
 function getVenvDir(): string {
-  return path.join(PathManager.getUserDataPath(), 'python-venvs', 'kokoro-tts');
+  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'kokoro-tts');
 }
 function getVenvPython(): string {
   return path.join(getVenvDir(), 'bin', 'python3');
@@ -19,7 +19,7 @@ function getModelDir(): string {
   return path.join(getVenvDir(), 'models');
 }
 function getKokoroPidFile(): string {
-  return path.join(PathManager.getUserDataPath(), 'kokoro-server.pid');
+  return path.join(PathManager.getAppInstallationPath(), 'kokoro-server.pid');
 }
 
 function isPidAlive(pid: number): boolean {
@@ -993,7 +993,10 @@ function preprocessText(text: string): string {
 
   // Remove namespaced markers: ${action:typing}, ${emotion:happy}, ${knowledge:weather}, etc.
   // Pattern: ${namespace:value} or ${namespace:value:option} or ${namespace:value || 'fallback'}
-  processed = processed.replace(/\$\{(\w+):(\w+)(?::([^}|]+))?(?:\s*\|\|\s*['"][^"']+['"])?\}/g, '');
+  processed = processed.replace(
+    /\$\{(\w+):(\w+)(?::([^}|]+))?(?:\s*\|\|\s*['"][^"']+['"])?\}/g,
+    ''
+  );
 
   // Remove markdown formatting that doesn't translate to speech
   processed = processed.replace(/\*\*([^*]+)\*\*/g, '$1'); // **bold**
@@ -1680,7 +1683,9 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
 
     // Try Swift MLX first (5x faster than ONNX on Apple Silicon)
     if (isMLXAvailable()) {
-      console.log(`🔊 [KokoroBridge] Attempting MLX TTS with voice=${voice}, speed=${speed}, lang=${lang}`);
+      console.log(
+        `🔊 [KokoroBridge] Attempting MLX TTS with voice=${voice}, speed=${speed}, lang=${lang}`
+      );
       const mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
       if (mlxResult) {
         console.log(
@@ -2169,6 +2174,11 @@ export async function synthesizeToFile(
   const lang = options?.lang ?? 'en-us';
 
   try {
+    // Ensure parent directory exists before writing
+    const outputDir = path.dirname(outputPath);
+    if (!fs.existsSync(outputDir)) {
+      fs.mkdirSync(outputDir, { recursive: true });
+    }
     // Try MLX first (5x faster on Apple Silicon)
     if (isMLXAvailable()) {
       const mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
@@ -2204,6 +2214,12 @@ export async function synthesizeToFile(
 
 export function warmupKokoroEnvironment(): void {
   if (backgroundWarmupScheduled) {
+    return;
+  }
+
+  // Skip Kokoro warmup on macOS - using Swift TTS helper instead
+  if (process.platform === 'darwin') {
+    console.log('ℹ️ [KokoroBridge] Skipping warmup on macOS (using Swift TTS)');
     return;
   }
 

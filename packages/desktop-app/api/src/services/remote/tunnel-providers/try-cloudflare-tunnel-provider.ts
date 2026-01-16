@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { TunnelProviderId } from '../../../config/remote-config';
+import { PathManager } from '../../../utils/path-manager';
 import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
 
 type LogFn = (...args: any[]) => void;
@@ -225,7 +226,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     if (this.npmBinaryPath) {
       candidates.push(this.npmBinaryPath);
     }
-    candidates.push(path.join(os.homedir(), '.aglit-ai', 'bin', this.binaryName));
+    candidates.push(path.join(PathManager.getUserDataPath(), 'bin', this.binaryName));
     candidates.push(this.binaryName);
     return candidates;
   }

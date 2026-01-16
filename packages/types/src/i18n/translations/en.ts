@@ -503,6 +503,7 @@ export const en = {
       defaultAgentDescription: 'Ready to help anywhere you need it.',
       launch: 'Launch',
       build: 'Build',
+      keyboardShortcutTip: 'Quick open chat from anywhere:',
     },
     settings: {
       title: 'Settings',

@@ -133,7 +133,34 @@ export function TermsOfServicePage(): React.JSX.Element {
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-white">8. Governing Law</h2>
+            <h2 className="text-2xl font-semibold text-white">
+              8. Data Usage and Service Improvement
+            </h2>
+            <p className="text-blue-200/80">
+              To improve our services and enhance agent capabilities, we may:
+            </p>
+            <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
+              <li>
+                Send anonymized or aggregated usage data to third-party LLM providers to optimize
+                response quality and reduce latency.
+              </li>
+              <li>
+                Use interaction patterns and agent performance metrics to train and improve our
+                agent systems.
+              </li>
+              <li>
+                Process conversation data to enhance model fine-tuning, prompt optimization, and
+                overall system performance.
+              </li>
+            </ul>
+            <p className="mt-4 text-blue-200/80">
+              You may opt out of certain data collection for training purposes in your account
+              settings. Note that opting out may limit some personalization features.
+            </p>
+          </section>
+
+          <section className="space-y-4">
+            <h2 className="text-2xl font-semibold text-white">9. Governing Law</h2>
             <p className="text-blue-200/80">
               These terms are governed by the laws of the State of California, USA, without regard
               to conflict-of-law principles.
@@ -141,7 +168,7 @@ export function TermsOfServicePage(): React.JSX.Element {
           </section>
 
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold text-white">9. Contact</h2>
+            <h2 className="text-2xl font-semibold text-white">10. Contact</h2>
             <p className="text-blue-200/80">
               Questions about these terms? Reach us at{' '}
               <a

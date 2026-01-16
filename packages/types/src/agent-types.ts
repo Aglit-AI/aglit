@@ -407,6 +407,11 @@ export interface AgentConfig extends Omit<
   introductionPhrases?: string[];
   /** Pre-cached filler phrases the agent can use while processing complex tasks. */
   fillerPhrases?: string[];
+  /**
+   * Random greetings spoken when summoned with just the wake word (no message).
+   * Supports namespace markers like ${knowledge:firstName}, ${action:greet}, ${emotion:happy}.
+   */
+  greetingPhrases?: string[];
   /** Wake words to activate voice mode for this agent. Include ASR variations (e.g., "Aglit", "Aglet"). */
   wakeWords?: string[];
 

@@ -22,7 +22,7 @@ import {
 } from '../api/src/services/sdk/local-sdk-server';
 import { callLocalSdkIpc } from '@aglit-ai/sdk/dist/ipc-client';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
-import { setupSessionOverlayHandlers } from './session-overlay';
+import { setupSessionOverlayHandlers, enableSessionOverlay } from './session-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
 export const logger = log;
@@ -35,12 +35,25 @@ let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
 let proactiveIdleLastValue: number | null = null;
 let proactiveIdleLastSentAt = 0;
 // Get user data path with tilde expansion (env may not be loaded yet)
+// This constructs the expected Electron userData path before app is loaded
 function getUserDataPathEarly(): string {
   const override = process.env.AGLIT_USER_DATA_PATH;
   if (override) {
     return override.startsWith('~/') ? path.join(os.homedir(), override.slice(2)) : override;
   }
-  return path.join(os.homedir(), '.aglit-ai');
+  // Construct the expected Electron userData path based on app name
+  // macOS: ~/Library/Application Support/{app.name}
+  // Windows: %APPDATA%/{app.name}
+  // Linux: ~/.config/{app.name}
+  const appName = isDevModeEarly() ? 'Aglit AI (Dev)' : 'Aglit AI';
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', appName);
+  } else if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, appName);
+  } else {
+    return path.join(os.homedir(), '.config', appName);
+  }
 }
 
 // Early development mode detection for logging (before full isDev detection later in the file)
@@ -64,9 +77,8 @@ function isDevModeEarly(): boolean {
   return true;
 }
 
-if (!process.env.AGLIT_USER_DATA_PATH && isDevModeEarly()) {
-  process.env.AGLIT_USER_DATA_PATH = path.join(os.homedir(), '.aglit-ai-dev');
-}
+// AGLIT_USER_DATA_PATH is set after Electron app is imported (see below)
+// using app.getPath('userData') for platform-standard paths
 
 // App URI scheme - defaults to aglit-ai, can be overridden via AGLIT_APP_SCHEME env var
 // Use aglit-ai-dev in development to avoid conflicts with production app
@@ -283,7 +295,8 @@ let BrowserWindow: any,
   protocol: any,
   systemPreferences: any,
   powerSaveBlocker: any,
-  powerMonitor: any;
+  powerMonitor: any,
+  globalShortcut: any;
 
 try {
   // Only import Electron if we're in an Electron context
@@ -295,10 +308,20 @@ try {
   nativeImage = electron.nativeImage;
   dialog = electron.dialog;
   app = electron.app;
+
+  // Set app name based on dev/prod mode for platform-standard userData paths
+  // This must happen before any getPath() calls
+  const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
+  app.setName(`Aglit AI${appNameSuffix}`);
+
+  // Set AGLIT_USER_DATA_PATH for API server and other processes that don't have access to app
+  process.env.AGLIT_USER_DATA_PATH = app.getPath('userData');
+
   ipcMain = electron.ipcMain;
   BrowserView = electron.BrowserView;
   protocol = electron.protocol;
   powerMonitor = electron.powerMonitor;
+  globalShortcut = electron.globalShortcut;
   if (protocol?.registerSchemesAsPrivileged) {
     try {
       protocol.registerSchemesAsPrivileged([
@@ -2888,19 +2911,26 @@ async function initializeServices() {
       const homeAssistantService = container.resolve<HomeAssistantService>(HomeAssistantService);
       container.registerInstance('HomeAssistantService', homeAssistantService);
       container.registerInstance(HomeAssistantService, homeAssistantService);
-      try {
-        const settings = await systemSettingsService.getSettings();
-        console.log('🔧 [HomeAssistant] Starting Home Assistant in background...');
-        void homeAssistantService
-          .ensureRunning(settings?.smartHomeSettings?.baseUrl)
-          .then(() => {
-            console.log('✅ Home Assistant service initialized');
-          })
-          .catch((error: any) => {
-            console.warn('⚠️ [HomeAssistant] Failed to start Home Assistant:', error);
-          });
-      } catch (error) {
-        console.warn('⚠️ [HomeAssistant] Failed to start Home Assistant:', error);
+
+      // Skip Home Assistant startup in separate API mode (API process handles it)
+      const shouldStartHomeAssistant = process.env.AGLIT_SEPARATE_API !== '1';
+      if (shouldStartHomeAssistant) {
+        try {
+          const settings = await systemSettingsService.getSettings();
+          console.log('🔧 [HomeAssistant] Starting Home Assistant in background...');
+          void homeAssistantService
+            .ensureRunning(settings?.smartHomeSettings?.baseUrl)
+            .then(() => {
+              console.log('✅ Home Assistant service initialized');
+            })
+            .catch((error: any) => {
+              console.warn('⚠️ [HomeAssistant] Failed to start Home Assistant:', error);
+            });
+        } catch (error) {
+          console.warn('⚠️ [HomeAssistant] Failed to start Home Assistant:', error);
+        }
+      } else {
+        console.log('ℹ️ [HomeAssistant] Skipping startup in separate API mode');
       }
 
       // Initialize and register BrowserProvider (depends on BrowserService and BrowserProfileService)
@@ -5240,6 +5270,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
         { role: 'cut' },
         { role: 'copy' },
         { role: 'paste' },
+        { role: 'pasteAndMatchStyle' },
+        { role: 'delete' },
+        { role: 'selectAll' },
       ],
     },
     {
@@ -5298,6 +5331,44 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
+
+  // Register global shortcut to open root agent chat (Cmd+Option+L on macOS, Ctrl+Alt+L on Windows/Linux)
+  if (globalShortcut) {
+    const shortcutKey = process.platform === 'darwin' ? 'Command+Option+L' : 'Control+Alt+L';
+    const registered = globalShortcut.register(shortcutKey, async () => {
+      console.log('🎯 [GlobalShortcut] Opening root agent chat via', shortcutKey);
+      try {
+        // Open the root agent in text mode
+        const result = await enableSessionOverlay(
+          mainWindow,
+          'root-agent', // agentId
+          null, // sessionId (new session)
+          'text', // mode
+          undefined, // agentName
+          undefined, // introductionPhrases
+          undefined, // examplePhrases
+          undefined, // examplePhraseTagFilter
+          false, // skipIntroPhrase
+          undefined, // summonMessage
+          false // wakeWordDetected
+        );
+        if (result.success && mainWindow && !mainWindow.isDestroyed()) {
+          // Don't minimize the main window for global shortcut - user may want to see both
+          if (mainWindow.isMinimized()) {
+            mainWindow.restore();
+          }
+          mainWindow.show();
+        }
+      } catch (error) {
+        console.error('❌ [GlobalShortcut] Failed to open root agent chat:', error);
+      }
+    });
+    if (registered) {
+      console.log('✅ [GlobalShortcut] Registered', shortcutKey, 'to open root agent chat');
+    } else {
+      console.warn('⚠️ [GlobalShortcut] Failed to register', shortcutKey);
+    }
+  }
 
   // Initialize Avatar Overlay mode handlers before the renderer loads (so invoke calls don't race)
   setupSessionOverlayHandlers(mainWindow);
@@ -5485,6 +5556,18 @@ if (isElectronContext) {
   // Electron application startup
   app.whenReady().then(async () => {
     try {
+      // Extract bundled Python venvs if present (first run after install)
+      try {
+        const extractVenvs = require('../api/scripts/extract-bundled-venvs');
+        const result = await extractVenvs.main();
+        if (result.extracted > 0) {
+          console.log(`📦 [Startup] Extracted ${result.extracted} bundled Python environment(s)`);
+        }
+      } catch (extractError) {
+        // Non-fatal - venvs can be installed on-demand if not bundled
+        console.log('ℹ️ [Startup] No bundled Python environments to extract');
+      }
+
       // Dependencies (podman, ffmpeg, whisper, piper, etc.) are now managed through
       // Settings → Dependencies dialog instead of auto-installing at startup
       await ensureRuntime('electron');
@@ -5913,6 +5996,10 @@ if (isElectronContext) {
   app.on('before-quit', async () => {
     try {
       destroyStatusTray();
+      // Unregister all global shortcuts
+      if (globalShortcut) {
+        globalShortcut.unregisterAll();
+      }
       if (mcpRouter) {
         // MCP HTTP router doesn't need explicit stopping
         mcpRouter = null;

@@ -1,16 +1,47 @@
-MIT License
+Aglit AI Commercial License
+Version 1.0, January 2026
 
 Copyright (c) 2026 Aglit AI
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+================================================================================
+NON-COMMERCIAL USE (Free)
+================================================================================
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Permission is hereby granted, free of charge, to any individual or organization
+obtaining a copy of this software and associated documentation files (the
+"Software"), to use, copy, modify, and distribute the Software for
+NON-COMMERCIAL purposes only, subject to the following conditions:
+
+1. The above copyright notice and this license shall be included in all copies
+   or substantial portions of the Software.
+
+2. "Non-Commercial" means personal use, educational use, academic research, or
+   use by non-profit organizations for non-commercial purposes. This includes:
+   - Personal projects and learning
+   - Academic research and coursework
+   - Open source projects that are not monetized
+   - Internal evaluation and testing
+
+================================================================================
+COMMERCIAL USE (Subscription Required)
+================================================================================
+
+For any Commercial Use of this Software, a valid Aglit AI subscription is
+required. "Commercial Use" includes, but is not limited to:
+
+1. Use by any for-profit company or organization
+2. Use in products or services that are sold or generate revenue
+3. Use in internal business operations of a for-profit entity
+4. Use by contractors or consultants on behalf of commercial clients
+5. Integration into commercial software or platforms
+6. Use to provide commercial services to third parties
+
+To obtain a commercial license, please visit: https://aglit.ai/pricing
+or contact: licensing@aglit.ai
+
+================================================================================
+GENERAL TERMS
+================================================================================
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -19,3 +50,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Unauthorized commercial use of this Software constitutes a violation of this
+license and may result in legal action.
+
+For questions about licensing, contact: licensing@aglit.ai

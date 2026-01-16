@@ -20,8 +20,8 @@ import { ListChecks, Loader2, Plus, Send } from 'lucide-react';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { PastedContentInput } from '../PastedContentInput';
-import { ChatAttachmentControls, type AttachmentProps } from './ChatAttachmentControls';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
+import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentControls';
 import { TodoListDialog, type TodoListDialogProps } from './TodoListDialog';
 
 export type { AttachmentProps } from './ChatAttachmentControls';
@@ -143,6 +143,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const { t } = useTypedTranslation();
   const requestVoiceStart = useVoiceSessionStore(state => state.requestVoiceStart);
   const requestVoiceStop = useVoiceSessionStore(state => state.requestVoiceStop);
+  const requestDictationStart = useVoiceSessionStore(state => state.requestDictationStart);
+  const requestDictationStop = useVoiceSessionStore(state => state.requestDictationStop);
 
   // ============================================================================
   // Store-based state reads
@@ -159,6 +161,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [voiceState.recordingState]);
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceMode = voiceState.isVoiceMode;
+  const isDictating = voiceState.isDictating;
 
   // Session active/streaming state from sessionStreamingStore
   const isActiveFromStore = useSessionStreamingStore(state => state.isActive);
@@ -185,12 +188,27 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const externalQueueSignalRef = useRef<number | null>(null);
   const handleMicrophoneClick = useCallback(() => {
+    // If in voice mode, stop voice mode
     if (isVoiceMode) {
       requestVoiceStop(sessionId);
       return;
     }
-    requestVoiceStart(sessionId);
-  }, [isVoiceMode, requestVoiceStart, requestVoiceStop, sessionId]);
+    // If currently dictating in text mode, stop dictation
+    if (isDictating) {
+      requestDictationStop(sessionId);
+      return;
+    }
+    // Start dictation in text mode (transcription appends to input field)
+    requestDictationStart(sessionId);
+  }, [
+    isVoiceMode,
+    isDictating,
+    requestVoiceStart,
+    requestVoiceStop,
+    requestDictationStart,
+    requestDictationStop,
+    sessionId,
+  ]);
 
   const trimmedMessage = followUpMessage.trim();
   const hasSuggestedFollowUps = Boolean(suggestions?.suggestedFollowUps?.length);

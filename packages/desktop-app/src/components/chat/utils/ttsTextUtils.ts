@@ -9,8 +9,9 @@
 /**
  * Regular expression to match animation markers: {wave}, {nod:loop}, {thinking:2.5}
  * These are stripped from display text but used for animation scheduling.
+ * Uses negative lookbehind to avoid matching ${action:...} namespace markers.
  */
-const ANIMATION_MARKER_REGEX = /\{(\w+)(?::[^}]+)?\}/g;
+const ANIMATION_MARKER_REGEX = /(?<!\$)\{(\w+)(?::[^}]+)?\}/g;
 
 /**
  * Regular expression to match Misaki IPA phoneme syntax: [word](/phonemes/)
@@ -46,8 +47,7 @@ const SSML_SPEAK_REGEX = /<\/?speak[^>]*>/gi;
 /**
  * Regular expression to match other common SSML tags.
  */
-const SSML_OTHER_TAGS_REGEX =
-  /<\/?(?:prosody|emphasis|say-as|voice|sub|lang|p|s)[^>]*>/gi;
+const SSML_OTHER_TAGS_REGEX = /<\/?(?:prosody|emphasis|say-as|voice|sub|lang|p|s)[^>]*>/gi;
 
 /**
  * Strip all TTS pronunciation syntax from text for display purposes.
@@ -118,4 +118,121 @@ export function hasPhonemeSyntax(text: string): boolean {
 export function hasSSMLSyntax(text: string): boolean {
   if (!text) return false;
   return /<[a-z]+[^>]*>/i.test(text);
+}
+
+/**
+ * Regular expression to match namespace markers: ${action:greet}, ${emotion:happy}
+ * These are used for TTS actions/emotions but should be stripped from display text.
+ */
+const ACTION_EMOTION_MARKER_REGEX = /\$\{(?:action|emotion):[\w]+(?::[^}|]+)?\}\s*/gi;
+
+/**
+ * Regular expression to match knowledge markers with optional fallback: ${knowledge:firstName || 'there'}
+ * Captures: varName (group 1), fallback value (group 2, optional)
+ */
+const KNOWLEDGE_MARKER_REGEX = /,?\s*\$\{knowledge:(\w+)(?:\s*\|\|\s*['"]([^'"]+)['"])?\}/g;
+
+/**
+ * User info for variable substitution (matches server-side UserInfoVariables)
+ */
+export interface UserInfoForSubstitution {
+  firstName?: string;
+  lastName?: string;
+  name?: string;
+  email?: string;
+  currentTime?: string;
+}
+
+/**
+ * Substitute knowledge variables with actual values.
+ * Handles ${knowledge:firstName}, ${knowledge:firstName || 'there'}, etc.
+ *
+ * @param text - Text containing knowledge markers
+ * @param userInfo - User info for substitution
+ * @returns Text with knowledge variables substituted
+ *
+ * @example
+ * substituteKnowledgeVariables("Hey ${knowledge:firstName || 'there'}!", { firstName: "Allen" })
+ * // Returns: "Hey Allen!"
+ *
+ * @example
+ * substituteKnowledgeVariables("Hey ${knowledge:firstName || 'there'}!", {})
+ * // Returns: "Hey there!" (uses fallback)
+ */
+export function substituteKnowledgeVariables(
+  text: string,
+  userInfo?: UserInfoForSubstitution
+): string {
+  if (!text || !text.includes('${knowledge:')) return text;
+
+  // Build variables map with currentTime
+  const vars: UserInfoForSubstitution = {
+    ...userInfo,
+    currentTime: new Date().toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }),
+  };
+
+  // Reset regex state
+  KNOWLEDGE_MARKER_REGEX.lastIndex = 0;
+
+  const result = text.replace(KNOWLEDGE_MARKER_REGEX, (match, varName, fallback) => {
+    const value = vars[varName as keyof UserInfoForSubstitution];
+    if (value) {
+      // Keep the leading comma/space if present, add the value
+      const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
+      return prefix + value;
+    }
+    // Use fallback if provided, otherwise remove
+    if (fallback) {
+      const prefix = match.startsWith(',') ? ', ' : match.match(/^\s*/)?.[0] || '';
+      return prefix + fallback;
+    }
+    return '';
+  });
+
+  return result.replace(/\s{2,}/g, ' ').trim();
+}
+
+/**
+ * Strip namespace markers from text for display purposes.
+ * Handles ${action:...}, ${emotion:...} markers.
+ * Note: Use substituteKnowledgeVariables first to handle knowledge markers.
+ *
+ * @param text - Text potentially containing namespace markers
+ * @returns Clean text with action/emotion markers removed
+ *
+ * @example
+ * stripNamespaceMarkers("${action:greet} Hey there! ${emotion:happy} How are you?")
+ * // Returns: "Hey there! How are you?"
+ */
+export function stripNamespaceMarkers(text: string): string {
+  if (!text || !text.includes('${')) return text;
+  return text
+    .replace(ACTION_EMOTION_MARKER_REGEX, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Strip all TTS formatting from text for clean display.
+ * Combines phoneme stripping, knowledge substitution, and action/emotion removal.
+ *
+ * @param text - Text potentially containing TTS formatting
+ * @param userInfo - Optional user info for knowledge variable substitution
+ * @returns Clean text suitable for display
+ *
+ * @example
+ * stripAllTTSFormatting("${action:wave} Hey ${knowledge:firstName || 'there'}!", { firstName: "Allen" })
+ * // Returns: "Hey Allen!"
+ */
+export function stripAllTTSFormatting(text: string, userInfo?: UserInfoForSubstitution): string {
+  if (!text) return text;
+  // Order: phonemes -> knowledge substitution -> action/emotion stripping
+  let result = stripPhonemeSyntax(text);
+  result = substituteKnowledgeVariables(result, userInfo);
+  result = stripNamespaceMarkers(result);
+  return result;
 }

@@ -123,7 +123,7 @@ function getVenvDir(): string {
     whisper: 'whisper',
   };
   return path.join(
-    PathManager.getUserDataPath(),
+    PathManager.getAppInstallationPath(),
     'python-venvs',
     venvNames[STT_BACKEND] || 'whisper'
   );
@@ -148,7 +148,7 @@ function isDiarizeVenvReady(pythonPath: string): boolean {
 function getVenvPythonForInvocation(args: string[]): string {
   if (STT_BACKEND === 'whisper' && args.includes('--diarize-local')) {
     const diarizeDir = path.join(
-      PathManager.getUserDataPath(),
+      PathManager.getAppInstallationPath(),
       'python-venvs',
       'whisper-diarize-local'
     );
@@ -162,7 +162,7 @@ function getVenvPythonForInvocation(args: string[]): string {
 
 function getDiarizeLocalPython(): string | null {
   const diarizeDir = path.join(
-    PathManager.getUserDataPath(),
+    PathManager.getAppInstallationPath(),
     'python-venvs',
     'whisper-diarize-local'
   );

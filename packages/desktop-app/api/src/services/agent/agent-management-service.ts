@@ -25,6 +25,7 @@ import {
 } from '@aglit-ai/types';
 import os from 'os';
 import path from 'path';
+import { PathManager } from '../../utils/path-manager';
 import { readSessionConfig, updateSessionProfiles } from '../chat/chat-history-service';
 import {
   clearUserCancelledFlag,
@@ -896,9 +897,7 @@ export class AgentManagementService {
 
       this.userCreatedAgents.set(ROOT_AGENT_ID, mergedAgent);
       await this.saveAgentsToDisk();
-      const refreshReason = forceRefresh
-        ? 'refresh'
-        : `v${storedVersion} -> v${packagedVersion}`;
+      const refreshReason = forceRefresh ? 'refresh' : `v${storedVersion} -> v${packagedVersion}`;
       console.log(
         `🪄 [AgentManagement] Refreshed root-agent from packaged defaults (${refreshReason}), preserved user overrides`
       );
@@ -2297,7 +2296,7 @@ export class AgentManagementService {
           );
         } else if (
           startDir.startsWith(homeDir + '/') &&
-          !startDir.includes('/.aglit-ai/') &&
+          !startDir.startsWith(PathManager.getUserDataPath()) &&
           !startDir.includes('/Projects/')
         ) {
           warnings.push(
@@ -2937,7 +2936,7 @@ export class AgentManagementService {
       // Log ALL tool timings to file for debugging (async to not block)
       const perfLog = `[${new Date().toISOString()}] ${toolName}: preExec=${preExecMs}ms\n`;
       fs.promises
-        .appendFile(path.join(os.homedir(), '.aglit-ai-dev/logs/perf.log'), perfLog)
+        .appendFile(path.join(PathManager.getUserDataPath(), 'logs/perf.log'), perfLog)
         .catch(() => {});
       const toolExecutionId = toolExecutionIdForNonStreaming;
       const toolStartIso = new Date(toolStartTimeMs).toISOString();
@@ -3126,7 +3125,7 @@ export class AgentManagementService {
         // Log tool execution time to file (async to not block)
         fs.promises
           .appendFile(
-            path.join(os.homedir(), '.aglit-ai-dev/logs/perf.log'),
+            path.join(PathManager.getUserDataPath(), 'logs/perf.log'),
             `[${new Date().toISOString()}] ${toolName}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
           )
           .catch(() => {});

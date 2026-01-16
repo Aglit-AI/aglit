@@ -68,12 +68,14 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     {
       key: 'apple',
       matchPaths: ['app/apple'],
-      loader: async () => (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
+      loader: async () =>
+        (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
     },
     {
       key: 'desktop',
       matchPaths: ['desktop'],
-      loader: async () => (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
+      loader: async () =>
+        (await import('./first-party-providers/desktop/desktop-provider')).DesktopProvider,
     },
     {
       key: 'file',
@@ -90,7 +92,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       key: 'agentbuilder',
       matchPaths: ['system/agent-builder-provider'],
       loader: async () =>
-        (await import('./first-party-providers/system/agent-builder-provider')).AgentBuilderProvider,
+        (await import('./first-party-providers/system/agent-builder-provider'))
+          .AgentBuilderProvider,
     },
     {
       key: 'chatbuilder',
@@ -101,7 +104,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     {
       key: 'system',
       matchPaths: ['system/system-tools', 'system/tools'],
-      loader: async () => (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
+      loader: async () =>
+        (await import('./first-party-providers/system/system-tools')).SystemToolsProvider,
     },
     {
       key: 'modelmanagement',
@@ -113,7 +117,8 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     {
       key: 'asset',
       matchPaths: ['asset'],
-      loader: async () => (await import('./first-party-providers/asset/asset-provider')).AssetProvider,
+      loader: async () =>
+        (await import('./first-party-providers/asset/asset-provider')).AssetProvider,
     },
     {
       key: 'custom',
@@ -177,15 +182,24 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   }
 
   private async initializeProviders(): Promise<void> {
-    for (const spec of FirstPartyToolsProviderService.PROVIDER_SPECS) {
-      let ProviderClass: ProviderCtor | null = null;
-      try {
-        ProviderClass = await spec.loader();
-      } catch (loadError) {
-        console.warn('⚠️ [FirstPartyTools] Failed to load provider module:', loadError);
-        continue;
-      }
+    // Load all provider modules in parallel (the slow I/O part)
+    const loadResults = await Promise.all(
+      FirstPartyToolsProviderService.PROVIDER_SPECS.map(async spec => {
+        try {
+          const ProviderClass = await spec.loader();
+          return { spec, ProviderClass };
+        } catch (loadError) {
+          console.warn(
+            `⚠️ [FirstPartyTools] Failed to load provider module ${spec.key}:`,
+            loadError
+          );
+          return { spec, ProviderClass: null };
+        }
+      })
+    );
 
+    // Register providers sequentially (avoids race conditions with shared state)
+    for (const { spec, ProviderClass } of loadResults) {
       if (!ProviderClass) {
         continue;
       }
@@ -269,7 +283,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     this.providers.set(providerKey, provider);
 
     const toolsFromProvider = provider.getTools();
-    console.log(`📦 [FirstPartyTools] Registering ${toolsFromProvider.length} tools from ${provider.name}`);
+    console.log(
+      `📦 [FirstPartyTools] Registering ${toolsFromProvider.length} tools from ${provider.name}`
+    );
 
     for (const tool of toolsFromProvider) {
       const toolId = tool.id;

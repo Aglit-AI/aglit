@@ -1,10 +1,7 @@
 {
   "name": "Amazon",
   "description": "Action-based automation for amazon.com using Aglit browser + desktop tools.",
-  "categories": [
-    "Web",
-    "Commerce"
-  ],
+  "categories": ["Web", "Commerce", "Shopping", "Orders"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_amazon",
@@ -13,10 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": [
-          "open",
-          "search"
-        ],
+        "enum": ["open", "search", "view_cart", "track_orders", "view_deals", "view_lists"],
         "description": "Action to perform on Amazon."
       },
       "query": {
@@ -29,12 +23,7 @@
       },
       "browserType": {
         "type": "string",
-        "enum": [
-          "chrome",
-          "safari",
-          "firefox",
-          "edge"
-        ],
+        "enum": ["chrome", "safari", "firefox", "edge"],
         "description": "Browser type override."
       },
       "displayNumber": {
@@ -52,9 +41,7 @@
         "description": "Include desktop view index metadata in output."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",
@@ -127,6 +114,12 @@
       }
     },
     {
+      "utterance": "find {query} on amazon",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
       "utterance": "open amazon",
       "fixedInputs": {
         "action": "open"
@@ -136,6 +129,60 @@
       "utterance": "open amazon on {browserType}",
       "fixedInputs": {
         "action": "open"
+      }
+    },
+    {
+      "utterance": "show my amazon cart",
+      "fixedInputs": {
+        "action": "view_cart"
+      }
+    },
+    {
+      "utterance": "view my amazon shopping cart",
+      "fixedInputs": {
+        "action": "view_cart"
+      }
+    },
+    {
+      "utterance": "check my cart on amazon",
+      "fixedInputs": {
+        "action": "view_cart"
+      }
+    },
+    {
+      "utterance": "track my amazon orders",
+      "fixedInputs": {
+        "action": "track_orders"
+      }
+    },
+    {
+      "utterance": "where is my amazon package",
+      "fixedInputs": {
+        "action": "track_orders"
+      }
+    },
+    {
+      "utterance": "check my amazon order status",
+      "fixedInputs": {
+        "action": "track_orders"
+      }
+    },
+    {
+      "utterance": "show amazon deals",
+      "fixedInputs": {
+        "action": "view_deals"
+      }
+    },
+    {
+      "utterance": "what are today's deals on amazon",
+      "fixedInputs": {
+        "action": "view_deals"
+      }
+    },
+    {
+      "utterance": "show my amazon wishlists",
+      "fixedInputs": {
+        "action": "view_lists"
       }
     }
   ],

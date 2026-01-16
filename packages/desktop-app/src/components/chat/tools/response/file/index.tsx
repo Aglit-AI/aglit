@@ -63,7 +63,9 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
   const success = !hasError;
   return (
     <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
-      <div className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+      >
         {hasError ? <XCircle size={12} /> : <Eye size={12} />}
         <span className="font-medium text-xs">
           {filePath
@@ -109,21 +111,23 @@ export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolRes
   const success = !hasError;
   const bytesWritten = output?.bytesWritten;
   return (
-    <div className="space-y-1.5 rounded border border-emerald-900/60 bg-emerald-950/20 p-2">
-      <div className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
+    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+      <div
+        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+      >
         {hasError ? <XCircle size={12} /> : <File size={12} />}
         <span className="font-medium text-xs">
           {success ? t('toolResponse.fileWritten') : t('toolResponse.writeFailed')}
         </span>
       </div>
       {filePath && (
-        <div className="rounded border border-emerald-900/60 bg-emerald-950/30 px-2 py-1.5 text-[10px] text-emerald-100/80 font-mono break-all">
+        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
           {filePath}
         </div>
       )}
       <KeyValueGrid rows={[{ label: t('toolResponse.labels.bytes'), value: bytesWritten }]} />
       {contentText && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-emerald-900/40 text-xs text-emerald-50/80 font-mono overflow-x-auto max-h-[100px]">
+        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[100px]">
           {contentText.length > 600 ? contentText.slice(0, 600) + '\n...' : contentText}
         </pre>
       )}
@@ -154,26 +158,28 @@ export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolRe
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   return (
-    <div className="space-y-1.5 rounded border border-amber-900/60 bg-amber-950/20 p-2">
-      <div className={`flex items-center gap-1.5 ${success ? 'text-amber-300' : 'text-rose-300'}`}>
+    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+      <div
+        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+      >
         {hasError ? <XCircle size={12} /> : <FileEdit size={12} />}
         <span className="font-medium text-xs">
           {success ? t('toolResponse.fileUpdated') : t('toolResponse.updateFailed')}
         </span>
       </div>
       {filePath && (
-        <div className="rounded border border-amber-900/60 bg-amber-950/30 px-2 py-1.5 text-[10px] text-amber-100/80 font-mono break-all">
+        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
           {filePath}
         </div>
       )}
       <KeyValueGrid rows={[{ label: t('toolResponse.labels.lines'), value: linesModified }]} />
       {diff && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-amber-900/40 text-xs text-amber-50/80 font-mono overflow-x-auto max-h-[120px]">
+        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[120px]">
           {diff.length > 1000 ? diff.slice(0, 1000) + '\n...' : diff}
         </pre>
       )}
       {!diff && contentText && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-amber-900/40 text-xs text-amber-50/80 font-mono overflow-x-auto max-h-[120px]">
+        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[120px]">
           {contentText.length > 800 ? contentText.slice(0, 800) + '\n...' : contentText}
         </pre>
       )}
@@ -197,20 +203,22 @@ export const FileDeleteResponse = memo(({ args, isError, result, _meta }: ToolRe
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   return (
-    <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-2">
-      <div className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
+    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+      <div
+        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+      >
         {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
         <span className="font-medium text-xs">
           {success ? t('toolResponse.fileDeleted') : t('toolResponse.deleteFailed')}
         </span>
       </div>
       {filePath && (
-        <div className="rounded border border-rose-900/60 bg-rose-950/30 px-2 py-1.5 text-[10px] text-rose-100/80 font-mono break-all">
+        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
           {filePath}
         </div>
       )}
       {contentText && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-rose-900/40 text-xs text-rose-50/80 font-mono overflow-x-auto max-h-[100px]">
+        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[100px]">
           {contentText.length > 600 ? contentText.slice(0, 600) + '\n...' : contentText}
         </pre>
       )}
@@ -246,15 +254,17 @@ export const FileImageAnalyzeResponse = memo(
     // Resolve the image URL for display
     const imageUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
     return (
-      <div className="space-y-2 rounded border border-purple-900/60 bg-purple-950/20 p-2">
-        <div className={`flex items-center gap-1.5 ${success ? 'text-purple-300' : 'text-rose-300'}`}>
+      <div className="space-y-2 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+        <div
+          className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+        >
           {hasError ? <XCircle size={12} /> : <ImageIcon size={12} />}
           <span className="font-medium text-xs">
             {success ? t('toolResponse.imageAnalyzed') : t('toolResponse.analysisFailed')}
           </span>
         </div>
         {imageUrl && (
-          <div className="rounded overflow-hidden border border-purple-900/60">
+          <div className="rounded overflow-hidden border border-slate-700/60">
             <SecureImage
               src={imageUrl}
               alt={t('toolResponse.imageAnalyzed')}
@@ -262,24 +272,19 @@ export const FileImageAnalyzeResponse = memo(
             />
           </div>
         )}
-        {filePath && (
-          <div className="rounded border border-purple-900/60 bg-purple-950/30 px-2 py-1 text-[9px] text-purple-100/60 font-mono break-all">
-            {formatPath(filePath)}
-          </div>
-        )}
         {query && (
           <div className="space-y-1">
-            <div className="text-[10px] font-medium text-purple-300/80">
+            <div className="text-[10px] font-medium text-slate-400">
               {t('toolRequest.labels.query')}
             </div>
-            <div className="rounded border border-purple-900/40 bg-purple-950/40 px-2 py-1.5 text-[11px] text-slate-200">
+            <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[11px] text-slate-200">
               {query}
             </div>
           </div>
         )}
         {displayAnalysis && (
           <div className="space-y-1">
-            <div className="text-[10px] font-medium text-purple-300/80">
+            <div className="text-[10px] font-medium text-slate-400">
               {t('toolResponse.labels.response')}
             </div>
             <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 text-[11px] text-slate-300 max-h-[200px] overflow-y-auto">
@@ -319,15 +324,17 @@ export const FileAnnotateResponse = memo(({ args, isError, result, _meta }: Tool
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   return (
-    <div className="space-y-1.5 rounded border border-blue-900/60 bg-blue-950/20 p-2">
-      <div className={`flex items-center gap-1.5 ${success ? 'text-blue-300' : 'text-rose-300'}`}>
+    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+      <div
+        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+      >
         {hasError ? <XCircle size={12} /> : <Pencil size={12} />}
         <span className="font-medium text-xs">
           {success ? t('toolResponse.assetAnnotated') : t('toolResponse.annotationFailed')}
         </span>
       </div>
       {argsPath && (
-        <div className="rounded border border-blue-900/60 bg-blue-950/30 px-2 py-1.5 text-[10px] text-blue-100/80 font-mono break-all">
+        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
           {argsPath}
         </div>
       )}

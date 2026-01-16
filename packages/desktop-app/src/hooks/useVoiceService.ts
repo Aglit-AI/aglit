@@ -72,6 +72,8 @@ interface UseVoiceServiceResult {
   error: string | null;
   /** Whether speech is being detected */
   isSpeaking: boolean;
+  /** Duration of last speech segment in ms (from vad_start to vad_end) */
+  lastSpeakingDurationMs: number;
   /** Current transcription text */
   transcription: string | null;
   /** Speaker segments from diarization */
@@ -129,6 +131,7 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
   const isCapturing = useVoiceServiceStore(state => state.isCapturing);
   const audioLevel = useVoiceServiceStore(state => state.audioLevel);
   const isSpeaking = useVoiceServiceStore(state => state.isSpeaking);
+  const lastSpeakingDurationMs = useVoiceServiceStore(state => state.lastSpeakingDurationMs);
   const storeError = useVoiceServiceStore(state => state.error);
   const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const storeTTSPlaying = useVoiceServiceStore(state => state.isTTSPlaying);
@@ -433,6 +436,7 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
     setIdle,
     error: storeError,
     isSpeaking: isActiveAgent ? isSpeaking : false,
+    lastSpeakingDurationMs: isActiveAgent ? lastSpeakingDurationMs : 0,
     transcription,
     speakerSegments,
     llmResponse,

@@ -24,6 +24,7 @@ import { readAgentMemories } from '../agent/agent-memory-storage';
 import {
   buildSystemPromptWithAssets,
   type OpenAppInfo,
+  type RecommendedCustomTool,
   type UserInfo,
   type VoicePersonality,
 } from '../agent/agent-system-prompt-service';
@@ -143,6 +144,102 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       });
 
     return windowsRefreshPromise;
+  };
+
+  /**
+   * Search for custom tools that match keywords in the user query.
+   * Returns a list of recommended tools to inject into the system prompt.
+   */
+  const searchRecommendedCustomTools = async (
+    query: string | undefined,
+    limit: number = 5
+  ): Promise<RecommendedCustomTool[]> => {
+    if (!query || typeof query !== 'string' || !toolsProviderService) {
+      return [];
+    }
+
+    try {
+      // Get all custom tools
+      const customTools = await toolsProviderService.getCustomTools?.();
+      if (!customTools || customTools.length === 0) {
+        return [];
+      }
+
+      // Extract keywords from query (simple tokenization)
+      const queryLower = query.toLowerCase();
+      const keywords = queryLower
+        .replace(/[^\w\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w: string) => w.length > 2);
+
+      if (keywords.length === 0) {
+        return [];
+      }
+
+      // Score tools by keyword relevance
+      // Scoring priorities: categories (highest) > sample utterances > ID > name > description
+      const scoredTools: Array<{ tool: any; score: number }> = [];
+
+      for (const customTool of customTools) {
+        const tool = customTool.tool;
+        if (!tool) continue;
+
+        const id = (tool.id || '').toLowerCase();
+        const name = (tool.name || '').toLowerCase();
+        const description = (tool.description || '').toLowerCase();
+        const categoriesArr = (tool.categories || []).map((c: string) => c.toLowerCase());
+        const categoriesStr = categoriesArr.join(' ');
+        const utterancesArr = (tool.sampleUtterances || []).map((u: any) =>
+          (u.utterance || '').toLowerCase()
+        );
+
+        let score = 0;
+        for (const keyword of keywords) {
+          // Categories: highest impact (20 points for exact match, 15 for partial)
+          if (categoriesArr.some((c: string) => c === keyword)) {
+            score += 20;
+          } else if (categoriesStr.includes(keyword)) {
+            score += 15;
+          }
+
+          // Sample utterances: high impact with fuzzy matching (12 points)
+          // Check each utterance individually for better fuzzy matching
+          for (const utterance of utterancesArr) {
+            if (utterance.includes(keyword)) {
+              score += 12;
+              break; // Only count once per keyword
+            }
+          }
+
+          // ID match (8 points - e.g., "custom_linkedin" for "linkedin")
+          if (id.includes(keyword)) score += 8;
+
+          // Name match (5 points)
+          if (name.includes(keyword)) score += 5;
+
+          // Description match (3 points)
+          if (description.includes(keyword)) score += 3;
+        }
+
+        if (score > 0) {
+          scoredTools.push({ tool: customTool, score });
+        }
+      }
+
+      // Sort by score and take top results
+      scoredTools.sort((a, b) => b.score - a.score);
+      const topTools = scoredTools.slice(0, limit);
+
+      // Convert to RecommendedCustomTool format
+      return topTools.map(({ tool: customTool }) => ({
+        id: customTool.id || customTool.tool?.id || 'unknown',
+        name: customTool.tool?.name || customTool.id || 'Unknown Tool',
+        description: customTool.tool?.description || 'No description available',
+      }));
+    } catch (error) {
+      console.warn('⚠️ [ProviderRequestHandler] Failed to search custom tools:', error);
+      return [];
+    }
   };
 
   /**
@@ -856,6 +953,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         isRecoverySession,
         voiceMode,
         hidden, // Hidden mode: skip all file I/O (for ephemeral invocations like intent classification)
+        autoApproveTools, // Test mode: bypass tool approvals for this session
       } = req.body ?? {};
 
       const queuedMessageId =
@@ -1233,6 +1331,29 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
+      // Allow request body to override autoApproveTools (for testing/automation)
+      if (typeof autoApproveTools === 'boolean') {
+        sessionAutoApproveTools = autoApproveTools;
+        verboseLog(
+          `🤖 [ProviderInvocationRouter] autoApproveTools=${autoApproveTools} from request body`
+        );
+      }
+
+      // Search for custom tools that match the user's query
+      const searchToolsStart = performance.now();
+      const recommendedCustomTools = await searchRecommendedCustomTools(query, 5);
+      const searchToolsElapsed = performance.now() - searchToolsStart;
+      if (searchToolsElapsed > 50) {
+        console.log(
+          `⚠️ [PERF] searchRecommendedCustomTools took ${searchToolsElapsed.toFixed(1)}ms`
+        );
+      }
+      if (recommendedCustomTools.length > 0) {
+        verboseLog(
+          `🔧 [ProviderInvocationRouter] Found ${recommendedCustomTools.length} recommended custom tools: ${recommendedCustomTools.map(t => t.id).join(', ')}`
+        );
+      }
+
       const endBuildSystemPrompt = timeStart('buildSystemPromptWithAssets');
       systemPromptForSession = agentConfig
         ? buildSystemPromptWithAssets(agentConfig, {
@@ -1243,6 +1364,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             voicePersonality: voicePersonality ?? 'casual',
             userInfo,
             autoApproveTools: sessionAutoApproveTools === true,
+            recommendedCustomTools:
+              recommendedCustomTools.length > 0 ? recommendedCustomTools : null,
           })
         : undefined;
       endBuildSystemPrompt();
@@ -1758,7 +1881,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (conversationPrefill) {
         promptParts.push(conversationPrefill);
       }
-      promptParts.push(String(query));
+      // For voice mode, prefix with transcription notice to help with mishearing
+      const userQuery = voiceMode
+        ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" → "Aglit".)\n\n${String(query)}`
+        : String(query);
+      promptParts.push(userQuery);
       const effectivePrompt = promptParts.join('\n\n');
 
       if (!effectiveProviderForAgent) {

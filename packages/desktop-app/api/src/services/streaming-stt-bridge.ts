@@ -48,7 +48,7 @@ const sessionCallbacks = new Map<string, (event: STTStreamEvent) => void>();
 let pendingLines = '';
 
 function getVenvDir(): string {
-  return path.join(PathManager.getUserDataPath(), 'python-venvs', 'moonshine');
+  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'moonshine');
 }
 
 function getVenvPython(): string {

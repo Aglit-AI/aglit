@@ -17,12 +17,14 @@ import {
   resolveAbsoluteFilePath,
   assertPathAllowedForRead,
 } from '../file-tool-service';
+import { FileEditorUIService, SupportedIDE } from '../file-editor-ui-service';
 
 interface ViewFileArgs {
   file_path: string;
   windowId?: string;
   line_range_start?: number;
   line_range_end?: number;
+  open_in_ide?: boolean;
 }
 
 export class ViewFileTool {
@@ -66,6 +68,9 @@ export class ViewFileTool {
       args.line_range_start > args.line_range_end
     ) {
       throw new Error('line_range_start must be less than or equal to line_range_end.');
+    }
+    if (args.open_in_ide !== undefined && typeof args.open_in_ide !== 'boolean') {
+      throw new Error('open_in_ide must be a boolean when provided.');
     }
   }
 
@@ -273,6 +278,26 @@ export class ViewFileTool {
       console.log(
         `✅ [ViewFileTool:${executionId}] Viewed ${contentLength} characters from ${absolutePath}${isTruncated ? ' (truncated)' : ''}`
       );
+
+      // Open file in IDE if requested
+      if (args.open_in_ide) {
+        // Use line_range_start if specified, converting from 0-indexed to 1-indexed for IDE
+        const lineToOpen = args.line_range_start !== undefined ? args.line_range_start + 1 : 1;
+        const ideResult = await FileEditorUIService.openInEditor({
+          filePath: absolutePath,
+          line: lineToOpen,
+        });
+        if (ideResult.success && ideResult.ide) {
+          (result._meta as any).openedInIDE = ideResult.ide;
+          console.log(
+            `🖥️ [ViewFileTool:${executionId}] Opened in ${ideResult.displayName} at line ${lineToOpen}`
+          );
+        } else if (ideResult.error) {
+          console.warn(
+            `⚠️ [ViewFileTool:${executionId}] Failed to open in IDE: ${ideResult.error}`
+          );
+        }
+      }
 
       return result;
     } catch (error: any) {

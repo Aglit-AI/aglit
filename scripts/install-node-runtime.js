@@ -13,7 +13,7 @@ const os = require('os');
 
 /**
  * Get user data path with tilde expansion support.
- * Uses AGLIT_USER_DATA_PATH env var if set, otherwise defaults to ~/.aglit-ai
+ * Uses AGLIT_USER_DATA_PATH env var if set, otherwise uses platform-standard paths.
  */
 function getUserDataPath() {
   const override = process.env.AGLIT_USER_DATA_PATH;
@@ -22,7 +22,16 @@ function getUserDataPath() {
       ? path.join(os.homedir(), override.slice(2))
       : override;
   }
-  return path.join(os.homedir(), '.aglit-ai');
+  // Use platform-standard paths (matches Electron's app.getPath('userData'))
+  const isDevMode = process.env.NODE_ENV !== 'production';
+  const appName = isDevMode ? 'Aglit AI (Dev)' : 'Aglit AI';
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', appName);
+  } else if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, appName);
+  }
+  return path.join(os.homedir(), '.config', appName);
 }
 
 class NodeRuntimeInstaller {

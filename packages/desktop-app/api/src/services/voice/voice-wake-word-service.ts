@@ -10,11 +10,13 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { calculateEnergy, transcribeAudioBuffer } from './voice-stt-service';
+import { sttCorrectionsService } from './stt-corrections-service';
+import { PathManager } from '../../utils/path-manager';
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
 const VOICE_DEBUG_ENABLED = false;
-const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-wake-word.log');
+const VOICE_LOG_PATH = path.join(PathManager.getUserDataPath(), 'logs', 'voice-wake-word.log');
 
 function wakeWordLog(...args: unknown[]): void {
   if (!VOICE_DEBUG_ENABLED) return;
@@ -501,6 +503,98 @@ class VoiceWakeWordService {
     }
 
     return { action: 'ignore' };
+  }
+
+  /**
+   * Apply STT corrections to transcribed text before wake word detection.
+   * Uses agent-specific corrections from the global stt-corrections.json file.
+   *
+   * @param text The transcribed text to correct
+   * @param agentId The agent ID to get corrections for
+   * @returns The corrected text and metadata about applied corrections
+   */
+  async applySttCorrections(
+    text: string,
+    agentId: string
+  ): Promise<{
+    text: string;
+    corrected: boolean;
+    corrections: Array<{ from: string; to: string }>;
+  }> {
+    const result = await sttCorrectionsService.applyCorrections(text, agentId);
+    if (result.corrected) {
+      wakeWordLog(
+        `🔧 [WakeWord] Applied STT corrections for agent "${agentId}": "${text}" -> "${result.text}"`,
+        result.corrections
+      );
+    }
+    return result;
+  }
+
+  /**
+   * Check for wake word with STT corrections applied.
+   * This is the preferred method when you have an agent ID available.
+   *
+   * @param wakeWords Wake words to detect
+   * @param text The transcribed text
+   * @param agentId The agent ID for loading corrections
+   * @returns Detection result after applying corrections
+   */
+  async checkForWakeWordWithCorrections(
+    wakeWords: string[],
+    text: string,
+    agentId: string
+  ): Promise<WakeWordDetectionResult> {
+    // Apply STT corrections first
+    const corrected = await this.applySttCorrections(text, agentId);
+    // Then check for wake word in the corrected text
+    return this.checkForWakeWord(wakeWords, corrected.text);
+  }
+
+  /**
+   * Process a transcription for wake word detection with STT corrections.
+   * Async version that applies agent-specific corrections before detection.
+   *
+   * @returns Action to take: 'wake_word' if detected, 'approval_check' if pending, 'ignore' otherwise
+   */
+  async processTranscriptionForWakeWordWithCorrections(
+    text: string,
+    wakeWords: string[],
+    awaitingWakeWord: boolean,
+    agentId: string
+  ): Promise<{
+    action: 'wake_word' | 'approval_check' | 'ignore';
+    matchedWord?: string;
+    matchIndex?: number;
+    correctedText?: string;
+  }> {
+    if (!text || text.trim().length === 0) {
+      return { action: 'ignore' };
+    }
+
+    // Apply STT corrections
+    const corrected = await this.applySttCorrections(text.trim(), agentId);
+    const cleanText = corrected.text;
+
+    wakeWordLog(
+      `👂 [WakeWord] Processing transcription with corrections: "${text}" -> "${cleanText}" (awaiting=${awaitingWakeWord}, wakeWords=${wakeWords.join(', ')})`
+    );
+
+    // Check for wake word if awaiting
+    if (awaitingWakeWord && wakeWords.length > 0) {
+      const result = this.checkForWakeWord(wakeWords, cleanText);
+      if (result.detected) {
+        wakeWordLog(`👂 [WakeWord] Detected "${result.matchedWord}" in corrected transcription`);
+        return {
+          action: 'wake_word',
+          matchedWord: result.matchedWord,
+          matchIndex: result.matchIndex,
+          correctedText: cleanText,
+        };
+      }
+    }
+
+    return { action: 'ignore', correctedText: cleanText };
   }
 }
 

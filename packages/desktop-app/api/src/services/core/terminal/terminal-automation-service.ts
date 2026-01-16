@@ -6,6 +6,7 @@ import { existsSync, promises as fs, readdirSync, statSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
+import { PathManager } from '../../../utils/path-manager';
 import { openNativeTerminalWindow } from '../../../utils/open-native-terminal';
 import { AgentManagementService } from '../../agent/agent-management-service';
 import {
@@ -332,7 +333,7 @@ export class TerminalService {
     const writeSet = new Set<string>();
 
     const sessionToolsPath = this.normalizePath(
-      path.join(os.homedir(), '.aglit-ai', 'tools', sessionId)
+      path.join(PathManager.getUserDataPath(), 'tools', sessionId)
     );
 
     const expandPath = (candidate?: string): string | null => {

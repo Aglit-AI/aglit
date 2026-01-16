@@ -9,7 +9,15 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 const DEFAULT_LINES = 100;
 const MAX_LINES = 1000;
 
-type LogSource = 'main' | 'desktop' | 'public-api' | 'web' | 'mobile' | 'voice' | 'mcp-stdio' | 'all';
+type LogSource =
+  | 'main'
+  | 'desktop'
+  | 'public-api'
+  | 'web'
+  | 'mobile'
+  | 'voice'
+  | 'mcp-stdio'
+  | 'all';
 type LogLevel = 'all' | 'error' | 'warn' | 'info' | 'debug';
 
 interface LogEntry {
@@ -33,15 +41,16 @@ function isDevMode(): boolean {
  * Get the log directory based on environment
  */
 function getLogDirectory(): string {
-  if (isDevMode()) {
-    return path.join(os.homedir(), '.aglit-ai-dev', 'logs');
-  }
-  // Production: ~/Library/Logs/@aglit-ai/desktop-app/ on macOS
+  // Use platform-standard paths (matches Electron's app.getPath('userData'))
+  const appName = isDevMode() ? 'Aglit AI (Dev)' : 'Aglit AI';
   if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
+    return path.join(os.homedir(), 'Library', 'Application Support', appName, 'logs');
   }
-  // Linux/Windows fallback
-  return path.join(os.homedir(), '.aglit-ai', 'logs');
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, appName, 'logs');
+  }
+  return path.join(os.homedir(), '.config', appName, 'logs');
 }
 
 /**
@@ -56,7 +65,14 @@ function getLogFilename(source: LogSource): string | string[] {
     mobile: 'dev-mobile.log',
     voice: 'voice-ws.log',
     'mcp-stdio': 'mcp-stdio.log',
-    all: ['main.log', 'dev-desktop.log', 'dev-public-api.log', 'dev-web.log', 'dev-mobile.log', 'voice-ws.log'],
+    all: [
+      'main.log',
+      'dev-desktop.log',
+      'dev-public-api.log',
+      'dev-web.log',
+      'dev-mobile.log',
+      'voice-ws.log',
+    ],
   };
   return mapping[source] || 'main.log';
 }
@@ -95,7 +111,9 @@ function parseRelativeTime(timeStr: string): Date | null {
  */
 function parseLogLine(line: string): LogEntry {
   // Try ISO timestamp format: 2024-01-15T10:30:00.000Z
-  const isoMatch = line.match(/^(\d{4}-\d{2}-\d{2}T[\d:.]+Z?)\s*(info|warn|error|debug)?:?\s*(.*)$/i);
+  const isoMatch = line.match(
+    /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z?)\s*(info|warn|error|debug)?:?\s*(.*)$/i
+  );
   if (isoMatch) {
     return {
       timestamp: isoMatch[1],
@@ -116,7 +134,9 @@ function parseLogLine(line: string): LogEntry {
   }
 
   // Try electron-log format: [date] [level] message
-  const electronLogMatch = line.match(/^\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\]\s*\[(\w+)\]\s*(.*)$/);
+  const electronLogMatch = line.match(
+    /^\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\]\s*\[(\w+)\]\s*(.*)$/
+  );
   if (electronLogMatch) {
     return {
       timestamp: electronLogMatch[1],

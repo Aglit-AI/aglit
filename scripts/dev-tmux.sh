@@ -3,14 +3,22 @@
 # Runs: Desktop | Public API
 #       Web App | Mobile
 #
-# Logs are written to ~/.aglit-ai-dev/logs/dev-*.log
+# Logs are written to ~/Library/Application Support/Aglit AI (Dev)/logs/dev-*.log
 # Use `pnpm run dev:logs` to view all logs for LLM analysis
 
 set -e
 
 SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-LOG_DIR="$HOME/.aglit-ai-dev/logs"
+
+# Use Electron's standard userData path for dev
+if [[ "$OSTYPE" == "darwin"* ]]; then
+  LOG_DIR="$HOME/Library/Application Support/Aglit AI (Dev)/logs"
+elif [[ "$OSTYPE" == "msys" || "$OSTYPE" == "win32" ]]; then
+  LOG_DIR="$APPDATA/Aglit AI (Dev)/logs"
+else
+  LOG_DIR="$HOME/.config/Aglit AI (Dev)/logs"
+fi
 
 # Ensure published agents are built before starting panes (desktop depends on the package)
 cd "$PROJECT_ROOT"
@@ -23,10 +31,18 @@ pnpm --filter @aglit-ai/published-agents run deploy:dev >/tmp/aglit-published-ag
 
 # Start published-agents watch in background (auto-rebuilds on changes)
 echo "👀 Starting published-agents watcher in background..."
-> "$HOME/.aglit-ai-dev/logs/dev-published-agents.log"
-nohup pnpm --filter @aglit-ai/published-agents run dev >> "$HOME/.aglit-ai-dev/logs/dev-published-agents.log" 2>&1 &
+mkdir -p "$LOG_DIR"
+> "$LOG_DIR/dev-published-agents.log"
+nohup pnpm --filter @aglit-ai/published-agents run dev >> "$LOG_DIR/dev-published-agents.log" 2>&1 &
 PUBLISHED_AGENTS_PID=$!
-echo "   PID: $PUBLISHED_AGENTS_PID (logs: ~/.aglit-ai-dev/logs/dev-published-agents.log)"
+echo "   PID: $PUBLISHED_AGENTS_PID (logs: $LOG_DIR/dev-published-agents.log)"
+
+# Start SDK watch in background (auto-rebuilds on changes)
+echo "👀 Starting SDK watcher in background..."
+> "$LOG_DIR/dev-sdk.log"
+nohup pnpm --filter @aglit-ai/sdk run dev >> "$LOG_DIR/dev-sdk.log" 2>&1 &
+SDK_PID=$!
+echo "   PID: $SDK_PID (logs: $LOG_DIR/dev-sdk.log)"
 
 # Build SDK XPC binaries for local IPC stability
 echo "🔧 Building SDK XPC binaries..."
@@ -59,6 +75,7 @@ pkill -9 -f "aglit-ai.*tsc.*--watch" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*nodemon" 2>/dev/null || true
 pkill -9 -f "Electron" 2>/dev/null || true
 pkill -9 -f "published-agents.*watch" 2>/dev/null || true
+pkill -9 -f "@aglit-ai/sdk.*watch" 2>/dev/null || true
 
 # Clear old logs
 > "$LOG_DIR/dev-desktop.log"
@@ -108,6 +125,7 @@ echo "  $LOG_DIR/dev-public-api.log"
 echo "  $LOG_DIR/dev-web.log"
 echo "  $LOG_DIR/dev-mobile.log"
 echo "  $LOG_DIR/dev-published-agents.log (background watcher)"
+echo "  $LOG_DIR/dev-sdk.log (background watcher)"
 echo ""
 echo "Use 'pnpm run dev:logs' to dump logs for LLM analysis"
 echo ""

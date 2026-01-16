@@ -64,14 +64,10 @@ export class FileStorageManager implements StorageInterface {
         }
       }
 
-      // Last resort fallback - use env var or default
-      const override = process.env.AGLIT_USER_DATA_PATH;
-      if (override) {
-        return override.startsWith('~/')
-          ? path.join(os.homedir(), override.slice(2))
-          : override;
-      }
-      return path.join(os.homedir(), '.aglit-ai');
+      // Last resort fallback - should rarely be reached since PathManager handles this
+      throw new Error(
+        'FileStorageManager: PathManager.getUserDataPath() failed and no AGLIT_USER_DATA_PATH set'
+      );
     }
   }
 

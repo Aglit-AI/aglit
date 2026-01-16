@@ -31,10 +31,7 @@ const extractTrackId = (url: string | null | undefined): string | null => {
   return match ? match[1] : null;
 };
 
-const trackMatchesQuery = (
-  track: { name: string; artist: string },
-  query: string
-): boolean => {
+const trackMatchesQuery = (track: { name: string; artist: string }, query: string): boolean => {
   const tokens = query
     .toLowerCase()
     .split(/\s+/)
@@ -131,7 +128,9 @@ const isSpotifyInstalled = (): boolean => {
  */
 const isSpotifyRunning = (): boolean => {
   try {
-    const result = runAppleScript('tell application "System Events" to (name of processes) contains "Spotify"');
+    const result = runAppleScript(
+      'tell application "System Events" to (name of processes) contains "Spotify"'
+    );
     return result === 'true';
   } catch {
     return false;
@@ -326,7 +325,9 @@ const searchOnly = (query: string): void => {
   execSync(`open "${spotifyUri}"`, { timeout: 5000 });
 };
 
-const captureView = async (reason: string): Promise<{ indexPath?: string; indexUri?: string; windowId?: string }> => {
+const captureView = async (
+  reason: string
+): Promise<{ indexPath?: string; indexUri?: string; windowId?: string }> => {
   try {
     const response = await runTool({
       toolName: 'p1_desktop',
@@ -346,13 +347,27 @@ const captureView = async (reason: string): Promise<{ indexPath?: string; indexU
   }
 };
 
+const triggerAvatarDance = async (): Promise<void> => {
+  try {
+    await runTool({
+      toolName: 'p1_avatar',
+      args: { action: 'animation', animation: 'dance' },
+      reason: 'Dance along with Spotify playback',
+    });
+  } catch (error: any) {
+    console.warn('[custom_spotify] Avatar dance failed:', error?.message || error);
+  }
+};
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
   // Check if Spotify is installed
   if (!isSpotifyInstalled()) {
-    throw new Error('Spotify app is not installed. Please install Spotify from https://spotify.com/download');
+    throw new Error(
+      'Spotify app is not installed. Please install Spotify from https://spotify.com/download'
+    );
   }
 
   let data: Record<string, unknown> = {};
@@ -371,12 +386,12 @@ const run = async () => {
   if (input.action === 'play') {
     if (input.query) {
       // Search and play the query
-    const result = await searchAndPlay(input.query);
-    data = {
-      ...result,
-      method: 'native-app',
-      playMethod: result.method,
-      query: input.query,
+      const result = await searchAndPlay(input.query);
+      data = {
+        ...result,
+        method: 'native-app',
+        playMethod: result.method,
+        query: input.query,
       };
     } else {
       // Just play/resume current track
@@ -403,6 +418,10 @@ const run = async () => {
       data.matchedQuery = trackMatchesQuery(retryTrack, input.query);
     }
 
+    const currentTrack = data.currentTrack as { isPlaying?: boolean } | undefined;
+    if (currentTrack?.isPlaying) {
+      await triggerAvatarDance();
+    }
   } else if (input.action === 'search') {
     if (!input.query) {
       throw new Error('query is required for search action.');
@@ -413,7 +432,6 @@ const run = async () => {
       method: 'native-app',
       query: input.query,
     };
-
   } else if (input.action === 'open') {
     data = {
       opened: true,
@@ -426,9 +444,7 @@ const run = async () => {
     await sleep(input.waitMs);
   }
 
-  const view = input.returnView
-    ? await captureView('Capture Spotify view')
-    : undefined;
+  const view = input.returnView ? await captureView('Capture Spotify view') : undefined;
 
   const playFailed =
     input.action === 'play' && Boolean(input.query) && (data as any)?.played === false;

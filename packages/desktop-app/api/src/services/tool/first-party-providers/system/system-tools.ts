@@ -324,11 +324,9 @@ export class SystemToolsProvider {
       case 'p1_system_view_live_streams':
         return this.viewLiveStreamsTool.execute(args, context);
 
-
       case 'p1_camera':
       case 'p1_system_camera':
         return this.cameraTool.execute(args, context);
-
 
       case 'p1_avatar':
         return this.avatarTool.execute(args, context);
@@ -1375,15 +1373,9 @@ export class SystemToolsProvider {
   }
 
   private getVoiceLogPath(): string | null {
-    const home = os.homedir();
-    const candidates = [
-      path.join(home, '.aglit-ai-dev', 'logs', 'voice-ws.log'),
-      path.join(home, '.aglit-ai', 'logs', 'voice-ws.log'),
-    ];
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        return candidate;
-      }
+    const logPath = path.join(PathManager.getUserDataPath(), 'logs', 'voice-ws.log');
+    if (fs.existsSync(logPath)) {
+      return logPath;
     }
     return null;
   }
@@ -1440,15 +1432,9 @@ export class SystemToolsProvider {
   }
 
   private getVoiceDebugDir(): string | null {
-    const home = os.homedir();
-    const candidates = [
-      path.join(home, '.aglit-ai-dev', 'logs', 'voice-debug'),
-      path.join(home, '.aglit-ai', 'logs', 'voice-debug'),
-    ];
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate) && fs.lstatSync(candidate).isDirectory()) {
-        return candidate;
-      }
+    const debugDir = path.join(PathManager.getUserDataPath(), 'logs', 'voice-debug');
+    if (fs.existsSync(debugDir) && fs.lstatSync(debugDir).isDirectory()) {
+      return debugDir;
     }
     return null;
   }
@@ -2403,12 +2389,7 @@ export class SystemToolsProvider {
   }
 
   private resolveUserDataPath(): string {
-    if (process.env.AGLIT_USER_DATA_PATH) {
-      return this.expandHomeDir(process.env.AGLIT_USER_DATA_PATH);
-    }
-    const isDev = process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
-    const dirName = isDev ? '.aglit-ai-dev' : '.aglit-ai';
-    return path.join(os.homedir(), dirName);
+    return PathManager.getUserDataPath();
   }
 
   private expandHomeDir(inputPath: string): string {

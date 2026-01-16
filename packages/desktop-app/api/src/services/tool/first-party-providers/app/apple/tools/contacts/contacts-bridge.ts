@@ -5,7 +5,7 @@ import { resolveEventkitScriptPath } from '../eventkit-script';
 import { PathManager } from '../../../../../../../utils/path-manager';
 
 function getVenvDir(): string {
-  return path.join(PathManager.getUserDataPath(), 'python-venvs', 'eventkit');
+  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'eventkit');
 }
 function getVenvPython(): string {
   return path.join(getVenvDir(), 'bin', 'python3');

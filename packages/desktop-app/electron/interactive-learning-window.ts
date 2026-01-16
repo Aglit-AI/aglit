@@ -81,49 +81,49 @@ export function setupInteractiveLearningHandlers(): void {
     return { open: interactiveLearningWindow !== null && !interactiveLearningWindow.isDestroyed() };
   });
 
-  ipcMain.handle(
-    'interactive-learning:list-clips',
-    (_event, args?: { limit?: number }) => {
-      const limit = typeof args?.limit === 'number' ? args.limit : DEFAULT_LIMIT;
-      return listLearningClips(limit);
-    }
-  );
-
-  ipcMain.handle('interactive-learning:list-frames', (_event, args?: { limit?: number; offset?: number; tail?: boolean }) => {
+  ipcMain.handle('interactive-learning:list-clips', (_event, args?: { limit?: number }) => {
     const limit = typeof args?.limit === 'number' ? args.limit : DEFAULT_LIMIT;
-    const offset = typeof args?.offset === 'number' ? args.offset : 0;
-    const tail = args?.tail === true;
-    return listLearningFrames(limit, offset, tail);
+    return listLearningClips(limit);
   });
 
   ipcMain.handle(
-    'interactive-learning:get-audio',
-    (_event, args?: { audioPath?: string }) => {
-      if (!args?.audioPath) {
-        return { success: false, error: 'audioPath required' };
-      }
-      const audioPath = expandHomeDir(args.audioPath);
-      if (!fs.existsSync(audioPath)) {
-        return { success: false, error: 'Audio file not found' };
-      }
-      const buffer = fs.readFileSync(audioPath);
-      return { success: true, data: buffer.toString('base64') };
+    'interactive-learning:list-frames',
+    (_event, args?: { limit?: number; offset?: number; tail?: boolean }) => {
+      const limit = typeof args?.limit === 'number' ? args.limit : DEFAULT_LIMIT;
+      const offset = typeof args?.offset === 'number' ? args.offset : 0;
+      const tail = args?.tail === true;
+      return listLearningFrames(limit, offset, tail);
     }
   );
 
+  ipcMain.handle('interactive-learning:get-audio', (_event, args?: { audioPath?: string }) => {
+    if (!args?.audioPath) {
+      return { success: false, error: 'audioPath required' };
+    }
+    const audioPath = expandHomeDir(args.audioPath);
+    if (!fs.existsSync(audioPath)) {
+      return { success: false, error: 'Audio file not found' };
+    }
+    const buffer = fs.readFileSync(audioPath);
+    return { success: true, data: buffer.toString('base64') };
+  });
+
   ipcMain.handle(
     'interactive-learning:save-annotation',
-    (_event, args?: {
-      audioPath?: string;
-      transcript?: string;
-      timestamp?: number;
-      tags?: string[];
-      expectedText?: string;
-      notes?: string;
-      rangeStart?: number;
-      rangeEnd?: number;
-      mode?: 'live' | 'range';
-    }) => {
+    (
+      _event,
+      args?: {
+        audioPath?: string;
+        transcript?: string;
+        timestamp?: number;
+        tags?: string[];
+        expectedText?: string;
+        notes?: string;
+        rangeStart?: number;
+        rangeEnd?: number;
+        mode?: 'live' | 'range';
+      }
+    ) => {
       const tags = Array.isArray(args?.tags) ? args.tags : [];
       const expectedText = args?.expectedText ?? '';
       const dedupeKey = JSON.stringify({
@@ -193,8 +193,7 @@ function openInteractiveLearningWindow(): void {
     },
   });
 
-  const isDev =
-    process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
+  const isDev = process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
 
   if (isDev) {
     const devURL =
@@ -326,7 +325,10 @@ function readAnnotations(): Map<string, LearningAnnotation> {
       timestamp: Number.isFinite(timestamp) ? timestamp : 0,
       audioPath,
       transcript: idx.transcript >= 0 ? fields[idx.transcript] || '' : '',
-      tags: (fields[idx.tags] || '').split('|').map(t => t.trim()).filter(Boolean),
+      tags: (fields[idx.tags] || '')
+        .split('|')
+        .map(t => t.trim())
+        .filter(Boolean),
       expectedText: fields[idx.expectedText] || '',
       notes: fields[idx.notes] || '',
       rangeStart: Number.isFinite(rangeStartValue) ? rangeStartValue : undefined,
@@ -421,7 +423,10 @@ function listLearningFrames(
               start: typeof seg?.start === 'number' ? seg.start : 0,
               end: typeof seg?.end === 'number' ? seg.end : 0,
             }))
-            .filter((seg: { speaker: string; text: string; start: number; end: number }) => seg.text.trim().length > 0)
+            .filter(
+              (seg: { speaker: string; text: string; start: number; end: number }) =>
+                seg.text.trim().length > 0
+            )
         : undefined;
       frames.push({
         timestamp: parsed.timestamp,
@@ -430,7 +435,8 @@ function listLearningFrames(
         speakers: speakers && speakers.length > 0 ? speakers : undefined,
         source: typeof parsed.source === 'string' ? parsed.source : undefined,
         staleAgeMs: typeof parsed.staleAgeMs === 'number' ? parsed.staleAgeMs : undefined,
-        audioDurationMs: typeof parsed.audioDurationMs === 'number' ? parsed.audioDurationMs : undefined,
+        audioDurationMs:
+          typeof parsed.audioDurationMs === 'number' ? parsed.audioDurationMs : undefined,
       });
     } catch {
       // Ignore malformed entries
@@ -457,11 +463,12 @@ function isDevMode(): boolean {
 }
 
 function resolveUserDataRoot(): string {
+  // Use AGLIT_USER_DATA_PATH if set (for consistency with API server)
+  // Otherwise fall back to Electron's app.getPath
   if (process.env.AGLIT_USER_DATA_PATH) {
     return expandHomeDir(process.env.AGLIT_USER_DATA_PATH);
   }
-  const baseDir = isDevMode() ? '.aglit-ai-dev' : '.aglit-ai';
-  return path.join(os.homedir(), baseDir);
+  return app.getPath('userData');
 }
 
 function resolveLogsRoot(): string {

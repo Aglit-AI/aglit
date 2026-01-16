@@ -108,19 +108,11 @@ export const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
     name: 'OpenAI Whisper',
     description: 'Speech-to-text transcription',
     checkCommand: `[ -f "${path.join(
-      PathManager.getUserDataPath(),
+      PathManager.getAppInstallationPath(),
       'status',
       'whisper-installed.json'
-    )}" ] || [ -x "${path.join(PathManager.getUserDataPath(), 'python-venvs', 'whisper', 'bin', 'python3')}" ]`,
+    )}" ] || [ -x "${path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'whisper', 'bin', 'python3')}" ]`,
     installerScript: 'install-whisper.js',
-    required: true,
-  },
-  {
-    id: 'piper',
-    name: 'Piper TTS',
-    description: 'Text-to-speech voices for Speak tool',
-    checkCommand: `[ -f "${path.join(PathManager.getUserDataPath(), 'status', 'piper-tts-installed.json')}" ]`,
-    installerScript: 'setup-python-deps.js',
     required: true,
   },
 ];

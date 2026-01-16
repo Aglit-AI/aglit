@@ -837,31 +837,6 @@ importers:
         specifier: ^5.3.3
         version: 5.9.3
 
-  packages/web-and-app-tools:
-    dependencies:
-      '@aglit-ai/sdk':
-        specifier: workspace:*
-        version: link:../sdk
-      '@aglit-ai/types':
-        specifier: workspace:*
-        version: link:../types
-    devDependencies:
-      '@aglit-ai/testing':
-        specifier: workspace:*
-        version: link:../testing
-      '@types/node':
-        specifier: ^20.0.0
-        version: 20.19.27
-      esbuild:
-        specifier: ^0.23.0
-        version: 0.23.1
-      javascript-obfuscator:
-        specifier: ^4.1.1
-        version: 4.2.2
-      typescript:
-        specifier: ^5.0.0
-        version: 5.9.3
-
   packages/web-app:
     dependencies:
       '@aglit-ai/shared-ui':

@@ -94,7 +94,7 @@ console.log('tool response', response.data?.result);
 
 Local tool execution runs over the IPC broker so there is no unauthenticated HTTP surface on loopback.
 If you store the IPC configuration somewhere custom, set `AGLIT_SDK_IPC_CONFIG_PATH` accordingly (default:
-`~/.aglit-ai/ipc/sdk-ipc.json`).
+`<user-data>/ipc/sdk-ipc.json`, where `<user-data>` is `~/Library/Application Support/Aglit AI/` on macOS).
 
 On macOS, the SDK routes requests through a signed helper into an XPC broker. The broker only accepts
 requests from trusted apps and will prompt in the desktop app if a new app requests access. The socket
@@ -102,7 +102,7 @@ endpoint is never written to disk. For local development, set `AGLIT_SDK_XPC_ONL
 socket config.
 
 ```bash
-AGLIT_SDK_IPC_CONFIG_PATH=${AGLIT_SDK_IPC_CONFIG_PATH:-"${HOME}/.aglit-ai/ipc/sdk-ipc.json"}
+# IPC config path is set automatically by the app; check your user data directory for ipc/sdk-ipc.json
 node - <<'NODE'
 const { executeTool } = require('@aglit-ai/sdk');
 

@@ -19,11 +19,12 @@ import {
 import { substituteVariables } from '../tool/first-party-providers/system/tools/avatar-tool';
 import { ROOT_AGENT_FILLER_PHRASES } from '../agent/system/root-agent';
 import { container } from 'tsyringe';
+import { PathManager } from '../../utils/path-manager';
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
 const VOICE_DEBUG_ENABLED = process.env.AGLIT_VOICE_DEBUG !== '0';
-const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-tts.log');
+const VOICE_LOG_PATH = path.join(PathManager.getUserDataPath(), 'logs', 'voice-tts.log');
 
 function ttsLog(...args: unknown[]): void {
   if (!VOICE_DEBUG_ENABLED) return;
@@ -34,12 +35,7 @@ function ttsLog(...args: unknown[]): void {
 
 // ─── TTS Cache ────────────────────────────────────────────────────────────────
 
-const TTS_CACHE_DIR = path.join(
-  os.homedir(),
-  process.env.NODE_ENV === 'development' ? '.aglit-ai-dev' : '.aglit-ai',
-  'cache',
-  'tts'
-);
+const TTS_CACHE_DIR = path.join(PathManager.getUserDataPath(), 'cache', 'tts');
 
 // Ensure cache directory exists
 try {

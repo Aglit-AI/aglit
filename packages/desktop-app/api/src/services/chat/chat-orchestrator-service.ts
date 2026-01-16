@@ -18,6 +18,8 @@ function timeStart(label: string): () => void {
 import {
   ActiveSessionSnapshot,
   AgentConfig,
+  isHiddenAgentId,
+  isHiddenSessionId,
   Provider,
   TerminalSecuritySettings,
 } from '@aglit-ai/types';
@@ -969,10 +971,16 @@ const appendToolCatalog = (
   return `${basePrompt}\n\n${catalog}`;
 };
 
-export function getActiveProviderInvocations(): ActiveSessionSnapshot[] {
+export function getActiveProviderInvocations(includeHidden = false): ActiveSessionSnapshot[] {
   const result: ActiveSessionSnapshot[] = [];
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    // Filter out hidden agents and sessions unless explicitly requested
+    if (!includeHidden) {
+      if (isHiddenAgentId(entry.agentId) || isHiddenSessionId(entry.sessionId)) {
+        continue;
+      }
+    }
     result.push({
       streamId,
       agentId: entry.agentId,
@@ -2329,7 +2337,9 @@ export class ChatOrchestratorService {
           toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext,
         };
         configEnv.AGLIT_AGENT_CONFIG = JSON.stringify(minimalConfig);
-        console.log(`⏱️ [ChatOrchestratorService:TIMING] AGLIT_AGENT_CONFIG set (${configEnv.AGLIT_AGENT_CONFIG.length} chars, ${minimalConfig.toolIds?.length ?? 0} tools)`);
+        console.log(
+          `⏱️ [ChatOrchestratorService:TIMING] AGLIT_AGENT_CONFIG set (${configEnv.AGLIT_AGENT_CONFIG.length} chars, ${minimalConfig.toolIds?.length ?? 0} tools)`
+        );
       } catch (e) {
         console.warn('⚠️ [ChatOrchestratorService] Failed to serialize agent config:', e);
       }

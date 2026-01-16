@@ -41,7 +41,7 @@ import { typedApi } from '../../../api/desktop-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
-import { getAgentFillerPhrase, getRandomFillerPhrase } from '../voice/useSpeechQueue';
+import { getAgentFillerPhrase } from '../voice/useSpeechQueue';
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useToast } from '../../../hooks/useToast';
@@ -1542,7 +1542,9 @@ export function useChatDialogController({
   const streamingThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Filler phrase timer - shows filler text after 4 seconds if no streaming text
+  // Uses agent's configured filler phrases (no filler shown if agent has none configured)
   const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fillerPhrasesRef = useRef<string[] | undefined>(undefined);
   const FILLER_DELAY_MS = 4000;
 
   // Effect to manage filler phrase timer
@@ -1556,9 +1558,12 @@ export function useChatDialogController({
     // Start timer if loading and no streaming output yet
     if (loading && !streamingOutput && !streamingBufferRef.current) {
       fillerTimerRef.current = setTimeout(() => {
-        // Only set filler if still no streaming output
+        // Only set filler if still no streaming output and agent has filler phrases
         if (!streamingBufferRef.current) {
-          setStreamingOutput(getRandomFillerPhrase());
+          const filler = getAgentFillerPhrase(fillerPhrasesRef.current);
+          if (filler) {
+            setStreamingOutput(filler);
+          }
         }
       }, FILLER_DELAY_MS);
     }
@@ -1895,6 +1900,12 @@ export function useChatDialogController({
       [agentId]
     )
   );
+
+  // Sync filler phrases ref when agent changes (for filler timer effect)
+  useEffect(() => {
+    fillerPhrasesRef.current = agentFromStore?.fillerPhrases;
+  }, [agentFromStore?.fillerPhrases]);
+
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
   const hydrationInflightRef = useRef<Record<string, boolean>>({});
   const streamHydrationOpenRef = useRef(false);
@@ -4560,7 +4571,7 @@ export function useChatDialogController({
         // Generate a unique ID for this queued message
         const queuedClientMessageId = generateClientMessageId();
 
-        // Get a filler phrase from agent config (for both text and voice)
+        // Get a filler phrase from agent config (undefined if none configured)
         const fillerPhrase = getAgentFillerPhrase(resolvedAgent?.fillerPhrases);
 
         // Immediately show the queued message in the timeline
@@ -4576,16 +4587,20 @@ export function useChatDialogController({
           };
           useSessionConversationStore.getState().appendMessage(queuedSessionId, queuedUserMessage);
 
-          // Add placeholder assistant message with filler
-          const placeholderAssistantId = generateClientMessageId();
-          const placeholderAssistantMessage: SessionMessage = {
-            role: 'assistant',
-            content: fillerPhrase,
-            timestamp: new Date(),
-            clientMessageId: placeholderAssistantId,
-            status: 'queued', // Mark as queued so it can be identified/removed later
-          };
-          useSessionConversationStore.getState().appendMessage(queuedSessionId, placeholderAssistantMessage);
+          // Add placeholder assistant message with filler (only if agent has filler phrases)
+          if (fillerPhrase) {
+            const placeholderAssistantId = generateClientMessageId();
+            const placeholderAssistantMessage: SessionMessage = {
+              role: 'assistant',
+              content: fillerPhrase,
+              timestamp: new Date(),
+              clientMessageId: placeholderAssistantId,
+              status: 'queued', // Mark as queued so it can be identified/removed later
+            };
+            useSessionConversationStore
+              .getState()
+              .appendMessage(queuedSessionId, placeholderAssistantMessage);
+          }
         }
 
         pendingStreamQueueRef.current.push({
@@ -4596,11 +4611,9 @@ export function useChatDialogController({
           clientMessageId: queuedClientMessageId,
         });
 
-        // In voice mode, trigger the filler speech via voiceSessionStore
-        if (voiceMode && queuedSessionId) {
-          useVoiceSessionStore
-            .getState()
-            .triggerQueuedMessageFiller(queuedSessionId, fillerPhrase);
+        // In voice mode, trigger the filler speech via voiceSessionStore (only if filler configured)
+        if (voiceMode && queuedSessionId && fillerPhrase) {
+          useVoiceSessionStore.getState().triggerQueuedMessageFiller(queuedSessionId, fillerPhrase);
         }
 
         info('Message queued. It will send after the current response finishes.');
@@ -4762,7 +4775,9 @@ export function useChatDialogController({
 
       // If this was a previously queued message, mark it as sent and remove placeholder assistant
       if (isQueuedMessage && queuedMessageId) {
-        useSessionConversationStore.getState().markMessageAsSent(resolvedSessionId, queuedMessageId);
+        useSessionConversationStore
+          .getState()
+          .markMessageAsSent(resolvedSessionId, queuedMessageId);
         // Remove placeholder assistant messages - real response will stream in
         useSessionConversationStore.getState().removeQueuedAssistantMessages(resolvedSessionId);
       }
@@ -4806,9 +4821,7 @@ export function useChatDialogController({
       // For queued messages, user message is already in baseMessages (from the store)
       // Only add userMessageRecord for fresh messages
       const nextMessages =
-        shouldRecordUser && userMessageRecord
-          ? [...baseMessages, userMessageRecord]
-          : baseMessages;
+        shouldRecordUser && userMessageRecord ? [...baseMessages, userMessageRecord] : baseMessages;
 
       const fallbackTitle = trimmed.substring(0, 60);
       const baseSession: SessionConversation = sourceSession

@@ -15,7 +15,7 @@ pnpm run dev
 
 Environment defaults now live in `.env.development` (watch mode) and `.env.production` (bundled build, offset by +100 to avoid collisions). The Vite renderer build and the Electron main process automatically load the appropriate file, so update those when you need to change ports for either mode.
 
-Packaged builds now keep the MCP standalone server inside the app bundle (`dist-electron/desktop-app/standalone/mcp-stdio-server.js`), and `PathManager.getMCPStandalonePath()` resolves it directly without copying anything into `~/.aglit-ai`.
+Packaged builds now keep the MCP standalone server inside the app bundle (`dist-electron/desktop-app/standalone/mcp-stdio-server.js`), and `PathManager.getMCPStandalonePath()` resolves it directly without copying anything into the user data directory.
 
 ## Architecture
 

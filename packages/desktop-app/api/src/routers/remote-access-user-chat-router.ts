@@ -13,6 +13,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
+import { PathManager } from '../utils/path-manager';
 import {
   RemoteAccessRequest,
   userChatSecurity,
@@ -1586,7 +1587,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         if (!conversation) {
           // If the session directory exists (or even if it doesn't), return a minimal stub to avoid 404s
           const sessionPath = path.join(
-            process.env.AGLIT_HOME || path.join(os.homedir(), '.aglit-ai'),
+            PathManager.getUserDataPath(),
             'agents',
             agentId,
             'sessions',
@@ -1845,7 +1846,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
             // Extract counts from actual arrays
             const messageCount = Array.isArray(fullConv.messages) ? fullConv.messages.length : 0;
-            const toolExecutionCount = Array.isArray(fullConv.toolExecutions) ? fullConv.toolExecutions.length : 0;
+            const toolExecutionCount = Array.isArray(fullConv.toolExecutions)
+              ? fullConv.toolExecutions.length
+              : 0;
 
             // Extract preview from first user message
             const preview = fullConv.messages
@@ -1853,10 +1856,14 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               ?.content?.substring(0, 200);
 
             // Check if any tool execution has an error
-            const hasErrors = (fullConv.toolExecutions ?? []).some((te: any) => te.isError === true);
+            const hasErrors = (fullConv.toolExecutions ?? []).some(
+              (te: any) => te.isError === true
+            );
 
             // Return summary data without the full message/tool arrays to keep response lean
-            const status: 'active' | 'paused' | 'completed' = hasPendingApproval ? 'paused' : 'completed';
+            const status: 'active' | 'paused' | 'completed' = hasPendingApproval
+              ? 'paused'
+              : 'completed';
 
             return {
               id: conv.id,

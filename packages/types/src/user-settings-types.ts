@@ -9,12 +9,15 @@ export type NullableProviderModelSettings = Nullable<ProviderModelSettings>;
 
 export type ToolApprovalMode = 'all' | 'read_only' | 'none';
 
+export type WakeWordSummonMode = 'voice' | 'text';
+
 // Request shape for /system/user-settings updates.
 export interface UpdateUserSettingsRequest {
   enableAnywhereAccess?: boolean;
   toolApprovalMode?: ToolApprovalMode;
   proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
+  wakeWordSummonMode?: WakeWordSummonMode;
   interactiveLearningEnabled?: boolean;
   interactiveLearningDiarizationEnabled?: boolean;
   showHiddenChats?: boolean;

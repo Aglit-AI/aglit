@@ -33,7 +33,10 @@ import {
 } from './tool-provider-types';
 import type { ToolsProviderService } from './tools-provider-service';
 import { PathManager } from '../../utils/path-manager';
-import { normalizeSampleUtterances, SampleUtteranceConfig } from './sample-utterance-matching-service';
+import {
+  normalizeSampleUtterances,
+  SampleUtteranceConfig,
+} from './sample-utterance-matching-service';
 
 type StoredToolDefinition = {
   id: string;
@@ -236,7 +239,7 @@ const ensureObjectSchema = (
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
 
-/** Metadata structure for action tools from web-and-app-tools package */
+/** Metadata structure for action tools from tool packages (web-tools, app-tools, device-tools) */
 interface ActionToolMetadata {
   name: string;
   description: string;
@@ -273,6 +276,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private listToolsCacheTime = 0;
   private readonly LIST_TOOLS_CACHE_TTL_MS = 30000; // 30 seconds
 
+  // Cache for getCustomTools result to avoid repeated file I/O
+  private customToolsCache: CustomToolApiModel[] | null = null;
+  private customToolsCacheTime = 0;
+  private readonly CUSTOM_TOOLS_CACHE_TTL_MS = 10000; // 10 seconds (shorter for fresh data)
+
   // Cache for app installation checks - populated by background refresh
   private appInstalledCache: Map<string, boolean> = new Map();
   private appCacheRefreshInterval: NodeJS.Timeout | null = null;
@@ -296,13 +304,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   /**
    * Start periodic background refresh of app installation cache.
-   * Runs immediately then every APP_CACHE_REFRESH_INTERVAL_MS.
+   * Defers initial check to avoid slowing down app startup.
    */
   private startAppCacheRefresh(): void {
-    // Initial refresh after action tools are loaded
+    // Defer initial refresh to let app UI load first (mdfind can be slow)
     setTimeout(() => {
       void this.refreshAppInstalledCache();
-    }, 1000);
+    }, 15000); // 15 seconds after startup
 
     // Periodic refresh
     this.appCacheRefreshInterval = setInterval(() => {
@@ -338,11 +346,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const start = performance.now();
       // Check all apps in parallel
       const results = await Promise.all(
-        Array.from(appIds).map(async (appId) => {
+        Array.from(appIds).map(async appId => {
           try {
             const { stdout } = await execAsync(
               `mdfind "kMDItemCFBundleIdentifier == '${appId}'" | head -1`,
-              { timeout: 5000 }
+              { timeout: 2000 }
             );
             return { appId, installed: stdout.trim().length > 0 };
           } catch {
@@ -357,7 +365,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
 
       const elapsed = performance.now() - start;
-      console.log(`[PERF] Background app cache refresh: ${elapsed.toFixed(0)}ms (${appIds.size} apps)`);
+      console.log(
+        `[PERF] Background app cache refresh: ${elapsed.toFixed(0)}ms (${appIds.size} apps)`
+      );
     } catch (error) {
       console.warn('[LocalToolsProvider] Background app cache refresh failed:', error);
     } finally {
@@ -369,7 +379,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     let count = 0;
     for (const toolsRoot of this.actionToolsRoots) {
       if (!fs.existsSync(toolsRoot)) continue;
-      const toolDirs = fs.readdirSync(toolsRoot, { withFileTypes: true })
+      const toolDirs = fs
+        .readdirSync(toolsRoot, { withFileTypes: true })
         .filter(entry => entry.isDirectory())
         .map(entry => entry.name);
       for (const toolDir of toolDirs) {
@@ -404,6 +415,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     this.actionToolDirectories.clear();
     this.listToolsCache = null;
     this.listToolsCacheTime = 0;
+    // Also clear custom tools cache
+    this.customToolsCache = null;
+    this.customToolsCacheTime = 0;
     console.log(`[ACTION-TOOLS] Cache invalidated (${reason})`);
   }
 
@@ -490,17 +504,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       projectRoot ? path.join(projectRoot, 'packages', 'web-tools', 'src', 'tools') : null,
       projectRoot ? path.join(projectRoot, 'packages', 'app-tools', 'src', 'tools') : null,
       projectRoot ? path.join(projectRoot, 'packages', 'device-tools', 'src', 'tools') : null,
-      projectRoot ? path.join(projectRoot, 'packages', 'web-and-app-tools', 'src', 'tools') : null,
       // Development: relative to desktop-app/api/src/services/tool
       path.resolve(__dirname, '..', '..', '..', '..', '..', 'web-tools', 'src', 'tools'),
       path.resolve(__dirname, '..', '..', '..', '..', '..', 'app-tools', 'src', 'tools'),
       path.resolve(__dirname, '..', '..', '..', '..', '..', 'device-tools', 'src', 'tools'),
-      path.resolve(__dirname, '..', '..', '..', '..', '..', 'web-and-app-tools', 'src', 'tools'),
       // Development: from process.cwd() (might be project root)
       path.resolve(process.cwd(), 'packages', 'web-tools', 'src', 'tools'),
       path.resolve(process.cwd(), 'packages', 'app-tools', 'src', 'tools'),
       path.resolve(process.cwd(), 'packages', 'device-tools', 'src', 'tools'),
-      path.resolve(process.cwd(), 'packages', 'web-and-app-tools', 'src', 'tools'),
       // Development: relative to desktop-app package
       path.resolve(
         __dirname,
@@ -541,19 +552,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         'src',
         'tools'
       ),
-      path.resolve(
-        __dirname,
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        'packages',
-        'web-and-app-tools',
-        'src',
-        'tools'
-      ),
     ].filter(Boolean) as string[];
 
     console.log(`[ACTION-TOOLS] __dirname: ${__dirname}`);
@@ -575,7 +573,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   /**
-   * Load action tools from web-and-app-tools package
+   * Load action tools from tool packages (web-tools, app-tools, device-tools)
    */
   private async loadActionTools(): Promise<void> {
     if (this.actionToolsInitialized || this.actionToolsRoots.length === 0) {
@@ -584,7 +582,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     this.actionToolsInitialized = true;
     for (const toolsRoot of this.actionToolsRoots) {
-      const toolDirs = fs.readdirSync(toolsRoot, { withFileTypes: true })
+      const toolDirs = fs
+        .readdirSync(toolsRoot, { withFileTypes: true })
         .filter(entry => entry.isDirectory())
         .map(entry => entry.name);
 
@@ -602,9 +601,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         }
 
         try {
-          const metadata: ActionToolMetadata = JSON.parse(
-            fs.readFileSync(metadataPath, 'utf-8')
-          );
+          const metadata: ActionToolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
           this.actionToolsCache.set(toolDir, metadata);
           this.actionToolDirectories.set(toolDir, path.join(toolsRoot, toolDir));
         } catch (error) {
@@ -675,7 +672,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
 
     const totalElapsed = performance.now() - totalStart;
-    console.log(`[PERF] getActionToolsAsCustomTools: ${totalElapsed.toFixed(1)}ms (${tools.length} tools, app checks from cache)`);
+    console.log(
+      `[PERF] getActionToolsAsCustomTools: ${totalElapsed.toFixed(1)}ms (${tools.length} tools, app checks from cache)`
+    );
     return tools;
   }
 
@@ -891,6 +890,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   invalidateListToolsCache(): void {
     this.listToolsCache = null;
     this.listToolsCacheTime = 0;
+    // Also clear custom tools cache
+    this.customToolsCache = null;
+    this.customToolsCacheTime = 0;
   }
 
   async executeTool(
@@ -1056,7 +1058,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       );
     }
 
-    // Check if this is an action tool from web-and-app-tools
+    // Check if this is an action tool from tool packages
     const actionToolDir = this.getActionToolDirectory(customTool.id);
     if (actionToolDir) {
       const metadataPath = path.join(actionToolDir, 'metadata.json');
@@ -1078,7 +1080,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
 
     // Otherwise, use the standard custom tool directory
-    const storageRoot = this.storageManager?.userDataPath || path.join(os.homedir(), '.aglit-ai');
+    const storageRoot = this.storageManager?.userDataPath || PathManager.getUserDataPath();
     const resolvedDirectory = resolveToolDirectory(customTool.id, context?.sessionId);
     const toolDirectory = resolvedDirectory || path.join(storageRoot, 'tools', customTool.id);
     const normalizedToolDir = path.normalize(toolDirectory);
@@ -2088,6 +2090,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   }
 
   async getCustomTools(): Promise<CustomToolApiModel[]> {
+    // Check cache first
+    const now = Date.now();
+    if (this.customToolsCache && now - this.customToolsCacheTime < this.CUSTOM_TOOLS_CACHE_TTL_MS) {
+      return this.customToolsCache;
+    }
+
+    const start = performance.now();
     const directories = await this.listToolDirectories();
     const tools: CustomToolApiModel[] = [];
 
@@ -2107,11 +2116,26 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
     }
 
-    // Load action tools from web-and-app-tools package
+    // Load action tools from tool packages
     const actionTools = await this.getActionToolsAsCustomTools();
     tools.push(...actionTools);
 
-    return tools.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const sorted = tools.sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+
+    // Update cache
+    this.customToolsCache = sorted;
+    this.customToolsCacheTime = now;
+
+    const elapsed = performance.now() - start;
+    if (elapsed > 50) {
+      console.log(
+        `[PERF] getCustomTools: ${elapsed.toFixed(1)}ms (${sorted.length} tools, cache miss)`
+      );
+    }
+
+    return sorted;
   }
 
   async getCustomTool(...rawArgs: any[]): Promise<CustomToolApiModel | null> {
@@ -2129,7 +2153,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       if (record) return this.toApiModel(record);
     }
 
-    // Check action tools from web-and-app-tools
+    // Check action tools from tool packages
     let actionTools = await this.getActionToolsAsCustomTools();
     let actionTool = actionTools.find(t => t.id === toolId);
     if (!actionTool) {

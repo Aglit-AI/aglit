@@ -29,7 +29,9 @@ import {
   Bot,
   CalendarClock,
   ChevronRight,
+  Command,
   Globe,
+  Keyboard,
   MessageSquare,
   Smartphone,
   Sparkles,
@@ -205,6 +207,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const preferredUIMode = useProviderSettingsStore(state => state.preferredUIMode);
+  const wakeWordSummonEnabled = useProviderSettingsStore(state => state.wakeWordSummonEnabled);
 
   const applyRootAgentContext = useCallback(
     (
@@ -460,7 +463,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       const selectedAgent = agents.find(agent => agent.id === agentId);
       const nextExampleTagFilter =
         options && 'examplePhraseTagFilter' in options
-          ? options.examplePhraseTagFilter ?? null
+          ? (options.examplePhraseTagFilter ?? null)
           : agentId !== AGLIT_ASSISTANT_ID
             ? null
             : sessionExampleTagFilter;
@@ -803,6 +806,18 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             </div>
           </button>
         </section>
+
+        {/* Global shortcut tip */}
+        <div className="mt-6 flex items-center justify-center gap-2 text-[11px] text-slate-500">
+          <Keyboard className="h-3 w-3" />
+          <span>{t('home.keyboardShortcutTip')}</span>
+          <kbd className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+            <Command className="h-2.5 w-2.5" />
+            <span>⌥</span>
+            <span>L</span>
+          </kbd>
+          {wakeWordSummonEnabled && <span>or say "Hey Lucas"</span>}
+        </div>
       </div>
 
       {/* ChatDialog intentionally not rendered in main app; windowed overlay handles chat UI */}

@@ -1741,7 +1741,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       }
 
       try {
-        const backupDir = path.join(os.homedir(), '.aglit-ai', 'backups', 'claude-desktop');
+        const backupDir = path.join(PathManager.getUserDataPath(), 'backups', 'claude-desktop');
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const backupPath = path.join(backupDir, `claude_desktop_config.backup.${timestamp}.json`);
 

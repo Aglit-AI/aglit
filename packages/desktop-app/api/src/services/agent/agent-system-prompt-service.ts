@@ -3,6 +3,7 @@ import { DEFAULT_AVATAR_ACTIONS, DEFAULT_AVATAR_EMOTIONS, TOOL_SCHEMAS } from '@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { PathManager } from '../../utils/path-manager';
 import { ROOT_AGENT_ID } from './system/root-agent';
 
 /**
@@ -381,6 +382,15 @@ export interface UserInfo {
 }
 
 /**
+ * Recommended custom tool for system prompt injection
+ */
+export interface RecommendedCustomTool {
+  id: string;
+  name: string;
+  description: string;
+}
+
+/**
  * Options for building system prompt
  */
 export interface BuildSystemPromptOptions {
@@ -391,6 +401,35 @@ export interface BuildSystemPromptOptions {
   voicePersonality?: VoicePersonality;
   userInfo?: UserInfo | null;
   autoApproveTools?: boolean;
+  /** Custom tools recommended based on user query keywords */
+  recommendedCustomTools?: RecommendedCustomTool[] | null;
+}
+
+/**
+ * Format recommended custom tools for inclusion in system prompt
+ */
+function formatRecommendedCustomToolsForSystemPrompt(
+  tools?: RecommendedCustomTool[] | null
+): string | null {
+  if (!tools || tools.length === 0) {
+    return null;
+  }
+
+  const lines: string[] = [
+    'Recommended Custom Tools (based on your query):',
+    'These optimized tools are available for your task. Use p1_custom with action="invoke" and x_aglit_tool_name to run them:',
+  ];
+
+  for (const tool of tools) {
+    lines.push(`  - ${tool.id}: ${tool.description}`);
+  }
+
+  lines.push('');
+  lines.push(
+    'To use: p1_custom { action: "invoke", x_aglit_tool_name: "<tool_id>", payload: { ... } }'
+  );
+
+  return lines.join('\n');
 }
 
 /**
@@ -480,6 +519,8 @@ export function buildSystemPromptWithAssets(
   let userInfo: UserInfo | null | undefined;
   let autoApproveTools: boolean | undefined;
 
+  let recommendedCustomTools: RecommendedCustomTool[] | null | undefined;
+
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
     memories = memoriesOrOptions;
   } else if (memoriesOrOptions && typeof memoriesOrOptions === 'object') {
@@ -490,9 +531,10 @@ export function buildSystemPromptWithAssets(
     voicePersonality = memoriesOrOptions.voicePersonality;
     userInfo = memoriesOrOptions.userInfo;
     autoApproveTools = memoriesOrOptions.autoApproveTools;
+    recommendedCustomTools = memoriesOrOptions.recommendedCustomTools;
   }
 
-  const basePrompt = agent.systemPrompt?.trim();
+  let basePrompt = agent.systemPrompt?.trim();
   const hasAvatarTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_avatar');
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
@@ -500,6 +542,16 @@ export function buildSystemPromptWithAssets(
   const openAppsSection = formatOpenAppsForSystemPrompt(openApps);
   const userInfoSection = formatUserInfoForSystemPrompt(userInfo);
   const avatarTraitsSection = formatAvatarTraitsForSystemPrompt(agent);
+
+  // Substitute ${knowledge:recommendedCustomSkills} macro in base prompt if present
+  if (basePrompt && basePrompt.includes('${knowledge:recommendedCustomSkills}')) {
+    const recommendedCustomToolsContent =
+      formatRecommendedCustomToolsForSystemPrompt(recommendedCustomTools) || '';
+    basePrompt = basePrompt.replace(
+      /\$\{knowledge:recommendedCustomSkills\}/g,
+      recommendedCustomToolsContent
+    );
+  }
 
   // Finalize tool is always available for all agents
   const hasEvaluationEnabled = true;
@@ -557,6 +609,9 @@ export function buildSystemPromptWithAssets(
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);
   }
+
+  // Note: Recommended custom tools are now injected via ${knowledge:recommendedCustomSkills} macro
+  // in the agent's system prompt, rather than being automatically appended here.
 
   if (hasAvatarTool && avatarTraitsSection) {
     parts.push(avatarTraitsSection);
@@ -619,7 +674,7 @@ export function buildSystemPromptWithAssets(
  * Get the storage directory for an agent's assets
  */
 export function getAgentAssetsDirectory(agentId: string): string {
-  const aglitHome = path.join(os.homedir(), '.aglit-ai');
+  const aglitHome = PathManager.getUserDataPath();
   const agentsDir = path.join(aglitHome, 'agents');
   const agentDir = path.join(agentsDir, agentId);
   const assetsDir = path.join(agentDir, 'assets');

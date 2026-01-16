@@ -943,6 +943,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const lastUserMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Timer to auto-clear voice transcription (fade away user message after display)
   const voiceTranscriptionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Ref to track latest speaking duration (updated by effect, used in callbacks)
+  const lastSpeakingDurationMsRef = useRef<number>(0);
 
   // Track window focus to disable TTS in background windows (only frontmost plays audio)
   const [windowFocused, setWindowFocused] = useState(() =>
@@ -1068,6 +1070,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     error: voiceError,
     speakerSegments,
     llmResponse, // Streaming LLM response text from voice server loop
+    lastSpeakingDurationMs, // Duration of last speech segment for message display timing
     // WebSocket lifecycle (independent of mic)
     isWebSocketConnected,
     isWebSocketTTSPlaying, // TTS streaming via WebSocket (separate from file-based TTS)
@@ -1107,13 +1110,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
       bargeInUntilRef.current = 0;
       setVoiceTranscription(trimmed);
-      // Start timer to fade out transcription after 5 seconds
+      // Start timer to fade out transcription - use speaking duration with min 3s, max 10s
       if (voiceTranscriptionTimerRef.current) {
         clearTimeout(voiceTranscriptionTimerRef.current);
       }
+      // Add 1s buffer to speaking duration to account for processing delay
+      const speakingDuration = lastSpeakingDurationMsRef.current;
+      const displayTimeMs = Math.min(10000, Math.max(3000, speakingDuration + 1000));
       voiceTranscriptionTimerRef.current = setTimeout(() => {
         setVoiceTranscription(null);
-      }, 5000);
+      }, displayTimeMs);
       // Clear previous assistant response when new transcription comes in
       setVoiceAssistantResponse(null);
       const normalizedFinal = normalizeSpokenText(trimmed);
@@ -1142,7 +1148,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
       // Send transcription to chat API (same as typing and pressing Enter)
       if (!voiceServerLoopEnabled) {
-        void sendVoiceMessage(trimmed);
+        // In voice mode, send the message. In text mode with mic, append to input.
+        if (isVoiceModeRef.current) {
+          void sendVoiceMessage(trimmed);
+        } else {
+          // Text mode dictation - append transcription to input field
+          setMessage(prev => {
+            const separator = prev.trim() ? ' ' : '';
+            return prev + separator + trimmed;
+          });
+        }
       }
     },
     onPartialTranscription: text => {
@@ -1174,7 +1189,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         earlyCommitRef.current = { text: trimmed, timestamp: Date.now() };
         setVoiceAssistantResponse(null);
-        if (!voiceServerLoopEnabled) {
+        // Only early-commit in voice mode (not text mode dictation)
+        if (!voiceServerLoopEnabled && isVoiceModeRef.current) {
           void sendVoiceMessage(trimmed);
         }
       }, EARLY_ENDPOINT_DEBOUNCE_MS);
@@ -1279,6 +1295,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
   });
 
+  // Keep ref updated with latest speaking duration (for use in callbacks)
+  lastSpeakingDurationMsRef.current = lastSpeakingDurationMs;
+
   const { sendUserText } = useConversationPipeline({
     isVoiceMode,
     serverLoopEnabled: voiceServerLoopEnabled,
@@ -1329,6 +1348,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     clearVoiceCommand,
     setShowReasoningDialog,
     setReasoningText,
+    setDictating,
+    clearDictationCommand,
   } = useVoiceSessionStore.getState();
 
   // Sync recording state (map from useVoiceService states to store states)
@@ -1490,9 +1511,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Direct selector for pending wake word message - ensures re-render when message changes
   const pendingWakeWordMessageDirect = useVoiceSessionStore(
     state => state.sessions[voiceSessionId ?? '']?.pendingWakeWordMessage ?? null
-  );
-  const wakeWordMessageDispatched = useVoiceSessionStore(
-    state => state.sessions[voiceSessionId ?? '']?.wakeWordMessageDispatched ?? false
   );
 
   // Handle stream click trigger from VoiceChatContainer
@@ -2219,9 +2237,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         clearTimeout(lastUserMessageTimerRef.current);
       }
       setLastUserMessage(trimmed);
+      // Use speaking duration with min 3s, max 10s
+      const speakingDuration = lastSpeakingDurationMsRef.current;
+      const displayTimeMs = Math.min(10000, Math.max(3000, speakingDuration + 1000));
       lastUserMessageTimerRef.current = setTimeout(() => {
         setLastUserMessage(null);
-      }, 5000);
+      }, displayTimeMs);
     }
 
     if (!isVoiceMode || !voiceServerLoopEnabled) {
@@ -2266,12 +2287,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!trimmed) return;
     if (!voiceSessionId) return;
 
-    if (wakeWordMessageDispatched && isVoiceMode && voiceServerLoopEnabled) {
-      console.log(
-        `[ChatDialog] Skipping summon dispatch - wake word already handled for session ${voiceSessionId}`
-      );
-      return;
-    }
+    // Note: wakeWordMessageDispatched is used by VoiceChatContainer to skip intro phrase,
+    // NOT to skip the message dispatch. We still need to send the summonMessage here.
 
     // Create a unique key for this session + message combo
     const summonKey = `${voiceSessionId}:${trimmed}`;
@@ -2302,9 +2319,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         clearTimeout(lastUserMessageTimerRef.current);
       }
       setLastUserMessage(trimmed);
+      // Use speaking duration with min 3s, max 10s
+      const speakingDuration = lastSpeakingDurationMsRef.current;
+      const displayTimeMs = Math.min(10000, Math.max(3000, speakingDuration + 1000));
       lastUserMessageTimerRef.current = setTimeout(() => {
         setLastUserMessage(null);
-      }, 5000);
+      }, displayTimeMs);
     }
 
     // Route through WebSocket when voice server loop is enabled (plays filler phrases)
@@ -2338,7 +2358,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     windowed,
     summonMessage,
     voiceSessionId,
-    wakeWordMessageDispatched,
     isVoiceMode,
     voiceServerLoopEnabled,
     isWebSocketConnected,
@@ -2868,6 +2887,58 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     voiceSessionId,
     voiceSessionState.voiceCommand,
     clearVoiceCommand,
+  ]);
+
+  // Dictation mode (text mode mic input - transcription appends to input field)
+  const startDictation = useCallback(async () => {
+    if (recordingState !== 'idle') {
+      return;
+    }
+    try {
+      // Set dictating state but NOT voice mode - transcription will append to input
+      if (voiceSessionId) {
+        setDictating(voiceSessionId, true);
+      }
+      await startRecording();
+    } catch (error) {
+      console.error('❌ Failed to start dictation:', error);
+      if (voiceSessionId) {
+        setDictating(voiceSessionId, false);
+      }
+    }
+  }, [recordingState, voiceSessionId, setDictating, startRecording]);
+
+  const stopDictation = useCallback(async () => {
+    try {
+      if (recordingState === 'recording' || recordingState === 'connecting') {
+        await stopRecording();
+      }
+      if (voiceSessionId) {
+        setDictating(voiceSessionId, false);
+      }
+    } catch (error) {
+      console.error('❌ Failed to stop dictation:', error);
+    } finally {
+      setIdle();
+    }
+  }, [recordingState, voiceSessionId, setDictating, stopRecording, setIdle]);
+
+  // Dictation start/stop requests set by ChatInputPanel via store triggers
+  useEffect(() => {
+    if (!voiceSessionId) return;
+    if (voiceSessionState.dictationCommand === 'start') {
+      void startDictation();
+      clearDictationCommand(voiceSessionId);
+    } else if (voiceSessionState.dictationCommand === 'stop') {
+      void stopDictation();
+      clearDictationCommand(voiceSessionId);
+    }
+  }, [
+    startDictation,
+    stopDictation,
+    voiceSessionId,
+    voiceSessionState.dictationCommand,
+    clearDictationCommand,
   ]);
 
   // Simple mic toggle for windowed mode - currently unused but may be needed later

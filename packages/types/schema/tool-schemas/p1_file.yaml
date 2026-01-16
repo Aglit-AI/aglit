@@ -78,13 +78,13 @@ p1_file:
       # Search specific
       pattern:
         type: string
-        description: "For search - regex pattern for."
+        description: "For search - regex pattern for content search."
       file_pattern:
         type: string
-        description: "For search - glob pattern for."
+        description: "For search - glob pattern for file name search."
       path:
         type: string
-        description: "For search - directory to search."
+        description: "For search - directory to search. IMPORTANT: If not specified, defaults to the terminal session's working directory (often the session folder, NOT your project). Always specify the full path to search your project (e.g., '/Users/me/Projects/myapp')."
       glob:
         type: string
         description: "For search - glob filter."
@@ -107,6 +107,9 @@ p1_file:
       windowId:
         type: string
         description: "Terminal session for path resolution."
+      open_in_ide:
+        type: boolean
+        description: "For view/write/update - open file in user's IDE at the relevant line."
     required: [ action ]
     additionalProperties: false
   outputSchema:
@@ -173,6 +176,10 @@ p1_file:
         type: string
         enum: [ content, file ]
         description: "For search - content or file."
+      # IDE open output
+      openedInIDE:
+        type: string
+        description: "For view/write/update - IDE that opened the file (e.g., 'vscode', 'cursor')."
     required: [ success, action ]
     additionalProperties: false
 

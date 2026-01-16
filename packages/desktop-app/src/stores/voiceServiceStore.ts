@@ -5,6 +5,10 @@
  * All voice functionality (wake word detection, transcription, TTS)
  * flows through this single connection.
  *
+ * Architecture:
+ * - Main window: Owns the WebSocket, forwards events to overlay via IPC
+ * - Overlay window: IPC bridge mode - no WebSocket, receives events via IPC
+ *
  * Routing logic:
  * 1. Wake word detected → find matching agent(s)
  * 2. If multiple agents match → route to frontmost window's agent
@@ -20,6 +24,45 @@ import { encryptBinary, decryptBinary, isE2EEncryptionReady } from '../utils/req
 // Re-export types for consumers
 export type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
 import type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
+
+// ─── IPC Bridge Mode Detection ───────────────────────────────────────────────
+// Overlay windows use IPC bridge mode instead of creating their own WebSocket.
+// This ensures only the main window owns the single WebSocket connection.
+
+interface AvatarOverlayAPI {
+  onSessionEvent: (callback: (event: { type: string; payload: unknown }) => void) => () => void;
+  startVoiceInput: () => void;
+  stopVoiceInput: () => void;
+  getSessionId: () => string | null;
+  getAgentId: () => string | null;
+  sendMessage: (message: string) => void;
+}
+
+const isOverlayWindow =
+  typeof window !== 'undefined' &&
+  Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
+
+function getAvatarOverlayAPI(): AvatarOverlayAPI | null {
+  if (typeof window === 'undefined') return null;
+  return (window as { avatarOverlayAPI?: AvatarOverlayAPI }).avatarOverlayAPI ?? null;
+}
+
+// Main window's electronAPI for forwarding events to overlay
+interface ElectronAvatarModeAPI {
+  forwardSessionEvent: (
+    sessionIdOrAgentId: string,
+    eventType: string,
+    payload: unknown,
+    isAgentId?: boolean
+  ) => void;
+}
+
+function getElectronAvatarModeAPI(): ElectronAvatarModeAPI | null {
+  if (typeof window === 'undefined') return null;
+  const electronAPI = (window as { electronAPI?: { avatarMode?: ElectronAvatarModeAPI } })
+    .electronAPI;
+  return electronAPI?.avatarMode ?? null;
+}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -84,6 +127,7 @@ interface VoiceServiceState {
   audioLevel: number;
   isSpeaking: boolean;
   isTTSPlaying: boolean;
+  lastSpeakingDurationMs: number; // Duration of last speech segment (vad_start to vad_end)
 
   // Current active session (which agent is handling commands)
   activeAgentId: string | null;
@@ -136,10 +180,12 @@ interface VoiceServiceState {
   _ttsNoiseFloor: number;
   _bargeInSent: boolean;
   _bargeInSpeechStart: number | null;
+  _vadStartTimestamp: number | null; // Track when speech started for duration calculation
   _handleVoiceEvent: (msg: VoiceEvent) => void;
   _pendingTextMessages: PendingTextMessage[];
   _hasConfigAck: boolean;
   _lastWakeWordEvent: { text: string; timestamp: number } | null;
+  _ipcUnsubscribe: (() => void) | null; // IPC event listener cleanup for overlay mode
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -351,6 +397,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     audioLevel: 0,
     isSpeaking: false,
     isTTSPlaying: false,
+    lastSpeakingDurationMs: 0,
     activeAgentId: null,
     activeSessionId: null,
     subscriptions: new Map(),
@@ -378,14 +425,74 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     _ttsNoiseFloor: 0,
     _bargeInSent: false,
     _bargeInSpeechStart: null,
+    _vadStartTimestamp: null,
     _pendingTextMessages: [],
     _hasConfigAck: false,
     _lastWakeWordEvent: null,
+    _ipcUnsubscribe: null,
 
     // ─── Actions ──────────────────────────────────────────────────────────────
 
     connect: async () => {
       const state = get();
+
+      // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
+      // In overlay window, skip WebSocket creation and set up IPC listener instead.
+      // Voice events come from main window via IPC.
+      if (isOverlayWindow) {
+        if (state.connectionState === 'connected') {
+          console.log('🎤 [VoiceService] IPC bridge already connected');
+          return;
+        }
+
+        console.log('🎤 [VoiceService] Connecting in IPC bridge mode (overlay window)');
+        set({ connectionState: 'connecting' });
+
+        const overlayAPI = getAvatarOverlayAPI();
+        if (!overlayAPI) {
+          console.error('🎤 [VoiceService] Overlay API not available');
+          set({ connectionState: 'error', error: 'Overlay API not available' });
+          return;
+        }
+
+        // Set up IPC listener for voice events from main window
+        const unsubscribe = overlayAPI.onSessionEvent(event => {
+          if (event.type === 'voice-event') {
+            get()._handleVoiceEvent(event.payload as VoiceEvent);
+          } else if (event.type === 'voice-audio') {
+            // TTS audio data from main window (base64 encoded for IPC transfer)
+            const payload = event.payload as { base64: string; byteLength: number };
+            try {
+              // Decode base64 to ArrayBuffer
+              const binaryString = atob(payload.base64);
+              const bytes = new Uint8Array(binaryString.length);
+              for (let i = 0; i < binaryString.length; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+              }
+              const audioData = bytes.buffer;
+
+              const currentState = get();
+              if (currentState.activeAgentId) {
+                const sub = currentState.subscriptions.get(currentState.activeAgentId);
+                sub?.onTTSAudio?.(audioData);
+              }
+            } catch (err) {
+              console.error('🎤 [VoiceService] Failed to decode TTS audio:', err);
+            }
+          }
+        });
+
+        set({
+          connectionState: 'connected',
+          _ipcUnsubscribe: unsubscribe,
+          _hasConfigAck: true, // IPC mode doesn't need config ack
+        });
+
+        console.log('🎤 [VoiceService] IPC bridge connected');
+        return;
+      }
+
+      // ─── WebSocket Mode (Main Window) ───────────────────────────────────────
       if (state._ws?.readyState === WebSocket.OPEN) {
         console.log('🎤 [VoiceService] Already connected');
         return;
@@ -493,6 +600,23 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                 } catch (err) {
                   console.error('❌ [VoiceService] Failed to decrypt audio:', err);
                   return;
+                }
+              }
+
+              // Forward TTS audio to overlay via IPC (main window only)
+              const latestState = get();
+              if (!isOverlayWindow && latestState.activeSessionId) {
+                const avatarModeAPI = getElectronAvatarModeAPI();
+                if (avatarModeAPI) {
+                  // Convert ArrayBuffer to base64 for IPC transfer
+                  const uint8Array = new Uint8Array(audioData);
+                  const base64 = btoa(String.fromCharCode(...uint8Array));
+                  avatarModeAPI.forwardSessionEvent(
+                    latestState.activeSessionId,
+                    'voice-audio',
+                    { base64, byteLength: audioData.byteLength },
+                    false
+                  );
                 }
               }
 
@@ -607,6 +731,19 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         clearTimeout(state._reconnectTimeout);
       }
 
+      // IPC bridge mode cleanup
+      if (state._ipcUnsubscribe) {
+        state._ipcUnsubscribe();
+        set({
+          _ipcUnsubscribe: null,
+          connectionState: 'disconnected',
+          _hasConfigAck: false,
+        });
+        console.log('🎤 [VoiceService] IPC bridge disconnected');
+        return;
+      }
+
+      // WebSocket mode cleanup
       if (state._ws) {
         state._ws.close();
       }
@@ -624,12 +761,28 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     },
 
     startCapture: async (deviceId?: string) => {
+      console.log('🎤 [VoiceService] startCapture called, isOverlayWindow:', isOverlayWindow);
       const state = get();
       if (state.isCapturing) {
         console.log('🎤 [VoiceService] Already capturing');
         return;
       }
 
+      // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
+      // In overlay, send command to main window instead of capturing locally.
+      if (isOverlayWindow) {
+        const overlayAPI = getAvatarOverlayAPI();
+        if (overlayAPI) {
+          console.log('🎤 [VoiceService] Sending start capture command via IPC');
+          overlayAPI.startVoiceInput();
+          set({ isCapturing: true });
+        } else {
+          console.error('🎤 [VoiceService] Overlay API not available for capture');
+        }
+        return;
+      }
+
+      // ─── WebSocket Mode (Main Window) ───────────────────────────────────────
       // Prevent duplicate capture attempts when startCapture() is called multiple times
       // before the first call completes (race condition)
       if (state._captureInProgress) {
@@ -818,6 +971,18 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       const state = get();
       console.log('🎤 [VoiceService] Stopping audio capture');
 
+      // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
+      if (isOverlayWindow) {
+        const overlayAPI = getAvatarOverlayAPI();
+        if (overlayAPI) {
+          console.log('🎤 [VoiceService] Sending stop capture command via IPC');
+          overlayAPI.stopVoiceInput();
+        }
+        set({ isCapturing: false, audioLevel: 0 });
+        return;
+      }
+
+      // ─── WebSocket Mode (Main Window) ───────────────────────────────────────
       if (state._animationFrame) {
         cancelAnimationFrame(state._animationFrame);
       }
@@ -908,7 +1073,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     },
 
     setActiveAgent: (agentId: string, sessionId: string) => {
-      console.log('🎤 [VoiceService] Setting active agent:', agentId);
+      console.log('🎤 [VoiceService] Setting active agent:', agentId, sessionId);
       set({ activeAgentId: agentId, activeSessionId: sessionId });
 
       // Update WebSocket config for this agent
@@ -927,6 +1092,21 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     },
 
     sendTextMessage: (text: string, agentId: string, sessionId: string) => {
+      // In overlay mode, forward message to main window via IPC
+      if (isOverlayWindow) {
+        const overlayAPI = getAvatarOverlayAPI();
+        if (overlayAPI) {
+          console.log('🎤 [VoiceService] Sending text via IPC (overlay mode)', {
+            sessionId,
+            agentId,
+          });
+          overlayAPI.sendMessage(text);
+          return;
+        }
+        console.warn('🎤 [VoiceService] Overlay API not available for sendTextMessage');
+        return;
+      }
+
       const state = get();
       const ws = state._ws;
       if (!ws || ws.readyState !== WebSocket.OPEN || !state._hasConfigAck) {
@@ -1105,14 +1285,29 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     _handleVoiceEvent: (msg: VoiceEvent) => {
       const state = get();
 
+      // ─── Forward Voice Events to Overlay (Main Window Only) ─────────────────
+      // When in main window, forward voice events to overlay via IPC.
+      // This enables the overlay to receive transcriptions, VAD events, etc.
+      if (!isOverlayWindow && state.activeSessionId) {
+        const avatarModeAPI = getElectronAvatarModeAPI();
+        if (avatarModeAPI) {
+          // Forward event to overlay by sessionId
+          avatarModeAPI.forwardSessionEvent(state.activeSessionId, 'voice-event', msg, false);
+        }
+      }
+
       switch (msg.type) {
         case 'vad_start':
-          set({ isSpeaking: true });
+          set({ isSpeaking: true, _vadStartTimestamp: msg.timestamp ?? Date.now() });
           break;
 
-        case 'vad_end':
-          set({ isSpeaking: false });
+        case 'vad_end': {
+          const vadStart = state._vadStartTimestamp;
+          const vadEnd = msg.timestamp ?? Date.now();
+          const durationMs = vadStart ? vadEnd - vadStart : 0;
+          set({ isSpeaking: false, lastSpeakingDurationMs: durationMs, _vadStartTimestamp: null });
           break;
+        }
 
         case 'wake_word_detected': {
           // Broadcast wake_word_detected to ALL subscriptions

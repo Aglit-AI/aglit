@@ -11,7 +11,11 @@ import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/ses
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { stripPastedTags } from '../PastedContentInput';
 import { resolveToolExecutionKey } from '../toolIdentifiers';
-import { resolveToolDisplayName } from '../utils/toolDisplay';
+import {
+  resolveToolAppIcon,
+  resolveToolDisplayName,
+  resolveToolOperationLabel,
+} from '../utils/toolDisplay';
 
 // ==================== Inline Helpers ====================
 
@@ -438,19 +442,35 @@ export const MessageItem = memo(function MessageItem({
           {toolDisplayList.length > 0 && (
             <div
               ref={toolScrollContainerRef}
-              className="mt-3 flex items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
+              className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
             >
               {toolDisplayList.map((tool, toolIdx) => {
                 const normalizedToolId = tool.toolId || tool.toolName || 'unknown_tool';
-                const toolReason = String(resolveToolDisplayName(tool) || normalizedToolId);
+                const displayName = String(resolveToolDisplayName(tool) || normalizedToolId);
+                const operationLabel = resolveToolOperationLabel(tool);
+                // Format as "DisplayName: Action" if action exists, otherwise just displayName
+                const toolLabel = operationLabel
+                  ? `${displayName}: ${operationLabel}`
+                  : displayName;
+                const toolIcon = resolveToolAppIcon(tool);
                 return (
                   <button
                     key={`${tool.toolUseId || tool.id || normalizedToolId}-${toolIdx}`}
                     onClick={() => onToolBadgeClick?.(tool)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition hover:border-sky-500/60 hover:text-sky-100"
+                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition hover:border-sky-500/60 hover:text-sky-100"
                   >
+                    {toolIcon && (
+                      <img
+                        src={toolIcon}
+                        alt=""
+                        className="w-3.5 h-3.5 shrink-0 rounded-sm object-contain"
+                        onError={e => {
+                          (e.target as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    )}
                     <span className="font-medium">
-                      {toolReason.length > 28 ? `${toolReason.slice(0, 25)}…` : toolReason}
+                      {toolLabel.length > 32 ? `${toolLabel.slice(0, 29)}…` : toolLabel}
                     </span>
                   </button>
                 );

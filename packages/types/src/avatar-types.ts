@@ -35,6 +35,7 @@ export type AvatarAnimation =
   | 'arm_stretching'
   | 'neck_stretching'
   | 'thinking'
+  | 'dance'
   | 'celebrate'
   | 'listening'
   | 'typing'
@@ -61,6 +62,7 @@ export const DEFAULT_AVATAR_ACTIONS: ReadonlyArray<AvatarAnimation> = [
   'arm_stretching',
   'neck_stretching',
   'thinking',
+  'dance',
   'celebrate',
   'listening',
   'typing',

@@ -3,13 +3,14 @@ import { container, singleton } from 'tsyringe';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { ChangeDirectoryTool } from './change-directory-tool';
 import { CloseTerminalTool } from './close-terminal';
 import { OpenTerminalTool } from './open-terminal';
 import { TypeTool } from './type-tool';
 import { ViewTerminalTool } from './view-terminal';
 import { TERMINAL_SESSION_TOOL_ID } from './terminal-tool-utils';
 
-type TerminalSessionAction = 'open' | 'type' | 'list' | 'close';
+type TerminalSessionAction = 'open' | 'type' | 'list' | 'close' | 'change_directory';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected terminal session action: ${x}`);
@@ -20,6 +21,7 @@ export class TerminalSessionTool {
   private readonly typeTool = new TypeTool();
   private readonly viewTool = new ViewTerminalTool();
   private readonly closeTool = new CloseTerminalTool();
+  private readonly changeDirectoryTool = new ChangeDirectoryTool();
 
   get id(): string {
     return 'p1_terminal';
@@ -42,11 +44,13 @@ export class TerminalSessionTool {
   }
 
   get inputSchema(): ExtendedJSONSchema {
-    return getToolSchema(TERMINAL_SESSION_TOOL_ID)?.inputSchema ?? {
-      type: 'object',
-      properties: {},
-      required: [],
-    };
+    return (
+      getToolSchema(TERMINAL_SESSION_TOOL_ID)?.inputSchema ?? {
+        type: 'object',
+        properties: {},
+        required: [],
+      }
+    );
   }
 
   get outputSchema(): ExtendedJSONSchema | undefined {
@@ -58,8 +62,15 @@ export class TerminalSessionTool {
       throw new Error('Arguments must be an object.');
     }
     const action = args.action as TerminalSessionAction | undefined;
-    if (!action || !['open', 'type', 'list', 'close'].includes(action)) {
-      throw new Error('action must be one of: open, type, list, close.');
+    if (!action || !['open', 'type', 'list', 'close', 'change_directory'].includes(action)) {
+      throw new Error('action must be one of: open, type, list, close, change_directory.');
+    }
+    if (action === 'change_directory') {
+      if (typeof args.path !== 'string' || args.path.length === 0) {
+        throw new Error(
+          'path is required and must be a non-empty string for change_directory action.'
+        );
+      }
     }
     if (action === 'type') {
       if (typeof args.text !== 'string' || args.text.length === 0) {
@@ -69,7 +80,11 @@ export class TerminalSessionTool {
         throw new Error('submit_command must be a boolean for type action.');
       }
     }
-    if (args.windowId !== undefined && typeof args.windowId !== 'string' && typeof args.windowId !== 'number') {
+    if (
+      args.windowId !== undefined &&
+      typeof args.windowId !== 'string' &&
+      typeof args.windowId !== 'number'
+    ) {
       throw new Error('windowId must be a string or number when provided.');
     }
     if (
@@ -114,6 +129,9 @@ export class TerminalSessionTool {
       }
       case 'close':
         result = await this.closeTool.execute(terminalService, rest, context);
+        break;
+      case 'change_directory':
+        result = await this.changeDirectoryTool.execute(terminalService, rest, context);
         break;
       default:
         assertNever(action);

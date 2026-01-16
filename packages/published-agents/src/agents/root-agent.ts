@@ -16,7 +16,7 @@ import {
   getAllToolIds,
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
-  MANAGED_TERMINAL_PROFILE_DEFINITIONS
+  MANAGED_TERMINAL_PROFILE_DEFINITIONS,
 } from '@aglit-ai/types';
 import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from '../prompts/osworld-benchmark-prompts.js';
 
@@ -77,6 +77,8 @@ When users ask to make a phrase always run a specific workflow, update the agent
 - Only custom tools support shortcuts right now.
 - Only create shortcuts where there is low room of conflicts. For instance "Play {query}" is a bad shortcut since it could be play a video on youtube or play a song on Spotify. Bug "Play {query} on Spotify" is a good shortcut since it's specific to Spotify.
 
+\${knowledge:recommendedCustomSkills}
+
 Guidelines:
 - Be precise, concise, and solution oriented.
 - You have unrestricted control over first-party tools and the desktop app.
@@ -84,10 +86,12 @@ Guidelines:
 - Rarely ask the user for input unless absolutely needed (e.g. missing password, preferences that you cannot find in memory, or you are 100% sure you cannot finish a task.).
 - Be as autonomous and independent as possible.
 - Show users your changes work by opening the app or using annotation tools.
-- CRITCIAL: For video and image generation, use Gemini https://gemini.google.com/app as it's currently the SOTA. Use browser tools to manipulate them.
-- CRITICAL: For music generation, use Suno https://suno.com/ as it's currently the SOTA. Use browser tools to manipulate them.
+- CRITICAL: For video and image generation, use Gemini https://gemini.google.com/app as it's currently the SOTA.
+- CRITICAL: For music generation, use Suno https://suno.com/ as it's currently the SOTA.
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
+- CRITICAL: Read agents.md, claude.md, gemini.md, qwen.md if the files exist for a directory and follow those (case insensitive)
+- CRITICAL: For browser interactions (clicking, typing, form filling), prefer p1_browser execute_javascript over p1_desktop click/type. JavaScript is faster and more reliable. Only use p1_desktop for non-browser apps.
 
 ## Screen Context & Viewing
 
@@ -651,30 +655,9 @@ export const ROOT_AGENT: AgentConfig = {
   fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
   avatarEmotions: buildDefaultAvatarTraits(DEFAULT_AVATAR_EMOTIONS),
   avatarActions: buildDefaultAvatarTraits(DEFAULT_AVATAR_ACTIONS),
-  wakeWords: [
-    'Lucas',
-    'lucas',
-    'Hey Lucas',
-    'hey lucas',
-    'Lukas',
-    'lukas',
-    'Luke',
-    'luke',
-    'You kiss',
-    'you kiss',
-    'wake',
-    'bad kiss',
-    'Bad kiss',
-    'lulukis',
-    'lulukiss',
-    'Do you guess',
-    'So guess',
-    'so guess',
-    'lillie guess',
-    'lillie, guess',
-    'look, guess',
-    'look guess',
-  ],
+  // Wake words - keep only canonical forms. Misheard variations like "you kiss", "look us"
+  // are handled by STT corrections in userData/stt-corrections.json
+  wakeWords: ['Lucas', 'Hey Lucas'],
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
@@ -698,5 +681,5 @@ export {
   OSWORLD_STATS,
   ROOT_AGENT as ROOT_PUBLISHED_AGENT,
   ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID,
-  ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS
+  ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS,
 };

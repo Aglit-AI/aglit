@@ -3,6 +3,11 @@ import React, { useMemo, useState } from 'react';
 import type { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { AlertTriangle, Loader2, Wrench } from 'lucide-react';
 
+import {
+  computeNormalizedAnnotationBox,
+  extractAnnotationMetadata,
+} from '../../../utils/annotationMetadata';
+import { SecureImage } from '../../shared/SecureMedia';
 import { canonicalizeToolIdentifier } from '../toolIdentifiers';
 import { flattenStructuredData } from '../utils/flattenStructuredData';
 import { doesExecutionMatchPendingApproval } from '../utils/toolDisplay';
@@ -14,9 +19,11 @@ import type {
   GetToolResultText,
   RenderToolContentBlocks,
 } from './textToolHelpers';
-import { isBrowserToolExecution, resolveFormattedToolReason, resolveToolId } from './textToolHelpers';
-import { computeNormalizedAnnotationBox, extractAnnotationMetadata } from '../../../utils/annotationMetadata';
-import { SecureImage } from '../../shared/SecureMedia';
+import {
+  isBrowserToolExecution,
+  resolveFormattedToolReason,
+  resolveToolId,
+} from './textToolHelpers';
 
 interface ToolItemProps {
   execution: ToolExecutionRecord;
@@ -63,14 +70,35 @@ export const ToolItem: React.FC<ToolItemProps> = ({
   const rawArgs = execution.arguments as Record<string, unknown> | undefined;
   const normalizedId = canonicalizeToolIdentifier(execution.toolName || '');
   const action = (rawArgs?.action as string | undefined) || (execution.metadata as any)?.action;
-  const speakText =
+
+  // For p1_avatar speak: get cleaned text from result (backend already strips markers)
+  // or strip markers from raw text if result not available
+  const stripNamespaceMarkers = (text: string): string => {
+    if (!text || !text.includes('${')) return text;
+    return text
+      .replace(
+        /\$\{(?:action|emotion|knowledge):[\w]+(?::[^}|]+)?(?:\s*\|\|\s*['"][^'"]+['"])?\}\s*/gi,
+        ''
+      )
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  };
+
+  const rawSpeakText =
     normalizedId === 'p1_avatar' && action === 'speak' && typeof rawArgs?.text === 'string'
       ? rawArgs.text
       : null;
+  // Prefer cleaned text from result, fallback to stripping markers from raw text
+  const resultText = (execution.result as any)?.text;
+  const speakText = rawSpeakText
+    ? typeof resultText === 'string' && resultText.trim()
+      ? resultText
+      : stripNamespaceMarkers(rawSpeakText)
+    : null;
   const isAvatarSpeak = Boolean(speakText && speakText.trim().length > 0);
   const rawToolName =
     isAvatarSpeak && speakText
-      ? `“${speakText.trim()}”`
+      ? `"${speakText.trim()}"`
       : execution.displayName || execution.toolName || 'Unnamed tool';
   const displayToolName = rawToolName.length > 28 ? `${rawToolName.slice(0, 28)}…` : rawToolName;
   const hasDetailedArgs = useMemo(() => {
@@ -122,6 +150,17 @@ export const ToolItem: React.FC<ToolItemProps> = ({
     if (rawExpandedPayload === null || rawExpandedPayload === undefined) return null;
     if (typeof rawExpandedPayload === 'string') return rawExpandedPayload;
     try {
+      // For speak tools, filter out verbose fields (phonemes, audioPath) for cleaner display
+      const toolId = resolveToolId(execution);
+      const toolAction = (execution.arguments as Record<string, unknown> | undefined)?.action;
+      const isSpeakTool =
+        (toolId === 'p1_avatar' && toolAction === 'speak') ||
+        toolId === 'p1_system_speak' ||
+        (toolId === 'p1_system' && toolAction === 'speak');
+      if (isSpeakTool && typeof rawExpandedPayload === 'object') {
+        const { phonemes, audioPath, ...rest } = rawExpandedPayload as Record<string, unknown>;
+        return JSON.stringify(rest, null, 2);
+      }
       return JSON.stringify(rawExpandedPayload, null, 2);
     } catch {
       return String(rawExpandedPayload);
@@ -356,7 +395,11 @@ export const ToolItem: React.FC<ToolItemProps> = ({
         )}
       </div>
 
-      {formattedToolReason && !inDialog && (
+      {isAvatarSpeak && speakText && !inDialog ? (
+        <div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2">
+          <p className="whitespace-pre-wrap text-sm text-slate-200 leading-relaxed">{speakText}</p>
+        </div>
+      ) : formattedToolReason && !inDialog ? (
         <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
           <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-200">
             Reason (required)
@@ -365,7 +408,7 @@ export const ToolItem: React.FC<ToolItemProps> = ({
             {formattedToolReason}
           </p>
         </div>
-      )}
+      ) : null}
 
       <div className="mt-3 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
         <div className="text-[11px] uppercase tracking-wide text-slate-400 mb-2">Arguments</div>

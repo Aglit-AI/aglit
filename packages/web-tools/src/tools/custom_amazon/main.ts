@@ -47,7 +47,14 @@ type NormalizedInput = AmazonToolInput & {
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as AmazonAction;
-  const allowed: AmazonAction[] = ['open', 'search'];
+  const allowed: AmazonAction[] = [
+    'open',
+    'search',
+    'view_cart',
+    'track_orders',
+    'view_deals',
+    'view_lists',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -121,11 +128,28 @@ const buildSearchUrl = (query: string): string => {
   return url.toString();
 };
 
+const ACTION_URLS: Record<string, string> = {
+  open: BASE_URL,
+  view_cart: `${BASE_URL}/gp/cart/view.html`,
+  track_orders: `${BASE_URL}/gp/your-account/order-history`,
+  view_deals: `${BASE_URL}/deals`,
+  view_lists: `${BASE_URL}/hz/wishlist/ls`,
+};
+
+const ACTION_REASONS: Record<string, string> = {
+  open: 'Open Amazon',
+  search: 'Search Amazon',
+  view_cart: 'View Amazon cart',
+  track_orders: 'Track Amazon orders',
+  view_deals: 'View Amazon deals',
+  view_lists: 'View Amazon wishlists',
+};
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  let targetUrl = BASE_URL;
+  let targetUrl = ACTION_URLS[input.action] || BASE_URL;
   if (input.action === 'search') {
     if (!input.query) {
       throw new Error('query is required for search action.');
@@ -133,7 +157,8 @@ const run = async () => {
     targetUrl = buildSearchUrl(input.query);
   }
 
-  const nav = await navigateTo(targetUrl, input, 'Open Amazon');
+  const reason = ACTION_REASONS[input.action] || 'Open Amazon';
+  const nav = await navigateTo(targetUrl, input, reason);
 
   if (input.waitMs) {
     await sleep(input.waitMs);

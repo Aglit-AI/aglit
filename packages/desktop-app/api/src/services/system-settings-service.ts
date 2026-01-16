@@ -46,6 +46,11 @@ export interface SystemSettings {
    */
   wakeWordSummonEnabled?: boolean;
   /**
+   * Mode for wake word summon - 'voice' opens voice chat, 'text' opens text chat.
+   * Default: 'voice'
+   */
+  wakeWordSummonMode?: 'voice' | 'text';
+  /**
    * When enabled, interactive learning UI captures voice annotations.
    * Default: false
    */
@@ -347,6 +352,11 @@ export class SystemSettingsService {
     if ('wakeWordSummonEnabled' in updates) {
       const val = updates.wakeWordSummonEnabled;
       result.wakeWordSummonEnabled = typeof val === 'boolean' ? val : undefined;
+    }
+
+    if ('wakeWordSummonMode' in updates) {
+      const val = updates.wakeWordSummonMode;
+      result.wakeWordSummonMode = val === 'voice' || val === 'text' ? val : undefined;
     }
 
     if ('proactiveAgentModeEnabled' in updates) {

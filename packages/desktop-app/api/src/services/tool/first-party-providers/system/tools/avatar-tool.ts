@@ -329,6 +329,7 @@ type AvatarAnimation =
   | 'arm_stretching'
   | 'neck_stretching'
   | 'thinking'
+  | 'dance'
   | 'celebrate'
   | 'listening'
   | 'typing'

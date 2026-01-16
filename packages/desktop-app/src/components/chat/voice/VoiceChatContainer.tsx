@@ -1,4 +1,5 @@
 import type { SpeakerSegment } from '@/hooks/useAudioRecorder';
+import { useAuth } from '@/hooks/useAuth';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
 import { useAgentStore } from '@/stores/agentStore';
@@ -27,7 +28,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
-import { stripPhonemeSyntax } from '../utils/ttsTextUtils';
+import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
 import { ThoughtBubble } from './ThoughtBubble';
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
@@ -327,9 +328,26 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     () => agent?.introductionPhrases ?? [],
     [agent?.introductionPhrases]
   );
+  const fillerPhrases = useMemo(
+    () => agentFromStore?.fillerPhrases ?? [],
+    [agentFromStore?.fillerPhrases]
+  );
   // Voice mode doesn't show example phrases - they're only shown in chat mode
   // This is intentionally empty to match desktop app behavior
   const suggestedFollowUps: string[] = [];
+
+  // Get user info for variable substitution in dialog text
+  const { user } = useAuth();
+  const userInfoForSubstitution = useMemo(
+    (): UserInfoForSubstitution => ({
+      firstName: user?.firstName,
+      lastName: user?.lastName,
+      name:
+        user?.firstName && user?.lastName ? `${user.firstName} ${user.lastName}` : user?.firstName,
+      email: user?.email,
+    }),
+    [user?.firstName, user?.lastName, user?.email]
+  );
 
   // Read session data from sessionConversationStore
   const getConversation = useSessionConversationStore(state => state.getConversation);
@@ -372,7 +390,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [voiceSessionId]);
 
   // Play speak tool audio (non-UI) and push phoneme schedule to the store
+  // Only run in main window - overlay window should not play TTS from tool executions
+  // (the main window handles playback, overlay just shows the avatar)
   useEffect(() => {
+    // Skip in overlay window to prevent duplicate audio playback
+    const isOverlay = typeof window !== 'undefined' && !!(window as any).avatarOverlayAPI;
+    if (isOverlay) return;
+
     if (!voiceSessionId || !onPlayTTS) return;
     const executions = conversation?.toolExecutions ?? [];
     if (executions.length === 0) {
@@ -593,7 +617,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Single effect that processes the queue sequentially with priority ordering
   // IMPORTANT: onPlayTTS is in dependencies so effect re-runs when TTS becomes available
   // This ensures queued intro phrases are processed once useAudioRecorder initializes
+  // Only run in main window - overlay receives TTS via WebSocket streaming
   useEffect(() => {
+    // Skip in overlay window to prevent duplicate TTS playback
+    const isOverlay = typeof window !== 'undefined' && !!(window as any).avatarOverlayAPI;
+    if (isOverlay) return;
+
     const playTTS = onPlayTTS; // Use prop directly for the availability check
     console.log(
       `[SpeechQueue] Check: queue=${speechQueue.length} processing=${isProcessingSpeechRef.current} agentId=${!!agentId} playTTS=${!!playTTS}`
@@ -841,17 +870,19 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     return 'Tool approval pending.';
   }, [showApprovalActions, effectivePendingApproval]);
 
-  // Dialog displays: approval text, queue dialog text, tool reason, voice response, streaming text, or empty
+  // Dialog displays: approval text, tool reason, queue dialog text, voice response, streaming text, or empty
   // Use multiple fallbacks to ensure dialog shows something when content is available
+  // currentToolReason takes priority over dialogText since it reflects what the agent is CURRENTLY doing
+  // (dialogText is what was last spoken, which may be stale during tool execution)
   // Strip phoneme syntax (e.g., [Aglit](/ˈæɡlɪt/)) for clean display
   const rawDialogText =
     approvalDialogText ||
-    dialogText ||
     currentToolReason ||
+    dialogText ||
     effectiveVoiceAssistantResponse ||
     streamingText ||
     '';
-  const displayDialogText = stripPhonemeSyntax(rawDialogText);
+  const displayDialogText = stripAllTTSFormatting(rawDialogText, userInfoForSubstitution);
   const [dialogHasOverflow, setDialogHasOverflow] = useState(false);
   const [dialogCanScrollUp, setDialogCanScrollUp] = useState(false);
   const [dialogCanScrollDown, setDialogCanScrollDown] = useState(false);
@@ -1044,7 +1075,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Uses module-level Map to track across HMR and component remounts
   // Uses mountId to ensure each new dialog open gets a fresh intro opportunity
   // Always triggers via tool call - uses agent phrases if available, otherwise default
+  // Only run in main window - overlay receives TTS via WebSocket streaming
   useEffect(() => {
+    // Skip in overlay window to prevent duplicate TTS calls
+    const isOverlay = typeof window !== 'undefined' && !!(window as any).avatarOverlayAPI;
+    if (isOverlay) return;
+
     const mountId = mountIdRef.current;
     const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId, mountId) : false;
     const skipIntro = Boolean(
@@ -1165,24 +1201,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Queue quick acknowledgment when loading starts (user submitted text)
   // This provides immediate audio feedback while waiting for LLM response
-  // Filler phrases to buy time while waiting for LLM response
-  // Keep these natural and conversational - avoid robotic phrases
   // Initialize with current effectiveIsLoading to avoid false transition detection on mount
   const wasLoadingRef = useRef(effectiveIsLoading);
-  const SHORT_FILLERS = [
-    'Hmm, let me think...',
-    'Okay, one moment...',
-    'Alright, let me check...',
-    'Sure, give me a sec...',
-    'Let me see...',
-  ];
-  const LONGER_FILLERS = [
-    'Okay, give me just a moment to think about that...',
-    'Let me look into that for you...',
-    'Hmm, let me figure this out...',
-    'Alright, working on it...',
-    'One moment while I check...',
-  ];
   useEffect(() => {
     // Skip client-side filler in server-loop mode - server handles fillers
     if (disableSpeechQueue) {
@@ -1202,16 +1222,21 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       if (suppressionActive) {
         // Reset so future turns get fillers again
         fillerSuppressionUntilRef.current = 0;
-      } else {
-        // Prefer short fillers for immediate feedback (70% chance)
-        const useShort = Math.random() < 0.7;
-        const pool = useShort ? SHORT_FILLERS : LONGER_FILLERS;
-        const ack = pool[Math.floor(Math.random() * pool.length)];
+      } else if (fillerPhrases.length > 0) {
+        // Use agent's configured filler phrases
+        const ack = fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
         queueSpeech(ack, 'ack');
       }
     }
     wasLoadingRef.current = effectiveIsLoading;
-  }, [effectiveIsLoading, isPlayingIntro, effectiveIsTTSPlaying, queueSpeech, disableSpeechQueue]);
+  }, [
+    effectiveIsLoading,
+    isPlayingIntro,
+    effectiveIsTTSPlaying,
+    queueSpeech,
+    disableSpeechQueue,
+    fillerPhrases,
+  ]);
 
   // Server loop mode filler trigger - fires when user message is added to queue
   // In server loop mode, isLoading may not toggle since session is invoked server-side

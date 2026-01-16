@@ -74,55 +74,49 @@ export function setupProactiveLearningHandlers(): void {
     }
   );
 
-  ipcMain.handle(
-    'proactive-learning:open-json',
-    async (_event, args?: { jsonPath?: string }) => {
-      if (!args?.jsonPath) {
-        return { success: false, error: 'jsonPath required' };
-      }
-      const jsonPath = expandHomeDir(args.jsonPath);
-      try {
-        await new Promise<void>((resolve, reject) => {
-          execFile('open', ['-a', 'TextEdit', jsonPath], error => {
-            if (error) {
-              reject(error);
-              return;
-            }
-            resolve();
-          });
+  ipcMain.handle('proactive-learning:open-json', async (_event, args?: { jsonPath?: string }) => {
+    if (!args?.jsonPath) {
+      return { success: false, error: 'jsonPath required' };
+    }
+    const jsonPath = expandHomeDir(args.jsonPath);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        execFile('open', ['-a', 'TextEdit', jsonPath], error => {
+          if (error) {
+            reject(error);
+            return;
+          }
+          resolve();
         });
-      } catch {
-        const result = await shell.openPath(jsonPath);
-        if (result) {
-          return { success: false, error: result };
-        }
+      });
+    } catch {
+      const result = await shell.openPath(jsonPath);
+      if (result) {
+        return { success: false, error: result };
       }
-      return { success: true };
     }
-  );
+    return { success: true };
+  });
 
-  ipcMain.handle(
-    'proactive-learning:get-frame',
-    (_event, args?: { jsonPath?: string }) => {
-      if (!args?.jsonPath) {
-        return { success: false, error: 'jsonPath required' };
-      }
-      const jsonPath = expandHomeDir(args.jsonPath);
-      if (!fs.existsSync(jsonPath)) {
-        return { success: false, error: 'Frame not found' };
-      }
-      try {
-        const raw = fs.readFileSync(jsonPath, 'utf8');
-        const payload = JSON.parse(raw);
-        return { success: true, data: payload };
-      } catch (error) {
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : 'Failed to read frame',
-        };
-      }
+  ipcMain.handle('proactive-learning:get-frame', (_event, args?: { jsonPath?: string }) => {
+    if (!args?.jsonPath) {
+      return { success: false, error: 'jsonPath required' };
     }
-  );
+    const jsonPath = expandHomeDir(args.jsonPath);
+    if (!fs.existsSync(jsonPath)) {
+      return { success: false, error: 'Frame not found' };
+    }
+    try {
+      const raw = fs.readFileSync(jsonPath, 'utf8');
+      const payload = JSON.parse(raw);
+      return { success: true, data: payload };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to read frame',
+      };
+    }
+  });
 
   ipcMain.handle('proactive-learning:get-frontmost-window', async () => {
     try {
@@ -238,11 +232,12 @@ function getExistingProactiveWindow(): BrowserWindow | null {
   return found ?? null;
 }
 
-function recordProactiveFrame(args: {
-  action: string;
-  timestamp: number;
-  payload: unknown;
-}): { success: boolean; frameId?: string; jsonPath?: string; error?: string } {
+function recordProactiveFrame(args: { action: string; timestamp: number; payload: unknown }): {
+  success: boolean;
+  frameId?: string;
+  jsonPath?: string;
+  error?: string;
+} {
   const framesDir = getFramesDir();
   ensureDir(framesDir);
   ensureDir(path.dirname(getFramesPath()));
@@ -360,11 +355,8 @@ function isDevMode(): boolean {
 }
 
 function resolveUserDataRoot(): string {
-  if (process.env.AGLIT_USER_DATA_PATH) {
-    return expandHomeDir(process.env.AGLIT_USER_DATA_PATH);
-  }
-  const baseDir = isDevMode() ? '.aglit-ai-dev' : '.aglit-ai';
-  return path.join(os.homedir(), baseDir);
+  // Use Electron's app.getPath which respects app.setName() from main.ts
+  return app.getPath('userData');
 }
 
 function resolveLogsRoot(): string {

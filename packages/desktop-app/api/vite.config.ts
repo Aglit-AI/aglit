@@ -14,7 +14,6 @@ const externalModules = [
   '@aglit-ai/crypto',
   '@aglit-ai/types',
   '@aglit-ai/published-agents',
-  '@aglit-ai/web-and-app-tools',
 
   // Electron (not used in standalone mode but may be imported)
   'electron',

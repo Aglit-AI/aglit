@@ -2,7 +2,14 @@
 # Dump dev logs for LLM analysis
 # Usage: pnpm run dev:logs [--tail N] [--errors] [--pane NAME]
 
-LOG_DIR="$HOME/.aglit-ai-dev/logs"
+# Use Electron's standard userData path for dev
+if [[ "$OSTYPE" == "darwin"* ]]; then
+  LOG_DIR="$HOME/Library/Application Support/Aglit AI (Dev)/logs"
+elif [[ "$OSTYPE" == "msys" || "$OSTYPE" == "win32" ]]; then
+  LOG_DIR="$APPDATA/Aglit AI (Dev)/logs"
+else
+  LOG_DIR="$HOME/.config/Aglit AI (Dev)/logs"
+fi
 TAIL_LINES=200
 ERRORS_ONLY=false
 PANE_FILTER=""
@@ -93,3 +100,5 @@ print_log "DESKTOP" "$LOG_DIR/dev-desktop.log"
 print_log "PUBLIC-API" "$LOG_DIR/dev-public-api.log"
 print_log "WEB" "$LOG_DIR/dev-web.log"
 print_log "MOBILE" "$LOG_DIR/dev-mobile.log"
+print_log "SDK" "$LOG_DIR/dev-sdk.log"
+print_log "PUBLISHED-AGENTS" "$LOG_DIR/dev-published-agents.log"

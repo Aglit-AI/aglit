@@ -176,7 +176,10 @@ export class HomeAssistantService {
     if (importResult.status === 0) {
       const josepyCheck = spawnSync(
         venvPython,
-        ['-c', 'import josepy; import sys; sys.exit(0 if hasattr(josepy, "ComparableX509") else 1)'],
+        [
+          '-c',
+          'import josepy; import sys; sys.exit(0 if hasattr(josepy, "ComparableX509") else 1)',
+        ],
         { stdio: 'ignore' }
       );
       if (josepyCheck.status === 0) {
@@ -193,18 +196,20 @@ export class HomeAssistantService {
       throw new Error('Failed to upgrade pip for Home Assistant.');
     }
 
-    const install = spawnSync(venvPython, ['-m', 'pip', 'install', '--upgrade', ...pipInstallArgs], {
-      stdio: 'inherit',
-    });
+    const install = spawnSync(
+      venvPython,
+      ['-m', 'pip', 'install', '--upgrade', ...pipInstallArgs],
+      {
+        stdio: 'inherit',
+      }
+    );
     if (install.status !== 0) {
       throw new Error('Failed to install Home Assistant Core.');
     }
 
-    const josepyFix = spawnSync(
-      venvPython,
-      ['-m', 'pip', 'install', '--upgrade', 'josepy<2.0.0'],
-      { stdio: 'inherit' }
-    );
+    const josepyFix = spawnSync(venvPython, ['-m', 'pip', 'install', '--upgrade', 'josepy<2.0.0'], {
+      stdio: 'inherit',
+    });
     if (josepyFix.status !== 0) {
       throw new Error('Failed to apply josepy compatibility fix.');
     }
@@ -297,7 +302,10 @@ export class HomeAssistantService {
   }
 
   private parseProvisionOutput(output: string): Record<string, any> | null {
-    const lines = output.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const lines = output
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
     if (lines.length === 0) {
       return null;
     }
@@ -376,7 +384,10 @@ export class HomeAssistantService {
       }
       const normalized = command.toLowerCase();
       const helperName = path.basename(helperExecutable).toLowerCase();
-      if (!normalized.includes(helperName) && !normalized.includes('aglithomeassistanthelper.app')) {
+      if (
+        !normalized.includes(helperName) &&
+        !normalized.includes('aglithomeassistanthelper.app')
+      ) {
         return true;
       }
       return false;
@@ -395,7 +406,9 @@ export class HomeAssistantService {
         signal: controller.signal,
       });
       clearTimeout(timeout);
-      return response.ok || response.status === 401 || (response.status >= 300 && response.status < 400);
+      return (
+        response.ok || response.status === 401 || (response.status >= 300 && response.status < 400)
+      );
     } catch {
       return false;
     }
@@ -470,7 +483,7 @@ export class HomeAssistantService {
   }
 
   private getVenvDir(): string {
-    return path.join(PathManager.getUserDataPath(), 'python-venvs', VENV_NAME);
+    return path.join(PathManager.getAppInstallationPath(), 'python-venvs', VENV_NAME);
   }
 
   private getVenvPython(): string {
@@ -636,7 +649,10 @@ export class HomeAssistantService {
       }
 
       const current = fs.readFileSync(controllerPath, 'utf8');
-      if (current.includes('AGLIT_GOVEE_PORT_FALLBACK') && current.includes('AGLIT_GOVEE_BROADCAST_FALLBACK')) {
+      if (
+        current.includes('AGLIT_GOVEE_PORT_FALLBACK') &&
+        current.includes('AGLIT_GOVEE_BROADCAST_FALLBACK')
+      ) {
         return;
       }
 
@@ -748,9 +764,7 @@ export class HomeAssistantService {
       if (!fs.existsSync(libRoot)) {
         return null;
       }
-      const candidates = fs
-        .readdirSync(libRoot)
-        .filter(entry => entry.startsWith('python3.'));
+      const candidates = fs.readdirSync(libRoot).filter(entry => entry.startsWith('python3.'));
       if (candidates.length === 0) {
         return null;
       }

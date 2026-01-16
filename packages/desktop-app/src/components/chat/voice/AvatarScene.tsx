@@ -19,6 +19,7 @@ type AvatarAnimation =
   | 'arm_stretching'
   | 'neck_stretching'
   | 'thinking'
+  | 'dance'
   | 'celebrate'
   | 'listening'
   | 'typing'
@@ -147,7 +148,7 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
     type: 'box',
     position: { x: -0.45, y: 0.9, z: -0.5 },
     rotation: { x: 0, y: DESK_ANGLE, z: 0 },
-    scale: { x: 0.45, y: 0.28, z: 0.025 },
+    scale: { x: 0.38, y: 0.23, z: 0.025 },
     color: '#2E2F38',
   },
   {
@@ -155,7 +156,7 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
     type: 'box',
     position: { x: -0.44, y: 0.9, z: -0.485 },
     rotation: { x: 0, y: DESK_ANGLE, z: 0 },
-    scale: { x: 0.42, y: 0.25, z: 0.01 },
+    scale: { x: 0.35, y: 0.2, z: 0.01 },
     color: '#1a1a2e', // Dark screen (off/standby)
   },
   // Keyboard on desk, angled with desk
@@ -168,20 +169,6 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
     color: '#F7F6F2',
   },
   // Decorations - positioned on angled desk
-  {
-    id: 'office-lamp-stand',
-    type: 'cylinder',
-    position: { x: 0.05, y: 0.87, z: -0.6 },
-    scale: { x: 0.03, y: 0.4, z: 0.03 },
-    color: '#FFB7B2',
-  },
-  {
-    id: 'office-lamp-head',
-    type: 'sphere',
-    position: { x: 0.05, y: 1.07, z: -0.6 },
-    scale: { x: 0.08, y: 0.08, z: 0.08 },
-    color: '#FFF0C7',
-  },
   {
     id: 'office-plant-pot',
     type: 'cylinder',
@@ -204,16 +191,69 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
     scale: { x: 1.4, y: 1.0, z: 1 },
     color: '#FDE2F3',
   },
+  // Rear decor behind avatar
+  {
+    id: 'office-rear-window-frame',
+    type: 'box',
+    position: { x: 0.1, y: 1.2, z: 1.35 },
+    rotation: { x: 0, y: 0, z: 0 },
+    scale: { x: 1.0, y: 0.8, z: 0.06 },
+    color: '#FFFFFF',
+  },
+  {
+    id: 'office-rear-window',
+    type: 'box',
+    position: { x: 0.1, y: 1.2, z: 1.32 },
+    rotation: { x: 0, y: 0, z: 0 },
+    scale: { x: 0.9, y: 0.7, z: 0.04 },
+    color: '#B9E6FF',
+  },
+  {
+    id: 'office-bookshelf',
+    type: 'box',
+    position: { x: 1.2, y: 1.1, z: 1.2 },
+    rotation: { x: 0, y: -0.1, z: 0 },
+    scale: { x: 0.45, y: 1.6, z: 0.25 },
+    color: '#D9B48F',
+  },
+  {
+    id: 'office-door',
+    type: 'box',
+    position: { x: -1.2, y: 1.0, z: 1.25 },
+    rotation: { x: 0, y: 0.08, z: 0 },
+    scale: { x: 0.75, y: 1.9, z: 0.08 },
+    color: '#E9E1D6',
+  },
+  {
+    id: 'office-door-handle',
+    type: 'sphere',
+    position: { x: -0.95, y: 1.0, z: 1.28 },
+    scale: { x: 0.05, y: 0.05, z: 0.05 },
+    color: '#C9A96D',
+  },
+  {
+    id: 'office-plant-rear-pot',
+    type: 'cylinder',
+    position: { x: 0.5, y: 0.4, z: 1.1 },
+    scale: { x: 0.14, y: 0.25, z: 0.14 },
+    color: '#C98474',
+  },
+  {
+    id: 'office-plant-rear-leaves',
+    type: 'sphere',
+    position: { x: 0.5, y: 0.68, z: 1.1 },
+    scale: { x: 0.25, y: 0.25, z: 0.25 },
+    color: '#8ED1A8',
+  },
 ];
-
 const DEFAULT_SCENE: SceneState = {
   background: { type: 'color', color: '#F5F0ED' }, // Match wall color
   lighting: {
-    ambient: { color: '#FFFFFF', intensity: 0.8 },
+    ambient: { color: '#FFFFFF', intensity: 0.85 },
     directional: {
       color: '#FFFFFF',
-      intensity: 1.0,
-      position: { x: 1, y: 2, z: 1 },
+      intensity: 1.1,
+      position: { x: 1.4, y: 2.2, z: -1.6 },
     },
   },
   spawnedObjects: OFFICE_OBJECTS,

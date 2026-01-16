@@ -44,6 +44,8 @@ interface ProviderSettingsState {
 
   // Wake word summon (listen globally for wake words to open voice window)
   wakeWordSummonEnabled: boolean;
+  // Wake word summon mode (voice or text)
+  wakeWordSummonMode: 'voice' | 'text';
 
   // Interactive learning (voice annotation window)
   interactiveLearningEnabled: boolean;
@@ -77,6 +79,8 @@ interface ProviderSettingsState {
 
   /** Update wake word summon setting */
   setWakeWordSummonEnabled: (enabled: boolean) => Promise<void>;
+  /** Update wake word summon mode */
+  setWakeWordSummonMode: (mode: 'voice' | 'text') => Promise<void>;
 
   /** Update interactive learning setting */
   setInteractiveLearningEnabled: (enabled: boolean) => Promise<void>;
@@ -142,8 +146,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // Proactive agent mode - default off
     proactiveAgentModeEnabled: false,
 
-    // Wake word summon - default off
+    // Wake word summon - default off, mode default to voice
     wakeWordSummonEnabled: false,
+    wakeWordSummonMode: 'voice',
 
     // Interactive learning - default off
     interactiveLearningEnabled: false,
@@ -194,6 +199,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? false,
           // Wake word summon setting
           wakeWordSummonEnabled: (settings as any).wakeWordSummonEnabled ?? false,
+          wakeWordSummonMode: (settings as any).wakeWordSummonMode ?? 'voice',
           // Interactive learning setting
           interactiveLearningEnabled: (settings as any).interactiveLearningEnabled ?? false,
           interactiveLearningDiarizationEnabled:
@@ -286,6 +292,22 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         console.error('[ProviderSettingsStore] Failed to update wake word summon setting:', err);
         // Revert on failure
         set({ wakeWordSummonEnabled: !enabled });
+      }
+    },
+
+    setWakeWordSummonMode: async (mode: 'voice' | 'text') => {
+      const previousMode = get().wakeWordSummonMode;
+      try {
+        set({ wakeWordSummonMode: mode });
+        const response = await typedApi.put('/system/user-settings', {
+          wakeWordSummonMode: mode,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save wake word summon mode');
+        }
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update wake word summon mode:', err);
+        set({ wakeWordSummonMode: previousMode });
       }
     },
 

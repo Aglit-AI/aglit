@@ -59,6 +59,8 @@ import {
   BrowserSwitchTabResponse,
   BrowserViewLogsRequest,
   BrowserViewLogsResponse,
+  CalendarRequest,
+  CalendarResponse,
   CloseBrowserProfileResourcesRequest,
   CloseBrowserProfileResourcesResponse,
   CloseBrowserSessionRequest,
@@ -67,12 +69,12 @@ import {
   CloseDesktopAppProfileResourcesResponse,
   CloseDesktopSessionRequest,
   CloseDesktopSessionResponse,
+  CloseTerminalProfileResourcesRequest,
+  CloseTerminalProfileResourcesResponse,
   CloseTerminalRequest,
   CloseTerminalResponse,
   CompareAgentVersionsRequest,
   CompareAgentVersionsResponse,
-  CalendarRequest,
-  CalendarResponse,
   ContactsRequest,
   ContactsResponse,
   // System (publishing)
@@ -87,6 +89,8 @@ import {
   // System (tasks)
   CreateOrUpdateTaskRequest,
   CreateOrUpdateTaskResponse,
+  CreateOrUpdateTerminalProfileRequest,
+  CreateOrUpdateTerminalProfileResponse,
   // System (tools and MCP)
   CreateOrUpdateToolRequest,
   CreateOrUpdateToolResponse,
@@ -94,6 +98,8 @@ import {
   DeleteDesktopAppProfileResponse,
   DeleteTaskRequest,
   DeleteTaskResponse,
+  DeleteTerminalProfileRequest,
+  DeleteTerminalProfileResponse,
   // Desktop
   DesktopWindowRequest,
   DesktopWindowResponse,
@@ -120,43 +126,37 @@ import {
   GetDesktopAppProfileResourcesRequest,
   GetDesktopAppProfileResourcesResponse,
   GetDesktopAppProfileResponse,
+  GetTerminalProfileRequest,
+  GetTerminalProfileResourcesRequest,
+  GetTerminalProfileResourcesResponse,
+  GetTerminalProfileResponse,
+  GetTerminalProfileSessionsRequest,
+  GetTerminalProfileSessionsResponse,
   IntegrateWithMcpRequest,
   IntegrateWithMcpResponse,
   LaunchBrowserProfileRequest,
   LaunchBrowserProfileResponse,
+  LaunchTerminalProfileRequest,
+  LaunchTerminalProfileResponse,
   // System (agents)
   ListAgentsRequest,
   ListAgentsResponse,
   // System (browser profiles)
   ListBrowserProfilesRequest,
   ListBrowserProfilesResponse,
-  // System (terminal profiles)
-  ListTerminalProfilesRequest,
-  ListTerminalProfilesResponse,
-  GetTerminalProfileRequest,
-  GetTerminalProfileResponse,
-  CreateOrUpdateTerminalProfileRequest,
-  CreateOrUpdateTerminalProfileResponse,
-  DeleteTerminalProfileRequest,
-  DeleteTerminalProfileResponse,
-  LaunchTerminalProfileRequest,
-  LaunchTerminalProfileResponse,
-  GetTerminalProfileSessionsRequest,
-  GetTerminalProfileSessionsResponse,
-  GetTerminalProfileResourcesRequest,
-  GetTerminalProfileResourcesResponse,
-  CloseTerminalProfileResourcesRequest,
-  CloseTerminalProfileResourcesResponse,
   ListDesktopAppProfilesRequest,
   ListDesktopAppProfilesResponse,
   ListDesktopSessionsRequest,
   ListDesktopSessionsResponse,
   ListTasksRequest,
   ListTasksResponse,
-  MarkTodoDoneRequest,
-  MarkTodoDoneResponse,
+  // System (terminal profiles)
+  ListTerminalProfilesRequest,
+  ListTerminalProfilesResponse,
   MailRequest,
   MailResponse,
+  MarkTodoDoneRequest,
+  MarkTodoDoneResponse,
   NotesRequest,
   NotesResponse,
   // Terminal
@@ -2024,6 +2024,25 @@ function FormattedToolRequestAndResponseComponent({
           default:
             return showResponse ? fallbackResponse : fallbackRequest;
         }
+      }
+      return showResponse ? fallbackResponse : fallbackRequest;
+    }
+
+    // Avatar tool (speak, etc.)
+    case 'p1_avatar': {
+      const avatarAction = (args as { action?: string }).action;
+      if (avatarAction === 'speak') {
+        if (showResponse) {
+          return (
+            <SpeakResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={previewMeta}
+            />
+          );
+        }
+        return <SpeakRequest args={args} />;
       }
       return showResponse ? fallbackResponse : fallbackRequest;
     }

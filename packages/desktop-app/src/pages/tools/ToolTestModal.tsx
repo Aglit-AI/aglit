@@ -12,7 +12,7 @@ import { MarkdownRenderer, hasMarkdownMimeType } from '../../components/Markdown
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '../../components/chat/dialog/types';
 import { TabContent } from '../../components/layouts/TabContent';
-import { p1_profileTools, type ToolExecutionResult } from '../../generated/tool-client';
+import { type ToolExecutionResult, p1_profileTools } from '../../generated/tool-client';
 import type { ApiAgent } from '../../types/api';
 import { MCPTool } from '../../types/toolTypes';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
@@ -152,22 +152,35 @@ const ManualTab = ({
                             </label>
                           )}
                           <div className="relative">
-                            {param.schema.type !== 'boolean' && (
-                              <input
-                                type={param.schema.type === 'number' ? 'number' : 'text'}
-                                value={currentValue ?? ''}
-                                onChange={e =>
-                                  updateParameter(
-                                    param.key,
-                                    param.schema.type === 'number'
-                                      ? Number(e.target.value)
-                                      : e.target.value
-                                  )
-                                }
-                                placeholder={param.schema.description || `Enter ${param.key}`}
-                                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
-                              />
-                            )}
+                            {param.schema.type !== 'boolean' &&
+                              (Array.isArray(param.schema.enum) ? (
+                                <select
+                                  value={currentValue ?? param.schema.enum[0] ?? ''}
+                                  onChange={e => updateParameter(param.key, e.target.value)}
+                                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                >
+                                  {param.schema.enum.map((enumValue: string | number) => (
+                                    <option key={String(enumValue)} value={enumValue}>
+                                      {String(enumValue)}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <input
+                                  type={param.schema.type === 'number' ? 'number' : 'text'}
+                                  value={currentValue ?? ''}
+                                  onChange={e =>
+                                    updateParameter(
+                                      param.key,
+                                      param.schema.type === 'number'
+                                        ? Number(e.target.value)
+                                        : e.target.value
+                                    )
+                                  }
+                                  placeholder={param.schema.description || `Enter ${param.key}`}
+                                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                                />
+                              ))}
                           </div>
                           {param.schema.description && (
                             <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -1139,6 +1152,9 @@ export function ToolTestModal({
         Object.entries(tool.inputSchema.properties).forEach(([key, schema]: [string, any]) => {
           if (schema.default !== undefined) {
             examples[key] = schema.default;
+          } else if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+            // Default enum fields to the first value
+            examples[key] = schema.enum[0];
           } else if (schema.type === 'string') {
             if (schema.description?.includes('email')) {
               examples[key] = 'example@example.com';

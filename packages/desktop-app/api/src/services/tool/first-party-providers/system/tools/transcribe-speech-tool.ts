@@ -106,7 +106,7 @@ const pendingRequests = new Map<
 
 function getWhisperVenvDir(diarize: boolean): string {
   const envName = diarize ? 'whisper-diarize-local' : 'whisper';
-  return path.join(PathManager.getUserDataPath(), 'python-venvs', envName);
+  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', envName);
 }
 
 function getWhisperPython(diarize: boolean): string {
@@ -329,10 +329,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
 
   // ========== Live Recording Mode ==========
 
-  private async startRecording(
-    args: any,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  private async startRecording(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     if (activeRecording?.isActive) {
       return this.createErrorResult(
         `Already recording from ${activeRecording.source}. Use action='stop' first.`,
@@ -372,7 +369,9 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
     fs.mkdirSync(audioDir, { recursive: true });
     const agentId = context?.agentId;
     const sessionId = context?.sessionId;
-    const filenamePrefix = sessionId ? `recording-${sessionId}-${recordingSessionId}` : `recording-${recordingSessionId}`;
+    const filenamePrefix = sessionId
+      ? `recording-${sessionId}-${recordingSessionId}`
+      : `recording-${recordingSessionId}`;
     const audioPath = path.join(audioDir, `${filenamePrefix}-${Date.now()}.wav`);
 
     // Create stream ID for live transcription if requested
@@ -436,10 +435,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
     }
   }
 
-  private async stopRecording(
-    args: any,
-    _context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  private async stopRecording(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
     if (!activeRecording?.isActive) {
       return this.createErrorResult("No active recording. Use action='start' first.", {
         windowId: 'system',
@@ -761,10 +757,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
 
   // ========== File Transcription Mode ==========
 
-  private async transcribeFile(
-    args: any,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  private async transcribeFile(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     const {
       audio_path,
       model = 'base',

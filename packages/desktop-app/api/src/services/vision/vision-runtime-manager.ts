@@ -15,7 +15,13 @@ let runtimeReady = false;
 
 function getVenvPythonPath(): string {
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
-  return path.join(PathManager.getUserDataPath(), 'python-venvs', 'vision', binDir, 'python');
+  return path.join(
+    PathManager.getAppInstallationPath(),
+    'python-venvs',
+    'vision',
+    binDir,
+    'python'
+  );
 }
 
 function isUsableModel(modelPath: string): boolean {
@@ -31,7 +37,12 @@ function isUsableModel(modelPath: string): boolean {
 
 function hasModel(): boolean {
   // Check venv models dir first (preferred location)
-  const venvModelsDir = path.join(PathManager.getUserDataPath(), 'python-venvs', 'vision', 'models');
+  const venvModelsDir = path.join(
+    PathManager.getAppInstallationPath(),
+    'python-venvs',
+    'vision',
+    'models'
+  );
   if (MODEL_CANDIDATES.some(fileName => isUsableModel(path.join(venvModelsDir, fileName)))) {
     return true;
   }
@@ -87,7 +98,9 @@ function resolveInstaller(): EnsureVisionRuntimeFn | null {
   }
   const scriptPath = resolveInstallerPath();
   if (!scriptPath) {
-    console.warn('[VisionRuntime] setup-vision-assets.js not found; cannot install Screen Vision dependencies.');
+    console.warn(
+      '[VisionRuntime] setup-vision-assets.js not found; cannot install Screen Vision dependencies.'
+    );
     return null;
   }
   try {

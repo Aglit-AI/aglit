@@ -54,7 +54,9 @@ export const DesktopViewResponse = memo(({ isError, _meta }: ToolResponseProps) 
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Monitor size={12} />}
         <span className="font-medium text-xs">{t('toolResponse.desktopView')}</span>
       </div>
@@ -72,6 +74,43 @@ export const DesktopViewResponse = memo(({ isError, _meta }: ToolResponseProps) 
 });
 DesktopViewResponse.displayName = 'DesktopViewResponse';
 
+// Helper to compute click overlay position from args and frame metadata
+function computeClickOverlayFromMeta(
+  args: Record<string, unknown>,
+  meta?: Record<string, unknown>
+): { xPercent: number; yPercent: number } | null {
+  const x = args.x as number | undefined;
+  const y = args.y as number | undefined;
+  if (x === undefined || y === undefined) return null;
+
+  // Try to get frame dimensions from meta
+  const beforeFrame = meta?.beforeFrame as
+    | {
+        captureWidth?: number;
+        captureHeight?: number;
+        displayBounds?: { width?: number; height?: number };
+      }
+    | undefined;
+  const latestFrame = meta?.latestFrame as
+    | {
+        captureWidth?: number;
+        captureHeight?: number;
+        displayBounds?: { width?: number; height?: number };
+      }
+    | undefined;
+  const frame = beforeFrame || latestFrame;
+
+  const width = frame?.captureWidth || frame?.displayBounds?.width;
+  const height = frame?.captureHeight || frame?.displayBounds?.height;
+
+  if (!width || !height) return null;
+
+  const xPercent = Math.min(Math.max(x / width, 0), 1);
+  const yPercent = Math.min(Math.max(y / height, 0), 1);
+
+  return { xPercent, yPercent };
+}
+
 // p1_desktop_click
 export const DesktopClickResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
@@ -79,9 +118,12 @@ export const DesktopClickResponse = memo(({ args, isError, _meta }: ToolResponse
   const y = args.y as number | undefined;
   const framePath = getFramePath(_meta, true); // prefer beforeFrame to show where clicked
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
+  const overlay = computeClickOverlayFromMeta(args, _meta);
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <MousePointer size={12} />}
         <span className="font-medium text-xs">
           {x !== undefined && y !== undefined
@@ -90,12 +132,24 @@ export const DesktopClickResponse = memo(({ args, isError, _meta }: ToolResponse
         </span>
       </div>
       {frameUrl && (
-        <div className="rounded overflow-hidden border border-slate-700/60">
+        <div className="rounded overflow-hidden border border-slate-700/60 relative">
           <SecureImage
             src={frameUrl}
             alt={t('toolResponse.clickLocation')}
             className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
           />
+          {overlay && (
+            <div
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+              style={{
+                left: `${overlay.xPercent * 100}%`,
+                top: `${overlay.yPercent * 100}%`,
+              }}
+            >
+              <span className="block h-4 w-4 rounded-full border-2 border-rose-500/90 bg-rose-500/40 shadow-[0_0_10px_rgba(244,63,94,0.7)]" />
+              <span className="pointer-events-none absolute inset-0 -m-1 animate-ping rounded-full border border-rose-400/50" />
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -109,17 +163,18 @@ export const DesktopTypeResponse = memo(({ args, isError, _meta }: ToolResponseP
   const text = args.text as string | undefined;
   const framePath = getFramePath(_meta);
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
-  const displayText = text ? `"${text.slice(0, 30)}${text.length > 30 ? '...' : ''}"` : '';
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-amber-300'}`}>
+      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-slate-300'}`}>
         {isError ? <XCircle size={12} /> : <Type size={12} />}
-        <span className="font-medium text-xs">
-          {displayText
-            ? t('toolResponse.typedText', { text: displayText })
-            : t('toolResponse.typed')}
-        </span>
+        <span className="font-medium text-xs">{t('toolResponse.typed')}</span>
       </div>
+      {text && (
+        <div className="text-[10px] text-violet-300 italic">
+          "{text.slice(0, 50)}
+          {text.length > 50 ? '...' : ''}"
+        </div>
+      )}
       {frameUrl && (
         <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage
@@ -142,7 +197,9 @@ export const DesktopScrollResponse = memo(({ args, isError, _meta }: ToolRespons
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <ArrowDownUp size={12} />}
         <span className="font-medium text-xs">
           {direction
@@ -172,7 +229,9 @@ export const DesktopOpenResponse = memo(({ args, isError, _meta }: ToolResponseP
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <AppWindow size={12} />}
         <span className="font-medium text-xs">
           {isError
@@ -200,7 +259,9 @@ export const DesktopCloseResponse = memo(({ args, isError }: ToolResponseProps) 
   const appId = args.appId as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
         <span className="font-medium text-xs">
           {isError
@@ -220,7 +281,9 @@ export const DesktopScreenshotResponse = memo(({ isError, _meta }: ToolResponseP
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Camera size={12} />}
         <span className="font-medium text-xs">
           {isError ? t('toolResponse.screenshotFailed') : t('toolResponse.screenshotCaptured')}
@@ -251,7 +314,9 @@ export const DesktopDragResponse = memo(({ args, isError, _meta }: ToolResponseP
   const frameUrl = framePath ? resolveSessionAssetSrc([framePath]) : null;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Move size={12} />}
         <span className="font-medium text-xs">
           {t('toolResponse.dragged', { startX, startY, endX, endY })}
@@ -277,7 +342,9 @@ export const DesktopFocusWindowResponse = memo(({ args, isError }: ToolResponseP
   const appId = args.appId as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Focus size={12} />}
         <span className="font-medium text-xs">
           {isError
@@ -296,7 +363,9 @@ export const DesktopGetCursorPositionResponse = memo(({ isError, _meta }: ToolRe
   const result = extractTypedOutput<{ x?: number; y?: number }>(_meta?.result, _meta);
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Crosshair size={12} />}
         <span className="font-medium text-xs">{t('toolResponse.cursorPosition')}</span>
       </div>
@@ -317,7 +386,9 @@ export const DesktopMoveCursorResponse = memo(({ args, isError }: ToolResponsePr
   const y = args.y as number | undefined;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Move3D size={12} />}
         <span className="font-medium text-xs">
           {x !== undefined && y !== undefined
@@ -337,7 +408,9 @@ export const DesktopGetDisplaysResponse = memo(({ isError, _meta }: ToolResponse
   const count = Array.isArray(result?.displays) ? result.displays.length : 0;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Layout size={12} />}
         <span className="font-medium text-xs">{t('toolResponse.displayCount', { count })}</span>
       </div>
@@ -353,7 +426,9 @@ export const DesktopListOpenApplicationsResponse = memo(({ isError, _meta }: Too
   const count = Array.isArray(result?.applications) ? result.applications.length : 0;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <List size={12} />}
         <span className="font-medium text-xs">{t('toolResponse.openAppCount', { count })}</span>
       </div>
@@ -370,7 +445,9 @@ export const DesktopMenuStructureResponse = memo(({ args, isError, _meta }: Tool
   const menuCount = Array.isArray(result?.menus) ? result.menus.length : 0;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Menu size={12} />}
         <span className="font-medium text-xs">
           {appId
@@ -394,7 +471,9 @@ export const DesktopSelectMenuResponse = memo(({ args, isError }: ToolResponsePr
   const menuPath = args.menuPath as string[] | undefined;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Menu size={12} />}
         <span className="font-medium text-xs">{t('toolResponse.menuSelected')}</span>
       </div>
@@ -412,7 +491,9 @@ export const DesktopSetBoundsResponse = memo(({ args, isError }: ToolResponsePro
   const appId = args.appId as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Square size={12} />}
         <span className="font-medium text-xs">
           {isError
@@ -457,7 +538,9 @@ export const DesktopStopRecordingResponse = memo(({ isError, _meta }: ToolRespon
   const filePath = _meta?.filePath as string | undefined;
   return (
     <div className="space-y-1.5">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <VideoOff size={12} />}
         <span className="font-medium text-xs">
           {isError ? t('toolResponse.stopRecordingFailed') : t('toolResponse.recordingStopped')}
@@ -468,6 +551,46 @@ export const DesktopStopRecordingResponse = memo(({ isError, _meta }: ToolRespon
   );
 });
 DesktopStopRecordingResponse.displayName = 'DesktopStopRecordingResponse';
+
+// Helper to format app/window objects for display
+function formatAppObject(app: Record<string, unknown> | undefined): string | undefined {
+  if (!app) return undefined;
+  // Try common fields: name, bundleId, title, windowTitle
+  const name = app.name ?? app.appName ?? app.title ?? app.windowTitle;
+  const bundleId = app.bundleId ?? app.appId;
+  if (typeof name === 'string' && name) {
+    return bundleId ? `${name} (${bundleId})` : name;
+  }
+  if (typeof bundleId === 'string' && bundleId) {
+    return bundleId;
+  }
+  // Fall back to JSON for unrecognized structure
+  try {
+    return JSON.stringify(app);
+  } catch {
+    return undefined;
+  }
+}
+
+// Helper to format array of apps/windows for display
+function formatAppsArray(apps: unknown[] | undefined): string | undefined {
+  if (!Array.isArray(apps) || apps.length === 0) return undefined;
+  const formatted = apps
+    .slice(0, 5) // Show max 5 items
+    .map(app => {
+      if (!app || typeof app !== 'object') return String(app);
+      const record = app as Record<string, unknown>;
+      const name = record.name ?? record.appName ?? record.title ?? record.windowTitle;
+      if (typeof name === 'string' && name) return name;
+      const bundleId = record.bundleId ?? record.appId;
+      if (typeof bundleId === 'string' && bundleId) return bundleId;
+      return null;
+    })
+    .filter(Boolean);
+  if (formatted.length === 0) return undefined;
+  const suffix = apps.length > 5 ? ` (+${apps.length - 5} more)` : '';
+  return formatted.join(', ') + suffix;
+}
 
 // p1_desktop (action=open/close/focus/list) - legacy app actions
 export const DesktopAppResponse = memo((props: ToolResponseProps) => {
@@ -503,8 +626,8 @@ export const DesktopAppResponse = memo((props: ToolResponseProps) => {
         rows={[
           { label: t('toolResponse.labels.success'), value: result?.success },
           { label: t('toolResponse.labels.operation'), value: result?.operation },
-          { label: t('toolResponse.labels.app'), value: result?.app },
-          { label: t('toolResponse.labels.apps'), value: result?.apps },
+          { label: t('toolResponse.labels.app'), value: formatAppObject(result?.app) },
+          { label: t('toolResponse.labels.apps'), value: formatAppsArray(result?.apps) },
           { label: t('toolResponse.labels.count'), value: result?.count },
           { label: t('toolResponse.labels.focused'), value: result?.focusedWindowId },
         ]}
@@ -513,6 +636,60 @@ export const DesktopAppResponse = memo((props: ToolResponseProps) => {
   );
 });
 DesktopAppResponse.displayName = 'DesktopAppResponse';
+
+// Helper to format window object for display
+function formatWindowObject(window: Record<string, unknown> | undefined): string | undefined {
+  if (!window) return undefined;
+  const title = window.title ?? window.windowTitle ?? window.name;
+  const id = window.windowId ?? window.id;
+  if (typeof title === 'string' && title) {
+    return id !== undefined ? `${title} (#${id})` : title;
+  }
+  if (id !== undefined) {
+    return `Window #${id}`;
+  }
+  try {
+    return JSON.stringify(window);
+  } catch {
+    return undefined;
+  }
+}
+
+// Helper to format windows array for display
+function formatWindowsArray(windows: unknown[] | undefined): string | undefined {
+  if (!Array.isArray(windows) || windows.length === 0) return undefined;
+  const formatted = windows
+    .slice(0, 5)
+    .map(win => {
+      if (!win || typeof win !== 'object') return String(win);
+      const record = win as Record<string, unknown>;
+      const title = record.title ?? record.windowTitle ?? record.name;
+      if (typeof title === 'string' && title) return title;
+      const id = record.windowId ?? record.id;
+      if (id !== undefined) return `#${id}`;
+      return null;
+    })
+    .filter(Boolean);
+  if (formatted.length === 0) return undefined;
+  const suffix = windows.length > 5 ? ` (+${windows.length - 5} more)` : '';
+  return formatted.join(', ') + suffix;
+}
+
+// Helper to format bounds object for display
+function formatBoundsObject(bounds: Record<string, unknown> | undefined): string | undefined {
+  if (!bounds) return undefined;
+  const x = bounds.x;
+  const y = bounds.y;
+  const width = bounds.width;
+  const height = bounds.height;
+  if (typeof width === 'number' && typeof height === 'number') {
+    if (typeof x === 'number' && typeof y === 'number') {
+      return `${width}×${height} at (${x}, ${y})`;
+    }
+    return `${width}×${height}`;
+  }
+  return undefined;
+}
 
 // p1_desktop (action=view/screenshot/update_bounds/close/get_menu/select_menu/etc) - window actions
 export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
@@ -569,12 +746,20 @@ export const DesktopWindowResponse = memo((props: ToolResponseProps) => {
         rows={[
           { label: t('toolResponse.labels.success'), value: result?.success },
           { label: t('toolResponse.labels.operation'), value: result?.operation },
-          { label: t('toolResponse.labels.windows'), value: result?.windows },
-          { label: t('toolResponse.labels.window'), value: result?.window },
+          { label: t('toolResponse.labels.windows'), value: formatWindowsArray(result?.windows) },
+          { label: t('toolResponse.labels.window'), value: formatWindowObject(result?.window) },
           { label: t('toolResponse.labels.screenshot'), value: result?.screenshotPath, mono: true },
-          { label: t('toolResponse.labels.bounds'), value: result?.bounds },
-          { label: t('toolResponse.labels.menus'), value: result?.menus },
-          { label: t('toolResponse.labels.displays'), value: result?.displays },
+          { label: t('toolResponse.labels.bounds'), value: formatBoundsObject(result?.bounds) },
+          {
+            label: t('toolResponse.labels.menus'),
+            value: Array.isArray(result?.menus) ? `${result?.menus.length} items` : undefined,
+          },
+          {
+            label: t('toolResponse.labels.displays'),
+            value: Array.isArray(result?.displays)
+              ? `${result?.displays.length} displays`
+              : undefined,
+          },
           { label: t('toolResponse.labels.primary'), value: result?.primaryDisplay },
           { label: t('toolResponse.labels.recording'), value: result?.recordingId, mono: true },
           { label: t('toolResponse.labels.file'), value: result?.filePath, mono: true },

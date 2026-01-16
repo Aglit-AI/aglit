@@ -338,65 +338,72 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     httpServer.on('error', reject);
   });
 
-  // Prewarm TTS/STT and provider caches in background
+  // Prewarm TTS/STT and provider caches in background (all in parallel)
   if (!skipWarmup) {
     // Pre-warm tool cache to avoid cold start latency on first request
-    // This saves ~500ms+ on the first chat request
-    try {
-      services.toolsProviderService.getAllProviderTools().catch((err: any) => {
-        console.warn('[API Server] Tool cache warmup failed:', err.message);
-      });
-      console.log('[API Server] Tool cache warmup started');
-    } catch (err) {
-      console.warn('[API Server] Failed to warm tool cache:', err);
-    }
+    services.toolsProviderService.getAllProviderTools().catch((err: any) => {
+      console.warn('[API Server] Tool cache warmup failed:', err.message);
+    });
+    console.log('[API Server] Tool cache warmup started');
 
-    // Pre-warm Claude adapter caches (CLI path, keychain credentials)
-    // This saves ~500ms+ on the first chat request
-    try {
-      const { initializeClaudeAdapterCache } =
-        await import('./services/provider/adapters/claude-adapter');
-      initializeClaudeAdapterCache().catch((err: any) => {
-        console.warn('[API Server] Claude adapter cache warmup failed:', err.message);
-      });
-    } catch (err) {
-      console.warn('[API Server] Failed to import Claude adapter:', err);
-    }
+    // Load all warmup modules in parallel, then kick off their async warmup functions
+    Promise.allSettled([
+      import('./services/provider/adapters/claude-adapter'),
+      import('./services/tool/first-party-providers/system/tools/kokoro-bridge'),
+      import('./services/stt-bridge'),
+      import('./services/streaming-stt-bridge'),
+      import('./services/core/window/jxa-window-management-service'),
+    ]).then(([claudeResult, kokoroResult, sttResult, streamingSttResult, windowResult]) => {
+      // Claude adapter cache warmup
+      if (claudeResult.status === 'fulfilled') {
+        claudeResult.value.initializeClaudeAdapterCache?.().catch((err: any) => {
+          console.warn('[API Server] Claude adapter cache warmup failed:', err.message);
+        });
+      } else {
+        console.warn('[API Server] Failed to import Claude adapter:', claudeResult.reason);
+      }
 
-    try {
-      const { warmupKokoroEnvironment } =
-        await import('./services/tool/first-party-providers/system/tools/kokoro-bridge');
-      warmupKokoroEnvironment();
-    } catch (err) {
-      console.warn('[API Server] Kokoro warmup failed:', err);
-    }
+      // Kokoro TTS warmup
+      if (kokoroResult.status === 'fulfilled') {
+        kokoroResult.value.warmupKokoroEnvironment?.();
+      } else {
+        console.warn('[API Server] Kokoro warmup failed:', kokoroResult.reason);
+      }
 
-    try {
-      const { prewarmWhisper } = await import('./services/stt-bridge');
-      prewarmWhisper().catch((err: any) => {
-        console.warn('[API Server] STT prewarm failed:', err.message);
-      });
+      // STT warmup
+      if (sttResult.status === 'fulfilled') {
+        sttResult.value.prewarmWhisper?.().catch((err: any) => {
+          console.warn('[API Server] STT prewarm failed:', err.message);
+        });
+      } else {
+        console.warn('[API Server] Failed to import STT bridge:', sttResult.reason);
+      }
 
-      const { prewarmStreamingSTT } = await import('./services/streaming-stt-bridge');
-      prewarmStreamingSTT().catch((err: any) => {
-        console.warn('[API Server] Streaming STT prewarm failed:', err.message);
-      });
-    } catch (err) {
-      console.warn('[API Server] Failed to import STT bridges:', err);
-    }
+      // Streaming STT warmup
+      if (streamingSttResult.status === 'fulfilled') {
+        streamingSttResult.value.prewarmStreamingSTT?.().catch((err: any) => {
+          console.warn('[API Server] Streaming STT prewarm failed:', err.message);
+        });
+      } else {
+        console.warn(
+          '[API Server] Failed to import streaming STT bridge:',
+          streamingSttResult.reason
+        );
+      }
 
-    // Pre-warm window enumeration cache to avoid 700ms+ latency on first access
-    // This enables fast frontmost app resolution for system prompts
-    try {
-      const { preloadWindowEnumeration } =
-        await import('./services/core/window/jxa-window-management-service');
-      preloadWindowEnumeration().catch((err: any) => {
-        console.warn('[API Server] Window enumeration prewarm failed:', err.message);
-      });
-      console.log('[API Server] Window enumeration warmup started');
-    } catch (err) {
-      console.warn('[API Server] Failed to import window management service:', err);
-    }
+      // Window enumeration warmup
+      if (windowResult.status === 'fulfilled') {
+        windowResult.value.preloadWindowEnumeration?.().catch((err: any) => {
+          console.warn('[API Server] Window enumeration prewarm failed:', err.message);
+        });
+        console.log('[API Server] Window enumeration warmup started');
+      } else {
+        console.warn(
+          '[API Server] Failed to import window management service:',
+          windowResult.reason
+        );
+      }
+    });
   }
 
   const close = async () => {

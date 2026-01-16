@@ -40,9 +40,10 @@ export class CustomTool {
   id = CUSTOM_TOOL_ID;
   name = 'p1_custom';
   displayName = 'Custom Tool';
-  description = 'Unified interface for executing any custom tool with auto-generated descriptions.';
+  description =
+    'Discover and execute custom tools for websites and apps. Use action="describe" with a query (e.g., "music", "suno.com") to find relevant tools, then action="invoke" to run them.';
   categories = ['System'];
-  autoExecute = false;
+  autoExecute: string[] = ['describe', 'get_schema'];
 
   inputSchema = {
     type: 'object',
@@ -67,6 +68,11 @@ export class CustomTool {
       search: {
         type: 'string',
         description: 'Search tools by name or description (for describe action)',
+      },
+      query: {
+        type: 'string',
+        description:
+          'Keywords to find relevant tools. Include: task words (e.g., "play music", "watch video", "order food"), website/app names (e.g., "suno", "spotify", "youtube", "doordash"), or domains (e.g., "suno.com"). Matching tools are ranked first.',
       },
       limit: {
         type: 'number',
@@ -124,12 +130,15 @@ export class CustomTool {
 
   /**
    * Handle describe action - returns descriptions of custom tools with pagination
-   * Tools are sorted by most recently used first (based on lastInvocation from metrics)
+   * Tools are sorted by:
+   * 1. Query relevance (if query provided) - matches against tool metadata (id, name, categories, sampleUtterances)
+   * 2. Most recently used (based on lastInvocation from metrics)
    * Default limit is 10 to keep payload minimal for LLM context
    */
   private async handleDescribe(args: Record<string, any>): Promise<CallToolResult> {
     const category = args.category as string | undefined;
     const search = args.search as string | undefined;
+    const query = args.query as string | undefined;
     const limit = Math.min(Math.max((args.limit as number) || 10, 1), 100);
     const offset = Math.max((args.offset as number) || 0, 0);
     // verbose is false by default - only include full schemas when explicitly requested
@@ -152,9 +161,7 @@ export class CustomTool {
       if (category) {
         const normalizedCategory = category.toLowerCase();
         filteredTools = customTools.filter(tool =>
-          tool.tool.categories?.some(
-            c => c.toLowerCase() === normalizedCategory
-          )
+          tool.tool?.categories?.some(c => c && c.toLowerCase() === normalizedCategory)
         );
       }
 
@@ -162,14 +169,32 @@ export class CustomTool {
       if (search) {
         const searchLower = search.toLowerCase();
         filteredTools = filteredTools.filter(tool => {
-          const name = (tool.tool.name || '').toLowerCase();
-          const description = (tool.tool.description || '').toLowerCase();
+          const name = (tool.tool?.name || '').toLowerCase();
+          const description = (tool.tool?.description || '').toLowerCase();
           return name.includes(searchLower) || description.includes(searchLower);
         });
       }
 
-      // Sort by most recently used first (tools with metrics first, then by lastInvocation desc)
+      // Calculate relevance scores if query is provided
+      const relevanceScores = new Map<string, number>();
+      if (query && typeof query === 'string') {
+        const queryKeywords = this.tokenizeQuery(query);
+        for (const tool of filteredTools) {
+          const score = this.calculateToolRelevance(tool, queryKeywords);
+          relevanceScores.set(tool.id, score);
+        }
+      }
+
+      // Sort by relevance (if query provided) then by recency
       filteredTools.sort((a, b) => {
+        // First sort by relevance score (higher = better)
+        const aRelevance = relevanceScores.get(a.id) ?? 0;
+        const bRelevance = relevanceScores.get(b.id) ?? 0;
+        if (aRelevance !== bRelevance) {
+          return bRelevance - aRelevance; // Descending (higher relevance first)
+        }
+
+        // Then by recency (more recent = better)
         const aLast = metricsMap.get(a.id) ?? 0;
         const bLast = metricsMap.get(b.id) ?? 0;
         return bLast - aLast; // Descending order (most recent first)
@@ -248,7 +273,10 @@ export class CustomTool {
         payload,
         context
       );
-      console.log('[CustomTool] executeTool returned:', { isError: result.isError, hasContent: !!result.content });
+      console.log('[CustomTool] executeTool returned:', {
+        isError: result.isError,
+        hasContent: !!result.content,
+      });
 
       // Wrap the result with our action metadata
       const contentArray = Array.isArray(result.content) ? result.content : [];
@@ -361,16 +389,12 @@ export class CustomTool {
    * Build a compact tool description object from a CustomToolApiModel
    * Keeps output small to stay under response size limits
    */
-  private buildToolDescription(
-    tool: CustomToolApiModel,
-    verbose?: boolean
-  ): ToolDescription {
+  private buildToolDescription(tool: CustomToolApiModel, verbose?: boolean): ToolDescription {
     // Truncate description to first sentence or 100 chars
     const rawDesc = this.sanitizeText(tool.tool.description || '');
     const firstSentence = rawDesc.split(/[.!?]\s/)[0];
-    const truncatedDesc = firstSentence.length > 100
-      ? firstSentence.substring(0, 100) + '...'
-      : firstSentence;
+    const truncatedDesc =
+      firstSentence.length > 100 ? firstSentence.substring(0, 100) + '...' : firstSentence;
 
     const description: ToolDescription = {
       id: tool.id,
@@ -398,7 +422,7 @@ export class CustomTool {
     if (verbose && Array.isArray(tool.tool.sampleUtterances)) {
       description.sampleUtterances = tool.tool.sampleUtterances
         .slice(0, 3)
-        .map(u => typeof u === 'string' ? u : (u as any).utterance || String(u));
+        .map(u => (typeof u === 'string' ? u : (u as any).utterance || String(u)));
     }
 
     // Add full schemas only if verbose
@@ -483,7 +507,9 @@ export class CustomTool {
 
     // Simple header with pagination
     if (pagination) {
-      lines.push(`Custom Tools (${pagination.offset + 1}-${pagination.offset + tools.length} of ${pagination.totalCount}):`);
+      lines.push(
+        `Custom Tools (${pagination.offset + 1}-${pagination.offset + tools.length} of ${pagination.totalCount}):`
+      );
       if (pagination.hasMore) {
         lines.push(`Use offset=${pagination.offset + pagination.limit} for more.`);
       }
@@ -500,9 +526,94 @@ export class CustomTool {
     }
 
     lines.push('');
-    lines.push('Use get_schema for full params. Invoke: { action: "invoke", x_aglit_tool_name: "<id>", payload: {...} }');
+    lines.push(
+      'Use get_schema for full params. Invoke: { action: "invoke", x_aglit_tool_name: "<id>", payload: {...} }'
+    );
 
     return lines.join('\n');
+  }
+
+  /**
+   * Tokenize query into keywords for matching against tool metadata.
+   * Tools already have rich metadata (categories, sampleUtterances, descriptions)
+   * so we don't need hardcoded keyword expansion - just tokenize the query.
+   */
+  private tokenizeQuery(query: string): Set<string> {
+    // Extract words from query (lowercase, remove punctuation)
+    const words = query
+      .toLowerCase()
+      .replace(/[^\w\s]/g, ' ')
+      .split(/\s+/)
+      .filter(w => w.length > 1); // Skip single-char words
+
+    return new Set(words);
+  }
+
+  /**
+   * Calculate relevance score for a tool based on keyword matching.
+   * Higher score = more relevant.
+   *
+   * Scoring:
+   * - Exact match in tool ID: +10
+   * - Exact match in tool name: +8
+   * - Partial match in tool ID: +5
+   * - Partial match in tool name: +4
+   * - Match in description: +3
+   * - Match in sample utterances: +4
+   * - Match in categories: +2
+   */
+  private calculateToolRelevance(tool: CustomToolApiModel, keywords: Set<string>): number {
+    let score = 0;
+
+    const toolId = (tool.id || '').toLowerCase();
+    const toolName = (tool.tool?.name || '').toLowerCase();
+    const description = (tool.tool?.description || '').toLowerCase();
+    const categories = (tool.tool?.categories || []).map(c => (c || '').toLowerCase());
+
+    // Get sample utterances as strings
+    // SampleUtteranceConfig has { utterance: string, ... }
+    const sampleUtterances: string[] = (tool.tool?.sampleUtterances || [])
+      .filter(u => u && u.utterance)
+      .map(u => u.utterance.toLowerCase());
+
+    for (const keyword of keywords) {
+      // Exact match in ID (e.g., "suno" in "custom_suno")
+      if (toolId === `custom_${keyword}` || toolId === keyword) {
+        score += 10;
+      } else if (toolId.includes(keyword)) {
+        score += 5;
+      }
+
+      // Exact match in name
+      if (toolName === keyword) {
+        score += 8;
+      } else if (toolName.includes(keyword)) {
+        score += 4;
+      }
+
+      // Match in description
+      if (description.includes(keyword)) {
+        score += 3;
+      }
+
+      // Match in sample utterances (high value - these are what users say)
+      for (const utterance of sampleUtterances) {
+        if (utterance.includes(keyword)) {
+          score += 4;
+          break; // Only count once per keyword
+        }
+      }
+
+      // Match in categories
+      for (const cat of categories) {
+        if (cat.includes(keyword) || keyword.includes(cat)) {
+          score += 2;
+          break;
+        }
+      }
+    }
+
+    return score;
   }
 
   /**

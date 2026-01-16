@@ -183,6 +183,11 @@ export class PathManager {
     if (process.env.NODE_ENV === 'development') {
       const workspaceRoot = this.findWorkspaceRoot();
       if (workspaceRoot) {
+        // In dev mode, return the desktop-app package path (where python-venvs live)
+        const desktopAppPath = path.join(workspaceRoot, 'packages', 'desktop-app');
+        if (fs.existsSync(desktopAppPath)) {
+          return desktopAppPath;
+        }
         return workspaceRoot;
       }
       return process.cwd();
@@ -200,12 +205,15 @@ export class PathManager {
   }
 
   /**
-   * Get the user's data directory (~/.aglit-ai by default).
-   * No longer used for staging providers / MCP server; only for logs/config/state.
+   * Get the user's data directory.
+   * Uses Electron's standard userData path via AGLIT_USER_DATA_PATH env var.
+   *
+   * Platform paths (set by Electron main process):
+   * - macOS: ~/Library/Application Support/Aglit AI (or Aglit AI (Dev))
+   * - Windows: %APPDATA%/Aglit AI
+   * - Linux: ~/.config/Aglit AI
    *
    * Override via AGLIT_USER_DATA_PATH env var (supports ~ expansion).
-   * In development, set AGLIT_USER_DATA_PATH=~/.aglit-ai-dev to avoid
-   * conflicts with production data.
    */
   static getUserDataPath(): string {
     const override = process.env.AGLIT_USER_DATA_PATH;
@@ -218,7 +226,17 @@ export class PathManager {
           ? path.join(os.homedir(), override.slice(1))
           : override;
     } else {
-      basePath = this.isDevMode() ? path.join(os.homedir(), '.aglit-ai-dev') : path.join(os.homedir(), '.aglit-ai');
+      // Fallback: construct expected Electron userData path
+      // This matches the logic in electron/main.ts getUserDataPathEarly()
+      const appName = this.isDevMode() ? 'Aglit AI (Dev)' : 'Aglit AI';
+      if (process.platform === 'darwin') {
+        basePath = path.join(os.homedir(), 'Library', 'Application Support', appName);
+      } else if (process.platform === 'win32') {
+        const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+        basePath = path.join(appData, appName);
+      } else {
+        basePath = path.join(os.homedir(), '.config', appName);
+      }
     }
 
     try {
@@ -266,18 +284,16 @@ export class PathManager {
       return path.resolve(override);
     }
 
-    // Use @aglit-ai-dev for development builds to separate from production logs
-    const isDevMode = this.isDevMode();
+    // Use consistent app name for dev/prod separation
+    const appName = this.isDevMode() ? 'Aglit AI (Dev)' : 'Aglit AI';
 
     if (process.platform === 'darwin') {
-      const logOrgDir = isDevMode ? '@aglit-ai-dev' : '@aglit-ai';
-      return path.join(os.homedir(), 'Library', 'Logs', logOrgDir, 'desktop-app');
+      return path.join(os.homedir(), 'Library', 'Logs', appName);
     }
 
     if (process.platform === 'win32') {
       const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-      const logOrgDir = isDevMode ? '@aglit-ai-dev' : '@aglit-ai';
-      return path.join(localAppData, logOrgDir, 'desktop-app', 'logs');
+      return path.join(localAppData, appName, 'logs');
     }
 
     return path.join(this.getUserDataPath(), 'logs');
@@ -863,4 +879,3 @@ export class PathManager {
     return [this.getSdkXpcBrokerPath()];
   }
 }
-

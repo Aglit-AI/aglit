@@ -14,6 +14,7 @@ import {
   assertPathAllowedForWrite,
   createSessionFileBackup,
 } from '../file-tool-service';
+import { FileEditorUIService } from '../file-editor-ui-service';
 
 type FileUpdateMode = 'replace' | 'delete' | 'insert_after';
 
@@ -25,6 +26,7 @@ interface FileUpdateArgs {
   end_line?: number;
   windowId?: string;
   mode?: FileUpdateMode;
+  open_in_ide?: boolean;
 }
 
 export class FileUpdateTool {
@@ -67,6 +69,9 @@ export class FileUpdateTool {
 
     if (args.line_numbers && !Array.isArray(args.line_numbers)) {
       throw new Error('line_numbers must be an array when provided.');
+    }
+    if (args.open_in_ide !== undefined && typeof args.open_in_ide !== 'boolean') {
+      throw new Error('open_in_ide must be a boolean when provided.');
     }
   }
 
@@ -255,6 +260,24 @@ export class FileUpdateTool {
       };
 
       console.log(`✅ [FileUpdateTool:${executionId}] ${summary.replace(/`/g, '')}`);
+
+      // Open file in IDE if requested
+      if (args.open_in_ide) {
+        const ideResult = await FileEditorUIService.openInEditor({
+          filePath: absolutePath,
+          line: startLine,
+        });
+        if (ideResult.success && ideResult.ide) {
+          (result._meta as any).openedInIDE = ideResult.ide;
+          console.log(
+            `🖥️ [FileUpdateTool:${executionId}] Opened in ${ideResult.displayName} at line ${startLine}`
+          );
+        } else if (ideResult.error) {
+          console.warn(
+            `⚠️ [FileUpdateTool:${executionId}] Failed to open in IDE: ${ideResult.error}`
+          );
+        }
+      }
 
       return result;
     } catch (error: any) {

@@ -24,6 +24,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 import { container } from 'tsyringe';
+import { PathManager } from '../../../../../utils/path-manager';
 import {
   ensureToolDirectory,
   resolveEntryPoint,
@@ -964,8 +965,7 @@ export class ToolTool extends BaseAgentBuilderTool {
     existingToolIds: Set<string>;
     isUpdate: boolean;
   }): Promise<WriteToolResult> {
-    const homeDir = os.homedir();
-    const toolsRoot = path.join(homeDir, '.aglit-ai', 'tools');
+    const toolsRoot = path.join(PathManager.getUserDataPath(), 'tools');
     fs.mkdirSync(toolsRoot, { recursive: true });
 
     const toolId = this.generateToolId(
@@ -1382,13 +1382,7 @@ const DEFAULT_TIMEOUT_MS = 2147483647;
 
 // Configuration helpers
 function resolveUserDataPath() {
-  const override = process.env.AGLIT_USER_DATA_PATH;
-  if (override) {
-    if (override.startsWith('~/')) return path.join(os.homedir(), override.slice(2));
-    if (override.startsWith('~')) return path.join(os.homedir(), override.slice(1));
-    return override;
-  }
-  return path.join(os.homedir(), '.aglit-ai');
+  return PathManager.getUserDataPath();
 }
 
 function resolveIpcConfigPath() {

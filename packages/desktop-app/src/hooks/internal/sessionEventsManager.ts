@@ -1,5 +1,6 @@
 import { chatAPI } from '../../api/chat-api';
 import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
+import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
 import { getPublicChatAuthSessionId } from '../../config/api';
 import {
@@ -204,6 +205,28 @@ class SessionEventsManager {
       overlayAPI.onSessionEvent((incoming: { type: string; payload: unknown }) => {
         const { type, payload } = incoming;
         if (!payload || typeof payload !== 'object') {
+          return;
+        }
+
+        // Handle wake word text injection into existing voice session
+        if (type === 'wake_word_text_inject') {
+          const payloadRecord = payload as Record<string, unknown>;
+          const text = payloadRecord.text as string | undefined;
+          if (text && typeof text === 'string' && text.trim()) {
+            // Get the active subscription from voice service to find agentId
+            const voiceState = useVoiceServiceStore.getState();
+            const activeSub = Array.from(voiceState.subscriptions?.values() ?? []).find(
+              s => s.serverLoop
+            );
+            if (activeSub?.agentId && activeSub?.sessionId) {
+              console.log('[SessionEventsManager] Injecting wake word text into voice session:', {
+                sessionId: activeSub.sessionId,
+                agentId: activeSub.agentId,
+                text: text.slice(0, 50) + (text.length > 50 ? '...' : ''),
+              });
+              voiceState.sendTextMessage(text.trim(), activeSub.agentId, activeSub.sessionId);
+            }
+          }
           return;
         }
 

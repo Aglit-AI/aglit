@@ -54,6 +54,7 @@ import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { Dialog } from '../Dialog';
 import { UpgradePlanDialog } from '../UpgradePlanDialog';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
+import { SttCorrectionsCard } from './SttCorrectionsCard';
 
 type SystemBugReportRow = AggregatedBugReport;
 
@@ -77,6 +78,8 @@ export const SettingsDialog = memo(function SettingsDialog({
     setProactiveAgentModeEnabled,
     wakeWordSummonEnabled,
     setWakeWordSummonEnabled,
+    wakeWordSummonMode,
+    setWakeWordSummonMode,
     interactiveLearningEnabled,
     setInteractiveLearningEnabled,
     interactiveLearningDiarizationEnabled,
@@ -978,7 +981,30 @@ export const SettingsDialog = memo(function SettingsDialog({
                       />
                     </button>
                   </div>
+                  {wakeWordSummonEnabled && (
+                    <div className="mt-3 pt-3 border-t border-slate-700/40">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex-1">
+                          <p className="text-[11px] font-medium text-slate-300">Open as</p>
+                          <p className="text-[10px] text-slate-500">
+                            Choose how the chat opens when summoned
+                          </p>
+                        </div>
+                        <select
+                          value={wakeWordSummonMode}
+                          onChange={e => setWakeWordSummonMode(e.target.value as 'voice' | 'text')}
+                          className="h-8 rounded-lg border border-slate-600/50 bg-slate-700/50 px-2.5 text-xs text-slate-200 focus:border-sky-500/50 focus:outline-none focus:ring-1 focus:ring-sky-500/30"
+                        >
+                          <option value="voice">Voice mode</option>
+                          <option value="text">Text mode</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
                 </div>
+
+                {/* Speech Corrections Card */}
+                <SttCorrectionsCard />
               </div>
             )}
 

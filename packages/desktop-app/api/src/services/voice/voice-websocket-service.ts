@@ -46,7 +46,6 @@ import { randomUUID, createCipheriv, createDecipheriv, randomBytes } from 'crypt
 import {
   warmupKokoroEnvironment,
   getVoiceForLanguage,
-  primeAgentVoice,
 } from '../tool/first-party-providers/system/tools/kokoro-bridge';
 import {
   stripNamespaceMarkers,
@@ -60,6 +59,7 @@ import { checkCompleteness } from './voice-intent-classifier';
 import { ROOT_AGENT_FILLER_PHRASES } from '../agent/system/root-agent';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import { PathManager } from '../../utils/path-manager';
 // ─── Modular Services ─────────────────────────────────────────────────────────
 import { voiceTTSService, SpeechQueueItem, prewarmTTSCache } from './voice-tts-service';
 import {
@@ -100,7 +100,7 @@ import type {
 const VOICE_DEBUG_ENABLED = false;
 const VOICE_CONSOLE_ENABLED = false;
 const VOICE_LOG_INTENTS = process.env.AGLIT_VOICE_LOG_INTENTS === '1';
-const VOICE_LOG_PATH = path.join(os.homedir(), '.aglit-ai-dev', 'logs', 'voice-ws.log');
+const VOICE_LOG_PATH = path.join(PathManager.getUserDataPath(), 'logs', 'voice-ws.log');
 
 function voiceLog(..._args: any[]) {
   if (!VOICE_DEBUG_ENABLED) return;
@@ -700,6 +700,7 @@ class VoiceWebSocketService {
    */
   private handleConnection(ws: WebSocket, req: IncomingMessage): void {
     const sessionId = randomUUID();
+    console.log(`🎤 [VoiceWS] New connection: ${sessionId}`);
     voiceConsoleLog(`🎤 [VoiceWS] New connection: ${sessionId}`);
 
     // Check for E2E encryption flag in query params (passed by client)
@@ -871,22 +872,26 @@ class VoiceWebSocketService {
           return;
         }
 
-        // DEDUPLICATION: Close any existing voice session for this chat session
-        // This handles the case where multiple windows try to connect simultaneously
+        // DEDUPLICATION: If a different voice session exists for this chat session,
+        // the existing one takes precedence - just update the mapping and ignore this config
         const existingVoiceSessionId = this.chatSessionIndex.get(newSessionId);
         if (existingVoiceSessionId && existingVoiceSessionId !== session.id) {
           const existingSession = this.sessions.get(existingVoiceSessionId);
-          if (existingSession) {
+          if (existingSession && existingSession.ws.readyState === 1 /* OPEN */) {
             voiceConsoleLog(
-              `🎤 [VoiceWS] Closing duplicate session ${existingVoiceSessionId} for chat ${newSessionId}`
+              `🎤 [VoiceWS] Session ${newSessionId} already active on ${existingVoiceSessionId} - ignoring duplicate config`
             );
+            // Send config_ack but don't change anything - let existing session continue
+            this.sendJson(session.ws, { type: 'config_ack', timestamp: Date.now() });
+            return;
+          }
+          // Existing session is not open, clean it up and let this one take over
+          if (existingSession) {
             this.cleanupStreamingSession(existingSession);
-            // Clean up global session subscriber before closing
             if (existingSession.globalSessionSubscriber) {
               unsubscribeFromGlobalSessionEvents(existingSession.globalSessionSubscriber);
               existingSession.globalSessionSubscriber = undefined;
             }
-            existingSession.ws.close(4000, 'Replaced by new connection');
             this.sessions.delete(existingVoiceSessionId);
           }
           this.chatSessionIndex.delete(newSessionId);
@@ -1296,15 +1301,6 @@ class VoiceWebSocketService {
         voiceLog(`📡 [VoiceWS] Subscribed to global session events for ${chatSessionId}`);
 
         this.sendJson(session.ws, { type: 'config_ack', config: session.config });
-
-        // Prime TTS with agent's voice in background (reduces first-utterance latency)
-        const lang = session.config.language || 'en';
-        const defaultVoice = getVoiceForLanguage(lang);
-        void primeAgentVoice({
-          voice: session.config.ttsVoice || defaultVoice.voice,
-          speed: session.config.ttsSpeed || 1.3,
-          lang: defaultVoice.lang,
-        });
 
         break;
       }
@@ -2694,6 +2690,9 @@ class VoiceWebSocketService {
    * Handle WebSocket disconnect
    */
   private handleDisconnect(session: VoiceSession): void {
+    console.log(
+      `🎤 [VoiceWS] Disconnected: ${session.id} (${this.sessions.size - 1} sessions remaining)`
+    );
     voiceConsoleLog(`🎤 [VoiceWS] Disconnected: ${session.id}`);
 
     this.clearProviderSubscription(session);
@@ -3820,16 +3819,7 @@ class VoiceWebSocketService {
   }
 
   private resolveLogsRoot(): string {
-    const baseDir = process.env.AGLIT_USER_DATA_PATH
-      ? this.expandUserPath(process.env.AGLIT_USER_DATA_PATH)
-      : path.join(
-          os.homedir(),
-          process.env.NODE_ENV !== 'production' ? '.aglit-ai-dev' : '.aglit-ai'
-        );
-    if (path.basename(baseDir) === 'logs') {
-      return baseDir;
-    }
-    return path.join(baseDir, 'logs');
+    return path.join(PathManager.getUserDataPath(), 'logs');
   }
 
   /**
@@ -4007,12 +3997,18 @@ class VoiceWebSocketService {
       isDisabled: () => session.ttsDisabled ?? false,
     };
 
+    // Use session's voice config, falling back to language's default voice
+    // This ensures consistent voice between intro, approval messages, and responses
+    const lang = session.config.language || 'en';
+    const defaultVoice = getVoiceForLanguage(lang);
+    const effectiveVoice = session.config.ttsVoice || defaultVoice.voice;
+
     const config = {
-      voice: session.config.ttsVoice || '',
-      lang: session.config.language || 'en',
+      voice: effectiveVoice,
+      lang,
       speed: session.config.ttsSpeed || 1.3,
       language: session.config.language,
-      ttsVoice: session.config.ttsVoice,
+      ttsVoice: effectiveVoice,
       ttsSpeed: session.config.ttsSpeed,
     };
 

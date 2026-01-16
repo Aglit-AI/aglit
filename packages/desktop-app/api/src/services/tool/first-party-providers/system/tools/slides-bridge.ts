@@ -10,7 +10,7 @@ import { PathManager } from '../../../../../utils/path-manager';
 // ============================================================================
 
 function getVenvDir(): string {
-  return path.join(PathManager.getUserDataPath(), 'python-venvs', 'slides');
+  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'slides');
 }
 
 function getVenvPython(): string {
@@ -354,8 +354,14 @@ async function findPythonCommand(): Promise<{ executable: string; prefixArgs: st
   // Prefer Python 3.11/3.12 for compatibility
   if (process.platform === 'darwin') {
     candidates.push(
-      { executable: '/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11', prefixArgs: [] },
-      { executable: '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12', prefixArgs: [] },
+      {
+        executable: '/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11',
+        prefixArgs: [],
+      },
+      {
+        executable: '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12',
+        prefixArgs: [],
+      },
       { executable: '/opt/homebrew/bin/python3.11', prefixArgs: [] },
       { executable: '/opt/homebrew/bin/python3.12', prefixArgs: [] },
       { executable: '/usr/local/bin/python3.11', prefixArgs: [] },
@@ -411,7 +417,7 @@ export async function ensureSlidesEnvironment(): Promise<void> {
     try {
       console.log('🔧 Setting up Slides environment...');
 
-      let pythonCommand = await findPythonCommand();
+      const pythonCommand = await findPythonCommand();
       if (!pythonCommand) {
         throw new Error('Python not found. Please install Python 3.8+');
       }
