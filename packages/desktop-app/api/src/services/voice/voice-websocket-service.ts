@@ -95,10 +95,10 @@ import type {
   SystemFinalizeArguments,
 } from '@aglit-ai/types';
 
-// Voice logging - disabled
+// Voice logging - enabled for debugging
 // Set AGLIT_VOICE_LOG_INTENTS=1 to log only real intents (not noise/messages)
-const VOICE_DEBUG_ENABLED = false;
-const VOICE_CONSOLE_ENABLED = false;
+const VOICE_DEBUG_ENABLED = true;
+const VOICE_CONSOLE_ENABLED = true;
 const VOICE_LOG_INTENTS = process.env.AGLIT_VOICE_LOG_INTENTS === '1';
 const VOICE_LOG_PATH = path.join(PathManager.getUserDataPath(), 'logs', 'voice-ws.log');
 
@@ -1398,6 +1398,11 @@ class VoiceWebSocketService {
         break;
 
       case 'text_message': {
+        console.log('🎤 [VoiceWS] Received text_message:', {
+          text: msg.text?.slice?.(0, 50),
+          agentId: msg.agentId,
+          sessionId: msg.sessionId,
+        });
         const text = typeof msg.text === 'string' ? msg.text.trim() : '';
         if (!text) {
           this.sendJson(session.ws, { type: 'error', message: 'text_message requires text' });
@@ -1414,7 +1419,9 @@ class VoiceWebSocketService {
           suggestedSessionId: typeof msg.sessionId === 'string' ? msg.sessionId : undefined,
           suggestedAgentId: typeof msg.agentId === 'string' ? msg.agentId : undefined,
         });
+        console.log('🎤 [VoiceWS] text_message route:', route);
         await this.processWakeWordUtterance(session, text, route ?? undefined);
+        console.log('🎤 [VoiceWS] text_message processWakeWordUtterance completed');
         break;
       }
 
@@ -4026,13 +4033,20 @@ class VoiceWebSocketService {
     text: string,
     route?: { sessionId: string; agentId?: string }
   ): Promise<void> {
+    console.log('🎤 [VoiceWS:processWakeWordUtterance] Entry:', {
+      text: text?.slice(0, 50),
+      route,
+      serverLoop: session.config.serverLoop,
+    });
     if (!text || text.trim().length === 0) {
+      console.log('🎤 [VoiceWS:processWakeWordUtterance] Empty text, returning');
       session.wakeWordDetected = false;
       return;
     }
 
     const cleanText = text.trim();
     const normalizedText = this.normalizeWakeWordText(session, cleanText);
+    console.log('🎤 [VoiceWS:processWakeWordUtterance] Normalized:', normalizedText?.slice(0, 50));
     voiceLog(`👂 [WakeWord] Processing utterance:`, normalizedText);
 
     // IMPORTANT: Keep awaitingWakeWord = true during processing!
@@ -4058,7 +4072,9 @@ class VoiceWebSocketService {
 
     try {
       const target = route || this.resolveInvocationRoute(session);
+      console.log('🎤 [VoiceWS:processWakeWordUtterance] Resolved target:', target);
       if (!target?.sessionId) {
+        console.warn('🎤 [VoiceWS:processWakeWordUtterance] No target session, skipping invoke');
         voiceLog(`⚠️ [WakeWord] No target session for wake-word utterance; skipping invoke`);
         return;
       }
@@ -4093,15 +4109,22 @@ class VoiceWebSocketService {
       }
 
       // If server loop is enabled, invoke the session
+      console.log('🎤 [VoiceWS:processWakeWordUtterance] serverLoop check:', {
+        serverLoop: session.config.serverLoop,
+        targetSessionId: target?.sessionId,
+        targetAgentId: target?.agentId,
+      });
       if (session.config.serverLoop) {
         try {
           const agentId = target.agentId || 'root-agent';
           const chatSessionId = target.sessionId;
+          console.log('🎤 [VoiceWS:processWakeWordUtterance] Server loop enabled, checking for existing invocations');
 
           const existing = getActiveProviderInvocations().find(
             entry => entry.sessionId === chatSessionId && entry.status === 'active'
           );
           if (existing) {
+            console.log('🎤 [VoiceWS:processWakeWordUtterance] Session already active, skipping');
             const ackText = this.buildQueuedAck();
             this.sendJson(session.ws, {
               type: 'queued_message',
@@ -4155,7 +4178,13 @@ class VoiceWebSocketService {
             return;
           }
 
+          console.log('🎤 [VoiceWS:processWakeWordUtterance] Starting server-side invocation:', {
+            agentId,
+            chatSessionId,
+            textPreview: normalizedText?.slice(0, 50),
+          });
           await this.startServerSideInvocation(session, normalizedText, agentId, chatSessionId);
+          console.log('🎤 [VoiceWS:processWakeWordUtterance] Server-side invocation completed');
 
           // Response complete - awaitingWakeWord is already true, just log
           voiceLog(`👂 [WakeWord] Response complete - continuing to await wake word`);
@@ -4167,6 +4196,7 @@ class VoiceWebSocketService {
             wakeWords: session.wakeWords,
           });
         } catch (err) {
+          console.error('🎤 [VoiceWS:processWakeWordUtterance] Failed to invoke session:', err);
           voiceLog(`⚠️ [WakeWord] Failed to invoke session:`, err);
           // awaitingWakeWord is already true, just notify client
           this.sendJson(session.ws, {
@@ -4176,6 +4206,7 @@ class VoiceWebSocketService {
           });
         }
       } else {
+        console.log('🎤 [VoiceWS:processWakeWordUtterance] Server loop NOT enabled, client handles response');
         // If not in server loop mode, client will handle the response
         // awaitingWakeWord stays true, notify client
         this.sendJson(session.ws, {

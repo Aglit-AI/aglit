@@ -666,6 +666,28 @@ export default function App() {
         return;
       }
 
+      // Look up agent details for subscription
+      const agent = useAgentStore.getState().agents.find(a => a.id === agentId);
+
+      // Ensure we have a subscription set up for this agent/session
+      // This is critical for wake word summon - the message arrives BEFORE voice starts
+      if (!overlaySubscriptionRef.current) {
+        console.log('🎤 [App] Creating subscription for overlay text message');
+        overlaySubscriptionRef.current = voiceService.subscribe({
+          agentId,
+          sessionId,
+          agentName: agent?.name ?? agentId,
+          wakeWords: agent?.wakeWords ?? [],
+          serverLoop: true,
+          onTranscription: () => {},
+          onEvent: () => {},
+          onTTSAudio: () => {},
+        });
+      }
+
+      // Set active agent before sending
+      voiceService.setActiveAgent(agentId, sessionId);
+
       // Ensure WebSocket is connected before sending
       if (voiceService.connectionState !== 'connected') {
         console.log('🎤 [App] WebSocket not connected, connecting first...');

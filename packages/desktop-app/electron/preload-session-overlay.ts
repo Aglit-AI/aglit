@@ -75,15 +75,20 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
   },
 
   // Send a user message (works with or without sessionId)
-  sendMessage: (message: string) => {
+  // Accepts explicit agentId/sessionId to handle race condition where
+  // message is sent before onInit sets currentAgentId/currentSessionId
+  sendMessage: (message: string, explicitAgentId?: string, explicitSessionId?: string) => {
+    const agentId = explicitAgentId || currentAgentId;
+    const sessionId = explicitSessionId || currentSessionId;
     console.log('[Preload:overlay] sendMessage called:', {
       message: message?.slice(0, 50),
-      currentSessionId,
-      currentAgentId,
+      agentId,
+      sessionId,
+      usedExplicit: Boolean(explicitAgentId || explicitSessionId),
     });
     ipcRenderer.send('session-overlay:send-message', {
-      sessionId: currentSessionId,
-      agentId: currentAgentId,
+      sessionId,
+      agentId,
       message,
     });
   },

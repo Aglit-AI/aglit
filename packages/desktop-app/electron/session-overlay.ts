@@ -1908,14 +1908,27 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       _event,
       { sessionId, agentId, message }: { sessionId?: string; agentId?: string; message: string }
     ) => {
+      console.log('🎤 [SessionOverlay:Main] Received send-message from overlay:', {
+        sessionId,
+        agentId,
+        messagePreview: message?.slice(0, 50),
+      });
       if (!mainWindow.isDestroyed()) {
         // Find sender window to get agentId if not provided
         const sender = findSenderWindowState(_event.sender);
-        mainWindow.webContents.send('session-overlay:user-message', {
+        const forwardedData = {
           sessionId: sessionId ?? sender?.sessionId,
           agentId: agentId ?? sender?.agentId,
           message,
+        };
+        console.log('🎤 [SessionOverlay:Main] Forwarding to main window:', {
+          sessionId: forwardedData.sessionId,
+          agentId: forwardedData.agentId,
+          messagePreview: forwardedData.message?.slice(0, 50),
         });
+        mainWindow.webContents.send('session-overlay:user-message', forwardedData);
+      } else {
+        console.warn('🎤 [SessionOverlay:Main] Main window destroyed, cannot forward message');
       }
     }
   );

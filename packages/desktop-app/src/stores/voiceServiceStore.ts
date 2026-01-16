@@ -35,7 +35,9 @@ interface AvatarOverlayAPI {
   stopVoiceInput: () => void;
   getSessionId: () => string | null;
   getAgentId: () => string | null;
-  sendMessage: (message: string) => void;
+  // Accepts explicit agentId/sessionId to handle race condition where
+  // message is sent before onInit sets the preload's cached IDs
+  sendMessage: (message: string, agentId?: string, sessionId?: string) => void;
 }
 
 const isOverlayWindow =
@@ -1100,7 +1102,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             sessionId,
             agentId,
           });
-          overlayAPI.sendMessage(text);
+          // Pass explicit agentId/sessionId to handle race condition where
+          // preload's cached IDs aren't set yet (message arrives before onInit)
+          overlayAPI.sendMessage(text, agentId, sessionId);
           return;
         }
         console.warn('🎤 [VoiceService] Overlay API not available for sendTextMessage');
