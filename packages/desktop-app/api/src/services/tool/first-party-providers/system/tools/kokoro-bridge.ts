@@ -79,6 +79,12 @@ async function cleanupStaleKokoroServer(): Promise<void> {
       fs.unlinkSync(pidFile);
       return;
     }
+    // Check if this is our own server from a previous hot-reload
+    // If the global already knows about this PID, don't kill it
+    if (global.__kokoroServerPid === pid) {
+      console.log(`🔊 [KokoroServer] Reusing existing server (pid=${pid})`);
+      return;
+    }
     await terminatePid(pid, 'pid file indicates an orphaned server');
     if (!isPidAlive(pid)) {
       fs.unlinkSync(pidFile);
@@ -114,9 +120,9 @@ async function listKokoroServerPids(): Promise<number[]> {
 
 async function cleanupOtherKokoroServers(): Promise<void> {
   const pidFile = getKokoroPidFile();
-  let currentPid: number | null = null;
+  let currentPid: number | null = global.__kokoroServerPid ?? null;
   try {
-    if (fs.existsSync(pidFile)) {
+    if (!currentPid && fs.existsSync(pidFile)) {
       const raw = fs.readFileSync(pidFile, 'utf8').trim();
       const pid = Number.parseInt(raw, 10);
       if (Number.isFinite(pid)) {
@@ -379,6 +385,8 @@ class KokoroServer {
       if (this.process.pid) {
         try {
           fs.writeFileSync(getKokoroPidFile(), String(this.process.pid));
+          // Store in global so hot-reloads don't kill our own server
+          global.__kokoroServerPid = this.process.pid;
         } catch {
           // Ignore pid file failures
         }
@@ -648,6 +656,8 @@ declare global {
   var __kokoroServer: KokoroServer | undefined;
   // eslint-disable-next-line no-var
   var __kokoroServerStartupErrorLogged: boolean | undefined;
+  // eslint-disable-next-line no-var
+  var __kokoroServerPid: number | undefined;
 }
 
 function getKokoroServer(): KokoroServer {

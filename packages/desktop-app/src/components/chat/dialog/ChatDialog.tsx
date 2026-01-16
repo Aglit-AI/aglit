@@ -2311,7 +2311,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setLastSummonKey(voiceSessionId, summonKey, Date.now());
 
     console.log(
-      `[ChatDialog] Dispatching summon: "${trimmed}", session=${voiceSessionId}, voiceMode=${isVoiceMode}, serverLoop=${voiceServerLoopEnabled}, wsConnected=${isWebSocketConnected}`
+      `[ChatDialog] Dispatching summon: "${trimmed}", agent=${agentId}, session=${voiceSessionId}, voiceMode=${isVoiceMode}, serverLoop=${voiceServerLoopEnabled}, wsConnected=${isWebSocketConnected}`
     );
 
     if (isVoiceMode) {

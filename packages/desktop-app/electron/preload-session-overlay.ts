@@ -76,6 +76,11 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
 
   // Send a user message (works with or without sessionId)
   sendMessage: (message: string) => {
+    console.log('[Preload:overlay] sendMessage called:', {
+      message: message?.slice(0, 50),
+      currentSessionId,
+      currentAgentId,
+    });
     ipcRenderer.send('session-overlay:send-message', {
       sessionId: currentSessionId,
       agentId: currentAgentId,

@@ -651,7 +651,7 @@ export default function App() {
     }
 
     console.log('🎤 [App] Setting up user message listener for overlay');
-    const cleanup = electronAPI.avatarMode.onUserMessage(data => {
+    const cleanup = electronAPI.avatarMode.onUserMessage(async data => {
       console.log('🎤 [App] User message from overlay:', data);
       if (!data.message?.trim()) {
         return;
@@ -666,7 +666,14 @@ export default function App() {
         return;
       }
 
+      // Ensure WebSocket is connected before sending
+      if (voiceService.connectionState !== 'connected') {
+        console.log('🎤 [App] WebSocket not connected, connecting first...');
+        await voiceService.connect();
+      }
+
       // Send through the voice WebSocket
+      console.log('🎤 [App] Sending text message via voice WebSocket', { agentId, sessionId });
       voiceService.sendTextMessage(data.message.trim(), agentId, sessionId);
     });
 

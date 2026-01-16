@@ -23,6 +23,11 @@ const apiBaseUrl =
 // Ensure the renderer always has the correct API base regardless of build-time values
 (window as any).__API_BASE_URL__ = apiBaseUrl;
 
+// Debug: Always log incoming user-message IPC events
+ipcRenderer.on('session-overlay:user-message', (_event, data) => {
+  console.log('🎤 [Preload:main] DIRECT listener - user-message received:', data);
+});
+
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
   // Generic IPC invoke method for UnifiedAPIService
@@ -326,7 +331,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onUserMessage: (
       callback: (data: { sessionId?: string | null; agentId?: string; message: string }) => void
     ) => {
-      ipcRenderer.on('session-overlay:user-message', (_event, data) => callback(data));
+      console.log('🎤 [Preload:main] Setting up onUserMessage listener');
+      ipcRenderer.on('session-overlay:user-message', (_event, data) => {
+        console.log('🎤 [Preload:main] Received user-message from overlay:', data);
+        callback(data);
+      });
       return () => {
         ipcRenderer.removeAllListeners('session-overlay:user-message');
       };
