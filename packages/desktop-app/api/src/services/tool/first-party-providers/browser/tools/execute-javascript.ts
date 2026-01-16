@@ -158,10 +158,6 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     return 'system';
   }
 
-  get autoExecute(): boolean {
-    return false; // Write operation requires user approval
-  }
-
   validateArgs(args: any): void {
     if (!args?.code || typeof args.code !== 'string') {
       throw new Error('code is required and must be a string');

@@ -41,10 +41,6 @@ export class NavigateTool extends BaseBrowserTool {
     return 'system';
   }
 
-  get autoExecute(): boolean {
-    return false; // Requires user approval
-  }
-
   validateArgs(args: any): void {
     if (!args.url) {
       throw new Error('url parameter is required');

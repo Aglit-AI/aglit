@@ -40,10 +40,6 @@ export class GetDisplaysTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return true; // Read operation, safe to auto-execute
-  }
-
   async execute(_args: any): Promise<CallToolResult> {
     try {
       // Check macOS compatibility

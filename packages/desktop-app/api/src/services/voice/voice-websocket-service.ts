@@ -2098,11 +2098,34 @@ class VoiceWebSocketService {
                   originalTranscription: transcription,
                   timestamp: Date.now(),
                 });
+                this.sendJson(session.ws, {
+                  type: 'transcription',
+                  text: transcription,
+                  originalText: transcription,
+                  intentResolved: true,
+                  speakerCount: 1,
+                  timestamp: Date.now(),
+                });
 
                 voiceLog(
                   `🎤 [VoiceWS] Voice approval intent: ${intentResult.intent} (handled: ${intentResult.handled})`,
                   intentResult.spokenResponse
                 );
+
+                const followupMessage =
+                  typeof intentResult.followupMessage === 'string'
+                    ? intentResult.followupMessage.trim()
+                    : '';
+                if (followupMessage) {
+                  if (session.config.serverLoop && chatSessionId && agentId) {
+                    void this.startServerSideInvocation(
+                      session,
+                      followupMessage,
+                      agentId,
+                      chatSessionId
+                    );
+                  }
+                }
 
                 session.isProcessing = false;
                 return; // Don't send transcription to client - approval was handled or reported
@@ -2133,6 +2156,22 @@ class VoiceWebSocketService {
                 );
                 session.isProcessing = false;
                 return; // Don't send - this is noise
+
+              case 'clarify': {
+                const message =
+                  intentResult.spokenResponse ||
+                  'I need a clear approve or reject before I continue.';
+                this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+                this.sendJson(session.ws, {
+                  type: 'llm_chunk',
+                  text: message,
+                  timestamp: Date.now(),
+                });
+                this.sendJson(session.ws, { type: 'llm_end', text: message, timestamp: Date.now() });
+                void this.speakFiller(session, message, session.config.language || 'en');
+                session.isProcessing = false;
+                return;
+              }
 
               case 'message':
               default:
@@ -2950,9 +2989,11 @@ class VoiceWebSocketService {
    * Speak a filler phrase via TTS - uses the consolidated speech queue.
    * Filler has highest priority (0) so it plays before tool_reason and speech.
    */
-  private async speakFiller(session: VoiceSession, text: string, _language: string): Promise<void> {
-    const chatSessionId = session.config.sessionId;
-
+  private async speakFiller(
+    session: VoiceSession,
+    text: string,
+    chatSessionId: string
+  ): Promise<void> {
     voiceConsoleLog(`🗣️ [VoiceWS] speakFiller called: "${text}", sessionId=${chatSessionId}`);
 
     if (!chatSessionId || session.ws.readyState !== WebSocket.OPEN) {
@@ -3079,7 +3120,7 @@ class VoiceWebSocketService {
 
       // Generate and stream filler TTS in background (don't await - let invocation proceed)
       // NOTE: speakFiller is called but not awaited - TTS plays while invocation proceeds
-      const fillerPromise = this.speakFiller(session, filler, session.config.language || 'en');
+      const fillerPromise = this.speakFiller(session, filler, chatSessionId);
       fillerPromise.catch(err => console.error(`🗣️ [VoiceWS] FILLER TTS error:`, err));
 
       // Session is created lazily by invokeSession when the first message is sent
@@ -4324,6 +4365,21 @@ class VoiceWebSocketService {
         intentResult.intent === 'reject' ||
         intentResult.intent === 'approve_all';
 
+      if (intentResult.intent === 'clarify') {
+        const message =
+          intentResult.spokenResponse ||
+          'I need a clear approve or reject before I continue.';
+        this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+        this.sendJson(session.ws, {
+          type: 'llm_chunk',
+          text: message,
+          timestamp: Date.now(),
+        });
+        this.sendJson(session.ws, { type: 'llm_end', text: message, timestamp: Date.now() });
+        void this.speakFiller(session, message, session.config.language || 'en');
+        return;
+      }
+
       if (intentResult.handled && isApprovalIntent) {
         // Clear any pending TTS so we do not replay tool reasons/fillers after approval
         this.clearSpeechQueue(session);
@@ -4341,6 +4397,29 @@ class VoiceWebSocketService {
           originalTranscription: text,
           timestamp: Date.now(),
         });
+        this.sendJson(session.ws, {
+          type: 'transcription',
+          text,
+          originalText: text,
+          intentResolved: true,
+          speakerCount: 1,
+          timestamp: Date.now(),
+        });
+
+        const followupMessage =
+          typeof intentResult.followupMessage === 'string'
+            ? intentResult.followupMessage.trim()
+            : '';
+        if (followupMessage) {
+          if (session.config.serverLoop && session.config.sessionId && session.config.agentId) {
+            void this.startServerSideInvocation(
+              session,
+              followupMessage,
+              session.config.agentId,
+              session.config.sessionId
+            );
+          }
+        }
 
         // Speak the response
         if (intentResult.spokenResponse) {

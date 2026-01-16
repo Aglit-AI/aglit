@@ -23,10 +23,6 @@ export class WaitTool extends BaseTool {
     return ['System'];
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   async execute(
     args: Record<string, unknown>,
     _context?: ToolExecutionContext

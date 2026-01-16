@@ -29,10 +29,6 @@ export class CreateApiKeyTool extends BaseTool {
     return ['System', 'Builder'];
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   async execute(
     args: Record<string, unknown>,
     context?: ToolExecutionContext

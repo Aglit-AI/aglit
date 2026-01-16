@@ -276,10 +276,6 @@ export class DesktopWindowTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): string[] {
-    return ['list', 'get', 'view', 'screenshot', 'get_menu', 'get_displays', 'accessibility'];
-  }
-
   validateArgs(args: any): void {
     const action = args?.action as DesktopWindowAction | undefined;
     if (!action) {

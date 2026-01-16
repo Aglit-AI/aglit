@@ -33,10 +33,6 @@ export class ListBrowsersTool extends BaseBrowserTool {
     return 'system';
   }
 
-  get autoExecute(): boolean {
-    return true; // Safe read-only operation
-  }
-
   validateArgs(_args: any): void {
     // No arguments to validate
   }

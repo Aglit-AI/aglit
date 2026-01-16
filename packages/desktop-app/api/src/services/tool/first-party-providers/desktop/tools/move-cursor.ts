@@ -39,10 +39,6 @@ export class MoveCursorTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   validateArgs(args: any): void {
     if (typeof args.x !== 'number' || typeof args.y !== 'number') {
       throw new Error('x and y must be numbers');

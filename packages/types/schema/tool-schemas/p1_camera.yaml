@@ -5,6 +5,9 @@
 p1_camera:
   displayName: Camera
   description: "Create, update, delete, or list camera."
+  x_aglit_ai_autoexecute:
+    - list
+    - get
   inputSchema:
     type: object
     properties:

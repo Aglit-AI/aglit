@@ -61,11 +61,6 @@ Returns the result of the expression and any console logs generated during execu
     return ['System', 'Debug'];
   }
 
-  get autoExecute(): boolean {
-    // Requires approval since it can execute arbitrary code
-    return false;
-  }
-
   private getMainWindow(): BrowserWindow | null {
     const windows = BrowserWindow.getAllWindows();
     // Find the main window (not destroyed, not a dev tools window)

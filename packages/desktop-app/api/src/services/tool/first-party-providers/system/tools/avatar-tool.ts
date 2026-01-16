@@ -440,28 +440,6 @@ export class AvatarTool extends BaseTool {
     return 'system';
   }
 
-  /**
-   * Auto-execute all avatar actions without requiring approval.
-   * Avatar actions are visual/audio only and don't affect system state.
-   */
-  get autoExecute(): string[] {
-    return [
-      'emotion',
-      'animation',
-      'speak',
-      'look_at',
-      'custom',
-      'set_background',
-      'set_lighting',
-      'spawn_object',
-      'remove_object',
-      'modify_material',
-      'mimic',
-      'list_avatars',
-      'test_avatar',
-    ];
-  }
-
   get sampleUtterances(): SampleUtteranceConfig[] {
     return [
       {

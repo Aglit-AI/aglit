@@ -8,6 +8,11 @@
 p1_agent:
   displayName: Agent
   description: "Manage agents."
+  x_aglit_ai_autoexecute:
+    - get
+    - list
+    - list_versions
+    - get_version
   inputSchema:
     $defs:
       # -------------------------------------------------------------------------

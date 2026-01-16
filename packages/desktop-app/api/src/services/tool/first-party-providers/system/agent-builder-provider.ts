@@ -3,7 +3,7 @@
  * Provides specialized tools for agent builders to discover, analyze, and create tools and agents
  */
 
-import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema, getToolSchema } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { LocalToolsProviderService } from '../../local-tools-provider-service';
@@ -142,6 +142,7 @@ export class AgentBuilderProvider {
     const uniqueTools = Array.from(new Set(this.tools.values()));
 
     return uniqueTools.map(tool => {
+      const spec = getToolSchema(tool.id);
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
       return {
         id: tool.id,
@@ -157,7 +158,7 @@ export class AgentBuilderProvider {
         providerType,
         providerName,
         requiresAuth: false,
-        autoExecute: tool.autoExecute,
+        autoExecute: spec?.autoExecute,
         inputSchema: ensureObjectSchema(tool.inputSchema),
         outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
       };

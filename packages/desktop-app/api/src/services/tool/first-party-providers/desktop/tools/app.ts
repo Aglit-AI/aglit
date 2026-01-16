@@ -90,10 +90,6 @@ export class DesktopAppTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): string[] {
-    return ['list', 'get'];
-  }
-
   validateArgs(args: any): void {
     const action = args?.action as DesktopAppAction | undefined;
     if (!action) {

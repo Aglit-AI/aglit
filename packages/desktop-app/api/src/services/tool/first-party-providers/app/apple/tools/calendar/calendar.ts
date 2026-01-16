@@ -47,10 +47,6 @@ export class CalendarTool extends BaseAppleTool {
     return 'com.apple.iCal';
   }
 
-  get autoExecute(): boolean | string[] {
-    return ['list']; // Read-only actions auto-execute
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

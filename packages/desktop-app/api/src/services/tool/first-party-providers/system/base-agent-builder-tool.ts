@@ -13,13 +13,6 @@ export abstract class BaseAgentBuilderTool extends BaseTool {
   abstract get name(): string;
   abstract get description(): string;
 
-  /**
-   * Agent builder tools must explicitly opt into auto-execution
-   */
-  get autoExecute(): boolean | string[] {
-    return false;
-  }
-
   abstract execute(
     args: Record<string, any>,
     context?: ToolExecutionContext

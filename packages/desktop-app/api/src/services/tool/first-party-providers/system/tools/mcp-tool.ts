@@ -47,10 +47,6 @@ export class McpTool extends BaseAgentBuilderTool {
     return ['Builder', 'System'];
   }
 
-  get autoExecute(): string[] {
-    return ['search'];
-  }
-
   async execute(
     args: P1McpInput,
     context?: ToolExecutionContext

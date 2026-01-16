@@ -38,11 +38,6 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
     return 'system';
   }
 
-  get autoExecute(): boolean {
-    // NEVER auto-execute - this closes all Chrome windows!
-    return false;
-  }
-
   /**
    * Custom approval UI warning for this tool
    */

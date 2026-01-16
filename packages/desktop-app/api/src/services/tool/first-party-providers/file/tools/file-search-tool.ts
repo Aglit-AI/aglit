@@ -40,10 +40,6 @@ export class FileSearchTool {
     return 'p1_file_search';
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   private validateArgs(args: any): asserts args is FileSearchArgs {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');

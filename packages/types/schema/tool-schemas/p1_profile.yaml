@@ -5,6 +5,12 @@
 p1_profile:
   displayName: Profile
   description: "Manage browser/terminal/desktop profiles."
+  x_aglit_ai_autoexecute:
+    - list
+    - get
+    - list_sessions
+    - get_sessions
+    - get_resources
   inputSchema:
     type: object
     additionalProperties: false

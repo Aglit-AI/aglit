@@ -239,11 +239,6 @@ Actions:
     };
   }
 
-  get autoExecute(): boolean | string[] {
-    // Auto-execute for read-only/safe actions
-    return ['create', 'add_slide', 'add_text', 'add_image', 'add_shape', 'set_background', 'add_transition', 'add_animation'];
-  }
-
   async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
     const { action } = args;
 

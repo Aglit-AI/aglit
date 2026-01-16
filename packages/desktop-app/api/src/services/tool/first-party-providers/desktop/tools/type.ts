@@ -46,10 +46,6 @@ export class DesktopTypeTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return false; // Typing can execute commands or submit forms - require approval
-  }
-
   validateArgs(args: any): void {
     if (!args.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');

@@ -49,10 +49,6 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   validateArgs(args: any): void {
     const hasBundleId = typeof args.appId === 'string' && args.appId.trim().length > 0;
     const hasAppName = typeof args.appName === 'string' && args.appName.trim().length > 0;

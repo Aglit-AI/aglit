@@ -32,10 +32,6 @@ export class FileWriteTool {
     return 'p1_file_write';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   private validateArgs(args: any): asserts args is FileWriteArgs {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');

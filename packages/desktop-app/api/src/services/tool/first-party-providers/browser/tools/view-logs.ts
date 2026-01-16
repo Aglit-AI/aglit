@@ -47,10 +47,6 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
     return 'browser';
   }
 
-  get autoExecute(): boolean {
-    return true; // Read-only diagnostic tool
-  }
-
   validateArgs(args: Record<string, any>): void {
     if (args.page !== undefined) {
       const page = Number(args.page);

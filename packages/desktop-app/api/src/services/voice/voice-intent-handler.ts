@@ -62,6 +62,7 @@ export type VoiceIntent =
   | 'reject' // Reject pending tool
   | 'approve_all' // Approve all pending tools
   | 'stop' // Stop current session/task
+  | 'clarify' // Ask the user to clarify an approval intent
   | 'ignore' // Noise/gibberish to discard (TTS echo, background noise, filler words)
   | 'message'; // Real user speech (triggers barge-in if TTS is playing)
 
@@ -77,6 +78,8 @@ export interface VoiceIntentResult {
   handled: boolean;
   /** For reject: the reason extracted from speech */
   reason?: string;
+  /** Optional follow-up message to forward to the agent after an approval decision */
+  followupMessage?: string;
   /** Human-readable response to speak back */
   spokenResponse?: string;
   /** Detailed result data */
@@ -204,9 +207,17 @@ export class VoiceIntentHandler {
       const intent: VoiceIntent = isApproveAll ? 'approve_all' : isApprove ? 'approve' : 'reject';
       // Extract a brief reason for reject if present
       let reason: string | undefined;
+      let followupMessage: string | undefined;
       if (intent === 'reject') {
-        const becauseMatch = lower.match(/\b(because|since|as|cause)\s+(.+)/);
-        reason = becauseMatch ? becauseMatch[2].trim() : undefined;
+        const extracted = this.extractRejectionDetails(transcription);
+        if (extracted) {
+          reason = extracted;
+          followupMessage = extracted;
+        } else {
+          const becauseMatch = lower.match(/\b(because|since|as|cause)\s+(.+)/);
+          reason = becauseMatch ? becauseMatch[2].trim() : undefined;
+          followupMessage = reason;
+        }
       }
 
       const result: VoiceIntentResult = {
@@ -215,6 +226,7 @@ export class VoiceIntentHandler {
         handled: false, // will be set by executeIntent
         transcription,
         reason,
+        followupMessage,
       };
 
       if (!hasPending) {
@@ -233,6 +245,16 @@ export class VoiceIntentHandler {
         return this.executeIntent(result, chatSessionId, agentId);
       }
       return result;
+    }
+
+    if (hasPending && this.shouldClarifyApprovalIntent(transcription)) {
+      return {
+        intent: 'clarify',
+        confidence: 'low',
+        handled: true,
+        transcription,
+        spokenResponse: this.getSpokenResponse('clarify'),
+      };
     }
 
     // Use LLM to classify intent with timeout
@@ -267,6 +289,13 @@ export class VoiceIntentHandler {
             ...result,
             handled: true,
             spokenResponse: 'Stopping.',
+          };
+
+        case 'clarify':
+          return {
+            ...result,
+            handled: true,
+            spokenResponse: result.spokenResponse || this.getSpokenResponse('clarify'),
           };
 
         default:
@@ -442,6 +471,21 @@ export class VoiceIntentHandler {
         if (fallback) {
           return fallback;
         }
+      }
+
+      if (
+        hasPendingApprovals &&
+        result.intent === 'message' &&
+        result.confidence !== 'high' &&
+        this.shouldClarifyApprovalIntent(transcription)
+      ) {
+        return {
+          intent: 'clarify',
+          confidence: result.confidence,
+          handled: true,
+          transcription,
+          spokenResponse: this.getSpokenResponse('clarify'),
+        };
       }
 
       return result;
@@ -625,8 +669,8 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
         const parsed = JSON.parse(jsonMatch[0]);
         const intent = parsed.intent || 'message';
         // Don't set handled=true for approval intents - executeIntent will do that
-        // Only set handled=true for intents that don't require execution (ignore)
-        const handled = intent === 'ignore';
+        // Only set handled=true for intents that don't require execution (ignore/clarify)
+        const handled = intent === 'ignore' || intent === 'clarify';
         return {
           intent,
           confidence: parsed.confidence || 'medium',
@@ -668,9 +712,75 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
         return this.getApprovalSpokenResponse('approve_all', '');
       case 'stop':
         return 'Stopping.';
+      case 'clarify':
+        return this.pickRandom([
+          'I am not sure if that was an approval. Please say approve, reject, or details.',
+          'I did not catch that clearly. Do you want me to approve, reject, or list details?',
+          'Please say approve, reject, or details so I can proceed.',
+          'I need a clear approve or reject before I continue.',
+        ]);
       default:
         return '';
     }
+  }
+
+  private extractRejectionDetails(transcription: string): string | undefined {
+    const trimmed = transcription.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+
+    const match = trimmed.match(
+      /^(?:no|nope|nah|reject|cancel|stop|do not|don't)\b[\s,.;:-]*(.+)$/i
+    );
+    if (!match || !match[1]) {
+      return undefined;
+    }
+
+    let remainder = match[1].trim();
+    remainder = remainder.replace(/^(do\s+(it|that)|don['’]t\s+do\s+(it|that))\b[\s,.;:-]*/i, '');
+    remainder = remainder.trim();
+
+    if (!remainder) {
+      return undefined;
+    }
+
+    const wordCount = remainder.split(/\s+/).filter(Boolean).length;
+    if (wordCount < 3 && remainder.length < 12) {
+      return undefined;
+    }
+
+    return remainder;
+  }
+
+  private shouldClarifyApprovalIntent(transcription: string): boolean {
+    const trimmed = transcription.trim().toLowerCase();
+    if (!trimmed) {
+      return true;
+    }
+
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    if (tokens.length <= 1 && trimmed.length <= 5) {
+      return true;
+    }
+
+    const ambiguousTokens = new Set([
+      'you',
+      'uh',
+      'um',
+      'huh',
+      'hmm',
+      'what',
+      'wait',
+      'hey',
+      'hi',
+      'hello',
+    ]);
+    if (tokens.length <= 2 && tokens.every(token => ambiguousTokens.has(token))) {
+      return true;
+    }
+
+    return false;
   }
 
   private pickRandom<T>(options: T[]): T {

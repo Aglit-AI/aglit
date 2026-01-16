@@ -33,10 +33,6 @@ export class CloseTabTool extends BaseBrowserTool {
     return 'system';
   }
 
-  get autoExecute(): boolean {
-    return false; // Write operation requires user approval
-  }
-
   validateArgs(args: any): void {
     if (typeof args.tabIndex !== 'number') {
       throw new Error('tabIndex parameter is required and must be a number');

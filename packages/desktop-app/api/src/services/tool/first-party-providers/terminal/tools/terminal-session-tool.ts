@@ -39,10 +39,6 @@ export class TerminalSessionTool {
     return 'Unified terminal session management. Actions: open, type, list, close.';
   }
 
-  get autoExecute(): string[] {
-    return ['open', 'list', 'change_directory'];
-  }
-
   get inputSchema(): ExtendedJSONSchema {
     return (
       getToolSchema(TERMINAL_SESSION_TOOL_ID)?.inputSchema ?? {

@@ -61,7 +61,7 @@ export class ModelManagementProvider implements FirstPartyToolProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
-        autoExecute: tool.autoExecute,
+        autoExecute: spec?.autoExecute,
         inputSchema: ensureObjectSchema(tool.inputSchema),
         outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
       };

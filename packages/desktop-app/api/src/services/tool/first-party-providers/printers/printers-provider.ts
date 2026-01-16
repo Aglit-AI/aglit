@@ -52,7 +52,7 @@ export class PrintersProvider implements FirstPartyToolProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
-        autoExecute: tool.autoExecute,
+        autoExecute: spec?.autoExecute,
         inputSchema: (spec?.inputSchema ?? null) as any,
         outputSchema: (spec?.outputSchema ?? null) as any,
       };

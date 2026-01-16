@@ -28,10 +28,6 @@ export class MailTool extends BaseMailTool {
     return 'Read and send email';
   }
 
-  get autoExecute(): boolean | string[] {
-    return ['list', 'read']; // Read-only actions auto-execute
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

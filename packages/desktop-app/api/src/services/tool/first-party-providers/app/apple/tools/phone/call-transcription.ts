@@ -80,10 +80,6 @@ export class CallTool extends BaseAppleTool {
     return 'com.apple.FaceTime';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   async execute(args: any): Promise<CallToolResult> {
     try {
       this.checkMacOSCompatibility();

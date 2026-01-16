@@ -1,5 +1,6 @@
 import {
   CallToolResult,
+  getToolSchema,
   ManualSetupConfig,
   SetupContext,
   SetupResult,
@@ -450,6 +451,7 @@ export class BrowserProvider {
   // ToolProvider interface implementation
   getTools(): ProviderTool[] {
     return Array.from(this.tools.values()).map(tool => {
+      const spec = getToolSchema(tool.id);
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
       return {
         id: tool.id,
@@ -465,7 +467,7 @@ export class BrowserProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
-        autoExecute: tool.autoExecute,
+        autoExecute: spec?.autoExecute,
         inputSchema: tool.inputSchema as any,
         browserStreamLabel: (tool as any).browserStreamLabel,
       };

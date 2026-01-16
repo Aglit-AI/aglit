@@ -40,10 +40,6 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   async execute(
     _args: Record<string, any>,
     _context?: ToolExecutionContext

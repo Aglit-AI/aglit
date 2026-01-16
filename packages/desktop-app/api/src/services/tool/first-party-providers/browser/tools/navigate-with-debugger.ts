@@ -40,11 +40,6 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
     return 'system';
   }
 
-  get autoExecute(): boolean {
-    // Requires approval because it opens a sandboxed browser
-    return false;
-  }
-
   /**
    * Custom approval UI note for this tool
    */

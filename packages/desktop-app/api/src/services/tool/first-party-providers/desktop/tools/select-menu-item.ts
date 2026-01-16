@@ -41,10 +41,6 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   validateArgs(args: any): void {
     if (!Array.isArray(args.menuPath) || args.menuPath.length === 0) {
       throw new Error('menuPath must be a non-empty array of menu titles');

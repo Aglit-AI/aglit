@@ -77,10 +77,6 @@ export class BrowserSessionTool extends BaseTool {
     return 'p1_browser';
   }
 
-  get autoExecute(): string[] {
-    return ['list'];
-  }
-
   private runTool(
     tool: {
       validateArgs?: (args: any) => void;

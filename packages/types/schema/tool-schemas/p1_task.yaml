@@ -8,6 +8,9 @@
 p1_task:
   displayName: Task
   description: "Unified automation task management."
+  x_aglit_ai_autoexecute:
+    - get
+    - list
 
   inputSchema:
     $defs:

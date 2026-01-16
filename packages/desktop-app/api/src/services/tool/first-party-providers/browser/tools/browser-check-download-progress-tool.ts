@@ -33,10 +33,6 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
     return 'browser';
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   validateArgs(args: any): void {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');

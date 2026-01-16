@@ -116,10 +116,6 @@ export class SmartHomeTool {
     return 'smart-home';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

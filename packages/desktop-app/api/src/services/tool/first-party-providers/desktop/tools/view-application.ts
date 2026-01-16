@@ -96,10 +96,6 @@ export class DesktopViewTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   validateArgs(args: any): void {
     // appId is now optional - if omitted, we auto-detect the frontmost non-Aglit app
     if (args.appId !== undefined && typeof args.appId !== 'string') {

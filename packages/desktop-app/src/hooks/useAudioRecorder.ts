@@ -84,6 +84,8 @@ export interface VoiceEvent {
   spokenResponse?: string;
   /** Original transcription that triggered approval (for voice_approval_result) */
   originalTranscription?: string;
+  /** Whether this transcription is display-only (already handled as an intent) */
+  intentResolved?: boolean;
   /** Session ID (for session_created) */
   sessionId?: string;
   /** Agent ID (for session_created) */

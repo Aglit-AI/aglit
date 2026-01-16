@@ -10,6 +10,12 @@
 p1_browser:
   displayName: Browser
   description: "Automate browser sessions."
+  x_aglit_ai_autoexecute:
+    - list
+    - navigate
+    - list_tabs
+    - view_logs
+    - check_download_progress
   inputSchema:
     type: object
     properties:

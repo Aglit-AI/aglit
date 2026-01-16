@@ -35,10 +35,6 @@ export class CameraTool extends BaseTool {
     return 'system';
   }
 
-  get autoExecute(): string[] {
-    return ['list', 'get'];
-  }
-
   async execute(args: Record<string, any>, context?: ToolExecutionContext) {
     const source = (args.source as CameraSource) ?? 'desktop';
     const action = (args.action ?? args.operation) as CameraAction | undefined;

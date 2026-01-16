@@ -24,13 +24,6 @@ export abstract class BaseAppleTool extends BaseTool implements AppleTool {
   // Return undefined if this tool doesn't need desktop streaming
   abstract get desktopAppleBundleId(): string | undefined;
 
-  /**
-   * Apple tools must explicitly opt-in to auto execution
-   */
-  get autoExecute(): boolean | string[] {
-    return false;
-  }
-
   abstract execute(args: any): Promise<CallToolResult>;
 
   /**

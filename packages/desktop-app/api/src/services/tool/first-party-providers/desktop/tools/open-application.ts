@@ -47,10 +47,6 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return false; // Require explicit confirmation before launching apps
-  }
-
   validateArgs(args: any): void {
     if (!args.appId) {
       throw new Error('appId must be provided');

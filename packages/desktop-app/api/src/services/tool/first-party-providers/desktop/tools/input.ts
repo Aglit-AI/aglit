@@ -95,10 +95,6 @@ export class DesktopInputTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): string[] {
-    return ['get_cursor_position'];
-  }
-
   validateArgs(args: any): void {
     const action = args?.action as DesktopInputAction | undefined;
     if (!action) {

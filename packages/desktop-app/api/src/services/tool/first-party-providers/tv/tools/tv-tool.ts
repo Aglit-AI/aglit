@@ -288,10 +288,6 @@ export class TvTool {
     return 'tv';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

@@ -42,10 +42,6 @@ export class DesktopScrollTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   validateArgs(args: any): void {
     if (!args.direction || !['up', 'down', 'left', 'right'].includes(args.direction)) {
       throw new Error('direction must be one of: up, down, left, right');

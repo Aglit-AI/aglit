@@ -42,10 +42,6 @@ export class StopRecordingTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
       // Check macOS compatibility

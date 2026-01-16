@@ -38,10 +38,6 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   public override validateArgs(args: any): void {
     super.validateArgs(args);
     if (!args?.appId || typeof args.appId !== 'string') {

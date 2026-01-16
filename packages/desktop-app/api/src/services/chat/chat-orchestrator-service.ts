@@ -945,8 +945,9 @@ async function adjustDesktopCapturesForSession(
       : null;
     if (desktopService) {
       if (shouldPause) {
-        desktopService.markSessionActivity(agentId, sessionId, 'pending-approval');
+        await desktopService.pauseDesktopStreamsForSession(agentId, sessionId);
       } else {
+        await desktopService.resumeDesktopStreamsForSession(agentId, sessionId);
         desktopService.markSessionActivity(agentId, sessionId, 'approval-resolved');
       }
     }

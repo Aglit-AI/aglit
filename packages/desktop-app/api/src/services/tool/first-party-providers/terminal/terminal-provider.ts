@@ -394,10 +394,7 @@ export class TerminalProvider {
         providerType,
         providerName,
         requiresAuth: false,
-        autoExecute:
-          typeof tool.autoExecute === 'boolean' || Array.isArray(tool.autoExecute)
-            ? tool.autoExecute
-            : undefined,
+        autoExecute: spec?.autoExecute,
         inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
         outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
       };

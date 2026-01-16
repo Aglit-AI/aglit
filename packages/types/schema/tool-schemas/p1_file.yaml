@@ -13,6 +13,11 @@
 p1_file:
   displayName: File
   description: "Unified file operations tool."
+  x_aglit_ai_autoexecute:
+    - view
+    - search
+    - annotate
+    - image_analyze
   inputSchema:
     type: object
     properties:

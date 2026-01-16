@@ -105,13 +105,6 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
   abstract get categories(): string[];
   abstract get providerId(): string;
 
-  /**
-   * Default autoExecute setting - false for desktop tools (require user approval)
-   */
-  get autoExecute(): boolean | string[] {
-    return false;
-  }
-
   constructor(protected desktopService: DesktopService) {
     super();
   }

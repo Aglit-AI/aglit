@@ -198,6 +198,8 @@ packages/desktop-app/native/kokoro-tts-helper/.swiftpm/
 
 # Temporary and generated output files
 packages/desktop-app/.tmp-*
+kokoro-server.pid
+*.pid
 *.xlsx
 plotly-*.html
 *_chart.html

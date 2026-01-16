@@ -36,10 +36,6 @@ export class ViewFileTool {
     return 'p1_file_view';
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   private validateArgs(args: any): asserts args is ViewFileArgs {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');

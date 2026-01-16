@@ -28,10 +28,6 @@ export class OpenTerminalTool {
     return TERMINAL_SESSION_TOOL_ID;
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   validateArgs(args: any): void {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');

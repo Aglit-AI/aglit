@@ -26,10 +26,6 @@ export class FileDeleteTool {
     return 'p1_file_delete';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   private validateArgs(args: any): asserts args is FileDeleteArgs {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');

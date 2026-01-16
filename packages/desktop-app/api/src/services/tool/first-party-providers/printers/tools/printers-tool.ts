@@ -108,10 +108,6 @@ export class PrintersTool {
     return 'printers';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

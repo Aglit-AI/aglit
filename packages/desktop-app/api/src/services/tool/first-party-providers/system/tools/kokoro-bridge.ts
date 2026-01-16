@@ -18,8 +18,17 @@ function getVenvPython(): string {
 function getModelDir(): string {
   return path.join(getVenvDir(), 'models');
 }
+function getKokoroPidDir(): string {
+  return path.join(PathManager.getUserDataPath(), 'runtime');
+}
 function getKokoroPidFile(): string {
-  return path.join(PathManager.getAppInstallationPath(), 'kokoro-server.pid');
+  return path.join(getKokoroPidDir(), 'kokoro-server.pid');
+}
+function ensureKokoroPidDir(): void {
+  const dir = getKokoroPidDir();
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
 }
 
 function isPidAlive(pid: number): boolean {
@@ -384,6 +393,7 @@ class KokoroServer {
       });
       if (this.process.pid) {
         try {
+          ensureKokoroPidDir();
           fs.writeFileSync(getKokoroPidFile(), String(this.process.pid));
           // Store in global so hot-reloads don't kill our own server
           global.__kokoroServerPid = this.process.pid;

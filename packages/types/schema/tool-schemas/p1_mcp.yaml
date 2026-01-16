@@ -8,6 +8,8 @@
 p1_mcp:
   displayName: MCP
   description: "Manage MCP (Model Context Protocol) servers."
+  x_aglit_ai_autoexecute:
+    - search
 
   inputSchema:
     $defs:

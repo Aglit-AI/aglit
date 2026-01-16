@@ -141,10 +141,6 @@ export class ToolTool extends BaseAgentBuilderTool {
     return 'agent-builder';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext

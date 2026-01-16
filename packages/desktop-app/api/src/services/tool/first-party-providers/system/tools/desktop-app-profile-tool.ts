@@ -63,10 +63,6 @@ export class DesktopAppProfileTool extends BaseAgentBuilderTool {
     return undefined;
   }
 
-  get autoExecute(): string[] {
-    return ['list', 'get', 'list_sessions', 'get_resources'];
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

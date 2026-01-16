@@ -120,10 +120,6 @@ export class ChatTool extends ChatInvocationTool {
     return ['System', 'Chat'];
   }
 
-  get autoExecute(): string[] {
-    return ['view'];
-  }
-
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
     const action = (args as any).action as ChatAction | undefined;
 

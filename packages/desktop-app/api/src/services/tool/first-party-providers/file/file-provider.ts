@@ -115,7 +115,7 @@ export class FileProvider implements FirstPartyToolProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
-        autoExecute: tool.autoExecute,
+        autoExecute: spec?.autoExecute,
         inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
         outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
       };

@@ -38,11 +38,6 @@ Useful for testing voice features, debugging intent classification, and E2E test
     return ['System', 'Debug', 'Voice'];
   }
 
-  get autoExecute(): boolean {
-    // Requires approval since it can trigger actions
-    return false;
-  }
-
   /**
    * Find an active session to target
    */

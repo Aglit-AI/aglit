@@ -102,10 +102,6 @@ export class TaskTool extends BaseTool {
     return ['System'];
   }
 
-  get autoExecute(): string[] {
-    return ['get', 'list'];
-  }
-
   async execute(
     args: Record<string, any>,
     _context?: ToolExecutionContext

@@ -43,7 +43,6 @@ export class CustomTool {
   description =
     'Discover and execute custom tools for websites and apps. Use action="describe" with a query (e.g., "music", "suno.com") to find relevant tools, then action="invoke" to run them.';
   categories = ['System'];
-  autoExecute: string[] = ['describe', 'get_schema'];
 
   inputSchema = {
     type: 'object',

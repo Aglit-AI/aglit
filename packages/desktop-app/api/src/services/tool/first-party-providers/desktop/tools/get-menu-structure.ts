@@ -41,10 +41,6 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   validateArgs(args: any): void {
     if (args.menuBar !== undefined) {
       const validString = args.menuBar === 'app' || args.menuBar === 'system';

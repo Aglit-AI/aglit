@@ -54,11 +54,6 @@ export class TodoTool extends BaseTool {
     return ['System'];
   }
 
-  get autoExecute(): boolean {
-    // All todo actions should auto-execute without approval - it's internal state management
-    return true;
-  }
-
   async execute(args: P1TodoInput, context?: ToolExecutionContext): Promise<CallToolResult> {
     const agentId = context?.agentId;
     const sessionId = context?.sessionId;

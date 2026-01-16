@@ -6,6 +6,20 @@ p1_avatar:
   displayName: Avatar
   categories: [ System, Avatar ]
   description: "Control avatar expressions, animations, speech, scene,."
+  x_aglit_ai_autoexecute:
+    - emotion
+    - animation
+    - speak
+    - look_at
+    - custom
+    - set_background
+    - set_lighting
+    - spawn_object
+    - remove_object
+    - modify_material
+    - mimic
+    - list_avatars
+    - test_avatar
   inputSchema:
     type: object
     additionalProperties: false

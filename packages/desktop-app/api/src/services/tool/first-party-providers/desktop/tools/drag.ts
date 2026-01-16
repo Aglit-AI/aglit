@@ -39,10 +39,6 @@ export class DragTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   validateArgs(args: any): void {
     if (typeof args.startX !== 'number' || typeof args.startY !== 'number') {
       throw new Error('startX and startY must be numbers');

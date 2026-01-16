@@ -190,11 +190,6 @@ Supports filtering by source, level, time range, and search patterns.`;
     return ['System', 'Debug'];
   }
 
-  get autoExecute(): boolean {
-    // Read-only operation, safe to auto-execute
-    return true;
-  }
-
   async execute(
     args: Record<string, unknown>,
     _context?: ToolExecutionContext

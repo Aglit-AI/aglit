@@ -46,10 +46,6 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
     return 'browser';
   }
 
-  get autoExecute(): boolean {
-    return false; // File operations require user approval
-  }
-
   validateArgs(args: any): void {
     if (!args?.filePath || typeof args.filePath !== 'string' || args.filePath.trim().length === 0) {
       throw new Error('filePath is required and must be a non-empty string.');

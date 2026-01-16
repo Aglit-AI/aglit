@@ -45,10 +45,6 @@ export class ImageAnalysisTool {
     return 'p1_file_image_analyze';
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   private validateArgs(args: any): asserts args is ImageAnalysisArgs {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');

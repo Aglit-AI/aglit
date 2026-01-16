@@ -61,10 +61,6 @@ export class BrowserActionTool extends BaseTool {
     return 'p1_browser_action';
   }
 
-  get autoExecute(): string[] {
-    return ['view_logs', 'check_download_progress'];
-  }
-
   private runTool(
     tool: {
       validateArgs?: (args: any) => void;

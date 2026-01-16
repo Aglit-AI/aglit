@@ -54,11 +54,6 @@ Note: The "install" action will restart the application, so ensure all work is s
     return ['System'];
   }
 
-  get autoExecute(): boolean {
-    // Check is safe to auto-execute, but download/install should require confirmation
-    return false;
-  }
-
   private getAutoUpdaterService(): AutoUpdaterService | null {
     if (this.cachedUpdaterService) {
       return this.cachedUpdaterService;

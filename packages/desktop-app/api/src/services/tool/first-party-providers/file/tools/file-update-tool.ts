@@ -38,10 +38,6 @@ export class FileUpdateTool {
     return 'p1_file_update';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   private validateArgs(args: any): asserts args is FileUpdateArgs {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');

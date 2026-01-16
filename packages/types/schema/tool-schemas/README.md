@@ -76,6 +76,9 @@ Each tool entry follows this structure:
 ```yaml
 p1_provider_tool_name:
   displayName: Human Readable Name
+  x_aglit_ai_autoexecute:
+    - list
+    - get
   inputSchema:
     type: object
     properties:
@@ -91,6 +94,12 @@ p1_provider_tool_name:
         description: Result description
     required: [result]
 ```
+
+### Tool Metadata Extensions
+
+`x_aglit_ai_autoexecute` defines which actions can run without manual approval.
+Use `true` to auto-execute all actions, or provide a string list of action names.
+Defaults to requiring approval when omitted.
 
 ## Generated Files
 

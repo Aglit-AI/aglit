@@ -58,4 +58,51 @@ describe('VoiceIntentHandler fallback', () => {
     expect(result.handled).toBe(true);
     expect(result.spokenResponse).toContain('${action:head_nod_yes}');
   });
+
+  it('rejects with follow-up details for clarifying text', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    const approvalsSpy = jest
+      .spyOn(ApprovalsTool.prototype, 'execute')
+      .mockResolvedValue({
+        isError: false,
+        content: [{ type: 'text', text: 'Rejected tool: Demo' }],
+      } as any);
+
+    const result = await handler.classifyIntent(
+      'No, I want you to use the actual image',
+      'session-1',
+      'agent-1',
+      { execute: true }
+    );
+
+    expect(approvalsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'reject',
+        reason: 'I want you to use the actual image',
+      }),
+      expect.anything()
+    );
+    expect(result.intent).toBe('reject');
+    expect(result.followupMessage).toBe('I want you to use the actual image');
+  });
+
+  it('asks for clarification on ambiguous approvals', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute');
+
+    const result = await handler.classifyIntent('you', 'session-1', 'agent-1', {
+      execute: true,
+    });
+
+    expect(approvalsSpy).not.toHaveBeenCalled();
+    expect(result.intent).toBe('clarify');
+    expect(result.handled).toBe(true);
+    expect(result.spokenResponse).toBeTruthy();
+  });
 });

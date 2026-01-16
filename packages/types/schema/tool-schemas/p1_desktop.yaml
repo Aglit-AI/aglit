@@ -10,6 +10,14 @@
 p1_desktop:
   displayName: Desktop
   description: "Desktop automation, window management, and input."
+  x_aglit_ai_autoexecute:
+    - list
+    - view
+    - screenshot
+    - get_menu
+    - get_displays
+    - get_cursor_position
+    - accessibility
   inputSchema:
     type: object
     properties:

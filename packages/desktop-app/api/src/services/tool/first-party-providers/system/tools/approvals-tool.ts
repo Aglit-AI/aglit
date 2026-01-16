@@ -10,6 +10,7 @@ import type { AgentManagementService } from '../../../../agent/agent-management-
 import { setSessionAutoApproveTools } from '../../../../chat/chat-orchestrator-service';
 import { updateSessionAgentMode } from '../../../../chat/chat-history-service';
 import { PathManager } from '../../../../../utils/path-manager';
+import { getFetch } from '../../../../../utils/fetch';
 
 /**
  * Input types for p1_approvals tool
@@ -57,6 +58,9 @@ type ApprovalsInput = ListInput | ApproveInput | RejectInput | ApproveAllInput;
  * - approve_all: Approve all pending tool executions
  */
 export class ApprovalsTool extends BaseTool {
+  private static readonly TOUCH_ID_TTL_MS = 15 * 60 * 1000;
+  private static readonly touchIdAuthCache = new Map<string, number>();
+
   constructor(
     private agentManagementService: AgentManagementService,
     private toolApprovalService: PausedToolService
@@ -78,14 +82,6 @@ export class ApprovalsTool extends BaseTool {
 
   get categories(): string[] {
     return ['System', 'Internal'];
-  }
-
-  /**
-   * Auto-execute all actions - this is an internal tool for voice approval
-   * and should execute immediately without requiring its own approval
-   */
-  get autoExecute(): boolean {
-    return true;
   }
 
   async execute(args: ApprovalsInput, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -190,6 +186,16 @@ export class ApprovalsTool extends BaseTool {
         targetApproval = pendingApprovals[pendingApprovals.length - 1];
       }
 
+      const authResult = await this.requireTouchIdAuth(
+        sessionId,
+        `Approve ${targetApproval.displayName || targetApproval.toolName}`
+      );
+      if (!authResult.success) {
+        return this.createErrorResult(authResult.error ?? 'Touch ID is required to approve tools.', {
+          windowId: 'system',
+        });
+      }
+
       // Call the existing approval method
       const result = await this.agentManagementService.approvePendingTool(
         targetApproval.agentId,
@@ -258,6 +264,16 @@ export class ApprovalsTool extends BaseTool {
       } else {
         // Reject the most recent pending tool
         targetApproval = pendingApprovals[pendingApprovals.length - 1];
+      }
+
+      const authResult = await this.requireTouchIdAuth(
+        sessionId,
+        `Reject ${targetApproval.displayName || targetApproval.toolName}`
+      );
+      if (!authResult.success) {
+        return this.createErrorResult(authResult.error ?? 'Touch ID is required to reject tools.', {
+          windowId: 'system',
+        });
       }
 
       // Call the existing rejection method
@@ -352,6 +368,14 @@ export class ApprovalsTool extends BaseTool {
         );
       }
 
+      const authResult = await this.requireTouchIdAuth(sessionId, 'Approve all tools');
+      if (!authResult.success) {
+        return this.createErrorResult(
+          authResult.error ?? 'Touch ID is required to approve tools.',
+          { windowId: 'system' }
+        );
+      }
+
       const approvedTools: string[] = [];
       const errors: string[] = [];
 
@@ -426,5 +450,63 @@ export class ApprovalsTool extends BaseTool {
         windowId: 'system',
       });
     }
+  }
+
+  private async requireTouchIdAuth(
+    sessionId: string,
+    reason: string
+  ): Promise<{ success: boolean; error?: string }> {
+    if (process.env.NODE_ENV === 'test' || process.env.AGLIT_SKIP_TOUCH_ID === 'true') {
+      return { success: true };
+    }
+
+    if (process.platform !== 'darwin') {
+      return { success: true };
+    }
+
+    const lastAuthAt = ApprovalsTool.touchIdAuthCache.get(sessionId) ?? 0;
+    if (Date.now() - lastAuthAt < ApprovalsTool.TOUCH_ID_TTL_MS) {
+      return { success: true };
+    }
+
+    const attemptElectronPrompt = async (): Promise<boolean> => {
+      try {
+        const { systemPreferences } = await import('electron');
+        if (!systemPreferences?.canPromptTouchID?.()) {
+          return false;
+        }
+        await systemPreferences.promptTouchID(reason || 'Approve tool execution');
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const attemptBridgePrompt = async (): Promise<boolean> => {
+      const port = process.env.ELECTRON_BRIDGE_PORT || '49119';
+      const fetch = await getFetch();
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/bridge/touch-id`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason }),
+        });
+        if (!response.ok) {
+          return false;
+        }
+        const payload = (await response.json()) as { success?: boolean } | undefined;
+        return payload?.success === true;
+      } catch {
+        return false;
+      }
+    };
+
+    const success = (await attemptElectronPrompt()) || (await attemptBridgePrompt());
+    if (!success) {
+      return { success: false, error: 'Touch ID is required to approve tools.' };
+    }
+
+    ApprovalsTool.touchIdAuthCache.set(sessionId, Date.now());
+    return { success: true };
   }
 }

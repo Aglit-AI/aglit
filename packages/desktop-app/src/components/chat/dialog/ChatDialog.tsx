@@ -1000,6 +1000,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const lastPartialRef = useRef<string>('');
   const earlyCommitRef = useRef<{ text: string; timestamp: number } | null>(null);
   const lastTranscriptionRef = useRef<{ text: string; timestamp: number } | null>(null);
+  const intentResolvedTranscriptionRef = useRef<string | null>(null);
 
   const playTTSAudioFromUrl = useCallback(
     async (audioPath: string) => {
@@ -1094,6 +1095,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!trimmed || trimmed.length < 2) {
         return;
       }
+      const suppressSend =
+        intentResolvedTranscriptionRef.current === trimmed ||
+        intentResolvedTranscriptionRef.current === text;
+      if (suppressSend) {
+        intentResolvedTranscriptionRef.current = null;
+      }
       const now = Date.now();
       const lastTranscription = lastTranscriptionRef.current;
       if (
@@ -1147,7 +1154,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
       }
       // Send transcription to chat API (same as typing and pressing Enter)
-      if (!voiceServerLoopEnabled) {
+      if (!voiceServerLoopEnabled && !suppressSend) {
         // In voice mode, send the message. In text mode with mic, append to input.
         if (isVoiceModeRef.current) {
           void sendVoiceMessage(trimmed);
@@ -1216,6 +1223,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // Backend will validate if the transcription is a real stop command
         // via intent manager before triggering session_stop
         setVoiceAssistantResponse(null);
+      }
+
+      if (event.type === 'transcription' && event.intentResolved && event.text) {
+        intentResolvedTranscriptionRef.current = event.text;
       }
 
       // Handle validated stop command from LLM intent classification
@@ -1779,11 +1790,36 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     windowed ? 'compact' : 'default'
   );
 
-  const timelineItems = useMemo(() => buildTimelineItems(currentSession), [currentSession]);
+  // For reasoning items, merge currentSession with conversationFromStore to include voice mode messages
+  // Voice mode syncs llmResponse to conversationFromStore, but currentSession may not have it yet
+  const sessionForReasoningItems = useMemo(() => {
+    const currentMsgCount = currentSession?.messages?.length ?? 0;
+    const storeMsgCount = conversationFromStore?.messages?.length ?? 0;
+    const currentToolCount = currentSession?.toolExecutions?.length ?? 0;
+    const storeToolCount = conversationFromStore?.toolExecutions?.length ?? 0;
+
+    // Prefer whichever has more content (handles race conditions during voice streaming)
+    if (
+      conversationFromStore &&
+      storeMsgCount + storeToolCount > currentMsgCount + currentToolCount
+    ) {
+      return conversationFromStore;
+    }
+    return currentSession ?? conversationFromStore;
+  }, [currentSession, conversationFromStore]);
+
+  const timelineItems = useMemo(
+    () => buildTimelineItems(sessionForReasoningItems),
+    [sessionForReasoningItems]
+  );
 
   const collapsedReasoningItems = useMemo(
-    () => collapseAssistantTimelineItems(timelineItems, currentSession?.toolExecutions ?? []),
-    [timelineItems, currentSession?.toolExecutions]
+    () =>
+      collapseAssistantTimelineItems(
+        timelineItems,
+        sessionForReasoningItems?.toolExecutions ?? []
+      ),
+    [timelineItems, sessionForReasoningItems?.toolExecutions]
   );
 
   const exampleChipsVisible = useMemo(() => {

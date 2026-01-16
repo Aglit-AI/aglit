@@ -5,6 +5,7 @@
 p1_todo:
   displayName: Todo
   description: "Unified todo management."
+  x_aglit_ai_autoexecute: true
   inputSchema:
     type: object
     oneOf:

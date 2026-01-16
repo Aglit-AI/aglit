@@ -5,6 +5,8 @@
 p1_device:
   displayName: Device
   description: "Control smart home, TVs, and printers."
+  x_aglit_ai_autoexecute:
+    - list_printers
   inputSchema:
     type: object
     additionalProperties: false

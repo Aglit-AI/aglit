@@ -39,10 +39,6 @@ export class PublicChatTool extends BaseTool {
     return ['System', 'Builder'];
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   async execute(
     args: PublicChatInput,
     context?: ToolExecutionContext

@@ -57,10 +57,6 @@ export class FileTool implements FileToolInterface {
     return getToolSchema('p1_file')?.outputSchema ?? undefined;
   }
 
-  get autoExecute(): string[] {
-    return ['view', 'search'];
-  }
-
   async execute(
     terminalService: TerminalService,
     args: Record<string, any>,

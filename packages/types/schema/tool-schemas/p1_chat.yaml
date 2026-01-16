@@ -8,6 +8,8 @@
 p1_chat:
   displayName: Chat
   description: "Chat + history actions:..."
+  x_aglit_ai_autoexecute:
+    - view
   inputSchema:
     type: object
     oneOf:

@@ -43,10 +43,6 @@ export class ExecuteToolsTool extends BaseAgentBuilderTool {
     return 'agent-builder';
   }
 
-  get autoExecute(): boolean {
-    return true; // Nested tools will trigger their own approval workflows
-  }
-
   /**
    * Make an HTTP request to the internal tools/execute endpoint.
    */

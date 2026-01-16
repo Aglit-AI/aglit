@@ -13,6 +13,10 @@
 p1_terminal:
   displayName: Terminal
   description: "Unified terminal session management."
+  x_aglit_ai_autoexecute:
+    - open
+    - list
+    - change_directory
   inputSchema:
     type: object
     properties:

@@ -219,10 +219,6 @@ export class AgentTool extends BaseAgentBuilderTool {
     return 'agent-builder';
   }
 
-  get autoExecute(): string[] {
-    return ['get', 'list', 'list_versions', 'get_version'];
-  }
-
   async execute(
     rawArgs: Record<string, any>,
     context?: ToolExecutionContext

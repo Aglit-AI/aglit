@@ -8,6 +8,9 @@
 p1_custom:
   displayName: Custom Tool
   description: "Execute custom tools."
+  x_aglit_ai_autoexecute:
+    - describe
+    - get_schema
 
   inputSchema:
     $defs:

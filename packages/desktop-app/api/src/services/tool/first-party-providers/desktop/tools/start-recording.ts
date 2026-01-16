@@ -43,10 +43,6 @@ export class StartRecordingTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return false;
-  }
-
   validateArgs(args: any): void {
     if (args.display !== undefined) {
       const displayNum = parseInt(args.display);

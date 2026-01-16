@@ -126,10 +126,6 @@ export class FileAnnotateTool {
     return 'file';
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   private getStorageManager(): FileStorageManager {
     if (!this.storageManager) {
       this.storageManager = container.resolve('StorageManager') as FileStorageManager;

@@ -44,10 +44,6 @@ export class DesktopAccessibilityTreeTool extends BaseDesktopTool {
     return 'desktop';
   }
 
-  get autoExecute(): boolean {
-    return true;
-  }
-
   validateArgs(args: any): void {
     if (!args.appId) {
       throw new Error('appId is required (e.g., "com.google.Chrome")');
