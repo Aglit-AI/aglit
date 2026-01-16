@@ -93,21 +93,6 @@ export function crossWindowSync<T extends object>(
         debounceTimer = setTimeout(() => {
           const filteredState = filterState(state);
 
-          // Debug: Log session-conversation-store broadcasts
-          if (channelName === 'session-conversation-store') {
-            const convos = (filteredState as any).conversations;
-            const sessionIds = convos ? Object.keys(convos) : [];
-            const summary: Record<string, number> = {};
-            for (const sessId of sessionIds) {
-              summary[sessId] = convos[sessId]?.messages?.length ?? 0;
-            }
-            console.log(
-              '[CrossWindowSync] Broadcasting session-conversation-store:',
-              'sessions=' + sessionIds.join(','),
-              'messages=' + JSON.stringify(summary)
-            );
-          }
-
           const message: SyncMessage<T> = {
             type: 'state-update',
             state: filteredState,
@@ -131,58 +116,25 @@ export function crossWindowSync<T extends object>(
         if (senderId === windowId) return;
 
         if (type === 'state-update' && incomingState) {
-          // Debug: Log session-conversation-store updates
-          if (channelName === 'session-conversation-store') {
-            const convos = (incomingState as any).conversations;
-            const sessionIds = convos ? Object.keys(convos) : [];
-            const summary: Record<string, number> = {};
-            for (const sessId of sessionIds) {
-              summary[sessId] = convos[sessId]?.messages?.length ?? 0;
-            }
-            console.log(
-              '[CrossWindowSync] Received session-conversation-store update:',
-              'sessions=' + sessionIds.join(','),
-              'messages=' + JSON.stringify(summary)
-            );
-          }
-
-          // Debug: Log when receiving state updates for live-stream-store
+          // For live-stream-store: Don't apply empty incoming state if we already have streams with frames.
           if (channelName === 'live-stream-store') {
-            const streams = (incomingState as any).streams;
-            const sessionIds = streams ? Object.keys(streams) : [];
-            // Log frame counts for each stream
-            const streamSummary: Record<string, Record<string, number>> = {};
-            for (const sessId of sessionIds) {
-              streamSummary[sessId] = {};
-              const sessionStreams = streams[sessId] || {};
-              for (const streamId of Object.keys(sessionStreams)) {
-                const stream = sessionStreams[streamId];
-                streamSummary[sessId][streamId] = stream?.frames?.length ?? 0;
-              }
-            }
-            console.log(
-              '[CrossWindowSync] Received live-stream-store update:',
-              'sessions=' + sessionIds.join(','),
-              'frames=' + JSON.stringify(streamSummary)
-            );
+            const streams = (incomingState as any).streams || {};
 
             // CRITICAL: Don't apply empty incoming state if we already have streams with frames.
             // This prevents race condition where main window's empty state wipes overlay's frames.
             const currentStreams = (get() as any).streams || {};
             const currentSessionIds = Object.keys(currentStreams);
+            const incomingSessionIds = Object.keys(streams);
             const hasCurrentFrames = currentSessionIds.some(sessId => {
               const sessStreams = currentStreams[sessId] || {};
               return Object.values(sessStreams).some((s: any) => s?.frames?.length > 0);
             });
-            const hasIncomingFrames = sessionIds.some(sessId => {
+            const hasIncomingFrames = incomingSessionIds.some(sessId => {
               const sessStreams = streams[sessId] || {};
               return Object.values(sessStreams).some((s: any) => s?.frames?.length > 0);
             });
 
             if (hasCurrentFrames && !hasIncomingFrames) {
-              console.log(
-                '[CrossWindowSync] SKIPPING empty state - we have frames, incoming is empty'
-              );
               return; // Don't apply empty state when we have data
             }
           }
@@ -236,26 +188,6 @@ export function crossWindowSync<T extends object>(
         // Send current state immediately
         const filteredState = filterState(get());
 
-        // Debug: Log what we're flushing for live-stream-store
-        if (channelName === 'live-stream-store') {
-          const streams = (filteredState as any).streams;
-          const sessionIds = streams ? Object.keys(streams) : [];
-          const streamSummary: Record<string, Record<string, number>> = {};
-          for (const sessId of sessionIds) {
-            streamSummary[sessId] = {};
-            const sessionStreams = streams[sessId] || {};
-            for (const streamId of Object.keys(sessionStreams)) {
-              const stream = sessionStreams[streamId];
-              streamSummary[sessId][streamId] = stream?.frames?.length ?? 0;
-            }
-          }
-          console.log(
-            '[CrossWindowSync] FLUSHING live-stream-store on beforeunload:',
-            'sessions=' + sessionIds.join(','),
-            'frames=' + JSON.stringify(streamSummary)
-          );
-        }
-
         const message: SyncMessage<T> = {
           type: 'state-update',
           state: filteredState,
@@ -272,7 +204,6 @@ export function crossWindowSync<T extends object>(
       // Cleanup on window unload - flush pending sync before closing
       if (typeof window !== 'undefined') {
         window.addEventListener('beforeunload', () => {
-          console.log(`[CrossWindowSync] beforeunload fired for ${channelName}`);
           // Flush any pending state before window closes
           flushSync();
           // Don't close the channel immediately - let the message be delivered first.

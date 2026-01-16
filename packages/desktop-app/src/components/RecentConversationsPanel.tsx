@@ -816,6 +816,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     item: P1ChatConversationSummary,
     context: RecentConversationContext
   ) => {
+    console.log('[RecentConversationsPanel] handleConversationClick:', item.id, item.title);
     if (onConversationClick) {
       onConversationClick(item, context);
     }

@@ -67,10 +67,18 @@ export class ChangeDirectoryTool {
       };
     }
 
-    // Quote path if needed
-    const quotedPath = /["\s'$`\\!*?#~<>|;&(){}[\]]/.test(targetPath)
-      ? `'${targetPath.replace(/'/g, "'\\''")}'`
-      : targetPath;
+    // Reject paths with control characters to prevent command injection
+    // This catches newlines, carriage returns, null bytes, etc.
+    if (/[\x00-\x1f\x7f]/.test(targetPath)) {
+      return {
+        content: [{ type: 'text', text: 'Error: path contains invalid control characters.' }],
+        isError: true,
+      };
+    }
+
+    // Always single-quote the path and escape any single quotes within it
+    // This prevents shell interpretation of special characters
+    const quotedPath = `'${targetPath.replace(/'/g, "'\\''")}'`;
 
     // Run cd via the type tool
     const typeResult = await this.typeTool.execute(

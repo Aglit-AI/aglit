@@ -439,30 +439,6 @@ export const useLiveStreamStore = create<LiveStreamState>()(
         return;
       }
 
-      // Debug: Log ALL stream events (not just visual)
-      console.log(
-        '[LiveStreamStore] ingestEvent:',
-        'session=' + sessionId,
-        'stream=' + event.streamId,
-        'appId=' + event.appId,
-        'frames=' + (event.frames?.length ?? 0),
-        'status=' + (event.status || 'unknown'),
-        'agentId=' + (agentId || 'none')
-      );
-
-      // Debug: Log visual frame arrivals
-      const incomingVisualFrames = event.frames?.filter(f => f.type === 'visual')?.length ?? 0;
-      if (incomingVisualFrames > 0) {
-        console.log(
-          '[LiveStreamStore] Visual frames:',
-          'session=' + sessionId,
-          'stream=' + event.streamId,
-          'visualFrames=' + incomingVisualFrames,
-          'totalFrames=' + (event.frames?.length ?? 0),
-          'status=' + (event.status || 'unknown')
-        );
-      }
-
       set(state => {
         const sessionStreams = state.streams[sessionId] || {};
         const existing = sessionStreams[event.streamId];
@@ -476,19 +452,6 @@ export const useLiveStreamStore = create<LiveStreamState>()(
 
         if (!hasStreamChanged(existing, merged, true)) {
           return state;
-        }
-
-        // Debug: Log frame counts after merge
-        const existingVisual = existing?.frames?.filter(f => f.type === 'visual')?.length ?? 0;
-        const mergedVisual = merged.frames?.filter(f => f.type === 'visual')?.length ?? 0;
-        if (mergedVisual > existingVisual) {
-          console.log(
-            '[LiveStreamStore] Merged:',
-            'session=' + sessionId,
-            'stream=' + event.streamId,
-            'visual=' + existingVisual + '->' + mergedVisual,
-            'total=' + (merged.frames?.length ?? 0)
-          );
         }
 
         return {
@@ -518,7 +481,7 @@ export const useLiveStreamStore = create<LiveStreamState>()(
           return state;
         }
 
-        const next = {
+        return {
           streams: {
             ...state.streams,
             [sessionId]: {
@@ -527,15 +490,6 @@ export const useLiveStreamStore = create<LiveStreamState>()(
             },
           },
         };
-        console.log(
-          '[LiveStreamStore] updateStream merged',
-          'session=' + sessionId,
-          'stream=' + event.streamId,
-          'visualFrames=' + (merged.frames?.filter(f => f.type === 'visual')?.length ?? 0),
-          'totalFrames=' + (merged.frames?.length ?? 0),
-          'status=' + (merged.status || 'unknown')
-        );
-        return next;
       });
     },
 

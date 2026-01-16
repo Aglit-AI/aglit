@@ -554,6 +554,14 @@ export const ROOT_AGENT_FILLER_PHRASES: string[] = [
   '${action:thinking} Looking into it now...',
 ];
 
+export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
+  "Got it, I'll get to that next.",
+  "Noted, I'll handle that shortly.",
+  "Added to my queue.",
+  "I'll address that in a moment.",
+  "Queued up, one moment.",
+];
+
 export const ROOT_AGENT_ID = 'root-agent';
 
 // All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals
@@ -653,6 +661,7 @@ export const ROOT_AGENT: AgentConfig = {
   examplePhrases: ALL_ROOT_AGENT_EXAMPLE_PHRASES,
   introductionPhrases: ROOT_AGENT_INTRODUCTION_PHRASES,
   fillerPhrases: ROOT_AGENT_FILLER_PHRASES,
+  queuedMessagePhrases: ROOT_AGENT_QUEUED_MESSAGE_PHRASES,
   avatarEmotions: buildDefaultAvatarTraits(DEFAULT_AVATAR_EMOTIONS),
   avatarActions: buildDefaultAvatarTraits(DEFAULT_AVATAR_ACTIONS),
   // Wake words - keep only canonical forms. Misheard variations like "you kiss", "look us"

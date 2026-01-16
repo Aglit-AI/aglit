@@ -164,9 +164,9 @@ export function VoiceWaveButton({
       style={{ width: buttonSize, height: buttonSize }}
       type="button"
       aria-label={
-        isActive ? 'Stop recording' : isProcessing ? 'Processing...' : 'Start voice input'
+        isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode'
       }
-      title={isActive ? 'Stop recording' : isProcessing ? 'Processing...' : 'Start voice input'}
+      title={isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode'}
     >
       {/* Outer glow ring when recording or connecting */}
       {isActive && (

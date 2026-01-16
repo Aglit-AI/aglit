@@ -4,9 +4,9 @@
     "scripts/**/*",
     "./api/src/**/*",
     "./cli/src/**/*",
-    "../types/src/**/*",
     "public/models/**/*"
   ],
+  "_comment_types": "Removed ../types/src from watch - type-only changes don't need restart. For runtime value changes in types, use 'rs' to manually restart.",
   "ext": "ts,tsx,js,jsx,json,css,html,vrm,gltf,glb,png,jpg,jpeg,svg",
   "ignore": [
     "node_modules/**/*",

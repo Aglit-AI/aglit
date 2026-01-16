@@ -1377,7 +1377,6 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             const remaining = flushPendingTextMessages(ws, state._pendingTextMessages);
             set({ _pendingTextMessages: remaining });
           }
-          console.log('🎤 [VoiceService] Config acknowledged');
           break;
         }
 

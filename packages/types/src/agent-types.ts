@@ -412,6 +412,11 @@ export interface AgentConfig extends Omit<
    * Supports namespace markers like ${knowledge:firstName}, ${action:greet}, ${emotion:happy}.
    */
   greetingPhrases?: string[];
+  /**
+   * Phrases spoken when user sends a message while a session is already active.
+   * The message is queued and one of these phrases is spoken to acknowledge.
+   */
+  queuedMessagePhrases?: string[];
   /** Wake words to activate voice mode for this agent. Include ASR variations (e.g., "Aglit", "Aglet"). */
   wakeWords?: string[];
 

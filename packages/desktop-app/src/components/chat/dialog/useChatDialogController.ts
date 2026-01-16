@@ -2624,18 +2624,20 @@ export function useChatDialogController({
               return appId !== WELL_KNOWN_APP_IDS.TERMINAL && appId !== WELL_KNOWN_APP_IDS.FILE;
             });
 
-          events
+          // Sort events by timestamp and filter valid ones
+          const sortedEvents = events
+            .filter(event => event && typeof event.streamId === 'string' && event.streamId.trim())
             .sort((a, b) => {
               const aTime = typeof a.timestamp === 'number' ? a.timestamp : 0;
               const bTime = typeof b.timestamp === 'number' ? b.timestamp : 0;
               return aTime - bTime;
-            })
-            .forEach(event => {
-              if (!event || typeof event.streamId !== 'string' || !event.streamId.trim()) {
-                return;
-              }
-              useLiveStreamStore.getState().ingestEvent(targetSessionId, event, targetAgentId);
             });
+
+          // Use batch hydration instead of individual ingestEvent calls
+          // This is much faster for large sessions (e.g., 312 events -> 1 state update vs 312)
+          if (sortedEvents.length > 0) {
+            useLiveStreamStore.getState().hydrateStreams(targetSessionId, sortedEvents, targetAgentId);
+          }
           hydrationSucceeded = true;
         }
       } catch (error) {
@@ -3297,12 +3299,22 @@ export function useChatDialogController({
       return;
     }
 
+    // Check cross-window store first - it may have been pre-populated by the main window
+    // This avoids duplicate API calls when opening sessions from recent conversations
+    const sharedConversation = useSessionConversationStore.getState().getConversation(targetSessionId);
+    if (sharedConversation && (sharedConversation.messages?.length ?? 0) > 0) {
+      hydratedSessionsRef.current.add(targetSessionId);
+      initializeSessionFromConversation(sharedConversation, { fromServer: true });
+      return;
+    }
+
     void hydrateSession(targetSessionId);
   }, [
     agentId,
     currentSession?.messages?.length,
     currentSession?.toolExecutions?.length,
     hydrateSession,
+    initializeSessionFromConversation,
     initialSession?.id,
     isOpen,
     sessionId,

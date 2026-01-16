@@ -40,7 +40,7 @@ export class TerminalSessionTool {
   }
 
   get autoExecute(): string[] {
-    return ['open', 'list'];
+    return ['open', 'list', 'change_directory'];
   }
 
   get inputSchema(): ExtendedJSONSchema {

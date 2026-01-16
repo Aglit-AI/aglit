@@ -56,7 +56,7 @@ import type { VoiceIntentHandler, VoiceIntentResult } from './voice-intent-handl
 import type { VoiceInterruptHandler } from './voice-interrupt-handler';
 import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
-import { ROOT_AGENT_FILLER_PHRASES } from '../agent/system/root-agent';
+import { ROOT_AGENT_FILLER_PHRASES, ROOT_AGENT_QUEUED_MESSAGE_PHRASES } from '../agent/system/root-agent';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { PathManager } from '../../utils/path-manager';
@@ -2928,6 +2928,25 @@ class VoiceWebSocketService {
   }
 
   /**
+   * Get queued message phrases for an agent - used when user sends a message while session is active.
+   */
+  private async getQueuedMessagePhrases(agentId: string): Promise<string[]> {
+    try {
+      const AgentManagementService = container.resolve('AgentManagementService') as {
+        getAgent: (id: string) => Promise<{ queuedMessagePhrases?: string[] } | null>;
+      };
+      const agent = await AgentManagementService.getAgent(agentId);
+      if (agent?.queuedMessagePhrases && agent.queuedMessagePhrases.length > 0) {
+        return agent.queuedMessagePhrases;
+      }
+    } catch (error) {
+      voiceLog(`⚠️ [VoiceWS] Failed to get agent queued message phrases: ${error}`);
+    }
+    // Fall back to root agent queued message phrases
+    return ROOT_AGENT_QUEUED_MESSAGE_PHRASES;
+  }
+
+  /**
    * Speak a filler phrase via TTS - uses the consolidated speech queue.
    * Filler has highest priority (0) so it plays before tool_reason and speech.
    */
@@ -4068,6 +4087,30 @@ class VoiceWebSocketService {
     console.log('🎤 [VoiceWS:processWakeWordUtterance] Normalized:', normalizedText?.slice(0, 50));
     voiceLog(`👂 [WakeWord] Processing utterance:`, normalizedText);
 
+    // Early guard: if invocation is already in flight for this session, skip
+    const resolvedRoute = route ?? this.resolveInvocationRoute(session);
+    const chatSessionId = resolvedRoute?.sessionId;
+    if (chatSessionId && this.invocationInFlight.has(chatSessionId)) {
+      console.log('🎤 [VoiceWS:processWakeWordUtterance] Invocation already in flight, skipping');
+      voiceLog(`👂 [WakeWord] Skipping - invocation already in flight for ${chatSessionId}`);
+      return;
+    }
+
+    // Debounce: skip if the same text was processed within last 2 seconds
+    const now = Date.now();
+    const DEBOUNCE_MS = 2000;
+    if (
+      session.lastUserTranscription === normalizedText &&
+      session.lastUserTranscriptionTimestamp &&
+      now - session.lastUserTranscriptionTimestamp < DEBOUNCE_MS
+    ) {
+      console.log('🎤 [VoiceWS:processWakeWordUtterance] Debounced duplicate:', normalizedText?.slice(0, 30));
+      voiceLog(`👂 [WakeWord] Skipping duplicate utterance (debounced)`);
+      return;
+    }
+    session.lastUserTranscription = normalizedText;
+    session.lastUserTranscriptionTimestamp = now;
+
     // IMPORTANT: Keep awaitingWakeWord = true during processing!
     // Previously we set it to false here, which allowed regular transcription
     // path to process audio while invokeSession was running (10-20 seconds).
@@ -4143,16 +4186,24 @@ class VoiceWebSocketService {
             entry => entry.sessionId === chatSessionId && entry.status === 'active'
           );
           if (existing) {
-            console.log('🎤 [VoiceWS:processWakeWordUtterance] Session already active, skipping');
-            // Send queued_message event to client for UI display only (don't speak it)
+            console.log('🎤 [VoiceWS:processWakeWordUtterance] Session already active, queueing message');
+            // Get a random queued message phrase from agent config
+            const queuedPhrases = await this.getQueuedMessagePhrases(agentId);
+            const queuedPhrase = queuedPhrases[Math.floor(Math.random() * queuedPhrases.length)];
+
+            // Send queued_message event to client for UI display
             this.sendJson(session.ws, {
               type: 'queued_message',
-              text: 'Message queued.',
+              text: queuedPhrase,
               timestamp: Date.now(),
             });
+
+            // Speak the queued message acknowledgment
+            void this.queueSpeech(chatSessionId, queuedPhrase);
+
             this.sendJson(session.ws, {
               type: 'warning',
-              message: 'Session already active; skipping wake-word invocation.',
+              message: 'Session already active; message queued for follow-up.',
               timestamp: Date.now(),
             });
             this.sendJson(session.ws, {

@@ -39,6 +39,7 @@ import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
+import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
@@ -620,6 +621,7 @@ export const Sidebar = memo(function Sidebar({
             {!collapsed && (
               <RecentConversationsPanel
                 onConversationClick={async (summary, context) => {
+                  console.log('[Sidebar] onConversationClick:', summary.id, summary.title);
                   const { isActive, isSynthetic, activeEntry } = context;
                   // Ensure agentId always has a value - the ChatDialog won't render without it
                   const agentId = summary.agentId || 'root-agent';
@@ -671,6 +673,11 @@ export const Sidebar = memo(function Sidebar({
                       const normalizedProvider = normalizeSessionProvider(
                         conversation.sessionContext?.providerSettings?.chatProvider
                       );
+                      // Pre-populate the cross-window conversation store so the overlay
+                      // can use the already-loaded data instead of making another API call
+                      useSessionConversationStore
+                        .getState()
+                        .updateConversation(sessionId, conversation);
                       await openChatDialog(
                         conversation,
                         normalizedProvider,
