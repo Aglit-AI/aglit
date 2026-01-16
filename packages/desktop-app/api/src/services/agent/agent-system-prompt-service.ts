@@ -18,9 +18,9 @@ export interface OpenAppInfo {
 
 // Shared finalize tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system action "finalize" to submit your evaluation, optionally rewrite the agent\'s memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes.';
+  'Call p1_system action "finalize" to submit your evaluation, optionally rewrite the agent\'s memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes. Do NOT call any speak tool or emit additional tool output before finalMessage; the finalMessage is the only user-visible response and will be spoken automatically.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
-  'Call p1_system action "finalize" with summary, feedback, followUpSuggestions, and memory rewrite if enabled.';
+  'Call p1_system action "finalize" with summary, feedback, followUpSuggestions, and memory rewrite if enabled. Do not call speak tools before finalMessage.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =

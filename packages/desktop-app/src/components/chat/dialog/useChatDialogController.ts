@@ -65,6 +65,7 @@ const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 // Event types that should be forwarded to the avatar overlay
 const AVATAR_OVERLAY_EVENT_TYPES = new Set([
   'text_delta',
+  'message_added',
   'tool_start',
   'tool_complete',
   'tool_error',

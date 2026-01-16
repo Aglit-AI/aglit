@@ -137,6 +137,32 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "open DoorDash",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "find {query} on DoorDash",
+      "fixedInputs": {
+        "action": "find_food"
+      }
+    },
+    {
+      "utterance": "DoorDash search for {query}",
+      "fixedInputs": {
+        "action": "find_food"
+      }
+    },
+    {
+      "utterance": "show DoorDash restaurants for {query}",
+      "fixedInputs": {
+        "action": "find_food"
+      }
+    }
+  ],
   "website": "doordash.com",
   "dependencyAlias": "aglit-tool-deps:custom_doordash",
   "dependencies": {}

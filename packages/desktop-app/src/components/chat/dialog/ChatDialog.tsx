@@ -1672,6 +1672,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         startRecording().catch(() => {
           setIsVoiceMode(false);
         });
+        // Update mode in Electron state so WakeWordSummonListener knows overlay is in voice mode
+        const overlayAPI = (window as { avatarOverlayAPI?: { updateMode?: (mode: 'voice' | 'text') => Promise<{ success: boolean }> } }).avatarOverlayAPI;
+        overlayAPI?.updateMode?.('voice');
       } else if (!isWebSocketConnected) {
         // Main window or recording already active: just connect WS
         void connectWebSocket();
@@ -1681,13 +1684,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (isWebSocketConnected) {
         disconnectWebSocket();
       }
+      // Update mode in Electron state so WakeWordSummonListener can resume capture
+      if (windowed) {
+        const overlayAPI = (window as { avatarOverlayAPI?: { updateMode?: (mode: 'voice' | 'text') => Promise<{ success: boolean }> } }).avatarOverlayAPI;
+        overlayAPI?.updateMode?.('text');
+      }
       // Hydrate session to load messages that were created during voice mode
       // Voice server loop messages are stored on backend but not synced to frontend in real-time
       void reconnectSession();
-    } else if (!isVoiceMode && isWebSocketConnected) {
-      // Not in avatar mode but still connected: disconnect
-      disconnectWebSocket();
     }
+    // Note: Removed the catch-all "disconnect if not in voice mode but connected" condition.
+    // This was interfering with wake word detection - the WebSocket may be connected by
+    // WakeWordSummonListener, not by this dialog's voice session. Disconnecting here
+    // would stop the wake word listener's audio capture.
   }, [
     isVoiceMode,
     recordingState,
@@ -2339,10 +2348,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       if (isVoiceMode && voiceServerLoopEnabled) {
-        // Voice server loop: use WebSocket path which triggers startServerSideInvocation
-        // This plays filler phrases and handles TTS streaming properly
-        void sendUserText(trimmed, { source: 'summon-prop' });
-      } else {
+        if (isWebSocketConnected) {
+          // Voice server loop: use WebSocket path which triggers startServerSideInvocation
+          // This plays filler phrases and handles TTS streaming properly
+          void sendUserText(trimmed, { source: 'summon-prop' });
+          return;
+        }
+        console.warn('[ChatDialog] Summon fallback: WebSocket not connected, using HTTP');
+      }
+      {
         // HTTP path (text mode or voice server loop disabled)
         const sendFn = isVoiceMode ? sendVoiceMessageRef.current : sendTextMessageRef.current;
         Promise.resolve(sendFn(trimmed))
@@ -3576,6 +3590,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
           layout={inlineMode ? 'inline' : 'default'}
+          voiceInputMode={windowed ? 'voice' : 'dictation'}
           isLoadingOverride={loading || hydratingSession}
           suggestions={{
             suggestedFollowUps: followUpSuggestions,

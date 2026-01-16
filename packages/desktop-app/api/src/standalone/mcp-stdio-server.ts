@@ -221,6 +221,51 @@ const resolveOriginalToolName = (aliasOrOriginal: string): string => {
   return originalToolByAlias.get(aliasOrOriginal) || aliasOrOriginal;
 };
 
+type ToolExecutionResponse = {
+  result?: Record<string, unknown>;
+  error?: { message?: string; data?: unknown };
+};
+
+const buildToolErrorResult = (error: ToolExecutionResponse['error']) => {
+  const message =
+    typeof error?.message === 'string' && error.message.trim().length > 0
+      ? error.message.trim()
+      : 'Tool execution failed';
+  const dataText =
+    error?.data !== undefined ? `\n\n${JSON.stringify(error.data, null, 2)}` : '';
+  return {
+    content: [
+      {
+        type: 'text',
+        text: `${message}${dataText}`,
+      },
+    ],
+    isError: true,
+  };
+};
+
+const normalizeToolResult = (response: ToolExecutionResponse | null | undefined) => {
+  if (!response) {
+    return {
+      content: [{ type: 'text', text: 'Tool execution failed (no response)' }],
+      isError: true,
+    };
+  }
+  if (response.error) {
+    return buildToolErrorResult(response.error);
+  }
+  const result = response.result as any;
+  if (result && typeof result === 'object' && Array.isArray(result.content)) {
+    return result;
+  }
+  const text =
+    typeof result === 'string' ? result : JSON.stringify(result ?? null, null, 2);
+  return {
+    content: [{ type: 'text', text }],
+    isError: (result as any)?.isError === true,
+  };
+};
+
 // Parse command line arguments
 const args = process.argv.slice(2);
 let agentId = DEFAULT_AGENT_ID;
@@ -774,7 +819,7 @@ function setupMCPHandlers(server: Server) {
         process.stderr.write(
           `📤 [MCP Stdio] Response: ${JSON.stringify(response).substring(0, 200)}...\n`
         );
-        return response?.result ?? { content: [{ type: 'text', text: 'Tool executed successfully' }] };
+        return normalizeToolResult(response as ToolExecutionResponse);
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);
         process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${errorMsg}\n`);

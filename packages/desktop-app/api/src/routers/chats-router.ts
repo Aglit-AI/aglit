@@ -226,6 +226,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     liveStreamStateService,
     liveStreamEventStore,
     sessionTodoService,
+    pendingUserMessageService,
     systemSettingsService,
     browserProfileService,
     terminalProfileService,

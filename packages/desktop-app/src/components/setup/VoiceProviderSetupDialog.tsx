@@ -203,7 +203,15 @@ function STTPreview() {
         try {
           const audioBlob = new Blob(chunksRef.current, { type: 'audio/webm' });
           const arrayBuffer = await audioBlob.arrayBuffer();
-          const base64Audio = btoa(String.fromCharCode(...new Uint8Array(arrayBuffer)));
+          // Use chunked conversion to avoid stack overflow with large audio buffers
+          const uint8Array = new Uint8Array(arrayBuffer);
+          let binaryStr = '';
+          const chunkSize = 0x8000; // 32KB chunks
+          for (let i = 0; i < uint8Array.length; i += chunkSize) {
+            const chunk = uint8Array.subarray(i, Math.min(i + chunkSize, uint8Array.length));
+            binaryStr += String.fromCharCode.apply(null, chunk as unknown as number[]);
+          }
+          const base64Audio = btoa(binaryStr);
 
           const response = await fetch('/api/system/voice/stt/preview', {
             method: 'POST',

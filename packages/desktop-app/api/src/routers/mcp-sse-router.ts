@@ -55,6 +55,51 @@ function resolveOriginalToolName(aliasOrOriginal: string): string {
   return toolAliasToOriginal.get(aliasOrOriginal) || aliasOrOriginal;
 }
 
+type ToolExecutionResponse = {
+  result?: Record<string, unknown>;
+  error?: { message?: string; data?: unknown };
+};
+
+function buildToolErrorResult(error: ToolExecutionResponse['error']) {
+  const message =
+    typeof error?.message === 'string' && error.message.trim().length > 0
+      ? error.message.trim()
+      : 'Tool execution failed';
+  const dataText =
+    error?.data !== undefined ? `\n\n${JSON.stringify(error.data, null, 2)}` : '';
+  return {
+    content: [
+      {
+        type: 'text',
+        text: `${message}${dataText}`,
+      },
+    ],
+    isError: true,
+  };
+}
+
+function normalizeToolResult(response: ToolExecutionResponse | null | undefined) {
+  if (!response) {
+    return {
+      content: [{ type: 'text', text: 'Tool execution failed (no response)' }],
+      isError: true,
+    };
+  }
+  if (response.error) {
+    return buildToolErrorResult(response.error);
+  }
+  const result = response.result as any;
+  if (result && typeof result === 'object' && Array.isArray(result.content)) {
+    return result;
+  }
+  const text =
+    typeof result === 'string' ? result : JSON.stringify(result ?? null, null, 2);
+  return {
+    content: [{ type: 'text', text }],
+    isError: (result as any)?.isError === true,
+  };
+}
+
 /**
  * Setup MCP handlers for a server instance.
  */
@@ -165,7 +210,7 @@ function setupMCPHandlers(
       });
 
       console.log(`[MCP-SSE] Tool execution completed: ${toolId}`);
-      return response?.result ?? { content: [{ type: 'text', text: 'Tool executed successfully' }] };
+      return normalizeToolResult(response as ToolExecutionResponse);
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       console.error(`[MCP-SSE] Tool execution failed: ${errorMsg}`);

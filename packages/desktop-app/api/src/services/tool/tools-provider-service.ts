@@ -49,6 +49,7 @@ export class ToolsProviderService {
   >();
   private readonly SAMPLE_UTTERANCE_CACHE_TTL_MS = 30000;
   private readonly SAMPLE_UTTERANCE_CACHE_MAX = 200;
+  private readonly RECOMMENDED_CUSTOM_TOOLS_LIMIT = 5;
 
   constructor(
     @inject(FirstPartyToolsProviderService)
@@ -124,6 +125,81 @@ export class ToolsProviderService {
     }
 
     return Array.from(this.toolCache!.values());
+  }
+
+  async getRecommendedCustomTools(
+    query: string | undefined,
+    limit: number = this.RECOMMENDED_CUSTOM_TOOLS_LIMIT
+  ): Promise<Array<{ id: string; name: string; description: string }>> {
+    if (!query || typeof query !== 'string') {
+      return [];
+    }
+
+    const customTools = await this.localProvider.getCustomTools?.();
+    if (!customTools || customTools.length === 0) {
+      return [];
+    }
+
+    const queryLower = query.toLowerCase();
+    const keywords = queryLower
+      .replace(/[^\w\s]/g, ' ')
+      .split(/\s+/)
+      .filter((word: string) => word.length > 2);
+
+    if (keywords.length === 0) {
+      return [];
+    }
+
+    const scoredTools: Array<{ tool: any; score: number }> = [];
+
+    for (const customTool of customTools) {
+      const tool = customTool.tool;
+      if (!tool) {
+        continue;
+      }
+
+      const id = (tool.id || '').toLowerCase();
+      const name = (tool.name || '').toLowerCase();
+      const description = (tool.description || '').toLowerCase();
+      const categoriesArr = (tool.categories || []).map((c: string) => c.toLowerCase());
+      const categoriesStr = categoriesArr.join(' ');
+      const utterancesArr = normalizeSampleUtterances(tool.sampleUtterances || []).map(entry =>
+        entry.utterance.toLowerCase()
+      );
+
+      let score = 0;
+      for (const keyword of keywords) {
+        if (categoriesArr.some((c: string) => c === keyword)) {
+          score += 20;
+        } else if (categoriesStr.includes(keyword)) {
+          score += 15;
+        }
+
+        for (const utterance of utterancesArr) {
+          if (utterance.includes(keyword)) {
+            score += 12;
+            break;
+          }
+        }
+
+        if (id.includes(keyword)) score += 8;
+        if (name.includes(keyword)) score += 5;
+        if (description.includes(keyword)) score += 3;
+      }
+
+      if (score > 0) {
+        scoredTools.push({ tool: customTool, score });
+      }
+    }
+
+    scoredTools.sort((a, b) => b.score - a.score);
+    const topTools = scoredTools.slice(0, limit);
+
+    return topTools.map(({ tool: customTool }) => ({
+      id: customTool.id || customTool.tool?.id || 'unknown',
+      name: customTool.tool?.name || customTool.id || 'Unknown Tool',
+      description: customTool.tool?.description || 'No description available',
+    }));
   }
 
   /**

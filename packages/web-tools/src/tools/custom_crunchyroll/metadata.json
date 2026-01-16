@@ -165,6 +165,38 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "open Crunchyroll",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "search Crunchyroll for {query}",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "play {query} on Crunchyroll",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "play Crunchyroll on TV",
+      "fixedInputs": {
+        "action": "play_on_tv"
+      }
+    },
+    {
+      "utterance": "play episode {episodeNumber} of {query} on Crunchyroll TV",
+      "fixedInputs": {
+        "action": "play_episode_on_tv"
+      }
+    }
+  ],
   "website": "crunchyroll.com",
   "dependencyAlias": "aglit-tool-deps:custom_crunchyroll",
   "dependencies": {}

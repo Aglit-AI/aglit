@@ -24,6 +24,10 @@ import numpy as np
 # Suppress warnings
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
+# Use offline mode for HuggingFace to avoid network checks after model download
+# This prevents 401 errors and speeds up startup by skipping model update checks
+os.environ['HF_HUB_OFFLINE'] = '1'
+
 # Import audio preprocessing (gracefully degrades if dependencies missing)
 try:
     from audio_preprocessing import preprocess_audio, get_preprocessing_status
@@ -190,12 +194,16 @@ def transcribe_buffer(
         try:
             repo = ensure_model_loaded(model_size)
 
-            # Transcribe with mlx-whisper
+            # Transcribe with mlx-whisper (optimized for speed)
+            # - temperature=0.0: Use greedy decoding only (no fallback attempts)
+            # - condition_on_previous_text=False: Faster for short segments
             result = mlx_whisper.transcribe(
                 temp_path,
                 path_or_hf_repo=repo,
                 language=language,
                 word_timestamps=False,
+                temperature=0.0,
+                condition_on_previous_text=False,
             )
         finally:
             # Clean up temp file
@@ -270,12 +278,16 @@ def transcribe(audio_path: str, model_size: str = "base", language: Optional[str
         try:
             repo = ensure_model_loaded(model_size)
 
-            # Transcribe with mlx-whisper
+            # Transcribe with mlx-whisper (optimized for speed)
+            # - temperature=0.0: Use greedy decoding only (no fallback attempts)
+            # - condition_on_previous_text=False: Faster for short segments
             result = mlx_whisper.transcribe(
                 audio_path,
                 path_or_hf_repo=repo,
                 language=language,
                 word_timestamps=False,
+                temperature=0.0,
+                condition_on_previous_text=False,
             )
         finally:
             # Clean up preprocessed temp file

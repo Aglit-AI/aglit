@@ -325,6 +325,38 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "list Bambu printers",
+      "fixedInputs": {
+        "action": "list_printers"
+      }
+    },
+    {
+      "utterance": "get Bambu A1 status",
+      "fixedInputs": {
+        "action": "get_status"
+      }
+    },
+    {
+      "utterance": "turn on Bambu A1 light",
+      "fixedInputs": {
+        "action": "light_on"
+      }
+    },
+    {
+      "utterance": "open Bambu A1 camera",
+      "fixedInputs": {
+        "action": "open_camera"
+      }
+    },
+    {
+      "utterance": "send print to Bambu A1 from {filePath}",
+      "fixedInputs": {
+        "action": "send_print"
+      }
+    }
+  ],
   "website": "bambulab.com",
   "dependencyAlias": "aglit-tool-deps:custom_bambu_a1",
   "dependencies": {

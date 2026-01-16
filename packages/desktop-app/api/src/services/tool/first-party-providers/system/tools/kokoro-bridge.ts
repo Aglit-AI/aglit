@@ -2227,25 +2227,20 @@ export function warmupKokoroEnvironment(): void {
     return;
   }
 
-  // Skip Kokoro warmup on macOS - using Swift TTS helper instead
-  if (process.platform === 'darwin') {
-    console.log('ℹ️ [KokoroBridge] Skipping warmup on macOS (using Swift TTS)');
-    return;
-  }
-
   backgroundWarmupScheduled = true;
 
   const kickOff = async () => {
     try {
-      // Try MLX first (5x faster on Apple Silicon)
+      // Try Swift MLX first (5x faster on Apple Silicon)
+      // isMLXAvailable() returns false on non-macOS, so this only runs on macOS
       if (isMLXAvailable()) {
-        console.log('🔊 [KokoroBridge] Starting MLX TTS server (GPU-accelerated)...');
+        console.log('🔊 [KokoroBridge] Starting Swift MLX TTS server (GPU-accelerated)...');
         const mlxReady = await warmupMLX();
         if (mlxReady) {
-          console.log('✅ [KokoroBridge] MLX TTS server ready');
+          console.log('✅ [KokoroBridge] Swift MLX TTS server ready');
           return; // MLX is ready, no need for Python/ONNX
         }
-        console.log('⚠️ [KokoroBridge] MLX warmup failed, falling back to Python/ONNX...');
+        console.log('⚠️ [KokoroBridge] Swift MLX warmup failed, falling back to Python/ONNX...');
       }
 
       // Fall back to Python/ONNX

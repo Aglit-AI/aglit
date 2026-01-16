@@ -24,7 +24,6 @@ import { readAgentMemories } from '../agent/agent-memory-storage';
 import {
   buildSystemPromptWithAssets,
   type OpenAppInfo,
-  type RecommendedCustomTool,
   type UserInfo,
   type VoicePersonality,
 } from '../agent/agent-system-prompt-service';
@@ -43,6 +42,7 @@ import {
   setSessionAutoApproveTools,
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
+import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
 import type { BrowserService } from '../core/browser/browser-automation-service';
 import type { DesktopService } from '../core/desktop-automation-service';
@@ -90,6 +90,7 @@ export interface ProviderRequestHandlerDependencies {
   liveStreamStateService: StreamStateRepository;
   liveStreamEventStore: LiveStreamEventStore;
   sessionTodoService: SessionTodoService;
+  pendingUserMessageService: PendingUserMessageService;
   systemSettingsService?: SystemSettingsService;
   desktopAppProfileService?: DesktopAppProfileService;
   browserProfileService?: BrowserProfileService;
@@ -106,6 +107,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     // liveStreamStateService,
     // liveStreamEventStore,
     sessionTodoService,
+    pendingUserMessageService,
     systemSettingsService,
     toolsProviderService,
     desktopService,
@@ -144,102 +146,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       });
 
     return windowsRefreshPromise;
-  };
-
-  /**
-   * Search for custom tools that match keywords in the user query.
-   * Returns a list of recommended tools to inject into the system prompt.
-   */
-  const searchRecommendedCustomTools = async (
-    query: string | undefined,
-    limit: number = 5
-  ): Promise<RecommendedCustomTool[]> => {
-    if (!query || typeof query !== 'string' || !toolsProviderService) {
-      return [];
-    }
-
-    try {
-      // Get all custom tools
-      const customTools = await toolsProviderService.getCustomTools?.();
-      if (!customTools || customTools.length === 0) {
-        return [];
-      }
-
-      // Extract keywords from query (simple tokenization)
-      const queryLower = query.toLowerCase();
-      const keywords = queryLower
-        .replace(/[^\w\s]/g, ' ')
-        .split(/\s+/)
-        .filter((w: string) => w.length > 2);
-
-      if (keywords.length === 0) {
-        return [];
-      }
-
-      // Score tools by keyword relevance
-      // Scoring priorities: categories (highest) > sample utterances > ID > name > description
-      const scoredTools: Array<{ tool: any; score: number }> = [];
-
-      for (const customTool of customTools) {
-        const tool = customTool.tool;
-        if (!tool) continue;
-
-        const id = (tool.id || '').toLowerCase();
-        const name = (tool.name || '').toLowerCase();
-        const description = (tool.description || '').toLowerCase();
-        const categoriesArr = (tool.categories || []).map((c: string) => c.toLowerCase());
-        const categoriesStr = categoriesArr.join(' ');
-        const utterancesArr = (tool.sampleUtterances || []).map((u: any) =>
-          (u.utterance || '').toLowerCase()
-        );
-
-        let score = 0;
-        for (const keyword of keywords) {
-          // Categories: highest impact (20 points for exact match, 15 for partial)
-          if (categoriesArr.some((c: string) => c === keyword)) {
-            score += 20;
-          } else if (categoriesStr.includes(keyword)) {
-            score += 15;
-          }
-
-          // Sample utterances: high impact with fuzzy matching (12 points)
-          // Check each utterance individually for better fuzzy matching
-          for (const utterance of utterancesArr) {
-            if (utterance.includes(keyword)) {
-              score += 12;
-              break; // Only count once per keyword
-            }
-          }
-
-          // ID match (8 points - e.g., "custom_linkedin" for "linkedin")
-          if (id.includes(keyword)) score += 8;
-
-          // Name match (5 points)
-          if (name.includes(keyword)) score += 5;
-
-          // Description match (3 points)
-          if (description.includes(keyword)) score += 3;
-        }
-
-        if (score > 0) {
-          scoredTools.push({ tool: customTool, score });
-        }
-      }
-
-      // Sort by score and take top results
-      scoredTools.sort((a, b) => b.score - a.score);
-      const topTools = scoredTools.slice(0, limit);
-
-      // Convert to RecommendedCustomTool format
-      return topTools.map(({ tool: customTool }) => ({
-        id: customTool.id || customTool.tool?.id || 'unknown',
-        name: customTool.tool?.name || customTool.id || 'Unknown Tool',
-        description: customTool.tool?.description || 'No description available',
-      }));
-    } catch (error) {
-      console.warn('⚠️ [ProviderRequestHandler] Failed to search custom tools:', error);
-      return [];
-    }
   };
 
   /**
@@ -1049,6 +955,27 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
         }
 
+        // Check for pending user messages that weren't consumed by a tool execution
+        // (e.g., if session ended without any tool calls after queue_message was called)
+        const pendingFollowUp = pendingUserMessageService.consumePending(actualSessionId);
+        if (pendingFollowUp && status === 'completed') {
+          verboseLog(
+            `🔄 [ChatQueue] Found unconsumed pending message for session ${actualSessionId}, sending as follow-up: "${pendingFollowUp.substring(0, 50)}..."`
+          );
+          // Add to session todo service so it gets processed as a follow-up
+          try {
+            await sessionTodoService.enqueue(agentId, actualSessionId, pendingFollowUp);
+            verboseLog(
+              `🔄 [ChatQueue] Added pending message to session todo for follow-up processing`
+            );
+          } catch (error) {
+            console.warn(
+              '⚠️ [ProviderInvocationRouter] Failed to add pending message to session todo:',
+              error
+            );
+          }
+        }
+
         // Always broadcast queue state and trigger processing of any pending queued messages
         verboseLog(
           `🔄 [ChatQueue] Broadcasting queue state and triggering queue processing for session ${actualSessionId}`
@@ -1341,16 +1268,21 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Search for custom tools that match the user's query
       const searchToolsStart = performance.now();
-      const recommendedCustomTools = await searchRecommendedCustomTools(query, 5);
+      const recommendedCustomTools =
+        typeof toolsProviderService?.getRecommendedCustomTools === 'function'
+          ? await toolsProviderService.getRecommendedCustomTools(query, 5)
+          : [];
       const searchToolsElapsed = performance.now() - searchToolsStart;
       if (searchToolsElapsed > 50) {
         console.log(
-          `⚠️ [PERF] searchRecommendedCustomTools took ${searchToolsElapsed.toFixed(1)}ms`
+          `⚠️ [PERF] getRecommendedCustomTools took ${searchToolsElapsed.toFixed(1)}ms`
         );
       }
       if (recommendedCustomTools.length > 0) {
         verboseLog(
-          `🔧 [ProviderInvocationRouter] Found ${recommendedCustomTools.length} recommended custom tools: ${recommendedCustomTools.map(t => t.id).join(', ')}`
+          `🔧 [ProviderInvocationRouter] Found ${recommendedCustomTools.length} recommended custom tools: ${recommendedCustomTools
+            .map((tool: { id?: string }) => tool.id ?? 'unknown')
+            .join(', ')}`
         );
       }
 

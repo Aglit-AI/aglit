@@ -784,8 +784,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const isEnded = Boolean(endedSessions[sessionId]);
     const isStopped = Boolean(activeSession?.status === 'stopped') && !isEnded;
     const isActive = Boolean(activeSession?.status === 'active') && !isEnded;
+    // Check !isEnded for both status and streaming - if session is marked ended,
+    // it should never show as active even if isStreaming flag wasn't cleared
     return {
-      isSessionActive: isActive || Boolean(activeSession?.isStreaming),
+      isSessionActive: !isEnded && (isActive || Boolean(activeSession?.isStreaming)),
       wasSessionManuallyStopped: isStopped,
     };
   }, [activeSessions, endedSessions, sessionId]);

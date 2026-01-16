@@ -771,7 +771,7 @@ class MoonshineServer {
         const timeout = setTimeout(() => {
           this.pendingRequests.delete(id);
           resolve(false);
-        }, 10000); // 10 second timeout for warmup
+        }, 60000); // 60 second timeout for warmup (model may need to reload)
 
         this.pendingRequests.set(id, {
           resolve: response => {
@@ -2097,9 +2097,10 @@ export async function isWhisperAvailable(): Promise<boolean> {
  * Call this early in app startup (after the server is running) to avoid
  * blocking delays when the user first uses voice chat.
  */
-// Periodic warmup interval (30 seconds) to keep model hot
+// Periodic warmup interval to keep model hot
 const WARMUP_INTERVAL_MS = 60_000; // 1 minute
-const MAX_WARMUP_FAILURES = 2;
+// Tolerate 3 warmup failures before restarting (occasional timeouts are normal)
+const MAX_WARMUP_FAILURES = 3;
 
 declare global {
   // eslint-disable-next-line no-var

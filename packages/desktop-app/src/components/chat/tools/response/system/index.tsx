@@ -40,6 +40,7 @@ export { ViewTodosResponse } from './ViewTodosResponse';
 export { MarkTodoDoneResponse } from './MarkTodoDoneResponse';
 export { TodoListSnapshot, type TodoItem } from './TodoListSnapshot';
 export { WaitResponse } from './WaitResponse';
+export { CustomToolResponse } from './CustomToolResponse';
 
 const truncateText = (value: string, maxLength: number) =>
   value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
@@ -778,18 +779,15 @@ export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolRespo
           {isError ? t('toolResponse.finalizeFailed') : t('toolResponse.sessionFinalized')}
         </span>
       </div>
-      {displayText && (
-        <div className="text-xs text-slate-400 line-clamp-3">
-          {displayText.slice(0, 200)}
-          {displayText.length > 200 ? '...' : ''}
-        </div>
+      {displayText && <div className="text-xs text-slate-300">{displayText}</div>}
+      {!displayText && (
+        <KeyValueGrid
+          rows={[
+            { label: t('toolResponse.labels.success'), value: result?.success },
+            { label: t('toolResponse.labels.session'), value: result?.sessionId, mono: true },
+          ]}
+        />
       )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolResponse.labels.success'), value: result?.success },
-          { label: t('toolResponse.labels.session'), value: result?.sessionId, mono: true },
-        ]}
-      />
     </div>
   );
 });

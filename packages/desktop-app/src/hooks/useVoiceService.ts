@@ -72,7 +72,7 @@ interface UseVoiceServiceResult {
   error: string | null;
   /** Whether speech is being detected */
   isSpeaking: boolean;
-  /** Duration of last speech segment in ms (from vad_start to vad_end) */
+  /** Duration of last speech segment (vad_start to vad_end) in ms */
   lastSpeakingDurationMs: number;
   /** Current transcription text */
   transcription: string | null;
@@ -436,7 +436,7 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
     setIdle,
     error: storeError,
     isSpeaking: isActiveAgent ? isSpeaking : false,
-    lastSpeakingDurationMs: isActiveAgent ? lastSpeakingDurationMs : 0,
+    lastSpeakingDurationMs, // Duration of last speech segment for message display timing
     transcription,
     speakerSegments,
     llmResponse,

@@ -138,6 +138,26 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "open meridian.ai",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "log in to meridian.ai",
+      "fixedInputs": {
+        "action": "login"
+      }
+    },
+    {
+      "utterance": "download from meridian.ai",
+      "fixedInputs": {
+        "action": "download"
+      }
+    }
+  ],
   "website": "meridian.ai",
   "dependencyAlias": "aglit-tool-deps:custom_meridian",
   "dependencies": {}

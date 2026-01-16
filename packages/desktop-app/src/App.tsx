@@ -603,6 +603,7 @@ export default function App() {
         } else {
           // Stop capture and clean up subscription
           voiceService.stopCapture();
+          voiceService.clearActiveAgent(); // Clear so WakeWordSummonListener can resume capture
           if (overlaySubscriptionRef.current) {
             overlaySubscriptionRef.current();
             overlaySubscriptionRef.current = null;
@@ -620,6 +621,8 @@ export default function App() {
         overlaySubscriptionRef.current();
         overlaySubscriptionRef.current = null;
       }
+      // Also clear active agent on unmount
+      useVoiceServiceStore.getState().clearActiveAgent();
     };
   }, [isDesktop, isOverlayWindow]);
 

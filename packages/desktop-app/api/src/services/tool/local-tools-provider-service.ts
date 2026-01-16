@@ -1244,6 +1244,26 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(key);
   }
 
+  /**
+   * Resolve the tsx binary path for running TypeScript tools.
+   * tsx properly handles TypeScript imports without explicit .ts extensions.
+   */
+  private resolveTsxBinary(): string {
+    const appPath = PathManager.getAppInstallationPath();
+    const workspaceRoot = PathManager.findWorkspaceRoot();
+    const possibleRoots = [appPath, workspaceRoot].filter(Boolean) as string[];
+
+    for (const root of possibleRoots) {
+      const tsxPath = path.join(root, 'node_modules', '.bin', 'tsx');
+      if (fs.existsSync(tsxPath)) {
+        return tsxPath;
+      }
+    }
+
+    // Fallback to npx tsx if binary not found directly
+    return 'npx tsx';
+  }
+
   private buildNodePathEnv(): string | undefined {
     const candidates: string[] = [];
 
@@ -1379,10 +1399,28 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       path.relative(normalizedToolDir, scriptAbsolute) || path.basename(scriptAbsolute);
     const normalizedRelativePath = relativeScriptPath.split(path.sep).join(path.posix.sep);
 
-    const inferredLanguage =
+    const metadataLanguage =
       typeof toolMetadata.language === 'string' && toolMetadata.language.trim().length > 0
         ? toolMetadata.language.trim().toLowerCase()
-        : path.extname(scriptAbsolute).replace('.', '').toLowerCase();
+        : '';
+    const extension = path.extname(scriptAbsolute).replace('.', '').toLowerCase();
+    const extensionLanguage = (() => {
+      switch (extension) {
+        case 'js':
+        case 'jsx':
+        case 'mjs':
+        case 'cjs':
+          return 'javascript';
+        case 'ts':
+        case 'tsx':
+        case 'mts':
+        case 'cts':
+          return 'typescript';
+        default:
+          return extension;
+      }
+    })();
+    const inferredLanguage = extensionLanguage || metadataLanguage;
     let shellCommand = '';
 
     switch (inferredLanguage) {
@@ -1402,9 +1440,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         shellCommand = `node ${escapeArg(normalizedRelativePath)}`;
         break;
       case 'typescript':
-      case 'ts':
-        shellCommand = `node --experimental-strip-types ${escapeArg(normalizedRelativePath)}`;
+      case 'ts': {
+        // Use tsx to run TypeScript files - it properly handles TS imports without explicit extensions
+        const tsxBinary = this.resolveTsxBinary();
+        shellCommand = `${tsxBinary} ${escapeArg(normalizedRelativePath)}`;
         break;
+      }
       default: {
         const defaultTarget = normalizedRelativePath.startsWith('.')
           ? normalizedRelativePath

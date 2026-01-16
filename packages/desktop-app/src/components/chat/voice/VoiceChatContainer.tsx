@@ -569,6 +569,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const queueSpeech = useCallback((text: string, priority: SpeechPriority) => {
     const trimmed = text?.trim();
     if (!trimmed) return;
+    if (priority === 'ack' || priority === 'intro') {
+      console.log('[SpeechQueue] Queued:', {
+        priority,
+        text: trimmed.slice(0, 120),
+      });
+    }
     setSpeechQueue(prev => [...prev, { text: trimmed, priority, id: crypto.randomUUID() }]);
   }, []);
 
@@ -642,7 +648,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       getPriorityScore(item.priority) > getPriorityScore(highest.priority) ? item : highest
     );
 
-    console.log('[SpeechQueue] Processing:', current.priority, '-', current.text.slice(0, 30));
+    console.log('[SpeechQueue] Processing:', current.priority, '-', current.text.slice(0, 120));
 
     // Track intro playback for greeting animation
     if (current.priority === 'intro') {
@@ -1271,8 +1277,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   useEffect(() => {
     if (!pendingQueuedMessageFiller || !voiceSessionId) return;
 
+    console.log('[VoiceChatContainer] Scheduling queued-message filler:', {
+      sessionId: voiceSessionId,
+      text: pendingQueuedMessageFiller.slice(0, 120),
+    });
     const timeoutId = setTimeout(() => {
       // Queue the filler speech with 'ack' priority
+      console.log('[VoiceChatContainer] Queueing queued-message filler now');
       queueSpeech(pendingQueuedMessageFiller, 'ack');
     }, 2000);
 
@@ -1529,7 +1540,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                       className={`bg-black/60 backdrop-blur-sm rounded-lg px-3 py-2 border ${color.border} animate-in fade-in slide-in-from-right-4 duration-300`}
                     >
                       <div className="flex items-start gap-2 justify-end">
-                        <span className="text-white/90 text-sm leading-snug text-right">
+                        <span className="text-white/90 text-sm leading-snug text-right break-words whitespace-normal">
                           {segment.text}
                         </span>
                         <span className={`${color.text} font-medium text-xs shrink-0`}>
@@ -1548,7 +1559,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   >
                     <div className="flex items-start gap-2">
                       <span className="text-blue-400 font-medium text-xs shrink-0">You:</span>
-                      <span className="text-white/90 text-sm leading-snug">{msg.text}</span>
+                      <span className="text-white/90 text-sm leading-snug break-words whitespace-normal">{msg.text}</span>
                     </div>
                   </div>
                 ))}

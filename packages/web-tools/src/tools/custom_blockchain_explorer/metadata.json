@@ -119,6 +119,36 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "check etherscan address {address}",
+      "fixedInputs": {
+        "action": "get_address_info",
+        "chain": "eth"
+      }
+    },
+    {
+      "utterance": "get ethereum transactions for {address}",
+      "fixedInputs": {
+        "action": "get_transactions",
+        "chain": "eth"
+      }
+    },
+    {
+      "utterance": "check blockchain.com address {address}",
+      "fixedInputs": {
+        "action": "get_address_info",
+        "chain": "btc"
+      }
+    },
+    {
+      "utterance": "get bitcoin transactions for {address}",
+      "fixedInputs": {
+        "action": "get_transactions",
+        "chain": "btc"
+      }
+    }
+  ],
   "website": "etherscan.io",
   "dependencyAlias": "aglit-tool-deps:custom_blockchain_explorer",
   "dependencies": {}

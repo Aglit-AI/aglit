@@ -621,6 +621,39 @@ export function updateOverlaySession(agentId: string, sessionId: string): { succ
 }
 
 /**
+ * Update mode (voice/text) for an overlay window.
+ * Called when user toggles between voice and text mode within the overlay.
+ */
+export function updateOverlayMode(
+  sessionIdOrKey: string,
+  mode: OverlayMode
+): { success: boolean } {
+  // Try direct key lookup first
+  let windowState = state.windows.get(sessionIdOrKey);
+
+  // If not found, search by sessionId
+  if (!windowState) {
+    for (const ws of state.windows.values()) {
+      if (ws.sessionId === sessionIdOrKey) {
+        windowState = ws;
+        break;
+      }
+    }
+  }
+
+  if (!windowState || windowState.window.isDestroyed()) {
+    console.log(`[SessionOverlay] updateOverlayMode: window not found for ${sessionIdOrKey}`);
+    return { success: false };
+  }
+
+  const oldMode = windowState.mode;
+  windowState.mode = mode;
+  console.log(`[SessionOverlay] Mode updated for ${sessionIdOrKey}: ${oldMode} -> ${mode}`);
+
+  return { success: true };
+}
+
+/**
  * Disable avatar overlay for a specific session or by window key
  * @param skipRestore - If true, don't send 'session-overlay:closed' event (X button behavior)
  */
@@ -1592,6 +1625,30 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         return updateOverlaySession(agentId, sessionId);
       } catch (error) {
         console.error('[SessionOverlay] IPC avatar-mode:update-session error:', error);
+        return { success: false };
+      }
+    }
+  );
+
+  // Update mode (voice/text) for an overlay window
+  ipcMain.handle(
+    'avatar-mode:update-mode',
+    (_event, { sessionId, mode }: { sessionId: string; mode: OverlayMode }) => {
+      try {
+        const result = updateOverlayMode(sessionId, mode);
+        if (result.success && !mainWindow.isDestroyed()) {
+          // Notify main window of state change so WakeWordSummonListener can update
+          const overallState = getSessionOverlayState();
+          mainWindow.webContents.send('avatar-mode:state-changed', {
+            isActive: overallState.isActive,
+            agentId: overallState.agentId,
+            sessionId: overallState.sessionId,
+            mode: overallState.mode,
+          });
+        }
+        return result;
+      } catch (error) {
+        console.error('[SessionOverlay] IPC avatar-mode:update-mode error:', error);
         return { success: false };
       }
     }

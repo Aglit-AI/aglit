@@ -1974,8 +1974,9 @@ class VoiceWebSocketService {
   ): Promise<void> {
     try {
       // Get session IDs for later use
-      const chatSessionId = session.config.sessionId;
-      const agentId = session.config.agentId;
+      // Use activeSessionId if set (overlay's session), otherwise fall back to sessionId
+      const chatSessionId = session.config.activeSessionId?.trim() || session.config.sessionId;
+      const agentId = session.config.activeAgentId || session.config.agentId;
 
       // Basic filtering: skip very short or empty transcriptions
       const trimmed = transcription.trim();
@@ -2030,6 +2031,24 @@ class VoiceWebSocketService {
         const pendingApprovals =
           pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
         hasPendingApprovals = pendingApprovals.length > 0;
+        // Debug logging for voice approval issues
+        if (pendingApprovals.length > 0) {
+          voiceLog(
+            `🔍 [VoiceWS] Found ${pendingApprovals.length} pending approvals for session ${chatSessionId}`
+          );
+        }
+        // Also log all pending approvals for debugging session ID mismatches
+        if (hasPendingApprovals === false) {
+          const allPending = pausedToolService.listPendingApprovalsForSession?.('*') ||
+            Array.from(pausedToolService.pendingApprovals?.values?.() || []);
+          if (allPending.length > 0) {
+            voiceLog(
+              `⚠️ [VoiceWS] No approvals for session ${chatSessionId}, but ${allPending.length} total pending: ${allPending.map((p: any) => p.sessionId).join(', ')}`
+            );
+          }
+        }
+      } else {
+        voiceLog(`⚠️ [VoiceWS] No chatSessionId set for voice session - approvals will not work`);
       }
 
       if (chatSessionId && agentId && hasPendingApprovals) {
@@ -3052,6 +3071,8 @@ class VoiceWebSocketService {
       const streamId = `voice-${chatSessionId}-${Date.now()}`;
       const ws = session.ws;
       let llmStarted = false;
+      // Track tool executions that have already had TTS queued to prevent duplicates
+      const ttsQueuedForExecution = new Set<string>();
 
       const subscriber = (event: Record<string, unknown>) => {
         if (ws.readyState !== WebSocket.OPEN) {
@@ -3074,6 +3095,7 @@ class VoiceWebSocketService {
 
           if (isAvatarSpeak && type === 'tool_start') {
             const speakText = args?.text as string;
+            const executionId = data?.id as string | undefined;
             voiceLog(`🗣️ [VoiceWS] Avatar speak detected: "${speakText.slice(0, 50)}..."`);
 
             // Send llm_start immediately (synchronously) to clear any filler text from the UI
@@ -3085,28 +3107,25 @@ class VoiceWebSocketService {
 
             // Process text: substitute variables (e.g. ${knowledge:currentTime}) then strip markers for display
             // Don't await - send display text async to avoid blocking the event handler
-            console.log('[VoiceWS] speakText before substitution:', JSON.stringify(speakText));
             void substituteVariables(speakText)
               .then(processedText => {
-                console.log(
-                  '[VoiceWS] processedText after substitution:',
-                  JSON.stringify(processedText)
-                );
                 const displayText = stripNamespaceMarkers(processedText);
-                console.log(
-                  '[VoiceWS] displayText after stripNamespaceMarkers:',
-                  JSON.stringify(displayText)
-                );
                 // Send the processed text as llm response so it appears in chat dialog
                 this.sendJson(ws, { type: 'llm_chunk', text: displayText, timestamp: Date.now() });
               })
               .catch(err => {
                 console.error('[VoiceWS] Error in substituteVariables:', err);
               });
+
             // Queue TTS synthesis for the speak text (TTS will also process variables)
-            if (!session.ttsDisabled) {
+            // Use execution ID to prevent duplicate TTS when event is delivered multiple times
+            const ttsKey = executionId || speakText;
+            if (!session.ttsDisabled && !ttsQueuedForExecution.has(ttsKey)) {
+              ttsQueuedForExecution.add(ttsKey);
               voiceLog(`🔊 [VoiceWS] TTS queued for speak tool: "${speakText.slice(0, 50)}..."`);
               this.queueTTSSegment(session, speakText);
+            } else if (ttsQueuedForExecution.has(ttsKey)) {
+              voiceLog(`🔊 [VoiceWS] TTS skipped (duplicate): "${speakText.slice(0, 50)}..."`);
             }
           }
 
@@ -4091,12 +4110,12 @@ class VoiceWebSocketService {
         }
       }
 
-      // Send transcription to client for UI display (stripped of wake word)
-      // Only send if there's actual content after stripping (not just "Lucas" with no command)
-      if (displayText.length > 0) {
+      // Send transcription to client for UI display (includes wake word for user visibility)
+      // Only send if there's actual content
+      if (normalizedText.length > 0) {
         this.sendJson(session.ws, {
           type: 'transcription',
-          text: displayText,
+          text: normalizedText,
           timestamp: Date.now(),
           fromWakeWord: true, // Flag to indicate this came from wake word detection
         });
@@ -4125,13 +4144,12 @@ class VoiceWebSocketService {
           );
           if (existing) {
             console.log('🎤 [VoiceWS:processWakeWordUtterance] Session already active, skipping');
-            const ackText = this.buildQueuedAck();
+            // Send queued_message event to client for UI display only (don't speak it)
             this.sendJson(session.ws, {
               type: 'queued_message',
-              text: ackText,
+              text: 'Message queued.',
               timestamp: Date.now(),
             });
-            void this.queueSpeech(chatSessionId, ackText);
             this.sendJson(session.ws, {
               type: 'warning',
               message: 'Session already active; skipping wake-word invocation.',

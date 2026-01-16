@@ -3,9 +3,10 @@ import { useTypedTranslation } from '@/i18n';
 import { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
+import type { McpProviderDef, McpStatusSummaryDef } from '@aglit-ai/types';
+
 import { GradientButton } from '../../components/GradientButton';
 import { executeTool } from '../../hooks/useToolsAPI';
-import type { ApiToolProvider, ApiToolProviderStatusSummary } from '../../types/api';
 
 interface ToolProvidersModalProps {
   isOpen: boolean;
@@ -14,8 +15,8 @@ interface ToolProvidersModalProps {
 
 export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps) {
   const { t } = useTypedTranslation();
-  const [providers, setProviders] = useState<ApiToolProvider[]>([]);
-  const [status, setStatus] = useState<ApiToolProviderStatusSummary | null>(null);
+  const [providers, setProviders] = useState<McpProviderDef[]>([]);
+  const [status, setStatus] = useState<McpStatusSummaryDef | null>(null);
   const [loading, setLoading] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
 
@@ -54,18 +55,16 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     try {
       setLoading(true);
       console.log('🔍 [ToolProvidersModal] Loading MCP providers...');
-      // MCP actions are consolidated into p1_tool but types aren't updated yet
       const response = await executeTool({
-        toolName: 'p1_tool',
-        args: { action: 'mcp_list' as const } as any,
+        toolName: 'p1_mcp',
+        args: { action: 'list' as const },
         x_aglit_tool_reason: 'UI: Load MCP providers',
       });
 
-      const data = response.data as { providers?: ApiToolProvider[] } | undefined;
       console.log('📋 [ToolProvidersModal] Provider response:', {
         success: response.success,
-        providerCount: data?.providers?.length || 0,
-        providers: data?.providers?.map(p => ({
+        providerCount: response.data?.providers?.length || 0,
+        providers: response.data?.providers?.map(p => ({
           id: p.id,
           name: p.name,
           status: p.status,
@@ -73,8 +72,8 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
         })),
       });
 
-      if (response.success) {
-        setProviders((data?.providers ?? []) as ApiToolProvider[]);
+      if (response.success && response.data) {
+        setProviders(response.data.providers ?? []);
       } else {
         console.error('❌ [ToolProvidersModal] Failed to load providers:', response.error);
       }
@@ -87,21 +86,19 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
   const loadStatus = async () => {
     try {
-      // MCP actions are consolidated into p1_tool but types aren't updated yet
       const response = await executeTool({
-        toolName: 'p1_tool',
-        args: { action: 'mcp_status_summary' as const } as any,
+        toolName: 'p1_mcp',
+        args: { action: 'status_summary' as const },
         x_aglit_tool_reason: 'UI: Load MCP provider status summary',
       });
 
-      const data = response.data as { summary?: ApiToolProviderStatusSummary } | undefined;
       console.log('📊 [ToolProvidersModal] Status response:', {
         success: response.success,
-        summary: data?.summary,
+        summary: response.data?.summary,
       });
 
-      if (response.success) {
-        setStatus(data?.summary ?? null);
+      if (response.success && response.data) {
+        setStatus(response.data.summary ?? null);
       } else {
         console.error('❌ [ToolProvidersModal] Failed to load status:', response.error);
       }
@@ -188,32 +185,26 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
     setIsAdding(true);
     try {
-      const payload: any = {
-        name: baseName,
-        description: newProvider.description.trim() || undefined,
-        connectionType,
-      };
+      const cliArgs = parseArgsInput(newProvider.args);
+      const cliEnv = parseEnvInput(newProvider.env);
+      const projectPath = newProvider.projectPath.trim();
 
-      if (connectionType === 'stdio') {
-        const cliArgs = parseArgsInput(newProvider.args);
-        const cliEnv = parseEnvInput(newProvider.env);
-        const projectPath = newProvider.projectPath.trim();
-
-        payload.cliConfig = {
-          provider: newProvider.cliProvider,
-          command: trimmedCommand,
-          ...(cliArgs.length ? { args: cliArgs } : {}),
-          ...(cliEnv ? { env: cliEnv } : {}),
-          ...(projectPath ? { projectPath } : {}),
-        };
-      } else {
-        payload.url = trimmedUrl;
-      }
-
-      // MCP actions are consolidated into p1_tool but types aren't updated yet
       const response = await executeTool({
-        toolName: 'p1_tool',
-        args: { action: 'mcp_create' as const, ...payload } as any,
+        toolName: 'p1_mcp',
+        args: {
+          action: 'create' as const,
+          name: baseName,
+          description: newProvider.description.trim() || undefined,
+          connectionType: connectionType as 'http' | 'stdio',
+          url: connectionType === 'http' ? trimmedUrl : undefined,
+          cliConfig: connectionType === 'stdio' ? {
+            provider: newProvider.cliProvider,
+            command: trimmedCommand,
+            ...(cliArgs.length ? { args: cliArgs } : {}),
+            ...(cliEnv ? { env: cliEnv } : {}),
+            ...(projectPath ? { projectPath } : {}),
+          } : undefined,
+        },
         x_aglit_tool_reason: 'UI: Add MCP provider',
       });
 
@@ -248,10 +239,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
     try {
       setLoading(true);
-      // MCP actions are consolidated into p1_tool but types aren't updated yet
       await executeTool({
-        toolName: 'p1_tool',
-        args: { action: 'mcp_delete' as const, providerId } as any,
+        toolName: 'p1_mcp',
+        args: { action: 'delete' as const, providerId },
         x_aglit_tool_reason: 'UI: Remove MCP provider',
       });
 
@@ -266,17 +256,15 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
   const handleInitiateOAuth = async (providerId: string) => {
     try {
-      // MCP actions are consolidated into p1_tool but types aren't updated yet
       const response = await executeTool({
-        toolName: 'p1_tool',
-        args: { action: 'mcp_oauth' as const, providerId } as any,
+        toolName: 'p1_mcp',
+        args: { action: 'oauth' as const, providerId },
         x_aglit_tool_reason: 'UI: Start MCP provider OAuth',
       });
 
-      const data = response.data as { authUrl?: string } | undefined;
-      if (response.success && data?.authUrl) {
+      if (response.success && response.data?.authUrl) {
         // Open OAuth URL in browser
-        window.open(data.authUrl, '_blank');
+        window.open(response.data.authUrl, '_blank');
       }
     } catch (error) {
       console.error('Failed to initiate OAuth:', error);
@@ -286,10 +274,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
   const handleTestConnection = async (providerId: string) => {
     try {
       setLoading(true);
-      // MCP actions are consolidated into p1_tool but types aren't updated yet
       await executeTool({
-        toolName: 'p1_tool',
-        args: { action: 'mcp_status' as const, providerId } as any,
+        toolName: 'p1_mcp',
+        args: { action: 'status' as const, providerId },
         x_aglit_tool_reason: 'UI: Test MCP provider status',
       });
 
@@ -305,10 +292,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
   const handleReconnect = async (providerId: string) => {
     try {
       setLoading(true);
-      // MCP actions are consolidated into p1_tool but types aren't updated yet
       await executeTool({
-        toolName: 'p1_tool',
-        args: { action: 'mcp_reconnect' as const, providerId } as any,
+        toolName: 'p1_mcp',
+        args: { action: 'reconnect' as const, providerId },
         x_aglit_tool_reason: 'UI: Reconnect MCP provider',
       });
 

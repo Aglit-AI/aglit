@@ -107,6 +107,8 @@ export interface ChatInputPanelProps {
   followUpHelperText?: string;
   /** Layout mode */
   layout?: 'default' | 'inline';
+  /** Behavior for mic click when not in voice mode */
+  voiceInputMode?: 'dictation' | 'voice';
   /**
    * Override for isSending/isStreaming state. When provided, uses this instead of
    * reading from sessionStreamingStore. Useful for local loading states (hydration).
@@ -134,6 +136,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   followUpDisabled,
   followUpHelperText,
   layout,
+  voiceInputMode = 'dictation',
   isLoadingOverride,
   attachment,
   todo,
@@ -198,11 +201,16 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       requestDictationStop(sessionId);
       return;
     }
+    if (voiceInputMode === 'voice') {
+      requestVoiceStart(sessionId);
+      return;
+    }
     // Start dictation in text mode (transcription appends to input field)
     requestDictationStart(sessionId);
   }, [
     isVoiceMode,
     isDictating,
+    voiceInputMode,
     requestVoiceStart,
     requestVoiceStop,
     requestDictationStart,

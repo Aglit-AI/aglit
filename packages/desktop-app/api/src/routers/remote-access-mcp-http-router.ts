@@ -884,14 +884,20 @@ export async function createRemoteAccessMCPHttpRouter(
                 }
               }
 
+              const content =
+                Array.isArray((result as any)?.content) && (result as any).content.length > 0
+                  ? (result as any).content
+                  : [
+                      {
+                        type: 'text',
+                        text:
+                          typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+                      },
+                    ];
               return {
-                content: (result as any)?.content || [
-                  {
-                    type: 'text',
-                    text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
-                  },
-                ],
-                isError: (result as any)?.isError,
+                content,
+                isError: (result as any)?.isError === true,
+                _meta: (result as any)?._meta,
               };
             }
 
@@ -921,13 +927,19 @@ export async function createRemoteAccessMCPHttpRouter(
               );
             }
 
+            const content =
+              Array.isArray((result as any)?.content) && (result as any).content.length > 0
+                ? (result as any).content
+                : [
+                    {
+                      type: 'text',
+                      text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+                    },
+                  ];
             return {
-              content: [
-                {
-                  type: 'text',
-                  text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
-                },
-              ],
+              content,
+              isError: (result as any)?.isError === true,
+              _meta: (result as any)?._meta,
             };
           } catch (error) {
             return {

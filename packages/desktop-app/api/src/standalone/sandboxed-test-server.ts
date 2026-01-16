@@ -46,6 +46,7 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { PausedToolService } from '../services/agent/paused-tool-service';
+import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { FirstPartyToolsProviderService } from '../services/tool/first-party-tools-provider-service';
@@ -152,6 +153,9 @@ async function main() {
     const sessionTodoService = new SessionTodoService(sessionManager);
     container.registerInstance(SessionTodoService, sessionTodoService);
 
+    const pendingUserMessageService = new PendingUserMessageService();
+    container.registerInstance(PendingUserMessageService, pendingUserMessageService);
+
     const warmSessionManager = {
       getOrCreateWarmSession: async () => null,
       releaseWarmSession: async () => {},
@@ -225,6 +229,7 @@ async function main() {
       liveStreamStateService,
       liveStreamEventStore,
       sessionTodoService,
+      pendingUserMessageService,
       systemSettingsService: systemSettings,
     });
 

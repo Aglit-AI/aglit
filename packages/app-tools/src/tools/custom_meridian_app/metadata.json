@@ -289,6 +289,38 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "open Meridian AI app",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "view Meridian AI app",
+      "fixedInputs": {
+        "action": "view"
+      }
+    },
+    {
+      "utterance": "send message to Meridian AI",
+      "fixedInputs": {
+        "action": "send_message"
+      }
+    },
+    {
+      "utterance": "export Meridian AI chat CSV",
+      "fixedInputs": {
+        "action": "export_csv"
+      }
+    },
+    {
+      "utterance": "get Meridian AI chat history",
+      "fixedInputs": {
+        "action": "get_chat_history"
+      }
+    }
+  ],
   "appId": "com.meridian.desktop.staging",
   "dependencyAlias": "aglit-tool-deps:custom_meridian_app",
   "dependencies": {}

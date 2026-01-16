@@ -37,6 +37,9 @@ import {
 import { normalizeToolIdentifier } from './toolIdentifiers';
 // New tool components - organized by provider and request/response
 import {
+  // System (custom tools)
+  CustomToolRequest,
+  CustomToolResponse,
   // System (todos + wait)
   AddTodosRequest,
   AddTodosResponse,
@@ -105,6 +108,8 @@ import {
   DesktopWindowResponse,
   FileAnnotateRequest,
   FileAnnotateResponse,
+  FinalizeMessageRequest,
+  FinalizeMessageResponse,
   // File
   FileImageAnalyzeRequest,
   FileImageAnalyzeResponse,
@@ -1213,6 +1218,18 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <WaitRequest args={args} />;
+        case 'finalize':
+          if (showResponse) {
+            return (
+              <FinalizeMessageResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <FinalizeMessageRequest args={args} />;
         case 'speak':
           if (showResponse) {
             return (
@@ -2026,6 +2043,21 @@ function FormattedToolRequestAndResponseComponent({
         }
       }
       return showResponse ? fallbackResponse : fallbackRequest;
+    }
+
+    // Custom tool (describe, invoke, get_schema)
+    case 'p1_custom': {
+      if (showResponse) {
+        return (
+          <CustomToolResponse
+            args={args}
+            result={result}
+            isError={execution.isError}
+            _meta={previewMeta}
+          />
+        );
+      }
+      return <CustomToolRequest args={args} />;
     }
 
     // Avatar tool (speak, etc.)

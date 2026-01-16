@@ -164,6 +164,14 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
     return ipcRenderer.invoke('avatar-mode:update-session', { agentId: currentAgentId, sessionId });
   },
 
+  // Update mode (voice/text) for this overlay window
+  updateMode: (mode: 'voice' | 'text'): Promise<{ success: boolean }> => {
+    if (!currentSessionId) {
+      return Promise.resolve({ success: false });
+    }
+    return ipcRenderer.invoke('avatar-mode:update-mode', { sessionId: currentSessionId, mode });
+  },
+
   // Request to start voice input
   startVoiceInput: () => {
     ipcRenderer.send('session-overlay:start-voice');

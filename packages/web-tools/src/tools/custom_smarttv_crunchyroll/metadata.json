@@ -146,6 +146,32 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "discover Roku devices for Crunchyroll",
+      "fixedInputs": {
+        "action": "discover"
+      }
+    },
+    {
+      "utterance": "launch Crunchyroll on Roku",
+      "fixedInputs": {
+        "action": "launch"
+      }
+    },
+    {
+      "utterance": "play {query} on Crunchyroll TV",
+      "fixedInputs": {
+        "action": "play"
+      }
+    },
+    {
+      "utterance": "run Crunchyroll Roku macro",
+      "fixedInputs": {
+        "action": "macro"
+      }
+    }
+  ],
   "website": "crunchyroll.com",
   "dependencyAlias": "aglit-tool-deps:custom_smarttv_crunchyroll",
   "dependencies": {}

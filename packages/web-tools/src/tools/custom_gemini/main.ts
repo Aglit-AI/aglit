@@ -1,7 +1,7 @@
 #!/usr/bin/env -S npx ts-node
-import type { GeminiToolInput, GeminiToolOutput } from './shared/action-tool-types';
-import { resolveToolInput } from './shared/args';
-import { runTool, sleep, unwrapToolResult } from './shared/runtime';
+import type { GeminiToolInput, GeminiToolOutput } from './shared/action-tool-types.js';
+import { resolveToolInput } from './shared/args.js';
+import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
 
 type GeminiAction = GeminiToolInput['action'] | 'send_chat' | 'generate_image';
 

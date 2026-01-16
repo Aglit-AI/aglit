@@ -28,6 +28,10 @@ import type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
 // ─── IPC Bridge Mode Detection ───────────────────────────────────────────────
 // Overlay windows use IPC bridge mode instead of creating their own WebSocket.
 // This ensures only the main window owns the single WebSocket connection.
+//
+// IMPORTANT: Detection must be LAZY (checked at runtime) not EAGER (at module load).
+// The preload script's contextBridge.exposeInMainWorld runs AFTER module evaluation,
+// so checking window.avatarOverlayAPI at module load time always returns undefined.
 
 interface AvatarOverlayAPI {
   onSessionEvent: (callback: (event: { type: string; payload: unknown }) => void) => () => void;
@@ -40,9 +44,26 @@ interface AvatarOverlayAPI {
   sendMessage: (message: string, agentId?: string, sessionId?: string) => void;
 }
 
-const isOverlayWindow =
-  typeof window !== 'undefined' &&
-  Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
+// Cache the overlay window detection result after first check
+let _isOverlayWindowCached: boolean | null = null;
+
+/**
+ * Lazy detection of overlay window context.
+ * Must be called at runtime (e.g., in connect()) not at module initialization.
+ */
+function isInOverlayWindow(): boolean {
+  if (_isOverlayWindowCached !== null) {
+    return _isOverlayWindowCached;
+  }
+  _isOverlayWindowCached =
+    typeof window !== 'undefined' &&
+    Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
+
+  if (_isOverlayWindowCached) {
+    console.log('🎤 [VoiceService] Detected overlay window - will use IPC bridge mode');
+  }
+  return _isOverlayWindowCached;
+}
 
 function getAvatarOverlayAPI(): AvatarOverlayAPI | null {
   if (typeof window === 'undefined') return null;
@@ -441,7 +462,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
       // In overlay window, skip WebSocket creation and set up IPC listener instead.
       // Voice events come from main window via IPC.
-      if (isOverlayWindow) {
+      if (isInOverlayWindow()) {
         if (state.connectionState === 'connected') {
           console.log('🎤 [VoiceService] IPC bridge already connected');
           return;
@@ -607,12 +628,19 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
               // Forward TTS audio to overlay via IPC (main window only)
               const latestState = get();
-              if (!isOverlayWindow && latestState.activeSessionId) {
+              if (!isInOverlayWindow() && latestState.activeSessionId) {
                 const avatarModeAPI = getElectronAvatarModeAPI();
                 if (avatarModeAPI) {
                   // Convert ArrayBuffer to base64 for IPC transfer
+                  // Use chunked conversion to avoid stack overflow with large audio buffers
                   const uint8Array = new Uint8Array(audioData);
-                  const base64 = btoa(String.fromCharCode(...uint8Array));
+                  let base64 = '';
+                  const chunkSize = 0x8000; // 32KB chunks to stay well under stack limit
+                  for (let i = 0; i < uint8Array.length; i += chunkSize) {
+                    const chunk = uint8Array.subarray(i, Math.min(i + chunkSize, uint8Array.length));
+                    base64 += String.fromCharCode.apply(null, chunk as unknown as number[]);
+                  }
+                  base64 = btoa(base64);
                   avatarModeAPI.forwardSessionEvent(
                     latestState.activeSessionId,
                     'voice-audio',
@@ -763,7 +791,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     },
 
     startCapture: async (deviceId?: string) => {
-      console.log('🎤 [VoiceService] startCapture called, isOverlayWindow:', isOverlayWindow);
+      console.log('🎤 [VoiceService] startCapture called, isOverlayWindow:', isInOverlayWindow());
       const state = get();
       if (state.isCapturing) {
         console.log('🎤 [VoiceService] Already capturing');
@@ -772,7 +800,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
       // In overlay, send command to main window instead of capturing locally.
-      if (isOverlayWindow) {
+      if (isInOverlayWindow()) {
         const overlayAPI = getAvatarOverlayAPI();
         if (overlayAPI) {
           console.log('🎤 [VoiceService] Sending start capture command via IPC');
@@ -974,7 +1002,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       console.log('🎤 [VoiceService] Stopping audio capture');
 
       // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
-      if (isOverlayWindow) {
+      if (isInOverlayWindow()) {
         const overlayAPI = getAvatarOverlayAPI();
         if (overlayAPI) {
           console.log('🎤 [VoiceService] Sending stop capture command via IPC');
@@ -1095,7 +1123,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
     sendTextMessage: (text: string, agentId: string, sessionId: string) => {
       // In overlay mode, forward message to main window via IPC
-      if (isOverlayWindow) {
+      if (isInOverlayWindow()) {
         const overlayAPI = getAvatarOverlayAPI();
         if (overlayAPI) {
           console.log('🎤 [VoiceService] Sending text via IPC (overlay mode)', {
@@ -1292,7 +1320,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       // ─── Forward Voice Events to Overlay (Main Window Only) ─────────────────
       // When in main window, forward voice events to overlay via IPC.
       // This enables the overlay to receive transcriptions, VAD events, etc.
-      if (!isOverlayWindow && state.activeSessionId) {
+      if (!isInOverlayWindow() && state.activeSessionId) {
         const avatarModeAPI = getElectronAvatarModeAPI();
         if (avatarModeAPI) {
           // Forward event to overlay by sessionId

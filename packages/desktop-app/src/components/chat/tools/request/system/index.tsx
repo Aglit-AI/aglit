@@ -39,6 +39,7 @@ export { AddTodosRequest } from './AddTodosRequest';
 export { ViewTodosRequest } from './ViewTodosRequest';
 export { MarkTodoDoneRequest } from './MarkTodoDoneRequest';
 export { WaitRequest } from './WaitRequest';
+export { CustomToolRequest } from './CustomToolRequest';
 
 const truncateText = (value: string, maxLength: number) =>
   value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
@@ -131,14 +132,6 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const finalMessage = args.finalMessage as string | undefined;
   const summary = args.summary as string | undefined;
-  const feedback = args.feedback as string | undefined;
-  const overallScore = args.overallScore as number | undefined;
-  const followUpSuggestions = args.followUpSuggestions as string[] | undefined;
-  const bugs = args.bugs as string[] | undefined;
-  const memories = args.memories as string[] | undefined;
-  const appSpecificMemories = args.appSpecificMemories as string[] | undefined;
-  const websiteSpecificMemories = args.websiteSpecificMemories as string[] | undefined;
-  const subscores = args.subscores as Record<string, unknown> | undefined;
   const displayText = finalMessage || summary;
   const reason = args.x_aglit_tool_reason as string | undefined;
   return (
@@ -149,23 +142,10 @@ export const FinalizeMessageRequest = memo(({ args }: ToolRequestProps) => {
       </div>
       {reason && <div className="text-[10px] text-slate-500 italic">{reason}</div>}
       {displayText && (
-        <div className="text-[10px] text-slate-400 line-clamp-3">
-          {displayText.slice(0, 150)}
-          {displayText.length > 150 ? '...' : ''}
+        <div className="text-[10px] text-slate-400">
+          {displayText}
         </div>
       )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolRequest.labels.feedback'), value: feedback },
-          { label: t('toolRequest.labels.score'), value: overallScore },
-          { label: t('toolRequest.labels.followUp'), value: followUpSuggestions },
-          { label: t('toolRequest.labels.bugs'), value: bugs },
-          { label: t('toolRequest.labels.memories'), value: memories },
-          { label: t('toolRequest.labels.appMemory'), value: appSpecificMemories },
-          { label: t('toolRequest.labels.siteMemory'), value: websiteSpecificMemories },
-          { label: t('toolRequest.labels.subscores'), value: subscores },
-        ]}
-      />
     </div>
   );
 });
