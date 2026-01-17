@@ -58,7 +58,8 @@ type ApprovalsInput = ListInput | ApproveInput | RejectInput | ApproveAllInput;
  * - approve_all: Approve all pending tool executions
  */
 export class ApprovalsTool extends BaseTool {
-  private static readonly TOUCH_ID_TTL_MS = 15 * 60 * 1000;
+  private static readonly TOUCH_ID_TTL_MS = 0;
+  private static readonly TOUCH_ID_PROMPT_TIMEOUT_MS = 20000;
   private static readonly touchIdAuthCache = new Map<string, number>();
 
   constructor(
@@ -191,9 +192,12 @@ export class ApprovalsTool extends BaseTool {
         `Approve ${targetApproval.displayName || targetApproval.toolName}`
       );
       if (!authResult.success) {
-        return this.createErrorResult(authResult.error ?? 'Touch ID is required to approve tools.', {
-          windowId: 'system',
-        });
+        return this.createErrorResult(
+          authResult.error ?? 'Touch ID is required to approve tools.',
+          {
+            windowId: 'system',
+          }
+        );
       }
 
       // Call the existing approval method
@@ -501,7 +505,16 @@ export class ApprovalsTool extends BaseTool {
       }
     };
 
-    const success = (await attemptElectronPrompt()) || (await attemptBridgePrompt());
+    const withTimeout = async (attempt: () => Promise<boolean>): Promise<boolean> => {
+      const timeoutMs = ApprovalsTool.TOUCH_ID_PROMPT_TIMEOUT_MS;
+      return await Promise.race([
+        attempt(),
+        new Promise<boolean>(resolve => setTimeout(() => resolve(false), timeoutMs)),
+      ]);
+    };
+
+    const success =
+      (await withTimeout(attemptElectronPrompt)) || (await withTimeout(attemptBridgePrompt));
     if (!success) {
       return { success: false, error: 'Touch ID is required to approve tools.' };
     }

@@ -2,6 +2,24 @@ import type { LiveStream, WindowIdentity } from './live-stream-types';
 import type { ProviderModelSettings } from './provider-types';
 
 // ============================================================================
+// Branded Session ID Type
+// ============================================================================
+
+/**
+ * Branded chat session ID type - prevents accidental mixing with language codes or other strings.
+ * Use `asChatSessionId()` to create branded values from validated strings.
+ */
+export type BrandedChatSessionId = string & { readonly __brand: 'ChatSessionId' };
+
+/**
+ * Convert a validated session ID string to a branded type.
+ * Only use after validation - this is a type assertion helper.
+ */
+export function asChatSessionId(sessionId: string): BrandedChatSessionId {
+  return sessionId as BrandedChatSessionId;
+}
+
+// ============================================================================
 // Hidden Session Constants
 // ============================================================================
 

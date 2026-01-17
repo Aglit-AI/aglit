@@ -161,6 +161,25 @@ for (let i = 0; i < windowCount; i++) {
     const isOnScreen = !!unwrapValue(dict.objectForKey('kCGWindowIsOnscreen'));
     const windowLayer = unwrapValue(dict.objectForKey('kCGWindowLayer')) || 0;
     const windowAlpha = unwrapValue(dict.objectForKey('kCGWindowAlpha'));
+    const hasOwner = ownerName && ownerName.length > 0;
+    const hasAppId = appId && appId.length > 0;
+    const width = bounds.Width || 0;
+    const height = bounds.Height || 0;
+
+    if (!hasOwner && !hasAppId && !windowName) {
+        continue;
+    }
+
+    // Skip non-standard layers and zero-sized windows (e.g. Dock/menu artifacts).
+    if (windowLayer !== 0) {
+        continue;
+    }
+    if (width <= 1 || height <= 1) {
+        continue;
+    }
+    if (windowAlpha !== null && windowAlpha <= 0) {
+        continue;
+    }
 
     results.push({
         id: String(windowNumber),

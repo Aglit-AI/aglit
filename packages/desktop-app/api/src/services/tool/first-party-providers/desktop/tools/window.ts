@@ -204,6 +204,18 @@ const normalizeWindowId = (value: unknown): string | undefined => {
   return undefined;
 };
 
+const AGLIT_APP_ID = 'ai.aglit.desktop';
+const ELECTRON_DEV_APP_ID = 'com.github.electron';
+
+const isAglitWindow = (win: { appId?: string; ownerName?: string }): boolean => {
+  const appIdLower = win.appId?.toLowerCase() ?? '';
+  const ownerLower = win.ownerName?.toLowerCase() ?? '';
+  if (appIdLower === AGLIT_APP_ID) return true;
+  if (appIdLower === ELECTRON_DEV_APP_ID) return true;
+  if (ownerLower === 'electron') return true;
+  return false;
+};
+
 export class DesktopWindowTool extends BaseDesktopTool {
   private readonly viewTool: DesktopViewTool;
   private readonly screenshotTool: DesktopScreenshotTool;
@@ -276,6 +288,36 @@ export class DesktopWindowTool extends BaseDesktopTool {
     return 'desktop';
   }
 
+  private async resolveFrontmostApp(): Promise<{ appId: string; windowId?: number } | null> {
+    try {
+      const windows = await this.desktopService.getWindows();
+      if (!windows || windows.length === 0) {
+        return null;
+      }
+
+      const nonAglitWindows = windows
+        .filter(win => win.appId && !isAglitWindow(win))
+        .sort((a, b) => (a.zOrderIndex ?? 999) - (b.zOrderIndex ?? 999));
+      const frontmost = nonAglitWindows[0] ?? null;
+
+      if (!frontmost?.appId) {
+        return null;
+      }
+
+      const windowId =
+        typeof frontmost.id === 'number'
+          ? frontmost.id
+          : typeof frontmost.numericId === 'number'
+            ? frontmost.numericId
+            : undefined;
+
+      return { appId: frontmost.appId, windowId };
+    } catch (error) {
+      console.warn('⚠️ [DesktopWindow] Failed to resolve frontmost app:', error);
+      return null;
+    }
+  }
+
   validateArgs(args: any): void {
     const action = args?.action as DesktopWindowAction | undefined;
     if (!action) {
@@ -283,6 +325,11 @@ export class DesktopWindowTool extends BaseDesktopTool {
     }
     // These actions don't require appId - they operate at screen/system level
     const actionsWithoutAppId: DesktopWindowAction[] = [
+      'accessibility',
+      'get_menu',
+      'view',
+      'screenshot',
+      'list',
       'get_cursor_position',
       'get_displays',
       'list_apps',
@@ -297,7 +344,28 @@ export class DesktopWindowTool extends BaseDesktopTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const action = args.action as DesktopWindowAction;
-    const appId = normalizeAppId(args.appId);
+    let appId = normalizeAppId(args.appId);
+    const normalizedWindowId = normalizeWindowId(args.windowId);
+
+    if (
+      !appId &&
+      (action === 'list' ||
+        action === 'view' ||
+        action === 'screenshot' ||
+        action === 'get_menu' ||
+        action === 'accessibility')
+    ) {
+      const frontmost = await this.resolveFrontmostApp();
+      if (!frontmost) {
+        return this.createErrorResult(
+          'No frontmost app detected. Ensure a non-Aglit application window is visible.'
+        );
+      }
+      appId = frontmost.appId;
+      if (normalizedWindowId === undefined && frontmost.windowId !== undefined) {
+        args.windowId = String(frontmost.windowId);
+      }
+    }
 
     switch (action) {
       case 'list': {

@@ -7,7 +7,7 @@ Applies signal processing to improve transcription quality:
 2. Spectral denoising (removes background noise)
 3. Pre-emphasis (reduces reverb, improves clarity)
 
-These techniques are safe for all STT backends (Moonshine, Whisper, etc.)
+These techniques are safe for Whisper STT.
 and provide significant quality improvements for small/fast models.
 """
 

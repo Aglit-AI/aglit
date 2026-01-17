@@ -143,6 +143,22 @@ module.exports = async function beforePack(context) {
     console.warn('⚠️  Python venv bundling error:', error.message);
   }
 
+  // Bundle Kokoro MLX models if available
+  console.log('📦 Bundling Kokoro MLX models...');
+  try {
+    const { spawnSync } = require('child_process');
+    const bundleScript = path.join(__dirname, 'bundle-kokoro-mlx-models.js');
+    const result = spawnSync('node', [bundleScript], {
+      stdio: 'inherit',
+      cwd: path.join(__dirname, '..'),
+    });
+    if (result.status !== 0) {
+      console.warn('⚠️  Kokoro MLX model bundling failed, continuing without bundled models');
+    }
+  } catch (error) {
+    console.warn('⚠️  Kokoro MLX model bundling error:', error.message);
+  }
+
   console.log('✅ beforePack completed');
 };
 

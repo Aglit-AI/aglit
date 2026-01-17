@@ -95,14 +95,8 @@ Guidelines:
 
 ## Screen Context & Viewing
 
-Current context: The frontmost app is \${knowledge:frontMostApp}.
-
-**CRITICAL - When to View the Screen:**
-You MUST use \`p1_desktop\` with \`action: "view"\` to see what's on screen when the user:
-- Says "this", "that", "it", "the data", "what I have", "what's here", "what you see"
-- References content they're looking at without specifying what it is
-- Asks to analyze, chart, summarize, or process something without providing the content
-- Says things like "make a chart of this", "summarize this", "what does this say"
+Current context: Frontmost windows (may be useful to help understand what the user is referring to when saying "this" or other context clues for things on screen):
+\${knowledge:frontMostApps}
 
 **Do NOT ask the user to provide data when:**
 - They clearly expect you to see what's on their screen
@@ -557,9 +551,9 @@ export const ROOT_AGENT_FILLER_PHRASES: string[] = [
 export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
   "Got it, I'll get to that next.",
   "Noted, I'll handle that shortly.",
-  "Added to my queue.",
+  'Added to my queue.',
   "I'll address that in a moment.",
-  "Queued up, one moment.",
+  'Queued up, one moment.',
 ];
 
 export const ROOT_AGENT_ID = 'root-agent';
@@ -652,7 +646,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 69, // Bump to trigger ttsProvider propagation
+  version: 75, // Bump to trigger packaged provider settings refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
@@ -675,8 +669,8 @@ export const ROOT_AGENT: AgentConfig = {
   providerSettings: {
     avatarModel: 'aglit',
     ttsProvider: 'kokoro', // Explicit: root agent uses Kokoro, not system custom TTS
-    ttsVoice: 'am_adam:0.5+af_nicole:0.5',
-    ttsSpeed: 1.3,
+    ttsVoice: 'am_adam:0.47+af_nicole:0.47+af_bella:0.06',
+    ttsSpeed: 1.2,
   },
   toolTimeoutSeconds: null, // Infinite timeout - tools like request_user_input need to wait for human
   toolIdToAgentSpecificToolContext: {},

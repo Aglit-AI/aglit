@@ -1290,12 +1290,6 @@ export class AgentManagementService {
     }
     DefaultAgentService.getAllAgents().forEach(agent => {
       agentMap.set(agent.id, agent);
-      // Debug: Log root agent example phrases count
-      if (agent.id === 'root-agent') {
-        console.log(
-          `[AgentManagement] Root agent from DefaultAgentService - examplePhrases count: ${agent.examplePhrases?.length ?? 0}`
-        );
-      }
     });
     Array.from(this.userCreatedAgents.values()).forEach(agent => {
       if (agent.deletedAt) {

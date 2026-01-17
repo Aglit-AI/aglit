@@ -12,6 +12,7 @@ import { promisify } from 'util';
 import sharp from 'sharp';
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
+import { perfLog } from '../../../../utils/perf-log';
 import {
   resolveSessionDirectories,
   writeLatestScreenshotMetadata,
@@ -113,7 +114,9 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * Normalize the execution context, auto-generating sessionId and agentId if not provided.
    * This allows desktop tools to work even when called without a full session context.
    */
-  protected normalizeContext(context?: ToolExecutionContext): ToolExecutionContext & { agentId: string; sessionId: string } {
+  protected normalizeContext(
+    context?: ToolExecutionContext
+  ): ToolExecutionContext & { agentId: string; sessionId: string } {
     const agentId = context?.agentId || 'root-agent';
     const sessionId = context?.sessionId || generateSessionId();
 
@@ -354,9 +357,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         allowFocus,
       }
     );
-    console.log(
-      `[Perf] Native window capture took ${(performance.now() - captureStart).toFixed(2)}ms`
-    );
+    perfLog(`[Perf] Native window capture took ${(performance.now() - captureStart).toFixed(2)}ms`);
 
     const screenshotPath = await this.persistScreenshotAsset(
       outputPath,

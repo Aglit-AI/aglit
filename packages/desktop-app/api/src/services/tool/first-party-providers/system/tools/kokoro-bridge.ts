@@ -7,7 +7,12 @@ import { randomUUID } from 'crypto';
 import { PathManager } from '../../../../../utils/path-manager';
 import { setTimeout as delay } from 'timers/promises';
 import { execFile } from 'child_process';
-import { isMLXAvailable, synthesizeMLX, warmupMLX } from './kokoro-mlx-bridge';
+import {
+  getMLXAvailabilityDetails,
+  isMLXAvailable,
+  synthesizeMLX,
+  warmupMLX,
+} from './kokoro-mlx-bridge';
 
 function getVenvDir(): string {
   return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'kokoro-tts');
@@ -368,11 +373,16 @@ class KokoroServer {
   }
 
   private async _start(): Promise<void> {
+    const startMs = Date.now();
     await cleanupStaleKokoroServer();
     await cleanupOtherKokoroServers();
 
     // Ensure Python environment is ready
     await ensureKokoroEnvironment();
+    const envElapsedMs = Date.now() - startMs;
+    if (envElapsedMs > 1000) {
+      console.log(`⏱️ [KokoroServer] Environment ready in ${envElapsedMs}ms`);
+    }
 
     const serverPath = resolveKokoroServerPath();
     if (!fs.existsSync(serverPath)) {
@@ -380,6 +390,8 @@ class KokoroServer {
     }
 
     console.log('🔊 [KokoroServer] Starting persistent TTS server...');
+    console.log(`🔊 [KokoroServer] Spawn: ${getVenvPython()} ${serverPath}`);
+    console.log(`🔊 [KokoroServer] Model dir: ${getModelDir()}`);
 
     return new Promise((resolve, reject) => {
       const env = {
@@ -413,7 +425,8 @@ class KokoroServer {
           const response: KokoroResponse = JSON.parse(line);
 
           if (response.ready) {
-            console.log('✅ [KokoroServer] Ready');
+            const elapsedMs = Date.now() - startMs;
+            console.log(`✅ [KokoroServer] Ready in ${elapsedMs}ms`);
             this.isReady = true;
             this.restartCount = 0;
             this.startKeepalive();
@@ -477,7 +490,8 @@ class KokoroServer {
       // Timeout for initial startup
       setTimeout(() => {
         if (!this.isReady) {
-          console.error('❌ [KokoroServer] Startup timeout');
+          const elapsedMs = Date.now() - startMs;
+          console.error(`❌ [KokoroServer] Startup timeout after ${elapsedMs}ms`);
           this.cleanup();
           reject(new Error('Server startup timeout'));
         }
@@ -488,7 +502,7 @@ class KokoroServer {
   async synthesize(
     text: string,
     outputPath: string,
-    voice: string = 'af_nicole:0.8+am_adam:0.2',
+    voice: string = 'am_adam:0.5+af_nicole:0.5',
     speed: number = 1.5, // Match DEFAULT_SPEED constant
     lang: string = 'en-us'
   ): Promise<KokoroResponse> {
@@ -698,7 +712,7 @@ export const AVAILABLE_VOICES: Record<string, string> = {
   'en-GB-female': 'bf_emma',
   'en-GB-male': 'bm_george',
   // Default
-  default: 'af_nicole',
+  default: 'am_adam:0.5+af_nicole:0.5',
 };
 
 const DEFAULT_SPEED = 1.5;
@@ -758,9 +772,9 @@ interface LanguageVoiceConfig {
 // Maps user-facing language codes to Kokoro-compatible lang codes and default voices
 // These default voices are only used when agent config doesn't specify a voice
 const LANGUAGE_VOICES: Record<UserLangCode, LanguageVoiceConfig> = {
-  // English variants
-  en: { voice: 'af_nicole', lang: 'en-us' },
-  'en-us': { voice: 'af_nicole', lang: 'en-us' },
+  // English variants - default to 50/50 adam/nicole blend to match root-agent config
+  en: { voice: 'am_adam:0.5+af_nicole:0.5', lang: 'en-us' },
+  'en-us': { voice: 'am_adam:0.5+af_nicole:0.5', lang: 'en-us' },
   'en-gb': { voice: 'bf_emma', lang: 'en-gb' },
   // Asian languages
   zh: { voice: 'zf_xiaoni', lang: 'cmn' }, // zh → cmn for Kokoro
@@ -880,21 +894,58 @@ export function getVoiceForLanguage(langCode: string): { voice: string; lang: Ko
 }
 
 /**
+ * Parse a voice spec into its component voices and weights.
+ * "am_adam:0.5+af_nicole:0.5" → [{voice: "am_adam", weight: 0.5}, {voice: "af_nicole", weight: 0.5}]
+ * "af_nicole" → [{voice: "af_nicole", weight: 1.0}]
+ */
+function parseVoiceSpec(voiceSpec: string): Array<{ voice: string; weight: number }> {
+  if (!voiceSpec.includes('+')) {
+    // Single voice - may or may not have weight
+    const parts = voiceSpec.split(':');
+    const voice = parts[0].trim();
+    const weight = parts[1] ? parseFloat(parts[1]) : 1.0;
+    return [{ voice, weight: isNaN(weight) ? 1.0 : weight }];
+  }
+
+  // Multiple voices blended
+  return voiceSpec.split('+').map(part => {
+    const [voice, weightStr] = part.split(':');
+    const weight = weightStr ? parseFloat(weightStr) : 1.0;
+    return { voice: voice.trim(), weight: isNaN(weight) ? 1.0 : weight };
+  });
+}
+
+/**
  * Create a blended voice that combines user's voice character with native pronunciation.
- * 50/50 split balances voice character with native pronunciation.
+ * The user's voice components are halved (50% of original) and the language voice is added at 50%.
+ *
+ * Example: "am_adam:0.5+af_nicole:0.5" for Japanese →
+ *          "am_adam:0.25+af_nicole:0.25+jf_alpha:0.5"
  */
 export function createBlendedVoice(userVoice: string, targetLang: string): string {
   const langConfig = getVoiceForLanguage(targetLang);
   const nativeVoice = getPrimaryVoice(langConfig.voice);
-  const primaryUserVoice = getPrimaryVoice(userVoice);
 
-  // If same voice, no blending needed
-  if (primaryUserVoice === nativeVoice) {
+  // Parse the user's voice spec
+  const userComponents = parseVoiceSpec(userVoice);
+
+  // Check if any user voice component matches the native voice - if so, no blending needed
+  const hasNativeVoice = userComponents.some(c => c.voice === nativeVoice);
+  if (hasNativeVoice) {
     return userVoice;
   }
 
-  // Blend: 50% user voice + 50% native voice
-  return `${primaryUserVoice}:0.5+${nativeVoice}:0.5`;
+  // Halve all user voice weights (they get 50% total, language voice gets 50%)
+  const halvedComponents = userComponents.map(c => ({
+    voice: c.voice,
+    weight: c.weight * 0.5,
+  }));
+
+  // Add the native language voice at 50%
+  halvedComponents.push({ voice: nativeVoice, weight: 0.5 });
+
+  // Build the blended voice string
+  return halvedComponents.map(c => `${c.voice}:${c.weight}`).join('+');
 }
 
 // Map phonemizer codes to language families
@@ -956,12 +1007,14 @@ export function resolveVoiceAndLanguage(
   // 2. If no explicit voice (undefined, null, or empty string), use the language's default voice
   const normalizedVoice = requestedVoice?.trim();
   if (!normalizedVoice) {
+    console.log(`🔊 [KokoroBridge:DEBUG] No voice provided, using default: ${langConfig.voice}`);
     return {
       voice: langConfig.voice,
       lang: langConfig.lang,
       detectedLang: requestedLang ? undefined : detectedLang,
     };
   }
+  console.log(`🔊 [KokoroBridge:DEBUG] Voice provided: "${normalizedVoice}"`);
 
   // 3. Check if the requested voice is compatible with the target language
   const voiceNativeLang = getLanguageForVoice(normalizedVoice);
@@ -1109,6 +1162,7 @@ let pythonEnsurePromise: Promise<boolean> | null = null;
 let backgroundWarmupScheduled = false;
 let environmentVerified = false; // Cache: environment already verified as ready
 const INSTALL_LOCK_MAX_WAIT_MS = 2 * 60 * 1000;
+let mlxUnavailableLogged = false;
 
 interface PythonCommand {
   executable: string;
@@ -1674,7 +1728,7 @@ export function getVoiceKey(language?: string, gender?: string, accent?: string)
   const key = `${lang}-${accentVal}-${genderVal}`;
 
   // Return the voice name if key exists, otherwise use simple English female voice
-  return AVAILABLE_VOICES[key] || 'af_nicole';
+  return AVAILABLE_VOICES[key] || 'am_adam:0.5+af_nicole:0.5';
 }
 
 export interface SpeakResult {
@@ -1696,7 +1750,7 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
   try {
     const { text: rawText, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
     const text = preprocessText(rawText);
-    const voice = options.voice || 'af_nicole';
+    const voice = options.voice || 'am_adam:0.5+af_nicole:0.5';
 
     // Generate output path
     const outputPath = options.outputPath || path.join(os.tmpdir(), `kokoro-${Date.now()}.wav`);
@@ -1715,6 +1769,13 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
       }
       console.log(`🔊 [KokoroBridge] MLX failed, falling back to Python/ONNX`);
       // MLX failed, fall through to Python/ONNX
+    } else if (!mlxUnavailableLogged) {
+      const availability = getMLXAvailabilityDetails();
+      mlxUnavailableLogged = true;
+      console.log(
+        `🔊 [KokoroBridge] Swift MLX unavailable (${availability.reason ?? 'unknown'})` +
+          (availability.details ? ` ${JSON.stringify(availability.details)}` : '')
+      );
     }
 
     // Fall back to Python/ONNX persistent server
@@ -1871,7 +1932,7 @@ export async function speakStreaming(
   try {
     const { text: rawText, speed = DEFAULT_SPEED, lang = 'en-us' } = options;
     const text = preprocessText(rawText);
-    const voice = options.voice || 'af_nicole';
+    const voice = options.voice || 'am_adam:0.5+af_nicole:0.5';
     const desiredChunkMs = handlers.chunkMs ?? 160;
 
     // Try MLX first (5x faster on Apple Silicon)
@@ -2189,7 +2250,7 @@ export async function synthesizeToFile(
     lang?: KokoroLangCode;
   }
 ): Promise<{ success: boolean; error?: string }> {
-  const voice = options?.voice ?? 'af_nicole:0.8+am_adam:0.2';
+  const voice = options?.voice ?? 'am_adam:0.5+af_nicole:0.5';
   const speed = options?.speed ?? 1.2;
   const lang = options?.lang ?? 'en-us';
 
@@ -2206,6 +2267,13 @@ export async function synthesizeToFile(
         return { success: true };
       }
       // MLX failed, fall through to Python/ONNX
+    } else if (!mlxUnavailableLogged) {
+      const availability = getMLXAvailabilityDetails();
+      mlxUnavailableLogged = true;
+      console.log(
+        `🔊 [KokoroBridge] Swift MLX unavailable (${availability.reason ?? 'unknown'})` +
+          (availability.details ? ` ${JSON.stringify(availability.details)}` : '')
+      );
     }
 
     // Fall back to Python/ONNX
@@ -2241,16 +2309,39 @@ export function warmupKokoroEnvironment(): void {
 
   const kickOff = async () => {
     try {
+      // Get root agent's voice for warmup to prime the correct voice embedding cache
+      let rootAgentVoice: string | undefined;
+      try {
+        const { container } = await import('tsyringe');
+        const agentManagementService = container.resolve('AgentManagementService') as {
+          getAgent: (id: string) => Promise<{ providerSettings?: { ttsVoice?: string } } | null>;
+        };
+        const rootAgent = await agentManagementService.getAgent('root-agent');
+        rootAgentVoice = rootAgent?.providerSettings?.ttsVoice;
+        if (rootAgentVoice) {
+          console.log(`🔊 [KokoroBridge] Using root agent voice for warmup: ${rootAgentVoice}`);
+        }
+      } catch (err) {
+        console.warn('⚠️ [KokoroBridge] Could not get root agent voice, using default:', err);
+      }
+
       // Try Swift MLX first (5x faster on Apple Silicon)
       // isMLXAvailable() returns false on non-macOS, so this only runs on macOS
       if (isMLXAvailable()) {
         console.log('🔊 [KokoroBridge] Starting Swift MLX TTS server (GPU-accelerated)...');
-        const mlxReady = await warmupMLX();
+        const mlxReady = await warmupMLX(rootAgentVoice);
         if (mlxReady) {
           console.log('✅ [KokoroBridge] Swift MLX TTS server ready');
           return; // MLX is ready, no need for Python/ONNX
         }
         console.log('⚠️ [KokoroBridge] Swift MLX warmup failed, falling back to Python/ONNX...');
+      } else {
+        const availability = getMLXAvailabilityDetails();
+        console.log(
+          `🔊 [KokoroBridge] Swift MLX not available (${availability.reason ?? 'unknown'})` +
+            (availability.details ? ` ${JSON.stringify(availability.details)}` : '') +
+            '; using Python/ONNX'
+        );
       }
 
       // Fall back to Python/ONNX
@@ -2306,7 +2397,7 @@ export async function primeAgentVoice(options: {
   speed?: number;
   lang?: KokoroLangCode;
 }): Promise<void> {
-  const { voice = 'af_nicole', speed = DEFAULT_SPEED, lang = 'en-us' } = options;
+  const { voice = 'am_adam:0.5+af_nicole:0.5', speed = DEFAULT_SPEED, lang = 'en-us' } = options;
 
   try {
     const startTime = Date.now();

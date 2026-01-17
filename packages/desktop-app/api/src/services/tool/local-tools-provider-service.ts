@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 import { container, inject, singleton } from 'tsyringe';
+import { perfLog } from '../../utils/perf-log';
 
 const execAsync = promisify(exec);
 
@@ -365,9 +366,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
 
       const elapsed = performance.now() - start;
-      console.log(
-        `[PERF] Background app cache refresh: ${elapsed.toFixed(0)}ms (${appIds.size} apps)`
-      );
+      perfLog(`[PERF] Background app cache refresh: ${elapsed.toFixed(0)}ms (${appIds.size} apps)`);
     } catch (error) {
       console.warn('[LocalToolsProvider] Background app cache refresh failed:', error);
     } finally {
@@ -672,7 +671,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
 
     const totalElapsed = performance.now() - totalStart;
-    console.log(
+    perfLog(
       `[PERF] getActionToolsAsCustomTools: ${totalElapsed.toFixed(1)}ms (${tools.length} tools, app checks from cache)`
     );
     return tools;
@@ -2171,7 +2170,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const elapsed = performance.now() - start;
     if (elapsed > 50) {
-      console.log(
+      perfLog(
         `[PERF] getCustomTools: ${elapsed.toFixed(1)}ms (${sorted.length} tools, cache miss)`
       );
     }

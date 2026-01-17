@@ -10,6 +10,7 @@ import * as appMemoryService from '../../../../memory/app-memory-service';
 import { StreamStateRepository } from '../../../../live-stream/stream-state-repository';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { perfLog } from '../../../../../utils/perf-log';
 import {
   ensureDetachedSessionDirectories,
   SessionDirectoryInfo,
@@ -120,7 +121,6 @@ export class DesktopViewTool extends BaseDesktopTool {
   private async resolveFrontmostApp(): Promise<{ appId: string; windowId?: number } | null> {
     const AGLIT_APP_ID = 'ai.aglit.desktop';
     const ELECTRON_DEV_APP_ID = 'com.github.electron';
-
     const isAglitWindow = (win: { appId?: string; ownerName?: string }): boolean => {
       const appIdLower = win.appId?.toLowerCase() ?? '';
       const ownerLower = win.ownerName?.toLowerCase() ?? '';
@@ -136,17 +136,12 @@ export class DesktopViewTool extends BaseDesktopTool {
         return null;
       }
 
-      // Find the frontmost non-Aglit window
-      let frontmost = windows.find(win => win.isFrontmost);
+      const nonAglitWindows = windows
+        .filter(win => win.appId && !isAglitWindow(win))
+        .sort((a, b) => (a.zOrderIndex ?? 999) - (b.zOrderIndex ?? 999));
 
-      // If frontmost is Aglit, find the next non-Aglit window by z-order
-      if (frontmost && isAglitWindow(frontmost)) {
-        const nonAglitWindows = windows
-          .filter(win => win.appId && !isAglitWindow(win))
-          .sort((a, b) => (a.zOrderIndex ?? 999) - (b.zOrderIndex ?? 999));
-
-        frontmost = nonAglitWindows[0] ?? null;
-      }
+      // Find the frontmost non-Aglit window by z-order
+      const frontmost = nonAglitWindows[0] ?? null;
 
       if (!frontmost?.appId) {
         return null;
@@ -270,7 +265,7 @@ export class DesktopViewTool extends BaseDesktopTool {
             window,
             skipFocus,
           });
-          console.log(
+          perfLog(
             `[Perf] prepareWindowForCapture took ${(performance.now() - prepareStart).toFixed(0)}ms`
           );
 
@@ -286,7 +281,7 @@ export class DesktopViewTool extends BaseDesktopTool {
             sessionDirs,
             recordLatest: index === 0,
           });
-          console.log(
+          perfLog(
             `[Perf] tryReuseLiveStreamWindowCapture took ${(performance.now() - reuseStart).toFixed(0)}ms (reused=${!!reusedCapture})`
           );
 
@@ -308,7 +303,7 @@ export class DesktopViewTool extends BaseDesktopTool {
               recordLatest: index === 0,
               sessionDirs,
             });
-            console.log(
+            perfLog(
               `[Perf] captureWindowScreenshot took ${(performance.now() - captureStart).toFixed(0)}ms`
             );
           }
@@ -328,7 +323,7 @@ export class DesktopViewTool extends BaseDesktopTool {
               ...(reusedVisionMetadata ?? {}),
             },
           });
-          console.log(
+          perfLog(
             `[Perf] generateVisionIndex took ${(performance.now() - visionStart).toFixed(0)}ms`
           );
 
@@ -355,12 +350,12 @@ export class DesktopViewTool extends BaseDesktopTool {
               windowName: screenshot.windowTitle,
               label: streamLabel,
             });
-            console.log(
+            perfLog(
               `[Perf] captureAppFrameAfterAction took ${(performance.now() - frameStart).toFixed(0)}ms`
             );
           }
 
-          console.log(
+          perfLog(
             `[Perf] Total window capture took ${(performance.now() - windowStart).toFixed(0)}ms`
           );
 
@@ -497,7 +492,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     const reusedFrames = await this.collectLiveStreamFrames(context);
     const reuseMs = performance.now() - reuseStart;
     if (reuseMs > 200) {
-      console.log(`[Perf] collectLiveStreamFrames took ${reuseMs.toFixed(0)}ms`);
+      perfLog(`[Perf] collectLiveStreamFrames took ${reuseMs.toFixed(0)}ms`);
     }
 
     // Avoid accessibility tree in desktop view; it can stall and is available via p1_desktop accessibility action.
@@ -633,7 +628,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     );
     const displaysMs = performance.now() - displaysStart;
     if (displaysMs > 200) {
-      console.log(`[Perf] getDisplays took ${displaysMs.toFixed(0)}ms`);
+      perfLog(`[Perf] getDisplays took ${displaysMs.toFixed(0)}ms`);
     }
 
     if (!Array.isArray(displays) || displays.length === 0) {
@@ -666,7 +661,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         });
         const captureMs = performance.now() - captureStart;
         if (captureMs > 500) {
-          console.log(`[Perf] captureDisplayScreenshot took ${captureMs.toFixed(0)}ms`);
+          perfLog(`[Perf] captureDisplayScreenshot took ${captureMs.toFixed(0)}ms`);
         }
         const visionStart = performance.now();
         const targetWidth = Math.min(1920, display.bounds.width || 1920);
@@ -682,7 +677,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         const visionMs = performance.now() - visionStart;
         totalVisionMs += visionMs;
         if (visionMs > 500) {
-          console.log(`[Perf] generateVisionIndex took ${visionMs.toFixed(0)}ms`);
+          perfLog(`[Perf] generateVisionIndex took ${visionMs.toFixed(0)}ms`);
         }
 
         captures.push({

@@ -8,10 +8,9 @@ import * as readline from 'readline';
 
 /**
  * STT Backend Selection
- * - 'whisper': Local mlx-whisper (Apple Silicon GPU), better accuracy, speaker diarization (default)
- * - 'moonshine': Faster but less accurate, not recommended for wake word detection
+ * - Whisper only (mlx-whisper on Apple Silicon)
  */
-const STT_BACKEND = (process.env.AGLIT_STT_BACKEND || 'whisper') as 'moonshine' | 'whisper';
+const STT_BACKEND = 'whisper' as const;
 const STT_LOG_ENABLED = false;
 
 function sttLog(...args: unknown[]): void {
@@ -45,9 +44,6 @@ const REQUIRE_STT_OWNER = process.env.AGLIT_SEPARATE_API === '1';
 const IS_STT_OWNER = process.env.AGLIT_STT_OWNER === '1';
 
 function getScriptPath(): string {
-  if (STT_BACKEND === 'moonshine') {
-    return process.env.MOONSHINE_SCRIPT || resolveMoonshineScriptPath();
-  }
   return process.env.WHISPER_SCRIPT || resolveWhisperScriptPath();
 }
 
@@ -118,15 +114,7 @@ function killOtherServerProcesses(serverScript: string, keepPid?: number): void 
 }
 
 function getVenvDir(): string {
-  const venvNames: Record<string, string> = {
-    moonshine: 'moonshine',
-    whisper: 'whisper',
-  };
-  return path.join(
-    PathManager.getAppInstallationPath(),
-    'python-venvs',
-    venvNames[STT_BACKEND] || 'whisper'
-  );
+  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'whisper');
 }
 function getVenvPython(): string {
   return path.join(getVenvDir(), 'bin', 'python3');
@@ -182,22 +170,12 @@ function isDiarizeLocalReady(): boolean {
 }
 
 /**
- * Get the appropriate model for the current STT backend.
- * Maps Whisper-only models to Moonshine equivalents when needed.
+ * Resolve model selection for Whisper.
  */
 function resolveModelForBackend(
   requestedModel?: 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo'
 ): string {
   const model = requestedModel || DEFAULT_STT_MODEL;
-
-  if (STT_BACKEND === 'moonshine') {
-    // Moonshine only supports 'tiny' and 'base'
-    // Map larger Whisper models to 'base' (Moonshine's most accurate)
-    if (model === 'small' || model === 'medium' || model === 'large' || model === 'turbo') {
-      return 'base';
-    }
-  }
-
   return model;
 }
 
@@ -256,86 +234,6 @@ function findPreferredPython(): string | null {
 
 let setupPromise: Promise<void> | null = null;
 
-function resolveMoonshineScriptPath(): string {
-  const dir = __dirname;
-  const candidates: string[] = [];
-
-  // Development paths - check if cwd is workspace root or package root
-  const cwd = process.cwd();
-  if (cwd.endsWith('packages/desktop-app')) {
-    // Running from packages/desktop-app (electron dev mode)
-    candidates.push(path.resolve(cwd, 'api/scripts/moonshine_transcribe.py'));
-  } else {
-    // Running from workspace root
-    candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/moonshine_transcribe.py'));
-  }
-
-  // Try PathManager.getAppInstallationPath() for packaged app
-  try {
-    const appPath = PathManager.getAppInstallationPath();
-    candidates.push(path.join(appPath, 'api/scripts/moonshine_transcribe.py'));
-    candidates.push(path.join(appPath, 'scripts/moonshine_transcribe.py'));
-  } catch {
-    // PathManager may not be available yet
-  }
-
-  // Runtime/dist paths (for built/packaged application)
-  candidates.push(
-    path.resolve(dir, '../../scripts/moonshine_transcribe.py'),
-    path.resolve(dir, '../../../scripts/moonshine_transcribe.py'),
-    path.resolve(dir, '../../../../scripts/moonshine_transcribe.py'),
-    path.resolve(dir, '../scripts/moonshine_transcribe.py')
-  );
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  return candidates[0];
-}
-
-function resolveMoonshineServerPath(): string {
-  const dir = __dirname;
-  const candidates: string[] = [];
-
-  // Development paths - check if cwd is workspace root or package root
-  const cwd = process.cwd();
-  if (cwd.endsWith('packages/desktop-app')) {
-    // Running from packages/desktop-app (electron dev mode)
-    candidates.push(path.resolve(cwd, 'api/scripts/moonshine_server.py'));
-  } else {
-    // Running from workspace root
-    candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/moonshine_server.py'));
-  }
-
-  // Try PathManager.getAppInstallationPath() for packaged app
-  try {
-    const appPath = PathManager.getAppInstallationPath();
-    candidates.push(path.join(appPath, 'api/scripts/moonshine_server.py'));
-    candidates.push(path.join(appPath, 'scripts/moonshine_server.py'));
-  } catch {
-    // PathManager may not be available yet
-  }
-
-  // Runtime/dist paths (for built/packaged application)
-  candidates.push(
-    path.resolve(dir, '../../scripts/moonshine_server.py'),
-    path.resolve(dir, '../../../scripts/moonshine_server.py'),
-    path.resolve(dir, '../../../../scripts/moonshine_server.py'),
-    path.resolve(dir, '../scripts/moonshine_server.py')
-  );
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  return candidates[0];
-}
-
 function resolveWhisperServerPath(): string {
   const dir = __dirname;
   const candidates: string[] = [];
@@ -375,14 +273,14 @@ function resolveWhisperServerPath(): string {
 }
 
 function resolveServerPath(): string {
-  return STT_BACKEND === 'moonshine' ? resolveMoonshineServerPath() : resolveWhisperServerPath();
+  return resolveWhisperServerPath();
 }
 
 // ============================================================================
-// Persistent STT Server (supports both Moonshine and Whisper)
+// Persistent STT Server (Whisper)
 // ============================================================================
 
-interface MoonshineRequest {
+interface WhisperRequest {
   id: string;
   audio_path?: string;
   model?: string;
@@ -390,7 +288,7 @@ interface MoonshineRequest {
   cmd?: 'ping' | 'shutdown';
 }
 
-interface MoonshineResponse {
+interface WhisperResponse {
   id: string;
   text?: string;
   language?: string;
@@ -405,7 +303,7 @@ interface MoonshineResponse {
   fatal?: boolean;
 }
 
-class MoonshineServer {
+class WhisperServer {
   private process: ChildProcess | null = null;
   private rl: readline.Interface | null = null;
   private stderrLines: string[] = [];
@@ -416,7 +314,7 @@ class MoonshineServer {
   private pendingRequests: Map<
     string,
     {
-      resolve: (response: MoonshineResponse) => void;
+      resolve: (response: WhisperResponse) => void;
       reject: (error: Error) => void;
       timeout: NodeJS.Timeout;
     }
@@ -436,6 +334,7 @@ class MoonshineServer {
   }
 
   private async _start(): Promise<void> {
+    const startMs = Date.now();
     if (REQUIRE_STT_OWNER && !IS_STT_OWNER) {
       throw new Error(
         'STT server start blocked: AGLIT_SEPARATE_API is enabled and this process is not the STT owner.'
@@ -445,8 +344,7 @@ class MoonshineServer {
     // Kill any orphaned server processes from previous runs
     try {
       const { execSync } = require('child_process');
-      const serverScript =
-        STT_BACKEND === 'moonshine' ? 'moonshine_server.py' : 'whisper_server.py';
+      const serverScript = 'whisper_server.py';
       execSync(`pkill -f "${serverScript}" 2>/dev/null || true`, { stdio: 'ignore' });
     } catch {
       // Ignore errors - no orphans to kill
@@ -464,7 +362,12 @@ class MoonshineServer {
     }
 
     // Ensure Python environment is ready
+    const envStartMs = Date.now();
     await ensurePythonEnvironment();
+    const envElapsedMs = Date.now() - envStartMs;
+    if (envElapsedMs > 1000) {
+      console.warn(`⏱️ [STTServer] Environment ready in ${envElapsedMs}ms`);
+    }
 
     const serverPath = resolveServerPath();
     if (!fs.existsSync(serverPath)) {
@@ -494,12 +397,22 @@ class MoonshineServer {
         try {
           // Pre-process line to handle NaN values which are not valid JSON
           const sanitizedLine = line.replace(/: NaN/g, ': null');
-          const response: MoonshineResponse = JSON.parse(sanitizedLine);
+          const response: WhisperResponse = JSON.parse(sanitizedLine);
 
           if (response.ready) {
-            sttLog(
-              `✅ [STTServer] Ready (preload: ${response.pong ? 'cached' : `${(response as any).preload_time?.toFixed(1)}s`})`
-            );
+            const elapsedMs = Date.now() - startMs;
+            const preload = (response as any).preload_time;
+            const preloadInfo =
+              typeof preload === 'number'
+                ? ` preload=${preload.toFixed(1)}s`
+                : response.pong
+                  ? ' preload=cached'
+                  : '';
+            if (elapsedMs > 5000) {
+              console.warn(`✅ [STTServer] Ready in ${elapsedMs}ms${preloadInfo}`);
+            } else {
+              sttLog(`✅ [STTServer] Ready in ${elapsedMs}ms${preloadInfo}`);
+            }
             this.isReady = true;
             this.restartCount = 0;
             resolve();
@@ -602,13 +515,13 @@ class MoonshineServer {
     audioPath: string,
     model: string = DEFAULT_STT_MODEL,
     language?: string
-  ): Promise<MoonshineResponse> {
+  ): Promise<WhisperResponse> {
     if (!this.isReady || !this.process) {
       await this.start();
     }
 
     const id = randomUUID();
-    const request: MoonshineRequest = {
+    const request: WhisperRequest = {
       id,
       audio_path: audioPath,
       model,
@@ -649,7 +562,7 @@ class MoonshineServer {
     language?: string,
     sampleRate: number = 16000,
     disableVad: boolean = false
-  ): Promise<MoonshineResponse> {
+  ): Promise<WhisperResponse> {
     if (!this.isReady || !this.process) {
       await this.start();
     }
@@ -702,7 +615,7 @@ class MoonshineServer {
       onSegment?: (segment: { start: number; end: number; text: string }) => void;
       onDone?: () => void;
     }
-  ): Promise<MoonshineResponse> {
+  ): Promise<WhisperResponse> {
     const response = await this.transcribe(audioPath, model, language);
 
     if (!response.error && handlers) {
@@ -733,7 +646,7 @@ class MoonshineServer {
 
     try {
       const id = randomUUID();
-      const request: MoonshineRequest = { id, cmd: 'ping' };
+      const request: WhisperRequest = { id, cmd: 'ping' };
 
       return new Promise(resolve => {
         const timeout = setTimeout(() => {
@@ -844,28 +757,28 @@ class MoonshineServer {
 // Without this, each hot-reload resets the module and loses the server reference
 declare global {
   // eslint-disable-next-line no-var
-  var __moonshineServer: MoonshineServer | undefined;
+  var __whisperServer: WhisperServer | undefined;
   // eslint-disable-next-line no-var
-  var __moonshineServerStartupErrorLogged: boolean | undefined;
+  var __whisperServerStartupErrorLogged: boolean | undefined;
   // eslint-disable-next-line no-var
-  var __moonshineExitHandlerRegistered: boolean | undefined;
+  var __whisperExitHandlerRegistered: boolean | undefined;
 }
 
-function getMoonshineServer(): MoonshineServer {
-  if (!global.__moonshineServer) {
-    global.__moonshineServer = new MoonshineServer();
+function getWhisperServer(): WhisperServer {
+  if (!global.__whisperServer) {
+    global.__whisperServer = new WhisperServer();
   }
-  return global.__moonshineServer;
+  return global.__whisperServer;
 }
 
 // Register exit handler to kill Python process on app exit (only once)
-if (!global.__moonshineExitHandlerRegistered) {
-  global.__moonshineExitHandlerRegistered = true;
+if (!global.__whisperExitHandlerRegistered) {
+  global.__whisperExitHandlerRegistered = true;
 
   const cleanup = () => {
-    if (global.__moonshineServer) {
+    if (global.__whisperServer) {
       sttLog('🎤 [STTServer] Shutting down on process exit...');
-      global.__moonshineServer.shutdown().catch(() => {});
+      global.__whisperServer.shutdown().catch(() => {});
     }
   };
 
@@ -883,14 +796,14 @@ if (!global.__moonshineExitHandlerRegistered) {
 
 // Track if we've already logged the server startup error to avoid spam
 function isServerStartupErrorLogged(): boolean {
-  return global.__moonshineServerStartupErrorLogged === true;
+  return global.__whisperServerStartupErrorLogged === true;
 }
 
 function setServerStartupErrorLogged(): void {
-  global.__moonshineServerStartupErrorLogged = true;
+  global.__whisperServerStartupErrorLogged = true;
 }
 
-// Use persistent server for both Moonshine and Whisper transcription
+// Use persistent server for Whisper transcription
 const USE_PERSISTENT_SERVER = true;
 const STT_REQUEST_TIMEOUT_MS = parseInt(process.env.AGLIT_STT_REQUEST_TIMEOUT_MS || '45000', 10);
 const RETRYABLE_SERVER_ERRORS = [
@@ -956,11 +869,7 @@ function resolveWhisperScriptPath(): string {
 }
 
 function resolveInstaller(): string | null {
-  const installerNames: Record<string, string> = {
-    moonshine: 'install-moonshine.js',
-    whisper: 'install-whisper.js',
-  };
-  const installerName = installerNames[STT_BACKEND] || 'install-whisper.js';
+  const installerName = 'install-whisper.js';
   const dir = __dirname;
   const candidates: string[] = [];
 
@@ -1003,20 +912,9 @@ async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
     return false;
   }
 
-  // Check for the appropriate backend module
-  // Moonshine supports both transformers (preferred) and moonshine_onnx (fallback)
-  const checkCommands: Record<string, string> = {
-    moonshine:
-      'try:\n' +
-      '  from transformers import MoonshineForConditionalGeneration; print("ok")\n' +
-      'except ImportError:\n' +
-      '  import moonshine_onnx; print("ok")',
-    whisper: 'import mlx_whisper; print("ok")',
-  };
-  const checkCommand = checkCommands[STT_BACKEND] || checkCommands.whisper;
+  const checkCommand = 'import mlx_whisper; print("ok")';
 
-  const effectiveTimeoutMs =
-    typeof timeoutMs === 'number' ? timeoutMs : STT_BACKEND === 'whisper' ? 15000 : 5000;
+  const effectiveTimeoutMs = typeof timeoutMs === 'number' ? timeoutMs : 15000;
 
   return new Promise(resolve => {
     const proc = spawn(getVenvPython(), ['-c', checkCommand], {
@@ -1169,21 +1067,17 @@ async function ensurePythonEnvironment(): Promise<void> {
     const details = readInstallationFailureDetails();
     if (details?.error) {
       console.warn(
-        `⚠️ [STTBridge] Previous ${STT_BACKEND} install failed: ${details.error} (${details.timestamp ?? 'unknown time'})`
+        `⚠️ [STTBridge] Previous Whisper install failed: ${details.error} (${details.timestamp ?? 'unknown time'})`
       );
     }
     console.warn(
-      `⚠️ [STTBridge] ${STT_BACKEND} installation previously failed. ` +
+      `⚠️ [STTBridge] Whisper installation previously failed. ` +
         `Delete ${getInstallFailureMarker()} to retry.`
     );
-    throw new Error(`${STT_BACKEND} installation previously failed. See logs for details.`);
+    throw new Error('Whisper installation previously failed. See logs for details.');
   }
 
-  const backendNames: Record<string, string> = {
-    moonshine: 'Moonshine',
-    whisper: 'Whisper',
-  };
-  const backendName = backendNames[STT_BACKEND] || 'Whisper';
+  const backendName = 'Whisper';
 
   // Create the setup promise
   setupPromise = (async () => {
@@ -1219,8 +1113,7 @@ async function ensurePythonEnvironment(): Promise<void> {
       // Mark installation as failed to prevent infinite retries
       markInstallationFailed(error?.message || String(error));
       console.error(
-        `❌ [STTBridge] ${backendName} installation failed. ` +
-          `Will not retry for 24 hours. Set AGLIT_STT_BACKEND=moonshine as fallback.`
+        `❌ [STTBridge] ${backendName} installation failed. Will not retry for 24 hours.`
       );
       throw error;
     } finally {
@@ -1232,11 +1125,7 @@ async function ensurePythonEnvironment(): Promise<void> {
 }
 
 async function manualInstallation(): Promise<void> {
-  const backendNames: Record<string, string> = {
-    moonshine: 'Moonshine',
-    whisper: 'Whisper',
-  };
-  const backendName = backendNames[STT_BACKEND] || 'Whisper';
+  const backendName = 'Whisper';
   sttLog(`🔧 Manual ${backendName} installation...`);
 
   // Find Python 3.11 or 3.12 (preferred for compatibility)
@@ -1288,92 +1177,45 @@ async function manualInstallation(): Promise<void> {
     sttLog(`📦 Using existing virtual environment at ${getVenvDir()}`);
   }
 
-  if (STT_BACKEND === 'moonshine') {
-    // Install moonshine-onnx (5-15x faster than Whisper, lower memory)
-    sttLog('📥 Installing Moonshine ONNX (this may take a minute)...');
-    const installResult = spawnSync(
-      getVenvPython(),
-      [
-        '-m',
-        'pip',
-        'install',
-        '--quiet',
-        'useful-moonshine-onnx@git+https://github.com/usefulsensors/moonshine.git#subdirectory=moonshine-onnx',
-      ],
-      {
-        encoding: 'utf8',
-        timeout: 300000, // 5 minutes for installation
-      }
-    );
-
-    if (installResult.status !== 0) {
-      const stderr = installResult.stderr?.trim();
-      const stdout = installResult.stdout?.trim();
-      throw new Error(
-        `Failed to install moonshine-onnx.` +
-          (stderr ? ` stderr: ${stderr}` : '') +
-          (stdout ? ` stdout: ${stdout}` : '')
-      );
-    }
-
-    // Verify installation
-    const verifyResult = spawnSync(getVenvPython(), ['-c', 'import moonshine_onnx; print("ok")'], {
+  // Install mlx-whisper (Apple Silicon GPU acceleration)
+  sttLog('📥 Installing mlx-whisper (this may take a few minutes)...');
+  const installResult = spawnSync(
+    getVenvPython(),
+    ['-m', 'pip', 'install', '--quiet', 'mlx-whisper'],
+    {
       encoding: 'utf8',
-      timeout: 5000,
-    });
-
-    if (verifyResult.status !== 0) {
-      const stderr = verifyResult.stderr?.trim();
-      const stdout = verifyResult.stdout?.trim();
-      throw new Error(
-        `Failed to verify moonshine-onnx installation.` +
-          (stderr ? ` stderr: ${stderr}` : '') +
-          (stdout ? ` stdout: ${stdout}` : '')
-      );
+      timeout: 300000, // 5 minutes for installation
     }
+  );
 
-    sttLog('✅ Moonshine ONNX Python environment ready');
-  } else {
-    // Install mlx-whisper (Apple Silicon GPU acceleration)
-    sttLog('📥 Installing mlx-whisper (this may take a few minutes)...');
-    const installResult = spawnSync(
-      getVenvPython(),
-      ['-m', 'pip', 'install', '--quiet', 'mlx-whisper'],
-      {
-        encoding: 'utf8',
-        timeout: 300000, // 5 minutes for installation
-      }
+  if (installResult.status !== 0) {
+    const stderr = installResult.stderr?.trim();
+    const stdout = installResult.stdout?.trim();
+    throw new Error(
+      `Failed to install mlx-whisper.` +
+        (stderr ? ` stderr: ${stderr}` : '') +
+        (stdout ? ` stdout: ${stdout}` : '')
     );
-
-    if (installResult.status !== 0) {
-      const stderr = installResult.stderr?.trim();
-      const stdout = installResult.stdout?.trim();
-      throw new Error(
-        `Failed to install mlx-whisper.` +
-          (stderr ? ` stderr: ${stderr}` : '') +
-          (stdout ? ` stdout: ${stdout}` : '')
-      );
-    }
-
-    // Verify installation (mlx_whisper import can be slow with GPU init)
-    const verifyResult = spawnSync(getVenvPython(), ['-c', 'import mlx_whisper; print("ok")'], {
-      encoding: 'utf8',
-      timeout: 300000, // 5 minutes - GPU init can be very slow
-    });
-
-    if (verifyResult.status !== 0) {
-      const stderr = verifyResult.stderr?.trim();
-      const stdout = verifyResult.stdout?.trim();
-      const signal = verifyResult.signal;
-      throw new Error(
-        `Failed to verify mlx-whisper installation (status=${verifyResult.status}, signal=${signal}).` +
-          (stderr ? ` stderr: ${stderr}` : '') +
-          (stdout ? ` stdout: ${stdout}` : '')
-      );
-    }
-
-    sttLog('✅ MLX-Whisper Python environment ready (Apple Silicon GPU)');
   }
+
+  // Verify installation (mlx_whisper import can be slow with GPU init)
+  const verifyResult = spawnSync(getVenvPython(), ['-c', 'import mlx_whisper; print("ok")'], {
+    encoding: 'utf8',
+    timeout: 300000, // 5 minutes - GPU init can be very slow
+  });
+
+  if (verifyResult.status !== 0) {
+    const stderr = verifyResult.stderr?.trim();
+    const stdout = verifyResult.stdout?.trim();
+    const signal = verifyResult.signal;
+    throw new Error(
+      `Failed to verify mlx-whisper installation (status=${verifyResult.status}, signal=${signal}).` +
+        (stderr ? ` stderr: ${stderr}` : '') +
+        (stdout ? ` stdout: ${stdout}` : '')
+    );
+  }
+
+  sttLog('✅ MLX-Whisper Python environment ready (Apple Silicon GPU)');
 }
 
 interface WhisperInvocationOptions {
@@ -1698,11 +1540,7 @@ function filterTranscriptionResult(
 export interface TranscribeOptions {
   /**
    * Model size to use for transcription.
-   * - Moonshine: 'tiny' (27M params) or 'base' (62M params)
    * - Whisper: 'tiny', 'base', 'small', 'medium', 'large', 'turbo'
-   *
-   * If using Moonshine backend with a Whisper-only model (small/medium/large/turbo),
-   * it will fall back to 'base'.
    */
   model?: 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo';
   language?: string;
@@ -1732,7 +1570,7 @@ export interface WhisperDiarizedResult {
 }
 
 /**
- * Transcribe audio file to text using STT (Moonshine or Whisper)
+ * Transcribe audio file to text using Whisper
  *
  * @param audioPath - Path to audio file (supports mp3, wav, webm, flac, etc.)
  * @param options - Transcription options
@@ -1742,11 +1580,10 @@ export async function transcribeAudio(
   audioPath: string,
   options: TranscribeOptions = {}
 ): Promise<WhisperInvocationResult<WhisperTranscriptionResult>> {
-  // Use persistent server for faster Moonshine transcription
+  // Use persistent server for faster Whisper transcription
   if (USE_PERSISTENT_SERVER) {
     try {
-      // Use Moonshine persistent server
-      const server = getMoonshineServer();
+      const server = getWhisperServer();
       let response = await server.transcribe(
         audioPath,
         resolveModelForBackend(options.model),
@@ -1772,7 +1609,7 @@ export async function transcribeAudio(
       if (response.error) {
         const info = getAudioPathInfo(audioPath);
         console.warn(
-          `⚠️ [STTBridge] Moonshine error: ${response.error} (file=${path.basename(
+          `⚠️ [STTBridge] Whisper error: ${response.error} (file=${path.basename(
             audioPath
           )}, size=${info?.sizeBytes ?? 'unknown'} bytes, model=${options.model ?? 'default'})`
         );
@@ -1798,7 +1635,7 @@ export async function transcribeAudio(
       }
       if (isRetryableServerError(error?.message)) {
         try {
-          const server = getMoonshineServer();
+          const server = getWhisperServer();
           const info = getAudioPathInfo(audioPath);
           console.warn(
             `⚠️ [STTBridge] Retrying after server error: ${error.message} (file=${path.basename(
@@ -1813,7 +1650,7 @@ export async function transcribeAudio(
             options.language
           );
           if (response.error) {
-            console.warn(`⚠️ [STTBridge] Moonshine error after retry: ${response.error}`);
+            console.warn(`⚠️ [STTBridge] Whisper error after retry: ${response.error}`);
             return { error: response.error };
           }
           const rawResult: WhisperTranscriptionResult = {
@@ -1855,11 +1692,11 @@ export async function transcribeAudioBuffer(
   options: TranscribeOptions = {}
 ): Promise<WhisperInvocationResult<WhisperTranscriptionResult>> {
   if (!USE_PERSISTENT_SERVER) {
-    return { error: 'Buffer transcription requires persistent Moonshine server' };
+    return { error: 'Buffer transcription requires persistent Whisper server' };
   }
 
   try {
-    const server = getMoonshineServer();
+    const server = getWhisperServer();
     // Disable Whisper's internal VAD since the caller (voice-websocket-service)
     // has already done VAD/speech detection before sending audio here.
     // This prevents Whisper from rejecting audio that we've already determined has speech.
@@ -1890,7 +1727,7 @@ export async function transcribeAudioBuffer(
     if (response.error) {
       const durationMs = getBufferDurationMs(audioBuffer, 16000, 2);
       console.warn(
-        `⚠️ [STTBridge] Moonshine buffer error: ${response.error} (buffer=${audioBuffer.length} bytes, ~${durationMs}ms, model=${options.model ?? 'default'})`
+        `⚠️ [STTBridge] Whisper buffer error: ${response.error} (buffer=${audioBuffer.length} bytes, ~${durationMs}ms, model=${options.model ?? 'default'})`
       );
       return { error: response.error };
     }
@@ -1915,7 +1752,7 @@ export async function transcribeAudioBuffer(
     );
     if (isRetryableServerError(error?.message)) {
       try {
-        const server = getMoonshineServer();
+        const server = getWhisperServer();
         console.warn(
           `⚠️ [STTBridge] Retrying after server error: ${error.message} (buffer=${audioBuffer.length} bytes, ~${durationMs}ms, model=${options.model ?? 'default'})`
         );
@@ -1929,7 +1766,7 @@ export async function transcribeAudioBuffer(
           true
         );
         if (response.error) {
-          console.warn(`⚠️ [STTBridge] Moonshine buffer error after retry: ${response.error}`);
+          console.warn(`⚠️ [STTBridge] Whisper buffer error after retry: ${response.error}`);
           return { error: response.error };
         }
         const rawResult: WhisperTranscriptionResult = {
@@ -1968,10 +1805,10 @@ export async function transcribeAudioStreaming(
     options
   );
 
-  // Use persistent Moonshine server for fast transcription with streaming callbacks
+  // Use persistent Whisper server for fast transcription with streaming callbacks
   if (USE_PERSISTENT_SERVER) {
     try {
-      const server = getMoonshineServer();
+      const server = getWhisperServer();
       const response = await server.transcribeStreaming(
         audioPath,
         resolveModelForBackend(options.model),
@@ -2089,10 +1926,8 @@ export async function isWhisperAvailable(): Promise<boolean> {
 }
 
 /**
- * Prewarm STT environment at app startup.
- * Only prewarms the currently selected backend.
- * - For Moonshine: starts the persistent Moonshine server (which preloads the model).
- * - For Whisper: sets up the Python venv and installs the backend.
+ * Prewarm Whisper STT environment at app startup.
+ * Starts the persistent server (which preloads the model) or prepares the venv.
  *
  * Call this early in app startup (after the server is running) to avoid
  * blocking delays when the user first uses voice chat.
@@ -2126,21 +1961,13 @@ export async function prewarmWhisper(): Promise<void> {
     return;
   }
   global.__sttPrewarmStarted = true;
-  const backendNames: Record<string, string> = {
-    moonshine: 'Moonshine',
-    whisper: 'Whisper',
-  };
-  const backendName = backendNames[STT_BACKEND] || 'Whisper';
-  sttLog(
-    `🎤 [STTBridge] Prewarming ${backendName} environment (selected backend: ${STT_BACKEND})...`
-  );
+  sttLog('🎤 [STTBridge] Prewarming Whisper environment...');
 
   try {
     if (USE_PERSISTENT_SERVER) {
-      // Moonshine persistent server
-      const server = getMoonshineServer();
+      const server = getWhisperServer();
       await server.start();
-      sttLog(`✅ [STTBridge] ${backendName} persistent server ready`);
+      sttLog('✅ [STTBridge] Whisper persistent server ready');
 
       // Start periodic warmup to keep model hot
       if (!global.__sttWarmupIntervalId) {
@@ -2184,9 +2011,8 @@ export async function prewarmWhisper(): Promise<void> {
         }, WARMUP_INTERVAL_MS);
       }
     } else {
-      // For Whisper, just ensure the environment is set up
       await ensurePythonEnvironment();
-      sttLog(`✅ [STTBridge] ${backendName} environment ready`);
+      sttLog('✅ [STTBridge] Whisper environment ready');
     }
 
     // Install audio preprocessing deps in background (for existing installations)
@@ -2194,7 +2020,7 @@ export async function prewarmWhisper(): Promise<void> {
       console.warn(`⚠️ [STTBridge] Audio preprocessing deps install failed:`, err.message);
     });
   } catch (error: any) {
-    console.warn(`⚠️ [STTBridge] Failed to prewarm ${backendName}:`, error.message);
+    console.warn('⚠️ [STTBridge] Failed to prewarm Whisper:', error.message);
     // Don't throw - prewarming is best-effort
   }
 }
@@ -2295,6 +2121,6 @@ export async function ensurePreprocessingDeps(): Promise<void> {
 /**
  * Get the current STT backend being used.
  */
-export function getSTTBackend(): 'moonshine' | 'whisper' {
+export function getSTTBackend(): 'whisper' {
   return STT_BACKEND;
 }

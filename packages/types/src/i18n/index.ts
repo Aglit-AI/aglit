@@ -15,8 +15,10 @@ export {
   normalizeLanguageCode,
   isSupportedLanguage,
   isPrimaryLanguage,
+  asLanguageCode,
   type SupportedLanguageCode,
   type PrimaryLanguageCode,
+  type BrandedLanguageCode,
 } from './language-codes';
 
 // Language metadata

@@ -26,6 +26,33 @@ function log(message) {
   console.log(`[kokoro-tts-helper] ${message}`);
 }
 
+function resolveHomePath(input, homeDir) {
+  if (!input) return input;
+  if (input === '~') return homeDir;
+  if (input.startsWith('~/')) return path.join(homeDir, input.slice(2));
+  return input;
+}
+
+function resolveUserDataRoot(devBuild) {
+  const os = require('os');
+  const homeDir = os.homedir();
+  const envPath = resolveHomePath(process.env.AGLIT_USER_DATA_PATH, homeDir);
+  if (envPath) {
+    return envPath;
+  }
+
+  const suffix = devBuild ? ' (Dev)' : '';
+  if (process.platform === 'darwin') {
+    return path.join(homeDir, 'Library', 'Application Support', `Aglit AI${suffix}`);
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
+    return path.join(appData, `Aglit AI${suffix}`);
+  }
+  const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(homeDir, '.config');
+  return path.join(xdgConfig, `Aglit AI${suffix}`);
+}
+
 function ensureSwiftBinary() {
   if (process.platform !== 'darwin') {
     log('Skipping build (kokoro-tts-helper is macOS-only).');
@@ -72,8 +99,8 @@ function ensureSwiftBinary() {
       '/tmp/KokoroBuild/Build/Products/Release/KokoroTestApp.app/Contents/Resources/mlx-swift_Cmlx.bundle',
       // From project resources directory (if committed)
       path.join(helperSourceDir, 'Resources', 'mlx-swift_Cmlx.bundle'),
-      // From home directory (if user copied it)
-      path.join(process.env.HOME, '.aglit-ai/resources/mlx-swift_Cmlx.bundle'),
+      // From user data resources (if user copied it)
+      path.join(resolveUserDataRoot(isDevBuild), 'resources', 'mlx-swift_Cmlx.bundle'),
     ];
 
     let copied = false;
@@ -126,47 +153,40 @@ function copyBinaryToDist() {
 }
 
 function ensureModelFiles() {
-  const os = require('os');
-  const homeDir = os.homedir();
+  const prodRoot = resolveUserDataRoot(false);
+  const devRoot = resolveUserDataRoot(true);
 
-  // Model paths for prod and dev
-  const prodModelDir = path.join(homeDir, '.aglit-ai', 'models', 'kokoro');
-  const devModelDir = path.join(homeDir, '.aglit-ai-dev', 'models', 'kokoro');
+  const prodModelDir = path.join(prodRoot, 'models', 'kokoro');
+  const devModelDir = path.join(devRoot, 'models', 'kokoro');
+  const activeModelDir = isDevBuild ? devModelDir : prodModelDir;
 
   const requiredFiles = ['kokoro-v1_0.safetensors', 'voices.npz'];
+  const modelsExist = requiredFiles.every(f => fs.existsSync(path.join(activeModelDir, f)));
 
-  // Check if prod models exist
-  const prodModelsExist = requiredFiles.every(f => fs.existsSync(path.join(prodModelDir, f)));
-
-  if (!prodModelsExist) {
-    log('WARNING: MLX model files not found at ' + prodModelDir);
+  if (!modelsExist) {
+    log('WARNING: MLX model files not found at ' + activeModelDir);
     log('Download them from: https://huggingface.co/hexgrad/Kokoro-82M');
     log('  - kokoro-v1_0.safetensors');
     log('  - voices.npz (from voices/ directory)');
-    return false;
-  }
-
-  // For dev builds, ensure dev path has access to models (symlink if needed)
-  if (isDevBuild) {
-    const devModelsExist = requiredFiles.every(f => fs.existsSync(path.join(devModelDir, f)));
-
-    if (!devModelsExist) {
-      // Create symlink from dev to prod models
-      const devModelsParent = path.dirname(devModelDir);
-      fs.mkdirSync(devModelsParent, { recursive: true });
-
-      try {
-        // Remove existing dir/symlink if present
-        if (fs.existsSync(devModelDir)) {
-          fs.rmSync(devModelDir, { recursive: true });
+    if (isDevBuild && prodModelDir !== devModelDir) {
+      const prodModelsExist = requiredFiles.every(f => fs.existsSync(path.join(prodModelDir, f)));
+      if (prodModelsExist) {
+        const devModelsParent = path.dirname(devModelDir);
+        fs.mkdirSync(devModelsParent, { recursive: true });
+        try {
+          if (fs.existsSync(devModelDir)) {
+            fs.rmSync(devModelDir, { recursive: true });
+          }
+          fs.symlinkSync(prodModelDir, devModelDir);
+          log(`Symlinked dev models: ${devModelDir} -> ${prodModelDir}`);
+          return true;
+        } catch (err) {
+          log(`WARNING: Failed to symlink dev models: ${err.message}`);
+          log('You may need to manually copy models to ' + devModelDir);
         }
-        fs.symlinkSync(prodModelDir, devModelDir);
-        log(`Symlinked dev models: ${devModelDir} -> ${prodModelDir}`);
-      } catch (err) {
-        log(`WARNING: Failed to symlink dev models: ${err.message}`);
-        log('You may need to manually copy models to ' + devModelDir);
       }
     }
+    return false;
   }
 
   log('Model files verified.');

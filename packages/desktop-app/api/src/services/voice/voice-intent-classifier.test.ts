@@ -4,7 +4,7 @@
  *
  * Tests the intent classification system for continuous listening mode.
  * Uses real audio samples from voice-debug directory to test the full pipeline:
- * 1. Transcribe audio with Moonshine STT
+ * 1. Transcribe audio with Whisper STT
  * 2. Classify intent with the configured chat provider
  * 3. Measure latency and accuracy
  *
@@ -366,7 +366,7 @@ describe('Voice Intent Classifier', () => {
 
       console.log('\nLatency budget analysis:');
       console.log('------------------------');
-      console.log('STT (Moonshine):     ~500ms');
+      console.log('STT (Whisper):     ~500ms');
       console.log('Classification:      ~800-1000ms (estimated)');
       console.log('LLM Response:        ~500-2000ms (streaming)');
       console.log('TTS:                 ~200ms');

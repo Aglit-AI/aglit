@@ -1,6 +1,7 @@
 import { AgentToolContext, CallToolResult } from '@aglit-ai/types';
 import { inject, singleton, delay } from 'tsyringe';
 
+import { perfLog } from '../../utils/perf-log';
 import {
   ProviderDescriptor,
   ProviderTool,
@@ -12,9 +13,7 @@ import {
   parseToolId,
   SampleUtteranceResolution,
 } from './tool-provider-types';
-import {
-  normalizeSampleUtterances,
-} from './sample-utterance-matching-service';
+import { normalizeSampleUtterances } from './sample-utterance-matching-service';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provider-service';
@@ -638,8 +637,7 @@ export class ToolsProviderService {
         .map(([key, context]) => {
           const ctx = context as AgentToolContext;
           const sampleCount = Array.isArray(ctx.sampleUtterances) ? ctx.sampleUtterances.length : 0;
-          const spokenLen =
-            typeof ctx.spokenOverview === 'string' ? ctx.spokenOverview.length : 0;
+          const spokenLen = typeof ctx.spokenOverview === 'string' ? ctx.spokenOverview.length : 0;
           const fixedCount =
             ctx.fixedInputs && typeof ctx.fixedInputs === 'object'
               ? Object.keys(ctx.fixedInputs).length
@@ -655,7 +653,7 @@ export class ToolsProviderService {
   async refreshToolCache(): Promise<void> {
     // Prevent duplicate concurrent refreshes - reuse in-flight promise
     if (this.refreshPromise) {
-      console.log('[PERF] refreshToolCache: reusing in-flight refresh');
+      perfLog('[PERF] refreshToolCache: reusing in-flight refresh');
       return this.refreshPromise;
     }
 
@@ -678,7 +676,9 @@ export class ToolsProviderService {
         const adapterStart = performance.now();
         try {
           const tools = await adapter.listTools();
-          adapterTimings.push(`${type}:${(performance.now() - adapterStart).toFixed(1)}ms(${tools.length})`);
+          adapterTimings.push(
+            `${type}:${(performance.now() - adapterStart).toFixed(1)}ms(${tools.length})`
+          );
           return tools;
         } catch (error) {
           adapterTimings.push(`${type}:FAILED(${(performance.now() - adapterStart).toFixed(1)}ms)`);
@@ -700,7 +700,9 @@ export class ToolsProviderService {
     this.toolCache = newCache;
     this.toolCacheVersion += 1;
     this.sampleUtteranceCache.clear();
-    console.log(`[PERF] refreshToolCache: ${(performance.now() - totalStart).toFixed(1)}ms total, ${newCache.size} tools [${adapterTimings.join(', ')}]`);
+    perfLog(
+      `[PERF] refreshToolCache: ${(performance.now() - totalStart).toFixed(1)}ms total, ${newCache.size} tools [${adapterTimings.join(', ')}]`
+    );
 
     // Warm up semantic embeddings for all tool samples
     if (this.semanticService) {

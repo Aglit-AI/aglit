@@ -30,7 +30,6 @@ import MarkdownRenderer from '../../MarkdownRenderer';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
-import { ThoughtBubble } from './ThoughtBubble';
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
 
 // Debug logging for voice mode state transitions
@@ -309,9 +308,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // TTS player from store (registered by ChatDialog)
   const onPlayTTS = useTTSPlayer(voiceSessionId);
 
-  // Read streamingText, reasoningText, and agentName from voiceSessionStore
+  // Read streamingText and agentName from voiceSessionStore
   const streamingText = storeState.streamingOutput ?? undefined;
-  const reasoningText = storeState.reasoningText ?? undefined;
   const agentName = storeState.agentName ?? 'Assistant';
 
   // Read agent data from agentStore (for avatar settings, intro phrases, follow-ups)
@@ -545,7 +543,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const {
     currentEmotion,
     currentAnimation,
-    speakingText: _speakingText,
+    speakingText,
     isSpeaking,
     sceneState,
     toolExecutionState,
@@ -555,6 +553,14 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     restoreSceneState,
     onAnimationComplete: baseOnAnimationComplete,
   } = useAvatarController(sessionId ?? undefined);
+
+  // Sync speakingText from controller to dialogText for immediate text display
+  // This allows backend to emit text via speak_text event before TTS completes
+  useEffect(() => {
+    if (speakingText) {
+      setDialogText(speakingText);
+    }
+  }, [speakingText]);
 
   // Wrap onAnimationComplete to pass through to base handler
   const wrappedOnAnimationComplete = useCallback(
@@ -1081,12 +1087,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Uses module-level Map to track across HMR and component remounts
   // Uses mountId to ensure each new dialog open gets a fresh intro opportunity
   // Always triggers via tool call - uses agent phrases if available, otherwise default
-  // Only run in main window - overlay receives TTS via WebSocket streaming
+  // Runs in both main window and overlay - uses force_file to ensure audio is generated
   useEffect(() => {
-    // Skip in overlay window to prevent duplicate TTS calls
-    const isOverlay = typeof window !== 'undefined' && !!(window as any).avatarOverlayAPI;
-    if (isOverlay) return;
-
     const mountId = mountIdRef.current;
     const alreadyQueued = agentId ? wasIntroQueued(agentId, sessionId, mountId) : false;
     const skipIntro = Boolean(
@@ -1119,6 +1121,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
     // Call avatar tool directly to speak the intro - this handles variable substitution
     // and TTS generation on the backend, bypassing the speech queue
+    // Show text immediately (with frontend stripping) while TTS generates on backend
+    const immediateDisplayText = stripAllTTSFormatting(phrase, userInfoForSubstitution);
+    updateDialogText(immediateDisplayText);
     setIsPlayingIntro(true);
     void (async () => {
       try {
@@ -1128,6 +1133,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
             action: 'speak',
             text: phrase,
             use_cached: true, // Use cached audio if available
+            force_file: true, // Force file-based TTS since this is UI-initiated (not from provider stream)
           },
           x_aglit_tool_reason: 'UI: Speak intro phrase',
           agentId,
@@ -1203,6 +1209,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     wakeWordMessageDispatched,
     skipIntroPhrase,
     clearSummonGreeting,
+    userInfoForSubstitution,
   ]);
 
   // Queue quick acknowledgment when loading starts (user submitted text)
@@ -1398,11 +1405,16 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // =========== USER MESSAGE QUEUE MANAGEMENT ===========
   // Add new user messages to the queue immediately when they arrive
+  // Cross-check both refs to prevent duplicates when same text comes through both paths
   const lastQueuedMessageRef = useRef<string | null>(null);
+  const lastQueuedTranscriptionRef = useRef<string | null>(null);
+
   useEffect(() => {
     const text = effectiveLastUserMessage?.trim();
     if (!text) return;
+    // Skip if already queued via either path
     if (text === lastQueuedMessageRef.current) return;
+    if (text === lastQueuedTranscriptionRef.current) return;
     lastQueuedMessageRef.current = text;
 
     const newMessage: UserMessageItem = {
@@ -1415,13 +1427,14 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [effectiveLastUserMessage]);
 
   // Also add voice transcriptions to the queue
-  const lastQueuedTranscriptionRef = useRef<string | null>(null);
   useEffect(() => {
     const text = effectiveVoiceTranscription
       ? formatSpeakerTags(effectiveVoiceTranscription).trim()
       : '';
     if (!text) return;
+    // Skip if already queued via either path
     if (text === lastQueuedTranscriptionRef.current) return;
+    if (text === lastQueuedMessageRef.current) return;
     lastQueuedTranscriptionRef.current = text;
 
     const newMessage: UserMessageItem = {
@@ -1501,11 +1514,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           onAnimationComplete={wrappedOnAnimationComplete}
         />
 
-        {/* Thought Bubble - shows reasoning text from LLM */}
-        {reasoningText && (
-          <ThoughtBubble text={reasoningText} position="top-left" isVisible={true} />
-        )}
-
         {/* Live streams moved to ChatDialog for consistent overlay across voice/text modes */}
 
         {/* Loading indicator - 0-100% progress bar */}
@@ -1559,7 +1567,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   >
                     <div className="flex items-start gap-2">
                       <span className="text-blue-400 font-medium text-xs shrink-0">You:</span>
-                      <span className="text-white/90 text-sm leading-snug break-words whitespace-normal">{msg.text}</span>
+                      <span className="text-white/90 text-sm leading-snug break-words whitespace-normal">
+                        {msg.text}
+                      </span>
                     </div>
                   </div>
                 ))}

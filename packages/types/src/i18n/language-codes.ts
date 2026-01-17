@@ -47,6 +47,20 @@ export const PRIMARY_LANGUAGE_CODES = [
 export type PrimaryLanguageCode = (typeof PRIMARY_LANGUAGE_CODES)[number];
 
 /**
+ * Branded language code type - prevents accidental mixing with session IDs or other strings.
+ * Use `asLanguageCode()` to create branded values from validated strings.
+ */
+export type BrandedLanguageCode = PrimaryLanguageCode & { readonly __brand: 'LanguageCode' };
+
+/**
+ * Convert a validated primary language code to a branded type.
+ * Only use after validation - this is a type assertion helper.
+ */
+export function asLanguageCode(code: PrimaryLanguageCode): BrandedLanguageCode {
+  return code as BrandedLanguageCode;
+}
+
+/**
  * Default language for the application.
  */
 export const DEFAULT_LANGUAGE: PrimaryLanguageCode = 'en';

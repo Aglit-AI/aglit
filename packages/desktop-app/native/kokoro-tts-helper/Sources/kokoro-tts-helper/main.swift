@@ -63,6 +63,7 @@ func writeWAV(samples: [Float], sampleRate: Int, to url: URL) throws {
 final class KokoroServer {
     var kokoroEngine: KokoroTTS?
     var voices: [String: MLXArray] = [:]
+    var blendedVoiceCache: [String: MLXArray] = [:]
 
     // Model path - will be passed via environment or default to ~/.aglit-ai/models/kokoro
     let modelPath: URL
@@ -95,6 +96,66 @@ final class KokoroServer {
         }
     }
 
+    /// Pre-compute a voice blend and cache it.
+    /// This is done during initialization to avoid metal state issues during synthesis.
+    func precomputeBlend(_ voiceSpec: String) -> MLXArray? {
+        if let cached = blendedVoiceCache[voiceSpec] {
+            return cached
+        }
+
+        guard voiceSpec.contains("+") else {
+            return nil
+        }
+
+        let parts = voiceSpec.split(separator: "+")
+        var totalWeight: Float = 0.0
+        for part in parts {
+            let components = part.split(separator: ":")
+            if components.count >= 2, let weight = Float(components[1].trimmingCharacters(in: .whitespaces)) {
+                totalWeight += weight
+            } else {
+                totalWeight += 1.0
+            }
+        }
+        guard totalWeight > 0 else { return nil }
+
+        var blended: MLXArray? = nil
+
+        for part in parts {
+            let components = part.split(separator: ":")
+            guard components.count >= 1 else { continue }
+
+            let name = String(components[0]).trimmingCharacters(in: .whitespaces)
+            let rawWeight = components.count >= 2 ? Float(components[1].trimmingCharacters(in: .whitespaces)) ?? 1.0 : 1.0
+            let weight = rawWeight / totalWeight
+
+            let voiceKey = name.hasSuffix(".npy") ? name : "\(name).npy"
+            guard let voiceEmb = voices[voiceKey] else {
+                log("Voice not found for blend: \(name)")
+                continue
+            }
+
+            if blended == nil {
+                blended = voiceEmb * weight
+            } else {
+                blended = blended! + (voiceEmb * weight)
+            }
+        }
+
+        if let result = blended {
+            // Force complete evaluation and GPU synchronization
+            // This ensures all metal operations complete before we use the blend
+            MLX.eval(result)
+            Stream.gpu.synchronize()
+
+            blendedVoiceCache[voiceSpec] = result
+            log("Cached voice blend: \(voiceSpec)")
+            return result
+        }
+
+        return nil
+    }
+
     func initialize() -> Bool {
         log("Model path: \(modelPath.path)")
         log("Voices path: \(voicesPath.path)")
@@ -121,6 +182,17 @@ final class KokoroServer {
         log("Initializing KokoroTTS...")
         kokoroEngine = KokoroTTS(modelPath: modelPath)
 
+        // Pre-compute common voice blends BEFORE warmup
+        // This isolates blend computation from G2P/synthesis to avoid metal state issues
+        log("Pre-computing voice blends...")
+        let commonBlends = [
+            "am_adam:0.47+af_nicole:0.47+af_bella:0.06"
+        ]
+        for blend in commonBlends {
+            _ = precomputeBlend(blend)
+        }
+        Memory.clearCache()
+
         log("Warming up...")
         if let voice = voices["af_heart.npy"] {
             _ = try? kokoroEngine?.generateAudio(voice: voice, language: .enUS, text: "Hi", speed: 1.0)
@@ -131,32 +203,15 @@ final class KokoroServer {
 
     /// Parse and blend voices from spec like "af_nicole:0.6+am_adam:0.4"
     func getVoiceEmbedding(_ voiceSpec: String) -> MLXArray? {
+        // Check cache first (for pre-computed blends)
+        if let cached = blendedVoiceCache[voiceSpec] {
+            return cached
+        }
+
         // Check if it's a blended voice
         if voiceSpec.contains("+") {
-            let parts = voiceSpec.split(separator: "+")
-            var blended: MLXArray? = nil
-
-            for part in parts {
-                let components = part.split(separator: ":")
-                guard components.count >= 1 else { continue }
-
-                let name = String(components[0])
-                let weight = components.count >= 2 ? Float(components[1]) ?? 1.0 : 1.0
-
-                let voiceKey = name.hasSuffix(".npy") ? name : "\(name).npy"
-                guard let voiceEmb = voices[voiceKey] else {
-                    log("Voice not found for blend: \(name)")
-                    continue
-                }
-
-                if blended == nil {
-                    blended = voiceEmb * weight
-                } else {
-                    blended = blended! + (voiceEmb * weight)
-                }
-            }
-
-            return blended
+            // Compute and cache the blend on-demand
+            return precomputeBlend(voiceSpec)
         } else {
             // Single voice (possibly with weight suffix like "af_nicole:0.6")
             let name = voiceSpec.split(separator: ":").first.map(String.init) ?? voiceSpec
@@ -173,6 +228,11 @@ final class KokoroServer {
 
         let voiceSpec = request.voice ?? "af_heart"
 
+        // Clear GPU state before voice embedding lookup
+        // This helps avoid crashes from duplicate MLX class implementations
+        Memory.clearCache()
+        Stream.gpu.synchronize()
+
         guard let voice = getVoiceEmbedding(voiceSpec) else {
             return Response(id: request.id, output_path: nil, duration: nil, elapsed: nil,
                            error: "Voice not found: \(voiceSpec). Available: \(voices.keys.sorted().joined(separator: ", "))",
@@ -183,10 +243,19 @@ final class KokoroServer {
         let lang: Language = request.lang == "en-gb" ? .enGB : .enUS
         let outputPath = request.output_path ?? "/tmp/kokoro_swift_\(request.id).wav"
 
+        // Ensure voice is fully evaluated and GPU is in clean state before synthesis
+        MLX.eval(voice)
+        Stream.gpu.synchronize()
+        Memory.clearCache()
+
         let start = CFAbsoluteTimeGetCurrent()
 
         do {
             let (audio, _) = try engine.generateAudio(voice: voice, language: lang, text: request.text, speed: speed)
+
+            // Clean up after synthesis
+            Memory.clearCache()
+
             let elapsed = CFAbsoluteTimeGetCurrent() - start
             let duration = Double(audio.count) / 24000.0
 
@@ -202,8 +271,8 @@ final class KokoroServer {
 
     func run() {
         log("Starting server...")
-        Memory.cacheLimit = 50 * 1024 * 1024
-        Memory.memoryLimit = 900 * 1024 * 1024
+        Memory.cacheLimit = 200 * 1024 * 1024   // 200MB cache
+        Memory.memoryLimit = 1200 * 1024 * 1024 // 1.2GB memory
 
         guard initialize() else {
             sendResponse(Response(id: "init", output_path: nil, duration: nil, elapsed: nil,

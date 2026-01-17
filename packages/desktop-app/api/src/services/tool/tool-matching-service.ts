@@ -1,6 +1,7 @@
 import { singleton, inject } from 'tsyringe';
 import { AgentToolContext } from '@aglit-ai/types';
 import { ProviderTool, SampleUtteranceResolution } from './tool-provider-types';
+import { perfLog } from '../../utils/perf-log';
 import {
   getSampleUtteranceTokenDelta,
   normalizeSampleUtterance,
@@ -27,14 +28,14 @@ export class ToolMatchingService {
     const normalized = normalizeSampleUtterance(params.utterance);
     const stripped = stripSampleUtteranceFillers(params.utterance);
     if (!normalized) {
-      console.log(`[PERF] resolveCustomToolSampleUtterance: early exit (no normalized) ${(performance.now() - totalStart).toFixed(1)}ms`);
+      perfLog(
+        `[PERF] resolveCustomToolSampleUtterance: early exit (no normalized) ${(performance.now() - totalStart).toFixed(1)}ms`
+      );
       return { normalized: null, matches: [] };
     }
 
     const allowedToolIds =
-      Array.isArray(params.toolIds) && params.toolIds.length > 0
-        ? new Set(params.toolIds)
-        : null;
+      Array.isArray(params.toolIds) && params.toolIds.length > 0 ? new Set(params.toolIds) : null;
     const toolContexts = params.toolContexts ?? {};
 
     const exactMatches: Array<{
@@ -66,7 +67,9 @@ export class ToolMatchingService {
       : null;
     const embeddingElapsed = performance.now() - embeddingStart;
     if (embeddingElapsed > 100) {
-      console.log(`[PERF] resolveCustomToolSampleUtterance getEmbedding(input): ${embeddingElapsed.toFixed(1)}ms`);
+      perfLog(
+        `[PERF] resolveCustomToolSampleUtterance getEmbedding(input): ${embeddingElapsed.toFixed(1)}ms`
+      );
     }
 
     for (const tool of params.allTools) {
@@ -135,27 +138,30 @@ export class ToolMatchingService {
         }
 
         const tokenDelta = getSampleUtteranceTokenDelta(stripped || normalized, normalizedSample);
-        
+
         // Base score: Structural/Phonetic
         let score = 0;
-        
+
         // Only compute structural score if token delta is reasonable
-        if (Math.abs(tokenDelta) <= 1) { 
-             score = scoreSampleUtteranceSimilarity(stripped || normalized, normalizedSample);
+        if (Math.abs(tokenDelta) <= 1) {
+          score = scoreSampleUtteranceSimilarity(stripped || normalized, normalizedSample);
         }
 
         // Semantic Boost
         if (this.semanticService && inputEmbedding) {
-             const sampleEmbedding = await this.semanticService.getEmbedding(normalizedSample);
-             if (sampleEmbedding) {
-                 const semanticScore = this.semanticService.cosineSimilarity(inputEmbedding, sampleEmbedding);
-                 // Hybrid scoring: Max of phonetic and semantic
-                 if (Math.abs(tokenDelta) <= MAX_TOKEN_DELTA) {
-                    if (semanticScore > score) {
-                        score = semanticScore;
-                    }
-                 }
-             }
+          const sampleEmbedding = await this.semanticService.getEmbedding(normalizedSample);
+          if (sampleEmbedding) {
+            const semanticScore = this.semanticService.cosineSimilarity(
+              inputEmbedding,
+              sampleEmbedding
+            );
+            // Hybrid scoring: Max of phonetic and semantic
+            if (Math.abs(tokenDelta) <= MAX_TOKEN_DELTA) {
+              if (semanticScore > score) {
+                score = semanticScore;
+              }
+            }
+          }
         }
 
         if (score > bestScore) {
@@ -207,8 +213,7 @@ export class ToolMatchingService {
 
     if (exactMatches.length > 0) {
       const matchType = exactMatches[0]?.matchType ?? 'exact';
-      const matchedArgs =
-        exactMatches.length === 1 ? exactMatches[0]?.args : undefined;
+      const matchedArgs = exactMatches.length === 1 ? exactMatches[0]?.args : undefined;
       const matchedFixedInputs =
         exactMatches.length === 1 ? exactMatches[0]?.fixedInputs : undefined;
       const rawSpokenOverview =
@@ -216,7 +221,9 @@ export class ToolMatchingService {
       const matchedDisableLLMFollowUp =
         exactMatches.length === 1 ? exactMatches[0]?.disableLLMFollowUp : undefined;
       const matchedSpokenOverview = substituteSlots(rawSpokenOverview, matchedArgs);
-      console.log(`[PERF] resolveCustomToolSampleUtterance: ${(performance.now() - totalStart).toFixed(1)}ms (${exactMatches.length} exact matches, ${params.allTools.length} tools checked)`);
+      perfLog(
+        `[PERF] resolveCustomToolSampleUtterance: ${(performance.now() - totalStart).toFixed(1)}ms (${exactMatches.length} exact matches, ${params.allTools.length} tools checked)`
+      );
       return {
         normalized: stripped || normalized,
         matches: exactMatches.map(entry => entry.tool),
@@ -237,7 +244,9 @@ export class ToolMatchingService {
     }
 
     if (fuzzyCandidates.length === 0) {
-      console.log(`[PERF] resolveCustomToolSampleUtterance: ${(performance.now() - totalStart).toFixed(1)}ms (no matches, ${params.allTools.length} tools checked)`);
+      perfLog(
+        `[PERF] resolveCustomToolSampleUtterance: ${(performance.now() - totalStart).toFixed(1)}ms (no matches, ${params.allTools.length} tools checked)`
+      );
       return { normalized: stripped || normalized, matches: [] };
     }
 
@@ -254,7 +263,9 @@ export class ToolMatchingService {
     const matchedDisableLLMFollowUp =
       topCandidates.length === 1 ? topCandidates[0]?.disableLLMFollowUp : undefined;
 
-    console.log(`[PERF] resolveCustomToolSampleUtterance: ${(performance.now() - totalStart).toFixed(1)}ms (${topCandidates.length} fuzzy matches, ${params.allTools.length} tools checked)`);
+    perfLog(
+      `[PERF] resolveCustomToolSampleUtterance: ${(performance.now() - totalStart).toFixed(1)}ms (${topCandidates.length} fuzzy matches, ${params.allTools.length} tools checked)`
+    );
     return {
       normalized: stripped || normalized,
       matches: topCandidates.map(candidate => candidate.tool),
@@ -298,9 +309,7 @@ export class ToolMatchingService {
     return Object.keys(args).length > 0 ? args : null;
   }
 
-  private tokenizePatternSample(
-    sample: string
-  ): Array<{ type: 'text' | 'slot'; value: string }> {
+  private tokenizePatternSample(sample: string): Array<{ type: 'text' | 'slot'; value: string }> {
     const tokens: Array<{ type: 'text' | 'slot'; value: string }> = [];
     const pattern = /\{([^}]+)\}/g;
     let lastIndex = 0;

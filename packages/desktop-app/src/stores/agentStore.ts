@@ -327,24 +327,13 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
       throw new Error(result.error || 'Failed to load agents');
     }
     const rawAgents = (result.data as any)?.agents ?? [];
-    // Debug: Check root agent examplePhrases in raw response
-    const rawRootAgent = (rawAgents as Array<{ id?: string; examplePhrases?: unknown[] }>).find(
-      a => a.id === 'root-agent'
-    );
-    if (rawRootAgent) {
-      console.log(
-        '[AgentStore] Raw root agent examplePhrases count:',
-        rawRootAgent.examplePhrases?.length ?? 0
-      );
-      const sample = rawRootAgent.examplePhrases?.slice(0, 2);
-      console.log('[AgentStore] Sample phrases:', JSON.stringify(sample));
-    }
     const agents: Agent[] = (rawAgents as Array<{ id?: string; [key: string]: unknown }>)
       .filter(
         (agent): agent is { id: string; [key: string]: unknown } =>
           typeof agent.id === 'string' && agent.id.length > 0
       )
       .map(agent => mapAgentConfigToAgent(agent as unknown as ApiAgent & { id: string }));
+
     // Deduplicate by id to avoid duplicates after migrations
     const seen = new Set<string>();
     const unique = agents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));

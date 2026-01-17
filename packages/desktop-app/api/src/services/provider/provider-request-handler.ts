@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { perfLog } from '../../utils/perf-log';
 import type {
   AgentConfig,
   CallToolResult,
@@ -288,7 +289,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       try {
         const frontMostAppInfo = await resolveFrontmostApp();
         if (frontMostAppInfo) {
-          userInfo.frontMostApp = frontMostAppInfo.label;
+          userInfo.frontMostApps = frontMostAppInfo.label;
           userInfo.frontMostAppTitle = frontMostAppInfo.title ?? undefined;
         }
       } catch {
@@ -396,25 +397,40 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return null;
       }
 
-      let frontmost = windows.find(win => win.isFrontmost) ?? windows[0];
-
-      // If frontmost is Aglit (overlay or main), find the next non-Aglit window
-      // Use zOrderIndex to get the window that's visually behind the overlay
-      if (frontmost?.appId && isAglitWindow(frontmost)) {
-        // Filter to non-Aglit windows and sort by z-order (lowest index = frontmost)
-        const nonAglitWindows = windows
-          .filter(win => win.appId && !isAglitWindow(win))
-          .sort((a, b) => (a.zOrderIndex ?? 999) - (b.zOrderIndex ?? 999));
-
-        if (nonAglitWindows.length > 0) {
-          frontmost = nonAglitWindows[0];
-        } else {
-          // All windows are Aglit, return null - no useful frontmost context
-          return null;
-        }
+      const candidateWindows = windows.filter(win => win.appId && !isAglitWindow(win));
+      if (candidateWindows.length === 0) {
+        return null;
       }
 
-      return frontmost ? formatFrontmostAppInfo(frontmost) : null;
+      const ordered = [...candidateWindows].sort((a, b) => {
+        const aOrder = a.zOrderIndex ?? 999;
+        const bOrder = b.zOrderIndex ?? 999;
+        return aOrder - bOrder;
+      });
+
+      const topWindows = ordered.slice(0, 5);
+      const labels = topWindows
+        .map((win, index) => {
+          const info = formatFrontmostAppInfo(win);
+          if (!info) return null;
+          return `${index + 1}. ${info.label}`;
+        })
+        .filter((label): label is string => Boolean(label));
+
+      if (labels.length === 0) {
+        return null;
+      }
+
+      const primary = topWindows[0];
+      const primaryTitle =
+        typeof primary?.title === 'string' && primary.title.trim().length > 0
+          ? primary.title.trim()
+          : null;
+
+      return {
+        label: labels.join('\n'),
+        title: primaryTitle,
+      };
     } catch (error) {
       console.warn('⚠️ [ProviderRequestHandler] Failed to resolve frontmost app:', error);
       return null;
@@ -1274,9 +1290,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           : [];
       const searchToolsElapsed = performance.now() - searchToolsStart;
       if (searchToolsElapsed > 50) {
-        console.log(
-          `⚠️ [PERF] getRecommendedCustomTools took ${searchToolsElapsed.toFixed(1)}ms`
-        );
+        perfLog(`⚠️ [PERF] getRecommendedCustomTools took ${searchToolsElapsed.toFixed(1)}ms`);
       }
       if (recommendedCustomTools.length > 0) {
         verboseLog(

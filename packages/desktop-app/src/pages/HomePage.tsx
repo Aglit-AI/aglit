@@ -302,6 +302,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         introductionPhrases?: string[];
         examplePhraseTagFilter?: string | string[] | null;
         skipMinimize?: boolean;
+        wakeWords?: string[];
       }
     ) => {
       const electronAPI = (
@@ -318,6 +319,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   examplePhrases?: string[];
                   examplePhraseTagFilter?: string | string[];
                   skipMinimize?: boolean;
+                  wakeWords?: string[];
                 }
               ) => Promise<{ success: boolean }>;
             };
@@ -330,6 +332,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           introductionPhrases: options?.introductionPhrases,
           examplePhraseTagFilter: options?.examplePhraseTagFilter ?? undefined,
           skipMinimize: options?.skipMinimize,
+          wakeWords: options?.wakeWords,
         });
       }
     },
@@ -490,6 +493,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             introductionPhrases: selectedAgent?.introductionPhrases,
             examplePhraseTagFilter: nextExampleTagFilter,
             skipMinimize: true,
+            wakeWords: selectedAgent?.wakeWords,
           });
         } else {
           enableWindowedOverlay(agentId, null, 'text', {
@@ -497,6 +501,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             introductionPhrases: selectedAgent?.introductionPhrases,
             examplePhraseTagFilter: nextExampleTagFilter,
             skipMinimize: true,
+            wakeWords: selectedAgent?.wakeWords,
           });
         }
 
@@ -568,6 +573,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           introductionPhrases: selectedAgent?.introductionPhrases,
           examplePhraseTagFilter: sessionExampleTagFilter,
           skipMinimize: true,
+          wakeWords: selectedAgent?.wakeWords,
         });
       } else {
         const selectedAgent = agents.find(a => a.id === agentId);
@@ -576,6 +582,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           introductionPhrases: selectedAgent?.introductionPhrases,
           examplePhraseTagFilter: sessionExampleTagFilter,
           skipMinimize: true,
+          wakeWords: selectedAgent?.wakeWords,
         });
       }
       setSessionAgentId(agentId);

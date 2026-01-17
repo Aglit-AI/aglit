@@ -15,19 +15,11 @@ import { PathManager } from '../../utils/path-manager';
 import {
   transcribeAudio,
   transcribeAudioBuffer,
-  transcribeAudioStreaming,
   transcribeAudioWithDiarization,
   TranscribeOptions,
   WhisperSpeakerSegment,
   prewarmWhisper,
 } from '../stt-bridge';
-import {
-  createStreamingSession,
-  prewarmStreamingSTT,
-  isStreamingAvailable,
-  StreamingSession,
-  STTStreamEvent,
-} from '../streaming-stt-bridge';
 import {
   transcribeWithCustomEndpoint,
   findCustomEndpoint,
@@ -112,9 +104,6 @@ export const WHISPER_MODEL = (() => {
 
 export type WhisperModel = 'tiny' | 'base' | 'small' | 'medium' | 'large' | 'turbo';
 
-/** Whether streaming STT (Moonshine) is enabled */
-export const STREAMING_STT_ENABLED = process.env.AGLIT_VOICE_STREAMING_STT === '1';
-
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 /** Result of VAD energy calculation */
@@ -152,8 +141,6 @@ export interface TranscribeAudioOptions {
   diarize?: boolean;
   /** Whisper model to use */
   model?: WhisperModel;
-  /** Enable streaming transcription (Moonshine) */
-  streaming?: boolean;
   /** Callback for partial transcription results */
   onPartial?: (text: string) => void;
   /** Skip confidence filtering (for wake word detection) */
@@ -406,8 +393,6 @@ export function writeWavFile(
 // ─── VoiceSTTService ──────────────────────────────────────────────────────────
 
 class VoiceSTTService {
-  private streamingSessions = new Map<string, StreamingSession>();
-
   /**
    * Get STT settings from SystemSettingsService.
    * Returns provider, model, and endpoint info.
@@ -559,15 +544,14 @@ class VoiceSTTService {
       language,
       diarize = false,
       model = WHISPER_MODEL,
-      streaming = STREAMING_STT_ENABLED,
       onPartial,
       skipConfidenceFilter = false,
       sampleRate = VAD_CONFIG.sampleRate,
       filterGibberish: doFilterGibberish = true,
     } = options;
 
-    // Check if we need file I/O (for diarization or streaming)
-    const needsFileIO = diarize || streaming;
+    // Check if we need file I/O (for diarization)
+    const needsFileIO = diarize;
 
     const transcribeOptions: TranscribeOptions = {
       model,
@@ -588,35 +572,7 @@ class VoiceSTTService {
         writeWavFile(audioPath, audioBuffer, sampleRate);
 
         try {
-          if (streaming && !diarize) {
-            // Streaming transcription
-            const collectedSegments: string[] = [];
-            const streamResult = await transcribeAudioStreaming(audioPath, transcribeOptions, {
-              onSegment: segment => {
-                if (segment.text && typeof segment.text === 'string') {
-                  collectedSegments.push(segment.text.trim());
-                  const partialText = collectedSegments.join(' ').trim();
-                  if (partialText.length > 0 && onPartial) {
-                    onPartial(partialText);
-                  }
-                }
-              },
-            });
-
-            if (streamResult.error) {
-              return { text: '', error: streamResult.error };
-            }
-
-            transcription = collectedSegments.join(' ').trim();
-
-            // Fallback to batch if no result
-            if (!transcription) {
-              const batchResult = await transcribeAudio(audioPath, transcribeOptions);
-              if (batchResult.data?.text) {
-                transcription = batchResult.data.text.trim();
-              }
-            }
-          } else if (diarize) {
+          if (diarize) {
             // Diarized transcription
             const result = await transcribeAudioWithDiarization(audioPath, transcribeOptions);
 
@@ -721,11 +677,6 @@ class VoiceSTTService {
       await prewarmWhisper();
       sttLog('✅ [STT] Whisper prewarmed');
 
-      if (STREAMING_STT_ENABLED) {
-        await prewarmStreamingSTT();
-        sttLog('✅ [STT] Streaming STT prewarmed');
-      }
-
       if (isNoiseSuppressionEnabled()) {
         await prewarmNoiseSuppression();
         sttLog('✅ [STT] Noise suppression prewarmed');
@@ -733,82 +684,6 @@ class VoiceSTTService {
     } catch (error) {
       sttLog(`⚠️ [STT] Prewarm error: ${error}`);
     }
-  }
-
-  /**
-   * Check if streaming STT is available.
-   */
-  isStreamingAvailable(): boolean {
-    return STREAMING_STT_ENABLED && isStreamingAvailable();
-  }
-
-  /**
-   * Create a streaming STT session.
-   */
-  async createStreamingSessionWithCallbacks(
-    sessionId: string,
-    callbacks: {
-      onPartial?: (text: string) => void;
-      onFinal?: (text: string) => void;
-      onError?: (error: string) => void;
-    },
-    options?: { language?: string }
-  ): Promise<StreamingSession | null> {
-    if (!this.isStreamingAvailable()) {
-      return null;
-    }
-
-    try {
-      const session = createStreamingSession(sessionId, options);
-
-      session.on('partial', (event: STTStreamEvent) => {
-        if (event.text && callbacks.onPartial) {
-          callbacks.onPartial(event.text);
-        }
-      });
-
-      session.on('final', (event: STTStreamEvent) => {
-        if (event.text && callbacks.onFinal) {
-          callbacks.onFinal(event.text);
-        }
-      });
-
-      session.on('error', (event: STTStreamEvent) => {
-        if (event.error && callbacks.onError) {
-          callbacks.onError(event.error);
-        }
-      });
-
-      this.streamingSessions.set(sessionId, session);
-      return session;
-    } catch (error) {
-      sttLog(`⚠️ [STT] Failed to create streaming session: ${error}`);
-      return null;
-    }
-  }
-
-  /**
-   * Close a streaming STT session.
-   */
-  closeStreamingSession(sessionId: string): void {
-    const session = this.streamingSessions.get(sessionId);
-    if (session) {
-      try {
-        if (typeof session.destroy === 'function') {
-          session.destroy();
-        }
-      } catch {
-        // Ignore cleanup errors
-      }
-      this.streamingSessions.delete(sessionId);
-    }
-  }
-
-  /**
-   * Get streaming session by ID.
-   */
-  getStreamingSession(sessionId: string): StreamingSession | undefined {
-    return this.streamingSessions.get(sessionId);
   }
 }
 
@@ -822,18 +697,9 @@ export { filterGibberish };
 export {
   transcribeAudio,
   transcribeAudioBuffer,
-  transcribeAudioStreaming,
   transcribeAudioWithDiarization,
   prewarmWhisper,
 } from '../stt-bridge';
-
-// Re-export streaming STT functions
-export {
-  createStreamingSession,
-  prewarmStreamingSTT,
-  isStreamingAvailable,
-} from '../streaming-stt-bridge';
-export type { StreamingSession, STTStreamEvent } from '../streaming-stt-bridge';
 
 // Re-export noise suppression functions
 export {

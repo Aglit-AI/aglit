@@ -2,6 +2,7 @@ import { singleton } from 'tsyringe';
 import path from 'path';
 import os from 'os';
 import { PathManager } from '../../utils/path-manager';
+import { perfLog } from '../../utils/perf-log';
 
 // Type definitions for the pipeline
 type FeatureExtractionPipeline = (
@@ -31,13 +32,13 @@ export class SemanticMatchingService {
 
     this.initializationPromise = (async () => {
       const initStart = performance.now();
-      console.log('[PERF] SemanticMatchingService.initialize() STARTING...');
+      perfLog('[PERF] SemanticMatchingService.initialize() STARTING...');
       try {
         // Dynamic import to avoid startup penalty
         // @ts-ignore - Dynamic import of ESM module
         const importStart = performance.now();
         this.transformersModule = await import('@xenova/transformers');
-        console.log(
+        perfLog(
           `[PERF] SemanticMatchingService import @xenova/transformers: ${(performance.now() - importStart).toFixed(1)}ms`
         );
 
@@ -57,17 +58,17 @@ export class SemanticMatchingService {
             this.MODEL_NAME,
             { quantized: true }
           );
-          console.log(
+          perfLog(
             `[PERF] SemanticMatchingService pipeline load: ${(performance.now() - pipelineStart).toFixed(1)}ms`
           );
 
-          console.log(
+          perfLog(
             `[PERF] SemanticMatchingService.initialize() COMPLETED: ${(performance.now() - initStart).toFixed(1)}ms total`
           );
           console.log('[SemanticMatchingService] Model initialized:', this.MODEL_NAME);
         }
       } catch (error) {
-        console.log(
+        perfLog(
           `[PERF] SemanticMatchingService.initialize() FAILED: ${(performance.now() - initStart).toFixed(1)}ms`
         );
         console.error('[SemanticMatchingService] Failed to initialize transformers:', error);

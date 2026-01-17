@@ -945,9 +945,8 @@ async function adjustDesktopCapturesForSession(
       : null;
     if (desktopService) {
       if (shouldPause) {
-        await desktopService.pauseDesktopStreamsForSession(agentId, sessionId);
+        desktopService.markSessionActivity(agentId, sessionId, 'pending-approval');
       } else {
-        await desktopService.resumeDesktopStreamsForSession(agentId, sessionId);
         desktopService.markSessionActivity(agentId, sessionId, 'approval-resolved');
       }
     }
@@ -2505,7 +2504,6 @@ export class ChatOrchestratorService {
 
       // Check if session exited cleanly (code 0) but without calling finalize tool
       // If so, restart to steer the agent to finalize properly (max 3 attempts)
-      // IMPORTANT: Check this BEFORE unregistering so the session stays active during recovery
       const shouldRestart =
         code === 0 &&
         !isFinalized &&
@@ -2513,7 +2511,8 @@ export class ChatOrchestratorService {
         shouldRestartForFinalization(sessionId);
 
       // Helper to unregister the session from activeProviderInvocations
-      // IMPORTANT: Call this AFTER emitting session_stop so the global broadcast works
+      // For recovery: called BEFORE invokeSession so /chats/stream accepts the new invocation
+      // For non-recovery: called AFTER emitting session_stop so the global broadcast works
       const doUnregister = () => {
         for (const [streamId, entry] of activeProviderInvocations.entries()) {
           if (entry.sessionId === sessionId || (handle.pid && entry.pid === handle.pid)) {
@@ -2537,6 +2536,11 @@ export class ChatOrchestratorService {
           `You MUST call p1_system_finalize_message with your finalMessage, summary, feedback, and overallScore ` +
           `before ending. Review what you accomplished and provide a proper finalization. ` +
           `If you cannot finalize, explain why in the finalMessage.`;
+
+        // Unregister the OLD session entry BEFORE starting recovery
+        // This is critical - the /chats/stream endpoint will reject new invocations
+        // if it sees the session as "already active", redirecting to reconnect instead.
+        doUnregister();
 
         // Restart the invocation asynchronously
         setImmediate(async () => {
@@ -2569,10 +2573,6 @@ export class ChatOrchestratorService {
               throw new Error('Recovery invocation failed');
             }
 
-            // Unregister the OLD session entry AFTER successful recovery
-            // The new session has already registered itself via invokeSession
-            doUnregister();
-
             console.log(
               `✅ [ChatOrchestratorService] Restarted session ${sessionId} for finalization steering`
             );
@@ -2581,7 +2581,7 @@ export class ChatOrchestratorService {
               `❌ [ChatOrchestratorService] Failed to restart session ${sessionId} for finalization:`,
               error
             );
-            // Emit session_stop BEFORE unregistering so global broadcast works
+            // Session was already unregistered before entering the try block
             emitEventToSession(sessionId, {
               type: 'session_stop',
               success: false,
@@ -2589,7 +2589,6 @@ export class ChatOrchestratorService {
               sessionId,
               agentId,
             });
-            doUnregister();
             clearFinalizedFlag(sessionId);
           }
         });

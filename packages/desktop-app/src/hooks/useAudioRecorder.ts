@@ -46,6 +46,7 @@ export interface VoiceEvent {
     | 'llm_start'
     | 'llm_chunk'
     | 'llm_end'
+    | 'speak_text'
     | 'reasoning_text'
     | 'tts_start'
     | 'tts_end'
@@ -690,6 +691,21 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             if (msg.text) {
               const chunkText = msg.text;
               setLlmResponse(prev => (prev ? `${prev}${chunkText}` : chunkText));
+            }
+            break;
+
+          case 'speak_text':
+            // 1:1 sync: dispatch avatar event to show text being spoken
+            if (msg.text && sessionId) {
+              window.dispatchEvent(
+                new CustomEvent(`aglit-session-event-${sessionId}`, {
+                  detail: {
+                    type: 'avatar_action',
+                    action: 'speak_text',
+                    text: msg.text,
+                  },
+                })
+              );
             }
             break;
 

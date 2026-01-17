@@ -8,7 +8,7 @@ class FakeAgentManagementService {
     content: [{ type: 'text', text: 'Approved tool: Demo' }],
     isError: false,
   });
-  getAgent = jest.fn().mockResolvedValue(null);
+  getAgent = jest.fn().mockResolvedValue({ name: 'Lucas', wakeWords: ['Lucas'] });
 }
 
 class FakePausedToolService {
@@ -42,14 +42,12 @@ describe('VoiceIntentHandler fallback', () => {
       .mockImplementation(async () => Promise.reject(new Error('LLM timeout')));
 
     // Stub approvals tool to avoid hitting real services
-    const approvalsSpy = jest
-      .spyOn(ApprovalsTool.prototype, 'execute')
-      .mockResolvedValue({
-        isError: false,
-        content: [{ type: 'text', text: 'Approved tool: Demo' }],
-      } as any);
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Approved tool: Demo' }],
+    } as any);
 
-    const result = await handler.classifyIntent("that's approval", 'session-1', 'agent-1', {
+    const result = await handler.classifyIntent('Lucas, that is approval', 'session-1', 'agent-1', {
       execute: true,
     });
 
@@ -64,15 +62,13 @@ describe('VoiceIntentHandler fallback', () => {
     const pausedService = new FakePausedToolService();
     const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
 
-    const approvalsSpy = jest
-      .spyOn(ApprovalsTool.prototype, 'execute')
-      .mockResolvedValue({
-        isError: false,
-        content: [{ type: 'text', text: 'Rejected tool: Demo' }],
-      } as any);
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Rejected tool: Demo' }],
+    } as any);
 
     const result = await handler.classifyIntent(
-      'No, I want you to use the actual image',
+      'No, I want you to use the actual image, Lucas',
       'session-1',
       'agent-1',
       { execute: true }
@@ -104,5 +100,64 @@ describe('VoiceIntentHandler fallback', () => {
     expect(result.intent).toBe('clarify');
     expect(result.handled).toBe(true);
     expect(result.spokenResponse).toBeTruthy();
+  });
+
+  it('does not auto-approve when LLM returns approval for unrelated speech', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    jest.spyOn(handler as any, 'classifyWithLLMInternal').mockResolvedValue({
+      intent: 'reject',
+      confidence: 'high',
+      handled: false,
+      transcription: 'just chill, certainly',
+    });
+
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute');
+
+    const result = await handler.classifyIntent(
+      'Just chill, certainly, Lucas',
+      'session-1',
+      'agent-1',
+      { execute: true }
+    );
+
+    expect(approvalsSpy).not.toHaveBeenCalled();
+    expect(result.intent).toBe('clarify');
+  });
+
+  it('requires wake word for approvals', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute');
+
+    const result = await handler.classifyIntent('approve', 'session-1', 'agent-1', {
+      execute: true,
+    });
+
+    expect(approvalsSpy).not.toHaveBeenCalled();
+    expect(result.intent).toBe('clarify');
+  });
+
+  it('allows approvals when wake word appears later', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Approved tool: Demo' }],
+    } as any);
+
+    const result = await handler.classifyIntent('I approve this, Lucas', 'session-1', 'agent-1', {
+      execute: true,
+    });
+
+    expect(approvalsSpy).toHaveBeenCalled();
+    expect(result.intent).toBe('approve');
+    expect(result.wakeWordDetected).toBe(true);
   });
 });

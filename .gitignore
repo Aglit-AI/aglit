@@ -22,6 +22,7 @@ packages/desktop-app/shared/desktop-app-profiles.js.map
 dist-test
 out
 *.log
+.aglit-ai/
 # Environment files with secrets (root level)
 # NOTE: .env.shared is NOT ignored - it contains only public constants
 .env.development
@@ -174,6 +175,8 @@ packages/types/src/generated/
 
 # Playwright browser staging (bundled during build, not source code)
 packages/desktop-app/resources/playwright-browsers/
+
+# Kokoro MLX models are tracked via Git LFS (not ignored)
 
 # CDK Terraform outputs
 cdktf.out/

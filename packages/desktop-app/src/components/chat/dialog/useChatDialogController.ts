@@ -2311,29 +2311,21 @@ export function useChatDialogController({
             ? ensureDate(normalized.pausedAction.updatedAt)
             : undefined,
         };
-        if (sessionEndedRef.current) {
-          if (ENABLE_SESSION_DEBUG_LOGS) {
-            sessionDebugLog(() => [
-              '⏭️ [ChatDialogController] Skipping restore of pending approval because session already ended',
-              {
-                actionId: restoredAction.id,
-                sessionId: normalized.id,
-              },
-            ]);
-          }
-        } else {
-          setPendingToolApproval(restoredAction);
-          if (ENABLE_SESSION_DEBUG_LOGS) {
-            sessionDebugLog(() => [
-              '🔄 [ChatDialogController] Restored pending tool approval from server:',
-              {
-                actionId: restoredAction.id,
-                toolName: restoredAction.tool?.name,
-                status: restoredAction.status,
-                sessionId: normalized.id,
-              },
-            ]);
-          }
+        // Reset sessionEndedRef - if we have a pending approval from the server,
+        // the session is clearly not ended; a stale sessionEndedRef from a previous
+        // interaction or race condition should not block the approval dialog
+        sessionEndedRef.current = false;
+        setPendingToolApproval(restoredAction);
+        if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog(() => [
+            '🔄 [ChatDialogController] Restored pending tool approval from server:',
+            {
+              actionId: restoredAction.id,
+              toolName: restoredAction.tool?.name,
+              status: restoredAction.status,
+              sessionId: normalized.id,
+            },
+          ]);
         }
       }
 
@@ -2636,7 +2628,9 @@ export function useChatDialogController({
           // Use batch hydration instead of individual ingestEvent calls
           // This is much faster for large sessions (e.g., 312 events -> 1 state update vs 312)
           if (sortedEvents.length > 0) {
-            useLiveStreamStore.getState().hydrateStreams(targetSessionId, sortedEvents, targetAgentId);
+            useLiveStreamStore
+              .getState()
+              .hydrateStreams(targetSessionId, sortedEvents, targetAgentId);
           }
           hydrationSucceeded = true;
         }
@@ -2914,6 +2908,10 @@ export function useChatDialogController({
 
       sessionIdRef.current = newSessionId;
       setSessionId(newSessionId);
+
+      // Clear any stale cached conversation data for this session ID
+      // (warm sessions may reuse IDs, so the store might have old data)
+      useSessionConversationStore.getState().clearConversation(newSessionId);
 
       const baseSession: SessionConversation = {
         id: newSessionId,
@@ -3301,7 +3299,9 @@ export function useChatDialogController({
 
     // Check cross-window store first - it may have been pre-populated by the main window
     // This avoids duplicate API calls when opening sessions from recent conversations
-    const sharedConversation = useSessionConversationStore.getState().getConversation(targetSessionId);
+    const sharedConversation = useSessionConversationStore
+      .getState()
+      .getConversation(targetSessionId);
     if (sharedConversation && (sharedConversation.messages?.length ?? 0) > 0) {
       hydratedSessionsRef.current.add(targetSessionId);
       initializeSessionFromConversation(sharedConversation, { fromServer: true });

@@ -200,7 +200,7 @@ describeVoiceSuite('Voice Transcription E2E', () => {
   // SERVER PRIMING TESTS
   // ============================================================
   describe('Server Priming', () => {
-    it('should prime the Moonshine server on first call (model loading)', async () => {
+    it('should prime the Whisper server on first call (model loading)', async () => {
       if (!debugDirExists) {
         console.log('Skipping: no debug directory');
         return;
@@ -529,7 +529,9 @@ describe('Voice WebSocket Service - Silence Trimming', () => {
     const content = fs.readFileSync(voiceSttPath, 'utf-8');
 
     // Check that the VAD config uses 0.003 as the default threshold.
-    expect(content).toMatch(/silenceThreshold:\s*Number\(process\.env\.AGLIT_VAD_SILENCE_THRESHOLD\)\s*\|\|\s*0\.003/);
+    expect(content).toMatch(
+      /silenceThreshold:\s*Number\(process\.env\.AGLIT_VAD_SILENCE_THRESHOLD\)\s*\|\|\s*0\.003/
+    );
   });
 
   it('should correctly identify speech vs silence based on energy', () => {

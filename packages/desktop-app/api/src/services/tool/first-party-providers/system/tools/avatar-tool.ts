@@ -30,7 +30,7 @@ interface UserInfoVariables {
   email?: string;
   timezone?: string;
   locale?: string;
-  frontMostApp?: string;
+  frontMostApps?: string;
   currentTime?: string;
 }
 
@@ -104,9 +104,9 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
   try {
     if (container.isRegistered(DesktopService)) {
       const desktopService = container.resolve(DesktopService);
-      const frontMostApp = await resolveFrontmostApp(desktopService);
-      if (frontMostApp) {
-        vars.frontMostApp = frontMostApp;
+      const frontMostApps = await resolveFrontmostApp(desktopService);
+      if (frontMostApps) {
+        vars.frontMostApps = frontMostApps;
       }
     }
   } catch {
@@ -150,10 +150,15 @@ const resolveFrontmostApp = async (desktopService: DesktopService): Promise<stri
     return null;
   }
 
-  let frontmost = windows.find(win => win.isFrontmost) ?? windows[0];
+  const ordered = [...windows].sort((a, b) => {
+    const aOrder = a.zOrderIndex ?? 999;
+    const bOrder = b.zOrderIndex ?? 999;
+    return aOrder - bOrder;
+  });
+  let frontmost = ordered[0] ?? null;
 
   if (frontmost?.appId && isLikelyWindowedOverlay(frontmost)) {
-    const fallback = windows.find(win => win.appId && win.appId.toLowerCase() !== AGLIT_APP_ID);
+    const fallback = ordered.find(win => win.appId && win.appId.toLowerCase() !== AGLIT_APP_ID);
     if (fallback) {
       frontmost = fallback;
     }
@@ -176,7 +181,7 @@ const resolveFrontmostApp = async (desktopService: DesktopService): Promise<stri
  * - email - Email
  * - timezone - Timezone
  * - locale - Locale
- * - frontMostApp - Frontmost app
+ * - frontMostApps - Frontmost windows (up to 5)
  * - currentTime - Local time (hour:minute)
  *
  * If a variable doesn't exist and no fallback is provided, it's removed from the text.
@@ -276,6 +281,7 @@ import {
   TTSEmotion,
   TTSPhoneme,
 } from './kokoro-bridge';
+import { generateSpeechWithSentenceSplitting } from '../../../../voice/voice-tts-service';
 import {
   speakWithCustomEndpoint,
   findCustomEndpoint,
@@ -408,6 +414,8 @@ interface AvatarToolArgs {
   voice?: string;
   speed?: number;
   use_cached?: boolean;
+  /** Force file-based TTS even if voice session is active (for UI-initiated calls like intro phrases) */
+  force_file?: boolean;
   /** Optional custom output path for pre-caching audio (internal use) */
   output_path?: string;
   /** Follow-up suggestions to show after speaking (1-3 contextual prompts) */
@@ -482,6 +490,7 @@ export class AvatarTool extends BaseTool {
         voice: explicitVoice,
         speed,
         use_cached,
+        force_file,
         output_path,
         suggestions,
         avatarId,
@@ -694,8 +703,10 @@ export class AvatarTool extends BaseTool {
       }
 
       // Emit avatar action event to UI
+      // Skip early emit for speak with force_file - it has its own handling after TTS generation
       const sessionId = context?.sessionId;
-      if (sessionId) {
+      const skipEarlyEmit = action === 'speak' && force_file;
+      if (sessionId && !skipEarlyEmit) {
         const event = {
           type: 'avatar_action' as const,
           payload: {
@@ -834,10 +845,13 @@ export class AvatarTool extends BaseTool {
           const hasVoiceSession = voiceSessionId
             ? voiceWebSocketService.hasVoiceSession(voiceSessionId)
             : false;
-          const canStreamTTS = !output_path && Boolean(voiceSessionId && hasVoiceSession);
+          // Don't stream if force_file is set (UI-initiated calls like intro phrases need file-based TTS)
+          const canStreamTTS =
+            !output_path && !force_file && Boolean(voiceSessionId && hasVoiceSession);
           console.log('[AvatarTool] TTS check:', {
             sessionId: voiceSessionId,
             output_path: !!output_path,
+            force_file: !!force_file,
             hasVoiceSession,
             canStreamTTS,
           });
@@ -938,24 +952,45 @@ export class AvatarTool extends BaseTool {
                 animations: animations.length > 0 ? animations : undefined,
               };
             } else if (!ttsResult) {
-              // Non-voice session: generate audio file directly
-              const kokoroResult = await speak({
-                text: processedText,
-                voice: ttsVoice,
-                lang: ttsLang,
-                speed: ttsSpeed,
-                outputPath,
+              // Non-voice session: generate audio file with sentence splitting for lower latency
+              // Send text immediately to dialog so UI shows it before TTS generation completes
+              const displayTextEarly = stripNamespaceMarkers(processedText);
+              console.log('[AvatarTool] 📝 Sending early text:', {
+                voiceSessionId,
+                hasVoiceSession: voiceSessionId
+                  ? voiceWebSocketService.hasVoiceSession(voiceSessionId)
+                  : false,
+                textPreview: displayTextEarly.slice(0, 50),
               });
-
-              if (kokoroResult.error) {
-                console.error('[AvatarTool] ❌ Kokoro TTS error:', kokoroResult.error);
-                return this.createErrorResult(kokoroResult.error, { windowId: 'system' });
+              if (voiceSessionId) {
+                const sent = voiceWebSocketService.sendTextToDialog(
+                  voiceSessionId,
+                  displayTextEarly
+                );
+                console.log('[AvatarTool] 📝 Early text sent:', sent);
               }
+
+              // Use sentence-splitting TTS for pipelined generation (reduces total time)
+              const splitResult = await generateSpeechWithSentenceSplitting(
+                processedText,
+                outputPath,
+                {
+                  voice: ttsVoice || 'am_adam:0.5+af_nicole:0.5',
+                  speed: ttsSpeed || 1.2,
+                  lang: ttsLang || 'en-us',
+                }
+              );
+
+              if (splitResult.error) {
+                console.error('[AvatarTool] ❌ Sentence-split TTS error:', splitResult.error);
+                return this.createErrorResult(splitResult.error, { windowId: 'system' });
+              }
+
+              // Parse animations from original text
+              const animations = parseActionMarkers(processedText);
               ttsResult = {
-                path: kokoroResult.outputPath,
-                animations: kokoroResult.animations,
-                emotions: kokoroResult.emotions,
-                phonemes: kokoroResult.phonemes,
+                path: outputPath,
+                animations: animations.length > 0 ? animations : undefined,
               };
             }
           }
@@ -980,7 +1015,8 @@ export class AvatarTool extends BaseTool {
             resultData.audioPath = audioPath;
             // Emit speak event with audioPath for non-streaming TTS so client can play it
             // This is important for smart summons where voice WebSocket isn't connected yet
-            if (sessionId && audioPath) {
+            // Skip when force_file is set - the UI caller handles audio directly from the result
+            if (sessionId && audioPath && !force_file) {
               console.log(
                 '[AvatarTool] 📢 Emitting speak event with audioPath for non-streaming TTS'
               );

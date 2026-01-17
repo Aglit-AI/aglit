@@ -4,6 +4,7 @@ export type AvatarAction =
   | 'emotion'
   | 'animation'
   | 'speak'
+  | 'speak_text' // Early text update - shows text before TTS completes
   | 'look_at'
   | 'custom'
   | 'set_background'

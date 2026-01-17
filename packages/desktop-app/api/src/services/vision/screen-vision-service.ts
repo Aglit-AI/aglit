@@ -9,6 +9,7 @@ import { promisify } from 'util';
 import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
+import { perfLog } from '../../utils/perf-log';
 import { ensureVisionRuntimeInstall } from './vision-runtime-manager';
 
 /**
@@ -105,7 +106,7 @@ export class ScreenVisionService {
 
     const cached = this.cache.get(hash);
     if (cached) {
-      console.log(`[Perf] Vision cache hit for hash ${hash.substring(0, 8)}`);
+      perfLog(`[Perf] Vision cache hit for hash ${hash.substring(0, 8)}`);
       // Deep clone to avoid mutating cache
       const payload: ScreenVisionPayload = JSON.parse(JSON.stringify(cached));
       // Rescale to original coordinates if image was downscaled
@@ -122,7 +123,7 @@ export class ScreenVisionService {
       imagePath: sourceImagePath,
       outputDir: params.outputDir,
     });
-    console.log(`[Perf] Vision detector took ${(performance.now() - detectorStart).toFixed(2)}ms`);
+    perfLog(`[Perf] Vision detector took ${(performance.now() - detectorStart).toFixed(2)}ms`);
 
     // Cache the raw (unscaled) payload for the resized image
     this.cache.set(hash, JSON.parse(JSON.stringify(detectorPayload)));
@@ -258,10 +259,10 @@ export class ScreenVisionService {
       return null;
     });
     if (workerPayload) {
-      console.log('[Perf] Used persistent vision worker');
+      perfLog('[Perf] Used persistent vision worker');
       return workerPayload;
     }
-    console.log('[Perf] Falling back to CLI vision execution (slow)');
+    perfLog('[Perf] Falling back to CLI vision execution (slow)');
 
     const scriptOverride = process.env.AGLIT_VISION_SCRIPT;
     let scriptPath: string;
@@ -435,7 +436,7 @@ export class ScreenVisionService {
     const child = spawn(pythonExec, [scriptPath, '--server', ...modelArgs], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    console.log(
+    perfLog(
       `[Perf] Vision worker spawn call took ${(performance.now() - spawnStart).toFixed(0)}ms`
     );
 
@@ -470,7 +471,7 @@ export class ScreenVisionService {
           if (parsed.status === 'ready') {
             clearTimeout(readyTimeout);
             rl.off('line', onLine);
-            console.log(
+            perfLog(
               `[Perf] Vision worker cold start (model load) took ${(performance.now() - workerStartTime).toFixed(0)}ms`
             );
             resolve();
@@ -601,7 +602,7 @@ export class ScreenVisionService {
 
       worker.process.stdin.write(`${JSON.stringify(request)}\n`);
       const result = await promise;
-      console.log(
+      perfLog(
         `[Perf] Vision worker inference took ${(performance.now() - requestStart).toFixed(0)}ms`
       );
       return result;

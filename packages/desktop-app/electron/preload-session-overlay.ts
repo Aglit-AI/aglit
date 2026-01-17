@@ -21,6 +21,7 @@ interface SessionOverlayState {
   skipIntroPhrase?: boolean; // Skip playing intro phrase on load
   summonMessage?: string; // Wake word message to dispatch immediately
   wakeWordDetected?: boolean; // Wake word trigger flag for UI affordances
+  wakeWords?: string[]; // Wake words for voice activation
 }
 
 interface SessionEvent {

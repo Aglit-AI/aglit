@@ -6,6 +6,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DesktopWindow } from '../../desktop/types';
 import * as appMemoryService from '../../../../memory/app-memory-service';
+import { perfLog } from '../../../../../utils/perf-log';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -58,7 +59,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const perfStart = Date.now();
-    console.log('[PERF] open_app: Starting execution');
+    perfLog('[PERF] open_app: Starting execution');
 
     try {
       this.validateArgs(rawArgs);
@@ -80,7 +81,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
           activate: activateApp,
           timeoutMs,
         });
-        console.log(`[PERF] open_app: Automation completed in ${Date.now() - automationStart}ms`);
+        perfLog(`[PERF] open_app: Automation completed in ${Date.now() - automationStart}ms`);
       } catch (automationError) {
         console.warn(
           '[DesktopOpenApplicationTool] Automation launch attempt failed:',
@@ -101,10 +102,10 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
           message: automationResult.message ?? undefined,
           context,
         });
-        console.log(
+        perfLog(
           `[PERF] open_app: buildSuccessResponse completed in ${Date.now() - responseStart}ms`
         );
-        console.log(`[PERF] open_app: Total execution time: ${Date.now() - perfStart}ms`);
+        perfLog(`[PERF] open_app: Total execution time: ${Date.now() - perfStart}ms`);
         return result;
       }
 
@@ -202,7 +203,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       waitForLaunch,
       timeoutMs,
     });
-    console.log(
+    perfLog(
       `[PERF] open_app: Fallback window polling completed in ${Date.now() - pollStart}ms (found ${pollResult.windows.length} windows)`
     );
 
@@ -229,7 +230,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         appId: resolvedBundleId,
         appName: resolvedAppName ?? identifier,
       });
-      console.log(
+      perfLog(
         `[PERF] open_app: isFrontmostProcess check took ${Date.now() - frontmostStart}ms (frontmost: ${frontmost})`
       );
     }
@@ -246,7 +247,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         automationMessage ?? (pollResult.timedOut ? 'Application launch timed out' : undefined),
       cachedWindows,
     });
-    console.log(
+    perfLog(
       `[PERF] open_app: buildSuccessResponse (fallback path) took ${Date.now() - responseStart}ms`
     );
 
@@ -264,12 +265,10 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     if (context?.agentId && context?.sessionId && resolvedBundleId) {
       const streamStart = Date.now();
       try {
-        const { LiveStreamControllerService } = await import(
-          '../../../../live-stream/live-stream-controller-service'
-        );
-        const { deriveDesktopStreamId } = await import(
-          '../../../../provider/support/tool-event-service'
-        );
+        const { LiveStreamControllerService } =
+          await import('../../../../live-stream/live-stream-controller-service');
+        const { deriveDesktopStreamId } =
+          await import('../../../../provider/support/tool-event-service');
         const { container } = await import('tsyringe');
 
         const streamControllerService = container.resolve(LiveStreamControllerService);
@@ -282,7 +281,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         } else {
           const windowsStart = Date.now();
           windows = await this.desktopService.getWindows(resolvedBundleId);
-          console.log(
+          perfLog(
             `[PERF] open_app: getWindows completed in ${Date.now() - windowsStart}ms (found ${windows.length} windows)`
           );
         }
@@ -350,9 +349,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         });
 
         await Promise.all(annotationTasks);
-        console.log(
-          `[PERF] open_app: Stream annotation completed in ${Date.now() - streamStart}ms`
-        );
+        perfLog(`[PERF] open_app: Stream annotation completed in ${Date.now() - streamStart}ms`);
       } catch (error: any) {
         console.warn(
           `⚠️ [DesktopOpenApplication] Failed to annotate live stream:`,
@@ -387,7 +384,7 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
           appName: identifier,
           format: 'webp',
         });
-        console.log(
+        perfLog(
           `[PERF] open_app: Screenshot capture completed in ${Date.now() - screenshotStart}ms`
         );
       } catch (error) {

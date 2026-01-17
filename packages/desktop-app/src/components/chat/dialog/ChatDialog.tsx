@@ -38,6 +38,7 @@ import { usePageStore } from '../../../stores/pageStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { useVoiceServiceStore } from '../../../stores/voiceServiceStore';
 import {
   registerApprovalHandlers,
   registerTTSPlayer,
@@ -441,6 +442,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     skipAutoOverlay = false,
     skipIntroPhrase = false,
     summonMessage,
+    wakeWords: wakeWordsProp,
     onModeChange,
     initialActiveStreamId = null,
   } = props;
@@ -509,6 +511,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Only enable voice mode when explicitly opened in voice mode
   // Don't auto-enable based on session's stored voiceMode - that's just for persistence
   const [isVoiceMode, setIsVoiceMode] = useState(() => mode === 'voice');
+  // Guard to prevent rapid voice mode toggles from causing race conditions
+  const voiceModeTransitioningRef = useRef(false);
   // Track mic mute state - when muted, stays in avatar mode but doesn't send audio
   const [isMicMuted, setIsMicMuted] = useState(false);
   const [autoApproveTools, setAutoApproveTools] = useState(false);
@@ -1050,8 +1054,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!voiceSessionId || sessionId) {
       return;
     }
+    if (voiceSessionId === fallbackVoiceSessionId) {
+      return;
+    }
     syncSessionId(voiceSessionId);
-  }, [isVoiceMode, sessionId, syncSessionId, voiceSessionId]);
+  }, [isVoiceMode, sessionId, syncSessionId, voiceSessionId, fallbackVoiceSessionId]);
 
   // Selected audio input device for voice recording
   const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState<string | undefined>(
@@ -1061,6 +1068,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setSelectedAudioDeviceId(deviceId);
     storeAudioDevice(deviceId);
   }, []);
+
+  // Resolve wake words: prefer prop (from overlay init) over agent config
+  const resolvedWakeWords = wakeWordsProp ?? agent?.wakeWords;
 
   const {
     recordingState,
@@ -1088,7 +1098,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     disabled: !windowed && hasElectronOverlay,
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
     serverLoop: voiceServerLoopEnabled,
-    wakeWords: agent?.wakeWords, // Wake words from agent config for voice activation
+    wakeWords: resolvedWakeWords, // Prefer prop (from overlay init) over agent config
     onTranscription: text => {
       const trimmed = text.trim();
       // Ignore empty or very short transcriptions (likely noise/silence)
@@ -1547,8 +1557,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!onSessionIdChange) {
       return;
     }
-    onSessionIdChange(currentSession?.id ?? null);
-  }, [currentSession?.id, onSessionIdChange]);
+    onSessionIdChange(currentSession?.id ?? sessionId ?? null);
+  }, [currentSession?.id, onSessionIdChange, sessionId]);
 
   useEffect(() => {
     autoSpeakQueueRef.current = [];
@@ -1684,7 +1694,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           setIsVoiceMode(false);
         });
         // Update mode in Electron state so WakeWordSummonListener knows overlay is in voice mode
-        const overlayAPI = (window as { avatarOverlayAPI?: { updateMode?: (mode: 'voice' | 'text') => Promise<{ success: boolean }> } }).avatarOverlayAPI;
+        const overlayAPI = (
+          window as {
+            avatarOverlayAPI?: {
+              updateMode?: (mode: 'voice' | 'text') => Promise<{ success: boolean }>;
+            };
+          }
+        ).avatarOverlayAPI;
         overlayAPI?.updateMode?.('voice');
       } else if (!isWebSocketConnected) {
         // Main window or recording already active: just connect WS
@@ -1697,7 +1713,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
       // Update mode in Electron state so WakeWordSummonListener can resume capture
       if (windowed) {
-        const overlayAPI = (window as { avatarOverlayAPI?: { updateMode?: (mode: 'voice' | 'text') => Promise<{ success: boolean }> } }).avatarOverlayAPI;
+        const overlayAPI = (
+          window as {
+            avatarOverlayAPI?: {
+              updateMode?: (mode: 'voice' | 'text') => Promise<{ success: boolean }>;
+            };
+          }
+        ).avatarOverlayAPI;
         overlayAPI?.updateMode?.('text');
       }
       // Hydrate session to load messages that were created during voice mode
@@ -1815,10 +1837,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const collapsedReasoningItems = useMemo(
     () =>
-      collapseAssistantTimelineItems(
-        timelineItems,
-        sessionForReasoningItems?.toolExecutions ?? []
-      ),
+      collapseAssistantTimelineItems(timelineItems, sessionForReasoningItems?.toolExecutions ?? []),
     [timelineItems, sessionForReasoningItems?.toolExecutions]
   );
 
@@ -2384,13 +2403,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       if (isVoiceMode && voiceServerLoopEnabled) {
-        if (isWebSocketConnected) {
+        // Wait for WebSocket to connect (up to 2 seconds) before falling back to HTTP
+        // This ensures filler phrases are spoken via startServerSideInvocation
+        const waitForWsConnection = async (): Promise<boolean> => {
+          const maxWaitMs = 2000;
+          const pollIntervalMs = 100;
+          const startTime = Date.now();
+          while (Date.now() - startTime < maxWaitMs) {
+            if (useVoiceServiceStore.getState().connectionState === 'connected') {
+              return true;
+            }
+            await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
+          }
+          return false;
+        };
+
+        const wsConnected = isWebSocketConnected || (await waitForWsConnection());
+        if (wsConnected) {
           // Voice server loop: use WebSocket path which triggers startServerSideInvocation
           // This plays filler phrases and handles TTS streaming properly
+          console.log('[ChatDialog] Summon: WebSocket connected, using WS path for filler phrases');
           void sendUserText(trimmed, { source: 'summon-prop' });
           return;
         }
-        console.warn('[ChatDialog] Summon fallback: WebSocket not connected, using HTTP');
+        console.warn('[ChatDialog] Summon fallback: WebSocket not connected after 2s, using HTTP');
       }
       {
         // HTTP path (text mode or voice server loop disabled)
@@ -2849,12 +2885,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
+    // Prevent rapid toggles from causing race conditions
+    if (voiceModeTransitioningRef.current) {
+      return;
+    }
+
     if (!agentId || agentId.trim().length === 0) {
       console.error('❌ [startVoiceSession] Cannot start voice chat - no agentId');
       showError('Cannot start voice chat: No agent selected');
       return;
     }
 
+    voiceModeTransitioningRef.current = true;
     try {
       const ensuredSessionId = await ensureSessionForVoice();
       if (!ensuredSessionId) {
@@ -2877,6 +2919,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       console.error('❌ Failed to start live chat:', error);
       showError(`Failed to start live chat: ${error}`);
       setIsVoiceMode(false);
+    } finally {
+      voiceModeTransitioningRef.current = false;
     }
   }, [
     agentId,
@@ -2891,6 +2935,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
 
   const stopVoiceSession = useCallback(async () => {
+    // Prevent rapid toggles from causing race conditions
+    if (voiceModeTransitioningRef.current) {
+      return;
+    }
+
+    voiceModeTransitioningRef.current = true;
     try {
       if (recordingState === 'recording' || recordingState === 'connecting') {
         await stopRecording();
@@ -2909,6 +2959,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       console.error('❌ Failed to stop live chat:', error);
       setIsVoiceMode(false);
     } finally {
+      voiceModeTransitioningRef.current = false;
       setIdle();
     }
   }, [

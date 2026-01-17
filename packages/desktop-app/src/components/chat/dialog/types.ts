@@ -108,6 +108,11 @@ export type ChatDialogProps = {
    * Used by remote chat to persist the default mode preference.
    */
   onModeChange?: (mode: ChatUIMode) => void;
+  /**
+   * Wake words for voice activation.
+   * Passed from overlay init to ensure wake words are available immediately.
+   */
+  wakeWords?: string[];
 };
 
 export type ChatAgentSummary = {

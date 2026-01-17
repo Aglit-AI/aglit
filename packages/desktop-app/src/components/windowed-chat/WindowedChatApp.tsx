@@ -20,7 +20,7 @@ import type { ChatUIMode } from '../chat/dialog/types';
 interface WindowedChatAPI {
   exit: () => void;
   minimize: () => void;
-  updateSession: (agentId: string, sessionId: string) => Promise<{ success: boolean }>;
+  updateSession: (sessionId: string) => Promise<{ success: boolean }>;
   onInit: (
     callback: (state: {
       agentId: string;
@@ -31,8 +31,10 @@ interface WindowedChatAPI {
       skipIntroPhrase?: boolean;
       summonMessage?: string;
       wakeWordDetected?: boolean;
+      wakeWords?: string[];
     }) => void
   ) => () => void;
+  onSessionUpdate: (callback: (sessionId: string) => void) => () => void;
   getState: () => Promise<{
     isActive: boolean;
     agentId: string | null;
@@ -43,6 +45,7 @@ interface WindowedChatAPI {
     skipIntroPhrase?: boolean;
     summonMessage?: string;
     wakeWordDetected?: boolean;
+    wakeWords?: string[];
   }>;
 }
 
@@ -58,11 +61,14 @@ export function WindowedChatApp() {
   const [mode, setMode] = useState<ChatUIMode>('voice');
   const [modeInitialized, setModeInitialized] = useState(false); // Track if mode came from onInit
   const modeInitializedRef = useRef(false);
+  const agentIdRef = useRef<string | null>(null);
+  const initReceivedRef = useRef(false);
   const [examplePhraseTagFilter, setExamplePhraseTagFilter] = useState<
     string | string[] | undefined
   >();
   const [skipIntroPhrase, setSkipIntroPhrase] = useState(false);
   const [summonMessage, setSummonMessage] = useState<string | undefined>();
+  const [wakeWords, setWakeWords] = useState<string[] | undefined>();
   const sessionIdGeneratedRef = useRef(false); // Track if we've already generated a session ID
   const [initCounter, setInitCounter] = useState(0); // Counter to force ChatDialog remount on every init
 
@@ -86,10 +92,18 @@ export function WindowedChatApp() {
   const handleSessionIdChange = useCallback(
     (newSessionId: string | null) => {
       console.log('[WindowedChat] Session ID changed:', newSessionId);
+      if (!newSessionId) {
+        setSessionId(null);
+        return;
+      }
+      if (agentId && newSessionId === agentId) {
+        console.warn('[WindowedChat] Ignoring invalid sessionId equal to agentId');
+        return;
+      }
       setSessionId(newSessionId);
       if (agentId && newSessionId) {
         getWindowedChatAPI()
-          ?.updateSession(agentId, newSessionId)
+          ?.updateSession(newSessionId)
           .catch(err => {
             console.warn('[WindowedChat] Failed to update session ID in main process:', err);
           });
@@ -98,6 +112,10 @@ export function WindowedChatApp() {
     [agentId]
   );
 
+  useEffect(() => {
+    agentIdRef.current = agentId;
+  }, [agentId]);
+
   // Initialize and listen for events
   useEffect(() => {
     const api = getWindowedChatAPI();
@@ -105,6 +123,19 @@ export function WindowedChatApp() {
       console.error('[WindowedChat] API not available');
       return;
     }
+
+    // Listen for session ID updates (when clicking a recent chat while pending window is open)
+    const unsubSessionUpdate = api.onSessionUpdate(newSessionId => {
+      console.log('[WindowedChat] onSessionUpdate received:', newSessionId);
+      if (agentIdRef.current && newSessionId === agentIdRef.current) {
+        console.warn('[WindowedChat] Ignoring invalid sessionId from session update');
+        return;
+      }
+      // Update session ID - this triggers ChatDialog to load the existing session
+      setSessionId(newSessionId);
+      // Force remount to ensure ChatDialog reloads with new session
+      setInitCounter(prev => prev + 1);
+    });
 
     // Listen for initial state
     const unsubInit = api.onInit(state => {
@@ -120,6 +151,7 @@ export function WindowedChatApp() {
       sessionIdGeneratedRef.current = false;
       modeInitializedRef.current = false;
       setModeInitialized(false);
+      initReceivedRef.current = true;
 
       // Always increment counter to force ChatDialog remount on every init
       // This ensures fresh state when window is reused from preload pool
@@ -137,7 +169,7 @@ export function WindowedChatApp() {
           '[WindowedChat] Generated temporary session ID for summon (onInit):',
           effectiveSessionId
         );
-        api.updateSession(state.agentId, effectiveSessionId).catch(console.warn);
+        api.updateSession(effectiveSessionId).catch(console.warn);
       }
 
       // Always set sessionId - if null, start fresh (don't retain old session from preloaded window)
@@ -153,6 +185,7 @@ export function WindowedChatApp() {
       setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       setSkipIntroPhrase(state.skipIntroPhrase ?? false);
       setSummonMessage(state.summonMessage);
+      setWakeWords(state.wakeWords);
     });
 
     // Get initial state as a fallback
@@ -161,6 +194,9 @@ export function WindowedChatApp() {
     // Therefore, only use getState values if they haven't been set by onInit.
     // onInit always has the correct values for THIS window.
     api.getState().then(state => {
+      if (initReceivedRef.current) {
+        return;
+      }
       console.log('[WindowedChat] getState received:', {
         agentId: state.agentId,
         sessionId: state.sessionId,
@@ -201,7 +237,7 @@ export function WindowedChatApp() {
             '[WindowedChat] Generated temporary session ID for summon (getState):',
             effectiveSessionId
           );
-          api.updateSession(state.agentId, effectiveSessionId).catch(console.warn);
+          api.updateSession(effectiveSessionId).catch(console.warn);
         }
         return effectiveSessionId ?? null;
       });
@@ -234,6 +270,7 @@ export function WindowedChatApp() {
 
     return () => {
       unsubInit();
+      unsubSessionUpdate();
     };
   }, []);
 
@@ -281,6 +318,7 @@ export function WindowedChatApp() {
         examplePhraseTagFilter={examplePhraseTagFilter}
         skipIntroPhrase={skipIntroPhrase}
         summonMessage={summonMessage}
+        wakeWords={wakeWords}
         onSessionIdChange={handleSessionIdChange}
       />
     </div>

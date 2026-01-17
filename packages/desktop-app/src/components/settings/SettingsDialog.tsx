@@ -1124,7 +1124,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-slate-100">Speech Recognition</p>
-                        <p className="text-[11px] text-slate-400 truncate">Moonshine</p>
+                        <p className="text-[11px] text-slate-400 truncate">Whisper</p>
                       </div>
                     </div>
                     <button

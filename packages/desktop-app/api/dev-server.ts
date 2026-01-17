@@ -671,6 +671,13 @@ async function shutdown() {
   if (cachedServices?.taskScheduler) {
     cachedServices.taskScheduler.stop();
   }
+  if (cachedServices?.desktopCapturerService) {
+    try {
+      await cachedServices.desktopCapturerService.shutdown();
+    } catch (error) {
+      console.warn('[HMR Dev] Failed to shutdown WindowRecordingService:', error);
+    }
+  }
   stopLocalSdkServer(localSdkServer?.server ?? null);
   httpServer?.close();
   process.exit(0);

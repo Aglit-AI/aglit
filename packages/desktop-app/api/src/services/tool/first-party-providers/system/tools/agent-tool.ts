@@ -613,21 +613,6 @@ export class AgentTool extends BaseAgentBuilderTool {
 
     // Don't log list operations - they're too frequent
     const agents = await this.agentManagementService!.getAllAgents();
-
-    // Debug: Log root agent example phrases
-    const rootAgent = agents.find(
-      (a: { id: string; examplePhrases?: unknown[] }) => a.id === 'root-agent'
-    );
-    if (rootAgent) {
-      console.log(
-        '[AgentTool] Root agent examplePhrases count:',
-        rootAgent.examplePhrases?.length ?? 0
-      );
-      if (!rootAgent.examplePhrases || rootAgent.examplePhrases.length === 0) {
-        console.warn('[AgentTool] Root agent has no examplePhrases!');
-      }
-    }
-
     const result = { agents, total: agents.length };
 
     return this.createSuccessResult(

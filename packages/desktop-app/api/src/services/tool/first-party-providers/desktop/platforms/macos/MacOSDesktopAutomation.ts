@@ -2,6 +2,7 @@ import * as os from 'os';
 import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
 import { IDesktopAutomation, AutomationMethod } from '../IDesktopAutomation';
+import { perfLog } from '../../../../../../utils/perf-log';
 import {
   AccessibilityTreeRequest,
   AccessibilityTreeResponse,
@@ -842,19 +843,17 @@ end tell`;
       let attempts = 0;
       const maxAttempts = 6;
 
-      console.log('[PERF] MacOSDesktopAutomation: Starting launch verification polling');
+      perfLog('[PERF] MacOSDesktopAutomation: Starting launch verification polling');
       while (Date.now() < deadline && attempts < maxAttempts) {
         const pollStart = Date.now();
         const windows = await this.getWindows(resolvedBundleId);
-        console.log(
+        perfLog(
           `[PERF] MacOSDesktopAutomation: Poll attempt ${attempts + 1}/${maxAttempts} took ${Date.now() - pollStart}ms (found ${windows.length} windows)`
         );
 
         if (windows.length > 0) {
           launchConfirmed = true;
-          console.log(
-            `[PERF] MacOSDesktopAutomation: Launch confirmed after ${attempts + 1} attempts`
-          );
+          perfLog(`[PERF] MacOSDesktopAutomation: Launch confirmed after ${attempts + 1} attempts`);
           break;
         }
 
@@ -864,7 +863,7 @@ end tell`;
       }
 
       if (!launchConfirmed) {
-        console.log(
+        perfLog(
           `[PERF] MacOSDesktopAutomation: Launch verification timed out after ${attempts} attempts`
         );
       }

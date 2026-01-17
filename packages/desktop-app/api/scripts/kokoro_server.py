@@ -477,7 +477,7 @@ kokoro: Optional[Kokoro] = None
 # Keys are voice names (e.g., "af_nicole"), values are numpy arrays
 _voice_embedding_cache: dict[str, any] = {}
 
-DEFAULT_VOICE = 'af_nicole:0.8+am_adam:0.2'
+DEFAULT_VOICE = 'am_adam:0.5+af_nicole:0.5'
 DEFAULT_SPEED = 1.2
 
 
@@ -562,18 +562,32 @@ def get_voice_embedding(voice_spec: str):
     if '+' in voice_spec:
         # Parse blended voice: "voice1:weight1+voice2:weight2"
         parts = voice_spec.split('+')
-        blended = None
+        parsed: list[tuple[str, float]] = []
         for part in parts:
+            name = part
+            weight = 1.0
             if ':' in part:
-                name, weight = part.split(':')
-                emb = get_single_voice_embedding(name)
-                if blended is None:
-                    blended = emb * float(weight)
-                else:
-                    blended = blended + emb * float(weight)
+                name, weight_str = part.split(':', 1)
+                try:
+                    weight = float(weight_str)
+                except ValueError:
+                    log(f"Invalid weight '{weight_str}' in voice spec: {voice_spec}")
+                    weight = 1.0
+            parsed.append((name.strip(), weight))
+
+        total_weight = sum(weight for _, weight in parsed if weight > 0)
+        if total_weight <= 0:
+            log(f"Invalid blended weights for voice spec: {voice_spec}, falling back to equal weights")
+            total_weight = float(len(parsed)) if parsed else 1.0
+
+        blended = None
+        for name, weight in parsed:
+            emb = get_single_voice_embedding(name)
+            normalized_weight = weight / total_weight if total_weight else 1.0
+            if blended is None:
+                blended = emb * normalized_weight
             else:
-                # Single voice without weight - return cached embedding
-                return get_single_voice_embedding(part)
+                blended = blended + emb * normalized_weight
 
         # Cache the blended result
         _voice_embedding_cache[voice_spec] = blended

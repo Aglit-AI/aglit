@@ -226,8 +226,16 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
     lines.push(`  Locale: ${userInfo.locale}`);
   }
 
-  if (userInfo.frontMostApp) {
-    lines.push(`  Frontmost App: ${userInfo.frontMostApp}`);
+  if (userInfo.frontMostApps) {
+    const frontmostLines = userInfo.frontMostApps.split('\n').filter(Boolean);
+    if (frontmostLines.length <= 1) {
+      lines.push(`  Frontmost App: ${userInfo.frontMostApps}`);
+    } else {
+      lines.push('  Frontmost Windows:');
+      frontmostLines.forEach(line => {
+        lines.push(`    ${line}`);
+      });
+    }
   }
 
   if (userInfo.frontMostAppTitle) {
@@ -250,7 +258,9 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
   lines.push('  ${knowledge:timezone} - Timezone');
   lines.push('  ${knowledge:currentTime} - Local time (hour:minute)');
   lines.push('  ${knowledge:locale} - Locale');
-  lines.push('  ${knowledge:frontMostApp} - Frontmost app (includes window title if available)');
+  lines.push(
+    '  ${knowledge:frontMostApps} - Frontmost windows (up to 5, includes window title if available)'
+  );
   lines.push(
     '  ${knowledge:frontMostAppTitle} - Window title only (document name, page title, etc.)'
   );
@@ -376,7 +386,7 @@ export interface UserInfo {
   timezone?: string;
   locale?: string;
   /** Full label with app name, window title (if available), and window ID */
-  frontMostApp?: string;
+  frontMostApps?: string;
   /** Just the window title (document name, page title, etc.) for more specific context */
   frontMostAppTitle?: string;
 }

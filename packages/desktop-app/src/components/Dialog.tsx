@@ -119,37 +119,43 @@ export const Dialog = memo(function Dialog({
 
   const dialogContent = (
     <div
-      className={`fixed inset-0 flex items-center justify-center ${overlayPadding} animate-fade-in-up ${overlayBaseClasses} ${overlayClassName ?? ''}`}
-      style={{ zIndex, top: topOffset ?? 0 }}
+      className={`fixed inset-0 animate-fade-in-up ${overlayBaseClasses} ${overlayClassName ?? ''}`}
+      style={{ zIndex }}
     >
-      {/* Close button floating on backdrop (top right of viewport) */}
-      {showCloseButton && (
-        <button
-          type="button"
-          onClick={onClose}
-          className="fixed top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))] p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50 pointer-events-auto"
-          style={{ zIndex: zIndex + 1 }}
-          aria-label={t('dialogs.closeDialog')}
-        >
-          <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
-        </button>
-      )}
-
+      {/* Inner container for positioning content with topOffset */}
       <div
-        className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''} pointer-events-auto`.trim()}
-        style={{
-          maxHeight: topOffset ? `calc(96vh - ${topOffset})` : '96vh',
-        }}
-        onClick={e => e.stopPropagation()}
+        className={`absolute inset-0 flex items-center justify-center ${overlayPadding}`}
+        style={{ top: topOffset ?? 0 }}
       >
-        {/* Header */}
-        {renderHeader}
+        {/* Close button floating on backdrop (top right of viewport) */}
+        {showCloseButton && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="fixed top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))] p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50 pointer-events-auto"
+            style={{ zIndex: zIndex + 1 }}
+            aria-label={t('dialogs.closeDialog')}
+          >
+            <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
+          </button>
+        )}
 
-        {/* Content */}
         <div
-          className={`overflow-y-auto flex-1 min-h-0 ${contentClassName ?? 'px-4 sm:px-8 py-4 sm:py-6'}`.trim()}
+          className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''} pointer-events-auto`.trim()}
+          style={{
+            maxHeight: topOffset ? `calc(96vh - ${topOffset})` : '96vh',
+          }}
+          onClick={e => e.stopPropagation()}
         >
-          {children}
+          {/* Header */}
+          {renderHeader}
+
+          {/* Content */}
+          <div
+            className={`overflow-y-auto flex-1 min-h-0 ${contentClassName ?? 'px-4 sm:px-8 py-4 sm:py-6'}`.trim()}
+          >
+            {children}
+          </div>
         </div>
       </div>
     </div>

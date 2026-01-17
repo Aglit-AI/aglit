@@ -14,6 +14,7 @@ p1_system:
   description: "Core session/system actions."
   x_aglit_ai_autoexecute:
     - wait
+    - finalize
     - execute_app_js
     - view_app_logs
     - emulate_voice_input

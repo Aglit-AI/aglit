@@ -4,6 +4,35 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 
+private let sckVerbose = ProcessInfo.processInfo.environment["AGLIT_SCK_HELPER_VERBOSE"] == "1"
+private let sckLogPath = ProcessInfo.processInfo.environment["AGLIT_SCK_LOG_PATH"]
+private let sckLogHandle: FileHandle? = {
+    guard let path = sckLogPath, !path.isEmpty else { return nil }
+    let url = URL(fileURLWithPath: path)
+    if !FileManager.default.fileExists(atPath: url.path) {
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+    }
+    guard let handle = try? FileHandle(forWritingTo: url) else { return nil }
+    try? handle.seekToEnd()
+    return handle
+}()
+
+private func sckLog(_ message: String, force: Bool = false) {
+    guard force || sckVerbose else { return }
+    let line = "[ScreenCaptureHelper] \(message)\n"
+    if let data = line.data(using: .utf8) {
+        FileHandle.standardError.write(data)
+        sckLogHandle?.write(data)
+    }
+}
+
+private func sckLogSlow(_ label: String, start: CFAbsoluteTime, thresholdMs: Double = 500) {
+    let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
+    if elapsedMs >= thresholdMs {
+        sckLog("\(label) took \(String(format: "%.0f", elapsedMs))ms", force: true)
+    }
+}
+
 struct CaptureCommand: Decodable {
     enum Target: String, Decodable {
         case window
@@ -458,11 +487,13 @@ final class ScreenCaptureHelper {
            Date().timeIntervalSince(cacheTime) < contentCacheTTL {
             return cached
         }
+        let start = CFAbsoluteTimeGetCurrent()
         // Use excludingDesktopWindows(true) for faster enumeration - skips desktop wallpaper windows
         // onScreenWindowsOnly: false to include minimized windows we may need to capture
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         cachedContent = content
         contentCacheTime = Date()
+        sckLogSlow("SCShareableContent.excludingDesktopWindows", start: start, thresholdMs: 750)
         return content
     }
 
@@ -513,11 +544,13 @@ final class ScreenCaptureHelper {
 
     /// Pre-warm the content cache at startup and start background refresh
     func warmup() async {
+        let start = CFAbsoluteTimeGetCurrent()
         do {
             _ = try await getShareableContent()
         } catch {
             // Ignore warmup errors - will retry on first capture
         }
+        sckLogSlow("Warmup", start: start, thresholdMs: 750)
         startBackgroundRefresh()
     }
 
@@ -583,6 +616,7 @@ final class ScreenCaptureHelper {
 
             switch raw.type {
             case "capture":
+                sckLog("Received capture request \(requestId)")
                 let command = try decoder.decode(CaptureCommand.self, from: data)
                 let payload = try await capture(command: command)
                 let response = CaptureResult(
@@ -595,10 +629,12 @@ final class ScreenCaptureHelper {
                 )
                 try write(response)
             case "release":
+                sckLog("Received release request \(requestId)")
                 let releaseCommand = try decoder.decode(ReleaseCommand.self, from: data)
                 try await releaseStream(command: releaseCommand)
                 try writeAck(requestId: requestId)
             case "list_windows":
+                sckLog("Received list_windows request \(requestId)")
                 let listCommand = try decoder.decode(ListWindowsCommand.self, from: data)
                 let result = try await listWindows(command: listCommand)
                 let response = ListWindowsResult(requestId: requestId, windows: result.windows, appIcons: result.appIcons)
@@ -622,6 +658,7 @@ final class ScreenCaptureHelper {
     }
 
     private func capture(command: CaptureCommand) async throws -> CapturePayload {
+        let start = CFAbsoluteTimeGetCurrent()
         if command.keepAlive == true {
             guard let sessionKey = command.sessionKey, !sessionKey.isEmpty else {
                 throw HelperError.invalidCommand("sessionKey is required when keepAlive is enabled")
@@ -631,7 +668,9 @@ final class ScreenCaptureHelper {
             do {
                 let session = try await getOrCreateStreamSession(key: sessionKey, command: command)
                 let timeout = command.timeoutMs ?? 5000
-                return try await session.nextFrame(timeoutMs: timeout)
+                let payload = try await session.nextFrame(timeoutMs: timeout)
+                sckLogSlow("Stream capture \(command.target)", start: start, thresholdMs: 1000)
+                return payload
             } catch HelperError.missingWindow(_) {
                 // Window not in cache - remove stale session, invalidate cache, retry with fresh content
                 if let staleSession = removeStreamSession(for: sessionKey) {
@@ -640,17 +679,23 @@ final class ScreenCaptureHelper {
                 invalidateContentCache()
                 let session = try await getOrCreateStreamSession(key: sessionKey, command: command)
                 let timeout = command.timeoutMs ?? 5000
-                return try await session.nextFrame(timeoutMs: timeout)
+                let payload = try await session.nextFrame(timeoutMs: timeout)
+                sckLogSlow("Stream capture retry \(command.target)", start: start, thresholdMs: 1000)
+                return payload
             }
         }
 
         // Single frame capture with retry on missing window
         do {
-            return try await singleFrameCapture(command: command)
+            let payload = try await singleFrameCapture(command: command)
+            sckLogSlow("Single capture \(command.target)", start: start, thresholdMs: 1000)
+            return payload
         } catch HelperError.missingWindow(_) {
             // Window not in cache - invalidate and retry once with fresh content
             invalidateContentCache()
-            return try await singleFrameCapture(command: command)
+            let payload = try await singleFrameCapture(command: command)
+            sckLogSlow("Single capture retry \(command.target)", start: start, thresholdMs: 1000)
+            return payload
         }
     }
 
@@ -665,6 +710,7 @@ final class ScreenCaptureHelper {
     }
 
     private func singleFrameCapture(command: CaptureCommand) async throws -> CapturePayload {
+        let start = CFAbsoluteTimeGetCurrent()
         let content = try await getShareableContent()
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = false
@@ -673,14 +719,18 @@ final class ScreenCaptureHelper {
         configuration.showsCursor = true
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
 
+        let filterStart = CFAbsoluteTimeGetCurrent()
         let filterResult = try buildContentFilter(command: command, content: content)
+        sckLogSlow("Build content filter", start: filterStart, thresholdMs: 200)
 
         let timeoutMs = max(500, command.timeoutMs ?? 5000)
         let collector = FrameCollector(timeoutMs: timeoutMs)
         let stream = SCStream(filter: filterResult.filter, configuration: configuration, delegate: nil)
         try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
         let frameTask = Task { try await collector.awaitFirstFrame() }
+        let startCaptureAt = CFAbsoluteTimeGetCurrent()
         try await stream.startCapture()
+        sckLogSlow("SCStream.startCapture", start: startCaptureAt, thresholdMs: 300)
 
         do {
             var payload = try await frameTask.value
@@ -692,6 +742,7 @@ final class ScreenCaptureHelper {
                 height: payload.height,
                 windowStatus: filterResult.windowStatus
             )
+            sckLogSlow("SingleFrameCapture total", start: start, thresholdMs: 1000)
             return payload
         } catch {
             frameTask.cancel()
@@ -710,6 +761,7 @@ final class ScreenCaptureHelper {
     }
 
     private func createStreamSession(key: String, command: CaptureCommand) async throws -> StreamSession {
+        let start = CFAbsoluteTimeGetCurrent()
         let content = try await getShareableContent()
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = false
@@ -724,7 +776,10 @@ final class ScreenCaptureHelper {
         let collector = StreamFrameCollector()
         let stream = SCStream(filter: filterResult.filter, configuration: configuration, delegate: nil)
         try stream.addStreamOutput(collector, type: .screen, sampleHandlerQueue: DispatchQueue.global())
+        let startCaptureAt = CFAbsoluteTimeGetCurrent()
         try await stream.startCapture()
+        sckLogSlow("SCStream.startCapture (stream session)", start: startCaptureAt, thresholdMs: 300)
+        sckLogSlow("Create stream session", start: start, thresholdMs: 1000)
         return StreamSession(key: key, target: command.target, stream: stream, collector: collector, initialWindowStatus: filterResult.windowStatus)
     }
 
@@ -825,9 +880,11 @@ final class ScreenCaptureHelper {
     }
 
     private func listWindows(command: ListWindowsCommand) async throws -> (windows: [WindowInfoPayload], appIcons: [String: String]) {
+        let start = CFAbsoluteTimeGetCurrent()
         let content = try await getShareableContent()
         let includeOffScreen = command.includeOffScreen ?? false
 
+        let windowsStart = CFAbsoluteTimeGetCurrent()
         var uniqueBundleIds = Set<String>()
         let windows = content.windows.compactMap { window -> WindowInfoPayload? in
             // Filter off-screen windows unless requested
@@ -835,19 +892,20 @@ final class ScreenCaptureHelper {
                 return nil
             }
 
-            // Skip windows with no title and no owning application (system windows)
-            let hasTitle = window.title != nil && !window.title!.isEmpty
-            let hasApp = window.owningApplication != nil
-            if !hasTitle && !hasApp {
+            // Collect unique bundle IDs for icon fetching
+            let bundleId = window.owningApplication?.bundleIdentifier ?? ""
+            if !bundleId.isEmpty {
+                uniqueBundleIds.insert(bundleId)
+            }
+            let appName = window.owningApplication?.applicationName ?? ""
+            if bundleId.isEmpty && appName.isEmpty {
                 return nil
             }
 
-            // Collect unique bundle IDs for icon fetching
-            if let bundleId = window.owningApplication?.bundleIdentifier {
-                uniqueBundleIds.insert(bundleId)
-            }
-
             let frame = window.frame
+            if frame.size.width <= 1 || frame.size.height <= 1 {
+                return nil
+            }
             let bounds = WindowInfoPayload.WindowBounds(
                 x: Int(frame.origin.x),
                 y: Int(frame.origin.y),
@@ -858,22 +916,26 @@ final class ScreenCaptureHelper {
             return WindowInfoPayload(
                 windowNumber: window.windowID,
                 title: window.title,
-                appName: window.owningApplication?.applicationName,
-                appBundleId: window.owningApplication?.bundleIdentifier,
+                appName: appName,
+                appBundleId: bundleId,
                 appPid: window.owningApplication?.processID,
                 isOnScreen: window.isOnScreen,
                 bounds: bounds
             )
         }
+        sckLogSlow("list_windows build (count=\(windows.count))", start: windowsStart, thresholdMs: 500)
 
         // Fetch icons for all unique bundle IDs
+        let iconStart = CFAbsoluteTimeGetCurrent()
         var appIcons: [String: String] = [:]
         for bundleId in uniqueBundleIds {
             if let icon = getAppIcon(bundleId: bundleId) {
                 appIcons[bundleId] = icon
             }
         }
+        sckLogSlow("list_windows icons (count=\(appIcons.count))", start: iconStart, thresholdMs: 500)
 
+        sckLogSlow("list_windows (count=\(windows.count))", start: start, thresholdMs: 750)
         return (windows, appIcons)
     }
 
@@ -909,6 +971,7 @@ struct ScreenCaptureHelperMain {
             _ = NSApplication.shared
             NSApp?.setActivationPolicy(.prohibited)
             let helper = ScreenCaptureHelper()
+            sckLog("Helper starting (pid=\(ProcessInfo.processInfo.processIdentifier))", force: true)
             // Pre-warm content cache SYNCHRONOUSLY before accepting commands
             // This ensures SCShareableContent.current completes before Node sends requests,
             // preventing the first capture from timing out due to slow enumeration

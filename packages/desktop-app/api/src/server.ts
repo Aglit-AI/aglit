@@ -351,9 +351,8 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
       import('./services/provider/adapters/claude-adapter'),
       import('./services/tool/first-party-providers/system/tools/kokoro-bridge'),
       import('./services/stt-bridge'),
-      import('./services/streaming-stt-bridge'),
       import('./services/core/window/jxa-window-management-service'),
-    ]).then(([claudeResult, kokoroResult, sttResult, streamingSttResult, windowResult]) => {
+    ]).then(([claudeResult, kokoroResult, sttResult, windowResult]) => {
       // Claude adapter cache warmup
       if (claudeResult.status === 'fulfilled') {
         claudeResult.value.initializeClaudeAdapterCache?.().catch((err: any) => {
@@ -379,18 +378,6 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
         console.warn('[API Server] Failed to import STT bridge:', sttResult.reason);
       }
 
-      // Streaming STT warmup
-      if (streamingSttResult.status === 'fulfilled') {
-        streamingSttResult.value.prewarmStreamingSTT?.().catch((err: any) => {
-          console.warn('[API Server] Streaming STT prewarm failed:', err.message);
-        });
-      } else {
-        console.warn(
-          '[API Server] Failed to import streaming STT bridge:',
-          streamingSttResult.reason
-        );
-      }
-
       // Window enumeration warmup
       if (windowResult.status === 'fulfilled') {
         windowResult.value.preloadWindowEnumeration?.().catch((err: any) => {
@@ -411,6 +398,11 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
 
     // Stop task scheduler
     services.taskScheduler.stop();
+    try {
+      await services.desktopCapturerService.shutdown();
+    } catch (error) {
+      console.warn('[API Server] Failed to shutdown WindowRecordingService:', error);
+    }
 
     // Close HTTP server
     await new Promise<void>(resolve => {

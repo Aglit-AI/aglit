@@ -1,10 +1,7 @@
-import {
-  type ChildProcessWithoutNullStreams,
-  execFile,
-  spawn,
-} from 'child_process';
+import { type ChildProcessWithoutNullStreams, execFile, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
+import * as path from 'path';
 import * as readline from 'readline';
 import { promisify } from 'util';
 
@@ -98,31 +95,31 @@ export class ScreenCaptureKitWorker {
   private rl: readline.Interface | null = null;
   private pendingRequests = new Map<
     string,
-    (
-      | {
-          kind: 'capture';
-          resolve: (value: ScreenCaptureKitCaptureResult) => void;
-          reject: (reason?: unknown) => void;
-          timer: NodeJS.Timeout;
-          startMs: number;
+    | {
+        kind: 'capture';
+        resolve: (value: ScreenCaptureKitCaptureResult) => void;
+        reject: (reason?: unknown) => void;
+        timer: NodeJS.Timeout;
+        startMs: number;
       }
-      | {
-          kind: 'command';
-          resolve: () => void;
-          reject: (reason?: unknown) => void;
-          timer: NodeJS.Timeout;
-          startMs: number;
+    | {
+        kind: 'command';
+        resolve: () => void;
+        reject: (reason?: unknown) => void;
+        timer: NodeJS.Timeout;
+        startMs: number;
       }
-      | {
-          kind: 'list_windows';
-          resolve: (value: SCKListWindowsResult) => void;
-          reject: (reason?: unknown) => void;
-          timer: NodeJS.Timeout;
-          startMs: number;
+    | {
+        kind: 'list_windows';
+        resolve: (value: SCKListWindowsResult) => void;
+        reject: (reason?: unknown) => void;
+        timer: NodeJS.Timeout;
+        startMs: number;
       }
-    )
   >();
   private startPromise: Promise<void> | null = null;
+  private helperStartMs: number | null = null;
+  private helperReadyLogged = false;
   private isDisposing = false;
 
   private resolveHelperPath(): string {
@@ -192,7 +189,13 @@ export class ScreenCaptureKitWorker {
       }, options.timeoutMs);
       timer.unref?.();
 
-      this.pendingRequests.set(requestId, { kind: 'list_windows', resolve, reject, timer, startMs });
+      this.pendingRequests.set(requestId, {
+        kind: 'list_windows',
+        resolve,
+        reject,
+        timer,
+        startMs,
+      });
 
       try {
         child.stdin.write(`${payload}\n`);
@@ -354,7 +357,13 @@ export class ScreenCaptureKitWorker {
       }, 10000);
       timer.unref?.();
 
-      this.pendingRequests.set(requestId, { kind: 'list_windows', resolve, reject, timer, startMs });
+      this.pendingRequests.set(requestId, {
+        kind: 'list_windows',
+        resolve,
+        reject,
+        timer,
+        startMs,
+      });
 
       try {
         child.stdin.write(`${payload}\n`);
@@ -426,18 +435,34 @@ export class ScreenCaptureKitWorker {
 
     this.startPromise = new Promise<void>((resolve, reject) => {
       try {
+        const startMs = Date.now();
         void this.killOrphanHelpers();
         const helperPath = this.resolveHelperPath();
+        const resolveElapsed = Date.now() - startMs;
+        if (resolveElapsed > 50) {
+          console.warn(`⏱️ [ScreenCaptureKitWorker] resolveHelperPath took ${resolveElapsed}ms`);
+        }
+        const logDir = PathManager.getDesktopLogDirectory();
+        try {
+          fs.mkdirSync(logDir, { recursive: true });
+        } catch {
+          // Ignore log directory failures; stderr still flows to node.
+        }
+        const spawnStartMs = Date.now();
         debugLog('Spawning helper', helperPath);
         const child = spawn(helperPath, [], {
           stdio: ['pipe', 'pipe', 'pipe'],
           env: {
             ...process.env,
             AGLIT_SUPPRESS_STDIO_LOGS: '1',
+            AGLIT_SCK_LOG_PATH: path.join(logDir, 'screen-capture-helper.log'),
+            AGLIT_SCK_HELPER_VERBOSE: process.env.AGLIT_SCK_HELPER_VERBOSE ?? '',
           },
         });
 
         this.child = child;
+        this.helperStartMs = spawnStartMs;
+        this.helperReadyLogged = false;
         debugLog('Helper spawned', { pid: child.pid });
         if (child.stdin?.setDefaultEncoding) {
           child.stdin.setDefaultEncoding('utf8');
@@ -476,6 +501,10 @@ export class ScreenCaptureKitWorker {
         });
 
         child.once('spawn', () => {
+          const elapsedMs = Date.now() - spawnStartMs;
+          console.log(
+            `⏱️ [ScreenCaptureKitWorker] Helper spawned in ${elapsedMs}ms (pid=${child.pid})`
+          );
           resolve();
         });
       } catch (error) {
@@ -498,6 +527,14 @@ export class ScreenCaptureKitWorker {
         debugLog('Unparsed helper output', line.slice(0, 400));
       }
       return;
+    }
+
+    if (!this.helperReadyLogged && this.helperStartMs) {
+      const elapsedMs = Date.now() - this.helperStartMs;
+      console.log(
+        `⏱️ [ScreenCaptureKitWorker] Helper first response in ${elapsedMs}ms (type=${parsed.type})`
+      );
+      this.helperReadyLogged = true;
     }
 
     if (!parsed?.requestId) {
@@ -554,7 +591,11 @@ export class ScreenCaptureKitWorker {
       const buffer = Buffer.from(parsed.data, 'base64');
       // Normalize windowStatus to our typed enum
       let windowStatus: WindowCaptureStatus = null;
-      if (parsed.windowStatus === 'visible' || parsed.windowStatus === 'minimized' || parsed.windowStatus === 'off_screen') {
+      if (
+        parsed.windowStatus === 'visible' ||
+        parsed.windowStatus === 'minimized' ||
+        parsed.windowStatus === 'off_screen'
+      ) {
         windowStatus = parsed.windowStatus;
       }
       pending.resolve({
@@ -588,9 +629,10 @@ export class ScreenCaptureKitWorker {
   }
 
   private normalizeHelperError(message?: string | null): Error {
-    const rawMessage = typeof message === 'string' && message.trim().length > 0
-      ? message.trim()
-      : 'Screen capture helper reported an error';
+    const rawMessage =
+      typeof message === 'string' && message.trim().length > 0
+        ? message.trim()
+        : 'Screen capture helper reported an error';
     const error = new Error(rawMessage) as Error & { code?: string };
     if (HELPER_WINDOW_NOT_FOUND_REGEX.test(rawMessage)) {
       error.message = 'Screen capture target window was not found (window closed or replaced).';
@@ -614,7 +656,10 @@ export class ScreenCaptureKitWorker {
     try {
       const helperPath = this.resolveHelperPath();
       const { stdout } = await execFileAsync('/bin/ps', ['-ax', '-o', 'pid=,command=']);
-      const lines = (stdout || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      const lines = (stdout || '')
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean);
       let killedCount = 0;
       for (const line of lines) {
         const spaceIndex = line.indexOf(' ');

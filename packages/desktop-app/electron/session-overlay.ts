@@ -375,7 +375,8 @@ export async function enableSessionOverlay(
   examplePhraseTagFilter?: string | string[],
   skipIntroPhrase?: boolean,
   summonMessage?: string,
-  wakeWordDetected?: boolean
+  wakeWordDetected?: boolean,
+  wakeWords?: string[]
 ): Promise<{ success: boolean; error?: string; windowKey: string }> {
   try {
     const windowKey = generateWindowKey(agentId, sessionId);
@@ -557,6 +558,7 @@ export async function enableSessionOverlay(
       skipIntroPhrase, // Skip intro phrase when summoned via wake word with message
       summonMessage, // Wake word message to dispatch immediately (avoids store sync timing issues)
       wakeWordDetected,
+      wakeWords, // Wake words for voice activation (from agent config)
     });
 
     // Show the window (needed for preloaded windows that start hidden)
@@ -591,29 +593,41 @@ export async function enableSessionOverlay(
  * Update session ID for a pending overlay window
  */
 export function updateOverlaySession(agentId: string, sessionId: string): { success: boolean } {
-  const pendingKey = generateWindowKey(agentId, null);
-  const windowState = state.windows.get(pendingKey);
-
-  if (!windowState || windowState.window.isDestroyed()) {
-    // Maybe it was already updated or window doesn't exist
+  if (sessionId === agentId) {
+    console.warn('[SessionOverlay] Ignoring updateOverlaySession with agentId as sessionId');
     return { success: false };
   }
 
-  // Update the window state
+  let pendingKey: string | null = null;
+  let windowState: AvatarWindowState | null = null;
+
+  for (const [key, stateEntry] of state.windows) {
+    if (
+      stateEntry.agentId === agentId &&
+      !stateEntry.sessionId &&
+      !stateEntry.window.isDestroyed()
+    ) {
+      pendingKey = key;
+      windowState = stateEntry;
+      break;
+    }
+  }
+
+  if (!pendingKey || !windowState) {
+    return { success: false };
+  }
+
   const newKey = generateWindowKey(agentId, sessionId);
   windowState.sessionId = sessionId;
   windowState.windowKey = newKey;
 
-  // Re-key the window in the map
   state.windows.delete(pendingKey);
   state.windows.set(newKey, windowState);
 
-  // Update focused window key if needed
   if (state.focusedWindowKey === pendingKey) {
     state.focusedWindowKey = newKey;
   }
 
-  // Notify the overlay window
   windowState.window.webContents.send('session-overlay:session-updated', { sessionId });
 
   console.log(`[SessionOverlay] Session updated: ${pendingKey} -> ${newKey}`);
@@ -624,10 +638,7 @@ export function updateOverlaySession(agentId: string, sessionId: string): { succ
  * Update mode (voice/text) for an overlay window.
  * Called when user toggles between voice and text mode within the overlay.
  */
-export function updateOverlayMode(
-  sessionIdOrKey: string,
-  mode: OverlayMode
-): { success: boolean } {
+export function updateOverlayMode(sessionIdOrKey: string, mode: OverlayMode): { success: boolean } {
   // Try direct key lookup first
   let windowState = state.windows.get(sessionIdOrKey);
 
@@ -1569,6 +1580,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         skipIntroPhrase,
         summonMessage,
         wakeWordDetected,
+        wakeWords,
       }: {
         agentId: string;
         sessionId?: string | null;
@@ -1581,6 +1593,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         skipIntroPhrase?: boolean;
         summonMessage?: string;
         wakeWordDetected?: boolean;
+        wakeWords?: string[];
       }
     ) => {
       try {
@@ -1596,7 +1609,8 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           examplePhraseTagFilter,
           skipIntroPhrase,
           summonMessage,
-          wakeWordDetected
+          wakeWordDetected,
+          wakeWords
         );
 
         // Minimize the main window when the overlay is successfully enabled
@@ -1622,6 +1636,32 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     'avatar-mode:update-session',
     (_event, { agentId, sessionId }: { agentId: string; sessionId: string }) => {
       try {
+        if (sessionId === agentId) {
+          console.warn('[SessionOverlay] Ignoring update-session with agentId as sessionId');
+          return { success: false };
+        }
+
+        const senderState = findSenderWindowState(_event.sender);
+        if (senderState && !senderState.sessionId && !senderState.window.isDestroyed()) {
+          const pendingKey = senderState.windowKey;
+          const newKey = generateWindowKey(agentId, sessionId);
+
+          senderState.sessionId = sessionId;
+          senderState.windowKey = newKey;
+
+          state.windows.delete(pendingKey);
+          state.windows.set(newKey, senderState);
+
+          if (state.focusedWindowKey === pendingKey) {
+            state.focusedWindowKey = newKey;
+          }
+
+          senderState.window.webContents.send('session-overlay:session-updated', { sessionId });
+
+          console.log(`[SessionOverlay] Session updated (sender): ${pendingKey} -> ${newKey}`);
+          return { success: true };
+        }
+
         return updateOverlaySession(agentId, sessionId);
       } catch (error) {
         console.error('[SessionOverlay] IPC avatar-mode:update-session error:', error);

@@ -608,6 +608,18 @@ export class WarmSessionManager {
         continue;
       }
 
+      // Skip sessions that have existing conversation data (stale sessions)
+      const conversationPath = path.join(sessionPath, 'conversation.jsonl');
+      try {
+        const conversationStat = await fs.stat(conversationPath);
+        if (conversationStat.size > 0) {
+          // Session has conversation data, not safe to reuse
+          continue;
+        }
+      } catch {
+        // No conversation file or can't read it - that's fine for a warm session
+      }
+
       const configVersion = this.normalizeAgentVersion(config.agentVersion ?? normalizedVersion);
       const keyForSession = this.buildAgentKey(agentId, configVersion);
       if (configVersion !== normalizedVersion) {
@@ -757,6 +769,17 @@ export class WarmSessionManager {
       console.warn(
         `⚠️ [WarmSessionManager] Failed to reset warm session config for ${sessionId}:`,
         configError
+      );
+    }
+
+    // Clear conversation data so recycled sessions start fresh
+    try {
+      const conversationPath = path.join(record.workingDirectory, 'conversation.jsonl');
+      await fs.writeFile(conversationPath, '', 'utf-8');
+    } catch (clearError) {
+      console.warn(
+        `⚠️ [WarmSessionManager] Failed to clear conversation for ${sessionId}:`,
+        clearError
       );
     }
 

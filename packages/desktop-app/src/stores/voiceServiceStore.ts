@@ -35,6 +35,7 @@ import type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
 
 interface AvatarOverlayAPI {
   onSessionEvent: (callback: (event: { type: string; payload: unknown }) => void) => () => void;
+  onSessionUpdate?: (callback: (sessionId: string) => void) => () => void;
   startVoiceInput: () => void;
   stopVoiceInput: () => void;
   getSessionId: () => string | null;
@@ -103,6 +104,8 @@ interface AgentSubscription {
   sessionId: string;
   wakeWords: string[];
   serverLoop: boolean;
+  ttsVoice?: string | null;
+  ttsSpeed?: number | null;
   /** Callback when this agent should handle a transcription */
   onTranscription?: (text: string, speakers?: SpeakerSegment[]) => void;
   /** Callback for voice events routed to this agent */
@@ -119,6 +122,9 @@ interface PendingTextMessage {
   enqueuedAt: number;
 }
 
+const DEFAULT_TTS_VOICE = 'am_adam:0.6+af_nicole:0.4';
+const DEFAULT_TTS_SPEED = 1.2;
+
 const buildConfigPayload = (
   state: VoiceServiceState,
   primarySub: AgentSubscription,
@@ -133,8 +139,17 @@ const buildConfigPayload = (
   interactiveLearningEnabled: state.interactiveLearningEnabled,
   diarize: state.interactiveLearningDiarizationEnabled,
   sampleRate: state.sampleRate,
-  activeSessionId: state.activeSessionId ?? undefined,
-  activeAgentId: state.activeAgentId ?? undefined,
+  // Send null explicitly to clear (don't use ?? undefined which omits the key)
+  activeSessionId: state.activeSessionId,
+  activeAgentId: state.activeAgentId,
+  ttsVoice:
+    primarySub.agentId === 'wake-word-summon-listener'
+      ? undefined
+      : (primarySub.ttsVoice ?? DEFAULT_TTS_VOICE),
+  ttsSpeed:
+    primarySub.agentId === 'wake-word-summon-listener'
+      ? undefined
+      : (primarySub.ttsSpeed ?? DEFAULT_TTS_SPEED),
 });
 
 interface VoiceServiceState {
@@ -209,6 +224,8 @@ interface VoiceServiceState {
   _hasConfigAck: boolean;
   _lastWakeWordEvent: { text: string; timestamp: number } | null;
   _ipcUnsubscribe: (() => void) | null; // IPC event listener cleanup for overlay mode
+  _overlayCapturePending: boolean;
+  _overlayCaptureUnsubscribe: (() => void) | null;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -453,6 +470,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     _hasConfigAck: false,
     _lastWakeWordEvent: null,
     _ipcUnsubscribe: null,
+    _overlayCapturePending: false,
+    _overlayCaptureUnsubscribe: null,
 
     // ─── Actions ──────────────────────────────────────────────────────────────
 
@@ -637,7 +656,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                   let base64 = '';
                   const chunkSize = 0x8000; // 32KB chunks to stay well under stack limit
                   for (let i = 0; i < uint8Array.length; i += chunkSize) {
-                    const chunk = uint8Array.subarray(i, Math.min(i + chunkSize, uint8Array.length));
+                    const chunk = uint8Array.subarray(
+                      i,
+                      Math.min(i + chunkSize, uint8Array.length)
+                    );
                     base64 += String.fromCharCode.apply(null, chunk as unknown as number[]);
                   }
                   base64 = btoa(base64);
@@ -793,22 +815,67 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     startCapture: async (deviceId?: string) => {
       console.log('🎤 [VoiceService] startCapture called, isOverlayWindow:', isInOverlayWindow());
       const state = get();
-      if (state.isCapturing) {
-        console.log('🎤 [VoiceService] Already capturing');
-        return;
-      }
 
       // ─── IPC Bridge Mode (Overlay Window) ───────────────────────────────────
       // In overlay, send command to main window instead of capturing locally.
       if (isInOverlayWindow()) {
         const overlayAPI = getAvatarOverlayAPI();
         if (overlayAPI) {
-          console.log('🎤 [VoiceService] Sending start capture command via IPC');
-          overlayAPI.startVoiceInput();
-          set({ isCapturing: true });
+          const overlaySessionId = overlayAPI.getSessionId();
+          const overlayAgentId = overlayAPI.getAgentId();
+          if (!overlaySessionId || !overlayAgentId) {
+            console.log(
+              '🎤 [VoiceService] Overlay session not ready, waiting before start capture',
+              {
+                hasSessionId: Boolean(overlaySessionId),
+                hasAgentId: Boolean(overlayAgentId),
+              }
+            );
+            if (!state._overlayCapturePending) {
+              set({ _overlayCapturePending: true, isCapturing: false });
+            }
+            if (!state._overlayCaptureUnsubscribe && overlayAPI.onSessionUpdate) {
+              const unsubscribe = overlayAPI.onSessionUpdate(sessionId => {
+                const latestAgentId = overlayAPI.getAgentId();
+                if (!sessionId || !latestAgentId) {
+                  return;
+                }
+                const latestState = get();
+                if (!latestState._overlayCapturePending) {
+                  return;
+                }
+                console.log('🎤 [VoiceService] Overlay session ready, starting capture', {
+                  sessionId,
+                  agentId: latestAgentId,
+                });
+                latestState._overlayCaptureUnsubscribe?.();
+                set({ _overlayCapturePending: false, _overlayCaptureUnsubscribe: null });
+                overlayAPI.startVoiceInput();
+                set({ isCapturing: true });
+              });
+              set({ _overlayCaptureUnsubscribe: unsubscribe });
+            }
+          } else {
+            if (state.isCapturing && !state._overlayCapturePending) {
+              console.log('🎤 [VoiceService] Already capturing');
+              return;
+            }
+            if (state._overlayCaptureUnsubscribe) {
+              state._overlayCaptureUnsubscribe();
+            }
+            set({ _overlayCapturePending: false, _overlayCaptureUnsubscribe: null });
+            console.log('🎤 [VoiceService] Sending start capture command via IPC');
+            overlayAPI.startVoiceInput();
+            set({ isCapturing: true });
+          }
         } else {
           console.error('🎤 [VoiceService] Overlay API not available for capture');
         }
+        return;
+      }
+
+      if (state.isCapturing) {
+        console.log('🎤 [VoiceService] Already capturing');
         return;
       }
 
@@ -1008,7 +1075,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           console.log('🎤 [VoiceService] Sending stop capture command via IPC');
           overlayAPI.stopVoiceInput();
         }
-        set({ isCapturing: false, audioLevel: 0 });
+        if (state._overlayCaptureUnsubscribe) {
+          state._overlayCaptureUnsubscribe();
+        }
+        set({
+          isCapturing: false,
+          audioLevel: 0,
+          _overlayCapturePending: false,
+          _overlayCaptureUnsubscribe: null,
+        });
         return;
       }
 
@@ -1047,20 +1122,26 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     },
 
     subscribe: (subscription: AgentSubscription) => {
-      const state = get();
+      const oldState = get();
       console.log(
         '🎤 [VoiceService] Agent subscribed:',
         subscription.agentId,
+        'sessionId:',
+        subscription.sessionId,
+        'serverLoop:',
+        subscription.serverLoop,
         'wakeWords:',
         subscription.wakeWords
       );
 
-      const newSubs = new Map(state.subscriptions);
+      const newSubs = new Map(oldState.subscriptions);
       newSubs.set(subscription.agentId, subscription);
       set({ subscriptions: newSubs });
 
       // Send config with aggregated wake words from all subscriptions
       // This ensures backend has correct wake words for detection
+      // Get fresh state AFTER updating subscriptions to include any activeSessionId
+      const state = get();
       const ws = state._ws;
       if (ws?.readyState === WebSocket.OPEN) {
         const allWakeWords = Array.from(newSubs.values()).flatMap(sub => sub.wakeWords);
@@ -1069,6 +1150,14 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const primarySub = subscription.serverLoop
           ? subscription // Voice chat takes priority
           : Array.from(newSubs.values()).find(s => s.serverLoop) || subscription;
+
+        console.log('🎤 [VoiceService] Sending config after subscribe:', {
+          primarySubId: primarySub.agentId,
+          primarySubSessionId: primarySub.sessionId,
+          primarySubServerLoop: primarySub.serverLoop,
+          activeSessionId: state.activeSessionId,
+          allSubscriptions: Array.from(newSubs.keys()),
+        });
 
         ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
       }
@@ -1079,7 +1168,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
     unsubscribe: (agentId: string) => {
       const state = get();
-      console.log('🎤 [VoiceService] Agent unsubscribed:', agentId);
+      console.log('🎤 [VoiceService] Agent unsubscribed:', agentId, {
+        wasActive: state.activeAgentId === agentId,
+        remainingSubscriptions: Array.from(state.subscriptions.keys()).filter(k => k !== agentId),
+      });
 
       const newSubs = new Map(state.subscriptions);
       newSubs.delete(agentId);
@@ -1087,6 +1179,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       // Clear active agent if it was this one
       if (state.activeAgentId === agentId) {
+        console.log('🎤 [VoiceService] Clearing active agent (was unsubscribed)');
         set({ activeAgentId: null, activeSessionId: null });
       }
 
@@ -1109,13 +1202,34 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       // Update WebSocket config for this agent
       const state = get();
       const ws = state._ws;
+
+      console.log('🎤 [VoiceService] setActiveAgent state:', {
+        activeSessionId: state.activeSessionId,
+        activeAgentId: state.activeAgentId,
+        subscriptions: Array.from(state.subscriptions.entries()).map(([k, v]) => ({
+          agentId: k,
+          sessionId: v.sessionId,
+          serverLoop: v.serverLoop,
+        })),
+        wsOpen: ws?.readyState === WebSocket.OPEN,
+      });
+
       if (ws?.readyState === WebSocket.OPEN && state.subscriptions.size > 0) {
         const allWakeWords = Array.from(state.subscriptions.values()).flatMap(sub => sub.wakeWords);
         const uniqueWakeWords = [...new Set(allWakeWords)];
+
+        // Prefer the subscription matching the active agent, then any serverLoop=true, then any
         const primarySub =
+          state.subscriptions.get(agentId) ||
           Array.from(state.subscriptions.values()).find(s => s.serverLoop) ||
           state.subscriptions.values().next().value;
+
         if (primarySub) {
+          console.log('🎤 [VoiceService] setActiveAgent sending config:', {
+            primarySubId: primarySub.agentId,
+            primarySubSessionId: primarySub.sessionId,
+            activeSessionId: state.activeSessionId,
+          });
           ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
         }
       }
@@ -1257,6 +1371,24 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     clearActiveAgent: () => {
       console.log('🎤 [VoiceService] Clearing active agent');
       set({ activeAgentId: null, activeSessionId: null });
+
+      // Send config update to backend so it knows activeSessionId is cleared
+      const state = get();
+      const ws = state._ws;
+      if (ws?.readyState === WebSocket.OPEN && state.subscriptions.size > 0) {
+        const allWakeWords = Array.from(state.subscriptions.values()).flatMap(sub => sub.wakeWords);
+        const uniqueWakeWords = [...new Set(allWakeWords)];
+        const primarySub =
+          Array.from(state.subscriptions.values()).find(s => s.serverLoop) ||
+          state.subscriptions.values().next().value;
+        if (primarySub) {
+          console.log('🎤 [VoiceService] Sending config after clearActiveAgent:', {
+            primarySubId: primarySub.agentId,
+            activeSessionId: state.activeSessionId,
+          });
+          ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+        }
+      }
     },
 
     // ─── Connection Reason Management ────────────────────────────────────────────

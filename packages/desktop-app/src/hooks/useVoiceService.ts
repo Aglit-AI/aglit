@@ -13,6 +13,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAgentStore } from '../stores/agentStore';
 import { useVoiceServiceStore, type VoiceEvent } from '../stores/voiceServiceStore';
 import type { SpeakerSegment } from './useAudioRecorder';
 
@@ -135,6 +136,9 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
   const storeError = useVoiceServiceStore(state => state.error);
   const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const storeTTSPlaying = useVoiceServiceStore(state => state.isTTSPlaying);
+  const agent = useAgentStore(state => state.agents.find(item => item.id === agentId));
+  const ttsVoice = agent?.providerSettings?.ttsVoice ?? null;
+  const ttsSpeed = agent?.providerSettings?.ttsSpeed ?? null;
 
   // Local state for event-derived values
   const [localRecordingState, setLocalRecordingState] = useState<RecordingState>('idle');
@@ -181,10 +185,18 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
   );
 
   // Refs for subscription options
-  const optionsRef = useRef({ agentId, sessionId, agentName, wakeWords, serverLoop });
-  optionsRef.current = { agentId, sessionId, agentName, wakeWords, serverLoop };
+  const optionsRef = useRef({
+    agentId,
+    sessionId,
+    agentName,
+    wakeWords,
+    serverLoop,
+    ttsVoice,
+    ttsSpeed,
+  });
+  optionsRef.current = { agentId, sessionId, agentName, wakeWords, serverLoop, ttsVoice, ttsSpeed };
   const wakeWordsKey = useMemo(() => (wakeWords ?? []).join('|'), [wakeWords]);
-  const optionsKey = `${agentId}:${sessionId}:${agentName ?? ''}:${wakeWordsKey}:${serverLoop ? '1' : '0'}`;
+  const optionsKey = `${agentId}:${sessionId}:${agentName ?? ''}:${wakeWordsKey}:${serverLoop ? '1' : '0'}:${ttsVoice ?? ''}:${ttsSpeed ?? ''}`;
   const lastOptionsKeyRef = useRef<string | null>(null);
 
   const subscribeToVoiceService = useCallback(
@@ -199,6 +211,8 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
         agentName: opts.agentName,
         wakeWords: opts.wakeWords,
         serverLoop: opts.serverLoop,
+        ttsVoice: opts.ttsVoice,
+        ttsSpeed: opts.ttsSpeed,
         onTranscription: (text, speakers) => {
           setTranscription(text);
           if (speakers) {
@@ -223,6 +237,20 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
             case 'llm_chunk':
               setLlmResponse(prev => (prev || '') + (event.text || ''));
               callbacksRef.current.onLLMResponse?.(event.text || '');
+              break;
+            case 'speak_text':
+              // 1:1 sync: dispatch avatar event to show text being spoken
+              if (event.text && opts.sessionId) {
+                window.dispatchEvent(
+                  new CustomEvent(`aglit-session-event-${opts.sessionId}`, {
+                    detail: {
+                      type: 'avatar_action',
+                      action: 'speak_text',
+                      text: event.text,
+                    },
+                  })
+                );
+              }
               break;
             case 'tts_start':
               setIsWebSocketTTSPlaying(true);

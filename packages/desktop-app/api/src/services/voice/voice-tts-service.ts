@@ -9,14 +9,17 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import {
   getVoiceForLanguage,
   resolveVoiceAndLanguage,
   synthesizeToFile,
   KokoroLangCode,
 } from '../tool/first-party-providers/system/tools/kokoro-bridge';
-import { substituteVariables } from '../tool/first-party-providers/system/tools/avatar-tool';
+import {
+  substituteVariables,
+  stripNamespaceMarkers,
+} from '../tool/first-party-providers/system/tools/avatar-tool';
 import { ROOT_AGENT_FILLER_PHRASES } from '../agent/system/root-agent';
 import { container } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
@@ -36,14 +39,17 @@ function ttsLog(...args: unknown[]): void {
 // ─── TTS Cache ────────────────────────────────────────────────────────────────
 
 const TTS_CACHE_DIR = path.join(PathManager.getUserDataPath(), 'cache', 'tts');
+const TTS_CACHE_ENABLED = false;
 
-// Ensure cache directory exists
-try {
-  if (!fs.existsSync(TTS_CACHE_DIR)) {
-    fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
+if (TTS_CACHE_ENABLED) {
+  // Ensure cache directory exists
+  try {
+    if (!fs.existsSync(TTS_CACHE_DIR)) {
+      fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
+    }
+  } catch (e) {
+    console.warn(`⚠️ [VoiceTTS] Failed to create cache directory: ${e}`);
   }
-} catch (e) {
-  console.warn(`⚠️ [VoiceTTS] Failed to create cache directory: ${e}`);
 }
 
 /**
@@ -69,6 +75,26 @@ export function getTTSCacheKey(
  */
 export function getTTSCachePath(cacheKey: string): string {
   return path.join(TTS_CACHE_DIR, `${cacheKey}.wav`);
+}
+
+function getTtsOutputPath(cacheKey?: string): string {
+  if (TTS_CACHE_ENABLED && cacheKey) {
+    return getTTSCachePath(cacheKey);
+  }
+  return path.join(os.tmpdir(), `aglit-tts-${randomUUID()}.wav`);
+}
+
+function cleanupTempTtsPath(filePath: string): void {
+  if (TTS_CACHE_ENABLED) {
+    return;
+  }
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch (error) {
+    ttsLog(`⚠️ [TTS] Failed to remove temp audio: ${error}`);
+  }
 }
 
 // ─── Text Processing ──────────────────────────────────────────────────────────
@@ -172,6 +198,8 @@ export interface TTSStreamCallbacks {
   sendChunk: (chunk: Buffer) => void;
   endStream: (format: string) => void;
   isDisabled: () => boolean;
+  /** Send the text being spoken to sync UI display with TTS (1:1 text/speech) */
+  sendText?: (text: string) => void;
 }
 
 // ─── Session Queue State ──────────────────────────────────────────────────────
@@ -320,9 +348,14 @@ class VoiceTTSService {
     const callbacks = state.callbacks;
 
     // Speed from config (voice/lang resolved per-item for language detection)
-    const speed = config.ttsSpeed || config.speed || 1.3;
+    const speed = config.ttsSpeed || config.speed || 1.2;
     const requestedVoice = config.ttsVoice || config.voice;
     const requestedLang = config.language || config.lang || 'en';
+
+    // Debug: log voice config to trace why it might be empty
+    console.log(
+      `🔊 [TTS:DEBUG] processQueue config: ttsVoice="${config.ttsVoice}", voice="${config.voice}", resolved="${requestedVoice}"`
+    );
 
     while (state.queue.length > 0) {
       const item = state.queue.shift();
@@ -338,6 +371,9 @@ class VoiceTTSService {
         } catch (error) {
           ttsLog(`⚠️ [TTS] Failed to substitute variables: ${error}`);
         }
+
+        // Strip action/emotion markers (e.g., ${action:typing}) - these control animations, not speech
+        processedText = stripNamespaceMarkers(processedText);
 
         // Strip parentheticals before TTS
         const cleanedText = stripParentheticals(processedText);
@@ -355,6 +391,11 @@ class VoiceTTSService {
         }
 
         ttsLog(`🔊 [TTS] Processing: ${chunks.length} chunk(s)`);
+
+        // Send the text being spoken to sync UI (1:1 text/speech)
+        if (callbacks.sendText) {
+          callbacks.sendText(cleanedText);
+        }
 
         // Start TTS stream ONCE for all chunks (not per-chunk)
         const streamStarted = callbacks.startStream('wav');
@@ -387,13 +428,15 @@ class VoiceTTSService {
           const lang = resolved.lang;
 
           // Check cache
-          const cacheKey = getTTSCacheKey(chunk, {
-            voice: requestedVoice || 'af_heart',
-            speed,
-            lang: requestedLang,
-          });
-          const cachePath = getTTSCachePath(cacheKey);
-          const hasCachedAudio = fs.existsSync(cachePath);
+          const cacheKey = TTS_CACHE_ENABLED
+            ? getTTSCacheKey(chunk, {
+                voice: requestedVoice || 'am_adam:0.5+af_nicole:0.5',
+                speed,
+                lang: requestedLang,
+              })
+            : undefined;
+          const cachePath = getTtsOutputPath(cacheKey);
+          const hasCachedAudio = TTS_CACHE_ENABLED && fs.existsSync(cachePath);
 
           // Wait for any pending pre-generation from previous iteration
           if (nextGenPromise) {
@@ -420,11 +463,15 @@ class VoiceTTSService {
             ttsLog(`⚡ [TTS] Using pre-generated audio`);
             audioToStream = pendingAudio.audio;
             // Cache it in background
-            void synthesizeToFile(chunk, pendingAudio.cachePath, {
-              voice: pendingAudio.voice,
-              speed,
-              lang: pendingAudio.lang as KokoroLangCode,
-            }).catch(() => {});
+            if (TTS_CACHE_ENABLED) {
+              void synthesizeToFile(chunk, pendingAudio.cachePath, {
+                voice: pendingAudio.voice,
+                speed,
+                lang: pendingAudio.lang as KokoroLangCode,
+              }).catch(() => {});
+            } else {
+              cleanupTempTtsPath(pendingAudio.cachePath);
+            }
             pendingAudio = null;
           } else {
             streamingNow = true;
@@ -434,29 +481,37 @@ class VoiceTTSService {
           const nextChunk = chunks[i + 1];
           if (nextChunk) {
             const nextResolved = resolveVoiceAndLanguage(requestedVoice, requestedLang, nextChunk);
-            const nextCacheKey = getTTSCacheKey(nextChunk, {
-              voice: requestedVoice || 'af_heart',
-              speed,
-              lang: requestedLang,
-            });
-            const nextCachePath = getTTSCachePath(nextCacheKey);
-            if (!fs.existsSync(nextCachePath)) {
+            const nextCacheKey = TTS_CACHE_ENABLED
+              ? getTTSCacheKey(nextChunk, {
+                  voice: requestedVoice || 'am_adam:0.5+af_nicole:0.5',
+                  speed,
+                  lang: requestedLang,
+                })
+              : undefined;
+            const nextCachePath = getTtsOutputPath(nextCacheKey);
+            if (!TTS_CACHE_ENABLED || !fs.existsSync(nextCachePath)) {
               ttsLog(`🔄 [TTS] Pre-generating chunk ${i + 1}...`);
               // Pre-generate to cache file, then read it when needed
               nextGenPromise = synthesizeToFile(nextChunk, nextCachePath, {
                 voice: nextResolved.voice,
                 speed,
                 lang: nextResolved.lang as KokoroLangCode,
-              }).then(result => ({
-                audio:
+              }).then(result => {
+                const audio =
                   result.success && fs.existsSync(nextCachePath)
                     ? fs.readFileSync(nextCachePath)
-                    : null,
-                error: result.error,
-                cachePath: nextCachePath,
-                voice: nextResolved.voice,
-                lang: nextResolved.lang,
-              }));
+                    : null;
+                if (!TTS_CACHE_ENABLED) {
+                  cleanupTempTtsPath(nextCachePath);
+                }
+                return {
+                  audio,
+                  error: result.error,
+                  cachePath: nextCachePath,
+                  voice: nextResolved.voice,
+                  lang: nextResolved.lang,
+                };
+              });
             }
           }
 
@@ -478,6 +533,9 @@ class VoiceTTSService {
               ttsLog(`📤 [TTS] Sending generated ${audioData.length} bytes`);
               callbacks.sendChunk(audioData);
               anyChunkSent = true;
+              if (!TTS_CACHE_ENABLED) {
+                cleanupTempTtsPath(cachePath);
+              }
             } else if (result.error) {
               ttsLog(`⚠️ [TTS] Error: ${result.error}`);
             }
@@ -577,7 +635,7 @@ export const voiceTTSService = new VoiceTTSService();
  */
 const DEFAULT_PREWARM_CONFIG = {
   voice: 'af_nicole', // Simple voice for faster fallback
-  speed: 1.3,
+  speed: 1.2,
   lang: 'en-us' as const,
 };
 
@@ -593,6 +651,9 @@ export async function prewarmTTSCache(
   phrases?: string[],
   config?: { voice?: string; speed?: number; lang?: string }
 ): Promise<void> {
+  if (!TTS_CACHE_ENABLED) {
+    return;
+  }
   const phrasesToCache = phrases ?? ROOT_AGENT_FILLER_PHRASES;
   const voice = config?.voice ?? DEFAULT_PREWARM_CONFIG.voice;
   const speed = config?.speed ?? DEFAULT_PREWARM_CONFIG.speed;
@@ -604,8 +665,9 @@ export async function prewarmTTSCache(
   let generated = 0;
 
   for (const phrase of phrasesToCache) {
-    // Strip parentheticals and action markers for caching consistency
-    const cleanedPhrase = stripParentheticals(phrase);
+    // Strip action markers and parentheticals for caching consistency
+    const strippedMarkers = stripNamespaceMarkers(phrase);
+    const cleanedPhrase = stripParentheticals(strippedMarkers);
     if (!cleanedPhrase) continue;
 
     const cacheKey = getTTSCacheKey(cleanedPhrase, { voice, speed, lang });
@@ -638,4 +700,190 @@ export async function prewarmTTSCache(
 
   ttsLog(`✅ [TTS] Prewarm complete: ${generated} generated, ${cached} already cached`);
   console.log(`🔥 [TTS] Prewarm complete: ${generated} new, ${cached} cached`);
+}
+
+// ─── Sentence-Split TTS for File Output ───────────────────────────────────────
+
+/**
+ * Generate speech with sentence splitting and pipelining, outputting to a single file.
+ * Uses the same approach as the TTS queue: generate first sentence, pre-generate next
+ * while processing current, concatenate all into final output.
+ *
+ * This reduces total generation time by parallelizing sentence generation.
+ */
+export async function generateSpeechWithSentenceSplitting(
+  text: string,
+  outputPath: string,
+  config: { voice: string; speed: number; lang: string }
+): Promise<{ success: boolean; error?: string }> {
+  const { voice, speed, lang } = config;
+
+  // Strip markers and parentheticals, then split into sentences
+  const cleanedText = stripParentheticals(stripNamespaceMarkers(text));
+  const sentences = splitIntoSentenceChunks(cleanedText);
+
+  if (sentences.length === 0) {
+    return { success: false, error: 'No speakable text after processing' };
+  }
+
+  ttsLog(`🔊 [TTS:File] Generating ${sentences.length} sentence(s) with pipelining`);
+
+  if (sentences.length === 1) {
+    // Single sentence - generate directly to output
+    const result = await synthesizeToFile(sentences[0], outputPath, {
+      voice,
+      speed,
+      lang: lang as KokoroLangCode,
+    });
+    return { success: result.success, error: result.error };
+  }
+
+  // Multiple sentences - pipeline generation
+  const tempDir = os.tmpdir();
+  const tempPaths: string[] = [];
+  const audioChunks: Buffer[] = [];
+
+  let nextGenPromise: Promise<{ success: boolean; error?: string; tempPath: string }> | null = null;
+
+  for (let i = 0; i < sentences.length; i++) {
+    const sentence = sentences[i];
+    const tempPath = path.join(tempDir, `aglit-tts-sent-${Date.now()}-${i}.wav`);
+    tempPaths.push(tempPath);
+
+    // Wait for any pending pre-generation from previous iteration
+    if (nextGenPromise) {
+      const result = await nextGenPromise;
+      nextGenPromise = null;
+      if (result.success && fs.existsSync(result.tempPath)) {
+        audioChunks.push(fs.readFileSync(result.tempPath));
+        ttsLog(`⚡ [TTS:File] Got pre-generated chunk ${i - 1}`);
+      } else if (result.error) {
+        ttsLog(`⚠️ [TTS:File] Pre-gen error: ${result.error}`);
+      }
+    }
+
+    // Start pre-generating NEXT sentence while we generate current
+    const nextSentence = sentences[i + 1];
+    if (nextSentence) {
+      const nextTempPath = path.join(tempDir, `aglit-tts-sent-${Date.now()}-${i + 1}.wav`);
+      tempPaths.push(nextTempPath);
+      ttsLog(`🔄 [TTS:File] Pre-generating sentence ${i + 1}...`);
+      nextGenPromise = synthesizeToFile(nextSentence, nextTempPath, {
+        voice,
+        speed,
+        lang: lang as KokoroLangCode,
+      }).then(result => ({ ...result, tempPath: nextTempPath }));
+    }
+
+    // Generate current sentence (or use pre-generated if this is not the first)
+    if (i === 0 || !audioChunks[i]) {
+      ttsLog(`🎤 [TTS:File] Generating sentence ${i}: "${sentence.slice(0, 30)}..."`);
+      const result = await synthesizeToFile(sentence, tempPath, {
+        voice,
+        speed,
+        lang: lang as KokoroLangCode,
+      });
+      if (result.success && fs.existsSync(tempPath)) {
+        audioChunks.push(fs.readFileSync(tempPath));
+      } else {
+        // Clean up and return error
+        for (const p of tempPaths) {
+          try {
+            if (fs.existsSync(p)) fs.unlinkSync(p);
+          } catch {
+            /* ignore */
+          }
+        }
+        return { success: false, error: result.error || 'Failed to generate sentence' };
+      }
+    }
+  }
+
+  // Wait for final pre-generation if any
+  if (nextGenPromise) {
+    const result = await nextGenPromise;
+    if (result.success && fs.existsSync(result.tempPath)) {
+      audioChunks.push(fs.readFileSync(result.tempPath));
+    }
+  }
+
+  // Concatenate all audio chunks into final output
+  try {
+    await concatenateWavBuffers(audioChunks, outputPath);
+    ttsLog(`✅ [TTS:File] Concatenated ${audioChunks.length} chunks to ${outputPath}`);
+  } catch (err) {
+    return { success: false, error: `Concatenation failed: ${err}` };
+  } finally {
+    // Clean up temp files
+    for (const p of tempPaths) {
+      try {
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  return { success: true };
+}
+
+/**
+ * Concatenate multiple WAV buffers into a single output file.
+ */
+async function concatenateWavBuffers(buffers: Buffer[], outputPath: string): Promise<void> {
+  if (buffers.length === 0) {
+    throw new Error('No buffers to concatenate');
+  }
+
+  if (buffers.length === 1) {
+    fs.writeFileSync(outputPath, buffers[0]);
+    return;
+  }
+
+  // Read format from first buffer
+  const first = buffers[0];
+  if (first.length < 44) throw new Error('Invalid WAV buffer');
+
+  const numChannels = first.readUInt16LE(22);
+  const sampleRate = first.readUInt32LE(24);
+  const bitsPerSample = first.readUInt16LE(34);
+  const byteRate = first.readUInt32LE(28);
+  const blockAlign = first.readUInt16LE(32);
+
+  // Extract audio data from all buffers
+  const audioChunks: Buffer[] = [];
+  let totalDataSize = 0;
+
+  for (const buf of buffers) {
+    let dataOffset = 12;
+    while (dataOffset < buf.length - 8) {
+      const chunkId = buf.toString('ascii', dataOffset, dataOffset + 4);
+      const chunkSize = buf.readUInt32LE(dataOffset + 4);
+      if (chunkId === 'data') {
+        const audioData = buf.subarray(dataOffset + 8, dataOffset + 8 + chunkSize);
+        audioChunks.push(audioData);
+        totalDataSize += chunkSize;
+        break;
+      }
+      dataOffset += 8 + chunkSize + (chunkSize % 2);
+    }
+  }
+
+  // Build output WAV
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + totalDataSize, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(totalDataSize, 40);
+
+  fs.writeFileSync(outputPath, Buffer.concat([header, ...audioChunks]));
 }

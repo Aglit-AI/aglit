@@ -130,13 +130,21 @@ export const Sidebar = memo(function Sidebar({
       overrideAgentId?: string | null
     ) => {
       const resolvedAgentId = overrideAgentId || conversation?.agentId || null;
+      console.log('[Sidebar] openChatDialog called:', {
+        conversationId: conversation?.id,
+        conversationTitle: conversation?.title,
+        messageCount: conversation?.messages?.length,
+        overrideAgentId,
+        resolvedAgentId,
+      });
       if (!resolvedAgentId) {
+        console.error('[Sidebar] openChatDialog: No resolved agent ID, cannot open dialog');
         return;
       }
 
       // Match ChatDialog behavior: use null for brand-new sessions so the overlay can create one
       const isExistingSession = Boolean(conversation?.messages && conversation.messages.length > 0);
-      const sessionId = isExistingSession ? conversation?.id ?? null : null;
+      const sessionId = isExistingSession ? (conversation?.id ?? null) : null;
 
       // Determine mode from session context - default to text for existing sessions, voice for new
       const sessionVoiceMode = conversation?.sessionContext?.voiceMode;
@@ -164,22 +172,35 @@ export const Sidebar = memo(function Sidebar({
 
       if (electronAPI?.avatarMode?.enable) {
         try {
+          console.log('[Sidebar] Calling avatarMode.enable:', {
+            agentId: resolvedAgentId,
+            sessionId,
+            mode,
+            isExistingSession,
+          });
           const result = await electronAPI.avatarMode.enable(resolvedAgentId, sessionId, mode, {
             // Don't minimize when opening existing sessions
             skipMinimize: isExistingSession,
           });
+          console.log('[Sidebar] avatarMode.enable result:', result);
 
           if (result?.success) {
             return;
           }
 
-          console.warn('Avatar overlay failed to open:', result?.error);
+          console.warn('[Sidebar] Avatar overlay failed to open:', result?.error);
         } catch (error) {
-          console.error('Failed to open avatar overlay:', error);
+          console.error('[Sidebar] Failed to open avatar overlay:', error);
         }
+      } else {
+        console.warn('[Sidebar] electronAPI.avatarMode.enable is not available:', {
+          hasElectronAPI: !!electronAPI,
+          hasAvatarMode: !!electronAPI?.avatarMode,
+          hasEnable: !!electronAPI?.avatarMode?.enable,
+        });
       }
 
-      console.warn('Avatar overlay API unavailable; session was not opened.');
+      console.warn('[Sidebar] Avatar overlay API unavailable; session was not opened.');
     },
     []
   );
@@ -662,14 +683,27 @@ export const Sidebar = memo(function Sidebar({
                   }
 
                   try {
+                    console.log('[Sidebar] Loading conversation:', { sessionId, agentId });
                     const result = await p1_chatTools.chat(
                       { action: 'get', sessionId, agentId },
                       'UI: Load conversation from history'
                     );
+                    console.log('[Sidebar] p1_chatTools.chat result:', {
+                      success: result.success,
+                      hasData: !!result.data,
+                      hasConversation: result.data && 'conversation' in result.data,
+                      error: result.error,
+                    });
 
                     if (result.success && result.data && 'conversation' in result.data) {
                       const conversation = result.data
                         .conversation as unknown as SessionConversation;
+                      console.log('[Sidebar] Loaded conversation:', {
+                        id: conversation.id,
+                        title: conversation.title,
+                        messageCount: conversation.messages?.length,
+                        agentId: conversation.agentId,
+                      });
                       const normalizedProvider = normalizeSessionProvider(
                         conversation.sessionContext?.providerSettings?.chatProvider
                       );
@@ -688,7 +722,8 @@ export const Sidebar = memo(function Sidebar({
                     }
 
                     console.warn(
-                      '⚠️ Failed to load conversation from history, falling back to synthetic session.'
+                      '⚠️ [Sidebar] Failed to load conversation from history, falling back to synthetic session.',
+                      { result }
                     );
                     await openChatDialog(
                       buildSyntheticConversation(),

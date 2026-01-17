@@ -364,6 +364,13 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           }
           break;
 
+        case 'speak_text':
+          // Early text update - shows text immediately before TTS generation completes
+          if (text) {
+            setSpeakingText(text);
+          }
+          break;
+
         case 'look_at':
           if (target) {
             setLookTarget(target);

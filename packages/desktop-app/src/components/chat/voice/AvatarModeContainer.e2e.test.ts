@@ -493,7 +493,7 @@ async function testFullVoicePipeline(): Promise<void> {
       );
     }
     if (failedSteps.includes('Voice Transcription')) {
-      console.log('   - STT not producing transcription. Check Moonshine/Whisper backend.');
+      console.log('   - STT not producing transcription. Check Whisper backend.');
       console.log('   - This causes: User text not appearing in avatar container.');
     }
     if (failedSteps.includes('Chat Send')) {

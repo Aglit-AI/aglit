@@ -589,6 +589,8 @@ export default function App() {
             agentName: agent?.name ?? data.agentId,
             wakeWords: agent?.wakeWords ?? [],
             serverLoop: true, // Overlay typically uses server loop for voice mode
+            ttsVoice: agent?.providerSettings?.ttsVoice ?? null,
+            ttsSpeed: agent?.providerSettings?.ttsSpeed ?? null,
             // Callbacks are no-ops since events are forwarded to overlay via IPC
             onTranscription: () => {},
             onEvent: () => {},
@@ -682,6 +684,8 @@ export default function App() {
           agentName: agent?.name ?? agentId,
           wakeWords: agent?.wakeWords ?? [],
           serverLoop: true,
+          ttsVoice: agent?.providerSettings?.ttsVoice ?? null,
+          ttsSpeed: agent?.providerSettings?.ttsSpeed ?? null,
           onTranscription: () => {},
           onEvent: () => {},
           onTTSAudio: () => {},

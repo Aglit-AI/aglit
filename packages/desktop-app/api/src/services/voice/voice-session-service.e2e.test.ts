@@ -2,7 +2,7 @@
  * Voice Session Service E2E Tests
  *
  * Tests the voice-session-service which orchestrates:
- * - STT (Speech-to-Text) via Moonshine/Whisper
+ * - STT (Speech-to-Text) via Whisper
  * - TTS (Text-to-Speech) via Kokoro
  *
  * Test categories:

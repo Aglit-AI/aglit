@@ -5,7 +5,7 @@ Persistent Whisper STT server (using mlx-whisper for Apple Silicon GPU accelerat
 Keeps the model loaded in memory and processes transcription requests via stdin/stdout.
 This avoids the ~1.5-2.5s model loading time on each transcription.
 
-Protocol (same as moonshine_server.py):
+Protocol:
 - Reads JSON requests from stdin (one per line)
 - Writes JSON responses to stdout (one per line)
 - Request: {"id": "uuid", "audio_path": "/path/to/file.wav", "model": "base", "language": "en"}
