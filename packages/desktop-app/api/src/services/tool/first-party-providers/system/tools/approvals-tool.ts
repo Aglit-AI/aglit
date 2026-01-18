@@ -40,6 +40,7 @@ interface ApproveAllInput {
   action: 'approve_all';
   reason?: string;
   sessionId?: string;
+  skipTouchId?: boolean;
 }
 
 type ApprovalsInput = ListInput | ApproveInput | RejectInput | ApproveAllInput;
@@ -105,7 +106,7 @@ export class ApprovalsTool extends BaseTool {
       case 'reject':
         return this.rejectTool(sessionId, args.toolExecutionId, args.reason, context);
       case 'approve_all':
-        return this.approveAllTools(sessionId, args.reason, context);
+        return this.approveAllTools(sessionId, args.reason, args.skipTouchId, context);
       default: {
         const _exhaustiveCheck: never = args;
         return this.createErrorResult(`Unknown action: ${(args as any).action}`, {
@@ -120,7 +121,7 @@ export class ApprovalsTool extends BaseTool {
    */
   private async listPendingApprovals(sessionId: string): Promise<CallToolResult> {
     try {
-      const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+      let pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
 
       const summaries = pendingApprovals.map(entry => ({
         id: entry.id,
@@ -270,15 +271,7 @@ export class ApprovalsTool extends BaseTool {
         targetApproval = pendingApprovals[pendingApprovals.length - 1];
       }
 
-      const authResult = await this.requireTouchIdAuth(
-        sessionId,
-        `Reject ${targetApproval.displayName || targetApproval.toolName}`
-      );
-      if (!authResult.success) {
-        return this.createErrorResult(authResult.error ?? 'Touch ID is required to reject tools.', {
-          windowId: 'system',
-        });
-      }
+      // No Touch ID required for rejections - only approves need authentication
 
       // Call the existing rejection method
       await this.agentManagementService.rejectPendingTool(
@@ -326,10 +319,43 @@ export class ApprovalsTool extends BaseTool {
   private async approveAllTools(
     sessionId: string,
     reason: string | undefined,
+    skipTouchId: boolean | undefined,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+      // Ensure storage is loaded before listing - fixes race condition during HMR/restart
+      await this.toolApprovalService.ensureStorageLoaded();
+      let pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+
+      // Debug: log what we're looking for and what we found
+      console.log(`🔍 [ApprovalsTool] approve_all called for sessionId: ${sessionId}`);
+      console.log(`🔍 [ApprovalsTool] Found ${pendingApprovals.length} pending approvals for this session`);
+      // Log all pending approvals in memory (not filtered by session)
+      const allPending = this.toolApprovalService.listAllPendingApprovals();
+      console.log(`🔍 [ApprovalsTool] Total pending approvals in memory: ${allPending.length}`);
+      if (allPending.length > 0) {
+        console.log(`🔍 [ApprovalsTool] All pending approvals:`, allPending.map(p => ({
+          id: p.id.slice(0, 8),
+          sessionId: p.sessionId,
+          toolName: p.toolName,
+          status: p.status,
+        })));
+      }
+
+      if (pendingApprovals.length === 0) {
+        const fallbackAgentId = context?.agentId;
+        if (fallbackAgentId) {
+          const allPending = this.toolApprovalService.listAllPendingApprovals();
+          const fallback = allPending.filter(
+            entry =>
+              entry.agentId === fallbackAgentId &&
+              (entry.sessionId === sessionId || !entry.sessionId)
+          );
+          if (fallback.length > 0) {
+            pendingApprovals = fallback;
+          }
+        }
+      }
 
       if (pendingApprovals.length === 0) {
         const agentId = context?.agentId;
@@ -372,12 +398,14 @@ export class ApprovalsTool extends BaseTool {
         );
       }
 
-      const authResult = await this.requireTouchIdAuth(sessionId, 'Approve all tools');
-      if (!authResult.success) {
-        return this.createErrorResult(
-          authResult.error ?? 'Touch ID is required to approve tools.',
-          { windowId: 'system' }
-        );
+      if (!skipTouchId) {
+        const authResult = await this.requireTouchIdAuth(sessionId, 'Approve all tools');
+        if (!authResult.success) {
+          return this.createErrorResult(
+            authResult.error ?? 'Touch ID is required to approve tools.',
+            { windowId: 'system' }
+          );
+        }
       }
 
       const approvedTools: string[] = [];

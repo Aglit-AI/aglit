@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import type { SessionPausedAction } from '@aglit-ai/types';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 
 interface AutoApproveHandlerOptions {
   agentId?: string | null;
@@ -14,6 +15,7 @@ interface AutoApproveHandlerOptions {
   pendingToolApproval?: SessionPausedAction | null;
   onApprovePendingTool: (toolId: string) => Promise<void> | void;
   requireApproval?: (reason: string) => Promise<boolean>;
+  onClearPendingApproval?: () => void;
 }
 
 export const useAutoApproveHandler = ({
@@ -26,10 +28,12 @@ export const useAutoApproveHandler = ({
   pendingToolApproval,
   onApprovePendingTool,
   requireApproval,
+  onClearPendingApproval,
 }: AutoApproveHandlerOptions) => {
   const handleAutoApproveChange = useCallback(
     async (enabled: boolean) => {
-      const targetSessionId = sessionId ?? fallbackSessionId ?? null;
+      // Prefer pendingToolApproval.sessionId as that's where the approval was registered
+      const targetSessionId = pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
       const previous = autoApproveTools;
       const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
       if (enabled && requireApproval) {
@@ -83,6 +87,7 @@ export const useAutoApproveHandler = ({
       fallbackSessionId,
       onApprovePendingTool,
       pendingToolApproval,
+      pendingToolApproval?.sessionId,
       requireApproval,
       sessionId,
       setAutoApproveTools,
@@ -90,8 +95,8 @@ export const useAutoApproveHandler = ({
   );
 
   const handleApproveAllTools = useCallback(async () => {
-    const targetSessionId = sessionId ?? fallbackSessionId ?? null;
-    const previous = autoApproveTools;
+    // Prefer pendingToolApproval.sessionId as that's where the approval was registered
+    const targetSessionId = pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
     const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
     if (requireApproval) {
       const allowed = await requireApproval('Approve all pending tools');
@@ -99,9 +104,6 @@ export const useAutoApproveHandler = ({
         return;
       }
     }
-    setAutoApproveTools(true);
-    autoApproveOverrideRef.current = { value: true, timestamp: Date.now() };
-
     if (!targetSessionId) {
       return;
     }
@@ -112,6 +114,7 @@ export const useAutoApproveHandler = ({
         args: {
           action: 'approve_all',
           sessionId: targetSessionId,
+          skipTouchId: true,
         },
         agentId: normalizedAgentId ?? undefined,
         x_aglit_tool_reason: 'UI: Approve all pending tools',
@@ -119,17 +122,20 @@ export const useAutoApproveHandler = ({
       if (!result.success) {
         throw new Error(result.error || 'Failed to approve all tools');
       }
+      useSessionStreamingStore.getState().clearPausedAction(targetSessionId);
+      setAutoApproveTools(true);
+      autoApproveOverrideRef.current = { value: true, timestamp: Date.now() };
+      onClearPendingApproval?.();
     } catch (error) {
       console.error('❌ Failed to approve all tools:', error);
-      setAutoApproveTools(previous);
-      autoApproveOverrideRef.current = { value: previous, timestamp: Date.now() };
     }
   }, [
     agentId,
     autoApproveOverrideRef,
-    autoApproveTools,
     fallbackSessionId,
     pendingToolApproval?.agentId,
+    pendingToolApproval?.sessionId,
+    onClearPendingApproval,
     requireApproval,
     sessionId,
     setAutoApproveTools,

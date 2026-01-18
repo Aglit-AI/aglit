@@ -1,5 +1,5 @@
 /**
- * Specific test cases for ${knowledge:recommendedCustomSkills} macro.
+ * Specific test cases for ${knowledge:recommendedCustomTools} macro.
  *
  * Run with:
  *   npx tsx packages/desktop-app/api/src/services/provider/recommended-custom-tools-specific.e2e.test.ts

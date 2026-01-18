@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { AgentTool, AgentToolContext } from '@aglit-ai/types';
+import { AgentTool } from '@aglit-ai/types';
 import { Code2, FileText, Lock, Shield, Tag, X } from 'lucide-react';
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
+import type { AgentToolContext } from '../../../../stores/agentStore';
 import { MCPTool } from '../../../../types/toolTypes';
 
 interface ToolConfigureDialogProps {

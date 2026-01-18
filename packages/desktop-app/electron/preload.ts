@@ -1,4 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
+
+import type { ApiAgent } from '../src/types/api';
+
+type AgentConfig = ApiAgent & {
+  greetingPhrases?: string[];
+  successCriteria?: string;
+  failureCriteria?: string;
+  scope?: 'local' | 'personal' | 'team' | 'organization';
+  apiKeys?: Array<{ id?: string; name?: string }>;
+};
 import log from 'electron-log/renderer';
 import { resolveRuntimeEnvValue } from '../shared/runtime-env';
 
@@ -269,6 +279,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         skipIntroPhrase?: boolean;
         summonMessage?: string;
         wakeWordDetected?: boolean;
+        agentConfig?: AgentConfig;
       }
     ) =>
       ipcRenderer.invoke('avatar-mode:enable', {
@@ -283,12 +294,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
         skipIntroPhrase: initialData?.skipIntroPhrase,
         summonMessage: initialData?.summonMessage,
         wakeWordDetected: initialData?.wakeWordDetected,
+        agentConfig: initialData?.agentConfig,
       }),
     updateSession: (agentId: string, sessionId: string) =>
       ipcRenderer.invoke('avatar-mode:update-session', { agentId, sessionId }),
     sendAgentInfo: (
       agentId: string,
-      info: { name: string; introductionPhrases?: string[]; examplePhrases?: string[] }
+      info: {
+        name: string;
+        introductionPhrases?: string[];
+        examplePhrases?: string[];
+        fillerPhrases?: string[];
+        agentConfig?: AgentConfig;
+      }
     ) => ipcRenderer.invoke('avatar-mode:send-agent-info', { agentId, ...info }),
     disable: (sessionIdOrKey?: string) => ipcRenderer.invoke('avatar-mode:disable', sessionIdOrKey),
     getState: () => ipcRenderer.invoke('avatar-mode:get-state'),

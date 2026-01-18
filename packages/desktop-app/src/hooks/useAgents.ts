@@ -1,12 +1,12 @@
 import { useCallback, useState } from 'react';
 
-import type { AgentToolContext } from '@aglit-ai/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { executeTool } from './useToolsAPI';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 import { ensureAgentName } from '../utils/agentName';
 import { useAgentStore } from '../stores/agentStore';
+import type { AgentToolContext } from '../stores/agentStore';
 import type {
   ApiAgent,
   ApiAgentMemoriesResponse,

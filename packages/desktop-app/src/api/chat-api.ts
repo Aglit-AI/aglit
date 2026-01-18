@@ -728,7 +728,7 @@ export class ChatAPI {
   async searchChats(params: ChatSearchParams): Promise<{ chats: Chat[] }> {
     const basePath = this.getRoutePath(ChatApiEndpoint.SEARCH_CHATS);
     const queryParams = new URLSearchParams();
-    queryParams.set('query', params.query);
+    queryParams.set('q', params.query);
     if (params.limit) queryParams.set('limit', params.limit.toString());
     if (params.offset) queryParams.set('offset', params.offset.toString());
 

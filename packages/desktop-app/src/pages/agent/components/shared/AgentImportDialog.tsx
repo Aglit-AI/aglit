@@ -3,7 +3,6 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import type {
   AgentAsset,
   AgentSecurityConfig,
-  AgentToolContext,
   ProviderModelSettings,
   PublishableProfileSummary,
 } from '@aglit-ai/types';
@@ -11,6 +10,7 @@ import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import { AgentPreviewTabs } from '@aglit-ai/shared-ui';
 import { Dialog, Transition } from '@headlessui/react';
 import { AlertTriangle, ArrowLeft, Bot, Clock, Download, Loader2, X } from 'lucide-react';
+import type { AgentToolContext } from '../../../../stores/agentStore';
 import type { ApiAgent } from '../../../../types/api';
 
 // Get the agent store URL from environment (e.g., https://store.aglit.ai or http://localhost:8788)

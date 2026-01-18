@@ -38,6 +38,7 @@ import { BrowserProfileService } from '../services/profile/browser-profile-servi
 import { TerminalProfileService } from '../services/profile/terminal-profile-service';
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
+import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
 
@@ -817,7 +818,63 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   // Voice operations are in /voice/* endpoints (see voice-subrouter.ts).
   // Only streaming (SSE) and stop routes remain here.
 
+  // Search handler - provides local full-text search across conversations
+  const searchChatsHandler = async (req: Request, res: Response) => {
+    try {
+      const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      if (!query) {
+        return res.status(400).json({
+          success: false,
+          error: 'Search query parameter "q" is required',
+        });
+      }
+
+      const limitParam = req.query.limit;
+      const parsedLimit = typeof limitParam === 'string' ? parseInt(limitParam, 10) : NaN;
+      const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20;
+
+      const searchService = container.resolve(ConversationSearchService);
+      const stats = searchService.getStats();
+      console.log('🔍 [ChatsRouter] Search request:', { query, limit, indexedCount: stats.totalIndexed });
+
+      if (stats.totalIndexed === 0) {
+        console.log('🔍 [ChatsRouter] Index empty, starting indexing...');
+        const indexStats = await searchService.indexAllConversations();
+        console.log('🔍 [ChatsRouter] Indexing complete:', indexStats);
+      }
+
+      const results = await searchService.search(query, limit);
+      console.log('🔍 [ChatsRouter] Search results:', results.length);
+
+      res.json({
+        success: true,
+        results: results.map(r => ({
+          sessionId: r.sessionId,
+          agentId: r.agentId,
+          title: r.title,
+          snippet: r.snippet,
+          lastActivity: r.lastActivity,
+          score: r.score,
+        })),
+        query,
+        total: results.length,
+      });
+    } catch (error: any) {
+      console.error('❌ [ChatsRouter] Search failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error?.message || 'Search failed',
+      });
+    }
+  };
+
   baseRouter.registerRoutes([
+    // Search chats (local full-text search)
+    {
+      path: '/search',
+      method: 'GET',
+      handler: searchChatsHandler,
+    },
     // Active sessions stream (SSE)
     {
       path: '/active',

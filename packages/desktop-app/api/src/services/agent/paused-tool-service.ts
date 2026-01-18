@@ -60,9 +60,19 @@ export class PausedToolService {
   // When an active poller exists, approvePendingTool should NOT execute the tool
   // because the poller's caller (executeAgentTool) will handle execution
   private activePollers = new Set<string>();
+  // Promise that resolves when storage loading is complete
+  private storageLoadedPromise: Promise<void>;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
-    this.loadFromStorage();
+    this.storageLoadedPromise = this.loadFromStorage();
+  }
+
+  /**
+   * Wait for storage to be loaded. Call this before operations that need
+   * the full pending approvals list (like approve_all).
+   */
+  async ensureStorageLoaded(): Promise<void> {
+    await this.storageLoadedPromise;
   }
 
   /**
@@ -184,6 +194,12 @@ export class PausedToolService {
     };
     this.pendingApprovals.set(entry.id, approvalEntry);
     this.saveToStorage(approvalEntry);
+    console.log(`📝 [PausedToolService] Registered pending approval:`, {
+      id: entry.id.slice(0, 8),
+      sessionId: entry.sessionId,
+      toolName: entry.toolName,
+      totalInMemory: this.pendingApprovals.size,
+    });
   }
 
   registerUserInputRequest(entry: PendingApprovalEntry): void {
@@ -227,9 +243,19 @@ export class PausedToolService {
     if (!sessionId) {
       return [];
     }
-    return Array.from(this.pendingApprovals.values()).filter(
-      entry => entry.sessionId === sessionId
-    );
+    const all = Array.from(this.pendingApprovals.values());
+    const filtered = all.filter(entry => entry.sessionId === sessionId);
+    console.log(`🔍 [PausedToolService] listPendingApprovalsForSession(${sessionId}):`, {
+      totalInMemory: all.length,
+      matchingSession: filtered.length,
+      allSessionIds: all.map(e => e.sessionId),
+    });
+    return filtered;
+  }
+
+  /** Debug: list all pending approvals regardless of session */
+  listAllPendingApprovals(): PendingApprovalEntry[] {
+    return Array.from(this.pendingApprovals.values());
   }
 
   clearPendingApprovals(): void {

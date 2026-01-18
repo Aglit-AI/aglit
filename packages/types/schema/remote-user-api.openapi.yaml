@@ -688,11 +688,12 @@ paths:
       summary: Search chats
       tags: [Management]
       parameters:
-        - name: query
+        - name: q
           in: query
           required: true
           schema:
             type: string
+          description: The search query string
         - name: limit
           in: query
           schema:

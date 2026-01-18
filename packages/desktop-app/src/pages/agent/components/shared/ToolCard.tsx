@@ -2,9 +2,10 @@ import { MCPTool } from '@/types/toolTypes';
 
 import React, { useMemo, useState } from 'react';
 
-import { AgentToolContext, ExtendedJSONSchema } from '@aglit-ai/types';
+import { ExtendedJSONSchema } from '@aglit-ai/types';
 import { Check, Earth as Globe, Monitor, Play, Settings, Terminal } from 'lucide-react';
 
+import type { AgentToolContext } from '../../../../stores/agentStore';
 interface OperationMeta {
   name: string;
   label: string;

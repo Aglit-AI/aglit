@@ -319,7 +319,7 @@ export function WakeWordSummonListener() {
             summonMessage: summonMessage || undefined,
             summonGreeting: summonGreeting || undefined,
             wakeWordDetected: true,
-            wakeWords: target.wakeWords.length > 0 ? target.wakeWords : undefined,
+            agentConfig: target,
           });
           if (result?.success !== true) {
             const errorMessage =

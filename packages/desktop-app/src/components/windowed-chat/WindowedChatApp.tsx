@@ -15,6 +15,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ChatDialog } from '../chat/dialog/ChatDialog';
 import type { ChatUIMode } from '../chat/dialog/types';
+import type { Agent } from '../../stores/agentStore';
+import type { ApiAgent } from '../../types/api';
+
+type AgentConfig = Agent | ApiAgent;
 
 // Local type for the windowed chat API (avoids global type conflicts)
 interface WindowedChatAPI {
@@ -31,7 +35,7 @@ interface WindowedChatAPI {
       skipIntroPhrase?: boolean;
       summonMessage?: string;
       wakeWordDetected?: boolean;
-      wakeWords?: string[];
+      agentConfig?: AgentConfig;
     }) => void
   ) => () => void;
   onSessionUpdate: (callback: (sessionId: string) => void) => () => void;
@@ -45,7 +49,7 @@ interface WindowedChatAPI {
     skipIntroPhrase?: boolean;
     summonMessage?: string;
     wakeWordDetected?: boolean;
-    wakeWords?: string[];
+    agentConfig?: AgentConfig;
   }>;
 }
 
@@ -69,6 +73,7 @@ export function WindowedChatApp() {
   const [skipIntroPhrase, setSkipIntroPhrase] = useState(false);
   const [summonMessage, setSummonMessage] = useState<string | undefined>();
   const [wakeWords, setWakeWords] = useState<string[] | undefined>();
+  const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
   const sessionIdGeneratedRef = useRef(false); // Track if we've already generated a session ID
   const [initCounter, setInitCounter] = useState(0); // Counter to force ChatDialog remount on every init
 
@@ -185,7 +190,8 @@ export function WindowedChatApp() {
       setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       setSkipIntroPhrase(state.skipIntroPhrase ?? false);
       setSummonMessage(state.summonMessage);
-      setWakeWords(state.wakeWords);
+      setAgentConfig(state.agentConfig ?? null);
+      setWakeWords(state.agentConfig?.wakeWords);
     });
 
     // Get initial state as a fallback
@@ -256,6 +262,11 @@ export function WindowedChatApp() {
       setExamplePhraseTagFilter(prev => prev ?? state.examplePhraseTagFilter);
       setSkipIntroPhrase(prev => prev || state.skipIntroPhrase || false);
 
+      if (state.agentConfig) {
+        setAgentConfig(prev => prev ?? state.agentConfig ?? null);
+        setWakeWords(prev => prev ?? state.agentConfig?.wakeWords);
+      }
+
       if (state.summonMessage) {
         setSummonMessage(prev => {
           if (prev) {
@@ -319,6 +330,7 @@ export function WindowedChatApp() {
         skipIntroPhrase={skipIntroPhrase}
         summonMessage={summonMessage}
         wakeWords={wakeWords}
+        agentConfigOverride={agentConfig}
         onSessionIdChange={handleSessionIdChange}
       />
     </div>

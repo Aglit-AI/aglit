@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext, isAlwaysEnabledTool } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, isAlwaysEnabledTool } from '@aglit-ai/types';
 import { Filter, Search } from 'lucide-react';
 
+import type { AgentToolContext } from '../../../../stores/agentStore';
 import { MCPTool } from '../../../../types/toolTypes';
 import { CategoryFilter } from './CategoryFilter';
 import { ToolCard } from './ToolCard';

@@ -1488,6 +1488,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     requireTwoFactorSession,
     withMetrics('GET /chats/search', async (req: RemoteAccessRequest, res: Response) => {
       try {
+        console.log('🔍 [UserChat] Search request received:', {
+          query: req.query?.q,
+          limit: req.query?.limit,
+          agentId: req.query?.agentId,
+          path: req.path,
+        });
+
         const query = typeof req.query?.q === 'string' ? req.query.q.trim() : '';
         if (!query || query.length === 0) {
           return res.status(400).json({
@@ -1503,8 +1510,11 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
         const searchService = container.resolve(ConversationSearchService);
         const stats = searchService.getStats();
+        console.log('🔍 [UserChat] Search index stats:', stats);
         if (stats.totalIndexed === 0) {
-          await searchService.indexAllConversations();
+          console.log('🔍 [UserChat] Index empty, starting indexing...');
+          const indexStats = await searchService.indexAllConversations();
+          console.log('🔍 [UserChat] Indexing complete:', indexStats);
         }
         const allResults = await searchService.search(query, limit * 2); // Fetch more to filter
 

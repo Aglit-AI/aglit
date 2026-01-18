@@ -6,6 +6,7 @@ import type {
   AgentAsset,
   AgentExamplePhrase,
   AgentSecurityConfig,
+  AvatarTraitItem,
   ImportSource,
   Provider,
 } from '@aglit-ai/types';
@@ -23,7 +24,6 @@ import {
 } from '../../../../utils/providerSettings';
 import { AgentSecurity } from '../shared/AgentSecurity';
 import { AgentVersions } from '../shared/AgentVersions';
-import type { AvatarTraitItem } from '../shared/AvatarTraitsSection';
 import { AvatarTraitsSection } from '../shared/AvatarTraitsSection';
 import { WakeWordUpsellDialog } from '../shared/WakeWordUpsellDialog';
 
