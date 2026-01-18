@@ -9,15 +9,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 
+import type { Agent } from '../../../stores/agentStore';
+import type { ApiAgent } from '../../../types/api';
+import type { ChatAgentSummary } from './types';
+
 import type { ChatUIMode } from './types';
 
 /**
  * Minimal agent type with fields needed for overlay.
  */
-type AgentOverlayData = {
-  name?: string;
-  introductionPhrases?: string[];
-};
+type AgentOverlayData = ChatAgentSummary;
+
+type AgentConfig = Agent | ApiAgent;
 
 /**
  * Type for suggested phrases returned by the agent configuration.
@@ -46,6 +49,8 @@ export interface UseAvatarOverlayOptions {
   mode: ChatUIMode;
   /** Agent configuration (for name and introduction phrases) */
   agent?: AgentOverlayData | null;
+  /** Full agent config to pass into the overlay init payload */
+  agentConfig?: AgentConfig | null;
   /** Suggested phrases from agent config */
   suggestedPhrases?: SuggestedPhrases | null;
   /** Example phrases to show in overlay */
@@ -79,12 +84,13 @@ interface ElectronAvatarModeAPI {
     sessionId?: string | null,
     mode?: 'text' | 'voice',
     initialData?: {
-      agentName?: string;
-      introductionPhrases?: string[];
-      examplePhrases?: string[];
-      examplePhraseTagFilter?: string | string[];
-      skipMinimize?: boolean;
-    }
+        agentName?: string;
+        introductionPhrases?: string[];
+        examplePhrases?: string[];
+        examplePhraseTagFilter?: string | string[];
+        agentConfig?: AgentConfig;
+        skipMinimize?: boolean;
+      }
   ) => Promise<{ success: boolean; windowKey?: string }>;
   disable: (sessionIdOrKey?: string) => Promise<{ success: boolean }>;
   updateSession?: (agentId: string, sessionId: string) => Promise<{ success: boolean }>;
@@ -119,6 +125,7 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
     agentId,
     mode,
     agent,
+    agentConfig,
     suggestedPhrases,
     examplePhrases,
     examplePhraseTagFilter,
@@ -178,6 +185,19 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
         'skipMinimize:',
         !!initialSession
       );
+      const overlayAgentConfig = agentConfig
+        ? {
+            ...agentConfig,
+            name: agent?.name ?? agentConfig.name,
+            introductionPhrases: suggestedPhrases?.introductionPhrase
+              ? [suggestedPhrases.introductionPhrase, ...(agent?.introductionPhrases ?? [])]
+              : agent?.introductionPhrases ?? agentConfig.introductionPhrases,
+            examplePhrases: agentConfig.examplePhrases,
+            fillerPhrases: agent?.fillerPhrases ?? agentConfig.fillerPhrases,
+            wakeWords: agent?.wakeWords ?? agentConfig.wakeWords,
+          }
+        : null;
+
       avatarMode
         .enable(agentId, sessionId ?? null, mode, {
           agentName: agent?.name,
@@ -186,6 +206,7 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
             : agent?.introductionPhrases,
           examplePhrases: examplePhrases,
           examplePhraseTagFilter: examplePhraseTagFilter ?? undefined,
+          agentConfig: overlayAgentConfig ?? undefined,
           // Skip minimize when opening existing sessions (has messages)
           skipMinimize: initialSession?.messages && initialSession.messages.length > 0,
         })
@@ -215,6 +236,7 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
     sessionId,
     mode,
     agent,
+    agentConfig,
     suggestedPhrases,
     examplePhrases,
     examplePhraseTagFilter,

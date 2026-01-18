@@ -2,13 +2,9 @@ import React from 'react';
 
 import { Plus, X } from 'lucide-react';
 
-export type AvatarTraitSource = 'system' | 'custom';
+import type { AvatarTraitItem } from '@aglit-ai/types';
 
-export type AvatarTraitItem = {
-  name: string;
-  enabled?: boolean;
-  source?: AvatarTraitSource;
-};
+export type AvatarTraitSource = NonNullable<AvatarTraitItem['source']>;
 
 interface AvatarTraitsSectionProps {
   title: string;

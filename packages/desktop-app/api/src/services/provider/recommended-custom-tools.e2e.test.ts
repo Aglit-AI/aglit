@@ -1,17 +1,17 @@
 /**
- * E2E test for ${knowledge:recommendedCustomSkills} macro.
+ * E2E test for ${knowledge:recommendedCustomTools} macro.
  *
  * Tests that:
  * 1. Custom tools are searched based on query keywords
- * 2. The ${knowledge:recommendedCustomSkills} macro is substituted in agent system prompts
+ * 2. The ${knowledge:recommendedCustomTools} macro is substituted in agent system prompts
  * 3. Agents without the macro don't get automatic injection
  *
  * Run with:
  *   npx tsx packages/desktop-app/api/src/services/provider/recommended-custom-tools.e2e.test.ts
  */
 
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { TestHarness } from '@aglit-ai/testing';
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 
 const harness = new TestHarness();
 
@@ -85,11 +85,11 @@ async function testCustomToolsHaveSearchableMetadata(): Promise<void> {
 }
 
 /**
- * Test 2: Create an agent WITH the ${knowledge:recommendedCustomSkills} macro and verify it works
+ * Test 2: Create an agent WITH the ${knowledge:recommendedCustomTools} macro and verify it works
  */
 async function testAgentWithMacroGetsRecommendations(): Promise<void> {
   const name =
-    'Test 2: Agent with ${knowledge:recommendedCustomSkills} macro receives recommendations';
+    'Test 2: Agent with ${knowledge:recommendedCustomTools} macro receives recommendations';
 
   try {
     // First, check what custom tools are available
@@ -139,14 +139,14 @@ async function testAgentWithMacroGetsRecommendations(): Promise<void> {
 
     console.log(`   Using keyword: "${searchKeyword}"`);
 
-    // Create a test agent WITH the recommendedCustomSkills macro in its system prompt
+    // Create a test agent WITH the recommendedCustomTools macro in its system prompt
     const agent = await harness.createTestAgent({
       name: 'Macro Test Agent',
       toolIds: ['p1_system', 'p1_custom'],
       systemPrompt: `You are a helpful assistant.
 
 Available recommended tools for this task:
-\${knowledge:recommendedCustomSkills}
+\${knowledge:recommendedCustomTools}
 
 Use the recommended tools when appropriate.`,
     });
@@ -221,7 +221,7 @@ async function testMacroSubstitutionFormat(): Promise<void> {
       id: 'test-macro-agent',
       name: 'Test Agent',
       systemPrompt:
-        'You are helpful.\n\nRecommended tools:\n${knowledge:recommendedCustomSkills}\n\nUse them wisely.',
+        'You are helpful.\n\nRecommended tools:\n${knowledge:recommendedCustomTools}\n\nUse them wisely.',
       toolIds: ['p1_system'],
     };
 
@@ -243,7 +243,7 @@ async function testMacroSubstitutionFormat(): Promise<void> {
     }
 
     // Verify the macro was substituted
-    const hasMacro = result.includes('${knowledge:recommendedCustomSkills}');
+    const hasMacro = result.includes('${knowledge:recommendedCustomTools}');
     const hasSpotify = result.includes('custom_spotify');
     const hasYouTube = result.includes('custom_youtube');
     const hasRecommendedHeader = result.includes('Recommended Custom Tools');
@@ -252,7 +252,7 @@ async function testMacroSubstitutionFormat(): Promise<void> {
       logResult({
         name,
         passed: false,
-        error: 'Macro was not substituted - still contains ${knowledge:recommendedCustomSkills}',
+        error: 'Macro was not substituted - still contains ${knowledge:recommendedCustomTools}',
       });
       return;
     }
@@ -347,7 +347,7 @@ async function testEmptyRecommendationsSubstitution(): Promise<void> {
     const mockAgent = {
       id: 'test-empty-macro-agent',
       name: 'Test Agent',
-      systemPrompt: 'Start\n${knowledge:recommendedCustomSkills}\nEnd',
+      systemPrompt: 'Start\n${knowledge:recommendedCustomTools}\nEnd',
       toolIds: ['p1_system'],
     };
 
@@ -366,7 +366,7 @@ async function testEmptyRecommendationsSubstitution(): Promise<void> {
     }
 
     // Verify the macro was substituted with empty string
-    const hasMacro = result.includes('${knowledge:recommendedCustomSkills}');
+    const hasMacro = result.includes('${knowledge:recommendedCustomTools}');
     const hasStartEnd = result.includes('Start') && result.includes('End');
 
     if (hasMacro) {
@@ -434,7 +434,7 @@ async function testKeywordScoringPriority(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  console.log('🧪 ${knowledge:recommendedCustomSkills} Macro E2E Tests\n');
+  console.log('🧪 ${knowledge:recommendedCustomTools} Macro E2E Tests\n');
   console.log('='.repeat(60));
 
   const available = await harness.ensureServerAvailable();

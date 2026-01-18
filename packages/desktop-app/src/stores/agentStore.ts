@@ -1,12 +1,7 @@
 import {
-  AgentAsset,
-  AgentExamplePhrase,
-  AgentScenario,
-  AgentSecurityConfig,
-  AgentToolContext,
-  ProviderModelSettings,
   normalizeExamplePhraseList,
-  type Provider,
+  type AgentToolContext as ToolAgentToolContext,
+  type AvatarTraitItem as ApiAvatarTraitItem,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
 
@@ -20,75 +15,21 @@ import type { ApiAgent, ApiKey } from '../types/api';
 type AgentScope = 'local' | 'personal' | 'team' | 'organization';
 
 export type AvatarTraitSource = 'system' | 'custom';
+export type AvatarTraitItem = ApiAvatarTraitItem;
 
-export interface AvatarTraitItem {
-  name: string;
-  enabled?: boolean;
-  source?: AvatarTraitSource;
-}
+type AgentAsset = NonNullable<ApiAgent['assets']>[number];
+type AgentExamplePhrase = NonNullable<ApiAgent['examplePhrases']>[number];
+type AgentScenario = NonNullable<ApiAgent['scenarios']>[number];
+type AgentSecurityConfig = NonNullable<ApiAgent['securityConfig']>;
+type BaseAgentToolContext = NonNullable<ApiAgent['toolIdToAgentSpecificToolContext']>[string];
+export type AgentToolContext = BaseAgentToolContext & ToolAgentToolContext;
 
-// UI Agent type with proper types - standalone to avoid ApiAgent's index signature contamination
-export interface Agent {
-  // Required field
-  id: string;
-  // Optional string fields from API
-  name?: string;
-  description?: string;
-  systemPrompt?: string;
-  shortDescription?: string;
-  picture?: string;
-  startDirectory?: string;
-  agentFramework?: string;
-  code?: string;
-  codeFilePath?: string;
-  deletedAt?: string;
-  createdAt?: string;
-  updatedAt?: string;
-  remotePublicChatDomain?: string;
-  remotePublicChatUrl?: string | null;
-  remoteAccessPublicKey?: string;
-  // Optional array fields
-  toolIds?: string[];
-  capabilities?: string[];
-  categories?: string[];
-  tags?: string[];
-  // Optional boolean fields
-  hidden?: boolean;
-  disabled?: boolean;
-  isDefault?: boolean;
-  remoteMcpEnabled?: boolean;
-  remotePublicChatEnabled?: boolean;
-  enablePublicChatByDefault?: boolean;
-  memoryEnabled?: boolean;
-  // Optional number fields
-  toolTimeoutSeconds?: number | null;
-  maxToolResponseSize?: number | null;
-  maxThinkingChain?: number | null;
-  // Provider from API
-  provider?: Provider;
-  // Complex fields with proper UI types
-  toolIdToAgentSpecificToolContext?: Partial<Record<string, AgentToolContext>>;
-  providerSettings?: ProviderModelSettings;
-  securityConfig?: AgentSecurityConfig;
-  examplePhrases?: AgentExamplePhrase[];
-  scenarios?: AgentScenario[];
-  introductionPhrases?: string[];
-  fillerPhrases?: string[];
-  greetingPhrases?: string[];
-  wakeWords?: string[];
-  assets?: AgentAsset[];
-  avatarEmotions?: AvatarTraitItem[];
-  avatarActions?: AvatarTraitItem[];
-  importSource?: {
-    agentId?: string;
-    externalAgentId?: string;
-    externalVersion?: number;
-    importedAt?: string;
-    sourceUrl?: string;
-  };
+// UI Agent type extends OpenAPI schema with UI-only fields
+export interface Agent extends ApiAgent {
   // UI-specific fields not in the API schema
   successCriteria?: string;
   failureCriteria?: string;
+  greetingPhrases?: string[];
   scope?: AgentScope;
   apiKeys?: ApiKey[];
 }
@@ -155,13 +96,13 @@ const normalizeIntroductionPhrases = (phrases: unknown): string[] => {
     .filter(Boolean);
 };
 
-const normalizeAvatarTraits = (traits: unknown): AvatarTraitItem[] => {
+const normalizeAvatarTraits = (traits: unknown): ApiAvatarTraitItem[] => {
   if (!Array.isArray(traits)) {
     return [];
   }
 
   const seen = new Set<string>();
-  const normalized: AvatarTraitItem[] = [];
+  const normalized: ApiAvatarTraitItem[] = [];
 
   for (const entry of traits) {
     if (!entry || typeof entry !== 'object') {
@@ -398,51 +339,9 @@ const normalizeToolIds = (toolIds?: string[] | null): string[] => {
 };
 
 const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
-  // Explicitly map properties to avoid index signature contamination from ApiAgent
   return {
-    // Required field
-    id: agent.id as string,
-    // Optional string fields
-    name: agent.name as string | undefined,
-    description: agent.description as string | undefined,
-    systemPrompt: agent.systemPrompt as string | undefined,
-    shortDescription: agent.shortDescription as string | undefined,
-    picture: agent.picture as string | undefined,
-    startDirectory: agent.startDirectory as string | undefined,
-    agentFramework: agent.agentFramework as string | undefined,
-    code: agent.code as string | undefined,
-    codeFilePath: agent.codeFilePath as string | undefined,
-    deletedAt: agent.deletedAt as string | undefined,
-    createdAt: agent.createdAt as string | undefined,
-    updatedAt: agent.updatedAt as string | undefined,
-    remotePublicChatDomain: agent.remotePublicChatDomain as string | undefined,
-    remotePublicChatUrl: agent.remotePublicChatUrl as string | null | undefined,
-    remoteAccessPublicKey: agent.remoteAccessPublicKey as string | undefined,
-    // Optional array fields
+    ...agent,
     toolIds: normalizeToolIds(agent.toolIds ?? []),
-    capabilities: agent.capabilities as string[] | undefined,
-    categories: agent.categories as string[] | undefined,
-    tags: agent.tags as string[] | undefined,
-    // Optional boolean fields
-    hidden: agent.hidden as boolean | undefined,
-    disabled: agent.disabled as boolean | undefined,
-    isDefault: agent.isDefault as boolean | undefined,
-    remoteMcpEnabled: agent.remoteMcpEnabled as boolean | undefined,
-    remotePublicChatEnabled: agent.remotePublicChatEnabled as boolean | undefined,
-    enablePublicChatByDefault: agent.enablePublicChatByDefault as boolean | undefined,
-    memoryEnabled: agent.memoryEnabled as boolean | undefined,
-    // Optional number fields
-    toolTimeoutSeconds: agent.toolTimeoutSeconds as number | null | undefined,
-    maxToolResponseSize: agent.maxToolResponseSize as number | null | undefined,
-    maxThinkingChain: agent.maxThinkingChain as number | null | undefined,
-    // Provider
-    provider: agent.provider,
-    // Complex fields with proper type casting
-    toolIdToAgentSpecificToolContext: (agent.toolIdToAgentSpecificToolContext || {}) as Partial<
-      Record<string, AgentToolContext>
-    >,
-    securityConfig: agent.securityConfig as AgentSecurityConfig | undefined,
-    providerSettings: agent.providerSettings as ProviderModelSettings | undefined,
     examplePhrases: normalizeExamplePhrases(
       agent.examplePhrases as Array<string | AgentExamplePhrase> | undefined
     ),
@@ -457,7 +356,6 @@ const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
     avatarEmotions: normalizeAvatarTraits((agent as { avatarEmotions?: unknown }).avatarEmotions),
     avatarActions: normalizeAvatarTraits((agent as { avatarActions?: unknown }).avatarActions),
     scenarios: normalizeAgentScenarios(agent.scenarios as AgentScenario[] | undefined),
-    importSource: agent.importSource,
   };
 };
 

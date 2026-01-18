@@ -244,8 +244,15 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         setSearchResults([]);
         setShowSearchResults(true);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Search error:', err);
+      // Show more specific error for debugging
+      const errorMessage = err?.message || err?.error || String(err);
+      console.error('Search error details:', {
+        message: errorMessage,
+        status: err?.status,
+        code: err?.code,
+      });
       setSearchResults([]);
       setShowSearchResults(true);
     } finally {
@@ -265,6 +272,10 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
       if (!value.trim()) {
         setSearchResults([]);
         setShowSearchResults(false);
+        // Reload conversations when clearing search in case they were lost
+        if (conversations.length === 0 && !isLoading && !error) {
+          void loadConversations(requestedLimit);
+        }
         return;
       }
 
@@ -273,7 +284,7 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         void searchChats(value);
       }, 300);
     },
-    [searchChats]
+    [searchChats, conversations.length, isLoading, error, loadConversations, requestedLimit]
   );
 
   const clearSearch = useCallback(() => {
@@ -284,7 +295,11 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
       clearTimeout(searchDebounceRef.current);
       searchDebounceRef.current = null;
     }
-  }, []);
+    // Reload conversations when clearing search in case they were lost
+    if (conversations.length === 0 && !isLoading && !error) {
+      void loadConversations(requestedLimit);
+    }
+  }, [conversations.length, isLoading, error, loadConversations, requestedLimit]);
 
   // Clear search when sidebar closes
   useEffect(() => {

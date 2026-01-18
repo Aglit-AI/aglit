@@ -78,6 +78,9 @@ p1_approvals:
           sessionId:
             type: string
             description: "Session ID to approve all pending."
+          skipTouchId:
+            type: boolean
+            description: "Skip Touch ID prompt (UI already validated)."
 
   outputSchema:
     oneOf:

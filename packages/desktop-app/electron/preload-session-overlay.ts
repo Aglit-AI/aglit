@@ -8,6 +8,16 @@
 
 import { contextBridge, ipcRenderer } from 'electron';
 
+import type { ApiAgent } from '../src/types/api';
+
+type AgentConfig = ApiAgent & {
+  greetingPhrases?: string[];
+  successCriteria?: string;
+  failureCriteria?: string;
+  scope?: 'local' | 'personal' | 'team' | 'organization';
+  apiKeys?: Array<{ id?: string; name?: string }>;
+};
+
 // Types for avatar overlay API
 type ChatUIMode = 'text' | 'voice';
 interface SessionOverlayState {
@@ -21,7 +31,7 @@ interface SessionOverlayState {
   skipIntroPhrase?: boolean; // Skip playing intro phrase on load
   summonMessage?: string; // Wake word message to dispatch immediately
   wakeWordDetected?: boolean; // Wake word trigger flag for UI affordances
-  wakeWords?: string[]; // Wake words for voice activation
+  agentConfig?: AgentConfig; // Full agent config snapshot
 }
 
 interface SessionEvent {
@@ -39,6 +49,7 @@ interface OverlayStateResponse {
   skipIntroPhrase?: boolean;
   summonMessage?: string;
   wakeWordDetected?: boolean;
+  agentConfig?: AgentConfig;
   position: { x: number; y: number };
   isFocused: boolean;
   windowCount: number;

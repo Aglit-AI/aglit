@@ -1,12 +1,12 @@
 import { ChangeEvent, Fragment } from 'react';
 
-import { AgentToolContext, SampleUtteranceConfig } from '@aglit-ai/types';
+import { SampleUtteranceConfig } from '@aglit-ai/types';
 import { StringListEditor } from '@aglit-ai/shared-ui';
 import { Popover, Transition } from '@headlessui/react';
 import { Settings2 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
-import { Agent } from '../../../../stores/agentStore';
+import type { Agent, AgentToolContext } from '../../../../stores/agentStore';
 import { MCPTool } from '../../../../types/toolTypes';
 import { AgentToolSelection } from '../shared/AgentToolSelection';
 

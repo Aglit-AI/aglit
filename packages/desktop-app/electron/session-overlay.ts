@@ -11,6 +11,16 @@
 import { BrowserWindow, ipcMain, screen, app } from 'electron';
 import * as path from 'path';
 
+import type { ApiAgent } from '../src/types/api';
+
+type AgentConfig = ApiAgent & {
+  greetingPhrases?: string[];
+  successCriteria?: string;
+  failureCriteria?: string;
+  scope?: 'local' | 'personal' | 'team' | 'organization';
+  apiKeys?: Array<{ id?: string; name?: string }>;
+};
+
 // Mode for the overlay window (text = text only, voice = avatar mode)
 type OverlayMode = 'text' | 'voice';
 
@@ -376,7 +386,7 @@ export async function enableSessionOverlay(
   skipIntroPhrase?: boolean,
   summonMessage?: string,
   wakeWordDetected?: boolean,
-  wakeWords?: string[]
+  agentConfig?: AgentConfig
 ): Promise<{ success: boolean; error?: string; windowKey: string }> {
   try {
     const windowKey = generateWindowKey(agentId, sessionId);
@@ -558,7 +568,7 @@ export async function enableSessionOverlay(
       skipIntroPhrase, // Skip intro phrase when summoned via wake word with message
       summonMessage, // Wake word message to dispatch immediately (avoids store sync timing issues)
       wakeWordDetected,
-      wakeWords, // Wake words for voice activation (from agent config)
+      agentConfig,
     });
 
     // Show the window (needed for preloaded windows that start hidden)
@@ -1580,7 +1590,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         skipIntroPhrase,
         summonMessage,
         wakeWordDetected,
-        wakeWords,
+        agentConfig,
       }: {
         agentId: string;
         sessionId?: string | null;
@@ -1593,7 +1603,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         skipIntroPhrase?: boolean;
         summonMessage?: string;
         wakeWordDetected?: boolean;
-        wakeWords?: string[];
+        agentConfig?: AgentConfig;
       }
     ) => {
       try {
@@ -1610,7 +1620,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           skipIntroPhrase,
           summonMessage,
           wakeWordDetected,
-          wakeWords
+          agentConfig
         );
 
         // Minimize the main window when the overlay is successfully enabled
@@ -1704,11 +1714,15 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         name,
         introductionPhrases,
         examplePhrases,
+        fillerPhrases,
+        agentConfig,
       }: {
         agentId: string;
         name: string;
         introductionPhrases?: string[];
         examplePhrases?: string[];
+        fillerPhrases?: string[];
+        agentConfig?: AgentConfig;
       }
     ) => {
       try {
@@ -1721,7 +1735,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         // Send agent info event to the overlay
         windowState.window.webContents.send('session-overlay:session-event', {
           type: 'agent_info',
-          payload: { name, introductionPhrases, examplePhrases },
+          payload: { name, introductionPhrases, examplePhrases, fillerPhrases, agentConfig },
         });
 
         console.log('[SessionOverlay] Sent agent info:', { agentId, name });

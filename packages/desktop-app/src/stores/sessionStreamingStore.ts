@@ -77,6 +77,9 @@ interface SessionStreamingState {
   markSessionEnded: (sessionId: string) => void;
   markSessionStoppedLocally: (sessionId: string) => void;
 
+  // Approval state
+  clearPausedAction: (sessionId: string) => void;
+
   // Utility methods
   applySseSnapshot: (
     activeSessions: Record<string, ActiveSessionEntry>,
@@ -194,6 +197,29 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       }
       // Delegate to SSE manager for persistent local override
       sseSubscriptionManager.markSessionStoppedLocally(sessionId);
+    },
+
+    clearPausedAction: (sessionId: string) => {
+      if (!sessionId) {
+        return;
+      }
+      set(state => {
+        const existing = state.activeSessions[sessionId];
+        if (!existing || !existing.pausedAction) {
+          return state;
+        }
+        return {
+          ...state,
+          activeSessions: {
+            ...state.activeSessions,
+            [sessionId]: {
+              ...existing,
+              pausedAction: null,
+              hasPendingApproval: false,
+            },
+          },
+        };
+      });
     },
 
     applySseSnapshot: (nextActiveSessions, recentlyEnded = []) => {

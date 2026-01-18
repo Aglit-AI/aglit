@@ -1,0 +1,102 @@
+/// <reference types="jest" />
+/**
+ * sessionConversationStore.test.ts
+ *
+ * Unit tests for session conversation store merge behavior.
+ */
+
+import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
+
+let useSessionConversationStore: typeof import('./sessionConversationStore').useSessionConversationStore;
+
+const makeConversation = (
+  sessionId: string,
+  messages: SessionMessage[]
+): SessionConversation => {
+  const now = new Date();
+  return {
+    id: sessionId,
+    agentId: 'agent-1',
+    agentName: 'Agent',
+    sessionPath: '',
+    startTime: now,
+    lastActivity: now,
+    title: 'Test Session',
+    messages,
+    toolExecutions: [],
+    sessionContext: {},
+  };
+};
+
+describe('sessionConversationStore', () => {
+  beforeAll(async () => {
+    if (typeof globalThis.BroadcastChannel === 'undefined') {
+      globalThis.BroadcastChannel = class BroadcastChannelMock {
+        name: string;
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        constructor(name: string) {
+          this.name = name;
+        }
+        postMessage() {}
+        close() {}
+      } as typeof BroadcastChannel;
+    }
+
+    ({ useSessionConversationStore } = await import('./sessionConversationStore'));
+  });
+
+  beforeEach(() => {
+    useSessionConversationStore.setState({ conversations: {} });
+  });
+
+  it('preserves local client messages when server conversation is empty', () => {
+    const sessionId = 'session-1';
+    const localMessage: SessionMessage = {
+      role: 'user',
+      content: 'Hello world',
+      timestamp: new Date(),
+      clientMessageId: 'client-1',
+    };
+
+    useSessionConversationStore.setState({
+      conversations: {
+        [sessionId]: makeConversation(sessionId, [localMessage]),
+      },
+    });
+
+    const incoming = makeConversation(sessionId, []);
+    useSessionConversationStore.getState().updateConversation(sessionId, incoming);
+
+    const updated = useSessionConversationStore.getState().conversations[sessionId];
+    expect(updated.messages?.length).toBe(1);
+    expect(updated.messages?.[0].content).toBe('Hello world');
+  });
+
+  it('avoids duplicating local client messages when server message matches', () => {
+    const sessionId = 'session-2';
+    const localMessage: SessionMessage = {
+      role: 'user',
+      content: 'Same content',
+      timestamp: new Date(),
+      clientMessageId: 'client-2',
+    };
+    const serverMessage: SessionMessage = {
+      role: 'user',
+      content: 'Same content',
+      timestamp: new Date(),
+    };
+
+    useSessionConversationStore.setState({
+      conversations: {
+        [sessionId]: makeConversation(sessionId, [localMessage]),
+      },
+    });
+
+    const incoming = makeConversation(sessionId, [serverMessage]);
+    useSessionConversationStore.getState().updateConversation(sessionId, incoming);
+
+    const updated = useSessionConversationStore.getState().conversations[sessionId];
+    expect(updated.messages?.length).toBe(1);
+    expect(updated.messages?.[0].content).toBe('Same content');
+  });
+});

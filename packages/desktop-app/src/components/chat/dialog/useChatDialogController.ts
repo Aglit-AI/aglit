@@ -1338,6 +1338,7 @@ type ChatDialogController = {
   setSessionId: Dispatch<SetStateAction<string | null>>;
   currentSession: SessionConversation | null;
   agent: ChatAgentSummary | null;
+  agentConfig: Agent | ApiAgent | null;
   examplePhrases: string[];
   suggestedPhrases: SuggestedPhrasesResponse | null;
   streamingOutput: string;
@@ -1542,40 +1543,10 @@ export function useChatDialogController({
   const streamingBufferRef = useRef('');
   const streamingThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Filler phrase timer - shows filler text after 4 seconds if no streaming text
+  // Filler phrase timer - shows filler text after 3 seconds if no streaming text
   // Uses agent's configured filler phrases (no filler shown if agent has none configured)
   const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fillerPhrasesRef = useRef<string[] | undefined>(undefined);
-  const FILLER_DELAY_MS = 4000;
-
-  // Effect to manage filler phrase timer
-  useEffect(() => {
-    // Clear existing timer
-    if (fillerTimerRef.current) {
-      clearTimeout(fillerTimerRef.current);
-      fillerTimerRef.current = null;
-    }
-
-    // Start timer if loading and no streaming output yet
-    if (loading && !streamingOutput && !streamingBufferRef.current) {
-      fillerTimerRef.current = setTimeout(() => {
-        // Only set filler if still no streaming output and agent has filler phrases
-        if (!streamingBufferRef.current) {
-          const filler = getAgentFillerPhrase(fillerPhrasesRef.current);
-          if (filler) {
-            setStreamingOutput(filler);
-          }
-        }
-      }, FILLER_DELAY_MS);
-    }
-
-    return () => {
-      if (fillerTimerRef.current) {
-        clearTimeout(fillerTimerRef.current);
-        fillerTimerRef.current = null;
-      }
-    };
-  }, [loading, streamingOutput]);
+  const FILLER_DELAY_MS = 3000;
 
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   // Track local abort state to immediately suppress active UI when stop is pressed
@@ -1901,11 +1872,6 @@ export function useChatDialogController({
       [agentId]
     )
   );
-
-  // Sync filler phrases ref when agent changes (for filler timer effect)
-  useEffect(() => {
-    fillerPhrasesRef.current = agentFromStore?.fillerPhrases;
-  }, [agentFromStore?.fillerPhrases]);
 
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
   const hydrationInflightRef = useRef<Record<string, boolean>>({});
@@ -2292,7 +2258,20 @@ export function useChatDialogController({
 
       // Only update local state if this is the currently active session in this controller
       if (sessionIdRef.current === normalized.id) {
-        setCurrentSession(conversationForState);
+        setCurrentSession(prev => {
+          if (!prev || prev.id !== normalized.id) {
+            return conversationForState;
+          }
+          const prevCount = prev.messages?.length ?? 0;
+          const nextCount = conversationForState.messages?.length ?? 0;
+          if (options?.fromServer && prevCount > 0 && nextCount === 0) {
+            return prev;
+          }
+          if (options?.fromServer && prevCount > nextCount) {
+            return prev;
+          }
+          return conversationForState;
+        });
       }
 
       // Restore pending tool approval from server-loaded conversation
@@ -2761,6 +2740,38 @@ export function useChatDialogController({
     () => toAgentSummary(resolvedApiAgent),
     [resolvedApiAgent]
   );
+
+  const fillerPhrases = resolvedApiAgent?.fillerPhrases;
+
+  // Effect to manage filler phrase timer
+  useEffect(() => {
+    // Clear existing timer
+    if (fillerTimerRef.current) {
+      clearTimeout(fillerTimerRef.current);
+      fillerTimerRef.current = null;
+    }
+
+    // Start timer if we're waiting and no streaming output yet
+    if (effectiveLoading && !streamingOutput && !streamingBufferRef.current) {
+      fillerTimerRef.current = setTimeout(() => {
+        // Only set filler if still no streaming output and agent has filler phrases
+        if (!streamingBufferRef.current) {
+          const filler = getAgentFillerPhrase(fillerPhrases);
+          if (filler) {
+            setStreamingOutput(filler);
+          }
+        }
+      }, FILLER_DELAY_MS);
+    }
+
+    return () => {
+      if (fillerTimerRef.current) {
+        clearTimeout(fillerTimerRef.current);
+        fillerTimerRef.current = null;
+      }
+    };
+  }, [effectiveLoading, streamingOutput, fillerPhrases]);
+
 
   // Proactively hydrate live streams when an active session has no frames yet.
   // This helps recover when SSE/live_stream events are missed while a session is running.
@@ -4585,7 +4596,7 @@ export function useChatDialogController({
         const queuedClientMessageId = generateClientMessageId();
 
         // Get a filler phrase from agent config (undefined if none configured)
-        const fillerPhrase = getAgentFillerPhrase(resolvedAgent?.fillerPhrases);
+        const fillerPhrase = getAgentFillerPhrase(resolvedApiAgent?.fillerPhrases);
 
         // Immediately show the queued message in the timeline
         const queuedSessionId = sessionId || currentSession?.id;
@@ -4751,7 +4762,6 @@ export function useChatDialogController({
               },
             };
           }
-          initializeSessionFromConversation(sourceSession);
           // Mark as hydrated immediately to prevent the useEffect from re-fetching
           // and potentially overwriting our optimistic user message with empty data
           hydratedSessionsRef.current.add(resolvedSessionId);
@@ -5452,16 +5462,26 @@ export function useChatDialogController({
     // Check if shared store has more messages than our local session
     const localMessageCount = currentSession?.messages?.length ?? 0;
     const sharedMessageCount = sharedConversation.messages?.length ?? 0;
+    const localToolCount = currentSession?.toolExecutions?.length ?? 0;
+    const sharedToolCount = sharedConversation.toolExecutions?.length ?? 0;
     const providerSettingsChanged = !areProviderSettingsEqual(
       sharedConversation.sessionContext?.providerSettings,
       currentSession?.sessionContext?.providerSettings
     );
 
-    // Only sync if shared has more data, provider settings changed, or we have no local session
+    const localTotal = localMessageCount + localToolCount;
+    const sharedTotal = sharedMessageCount + sharedToolCount;
+
+    // Never overwrite a richer local session with a poorer shared snapshot.
+    if (currentSession?.id === targetSessionId && sharedTotal < localTotal) {
+      return;
+    }
+
+    // Only sync if shared has more data, provider settings changed (with parity), or no local session.
     if (
-      sharedMessageCount <= localMessageCount &&
-      !providerSettingsChanged &&
-      currentSession?.id === targetSessionId
+      currentSession?.id === targetSessionId &&
+      sharedTotal === localTotal &&
+      !providerSettingsChanged
     ) {
       return;
     }
@@ -5683,6 +5703,7 @@ export function useChatDialogController({
     setSessionId, // Exposed for voice mode to set session ID and trigger SSE subscription
     currentSession,
     agent: resolvedAgent,
+    agentConfig: resolvedApiAgent ?? null,
     examplePhrases,
     suggestedPhrases,
     streamingOutput,

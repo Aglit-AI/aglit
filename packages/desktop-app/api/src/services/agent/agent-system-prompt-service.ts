@@ -1,7 +1,6 @@
 import type { AgentAsset, AgentConfig, AvatarTraitItem, SessionTodoItem } from '@aglit-ai/types';
 import { DEFAULT_AVATAR_ACTIONS, DEFAULT_AVATAR_EMOTIONS, TOOL_SCHEMAS } from '@aglit-ai/types';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { ROOT_AGENT_ID } from './system/root-agent';
@@ -553,12 +552,12 @@ export function buildSystemPromptWithAssets(
   const userInfoSection = formatUserInfoForSystemPrompt(userInfo);
   const avatarTraitsSection = formatAvatarTraitsForSystemPrompt(agent);
 
-  // Substitute ${knowledge:recommendedCustomSkills} macro in base prompt if present
-  if (basePrompt && basePrompt.includes('${knowledge:recommendedCustomSkills}')) {
+  // Substitute ${knowledge:recommendedCustomTools} macro in base prompt if present
+  if (basePrompt && basePrompt.includes('${knowledge:recommendedCustomTools}')) {
     const recommendedCustomToolsContent =
       formatRecommendedCustomToolsForSystemPrompt(recommendedCustomTools) || '';
     basePrompt = basePrompt.replace(
-      /\$\{knowledge:recommendedCustomSkills\}/g,
+      /\$\{knowledge:recommendedCustomTools\}/g,
       recommendedCustomToolsContent
     );
   }
@@ -620,7 +619,7 @@ export function buildSystemPromptWithAssets(
     parts.push(basePrompt);
   }
 
-  // Note: Recommended custom tools are now injected via ${knowledge:recommendedCustomSkills} macro
+  // Note: Recommended custom tools are now injected via ${knowledge:recommendedCustomTools} macro
   // in the agent's system prompt, rather than being automatically appended here.
 
   if (hasAvatarTool && avatarTraitsSection) {

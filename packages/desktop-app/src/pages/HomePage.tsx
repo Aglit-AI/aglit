@@ -6,6 +6,7 @@ import { VoiceBarsIcon } from '@/components/icons/VoiceBarsIcon';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
+import type { ApiAgent } from '@/types/api';
 import { useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
@@ -18,6 +19,8 @@ import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AgentScenario, normalizeExamplePhrase } from '@aglit-ai/types';
+
+type AgentConfig = Agent | ApiAgent;
 import type {
   AgentExamplePhrase,
   Provider,
@@ -302,7 +305,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         introductionPhrases?: string[];
         examplePhraseTagFilter?: string | string[] | null;
         skipMinimize?: boolean;
-        wakeWords?: string[];
+        agentConfig?: AgentConfig;
       }
     ) => {
       const electronAPI = (
@@ -319,7 +322,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   examplePhrases?: string[];
                   examplePhraseTagFilter?: string | string[];
                   skipMinimize?: boolean;
-                  wakeWords?: string[];
+                  agentConfig?: AgentConfig;
                 }
               ) => Promise<{ success: boolean }>;
             };
@@ -332,7 +335,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           introductionPhrases: options?.introductionPhrases,
           examplePhraseTagFilter: options?.examplePhraseTagFilter ?? undefined,
           skipMinimize: options?.skipMinimize,
-          wakeWords: options?.wakeWords,
+          agentConfig: options?.agentConfig,
         });
       }
     },
@@ -493,7 +496,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             introductionPhrases: selectedAgent?.introductionPhrases,
             examplePhraseTagFilter: nextExampleTagFilter,
             skipMinimize: true,
-            wakeWords: selectedAgent?.wakeWords,
+            agentConfig: selectedAgent,
           });
         } else {
           enableWindowedOverlay(agentId, null, 'text', {
@@ -501,7 +504,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             introductionPhrases: selectedAgent?.introductionPhrases,
             examplePhraseTagFilter: nextExampleTagFilter,
             skipMinimize: true,
-            wakeWords: selectedAgent?.wakeWords,
+            agentConfig: selectedAgent,
           });
         }
 
@@ -573,7 +576,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           introductionPhrases: selectedAgent?.introductionPhrases,
           examplePhraseTagFilter: sessionExampleTagFilter,
           skipMinimize: true,
-          wakeWords: selectedAgent?.wakeWords,
+          agentConfig: selectedAgent,
         });
       } else {
         const selectedAgent = agents.find(a => a.id === agentId);
@@ -582,7 +585,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           introductionPhrases: selectedAgent?.introductionPhrases,
           examplePhraseTagFilter: sessionExampleTagFilter,
           skipMinimize: true,
-          wakeWords: selectedAgent?.wakeWords,
+          agentConfig: selectedAgent,
         });
       }
       setSessionAgentId(agentId);

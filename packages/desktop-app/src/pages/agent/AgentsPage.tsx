@@ -8,11 +8,6 @@ import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  AgentAsset,
-  AgentExamplePhrase,
-  AgentScenario,
-  AgentSecurityConfig,
-  AgentToolContext,
   BUILDER_SHORTCUT_COPY,
   DEFAULT_AVATAR_ACTIONS,
   DEFAULT_AVATAR_EMOTIONS,
@@ -76,7 +71,7 @@ import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useAllTools } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
-import type { Agent, AvatarTraitItem, AvatarTraitSource } from '../../stores/agentStore';
+import type { Agent, AgentToolContext, AvatarTraitItem, AvatarTraitSource } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
@@ -111,6 +106,10 @@ const ROOT_AGENT_ID = 'root-agent';
 const normalizeToolNames = (toolIds?: readonly string[]): string[] =>
   (toolIds ?? []).filter(id => typeof id === 'string' && id.trim().length > 0);
 
+type AgentExamplePhrase = NonNullable<ApiAgent['examplePhrases']>[number];
+type AgentAsset = NonNullable<ApiAgent['assets']>[number];
+type AgentScenario = NonNullable<ApiAgent['scenarios']>[number];
+type AgentSecurityConfig = NonNullable<ApiAgent['securityConfig']>;
 type ApiAgentExamplePhrase = NonNullable<ApiUpdateAgentRequest['examplePhrases']>[number];
 type ApiAgentAsset = NonNullable<ApiUpdateAgentRequest['assets']>[number];
 

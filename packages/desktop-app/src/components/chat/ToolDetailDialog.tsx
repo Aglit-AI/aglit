@@ -563,6 +563,7 @@ function ToolDetailDialogComponent({
                 <button
                   type="button"
                   onClick={() => {
+                    onClose();
                     onApproveAll?.();
                   }}
                   disabled={!onApproveAll || isApproving || isRejecting}

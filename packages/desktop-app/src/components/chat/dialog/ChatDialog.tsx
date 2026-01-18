@@ -39,6 +39,7 @@ import { useProviderSettingsStore } from '../../../stores/providerSettingsStore'
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceServiceStore } from '../../../stores/voiceServiceStore';
+import type { Agent } from '../../../stores/agentStore';
 import {
   registerApprovalHandlers,
   registerTTSPlayer,
@@ -457,6 +458,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     loading,
     sessionId,
     agent,
+    agentConfig,
     currentSession,
     examplePhrases,
     suggestedPhrases,
@@ -625,6 +627,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId,
     mode,
     agent,
+    agentConfig,
     suggestedPhrases,
     examplePhrases,
     examplePhraseTagFilter,
@@ -2074,7 +2077,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           avatarMode?: {
             sendAgentInfo?: (
               agentId: string,
-              info: { name: string; introductionPhrases?: string[]; examplePhrases?: string[] }
+              info: {
+                name: string;
+                introductionPhrases?: string[];
+                examplePhrases?: string[];
+                fillerPhrases?: string[];
+                agentConfig?: ApiAgent | Agent | null;
+              }
             ) => Promise<{ success: boolean }>;
           };
         };
@@ -2095,6 +2104,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         const effectiveIntroPhrases = suggestedPhrases?.introductionPhrase
           ? [suggestedPhrases.introductionPhrase, ...(agent?.introductionPhrases ?? [])]
           : (agent?.introductionPhrases ?? []);
+        const overlayAgentConfig = agentConfig
+          ? {
+              ...agentConfig,
+              name: resolvedAgentName,
+              introductionPhrases: effectiveIntroPhrases,
+              fillerPhrases: agent?.fillerPhrases ?? agentConfig.fillerPhrases,
+              wakeWords: resolvedWakeWords ?? agentConfig.wakeWords,
+            }
+          : null;
         console.log('[ChatDialog] Sending agent info to overlay:', {
           agentId,
           name: resolvedAgentName,
@@ -2104,6 +2122,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           name: resolvedAgentName,
           introductionPhrases: effectiveIntroPhrases,
           examplePhrases: examplePhrases ?? [],
+          fillerPhrases: agent?.fillerPhrases ?? [],
+          agentConfig: overlayAgentConfig ?? undefined,
         }).catch(err => {
           console.warn('[ChatDialog] Failed to send agent info:', err);
         });
@@ -2116,8 +2136,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     resolvedAgentName,
     agent?.name,
     agent?.introductionPhrases,
+    agent?.fillerPhrases,
     suggestedPhrases?.introductionPhrase,
     examplePhrases,
+    resolvedWakeWords,
   ]);
 
   const sessionForTimeline = useMemo(() => {
@@ -2691,6 +2713,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           return false;
         }
         return true;
+      },
+      onClearPendingApproval: () => {
+        setPendingToolApproval(null);
+        setStickyPendingApproval(null);
+        setDismissedApprovalId(null);
       },
     });
 
