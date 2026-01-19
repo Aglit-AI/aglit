@@ -1,7 +1,7 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 
 import type { ProviderModelSettings } from '@aglit-ai/types';
-import { Bot, Maximize2, Mic, MicOff, Settings, Volume2 } from 'lucide-react';
+import { Bot, Maximize2, Settings } from 'lucide-react';
 
 import type { ApiAgent } from '../../../types/api';
 import { DocsButton } from '../../DocsButton';
@@ -9,6 +9,7 @@ import { GradientButton } from '../../GradientButton';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { ChatDocsDialog } from './ChatDocsDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
+import type { VoiceControls } from './ChatSessionSettingsDialog';
 import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatAgentSummary } from './types';
 
@@ -20,17 +21,14 @@ type ChatDialogHeaderBarProps = {
   onPublish: () => void;
   onDocsClick?: () => void;
   onAgentClick?: () => void;
+  autopilotEnabled?: boolean;
+  onAutopilotToggle?: (enabled: boolean) => void;
   metadataTooltip?: string | null;
   variant?: 'default' | 'publicChat' | 'windowed';
   onBack?: (() => void) | null;
   chatTitle?: string;
   onOpenSettings?: () => void;
   onExpand?: () => void;
-  isMicMuted?: boolean;
-  onMicClick?: () => void;
-  isMicActive?: boolean;
-  voiceVolume?: number;
-  onVoiceVolumeChange?: (value: number) => void;
 };
 
 const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
@@ -41,41 +39,15 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
   onPublish,
   onDocsClick,
   onAgentClick,
+  autopilotEnabled = false,
+  onAutopilotToggle,
   metadataTooltip = null,
   variant = 'default',
   onBack,
   chatTitle,
   onOpenSettings,
   onExpand,
-  isMicMuted = false,
-  onMicClick,
-  isMicActive,
-  voiceVolume = 1,
-  onVoiceVolumeChange,
 }: ChatDialogHeaderBarProps) {
-  const [volumeOpen, setVolumeOpen] = useState(false);
-  const volumeRef = useRef<HTMLDivElement | null>(null);
-  const resolvedVolume = typeof voiceVolume === 'number' ? voiceVolume : 1;
-  const handleVolumeChange = useCallback(
-    (value: number) => {
-      if (!onVoiceVolumeChange) return;
-      const clamped = Math.min(1, Math.max(0, value));
-      onVoiceVolumeChange(clamped);
-    },
-    [onVoiceVolumeChange]
-  );
-  useEffect(() => {
-    if (!volumeOpen) return;
-    const onClick = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (volumeRef.current?.contains(target)) return;
-      setVolumeOpen(false);
-    };
-    document.addEventListener('mousedown', onClick);
-    return () => document.removeEventListener('mousedown', onClick);
-  }, [volumeOpen]);
-
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
   const subtitleText = agent?.shortDescription || agent?.description || 'Interactive session';
@@ -87,6 +59,7 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
   const showDocsButton = !isPublicChat && typeof onDocsClick === 'function';
   const showPublishButton = !isPublicChat;
   const publishDisabled = publishLoading || !allowSessionActions;
+  const showAutopilotToggle = typeof onAutopilotToggle === 'function';
   const iconSize = isPublicChat ? 'h-8 w-8' : isWindowed ? 'h-9 w-9' : 'h-12 w-12';
   const iconInnerSize = isPublicChat ? 'h-4 w-4' : 'h-5 w-5';
   const iconRounding = 'rounded-xl';
@@ -99,7 +72,6 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
   const stackSpacing = isPublicChat ? 'space-y-0' : 'space-y-1';
   const showBackButton = isPublicChat && typeof onBack === 'function';
   const headerContentGap = isPublicChat ? (showBackButton ? 'gap-2' : 'gap-2') : 'gap-3';
-  const micActive = !isMicMuted && (isMicActive ?? true);
 
   const headerHeightClass = isPublicChat || isWindowed ? 'flex items-center' : '';
   // Add safe area padding for phone island/notch on public chat
@@ -211,7 +183,8 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
               <Settings className="h-3.5 w-3.5" />
             </button>
           ) : null}
-          {/* Voice controls - only shown when voice mode handlers are provided */}
+          {/* Voice controls (temporarily hidden) */}
+          {/*
           {onVoiceVolumeChange || onMicClick ? (
             <div className="flex items-center gap-1">
               {onVoiceVolumeChange ? (
@@ -267,6 +240,31 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
               ) : null}
             </div>
           ) : null}
+          */}
+          {showAutopilotToggle ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autopilotEnabled}
+              onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
+              disabled={!allowSessionActions}
+              className={`flex-shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                autopilotEnabled
+                  ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                  : 'border-slate-700/60 bg-slate-900/60 text-slate-300'
+              }`}
+              title={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
+              aria-label={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
+              style={noDrag}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  autopilotEnabled ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]' : 'bg-slate-500'
+                }`}
+              />
+              Autopilot
+            </button>
+          ) : null}
 
           {showDocsButton ? <DocsButton onClick={onDocsClick} variant="header" /> : null}
           {showPublishButton ? (
@@ -297,6 +295,7 @@ type SettingsHandlerProps = {
   onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
   providerSettingsDisabled?: boolean;
   providerSettingsDisabledReason?: string;
+  voiceControls?: VoiceControls;
 };
 
 type ChatDialogHeaderProps = Omit<
@@ -322,11 +321,6 @@ export function ChatDialogHeader({
   onBack,
   chatTitle,
   onExpand,
-  isMicMuted = false,
-  onMicClick,
-  isMicActive,
-  voiceVolume,
-  onVoiceVolumeChange,
   onAgentClick,
   loadPublishAgent,
   docsBaseUrl,
@@ -334,6 +328,8 @@ export function ChatDialogHeader({
   settingsSessionId,
   settingsHandlers,
   onOpenSettings: externalOpenSettings,
+  autopilotEnabled,
+  onAutopilotToggle,
 }: ChatDialogHeaderProps) {
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishApiAgent, setPublishApiAgent] = useState<ApiAgent | null>(null);
@@ -376,6 +372,8 @@ export function ChatDialogHeader({
         onPublish={handlePublish}
         onDocsClick={docsBaseUrl ? () => setDocsDialogOpen(true) : undefined}
         onAgentClick={onAgentClick}
+        autopilotEnabled={autopilotEnabled}
+        onAutopilotToggle={onAutopilotToggle}
         metadataTooltip={metadataTooltip}
         variant={variant}
         onBack={onBack ?? undefined}
@@ -384,11 +382,6 @@ export function ChatDialogHeader({
           externalOpenSettings ?? (allowSessionActions ? handleOpenSettings : undefined)
         }
         onExpand={onExpand}
-        isMicMuted={isMicMuted}
-        onMicClick={onMicClick}
-        isMicActive={isMicActive}
-        voiceVolume={voiceVolume}
-        onVoiceVolumeChange={onVoiceVolumeChange}
       />
 
       <ChatPublishDialog
@@ -418,6 +411,7 @@ export function ChatDialogHeader({
         onProviderSettingsChange={settingsHandlers?.onProviderSettingsChange}
         providerSettingsDisabled={settingsHandlers?.providerSettingsDisabled}
         providerSettingsDisabledReason={settingsHandlers?.providerSettingsDisabledReason}
+        voiceControls={settingsHandlers?.voiceControls}
       />
     </>
   );

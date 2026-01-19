@@ -125,7 +125,7 @@ describe('ToolDetailDialog', () => {
       button.textContent?.includes('Reject')
     );
     const approveAllButton = Array.from(host.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Approve All')
+      button.textContent?.includes('Autopilot')
     );
 
     expect(approveButton).not.toBeNull();

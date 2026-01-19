@@ -1721,6 +1721,37 @@ export function useChatDialogController({
   const storeSessionActiveStatus =
     Boolean(storeActiveSession && storeActiveSession.status === 'active') && !storeSessionEnded;
 
+  // Debug logging for session active status determination
+  useEffect(() => {
+    console.log('🔍 [useChatDialogController] Session state debug:', {
+      storeSessionKey,
+      storeActiveSession: storeActiveSession
+        ? {
+            status: storeActiveSession.status,
+            streamId: storeActiveSession.streamId,
+            isStreaming: storeActiveSession.isStreaming,
+            hasPendingApproval: storeActiveSession.hasPendingApproval,
+          }
+        : null,
+      storeSessionEnded,
+      storeSessionStopped,
+      storeSessionActiveStatus,
+      locallyAborted,
+      isChatActive: storeSessionActiveStatus && !locallyAborted,
+      activeSessionsMapKeys: Object.keys(activeSessionsMap),
+      endedSessionsMapKeys: Object.keys(endedSessionsMap),
+    });
+  }, [
+    storeSessionKey,
+    storeActiveSession,
+    storeSessionEnded,
+    storeSessionStopped,
+    storeSessionActiveStatus,
+    locallyAborted,
+    activeSessionsMap,
+    endedSessionsMap,
+  ]);
+
   useEffect(() => {
     if (!stopLatchActive) {
       return;
@@ -4654,6 +4685,12 @@ export function useChatDialogController({
       setLocallyAborted(false); // Reset abort flag when starting new message
 
       let existingSessionId = sessionId || currentSession?.id || null;
+
+      // Don't reuse ended sessions - force creation of a new one
+      if (existingSessionId && endedSessionsMap[existingSessionId]) {
+        existingSessionId = null;
+      }
+
       if (forkedFromSessionId && existingSessionId === forkedFromSessionId) {
         existingSessionId = null;
       }
@@ -5125,6 +5162,7 @@ export function useChatDialogController({
       effectiveModel,
       resolvedApiAgent,
       markSessionActive,
+      endedSessionsMap,
     ]
   );
 

@@ -132,7 +132,7 @@ if (Platform.OS !== 'web') {
     },
     {
       identifier: 'approve_all',
-      buttonTitle: 'Approve All',
+      buttonTitle: 'Autopilot',
       options: {
         opensAppToForeground: false,
       },
@@ -1960,10 +1960,10 @@ export default function App(): React.JSX.Element {
               if (apiResponse.ok) {
                 console.log(`[Notifications] Tool ${action} successful for ${toolExecutionId}`);
 
-                // For "Approve All", also enable agent mode (auto-approve) for the session
+                // For "Autopilot", also enable agent mode (auto-approve) for the session
                 if (actionIdentifier === 'approve_all' && sessionId) {
                   const agentModeUrl = `${REMOTE_ACCESS_API_URL}/chats/${encodeURIComponent(sessionId)}/agent-mode`;
-                  console.log(`[Notifications] Enabling agent mode for session: ${agentModeUrl}`);
+                  console.log(`[Notifications] Enabling autopilot for session: ${agentModeUrl}`);
 
                   const agentModeResponse = await fetch(agentModeUrl, {
                     method: 'PATCH',
@@ -1978,11 +1978,11 @@ export default function App(): React.JSX.Element {
                   });
 
                   if (agentModeResponse.ok) {
-                    console.log(`[Notifications] Agent mode enabled for session ${sessionId}`);
+                    console.log(`[Notifications] Autopilot enabled for session ${sessionId}`);
                   } else {
                     const agentModeError = await agentModeResponse.text();
                     console.warn(
-                      `[Notifications] Failed to enable agent mode: ${agentModeResponse.status} - ${agentModeError}`
+                      `[Notifications] Failed to enable autopilot: ${agentModeResponse.status} - ${agentModeError}`
                     );
                   }
                 }

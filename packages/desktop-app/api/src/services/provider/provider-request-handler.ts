@@ -1408,7 +1408,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         setSessionAutoApproveTools(actualSessionId, sessionAutoApproveTools);
         if (sessionAutoApproveTools) {
           console.log(
-            `🤖 [ProviderInvocationRouter] Agent mode enabled for session ${actualSessionId}`
+            `🤖 [ProviderInvocationRouter] Autopilot enabled for session ${actualSessionId}`
           );
         }
       }

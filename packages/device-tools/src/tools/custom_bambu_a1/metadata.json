@@ -26,7 +26,8 @@
           "open_camera",
           "get_camera_snapshot",
           "emit_live_stream",
-          "send_print"
+          "send_print",
+          "image_to_stamp"
         ],
         "description": "Action to perform on the printer."
       },
@@ -222,6 +223,34 @@
             }
           }
         }
+      },
+      "imagePath": {
+        "type": "string",
+        "description": "Path to source image for image_to_stamp action."
+      },
+      "outputPath": {
+        "type": "string",
+        "description": "Path to save the generated STL file (for image_to_stamp)."
+      },
+      "stampDiameter": {
+        "type": "number",
+        "description": "Diameter of the stamp in mm. Default 50mm (minimum recommended for legible text)."
+      },
+      "reliefHeight": {
+        "type": "number",
+        "description": "Height of the relief/design in mm. Default 2.5mm."
+      },
+      "bodyHeight": {
+        "type": "number",
+        "description": "Total height of the stamp body in mm. Default 15mm."
+      },
+      "openInApp": {
+        "type": "boolean",
+        "description": "Whether to open the result in Bambu Studio after generation. Default true."
+      },
+      "cropHint": {
+        "type": "string",
+        "description": "Hint for vision analysis on what region to extract (e.g., 'the brass stamp on the left', 'the logo in the center')."
       }
     },
     "required": [
@@ -317,6 +346,25 @@
       },
       "error": {
         "type": "string"
+      },
+      "outputPath": {
+        "type": "string",
+        "description": "Path to generated STL file (image_to_stamp)."
+      },
+      "designPreviewPath": {
+        "type": "string",
+        "description": "Path to 2D design preview PNG (image_to_stamp)."
+      },
+      "stampDiameter": {
+        "type": "number",
+        "description": "Actual stamp diameter used in mm."
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Warnings about text legibility, size, etc."
       }
     },
     "required": [
@@ -356,13 +404,35 @@
       "fixedInputs": {
         "action": "send_print"
       }
+    },
+    {
+      "utterance": "convert image to pottery stamp",
+      "fixedInputs": {
+        "action": "image_to_stamp"
+      }
+    },
+    {
+      "utterance": "make clay stamp from logo",
+      "fixedInputs": {
+        "action": "image_to_stamp"
+      }
+    },
+    {
+      "utterance": "create 3d printable stamp from image",
+      "fixedInputs": {
+        "action": "image_to_stamp"
+      }
     }
   ],
   "website": "bambulab.com",
   "dependencyAlias": "aglit-tool-deps:custom_bambu_a1",
   "dependencies": {
     "pip": [
-      "bambulabs_api"
+      "bambulabs_api",
+      "numpy",
+      "pillow",
+      "trimesh",
+      "scipy"
     ]
   }
 }

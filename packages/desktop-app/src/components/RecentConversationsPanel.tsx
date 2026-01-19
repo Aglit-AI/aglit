@@ -1401,7 +1401,7 @@ function ApprovalDialog({
               onClick={handleApproveAll}
               disabled={isProcessing || pendingApprovals.length === 0}
             >
-              Approve All
+              Autopilot
             </button>
             <button
               type="button"

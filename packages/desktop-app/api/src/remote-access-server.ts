@@ -2391,7 +2391,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       console.error('❌ [RemoteAccess] Agent-mode proxy error:', error);
       res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to update agent mode',
+        error: error instanceof Error ? error.message : 'Failed to update autopilot',
       });
     }
   });

@@ -18,7 +18,6 @@ p1_desktop:
     - get_displays
     - get_cursor_position
     - accessibility
-    - focus
   inputSchema:
     type: object
     properties:

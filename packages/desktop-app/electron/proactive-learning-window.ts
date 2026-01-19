@@ -191,8 +191,9 @@ function openProactiveLearningWindow(): void {
       `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
     void proactiveLearningWindow.loadURL(`${devURL}/proactive-learning.html`);
   } else {
-    const htmlPath = path.join(__dirname, '..', 'proactive-learning.html');
-    void proactiveLearningWindow.loadFile(htmlPath);
+    // In production, load from Express server (same as main window)
+    const serverPort = parseInt(process.env.SERVER_PORT || '49117');
+    void proactiveLearningWindow.loadURL(`http://localhost:${serverPort}/proactive-learning.html`);
   }
 
   proactiveLearningWindow.on('close', event => {

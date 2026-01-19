@@ -580,9 +580,9 @@ export function buildSystemPromptWithAssets(
     : 'App tools from the Web and App Tools package only appear when the target macOS app is installed; if an expected app tool is missing, suggest installing the app and reloading tools.';
   const agentModeGuidance =
     autoApproveTools === true
-      ? 'AGENT MODE: Enabled (tools auto-approve). For anything requiring explicit user approval/input (passwords, sending emails, mutating state), or when presenting options and waiting for the user to choose (e.g., "Which video?", "Pick one of these..."), call p1_system request_user_input to block until the user chooses an action. This keeps the mic active in voice mode so the user can respond immediately without a wake word.'
+      ? 'AUTOPILOT: Enabled (tools auto-approve). For anything requiring explicit user approval/input (passwords, sending emails, mutating state), or when presenting options and waiting for the user to choose (e.g., "Which video?", "Pick one of these..."), call p1_system request_user_input to block until the user chooses an action. This keeps the mic active in voice mode so the user can respond immediately without a wake word.'
       : autoApproveTools === false
-        ? 'AGENT MODE: Disabled (tools require approval). Still use p1_system request_user_input whenever explicit human input/approval is needed (passwords, risky/stateful changes), or when presenting options and waiting for the user to select one. This keeps the mic active in voice mode.'
+        ? 'AUTOPILOT: Disabled (tools require approval). Still use p1_system request_user_input whenever explicit human input/approval is needed (passwords, risky/stateful changes), or when presenting options and waiting for the user to select one. This keeps the mic active in voice mode.'
         : null;
   const sessionCompletionGuidance = isRootAgent
     ? 'When done, call p1_system finalize (ensure todos complete).'

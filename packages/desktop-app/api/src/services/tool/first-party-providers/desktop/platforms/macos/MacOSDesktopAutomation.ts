@@ -38,6 +38,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private displayRefreshPromise: Promise<DisplayInfo[]> | null = null;
   private static readonly DISPLAY_CACHE_TTL = 30_000;
   private accessibilityGranted: boolean | null = null; // Cache accessibility status
+  private lastPermissionRequestTime = 0; // Debounce permission prompts
 
   async prewarm(): Promise<void> {
     if (process.platform !== 'darwin') {
@@ -57,8 +58,12 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
           `Please grant permission in System Settings > Privacy & Security > Accessibility. ` +
           `Current status: ${status}.`;
         console.error(`❌ [MacOSDesktopAutomation] ${errorMessage}`);
-        // Proactively ask to open preferences
-        void this.requestAccessibilityPermissions().catch(console.error);
+        // Debounce permission prompts - only show once every 15 seconds
+        const now = Date.now();
+        if (now - this.lastPermissionRequestTime > 15_000) {
+          this.lastPermissionRequestTime = now;
+          void this.requestAccessibilityPermissions().catch(console.error);
+        }
         throw new Error(errorMessage);
       }
       this.accessibilityGranted = true;
@@ -307,31 +312,33 @@ end tell`;
     try {
       console.log('📝 [MacOSDesktopAutomation] Requesting Accessibility permissions...');
       // Use AppleScript to open System Settings directly to the Accessibility pane
+      // Pane IDs vary by macOS version:
+      // - macOS 15 (Sequoia)+: com.apple.settings.PrivacySecurity.extension
+      // - macOS 13-14 (Ventura/Sonoma): com.apple.Privacy-Settings
+      // - macOS 12 and earlier: System Preferences with com.apple.preference.security
       const script = `
         tell application "System Settings"
             activate
-            delay 1 -- Give it time to open
-            # Try to reveal the correct pane.
-            # On newer macOS, 'Security & Privacy' is a pane, 'Accessibility' is an extension.
-            # On older macOS, 'Accessibility' is a sub-pane of 'Security & Privacy'.
+            delay 0.5
             try
-                reveal anchor "Privacy_Accessibility" of pane id "com.apple.Privacy-Settings"
+                -- macOS 15+ (Sequoia)
+                reveal anchor "Privacy_Accessibility" of pane id "com.apple.settings.PrivacySecurity.extension"
             on error
                 try
-                    # Fallback for older macOS (before System Settings) or if the above fails
-                    tell application "System Preferences"
-                        activate
-                        set current pane to pane id "com.apple.preference.security"
-                        reveal anchor "Accessibility" of current pane
-                    end tell
+                    -- macOS 13-14 (Ventura/Sonoma)
+                    reveal anchor "Privacy_Accessibility" of pane id "com.apple.Privacy-Settings"
                 on error
-                    # Final fallback: just open System Settings/Preferences
                     try
-                        tell application "System Settings" to activate
+                        -- Fallback for older macOS (before System Settings)
+                        tell application "System Preferences"
+                            activate
+                            set current pane to pane id "com.apple.preference.security"
+                            reveal anchor "Accessibility" of current pane
+                        end tell
                     on error
-                        tell application "System Preferences" to activate
+                        -- Final fallback: just open System Settings
+                        tell application "System Settings" to activate
                     end try
-                    display dialog "Please manually navigate to System Settings > Privacy & Security > Accessibility and grant Aglit AI permission." buttons {"OK"} default button 1 with icon caution
                 end try
             end try
         end tell

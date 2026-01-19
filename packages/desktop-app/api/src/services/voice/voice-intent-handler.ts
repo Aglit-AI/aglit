@@ -216,7 +216,19 @@ export class VoiceIntentHandler {
       (/\b(approved?|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(lower) ||
         // Common STT errors: "prove", "the prove", "a prove"
         /\b(a?h?,? ?proved?|the prove|a prove)\b/.test(lower));
-    const isReject = /\b(no|nah|nope|stop|cancel|reject|don['’]t do (it|that)|avoid)\b/.test(lower);
+    const isReject = /\b(no|nah|nope|stop|cancel|reject|don['']t do (it|that)|avoid)\b/.test(lower);
+
+    // Debug logging for approval intent classification
+    console.log(`🎯 [VoiceIntent] Classification debug:`, {
+      original: transcription.slice(0, 60),
+      stripped: strippedText.slice(0, 60),
+      lower: lower.slice(0, 60),
+      hasPending,
+      hasWakeWordPrefix,
+      isApproveAll,
+      isApprove,
+      isReject,
+    });
 
     if (isApproveAll || isApprove || isReject) {
       if (hasPending && wakeWords.length > 0 && !hasWakeWordPrefix) {
@@ -446,7 +458,7 @@ export class VoiceIntentHandler {
         return withPrefix(
           this.pickRandom([
             "Approved all. I'll auto-approve the rest this session.",
-            'All approved. Agent mode is on for this session.',
+            'All approved. Autopilot is on for this session.',
             "Approved everything. I'll keep going without asking again this session.",
             "Approved all pending tools. I'll auto-approve the remainder this session.",
             'Approved all. I will auto-approve the rest in this session.',

@@ -22,7 +22,7 @@ require('module').Module._cache['electron'] = {
     app: {
       getPath: (name: string) => {
         if (name === 'userData')
-          return process.env.AGLIT_USER_DATA_PATH || `${process.env.HOME}/.aglit-ai-dev`;
+          return process.env.AGLIT_USER_DATA_PATH || `${process.env.HOME}/Library/Application Support/Aglit AI (Dev)`;
         if (name === 'logs') return '/tmp/aglit-logs';
         return '/tmp';
       },
@@ -59,7 +59,7 @@ import { createToolProvidersRouter } from '../routers/tool-providers-router';
 import { createUserToolsRouter } from '../routers/user-tools-router';
 
 const PORT = process.env.SERVER_PORT || process.env.PORT || 49118;
-const USER_DATA_PATH = process.env.AGLIT_USER_DATA_PATH || `${process.env.HOME}/.aglit-ai-dev`;
+const USER_DATA_PATH = process.env.AGLIT_USER_DATA_PATH || `${process.env.HOME}/Library/Application Support/Aglit AI (Dev)`;
 
 // Stub for streaming interceptor
 const createStreamingInterceptorStub = () => ({

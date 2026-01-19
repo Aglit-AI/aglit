@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { needsRebuild, forceRebuild } = require('./swift-build-cache');
 
 const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'home-assistant-helper');
@@ -15,6 +16,8 @@ const appExecutablePath = path.join(appMacOsPath, 'aglit-ai-home-assistant');
 const buildConfig =
   process.env.AGLIT_HELPER_BUILD_CONFIG?.trim() ||
   (process.env.NODE_ENV === 'production' ? 'release' : 'debug');
+
+const binaryPath = path.join(helperSourceDir, '.build', buildConfig, 'aglit-ai-home-assistant');
 
 const log = message => {
   console.log(`[home-assistant-helper] ${message}`);
@@ -31,18 +34,28 @@ const main = () => {
     return;
   }
 
-  const buildArgs = ['build', '-c', buildConfig];
-  log(`Building helper via "swift ${buildArgs.join(' ')}" (${buildConfig} mode)...`);
-  const result = spawnSync('swift', buildArgs, {
-    cwd: helperSourceDir,
-    stdio: 'inherit',
-  });
-
-  if (result.status !== 0) {
-    throw new Error('Failed to build home-assistant-helper (swift build exited with error).');
+  // Check if rebuild is needed (skip if binary is up-to-date)
+  if (!forceRebuild() && !needsRebuild(binaryPath, helperSourceDir, 'home-assistant-helper')) {
+    // Still need to copy if output doesn't exist
+    if (fs.existsSync(outputBinaryPath) && fs.existsSync(appExecutablePath)) {
+      log('home-assistant-helper ready.');
+      return;
+    }
   }
 
-  const binaryPath = path.join(helperSourceDir, '.build', buildConfig, 'aglit-ai-home-assistant');
+  // Only run swift build if binary doesn't exist or source changed
+  if (!fs.existsSync(binaryPath) || forceRebuild() || needsRebuild(binaryPath, helperSourceDir, 'home-assistant-helper')) {
+    const buildArgs = ['build', '-c', buildConfig];
+    log(`Building helper via "swift ${buildArgs.join(' ')}" (${buildConfig} mode)...`);
+    const result = spawnSync('swift', buildArgs, {
+      cwd: helperSourceDir,
+      stdio: 'inherit',
+    });
+
+    if (result.status !== 0) {
+      throw new Error('Failed to build home-assistant-helper (swift build exited with error).');
+    }
+  }
   if (!fs.existsSync(binaryPath)) {
     throw new Error(`home-assistant-helper binary not found after build: ${binaryPath}`);
   }

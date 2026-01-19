@@ -524,8 +524,9 @@ async def scan_ble():
         await asyncio.sleep(8.0)
     finally:
         await scanner.stop()
-        # Allow CoreBluetooth callbacks to drain before exit.
-        await asyncio.sleep(0.2)
+        # CoreBluetooth creates dispatch queue threads that need time to drain.
+        # Without sufficient delay, pthread_exit crashes on macOS.
+        await asyncio.sleep(1.0)
 
     return {
         "matches": matches,
@@ -643,7 +644,10 @@ async def main():
     }
     print(json.dumps(payload))
     sys.stdout.flush()
-    # Avoid CoreBluetooth callbacks during Python finalization.
+    # Give CoreBluetooth dispatch queue threads time to exit cleanly.
+    # Without this, pthread_exit crashes on macOS.
+    import time
+    time.sleep(0.5)
     os._exit(0)
 
 try:

@@ -25,6 +25,21 @@ export type { SessionConfigSummary, ProfileSecurityData, SessionProfilesSummary 
 export type ChatSessionSettingsTab = 'details' | 'session' | 'tools' | 'profiles';
 /** @deprecated Use ChatSessionSettingsTab instead */
 export type ChatConfigSection = 'session' | 'tools' | 'profiles';
+export type RecordingLikeState = 'idle' | 'recording' | 'connecting' | 'processing' | 'starting' | 'error';
+
+export interface VoiceControls {
+  isVoiceMode: boolean;
+  isMicMuted: boolean;
+  recordingState: RecordingLikeState;
+  micAudioLevel: number;
+  isWakeWordListening?: boolean;
+  isApprovalListening?: boolean;
+  selectedAudioDeviceId?: string;
+  onSelectDevice: (deviceId: string) => void;
+  onToggleMic: () => void;
+  ttsVolume: number;
+  onTtsVolumeChange: (value: number) => void;
+}
 
 interface ChatSessionSettingsDialogProps {
   isOpen: boolean;
@@ -72,6 +87,7 @@ interface ChatSessionSettingsDialogProps {
   onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
   providerSettingsDisabled?: boolean;
   providerSettingsDisabledReason?: string;
+  voiceControls?: VoiceControls;
 }
 
 export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog({
@@ -100,6 +116,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   onProviderSettingsChange,
   providerSettingsDisabled = false,
   providerSettingsDisabledReason,
+  voiceControls,
 }: ChatSessionSettingsDialogProps) {
   const { t } = useTypedTranslation();
   // Suppress unused variable warnings - these may be used in future iterations
@@ -241,6 +258,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             displaySessionId={displaySessionId}
             autoApproveTools={autoApproveTools}
             onAutoApproveChange={onAutoApproveChange}
+            voiceControls={voiceControls}
             chatTitle={chatTitle}
             onSaveChatTitle={onSaveChatTitle}
             renameSaving={renameSaving}

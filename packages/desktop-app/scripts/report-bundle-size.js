@@ -9,7 +9,8 @@ const fs = require('fs');
 const path = require('path');
 
 const MB = 1024 * 1024;
-const DEFAULT_FAIL_THRESHOLD_MB = Number(process.env.AGLIT_BUNDLE_FAIL_MB || 1500);
+// Increased from 1500 to accommodate Python venvs (whisper, etc.)
+const DEFAULT_FAIL_THRESHOLD_MB = Number(process.env.AGLIT_BUNDLE_FAIL_MB || 2500);
 
 function formatMB(bytes) {
   return `${(bytes / MB).toFixed(1)} MB`;

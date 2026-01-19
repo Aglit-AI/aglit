@@ -37,7 +37,7 @@ export const useAutoApproveHandler = ({
       const previous = autoApproveTools;
       const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
       if (enabled && requireApproval) {
-        const allowed = await requireApproval('Enable agent mode');
+        const allowed = await requireApproval('Enable autopilot');
         if (!allowed) {
           return;
         }
@@ -63,10 +63,10 @@ export const useAutoApproveHandler = ({
             autoApproveTools: enabled,
           },
           agentId: normalizedAgentId,
-          x_aglit_tool_reason: 'UI: Update agent mode',
+          x_aglit_tool_reason: 'UI: Update autopilot',
         });
         if (!result.success) {
-          throw new Error(result.error || 'Failed to update agent mode');
+          throw new Error(result.error || 'Failed to update autopilot');
         }
 
         autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
@@ -75,7 +75,7 @@ export const useAutoApproveHandler = ({
           void onApprovePendingTool(pendingToolApproval.id);
         }
       } catch (error) {
-        console.error('❌ Failed to update agent mode:', error);
+        console.error('❌ Failed to update autopilot:', error);
         setAutoApproveTools(previous);
         autoApproveOverrideRef.current = { value: previous, timestamp: Date.now() };
       }

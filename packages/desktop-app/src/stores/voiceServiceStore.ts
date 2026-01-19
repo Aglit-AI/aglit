@@ -931,10 +931,29 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         await audioContext.audioWorklet.addModule(workletUrl);
         const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor');
 
+        // Frame counter for logging
+        let framesSent = 0;
+        let framesDropped = 0;
+        let lastLogTime = Date.now();
+        const LOG_INTERVAL_MS = 5000; // Log every 5 seconds
+
         workletNode.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
           const currentState = get();
           const currentWs = currentState._ws;
-          if (!currentWs || currentWs.readyState !== WebSocket.OPEN) return;
+          if (!currentWs || currentWs.readyState !== WebSocket.OPEN) {
+            framesDropped++;
+            // Log occasionally when WebSocket is not ready
+            const now = Date.now();
+            if (now - lastLogTime > LOG_INTERVAL_MS) {
+              console.log('🎤 [VoiceService] Audio frames dropped (WS not ready):', {
+                framesDropped,
+                framesSent,
+                wsReady: currentWs?.readyState,
+              });
+              lastLogTime = now;
+            }
+            return;
+          }
 
           const pcmData = new Int16Array(e.data);
           const energy = computePcmEnergy(pcmData);
@@ -1001,7 +1020,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             }
           }
 
-          if (!shouldSend) return;
+          if (!shouldSend) {
+            framesDropped++;
+            return;
+          }
 
           // Send audio
           if (currentState._e2eEnabled) {
@@ -1009,11 +1031,26 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               .then(encrypted => {
                 if (currentWs.readyState === WebSocket.OPEN) {
                   currentWs.send(encrypted);
+                  framesSent++;
                 }
               })
-              .catch(() => {});
+              .catch(() => {
+                framesDropped++;
+              });
           } else {
             currentWs.send(pcmData.buffer);
+            framesSent++;
+          }
+
+          // Log frame stats periodically
+          if (now - lastLogTime > LOG_INTERVAL_MS) {
+            console.log('🎤 [VoiceService] Audio stats:', {
+              framesSent,
+              framesDropped,
+              energy: energy.toFixed(4),
+              isTTSPlaying: currentState.isTTSPlaying,
+            });
+            lastLogTime = now;
           }
         };
 

@@ -37,9 +37,6 @@ async function enableAutoApproveTools(sessionId, agent = agentId, base = baseUrl
     userDataRoots.push(path.join(os.homedir(), '.config', 'Aglit AI (Dev)'));
     userDataRoots.push(path.join(os.homedir(), '.config', 'Aglit AI'));
   }
-  // Legacy paths for backward compatibility
-  userDataRoots.push(path.join(os.homedir(), '.aglit-ai-dev'));
-  userDataRoots.push(path.join(os.homedir(), '.aglit-ai'));
 
   for (const root of userDataRoots) {
     try {

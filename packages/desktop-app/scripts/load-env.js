@@ -28,6 +28,8 @@ function parseEnvFile(filePath) {
 function loadEnvFile() {
   if (process.env.SKIP_CODE_SIGNING === '1') {
     console.log('⚠️  SKIP_CODE_SIGNING=1 - skipping code signing configuration');
+    // Also disable electron-builder's auto-discovery to fully skip signing
+    process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
     return;
   }
 

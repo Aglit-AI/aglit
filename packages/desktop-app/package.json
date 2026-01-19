@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.463",
+  "version": "0.4.474",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -15,6 +15,8 @@
     "dev:public-chat": "vite build --mode development --watch",
     "dev:interfaces": "concurrently -k \"node ../../scripts/sync-agent-interface.js --watch\" \"node ../../scripts/sync-task-interface.js --watch\" \"node ../../scripts/sync-tool-interface.js --watch\"",
     "sync:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
+    "quick-bundle": "node scripts/quick-bundle.js",
+    "clean": "node scripts/clean-caches.js",
     "clean:dist": "rm -rf dist dist-dev",
     "prebuild": "pnpm run clean:dist && rm -rf node_modules/.cache && node scripts/ensure-sharp-deps.js && pnpm run install:electron && concurrently -g \"pnpm run build:deps\" \"pnpm run build:screen-capture-helper\" \"pnpm run build:camera-capture-helper\" \"pnpm run build:home-assistant-helper\" \"pnpm run build:sdk-xpc-client\" \"pnpm run build:sdk-xpc-broker\" \"pnpm run build:kokoro-tts-helper\" \"pnpm run patch:gradient-string\" && concurrently -g \"pnpm run build:api\" \"pnpm run sync:interfaces\" && pnpm run smart-rebuild",
     "smart-rebuild": "node scripts/smart-rebuild.js",
@@ -45,8 +47,7 @@
     "build:ui": "vite build --mode production",
     "build:electron": "node scripts/build-electron-main.js",
     "bundle:node": "node scripts/bundle-node.js",
-    "obfuscate": "NODE_ENV=production node scripts/obfuscate.js",
-    "build": "pnpm run build:ui && pnpm run build:electron && pnpm run prepare:runtime && pnpm run obfuscate",
+    "build": "pnpm run build:ui && pnpm run build:electron && pnpm run prepare:runtime",
     "build:skip": "echo \"Reusing existing dist artifacts (pnpm run build if out of date)\"",
     "rebuild": "pnpm run install:sharp && electron-rebuild -f -t direct -w better-sqlite3,node-pty,sharp && node scripts/fix-node-pty-debug.js",
     "rebuild:dev": "pnpm run install:sharp && electron-rebuild -f -t direct -w better-sqlite3,node-pty,sharp && node scripts/fix-node-pty-debug.js",
@@ -258,6 +259,7 @@
     "npmRebuild": false,
     "asarUnpack": [
       "**/*.node",
+      "dist/models/**",
       "dist-electron/runtime/**",
       "dist-electron/desktop-app/bin/**",
       "dist-electron/desktop-app/standalone/**",
@@ -294,6 +296,13 @@
         "filter": [
           "**/*.tar.gz",
           "manifest.json"
+        ]
+      },
+      {
+        "from": "resources/python-standalone",
+        "to": "python-standalone",
+        "filter": [
+          "**/*"
         ]
       }
     ],

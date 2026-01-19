@@ -1170,27 +1170,27 @@ interface PythonCommand {
 }
 
 function resolvePythonInstallerPath(): string | null {
-  const candidates: string[] = [];
+  const appPath = PathManager.getAppInstallationPath();
 
-  try {
-    const appPath = PathManager.getAppInstallationPath();
-    candidates.push(path.join(appPath, 'scripts/install-python.js'));
-    candidates.push(path.join(appPath, '../scripts/install-python.js'));
-  } catch (error) {
-    // ignore
+  // Production
+  const prodPath = path.join(
+    appPath,
+    'app.asar.unpacked/dist-electron/desktop-app/scripts/install-python.js'
+  );
+  if (fs.existsSync(prodPath)) {
+    return prodPath;
   }
 
-  candidates.push(path.resolve(__dirname, '../../../../../../../../scripts/install-python.js'));
-  candidates.push(path.join(process.cwd(), 'scripts/install-python.js'));
+  // Dev (dist-electron)
+  const distPath = path.join(appPath, 'dist-electron/desktop-app/scripts/install-python.js');
+  if (fs.existsSync(distPath)) {
+    return distPath;
+  }
 
-  for (const candidate of candidates) {
-    try {
-      if (candidate && fs.existsSync(candidate)) {
-        return candidate;
-      }
-    } catch (error) {
-      // ignore and try next
-    }
+  // Workspace root scripts folder
+  const rootPath = path.resolve(appPath, '../../scripts/install-python.js');
+  if (fs.existsSync(rootPath)) {
+    return rootPath;
   }
 
   return null;
@@ -1348,6 +1348,11 @@ function acquireKokoroInstallLock(maxWaitMs: number = INSTALL_LOCK_MAX_WAIT_MS):
 }
 
 async function checkKokoroEnvironment(): Promise<{ ready: boolean; needsReinstall: boolean }> {
+  // macOS uses the bundled Swift kokoro-tts-helper, skip Python check
+  if (process.platform === 'darwin') {
+    return { ready: true, needsReinstall: false };
+  }
+
   if (!fs.existsSync(getVenvPython())) {
     return { ready: false, needsReinstall: false };
   }
@@ -1392,6 +1397,12 @@ print('OK' if result else 'FAIL')
 }
 
 async function ensureKokoroEnvironment(): Promise<void> {
+  // macOS uses the bundled Swift kokoro-tts-helper, skip Python setup
+  if (process.platform === 'darwin') {
+    environmentVerified = true;
+    return;
+  }
+
   // Return immediately if already verified
   if (environmentVerified) {
     return;

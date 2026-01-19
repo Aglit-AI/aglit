@@ -200,6 +200,7 @@ export function GeminiAutoSetupDialog({
 
         // Fire-and-forget: Prime the Gemini model by sending a warmup request to root-agent.
         // This caches tool definitions and tokens, making the first real user message faster.
+        // Use hidden: true so the session doesn't appear in chat history.
         const electronAPI = (window as any).electronAPI;
         if (electronAPI?.agentSessions?.executeOneShot) {
           const warmupStreamId = crypto.randomUUID();
@@ -210,6 +211,7 @@ export function GeminiAutoSetupDialog({
               query: 'hi',
               streamId: warmupStreamId,
               suppressUserMessageLog: true,
+              hidden: true,
             })
             .then(() => {
               console.log('[GeminiSetup] Warmup request completed');
@@ -235,7 +237,7 @@ export function GeminiAutoSetupDialog({
       isOpen={isOpen}
       onClose={onClose}
       title={t('dialogs.geminiSetup.title')}
-      description="We're launching the Gemini CLI in the background. In the CLI window, click the subscription prompt to start Google OAuth, finish in your browser, then come back here. After setup, we'll prime the model with a sample request to make your first message faster. You can change chat and vision models anytime in Settings → System."
+      description="We're launching the Gemini CLI in the background. In the CLI window, click the subscription prompt to start Google OAuth, finish in your browser, then come back here. You can change chat and vision models anytime in Settings → System."
       maxWidth="3xl"
     >
       <div className="flex flex-col gap-3">

@@ -646,6 +646,19 @@ class SSESubscriptionManager {
    * This is the ONLY way sessions data is updated.
    */
   private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
+    // Debug logging for incoming session snapshots
+    console.log('📊 [SSEManager] updateSessions called with snapshots:', {
+      snapshotCount: snapshots.length,
+      snapshots: snapshots.map(s => ({
+        sessionId: s.sessionId,
+        streamId: s.streamId,
+        status: s.status,
+        agentId: s.agentId,
+        hasPendingApproval: s.hasPendingApproval,
+      })),
+      localStoppedSessions: Array.from(this.localStoppedSessions),
+    });
+
     // Track previous sessions to detect new/removed/changed ones
     const previousSessions = new Map(this.sessions);
     const currentSessionIds = new Set<string>();

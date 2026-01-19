@@ -140,7 +140,9 @@ const VAD_SPEECH_THRESHOLD = VAD_CONFIG.speechThreshold;
 const BARGE_IN_SPEECH_THRESHOLD = Math.max(VAD_SPEECH_THRESHOLD, 0.012);
 const BARGE_IN_MIN_DURATION_MS = 300;
 const BARGE_IN_SILENCE_MS = 1200;
-const BARGE_IN_MAX_DURATION_MS = 5000;
+// Increased from 5s to 30s - rely on silence detection rather than hard cutoff
+// This allows users to speak longer sentences during barge-in
+const BARGE_IN_MAX_DURATION_MS = 30000;
 const VAD_SILENCE_DURATION_MS = VAD_CONFIG.silenceDurationMs;
 const VAD_SILENCE_AFTER_WAKE_WORD_MS = VAD_CONFIG.silenceAfterWakeWordMs;
 const VAD_MIN_SPEECH_DURATION_MS = VAD_CONFIG.minSpeechDurationMs;
@@ -845,6 +847,7 @@ class VoiceWebSocketService {
       // Log first few binary messages to verify audio is arriving (skip if muted)
       if (!session.micMuted && (!session.frameCount || session.frameCount < 3)) {
         voiceConsoleLog(`🎤 [VoiceWS] Received binary audio: ${data.length} bytes`);
+        voiceLog(`🎤 [VoiceWS] Received binary audio: ${data.length} bytes, sessionId=${session.config.sessionId}, frame=${session.frameCount ?? 0}`);
       }
       this.handleAudioData(session, data);
     } else {

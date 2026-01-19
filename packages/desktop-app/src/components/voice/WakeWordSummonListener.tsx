@@ -362,13 +362,21 @@ export function WakeWordSummonListener() {
     const fetchOverlayState = async () => {
       const avatarMode = (window as any).electronAPI?.avatarMode;
       if (!avatarMode?.getState) {
+        console.log('[WakeWordSummon] avatarMode.getState not available');
         return;
       }
       try {
         const state = await avatarMode.getState();
         if (!isMounted) return;
-        setOverlayVoiceActive(Boolean(state?.isActive && state?.mode === 'voice'));
-      } catch {
+        const isVoiceActive = Boolean(state?.isActive && state?.mode === 'voice');
+        console.log('[WakeWordSummon] Overlay state updated:', {
+          isActive: state?.isActive,
+          mode: state?.mode,
+          isVoiceActive,
+        });
+        setOverlayVoiceActive(isVoiceActive);
+      } catch (err) {
+        console.log('[WakeWordSummon] Failed to get overlay state:', err);
         if (!isMounted) return;
         setOverlayVoiceActive(false);
       }
@@ -497,13 +505,33 @@ export function WakeWordSummonListener() {
       !isOverlayWindow &&
       (interactiveLearningEnabled || wakeWordData.wakeWords.length > 0);
 
+    // Debug logging for audio capture conditions
+    console.log('[WakeWordSummon] Capture effect running:', {
+      shouldListen,
+      wakeWordSummonEnabled,
+      interactiveLearningEnabled,
+      isDesktop,
+      isOverlayWindow,
+      wakeWordsCount: wakeWordData.wakeWords.length,
+      connectionState,
+      isCapturing,
+      overlayVoiceActive,
+      hasActiveVoiceSession,
+      activeAgentId,
+    });
+
     if (!shouldListen) {
+      console.log('[WakeWordSummon] Not listening - conditions not met');
       return;
     }
 
     // If there's an overlay or active voice session, they own the audio capture
     // Don't interfere - just yield control and listen for wake word events via subscription
     if (overlayVoiceActive || hasActiveVoiceSession) {
+      console.log('[WakeWordSummon] Yielding to active session:', {
+        overlayVoiceActive,
+        hasActiveVoiceSession,
+      });
       return;
     }
 
@@ -513,6 +541,10 @@ export function WakeWordSummonListener() {
       startCapture().catch(err => {
         console.warn('[WakeWordSummon] Failed to start capture:', err);
       });
+    } else if (connectionState !== 'connected') {
+      console.log('[WakeWordSummon] Not starting capture - not connected:', connectionState);
+    } else if (isCapturing) {
+      console.log('[WakeWordSummon] Not starting capture - already capturing');
     }
   }, [
     wakeWordSummonEnabled,

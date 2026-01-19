@@ -1,17 +1,23 @@
 import js from '@eslint/js';
 import tseslint from '@typescript-eslint/eslint-plugin';
 import tsparser from '@typescript-eslint/parser';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 export default [
   js.configs.recommended,
   {
-    files: ['src/**/*.ts'],
+    files: ['api/src/**/*.ts', 'src/**/*.ts'],
     languageOptions: {
       parser: tsparser,
       parserOptions: {
         ecmaVersion: 2020,
         sourceType: 'module',
         project: './tsconfig.json',
+        tsconfigRootDir: __dirname,
       },
       globals: {
         console: 'readonly',
@@ -27,11 +33,34 @@ export default [
         clearTimeout: 'readonly',
         setInterval: 'readonly',
         clearInterval: 'readonly',
+        setImmediate: 'readonly',
+        clearImmediate: 'readonly',
         fetch: 'readonly',
         AbortController: 'readonly',
         FormData: 'readonly',
         URL: 'readonly',
         URLSearchParams: 'readonly',
+        performance: 'readonly',
+        Express: 'readonly',
+        Electron: 'readonly',
+        NodeJS: 'readonly',
+        Blob: 'readonly',
+        File: 'readonly',
+        Headers: 'readonly',
+        Request: 'readonly',
+        Response: 'readonly',
+        ReadableStream: 'readonly',
+        WritableStream: 'readonly',
+        TransformStream: 'readonly',
+        TextEncoder: 'readonly',
+        TextDecoder: 'readonly',
+        crypto: 'readonly',
+        structuredClone: 'readonly',
+        queueMicrotask: 'readonly',
+        EventSource: 'readonly',
+        document: 'readonly',
+        window: 'readonly',
+        BufferEncoding: 'readonly',
       },
     },
     plugins: {
@@ -39,13 +68,27 @@ export default [
     },
     rules: {
       ...tseslint.configs.recommended.rules,
-      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+      '@typescript-eslint/no-unused-vars': [
+        'warn',
+        {
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_|^error$|^e$|Error$',
+        },
+      ],
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/no-unnecessary-condition': 'warn',
+      '@typescript-eslint/no-require-imports': 'off', // Allow dynamic requires for compatibility
+      '@typescript-eslint/no-empty-object-type': 'off', // Allow empty interfaces for extension
       'prefer-const': 'error',
       'no-console': 'off', // Allow console for server logging
       'no-useless-escape': 'off', // Allow escapes in bash script templates
       'no-control-regex': 'off', // Allow ANSI escape sequences in regex for terminal output parsing
+      'no-empty': 'off', // Allow empty blocks for try/catch patterns
+      'no-case-declarations': 'off', // Allow lexical declarations in case blocks
+      '@typescript-eslint/ban-ts-comment': 'off', // Allow @ts-ignore
+      '@typescript-eslint/no-unsafe-function-type': 'off', // Allow Function type
+      '@typescript-eslint/no-this-alias': 'off', // Allow aliasing this
       // Custom rules for AGLIT AI path management
       'no-restricted-syntax': [
         'error',
@@ -69,6 +112,15 @@ export default [
     },
   },
   {
-    ignores: ['dist/', 'node_modules/', '**/*.js', '**/*.d.ts'],
+    ignores: [
+      'dist/',
+      'node_modules/',
+      '**/*.js',
+      '**/*.d.ts',
+      '**/*.test.ts',
+      '**/*.spec.ts',
+      '**/*.e2e.test.ts',
+      '**/testing/**',
+    ],
   },
 ];

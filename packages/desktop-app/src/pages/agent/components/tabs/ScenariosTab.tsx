@@ -209,7 +209,7 @@ export function ScenariosTab({
     let url: URL;
     try {
       url = new URL(publicChatUrl);
-    } catch (error) {
+    } catch {
       toast.error('Public chat URL is invalid.');
       return null;
     }

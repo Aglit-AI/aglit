@@ -201,8 +201,9 @@ function openInteractiveLearningWindow(): void {
       `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
     void interactiveLearningWindow.loadURL(`${devURL}/interactive-learning.html`);
   } else {
-    const htmlPath = path.join(__dirname, '..', 'interactive-learning.html');
-    void interactiveLearningWindow.loadFile(htmlPath);
+    // In production, load from Express server (same as main window)
+    const serverPort = parseInt(process.env.SERVER_PORT || '49117');
+    void interactiveLearningWindow.loadURL(`http://localhost:${serverPort}/interactive-learning.html`);
   }
 
   interactiveLearningWindow.on('close', event => {

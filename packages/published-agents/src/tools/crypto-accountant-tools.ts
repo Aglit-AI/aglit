@@ -1,8 +1,8 @@
 /**
  * Custom Tools for the Crypto Accountant Agent
  *
- * These tools are bundled with the agent and installed to ~/.aglit-ai
- * when the agent is imported.
+ * These tools are bundled with the agent and installed to the app's userData folder
+ * (~/Library/Application Support/Aglit AI on macOS) when the agent is imported.
  */
 
 /**

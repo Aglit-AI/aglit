@@ -1679,9 +1679,11 @@ export class ChatTool extends ChatInvocationTool {
     try {
       setSessionAutoApproveTools(sessionId, true);
       await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
-      console.log(`[ChatTool] Agent mode enabled (autoApproveTools=true) for session ${sessionId}`);
+      console.log(
+        `[ChatTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`
+      );
     } catch (error) {
-      console.warn('[ChatTool] Failed to enable agent mode for session:', error);
+      console.warn('[ChatTool] Failed to enable autopilot for session:', error);
     }
   }
 
@@ -1699,7 +1701,7 @@ export class ChatTool extends ChatInvocationTool {
 
     const sessionId = this.resolveSessionId(args.sessionId, context);
     if (!sessionId) {
-      return this.createErrorResult('Session ID is required to set agent mode.');
+      return this.createErrorResult('Session ID is required to set autopilot.');
     }
 
     const autoApprove = args.autoApproveTools === true;
@@ -1723,17 +1725,17 @@ export class ChatTool extends ChatInvocationTool {
       await updateSessionAgentMode(sessionPath, { autoApproveTools: autoApprove });
 
       const modeLabel = autoApprove ? 'enabled' : 'disabled';
-      console.log(`[ChatTool] Agent mode ${modeLabel} for session ${sessionId}`);
+      console.log(`[ChatTool] Autopilot ${modeLabel} for session ${sessionId}`);
 
       return {
-        content: [{ type: 'text', text: `Agent mode ${modeLabel} for session ${sessionId}.` }],
+        content: [{ type: 'text', text: `Autopilot ${modeLabel} for session ${sessionId}.` }],
         isError: false,
         _meta: { sessionId, autoApproveTools: autoApprove },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error('[ChatTool] Failed to set agent mode:', error);
-      return this.createErrorResult(`Failed to set agent mode: ${message}`);
+      console.error('[ChatTool] Failed to set autopilot:', error);
+      return this.createErrorResult(`Failed to set autopilot: ${message}`);
     }
   }
 

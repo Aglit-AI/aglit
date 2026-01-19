@@ -1475,7 +1475,7 @@ export function BrowserPage() {
                 </p>
                 <p className="text-xs text-slate-400">
                   Profiles live under{' '}
-                  <code className="font-mono text-[11px] text-sky-200">~/.aglit-ai</code> and sync
+                  <code className="font-mono text-[11px] text-sky-200">~/Library/Application Support/Aglit AI</code> and sync
                   into Anywhere Access sessions; keep audit logs handy when rotating vendor secrets.
                 </p>
               </section>

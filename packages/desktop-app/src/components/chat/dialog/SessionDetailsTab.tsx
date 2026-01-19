@@ -13,11 +13,13 @@ import {
 import { Bot } from 'lucide-react';
 
 import { getAssetPath } from '../../../utils/assets';
+import { VoiceMicControl } from '../voice/VoiceMicControl';
 import {
   getDefaultModelForProvider,
   getDefaultVisionModelForProvider,
 } from '../../../utils/providerSettings';
 import { stripPastedTags } from '../PastedContentInput';
+import type { VoiceControls } from './ChatSessionSettingsDialog';
 
 export interface SessionConfigSummary {
   /** Display label for the provider (e.g., "Google", "Anthropic") */
@@ -50,6 +52,7 @@ interface SessionDetailsTabProps {
   onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
   providerSettingsDisabled?: boolean;
   providerSettingsDisabledReason?: string;
+  voiceControls?: VoiceControls;
 }
 
 export const SessionDetailsTab = memo(function SessionDetailsTab({
@@ -70,6 +73,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   onProviderSettingsChange,
   providerSettingsDisabled = false,
   providerSettingsDisabledReason = 'Stop the session before changing providers.',
+  voiceControls,
 }: SessionDetailsTabProps) {
   const { t } = useTypedTranslation();
 
@@ -105,6 +109,11 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
 
   const handleAutoApproveChange = (nextValue: boolean) => {
     onAutoApproveChange(nextValue);
+  };
+
+  const handleTtsVolumeChange = (value: number) => {
+    const clamped = Math.min(1, Math.max(0, value));
+    voiceControls?.onTtsVolumeChange(clamped);
   };
 
   const [chatProvider, setChatProvider] = useState<Provider | null>(
@@ -354,6 +363,46 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             </button>
           </div>
         )}
+        {voiceControls ? (
+          <>
+            <div className="flex items-center justify-between gap-3 px-3 py-2 border-b border-slate-800/50">
+              <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">Microphone</span>
+              {voiceControls.isVoiceMode ? (
+                <VoiceMicControl
+                  isVoiceMode={voiceControls.isVoiceMode}
+                  isMicMuted={voiceControls.isMicMuted}
+                  recordingState={voiceControls.recordingState}
+                  micAudioLevel={voiceControls.micAudioLevel}
+                  isWakeWordListening={voiceControls.isWakeWordListening}
+                  isApprovalListening={voiceControls.isApprovalListening}
+                  selectedAudioDeviceId={voiceControls.selectedAudioDeviceId}
+                  onSelectDevice={voiceControls.onSelectDevice}
+                  onToggle={voiceControls.onToggleMic}
+                  enableDeviceMenu
+                />
+              ) : (
+                <span className="text-[11px] text-slate-500">Enable voice mode to adjust.</span>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-3 px-3 py-2 border-b border-slate-800/50">
+              <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">Speaker</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={Math.round(voiceControls.ttsVolume * 100)}
+                  onChange={event => handleTtsVolumeChange(Number(event.target.value) / 100)}
+                  className="w-32 accent-sky-400"
+                />
+                <span className="text-[11px] text-slate-400 w-10 text-right">
+                  {Math.round(voiceControls.ttsVolume * 100)}%
+                </span>
+              </div>
+            </div>
+          </>
+        ) : null}
         {/* Approval Mode row */}
         <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/50">
           <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">

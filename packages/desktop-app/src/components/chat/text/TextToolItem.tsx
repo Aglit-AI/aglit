@@ -158,7 +158,7 @@ export const ToolItem: React.FC<ToolItemProps> = ({
         toolId === 'p1_system_speak' ||
         (toolId === 'p1_system' && toolAction === 'speak');
       if (isSpeakTool && typeof rawExpandedPayload === 'object') {
-        const { phonemes, audioPath, ...rest } = rawExpandedPayload as Record<string, unknown>;
+        const { phonemes: _phonemes, audioPath: _audioPath, ...rest } = rawExpandedPayload as Record<string, unknown>;
         return JSON.stringify(rest, null, 2);
       }
       return JSON.stringify(rawExpandedPayload, null, 2);

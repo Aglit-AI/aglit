@@ -249,9 +249,10 @@ async function runChecks() {
   log('Running lint and type checks in parallel...');
   const checks = [
     runCheckAsync('ESLint (frontend)', 'pnpm exec eslint src --ext .ts,.tsx,.js,.jsx --quiet'),
-    runCheckAsync('ESLint (API)', 'pnpm exec eslint src --ext .ts --quiet', {
-      cwd: path.join(__dirname, '..', 'api'),
-    }),
+    runCheckAsync(
+      'ESLint (API)',
+      'pnpm exec eslint api/src --ext .ts --quiet --no-config-lookup --config api/eslint.config.mjs'
+    ),
     runCheckAsync('TypeScript (frontend)', 'pnpm exec tsc --noEmit'),
     runCheckAsync('TypeScript (electron/API)', 'pnpm exec tsc -p tsconfig.electron.json --noEmit'),
   ];

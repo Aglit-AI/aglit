@@ -192,7 +192,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       if (currentSourceRef.current) {
         try {
           currentSourceRef.current.stop();
-        } catch (e) {
+        } catch {
           // Ignore
         }
       }
@@ -225,7 +225,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       if (currentSourceRef.current) {
         try {
           currentSourceRef.current.stop();
-        } catch (e) {
+        } catch {
           // Ignore
         }
         currentSourceRef.current = null;
@@ -393,7 +393,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     if (currentSourceRef.current) {
       try {
         currentSourceRef.current.stop();
-      } catch (e) {
+      } catch {
         // Ignore
       }
       currentSourceRef.current = null;

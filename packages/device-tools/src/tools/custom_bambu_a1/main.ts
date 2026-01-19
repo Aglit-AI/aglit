@@ -18,7 +18,8 @@ type BambuAction =
   | 'open_camera'
   | 'get_camera_snapshot'
   | 'emit_live_stream'
-  | 'send_print';
+  | 'send_print'
+  | 'image_to_stamp';
 
 type PrinterRecord = {
   id?: string;
@@ -69,6 +70,14 @@ type ToolInput = {
   openInBrowser?: boolean;
   timeoutMs?: number;
   configuredPrinters?: PrinterRecord[];
+  // image_to_stamp parameters
+  imagePath?: string;
+  outputPath?: string;
+  stampDiameter?: number;
+  reliefHeight?: number;
+  bodyHeight?: number;
+  openInApp?: boolean;
+  cropHint?: string;
 };
 
 type ToolOutput = {
@@ -87,6 +96,11 @@ type ToolOutput = {
   };
   data?: Record<string, unknown>;
   error?: string;
+  // image_to_stamp outputs
+  outputPath?: string;
+  designPreviewPath?: string;
+  stampDiameter?: number;
+  warnings?: string[];
 };
 
 const DEFAULT_TIMEOUT_MS = 25000;
@@ -561,6 +575,346 @@ const emitLiveStream = async (input: ToolInput): Promise<{
   return { stream: result, request: snapshot.request };
 };
 
+const BAMBU_STUDIO_APP_ID = 'com.bambulab.bambu-studio';
+const MIN_TEXT_DIAMETER_MM = 50;
+
+type StampResult = {
+  outputPath: string;
+  designPreviewPath: string;
+  stampDiameter: number;
+  warnings: string[];
+};
+
+const imageToStamp = async (input: ToolInput): Promise<StampResult> => {
+  const imagePath = parseString(input.imagePath);
+  if (!imagePath) {
+    throw new Error('imagePath is required for image_to_stamp.');
+  }
+  if (!fs.existsSync(imagePath)) {
+    throw new Error(`Image file not found: ${imagePath}`);
+  }
+
+  const stampDiameter = input.stampDiameter ?? 50;
+  const reliefHeight = input.reliefHeight ?? 2.5;
+  const bodyHeight = input.bodyHeight ?? 15;
+  const openInApp = input.openInApp ?? true;
+  const cropHint = parseString(input.cropHint);
+
+  // Determine output path
+  let outputPath = parseString(input.outputPath);
+  if (!outputPath) {
+    const baseName = path.basename(imagePath, path.extname(imagePath));
+    outputPath = path.join(os.tmpdir(), `${baseName}_stamp_${stampDiameter}mm.stl`);
+  }
+  const designPreviewPath = outputPath.replace(/\.stl$/i, '_design.png');
+
+  const warnings: string[] = [];
+
+  // Warn about text legibility if diameter is small
+  if (stampDiameter < MIN_TEXT_DIAMETER_MM) {
+    warnings.push(
+      `Stamp diameter (${stampDiameter}mm) is below ${MIN_TEXT_DIAMETER_MM}mm. Text may not be legible. Consider using a larger diameter.`
+    );
+  }
+
+  // Use vision analysis to detect the design region if cropHint provided
+  let cropParams = '';
+  if (cropHint) {
+    try {
+      const visionResponse = await runTool({
+        toolName: 'p1_desktop',
+        args: {
+          action: 'analyze_image',
+          imagePath,
+          prompt: `Find the region containing "${cropHint}". Return the bounding box as JSON with keys: left, top, right, bottom (as percentages 0-1 of image dimensions). Only return the JSON, nothing else.`,
+        },
+        reason: 'Analyze image to find stamp design region',
+      });
+      const visionResult = unwrapToolResult(visionResponse);
+      if (visionResult?.text) {
+        try {
+          const match = visionResult.text.match(/\{[^}]+\}/);
+          if (match) {
+            const bbox = JSON.parse(match[0]);
+            if (bbox.left !== undefined && bbox.top !== undefined && bbox.right !== undefined && bbox.bottom !== undefined) {
+              cropParams = `--crop-left ${bbox.left} --crop-top ${bbox.top} --crop-right ${bbox.right} --crop-bottom ${bbox.bottom}`;
+            }
+          }
+        } catch {
+          warnings.push('Vision analysis returned invalid bounding box, using full image.');
+        }
+      }
+    } catch (err) {
+      warnings.push(`Vision analysis failed: ${err instanceof Error ? err.message : String(err)}. Using full image.`);
+    }
+  }
+
+  // Python script for stamp generation
+  // Uses polar coordinates for guaranteed watertight mesh
+  // Flips model so flat side is on bed for proper adhesion
+  const pythonScript = `
+import numpy as np
+from PIL import Image, ImageOps, ImageEnhance, ImageFilter, ImageDraw
+import trimesh
+from scipy import ndimage
+from scipy.ndimage import gaussian_filter
+import sys
+import json
+import argparse
+
+def create_stamp(image_path, output_path, stamp_diameter_mm, body_height_mm, relief_height_mm,
+                 crop_left=None, crop_top=None, crop_right=None, crop_bottom=None,
+                 n_radial=100, n_angular=200):
+    resolution = 800
+    center = resolution // 2
+    stamp_radius = resolution // 2 - 25
+
+    orig = Image.open(image_path).convert('RGB')
+    w, h = orig.size
+
+    # Apply crop if specified (as percentages)
+    if crop_left is not None and crop_top is not None and crop_right is not None and crop_bottom is not None:
+        cl = int(w * crop_left)
+        ct = int(h * crop_top)
+        cr = int(w * crop_right)
+        cb = int(h * crop_bottom)
+        stamp_crop = orig.crop((cl, ct, cr, cb))
+    else:
+        # Default: use entire image
+        stamp_crop = orig
+
+    crop_w, crop_h = stamp_crop.size
+    size = min(crop_w, crop_h)
+    stamp_square = stamp_crop.crop(((crop_w-size)//2, (crop_h-size)//2, (crop_w+size)//2, (crop_h+size)//2))
+
+    stamp_img = stamp_square.resize((resolution, resolution), Image.Resampling.LANCZOS)
+    stamp_gray = stamp_img.convert('L')
+
+    # Auto-center based on edge detection
+    edges = stamp_gray.filter(ImageFilter.FIND_EDGES)
+    edge_array = np.array(edges)
+    y_coords, x_coords = np.where(edge_array > 25)
+    if len(x_coords) > 100:
+        cx, cy = int(np.median(x_coords)), int(np.median(y_coords))
+        from PIL import ImageChops
+        stamp_gray = ImageChops.offset(stamp_gray, resolution//2 - cx, resolution//2 - cy)
+
+    stamp_inv = ImageOps.invert(stamp_gray)
+    enhancer = ImageEnhance.Contrast(stamp_inv)
+    stamp_contrast = enhancer.enhance(2.5)
+    stamp_auto = ImageOps.autocontrast(stamp_contrast, cutoff=5)
+    stamp_final = ImageOps.invert(stamp_auto)
+
+    # Smooth edges with Gaussian blur
+    stamp_smooth = stamp_final.filter(ImageFilter.GaussianBlur(radius=1.5))
+    enhancer2 = ImageEnhance.Contrast(stamp_smooth)
+    stamp_smooth = enhancer2.enhance(1.3)
+
+    # Circular mask
+    mask = Image.new('L', (resolution, resolution), 0)
+    mask_draw = ImageDraw.Draw(mask)
+    mask_draw.ellipse([25, 25, resolution-25, resolution-25], fill=255)
+
+    clean = Image.new('L', (resolution, resolution), 255)
+    clean.paste(stamp_smooth, mask=mask)
+
+    design_path = output_path.replace('.stl', '_design.png')
+    clean.save(design_path)
+
+    img_array = np.array(clean, dtype=np.float32) / 255.0
+    img_array = 1.0 - img_array
+    img_array = np.fliplr(img_array)  # Mirror for stamp
+
+    # Smooth heightmap
+    img_array = gaussian_filter(img_array, sigma=1.5)
+
+    y_grid, x_grid = np.ogrid[:resolution, :resolution]
+    dist = np.sqrt((x_grid - center)**2 + (y_grid - center)**2)
+    img_array = img_array * (dist <= stamp_radius)
+    img_array = (img_array - img_array.min()) / (img_array.max() - img_array.min() + 1e-8)
+
+    radius = stamp_diameter_mm / 2
+
+    def sample_height(r_norm, theta):
+        px = center + r_norm * stamp_radius * np.cos(theta)
+        py = center + r_norm * stamp_radius * np.sin(theta)
+        return ndimage.map_coordinates(img_array, [[np.clip(py,0,resolution-1)], [np.clip(px,0,resolution-1)]], order=1)[0]
+
+    verts, tris = [], []
+
+    # TOP surface (will be on bed when flipped)
+    verts.append([0, 0, body_height_mm])
+    top_rings = []
+    for ri in range(n_radial):
+        r = radius * (ri + 1) / n_radial
+        ring = [len(verts) + ai for ai in range(n_angular)]
+        for ai in range(n_angular):
+            theta = 2 * np.pi * ai / n_angular
+            verts.append([r * np.cos(theta), r * np.sin(theta), body_height_mm])
+        top_rings.append(ring)
+
+    for ai in range(n_angular):
+        tris.append([0, top_rings[0][ai], top_rings[0][(ai+1) % n_angular]])
+    for ri in range(n_radial - 1):
+        for ai in range(n_angular):
+            i1, i2 = top_rings[ri][ai], top_rings[ri][(ai+1) % n_angular]
+            o1, o2 = top_rings[ri+1][ai], top_rings[ri+1][(ai+1) % n_angular]
+            tris.extend([[i1, o1, o2], [i1, o2, i2]])
+
+    # BOTTOM surface with relief
+    bot_center = len(verts)
+    verts.append([0, 0, relief_height_mm * (1 - sample_height(0, 0))])
+    bot_rings = []
+    for ri in range(n_radial):
+        r_norm = (ri + 1) / n_radial
+        r = radius * r_norm
+        ring = [len(verts) + ai for ai in range(n_angular)]
+        for ai in range(n_angular):
+            theta = 2 * np.pi * ai / n_angular
+            h = sample_height(r_norm, theta)
+            verts.append([r * np.cos(theta), r * np.sin(theta), relief_height_mm * (1 - h)])
+        bot_rings.append(ring)
+
+    for ai in range(n_angular):
+        tris.append([bot_center, bot_rings[0][(ai+1) % n_angular], bot_rings[0][ai]])
+    for ri in range(n_radial - 1):
+        for ai in range(n_angular):
+            i1, i2 = bot_rings[ri][ai], bot_rings[ri][(ai+1) % n_angular]
+            o1, o2 = bot_rings[ri+1][ai], bot_rings[ri+1][(ai+1) % n_angular]
+            tris.extend([[i1, o2, o1], [i1, i2, o2]])
+
+    # Side wall
+    for ai in range(n_angular):
+        t1, t2 = top_rings[-1][ai], top_rings[-1][(ai+1) % n_angular]
+        b1, b2 = bot_rings[-1][ai], bot_rings[-1][(ai+1) % n_angular]
+        tris.extend([[t1, b1, b2], [t1, b2, t2]])
+
+    mesh = trimesh.Trimesh(vertices=np.array(verts), faces=np.array(tris))
+    mesh.fix_normals()
+
+    # Flip so flat side is on bed (critical for bed adhesion)
+    rotation = trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0])
+    mesh.apply_transform(rotation)
+    mesh.vertices[:, 2] -= mesh.vertices[:, 2].min()
+
+    mesh.export(output_path)
+
+    return {
+        'success': True,
+        'outputPath': output_path,
+        'designPreviewPath': design_path,
+        'watertight': mesh.is_watertight,
+        'diameter': stamp_diameter_mm,
+        'bodyHeight': body_height_mm,
+        'reliefHeight': relief_height_mm
+    }
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--image', required=True)
+    parser.add_argument('--output', required=True)
+    parser.add_argument('--diameter', type=float, default=50.0)
+    parser.add_argument('--body-height', type=float, default=15.0)
+    parser.add_argument('--relief-height', type=float, default=2.5)
+    parser.add_argument('--crop-left', type=float, default=None)
+    parser.add_argument('--crop-top', type=float, default=None)
+    parser.add_argument('--crop-right', type=float, default=None)
+    parser.add_argument('--crop-bottom', type=float, default=None)
+    args = parser.parse_args()
+
+    result = create_stamp(
+        args.image, args.output, args.diameter, args.body_height, args.relief_height,
+        args.crop_left, args.crop_top, args.crop_right, args.crop_bottom
+    )
+    print(json.dumps(result))
+`;
+
+  // Write Python script to temp file
+  const scriptPath = path.join(os.tmpdir(), `stamp_gen_${Date.now()}.py`);
+  fs.writeFileSync(scriptPath, pythonScript, 'utf-8');
+
+  const pythonBin = resolvePythonBinary();
+  const args = [
+    scriptPath,
+    '--image', imagePath,
+    '--output', outputPath,
+    '--diameter', String(stampDiameter),
+    '--body-height', String(bodyHeight),
+    '--relief-height', String(reliefHeight),
+  ];
+
+  // Add crop params if we got them from vision
+  if (cropParams) {
+    args.push(...cropParams.split(' '));
+  }
+
+  const timeoutMs = input.timeoutMs ?? 60000;
+
+  const result = await new Promise<Record<string, unknown>>((resolve, reject) => {
+    const child = spawn(pythonBin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error('Stamp generation timed out.'));
+    }, timeoutMs);
+
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', chunk => {
+      stderr += chunk.toString();
+    });
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        reject(new Error(`Stamp generation failed: ${stderr || stdout}`));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(stdout.trim());
+        resolve(parsed);
+      } catch {
+        reject(new Error(`Failed to parse stamp output: ${stdout || stderr}`));
+      }
+    });
+    child.on('error', err => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+
+  // Clean up script
+  try {
+    fs.unlinkSync(scriptPath);
+  } catch {
+    // Ignore cleanup errors
+  }
+
+  if (!result.watertight) {
+    warnings.push('Generated mesh is not watertight. May have printing issues.');
+  }
+
+  // Open in Bambu Studio if requested
+  if (openInApp) {
+    try {
+      const { execFile } = await import('node:child_process');
+      const { promisify } = await import('node:util');
+      const execFileAsync = promisify(execFile);
+      await execFileAsync('open', ['-a', 'Bambu Studio', outputPath]);
+    } catch (err) {
+      warnings.push(`Failed to open in Bambu Studio: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  return {
+    outputPath,
+    designPreviewPath,
+    stampDiameter,
+    warnings,
+  };
+};
+
 const sendPrint = async (input: ToolInput): Promise<{
   job: Record<string, unknown> | string;
   request?: ToolOutput['request'];
@@ -679,6 +1033,14 @@ const run = async (): Promise<ToolOutput> => {
     openInBrowser: parseBoolean(rawInput.openInBrowser) ?? true,
     timeoutMs: typeof rawInput.timeoutMs === 'number' ? rawInput.timeoutMs : DEFAULT_TIMEOUT_MS,
     configuredPrinters: parsePrinters(rawInput.configuredPrinters),
+    // image_to_stamp parameters
+    imagePath: parseString(rawInput.imagePath),
+    outputPath: parseString(rawInput.outputPath),
+    stampDiameter: typeof rawInput.stampDiameter === 'number' ? rawInput.stampDiameter : undefined,
+    reliefHeight: typeof rawInput.reliefHeight === 'number' ? rawInput.reliefHeight : undefined,
+    bodyHeight: typeof rawInput.bodyHeight === 'number' ? rawInput.bodyHeight : undefined,
+    openInApp: parseBoolean(rawInput.openInApp) ?? true,
+    cropHint: parseString(rawInput.cropHint),
   };
 
   const action = input.action || 'list_printers';
@@ -745,6 +1107,18 @@ const run = async (): Promise<ToolOutput> => {
     if (action === 'send_print') {
       const job = await sendPrint(input);
       return { success: true, action, job: job.job, request: job.request };
+    }
+
+    if (action === 'image_to_stamp') {
+      const stamp = await imageToStamp(input);
+      return {
+        success: true,
+        action,
+        outputPath: stamp.outputPath,
+        designPreviewPath: stamp.designPreviewPath,
+        stampDiameter: stamp.stampDiameter,
+        warnings: stamp.warnings.length > 0 ? stamp.warnings : undefined,
+      };
     }
 
     return {

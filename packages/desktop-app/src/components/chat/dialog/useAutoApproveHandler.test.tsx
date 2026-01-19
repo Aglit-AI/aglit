@@ -47,7 +47,7 @@ const TestHarness = ({
 
   return (
     <button type="button" onClick={() => void handleApproveAllTools()}>
-      Approve All
+      Autopilot
     </button>
   );
 };
@@ -63,7 +63,7 @@ describe('useAutoApproveHandler', () => {
     executeToolMock.mockResolvedValue({ success: true });
 
     render(<TestHarness requireApproval={requireApproval} />);
-    fireEvent.click(screen.getByText('Approve All'));
+    fireEvent.click(screen.getByText('Autopilot'));
 
     await new Promise(resolve => setTimeout(resolve, 0));
 

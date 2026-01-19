@@ -179,97 +179,31 @@ function resolveModelForBackend(
   return model;
 }
 
-/**
- * Find the preferred Python executable (3.11 or 3.12).
- * Python 3.13+ has issues with some dependencies used by mlx-whisper.
- * Returns the full path to the Python executable, or null if not found.
- */
-function findPreferredPython(): string | null {
-  const candidates: string[] = [];
-
-  // macOS homebrew and system Python paths - prefer 3.11/3.12
-  if (process.platform === 'darwin') {
-    candidates.push('/opt/homebrew/bin/python3.11');
-    candidates.push('/opt/homebrew/bin/python3.12');
-    candidates.push(
-      '/opt/homebrew/Cellar/python@3.11/3.11.5/Frameworks/Python.framework/Versions/3.11/bin/python3.11'
-    );
-    candidates.push(
-      '/opt/homebrew/Cellar/python@3.12/3.12.0/Frameworks/Python.framework/Versions/3.12/bin/python3.12'
-    );
-    candidates.push('/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11');
-    candidates.push('/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12');
-    candidates.push('/usr/local/bin/python3.11');
-    candidates.push('/usr/local/bin/python3.12');
-  }
-
-  // Linux paths
-  if (process.platform === 'linux') {
-    candidates.push('/usr/bin/python3.11');
-    candidates.push('/usr/bin/python3.12');
-  }
-
-  // Generic - rely on PATH (last resort)
-  candidates.push('python3.11');
-  candidates.push('python3.12');
-
-  for (const candidate of candidates) {
-    try {
-      const result = spawnSync(candidate, ['--version'], {
-        encoding: 'utf8',
-        timeout: 5000,
-      });
-      if (result.status === 0 && result.stdout) {
-        const version = result.stdout.trim();
-        sttLog(`🐍 [STTBridge] Found Python: ${candidate} (${version})`);
-        return candidate;
-      }
-    } catch {
-      // Candidate not available, try next
-    }
-  }
-
-  return null;
-}
-
-let setupPromise: Promise<void> | null = null;
-
 function resolveWhisperServerPath(): string {
-  const dir = __dirname;
-  const candidates: string[] = [];
+  const appPath = PathManager.getAppInstallationPath();
 
-  // Development paths
-  const cwd = process.cwd();
-  if (cwd.endsWith('packages/desktop-app')) {
-    candidates.push(path.resolve(cwd, 'api/scripts/whisper_server.py'));
-  } else {
-    candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/whisper_server.py'));
-  }
-
-  // Try PathManager.getAppInstallationPath() for packaged app
-  try {
-    const appPath = PathManager.getAppInstallationPath();
-    candidates.push(path.join(appPath, 'api/scripts/whisper_server.py'));
-    candidates.push(path.join(appPath, 'scripts/whisper_server.py'));
-  } catch {
-    // PathManager may not be available yet
-  }
-
-  // Runtime/dist paths
-  candidates.push(
-    path.resolve(dir, '../../scripts/whisper_server.py'),
-    path.resolve(dir, '../../../scripts/whisper_server.py'),
-    path.resolve(dir, '../../../../scripts/whisper_server.py'),
-    path.resolve(dir, '../scripts/whisper_server.py')
+  // Production (app.asar.unpacked exists in packaged app)
+  const prodPath = path.join(
+    appPath,
+    'app.asar.unpacked/dist-electron/desktop-app/scripts/whisper_server.py'
   );
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
+  if (fs.existsSync(prodPath)) {
+    return prodPath;
   }
 
-  return candidates[0];
+  // Dev (scripts in dist-electron after build, or source location)
+  const distPath = path.join(appPath, 'dist-electron/desktop-app/scripts/whisper_server.py');
+  if (fs.existsSync(distPath)) {
+    return distPath;
+  }
+
+  // Source location fallback
+  const srcPath = path.join(appPath, 'api/scripts/whisper_server.py');
+  if (fs.existsSync(srcPath)) {
+    return srcPath;
+  }
+
+  return prodPath; // Return prod path for error message
 }
 
 function resolveServerPath(): string {
@@ -833,75 +767,30 @@ function getAudioPathInfo(audioPath: string): { sizeBytes: number } | null {
 }
 
 function resolveWhisperScriptPath(): string {
-  const dir = __dirname;
-  const candidates: string[] = [];
+  const appPath = PathManager.getAppInstallationPath();
 
-  // Try PathManager.getAppInstallationPath() first (most reliable)
-  try {
-    const appPath = PathManager.getAppInstallationPath();
-    candidates.push(path.join(appPath, 'scripts/whisper_transcribe.py'));
-    candidates.push(path.join(appPath, 'api/scripts/whisper_transcribe.py'));
-  } catch {
-    // PathManager may not be available yet
+  // Production (app.asar.unpacked exists in packaged app)
+  const prodPath = path.join(
+    appPath,
+    'app.asar.unpacked/dist-electron/desktop-app/scripts/whisper_transcribe.py'
+  );
+  if (fs.existsSync(prodPath)) {
+    return prodPath;
   }
 
-  // Runtime/dist paths (for built/packaged application)
-  candidates.push(
-    path.resolve(dir, '../../scripts/whisper_transcribe.py'),
-    path.resolve(dir, '../../../scripts/whisper_transcribe.py'),
-    path.resolve(dir, '../../../../scripts/whisper_transcribe.py'),
-    path.resolve(dir, '../scripts/whisper_transcribe.py')
-  );
-
-  // Development paths
-  candidates.push(
-    path.resolve(process.cwd(), 'packages/desktop-app/api/scripts/whisper_transcribe.py'),
-    path.resolve(process.cwd(), 'scripts/whisper_transcribe.py')
-  );
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
+  // Dev (scripts in dist-electron after build, or source location)
+  const distPath = path.join(appPath, 'dist-electron/desktop-app/scripts/whisper_transcribe.py');
+  if (fs.existsSync(distPath)) {
+    return distPath;
   }
 
-  return candidates[0];
-}
-
-function resolveInstaller(): string | null {
-  const installerName = 'install-whisper.js';
-  const dir = __dirname;
-  const candidates: string[] = [];
-
-  // Try PathManager.getAppInstallationPath() first (most reliable)
-  try {
-    const appPath = PathManager.getAppInstallationPath();
-    candidates.push(path.join(appPath, `scripts/${installerName}`));
-  } catch {
-    // PathManager may not be available yet
+  // Source location fallback
+  const srcPath = path.join(appPath, 'api/scripts/whisper_transcribe.py');
+  if (fs.existsSync(srcPath)) {
+    return srcPath;
   }
 
-  // Runtime/dist paths (for built/packaged application)
-  candidates.push(
-    path.resolve(dir, `../../scripts/${installerName}`),
-    path.resolve(dir, `../../../scripts/${installerName}`),
-    path.resolve(dir, `../../../../scripts/${installerName}`),
-    path.resolve(dir, `../scripts/${installerName}`)
-  );
-
-  // Development paths
-  candidates.push(
-    path.resolve(process.cwd(), `scripts/${installerName}`),
-    path.resolve(process.cwd(), `../../../scripts/${installerName}`)
-  );
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  return null;
+  return prodPath;
 }
 
 /**
@@ -937,286 +826,65 @@ async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
   });
 }
 
-// Track installation failures to prevent infinite retries
-function getInstallFailureMarker(): string {
-  return path.join(getVenvDir(), '.install-failed');
-}
-
-function getInstallLockPath(): string {
-  return path.join(getVenvDir(), '.install-lock');
-}
-
-function acquireInstallLock(maxWaitMs: number = 2 * 60 * 1000): () => void {
-  const lockPath = getInstallLockPath();
-  const start = Date.now();
-
-  while (true) {
-    try {
-      fs.mkdirSync(getVenvDir(), { recursive: true });
-      const fd = fs.openSync(lockPath, 'wx');
-      fs.writeFileSync(
-        fd,
-        JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })
-      );
-      fs.closeSync(fd);
-      return () => {
-        try {
-          if (fs.existsSync(lockPath)) {
-            fs.unlinkSync(lockPath);
-          }
-        } catch {
-          // Ignore cleanup errors
-        }
-      };
-    } catch {
-      // Lock exists. If it's stale, remove it.
-      try {
-        const stat = fs.statSync(lockPath);
-        const ageMs = Date.now() - stat.mtimeMs;
-        if (ageMs > maxWaitMs) {
-          fs.unlinkSync(lockPath);
-          continue;
-        }
-      } catch {
-        // Ignore and keep waiting
-      }
-
-      if (Date.now() - start > maxWaitMs) {
-        throw new Error('Timed out waiting for STT install lock.');
-      }
-
-      // Small sleep before retrying.
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
-    }
-  }
-}
-
-function hasInstallationFailed(): boolean {
-  const marker = getInstallFailureMarker();
-  if (!fs.existsSync(marker)) {
-    return false;
-  }
-  // Check if marker is less than 24 hours old (allow retry after a day)
-  try {
-    const stat = fs.statSync(marker);
-    const ageMs = Date.now() - stat.mtimeMs;
-    const oneDayMs = 24 * 60 * 60 * 1000;
-    return ageMs < oneDayMs;
-  } catch {
-    return false;
-  }
-}
-
-function readInstallationFailureDetails(): { error?: string; timestamp?: string } | null {
-  const marker = getInstallFailureMarker();
-  if (!fs.existsSync(marker)) {
-    return null;
-  }
-  try {
-    const raw = fs.readFileSync(marker, 'utf8');
-    const parsed = JSON.parse(raw) as { error?: string; timestamp?: string };
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function markInstallationFailed(error: string): void {
-  try {
-    fs.mkdirSync(getVenvDir(), { recursive: true });
-    fs.writeFileSync(
-      getInstallFailureMarker(),
-      JSON.stringify({ error, timestamp: new Date().toISOString() }),
-      'utf8'
-    );
-  } catch {
-    // Ignore
-  }
-}
-
-function clearInstallationFailure(): void {
-  try {
-    const marker = getInstallFailureMarker();
-    if (fs.existsSync(marker)) {
-      fs.unlinkSync(marker);
-    }
-  } catch {
-    // Ignore
-  }
-}
-
-async function ensurePythonEnvironment(): Promise<void> {
-  // Return existing setup promise if already in progress
-  if (setupPromise) {
-    return setupPromise;
-  }
-
-  // Check if environment already exists and is ready (async, non-blocking)
+/**
+ * Verify that the bundled Python environment is ready.
+ * Waits for venv to be available (up to maxWaitMs) since venv extraction runs in background.
+ * Throws if the venv is missing after waiting or mlx_whisper is not installed.
+ * No runtime installation - venvs must be pre-built and bundled.
+ */
+async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
   if (await isPythonEnvReady()) {
-    clearInstallationFailure(); // Clear any old failure markers
-    return; // Environment is ready
+    return;
   }
 
-  // Check if installation previously failed (don't retry for 24 hours)
-  if (hasInstallationFailed()) {
-    // One more readiness check with a longer timeout before giving up.
-    if (await isPythonEnvReady(20000)) {
-      clearInstallationFailure();
+  const venvPath = getVenvDir();
+  const pythonPath = getVenvPython();
+
+  // If venv doesn't exist, wait for extraction to complete (runs in background on startup)
+  if (!fs.existsSync(pythonPath)) {
+    const startWait = Date.now();
+    const checkIntervalMs = 2000;
+
+    sttLog(`⏳ [STTBridge] Waiting for Whisper venv extraction (up to ${maxWaitMs / 1000}s)...`);
+
+    while (Date.now() - startWait < maxWaitMs) {
+      await new Promise(resolve => setTimeout(resolve, checkIntervalMs));
+
+      if (fs.existsSync(pythonPath)) {
+        sttLog(`✅ [STTBridge] Whisper venv available after ${Math.round((Date.now() - startWait) / 1000)}s`);
+        // Check if fully ready with mlx_whisper
+        if (await isPythonEnvReady()) {
+          return;
+        }
+        // Python exists but still waiting for full extraction
+        continue;
+      }
+    }
+
+    // Still not found after waiting
+    throw new Error(
+      `Whisper Python environment not found at ${venvPath}. ` +
+        `The venv should be pre-built and bundled with the app. ` +
+        `Run 'node scripts/bundle-python-venvs.js' to create the bundle.`
+    );
+  }
+
+  // Python exists but mlx_whisper not installed - also wait and retry
+  const startWait = Date.now();
+  while (Date.now() - startWait < maxWaitMs) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    if (await isPythonEnvReady()) {
+      sttLog(`✅ [STTBridge] Whisper venv fully ready after ${Math.round((Date.now() - startWait) / 1000)}s`);
       return;
     }
-    const details = readInstallationFailureDetails();
-    if (details?.error) {
-      console.warn(
-        `⚠️ [STTBridge] Previous Whisper install failed: ${details.error} (${details.timestamp ?? 'unknown time'})`
-      );
-    }
-    console.warn(
-      `⚠️ [STTBridge] Whisper installation previously failed. ` +
-        `Delete ${getInstallFailureMarker()} to retry.`
-    );
-    throw new Error('Whisper installation previously failed. See logs for details.');
   }
 
-  const backendName = 'Whisper';
-
-  // Create the setup promise
-  setupPromise = (async () => {
-    const releaseLock = acquireInstallLock();
-    try {
-      sttLog(`🔧 Setting up ${backendName} environment...`);
-
-      // Try to use the installer script if available
-      const installerPath = resolveInstaller();
-      if (installerPath) {
-        sttLog(`📦 Using ${backendName} installer script...`);
-        const timeoutMs = 600000; // 10 minutes for installation
-        const installResult = spawnSync('node', [installerPath], {
-          encoding: 'utf8',
-          timeout: timeoutMs,
-          stdio: 'inherit', // Show output in real-time
-        });
-
-        if (installResult.status === 0) {
-          sttLog(`✅ ${backendName} installed successfully via installer script`);
-          return;
-        } else {
-          console.warn('⚠️ Installer script failed, falling back to manual installation');
-        }
-      } else {
-        sttLog('⚠️ Installer script not found, using manual installation');
-      }
-
-      // Fallback to manual installation
-      await manualInstallation();
-    } catch (error: any) {
-      setupPromise = null; // Reset so it can be retried
-      // Mark installation as failed to prevent infinite retries
-      markInstallationFailed(error?.message || String(error));
-      console.error(
-        `❌ [STTBridge] ${backendName} installation failed. Will not retry for 24 hours.`
-      );
-      throw error;
-    } finally {
-      releaseLock();
-    }
-  })();
-
-  return setupPromise;
-}
-
-async function manualInstallation(): Promise<void> {
-  const backendName = 'Whisper';
-  sttLog(`🔧 Manual ${backendName} installation...`);
-
-  // Find Python 3.11 or 3.12 (preferred for compatibility)
-  // Python 3.13+ has issues with some dependencies (e.g., espeakng-loader for Kokoro)
-  let systemPython = findPreferredPython();
-  if (!systemPython) {
-    // Fall back to generic python3 (may be 3.13+)
-    systemPython = process.env.PYTHON3 || 'python3';
-    console.warn(
-      `⚠️ [STTBridge] Python 3.11/3.12 not found, falling back to ${systemPython}. ` +
-        `For best compatibility, install Python 3.11 or 3.12.`
-    );
-  }
-
-  // Verify Python is available
-  const pythonCheck = spawnSync(systemPython, ['--version'], { encoding: 'utf8' });
-  if (pythonCheck.status !== 0) {
-    throw new Error(
-      `Python not found. Please install Python 3.11 or 3.12 (tried: ${systemPython})`
-    );
-  }
-  sttLog(`🐍 [STTBridge] Using Python: ${systemPython} (${pythonCheck.stdout?.trim()})`);
-
-  // Create venv directory
-  fs.mkdirSync(getVenvDir(), { recursive: true });
-
-  const venvPython = getVenvPython();
-  if (!fs.existsSync(venvPython)) {
-    // Create virtual environment
-    sttLog('📦 Creating virtual environment...');
-    const venvResult = spawnSync(systemPython, ['-m', 'venv', getVenvDir()], {
-      encoding: 'utf8',
-      timeout: 30000,
-    });
-
-    if (venvResult.status !== 0) {
-      const stderr = venvResult.stderr?.trim();
-      const stdout = venvResult.stdout?.trim();
-      const errorMessage = [
-        'Failed to create virtual environment.',
-        stderr ? `stderr: ${stderr}` : null,
-        stdout ? `stdout: ${stdout}` : null,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      throw new Error(errorMessage);
-    }
-  } else {
-    sttLog(`📦 Using existing virtual environment at ${getVenvDir()}`);
-  }
-
-  // Install mlx-whisper (Apple Silicon GPU acceleration)
-  sttLog('📥 Installing mlx-whisper (this may take a few minutes)...');
-  const installResult = spawnSync(
-    getVenvPython(),
-    ['-m', 'pip', 'install', '--quiet', 'mlx-whisper'],
-    {
-      encoding: 'utf8',
-      timeout: 300000, // 5 minutes for installation
-    }
+  throw new Error(
+    `Whisper Python environment at ${venvPath} is incomplete (mlx_whisper not found). ` +
+      `The venv should be pre-built with mlx_whisper installed.`
   );
-
-  if (installResult.status !== 0) {
-    const stderr = installResult.stderr?.trim();
-    const stdout = installResult.stdout?.trim();
-    throw new Error(
-      `Failed to install mlx-whisper.` +
-        (stderr ? ` stderr: ${stderr}` : '') +
-        (stdout ? ` stdout: ${stdout}` : '')
-    );
-  }
-
-  // Verify installation (mlx_whisper import can be slow with GPU init)
-  const verifyResult = spawnSync(getVenvPython(), ['-c', 'import mlx_whisper; print("ok")'], {
-    encoding: 'utf8',
-    timeout: 300000, // 5 minutes - GPU init can be very slow
-  });
-
-  if (verifyResult.status !== 0) {
-    const stderr = verifyResult.stderr?.trim();
-    const stdout = verifyResult.stdout?.trim();
-    const signal = verifyResult.signal;
-    throw new Error(
-      `Failed to verify mlx-whisper installation (status=${verifyResult.status}, signal=${signal}).` +
-        (stderr ? ` stderr: ${stderr}` : '') +
-        (stdout ? ` stdout: ${stdout}` : '')
-    );
-  }
-
-  sttLog('✅ MLX-Whisper Python environment ready (Apple Silicon GPU)');
 }
+
 
 interface WhisperInvocationOptions {
   args: string[];

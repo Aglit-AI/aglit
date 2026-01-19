@@ -334,7 +334,9 @@ export async function preloadOverlayWindow(): Promise<void> {
             `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
           await preloadWindow.loadURL(`${devServerUrl}/session-overlay.html`);
         } else {
-          await preloadWindow.loadFile(getAvatarHtmlPath());
+          // In production, load from Express server (HTML files are in dist/, not electron/)
+          const serverPort = parseInt(process.env.SERVER_PORT || '49117');
+          await preloadWindow.loadURL(`http://localhost:${serverPort}/session-overlay.html`);
         }
         // No need to wait for did-finish-load - loadURL/loadFile handles it
 
@@ -543,7 +545,6 @@ export async function enableSessionOverlay(
 
     // Load content only if not using preloaded window
     if (needsLoading) {
-      const htmlPath = getAvatarHtmlPath();
       const isDev = !app.isPackaged;
 
       if (isDev) {
@@ -552,7 +553,9 @@ export async function enableSessionOverlay(
           `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
         await avatarWindow.loadURL(`${devServerUrl}/session-overlay.html`);
       } else {
-        await avatarWindow.loadFile(htmlPath);
+        // In production, load from Express server (HTML files are in dist/, not electron/)
+        const serverPort = parseInt(process.env.SERVER_PORT || '49117');
+        await avatarWindow.loadURL(`http://localhost:${serverPort}/session-overlay.html`);
       }
     }
 
@@ -992,7 +995,9 @@ export function showStreamDock(
       `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
     void streamDock.loadURL(`${devServerUrl}/stream-dock.html`);
   } else {
-    void streamDock.loadFile(getStreamDockHtmlPath());
+    // In production, load from Express server (HTML files are in dist/, not electron/)
+    const serverPort = parseInt(process.env.SERVER_PORT || '49117');
+    void streamDock.loadURL(`http://localhost:${serverPort}/stream-dock.html`);
   }
 
   // Send initial streams once loaded
@@ -1200,7 +1205,9 @@ export function showDialogOverlay(
       `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
     void dialogPanel.loadURL(`${devServerUrl}/dialog-overlay.html`);
   } else {
-    void dialogPanel.loadFile(getDialogPanelHtmlPath());
+    // In production, load from Express server (HTML files are in dist/, not electron/)
+    const serverPort = parseInt(process.env.SERVER_PORT || '49117');
+    void dialogPanel.loadURL(`http://localhost:${serverPort}/dialog-overlay.html`);
   }
 
   // Send dialog info once loaded

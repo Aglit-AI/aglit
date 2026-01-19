@@ -467,7 +467,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     if (audioContextRef.current) {
       try {
         audioContextRef.current.close();
-      } catch (e) {
+      } catch {
         // Ignore
       }
       audioContextRef.current = null;

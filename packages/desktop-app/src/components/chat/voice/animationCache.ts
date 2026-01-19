@@ -17,6 +17,7 @@ const ANIMATION_FILES: Record<string, string> = {
   greeting: 'models/greeting.fbx',
   wave: 'models/greeting.fbx',
   dance: 'models/samba_dancing.fbx',
+  celebrate: 'models/samba_dancing.fbx', // Same as dance
   nod: 'models/head_nod_yes.fbx',
   head_nod_yes: 'models/head_nod_yes.fbx',
   shake_head: 'models/shake_head_no.fbx',

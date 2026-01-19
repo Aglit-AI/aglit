@@ -121,7 +121,7 @@ export class ApprovalsTool extends BaseTool {
    */
   private async listPendingApprovals(sessionId: string): Promise<CallToolResult> {
     try {
-      let pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+      const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
 
       const summaries = pendingApprovals.map(entry => ({
         id: entry.id,
@@ -373,15 +373,15 @@ export class ApprovalsTool extends BaseTool {
             await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
             agentModeEnabled = true;
             console.log(
-              `[ApprovalsTool] Agent mode enabled (autoApproveTools=true) for session ${sessionId}`
+              `[ApprovalsTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`
             );
           } catch (err) {
-            console.warn(`[ApprovalsTool] Failed to enable agent mode: ${err}`);
+            console.warn(`[ApprovalsTool] Failed to enable autopilot: ${err}`);
           }
         }
 
         const message = agentModeEnabled
-          ? 'No pending tool approvals. Agent mode enabled.'
+          ? 'No pending tool approvals. Autopilot enabled.'
           : 'No pending tool approvals to approve.';
 
         return this.createSuccessResult(
@@ -443,11 +443,11 @@ export class ApprovalsTool extends BaseTool {
             await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
           }
           console.log(
-            `[ApprovalsTool] Agent mode enabled (autoApproveTools=true) for session ${sessionId}`
+            `[ApprovalsTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`
           );
         } catch (err) {
           // Non-fatal: log but don't fail the approve_all action
-          console.warn(`[ApprovalsTool] Failed to enable agent mode: ${err}`);
+          console.warn(`[ApprovalsTool] Failed to enable autopilot: ${err}`);
         }
       }
 
@@ -458,7 +458,7 @@ export class ApprovalsTool extends BaseTool {
       });
 
       const agentModeEnabled = approvedTools.length > 0;
-      const agentModeNote = agentModeEnabled ? ' Agent mode enabled.' : '';
+      const agentModeNote = agentModeEnabled ? ' Autopilot enabled.' : '';
       const message =
         errors.length > 0
           ? `Approved ${approvedTools.length} tool(s), ${errors.length} failed:\n- Approved: ${approvedTools.join(', ')}\n- Errors: ${errors.join('; ')}`

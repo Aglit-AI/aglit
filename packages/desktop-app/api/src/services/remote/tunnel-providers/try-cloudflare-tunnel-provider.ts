@@ -9,6 +9,36 @@ import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
 
 type LogFn = (...args: any[]) => void;
 
+/**
+ * Resolve the path to the cloudflared installer script.
+ */
+function resolveCloudflaredInstallerPath(): string | null {
+  const appPath = PathManager.getAppInstallationPath();
+
+  // Production
+  const prodPath = path.join(
+    appPath,
+    'app.asar.unpacked/dist-electron/desktop-app/scripts/install-cloudflared.js'
+  );
+  if (fs.existsSync(prodPath)) {
+    return prodPath;
+  }
+
+  // Dev (dist-electron)
+  const distPath = path.join(appPath, 'dist-electron/desktop-app/scripts/install-cloudflared.js');
+  if (fs.existsSync(distPath)) {
+    return distPath;
+  }
+
+  // Workspace root scripts folder
+  const rootPath = path.resolve(appPath, '../../scripts/install-cloudflared.js');
+  if (fs.existsSync(rootPath)) {
+    return rootPath;
+  }
+
+  return null;
+}
+
 export interface TryCloudflareTunnelProviderOptions {
   binaryName?: string;
   binaryPathCandidates?: string[];
@@ -280,10 +310,12 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       return;
     }
     try {
+      const installerPath = resolveCloudflaredInstallerPath();
+      if (!installerPath) {
+        throw new Error('install-cloudflared.js not found');
+      }
       // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const {
-        CloudflaredInstaller,
-      } = require('../../../../../../../scripts/install-cloudflared.js');
+      const { CloudflaredInstaller } = require(installerPath);
       if (typeof CloudflaredInstaller !== 'function') {
         throw new Error('CloudflaredInstaller export missing');
       }

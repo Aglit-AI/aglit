@@ -3,6 +3,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { needsRebuild, forceRebuild } = require('./swift-build-cache');
 
 const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'sdk-xpc-client');
@@ -27,6 +28,11 @@ function ensureSwiftBinary() {
   if (!fs.existsSync(helperSourceDir)) {
     log(`Source directory not found: ${helperSourceDir}`);
     return false;
+  }
+
+  // Check if rebuild is needed (skip if binary is up-to-date)
+  if (!forceRebuild() && !needsRebuild(binaryPath, helperSourceDir, 'sdk-xpc-client')) {
+    return true; // Binary exists and is up-to-date
   }
 
   const buildArgs = ['build'];

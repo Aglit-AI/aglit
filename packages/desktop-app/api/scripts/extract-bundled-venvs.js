@@ -12,7 +12,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 /**
  * Get the app installation path (where bundled resources live)
@@ -37,16 +37,20 @@ function log(msg) {
   console.log(`[extract-venvs] ${msg}`);
 }
 
-function extractVenv(archivePath, destDir, venvName) {
+/**
+ * Extract a venv archive asynchronously to avoid blocking the event loop.
+ * This allows other startup tasks to run in parallel.
+ */
+async function extractVenvAsync(archivePath, destDir, venvName) {
   const venvPath = path.join(destDir, venvName);
   const pythonPath = path.join(venvPath, 'bin', 'python3');
 
-  // Skip if already extracted and valid
+  // Skip if already extracted and valid (quick sync check is OK)
   if (fs.existsSync(pythonPath)) {
     const result = spawnSync(pythonPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
     if (result.status === 0) {
-      log(`✅ ${venvName} already extracted`);
-      return true;
+      // Already extracted, no need to log
+      return { extracted: false, skipped: true };
     }
     // Invalid venv, remove and re-extract
     log(`⚠️  ${venvName} invalid, re-extracting...`);
@@ -56,31 +60,51 @@ function extractVenv(archivePath, destDir, venvName) {
   log(`📦 Extracting ${venvName}...`);
   const startTime = Date.now();
 
-  // Extract the archive
-  const result = spawnSync('tar', ['-xzf', archivePath, '-C', destDir], {
-    stdio: 'pipe',
-    timeout: 300000, // 5 minute timeout
+  // Extract the archive ASYNCHRONOUSLY to not block the event loop
+  return new Promise((resolve) => {
+    const tarProcess = spawn('tar', ['-xzf', archivePath, '-C', destDir], {
+      stdio: 'pipe',
+    });
+
+    let stderr = '';
+    tarProcess.stderr?.on('data', (data) => {
+      stderr += data.toString();
+    });
+
+    tarProcess.on('close', (code) => {
+      if (code !== 0) {
+        log(`❌ Failed to extract ${venvName}: ${stderr}`);
+        resolve({ extracted: false, skipped: false, failed: true });
+        return;
+      }
+
+      // Verify extraction
+      if (!fs.existsSync(pythonPath)) {
+        log(`❌ ${venvName} extracted but Python not found at ${pythonPath}`);
+        resolve({ extracted: false, skipped: false, failed: true });
+        return;
+      }
+
+      const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+      log(`✅ ${venvName} extracted (${elapsed}s)`);
+      resolve({ extracted: true, skipped: false });
+    });
+
+    tarProcess.on('error', (err) => {
+      log(`❌ Failed to spawn tar for ${venvName}: ${err.message}`);
+      resolve({ extracted: false, skipped: false, failed: true });
+    });
   });
-
-  if (result.status !== 0) {
-    log(`❌ Failed to extract ${venvName}: ${result.stderr?.toString()}`);
-    return false;
-  }
-
-  // Verify extraction
-  if (!fs.existsSync(pythonPath)) {
-    log(`❌ ${venvName} extracted but Python not found at ${pythonPath}`);
-    return false;
-  }
-
-  const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-  log(`✅ ${venvName} extracted (${elapsed}s)`);
-  return true;
 }
 
 async function main() {
   const appPath = getAppInstallationPath();
-  const bundlePath = path.join(appPath, 'resources', 'python-venvs');
+  // In production, venvs are at Resources/python-venvs/ (electron-builder copies resources/ contents up)
+  // In dev, venvs are at desktop-app/resources/python-venvs/
+  const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
+  const bundlePath = isPackaged
+    ? path.join(appPath, 'python-venvs')
+    : path.join(appPath, 'resources', 'python-venvs');
   const manifestPath = path.join(bundlePath, 'manifest.json');
 
   // Check if bundles exist
@@ -97,40 +121,39 @@ async function main() {
   const destPath = getVenvDestPath();
   fs.mkdirSync(destPath, { recursive: true });
 
-  // Extract each bundle
-  let extracted = 0;
-  let skipped = 0;
-  let failed = 0;
+  // Extract each bundle - run ALL extractions in parallel to not block event loop
+  // This allows initializeServices to run concurrently
+  const extractionPromises = [];
 
   for (const bundle of manifest.bundles) {
     const archivePath = path.join(bundlePath, bundle.archive);
     if (!fs.existsSync(archivePath)) {
       log(`⚠️  Archive not found: ${bundle.archive}`);
-      failed++;
+      extractionPromises.push(Promise.resolve({ extracted: false, skipped: false, failed: true }));
       continue;
     }
 
-    const venvPath = path.join(destPath, bundle.name);
-    const pythonPath = path.join(venvPath, 'bin', 'python3');
-
-    // Check if already extracted
-    if (fs.existsSync(pythonPath)) {
-      const result = spawnSync(pythonPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
-      if (result.status === 0) {
-        skipped++;
-        continue;
-      }
-    }
-
-    // Extract
-    if (extractVenv(archivePath, destPath, bundle.name)) {
-      extracted++;
-    } else {
-      failed++;
-    }
+    // Start extraction asynchronously (don't await here - run in parallel)
+    extractionPromises.push(extractVenvAsync(archivePath, destPath, bundle.name));
   }
 
-  log(`\nSummary: ${extracted} extracted, ${skipped} already present, ${failed} failed`);
+  // Wait for all extractions to complete
+  const results = await Promise.all(extractionPromises);
+
+  // Tally results
+  let extracted = 0;
+  let skipped = 0;
+  let failed = 0;
+
+  for (const result of results) {
+    if (result.extracted) extracted++;
+    else if (result.skipped) skipped++;
+    else if (result.failed) failed++;
+  }
+
+  if (extracted > 0 || failed > 0) {
+    log(`\nSummary: ${extracted} extracted, ${skipped} already present, ${failed} failed`);
+  }
   return { extracted, skipped, failed };
 }
 

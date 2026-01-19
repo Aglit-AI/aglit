@@ -4,7 +4,7 @@ import type { ProviderModelSettings } from '@aglit-ai/types';
 
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ChatSessionSettingsDialog } from './ChatSessionSettingsDialog';
-import type { ChatConfigSection } from './ChatSessionSettingsDialog';
+import type { ChatConfigSection, VoiceControls } from './ChatSessionSettingsDialog';
 import type { SessionProfilesSummary } from './SessionSecurityTab';
 import { DEFAULT_SESSION_CONFIG_SUMMARY, useChatSettingsStore } from './chatSettingsStore';
 
@@ -21,6 +21,7 @@ interface ChatSettingsDialogPortalProps {
   onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
   providerSettingsDisabled?: boolean;
   providerSettingsDisabledReason?: string;
+  voiceControls?: VoiceControls;
 }
 
 const emptyProfiles: SessionProfilesSummary = {};
@@ -38,6 +39,7 @@ export function ChatSettingsDialogPortal({
   onProviderSettingsChange,
   providerSettingsDisabled,
   providerSettingsDisabledReason,
+  voiceControls,
 }: ChatSettingsDialogPortalProps) {
   const resolvedSessionId = sessionId ?? null;
   const sessionState = useChatSettingsStore(
@@ -146,6 +148,7 @@ export function ChatSettingsDialogPortal({
       onProviderSettingsChange={onProviderSettingsChange}
       providerSettingsDisabled={providerSettingsDisabled}
       providerSettingsDisabledReason={providerSettingsDisabledReason}
+      voiceControls={voiceControls}
     />
   );
 }

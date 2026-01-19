@@ -18,7 +18,7 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { GripVertical, Settings, Volume2, X } from 'lucide-react';
+import { GripVertical, Settings, X } from 'lucide-react';
 
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -80,7 +80,6 @@ import {
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { computeClickOverlay, deriveOverlayFromAnnotations } from '../utils/toolPreview';
 import { VoiceChatContainer, preloadVRM } from '../voice';
-import { VoiceMicControl } from '../voice/VoiceMicControl';
 import { getStoredAudioDevice, storeAudioDevice } from '../voice/VoiceWaveButton';
 import { ChatDeleteDialog } from './ChatDeleteDialog';
 import { ChatDialogHeader } from './ChatDialogHeader';
@@ -509,7 +508,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     deleteDialogOpen,
     setDeleteDialogOpen,
   } = dialogState;
-  const [windowedVolumeOpen, setWindowedVolumeOpen] = useState(false);
   // Only enable voice mode when explicitly opened in voice mode
   // Don't auto-enable based on session's stored voiceMode - that's just for persistence
   const [isVoiceMode, setIsVoiceMode] = useState(() => mode === 'voice');
@@ -1071,7 +1069,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setSelectedAudioDeviceId(deviceId);
     storeAudioDevice(deviceId);
   }, []);
-
   // Resolve wake words: prefer prop (from overlay init) over agent config
   const resolvedWakeWords = wakeWordsProp ?? agent?.wakeWords;
 
@@ -1333,12 +1330,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // This is critical for avatar animations, thinking state, and filler phrase timing
   const effectiveTTSPlaying = isTTSPlaying || isWebSocketTTSPlaying;
   const isApprovalListening = effectivePendingApproval?.status === 'pending';
-  const isMicActiveListening =
-    isVoiceMode &&
-    !isMicMuted &&
-    recordingState === 'recording' &&
-    (!isWakeWordListening || isApprovalListening);
-
   // ============================================================================
   // SYNC STATE TO voiceSessionStore
   // This enables VoiceChatContainer to read state directly from the store instead
@@ -1919,6 +1910,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     null
   );
   const assistantReasoningScrollRef = useRef<HTMLDivElement | null>(null);
+  const [reasoningSelectedTool, setReasoningSelectedTool] = useState<ToolExecutionRecord | null>(
+    null
+  );
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const attachmentSessionId = voiceSessionId ?? sessionId ?? agentId ?? 'pending-session';
   const getPendingAttachment = useAttachmentStore(state => state.getPendingAttachment);
@@ -2721,6 +2715,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       },
     });
 
+  const handleTtsVolumeChange = useCallback(
+    (value: number) => {
+      const clamped = Math.min(1, Math.max(0, value));
+      setTTSVolume(clamped);
+    },
+    [setTTSVolume]
+  );
+
   // Register approval handlers for voice session
   // These handlers are called from VoiceChatContainer via useApprovalHandlers hook
   useEffect(() => {
@@ -3272,6 +3274,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Stop button: show when session is active or loading
   const stopAvailable = !sessionEnded && (isChatActive || loading || Boolean(pendingToolApproval));
 
+  // Debug logging for stop button visibility
+  useEffect(() => {
+    const sessionKey = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
+    console.log('🛑 [ChatDialog] Stop button state:', {
+      sessionKey,
+      stopAvailable,
+      sessionEnded,
+      isChatActive,
+      loading,
+      pendingToolApproval: Boolean(pendingToolApproval),
+      // Additional context
+      currentSessionId: currentSession?.id,
+      sessionIdProp: sessionId,
+      initialSessionId: initialSession?.id,
+    });
+  }, [stopAvailable, sessionEnded, isChatActive, loading, pendingToolApproval, currentSession?.id, sessionId, initialSession?.id]);
+
   // Log sidebar visibility changes
   useEffect(() => {
     if (!ENABLE_SESSION_DEBUG_LOGS) {
@@ -3441,6 +3460,35 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       updateConversation,
     ]
   );
+
+  const voiceControls = useMemo(
+    () => ({
+      isVoiceMode,
+      isMicMuted,
+      recordingState,
+      micAudioLevel,
+      isWakeWordListening,
+      isApprovalListening,
+      selectedAudioDeviceId,
+      onSelectDevice: handleAudioDeviceSelect,
+      onToggleMic: handleHeaderMicToggle,
+      ttsVolume,
+      onTtsVolumeChange: handleTtsVolumeChange,
+    }),
+    [
+      handleAudioDeviceSelect,
+      handleHeaderMicToggle,
+      handleTtsVolumeChange,
+      isApprovalListening,
+      isMicMuted,
+      isVoiceMode,
+      isWakeWordListening,
+      micAudioLevel,
+      recordingState,
+      selectedAudioDeviceId,
+      ttsVolume,
+    ]
+  );
   const settingsHandlers = useMemo(
     () => ({
       onCloseResources: canUseSessionActions ? handleCloseResources : undefined,
@@ -3463,6 +3511,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       providerSettingsDisabledReason: sessionIsActive
         ? 'Stop the session before changing providers.'
         : 'Session is not ready for provider updates.',
+      voiceControls,
     }),
     [
       canUseSessionActions,
@@ -3478,6 +3527,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       sessionIsActive,
       sessionProviderSettings,
       handleProviderSettingsChange,
+      voiceControls,
     ]
   );
 
@@ -3493,12 +3543,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onBack={!windowed && isPublicLayout ? (onBack ?? undefined) : undefined}
           chatTitle={sessionTitle}
           onExpand={!windowed && hasElectronOverlay ? handlePopOutToOverlay : undefined}
-          isMicMuted={isVoiceMode ? isMicMuted : undefined}
-          isMicActive={isVoiceMode ? isMicActiveListening : undefined}
-          onMicClick={isVoiceMode ? handleHeaderMicToggle : undefined}
-          voiceVolume={isVoiceMode ? ttsVolume : undefined}
-          onVoiceVolumeChange={isVoiceMode ? setTTSVolume : undefined}
           onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
+          autopilotEnabled={autoApproveTools}
+          onAutopilotToggle={handleAutoApproveChange}
           loadPublishAgent={loadPublishAgent}
           docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
           sessionId={effectiveSessionId}
@@ -4039,10 +4086,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         liveStreams={liveStreams}
         resolveStreamById={timelineStreamResolver ?? undefined}
         onStreamPreviewClick={handleReasoningStreamPreview}
+        onToolClick={setReasoningSelectedTool}
         compact={windowed}
         scrollRef={assistantReasoningScrollRef}
       />
     ) : null;
+
+  // Tool detail dialog for reasoning dialog tool clicks
+  const reasoningToolDialog = reasoningSelectedTool ? (
+    <ToolDetailDialog
+      execution={reasoningSelectedTool}
+      onClose={() => setReasoningSelectedTool(null)}
+      liveStreams={liveStreams}
+      resolveStreamById={timelineStreamResolver ?? undefined}
+    />
+  ) : null;
 
   // Expanded stream dialog - shows when a collapsed preview is clicked
   const activeStream = activeStreamId ? liveStreams.find(s => s.streamId === activeStreamId) : null;
@@ -4071,6 +4129,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {approvalDialog}
         {approvalDialogReminder}
         {assistantReasoningDialog}
+        {reasoningToolDialog}
         {/* Tool execution dialog from todo Done pill */}
         {todoSelectedExecution && (
           <ToolDetailDialog
@@ -4116,7 +4175,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             className="no-drag flex items-center gap-2 shrink-0"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            {isVoiceMode ? (
+            {/* Voice controls (temporarily hidden) */}
+            {/* {isVoiceMode ? (
               <>
                 <VoiceMicControl
                   isVoiceMode={isVoiceMode}
@@ -4159,7 +4219,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   ) : null}
                 </div>
               </>
-            ) : null}
+            ) : null} */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoApproveTools}
+              onClick={() => handleAutoApproveChange(!autoApproveTools)}
+              disabled={!allowSessionActions}
+              className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                autoApproveTools
+                  ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                  : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
+              }`}
+              title={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+              aria-label={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  autoApproveTools ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]' : 'bg-slate-500'
+                }`}
+              />
+              Autopilot
+            </button>
             {allowSessionActions ? (
               <button
                 type="button"
@@ -4203,6 +4284,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {approvalDialog}
         {approvalDialogReminder}
         {assistantReasoningDialog}
+        {reasoningToolDialog}
         {rejectReasonDialog}
         {expandedStreamDialog}
 
@@ -4251,6 +4333,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {!avatarOverlayActive && approvalDialog}
       {!avatarOverlayActive && approvalDialogReminder}
       {assistantReasoningDialog}
+      {reasoningToolDialog}
       {/* Tool execution dialog from todo Done pill */}
       {todoSelectedExecution && (
         <ToolDetailDialog

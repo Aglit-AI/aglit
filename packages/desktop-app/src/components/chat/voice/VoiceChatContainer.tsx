@@ -1691,7 +1691,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                     style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                   >
                     <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                      Approve All
+                      Autopilot
                     </div>
                   </button>
                 )}

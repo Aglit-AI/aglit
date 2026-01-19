@@ -1710,9 +1710,31 @@ const refreshStatusTrayMenu = async () => {
   template.push({
     label: 'Show Aglit AI',
     click: () => {
+      // Show dock icon if hidden
+      if (app.dock && typeof app.dock.show === 'function') {
+        app.dock.show();
+      }
       focusMainApplicationWindow();
     },
   });
+
+  // Launch at Login toggle (macOS and Windows)
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    const loginItemSettings = app.getLoginItemSettings();
+    template.push({
+      label: 'Launch at Login',
+      type: 'checkbox',
+      checked: loginItemSettings.openAtLogin,
+      click: (menuItem: any) => {
+        app.setLoginItemSettings({
+          openAtLogin: menuItem.checked,
+          openAsHidden: true, // Start hidden/minimized
+        });
+      },
+    });
+  }
+
+  template.push({ type: 'separator' });
   template.push({
     label: 'Quit Aglit AI',
     click: () => {
@@ -1986,6 +2008,7 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
         suppressUserMessageLog?: boolean;
         reconnect?: boolean;
         voiceMode?: boolean;
+        hidden?: boolean;
       }
     ) => {
       const {
@@ -1997,6 +2020,7 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
         suppressUserMessageLog,
         reconnect,
         voiceMode,
+        hidden,
       } = args || {};
 
       if (reconnect && sessionId && agentId) {
@@ -2120,6 +2144,10 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
 
       if (typeof voiceMode === 'boolean') {
         requestBody.voiceMode = voiceMode;
+      }
+
+      if (hidden) {
+        requestBody.hidden = hidden;
       }
 
       const url = new URL('/chats/stream', apiBaseUrl);
@@ -2765,6 +2793,16 @@ function registerSessionAssetProtocol(storageManager: StorageManager): void {
 
 async function initializeServices() {
   // Initialize services
+  const serviceTimings: Record<string, number> = {};
+  const startTime = Date.now();
+  const logTiming = (name: string, start: number) => {
+    const elapsed = Date.now() - start;
+    serviceTimings[name] = elapsed;
+    if (elapsed > 100) {
+      console.log(`⏱️ [Startup] ${name}: ${elapsed}ms`);
+    }
+  };
+
   try {
     console.log('🔧 Initializing services...');
 
@@ -2949,6 +2987,7 @@ async function initializeServices() {
       container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
 
       // Register OAuth provider as singleton (shared across all services)
+      let oauthStart = Date.now();
       const oauthProvider = new ApiKeyOAuthProvider(
         apiKeyService,
         dynamicClientRegistry,
@@ -2956,6 +2995,7 @@ async function initializeServices() {
       );
       await oauthProvider.initialize();
       container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
+      logTiming('OAuthProvider', oauthStart);
       console.log('✅ OAuth provider registered as singleton');
 
       // Initialize RemoteAccessService early so dependent services can receive it
@@ -2980,6 +3020,7 @@ async function initializeServices() {
       console.log('✅ Remote session service initialized');
 
       // Initialize AgentManagementService first (needed by tool providers)
+      let agentMgmtStart = Date.now();
       const agentManagementService = new AgentManagementService(
         null as any,
         storageManager,
@@ -2992,6 +3033,7 @@ async function initializeServices() {
       await agentManagementService.initializeAsync();
       container.registerInstance('AgentManagementService', agentManagementService);
       container.registerInstance(AgentManagementService, agentManagementService);
+      logTiming('AgentManagementService', agentMgmtStart);
       console.log('✅ Agent management service initialized and agents loaded from disk');
 
       const desktopAppSecurityService =
@@ -3003,8 +3045,10 @@ async function initializeServices() {
         console.log(
           `🔥 Scheduling warm containers for ${allAgentIds.length} agent(s): ${allAgentIds.join(', ')}`
         );
+        // Don't await - let prewarm run in background
         void warmSessionManager.prewarmAgents(allAgentIds);
       }
+      logTiming('ServicesBeforeExpress', startTime);
 
       // Initialize EvaluationStorageService
       const evaluationStorageService = new EvaluationStorageService(storageManager);
@@ -3069,10 +3113,18 @@ async function initializeServices() {
         console.log('✅ Auto-updater service initialized');
       }
 
-      // Create ToolsProviderService (depends on FileStorageManager and OAuthCredentialService)
-      console.log('🔧 Refreshing tools provider cache...');
-      await toolsProviderService.refreshToolCache();
-      console.log('✅ Tools provider cache primed');
+      // Defer tool cache refresh to after window shows (can take 8+ seconds with ML model loading)
+      // The cache will be refreshed lazily when first needed, or in background after startup
+      console.log('🔧 Deferring tools provider cache refresh to background...');
+      setTimeout(async () => {
+        try {
+          console.log('🔧 [Background] Refreshing tools provider cache...');
+          await toolsProviderService.refreshToolCache();
+          console.log('✅ [Background] Tools provider cache primed');
+        } catch (err) {
+          console.warn('⚠️ [Background] Tool cache refresh failed:', err);
+        }
+      }, 5000); // Delay 5 seconds to let window show first
 
       const agentLearningService = container.resolve<
         import('../api/src/services/agent/agent-learning-service').AgentLearningService
@@ -3214,6 +3266,7 @@ async function initializeServices() {
 
       // Now start the Express server (only if not in separate API mode)
       if (!isSeparateAPI) {
+        let expressStart = Date.now();
         console.log('🚀 Starting Express Server...');
 
         // Create Express app
@@ -4262,17 +4315,16 @@ async function initializeServices() {
             console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
             console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
 
-            // Prewarm TTS immediately on server start (before WebSocket setup)
-            // This is the earliest point where we can safely import the module
+            // Prewarm TTS on server start
             if (!isSeparateAPI) {
               try {
                 const {
                   warmupKokoroEnvironment,
                 } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
-                console.log('🔊 [Main] Starting Kokoro TTS warmup early...');
+                console.log('🔊 [Main] Starting Kokoro TTS warmup...');
                 warmupKokoroEnvironment();
               } catch (kokoroErr) {
-                console.warn('⚠️ [Main] Early Kokoro warmup failed:', kokoroErr);
+                console.warn('⚠️ [Main] Kokoro warmup failed:', kokoroErr);
               }
             } else {
               console.log('🔊 [Main] Skipping Kokoro warmup in separate API mode');
@@ -4514,6 +4566,7 @@ async function initializeServices() {
                   suppressUserMessageLog?: boolean;
                   reconnect?: boolean;
                   voiceMode?: boolean;
+                  hidden?: boolean;
                 }
               ) => {
                 const {
@@ -4525,6 +4578,7 @@ async function initializeServices() {
                   suppressUserMessageLog,
                   reconnect,
                   voiceMode,
+                  hidden,
                 } = args || {};
 
                 // If reconnect is true with sessionId, skip query validation
@@ -4669,6 +4723,10 @@ async function initializeServices() {
 
                 if (typeof voiceMode === 'boolean') {
                   requestBody.voiceMode = voiceMode;
+                }
+
+                if (hidden) {
+                  requestBody.hidden = hidden;
                 }
 
                 const req: any = Object.assign(requestEmitter, {
@@ -5172,6 +5230,7 @@ async function initializeServices() {
           });
         });
 
+        logTiming('ExpressServer', expressStart);
         console.log('✅ MCP Service and Express Server started successfully');
       } // End of if (!isSeparateAPI) block
 
@@ -5207,6 +5266,8 @@ async function initializeServices() {
         console.log('  ⚠️  Google Workspace (not configured)');
       }
 
+      const totalTime = Date.now() - startTime;
+      console.log(`⏱️ [Startup] Total initializeServices: ${totalTime}ms`);
       console.log('✅ All services initialized successfully');
     } catch (err) {
       console.error('⚠️ Failed to start MCP Service and Express Server:', err);
@@ -5539,6 +5600,19 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     }
   });
 
+  // Hide to tray on close instead of quitting (macOS background mode)
+  // User can still quit via Cmd+Q or tray menu
+  mainWindow.on('close', (event: any) => {
+    if (process.platform === 'darwin' && !app.isQuitting) {
+      event.preventDefault();
+      mainWindow?.hide();
+      // Optionally hide dock icon when window is hidden
+      if (app.dock && typeof app.dock.hide === 'function') {
+        app.dock.hide();
+      }
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -5556,118 +5630,13 @@ if (isElectronContext) {
   // Electron application startup
   app.whenReady().then(async () => {
     try {
-      // Extract bundled Python venvs if present (first run after install)
-      try {
-        const extractVenvs = require('../api/scripts/extract-bundled-venvs');
-        const result = await extractVenvs.main();
-        if (result.extracted > 0) {
-          console.log(`📦 [Startup] Extracted ${result.extracted} bundled Python environment(s)`);
-        }
-      } catch (extractError) {
-        // Non-fatal - venvs can be installed on-demand if not bundled
-        console.log('ℹ️ [Startup] No bundled Python environments to extract');
-      }
-
-      // Dependencies (podman, ffmpeg, whisper, piper, etc.) are now managed through
-      // Settings → Dependencies dialog instead of auto-installing at startup
-      await ensureRuntime('electron');
-      if (process.platform === 'darwin' && systemPreferences) {
-        try {
-          // Get app version for permission state tracking
-          let appVersion = 'unknown';
-          try {
-            const packageJsonPath = path.join(__dirname, '..', '..', '..', 'package.json');
-            const packageJson = require(packageJsonPath);
-            appVersion = packageJson.version || app.getVersion();
-          } catch (error) {
-            appVersion = app.getVersion();
-          }
-
-          console.log('🔍 [Permissions] Checking screen recording permission status...');
-          const currentStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
-          console.log(`🔍 [Permissions] Current status: "${currentStatus}"`);
-
-          // Always try to request access whenever the OS reports it isn't granted
-          if (currentStatus !== 'granted') {
-            console.log(
-              '🖥️ [Permissions] Requesting macOS screen-recording access for desktop automation'
-            );
-
-            const result =
-              await PermissionManager.requestScreenRecordingPermission(systemPreferences);
-
-            if (result.granted) {
-              console.log('✅ [Permissions] Screen-recording access granted');
-              PermissionManager.recordPrompt(appVersion, true, false);
-            } else {
-              // Permission was denied or couldn't be requested
-              const { shell } = require('electron');
-
-              if (result.attempted) {
-                console.log(
-                  '⚠️ [Permissions] Screen-recording access was denied or deferred by macOS. Opening System Settings...'
-                );
-              } else if (result.error) {
-                console.log(
-                  `ℹ️ [Permissions] ${result.error}. Opening System Settings for manual setup...`
-                );
-              }
-
-              // Only nag the user when our prompt cadence allows it
-              if (PermissionManager.shouldPromptForScreenRecording(appVersion, currentStatus)) {
-                const opened = await PermissionManager.openScreenRecordingSettings(shell);
-
-                if (opened) {
-                  console.log(
-                    'ℹ️ [Permissions] Opened System Settings > Screen Recording. Enable "Aglit AI" and restart the app to capture desktop streams.'
-                  );
-                }
-
-                PermissionManager.recordPrompt(appVersion, false, false);
-              }
-            }
-          }
-        } catch (error) {
-          console.warn('⚠️ [Permissions] Failed to check screen-recording access:', error);
-        }
-
-        // Check Accessibility permissions for System Events / AppleScript automation
-        try {
-          console.log('🔍 [Permissions] Checking accessibility permission status...');
-          const accessibilityStatus = await PermissionManager.checkAccessibilityStatus();
-          console.log(`🔍 [Permissions] Accessibility status: "${accessibilityStatus}"`);
-
-          if (accessibilityStatus !== 'granted') {
-            console.log(
-              '🖥️ [Permissions] Requesting macOS accessibility access for desktop automation'
-            );
-            const { shell } = require('electron');
-            await PermissionManager.openAccessibilitySettings(shell);
-            console.log(
-              'ℹ️ [Permissions] Opened System Settings > Accessibility. Enable "Aglit AI" to allow desktop automation tools.'
-            );
-          }
-        } catch (error) {
-          console.warn('⚠️ [Permissions] Failed to check accessibility access:', error);
-        }
-      }
-      await initializeServices();
-      servicesInitialized = true; // Mark as initialized for execution mode switching
-      await initializeStatusTray();
-
-      // OAuth uses localhost callback, no custom protocol needed
-      const serverPort = parseInt(process.env.SERVER_PORT || '49117');
-      console.log(`🔐 OAuth configured for localhost callback on port ${serverPort}`);
-
-      // Configure Cloudflare Analytics header fix for Electron
+      // Configure Cloudflare Analytics header fix for Electron (must be before window loads)
       const { session } = require('electron');
 
       // Spoof origin as aglit.ai for Cloudflare Analytics
       session.defaultSession.webRequest.onBeforeSendHeaders((details: any, callback: any) => {
         if (details.url.includes('cloudflareinsights.com/cdn-cgi/rum')) {
-          console.log('📊 Spoofing origin as aglit.ai for Cloudflare Analytics');
           details.requestHeaders['Content-Type'] = 'application/json';
-          // Spoof origin as aglit.ai so Cloudflare accepts it naturally
           details.requestHeaders['Origin'] = 'https://aglit.ai';
           details.requestHeaders['Referer'] = 'https://aglit.ai/';
           if (!details.requestHeaders['Accept']) {
@@ -5681,20 +5650,10 @@ if (isElectronContext) {
       session.defaultSession.webRequest.onBeforeRequest((details: any, callback: any) => {
         if (details.url.includes('cloudflareinsights.com/cdn-cgi/rum') && details.uploadData) {
           try {
-            console.log('📊 Modifying Cloudflare RUM payload to use aglit.ai URLs');
-
-            // Get the payload from uploadData
             const uploadData = details.uploadData[0];
             const debugPayload = process.env.AGLIT_DEBUG_CLOUDFLARE === '1';
             if (uploadData && uploadData.bytes) {
               let payloadStr = uploadData.bytes.toString('utf8');
-
-              if (debugPayload) {
-                console.log('📊 Original RUM payload:', payloadStr.substring(0, 500) + '...');
-              }
-
-              // Replace localhost URLs with aglit.ai URLs, preserving the path structure
-              // Replace desktop-app localhost URL with aglit.ai URL
               const desktopPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
               payloadStr = payloadStr.replace(
                 new RegExp(`http://localhost:${desktopPort}/`, 'g'),
@@ -5709,57 +5668,28 @@ if (isElectronContext) {
                 'aglit.ai'
               );
 
-              // Ensure the payload has proper URL structure for path tracking
               try {
                 const payload = JSON.parse(payloadStr);
-
-                if (debugPayload) {
-                  console.log('📊 Payload structure:', Object.keys(payload));
-                }
-
-                // Ensure url field is properly set for path tracking
                 if (payload.url && payload.url.includes('localhost')) {
-                  const desktopPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
                   payload.url = payload.url.replace(
                     new RegExp(`http://localhost:${desktopPort}`, 'g'),
                     'https://aglit.ai'
                   );
-                  if (debugPayload) {
-                    console.log('📊 Updated payload.url to:', payload.url);
-                  }
                 }
-
-                // Also check for any other URL fields
                 if (payload.referrer && payload.referrer.includes('localhost')) {
-                  const desktopPort = process.env.VITE_DESKTOP_APP_PORT || '5174';
                   payload.referrer = payload.referrer.replace(
                     new RegExp(`http://localhost:${desktopPort}`, 'g'),
                     'https://aglit.ai'
                   );
-                  if (debugPayload) {
-                    console.log('📊 Updated payload.referrer to:', payload.referrer);
-                  }
                 }
-
-                // Convert back to string
                 payloadStr = JSON.stringify(payload);
               } catch (parseError) {
-                console.log('📊 Payload is not JSON, using string replacement method');
+                // Payload is not JSON, use string replacement
               }
 
-              console.log('📊 Modified payload URLs to use aglit.ai domain');
-
-              // Convert back to buffer
               const modifiedBuffer = Buffer.from(payloadStr, 'utf8');
-
-              // Update the upload data
               callback({
-                uploadData: [
-                  {
-                    ...uploadData,
-                    bytes: modifiedBuffer,
-                  },
-                ],
+                uploadData: [{ ...uploadData, bytes: modifiedBuffer }],
               });
               return;
             }
@@ -5767,13 +5697,10 @@ if (isElectronContext) {
             console.warn('📊 Failed to modify RUM payload:', error);
           }
         }
-
-        // If no modification needed or failed, pass through unchanged
         callback({});
       });
 
       let hasLoggedCorsFix = false;
-      // Fix CORS response to match our local origin
       session.defaultSession.webRequest.onHeadersReceived((details: any, callback: any) => {
         if (details.url.includes('cloudflareinsights.com/cdn-cgi/rum')) {
           if (!hasLoggedCorsFix) {
@@ -5781,14 +5708,11 @@ if (isElectronContext) {
             hasLoggedCorsFix = true;
           }
           const responseHeaders = { ...(details.responseHeaders || {}) };
-          // Completely remove any existing CORS headers to avoid multiple values
           delete responseHeaders['Access-Control-Allow-Origin'];
           delete responseHeaders['access-control-allow-origin'];
           delete responseHeaders['Access-Control-Allow-Methods'];
           delete responseHeaders['Access-Control-Allow-Headers'];
           delete responseHeaders['Access-Control-Allow-Credentials'];
-
-          // Set fresh CORS headers that match our actual browser origin
           responseHeaders['Access-Control-Allow-Origin'] = [
             `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`,
           ];
@@ -5803,13 +5727,83 @@ if (isElectronContext) {
         }
       });
 
-      // Only create Electron window if not running in MCP-only mode
+      // Extract bundled Python venvs in background (don't block startup)
+      const extractVenvsPromise = (async () => {
+        try {
+          const extractVenvs = require('../api/scripts/extract-bundled-venvs');
+          const result = await extractVenvs.main();
+          if (result.extracted > 0) {
+            console.log(`📦 [Startup] Extracted ${result.extracted} bundled Python environment(s)`);
+          }
+        } catch (extractError) {
+          console.log('ℹ️ [Startup] No bundled Python environments to extract');
+        }
+      })();
+
+      // Run permission checks in background (non-blocking)
+      if (process.platform === 'darwin' && systemPreferences) {
+        (async () => {
+          try {
+            let appVersion = 'unknown';
+            try {
+              const packageJsonPath = path.join(__dirname, '..', '..', '..', 'package.json');
+              const packageJson = require(packageJsonPath);
+              appVersion = packageJson.version || app.getVersion();
+            } catch (error) {
+              appVersion = app.getVersion();
+            }
+
+            const currentStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
+            if (currentStatus !== 'granted') {
+              const result = await PermissionManager.requestScreenRecordingPermission(systemPreferences);
+              if (result.granted) {
+                PermissionManager.recordPrompt(appVersion, true, false);
+              } else {
+                const { shell } = require('electron');
+                if (PermissionManager.shouldPromptForScreenRecording(appVersion, currentStatus)) {
+                  await PermissionManager.openScreenRecordingSettings(shell);
+                  PermissionManager.recordPrompt(appVersion, false, false);
+                }
+              }
+            }
+          } catch (error) {
+            console.warn('⚠️ [Permissions] Failed to check screen-recording access:', error);
+          }
+
+          try {
+            const accessibilityStatus = await PermissionManager.checkAccessibilityStatus();
+            if (accessibilityStatus !== 'granted') {
+              const { shell } = require('electron');
+              await PermissionManager.openAccessibilitySettings(shell);
+            }
+          } catch (error) {
+            console.warn('⚠️ [Permissions] Failed to check accessibility access:', error);
+          }
+        })();
+      }
+
+      // Dependencies managed through Settings → Dependencies dialog
+      await ensureRuntime('electron');
+
+      // Initialize services (this starts Express server)
+      await initializeServices();
+      servicesInitialized = true;
+
+      // Create window AFTER Express server is ready
       if (!isMCPOnly) {
         await createWindow({ mode: 'local' });
       } else {
-        // In MCP-only mode, just keep the process running for Claude Desktop
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }
+
+      await initializeStatusTray();
+
+      // Wait for venv extraction to complete in background
+      await extractVenvsPromise;
+
+      const serverPort = parseInt(process.env.SERVER_PORT || '49117');
+      console.log(`🔐 OAuth configured for localhost callback on port ${serverPort}`);
+      console.log('✅ [Startup] Services initialized, app ready');
 
       ensureVisionRuntimeInBackground('electron-startup');
     } catch (error) {
@@ -5977,7 +5971,15 @@ if (isElectronContext) {
 
   app.on('activate', () => {
     // Restore window when app is activated (e.g., clicking dock icon on macOS)
-    if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0) {
+    // Show dock icon if it was hidden
+    if (process.platform === 'darwin' && app.dock && typeof app.dock.show === 'function') {
+      app.dock.show();
+    }
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+    } else if (!isMCPOnly && BrowserWindow.getAllWindows().length === 0) {
       void createWindow({ mode: 'local' }).catch(error => {
         console.error('❌ Failed to restore window on activate:', error);
       });
@@ -5994,6 +5996,8 @@ if (isElectronContext) {
   });
 
   app.on('before-quit', async () => {
+    // Mark app as quitting so window close handler doesn't prevent quit
+    (app as any).isQuitting = true;
     try {
       destroyStatusTray();
       // Unregister all global shortcuts

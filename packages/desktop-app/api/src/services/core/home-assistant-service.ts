@@ -120,8 +120,38 @@ export class HomeAssistantService {
       this.deletePidFile();
       return;
     }
-    this.process.kill('SIGTERM');
+
+    const proc = this.process;
     this.process = null;
+
+    // Wait for the process to exit gracefully after SIGTERM.
+    // This gives bleak/CoreBluetooth time to clean up BLE scanning
+    // before Python finalizes - prevents crash in PyObjC callbacks.
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => {
+        // Force kill if it doesn't exit within 5 seconds
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // Already dead
+        }
+        resolve();
+      }, 5000);
+
+      proc.once('exit', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // Already dead
+        clearTimeout(timeout);
+        resolve();
+      }
+    });
+
     this.status = 'stopped';
     this.usingHelper = false;
     this.deletePidFile();
@@ -154,75 +184,33 @@ export class HomeAssistantService {
     }
   }
 
+  /**
+   * Verify that the bundled Home Assistant venv is ready.
+   * No runtime installation - venvs must be pre-built and bundled.
+   */
   private async ensureInstalled(): Promise<void> {
     const venvPython = this.getVenvPython();
+    const venvDir = this.getVenvDir();
+
     if (!fs.existsSync(venvPython)) {
-      const systemPython = this.findPreferredPython();
-      if (!systemPython) {
-        throw new Error('Python 3.11 or 3.12 not found. Install Python to run Home Assistant.');
-      }
-      fs.mkdirSync(this.getVenvDir(), { recursive: true });
-      const result = spawnSync(systemPython, ['-m', 'venv', this.getVenvDir()], {
-        stdio: 'inherit',
-      });
-      if (result.status !== 0) {
-        throw new Error('Failed to create Home Assistant virtual environment.');
-      }
+      throw new Error(
+        `Home Assistant Python environment not found at ${venvDir}. ` +
+          `The venv should be pre-built and bundled with the app.`
+      );
     }
 
+    // Verify homeassistant is installed
     const importResult = spawnSync(venvPython, ['-c', 'import homeassistant'], {
       stdio: 'ignore',
     });
-    if (importResult.status === 0) {
-      const josepyCheck = spawnSync(
-        venvPython,
-        [
-          '-c',
-          'import josepy; import sys; sys.exit(0 if hasattr(josepy, "ComparableX509") else 1)',
-        ],
-        { stdio: 'ignore' }
+    if (importResult.status !== 0) {
+      throw new Error(
+        `Home Assistant Python environment at ${venvDir} is incomplete (homeassistant not found). ` +
+          `The venv should be pre-built with homeassistant installed.`
       );
-      if (josepyCheck.status === 0) {
-        this.applyGoveeLocalPortFallback();
-        return;
-      }
     }
 
-    const pipInstallArgs = [...this.resolveHomeAssistantInstallArgs(), 'josepy<2.0.0'];
-    const upgradePip = spawnSync(venvPython, ['-m', 'pip', 'install', '--upgrade', 'pip'], {
-      stdio: 'inherit',
-    });
-    if (upgradePip.status !== 0) {
-      throw new Error('Failed to upgrade pip for Home Assistant.');
-    }
-
-    const install = spawnSync(
-      venvPython,
-      ['-m', 'pip', 'install', '--upgrade', ...pipInstallArgs],
-      {
-        stdio: 'inherit',
-      }
-    );
-    if (install.status !== 0) {
-      throw new Error('Failed to install Home Assistant Core.');
-    }
-
-    const josepyFix = spawnSync(venvPython, ['-m', 'pip', 'install', '--upgrade', 'josepy<2.0.0'], {
-      stdio: 'inherit',
-    });
-    if (josepyFix.status !== 0) {
-      throw new Error('Failed to apply josepy compatibility fix.');
-    }
-
-    const josepyCheck = spawnSync(
-      venvPython,
-      ['-c', 'import josepy; import sys; sys.exit(0 if hasattr(josepy, "ComparableX509") else 1)'],
-      { stdio: 'ignore' }
-    );
-    if (josepyCheck.status !== 0) {
-      throw new Error('Home Assistant dependency josepy is incompatible.');
-    }
-
+    // Apply runtime patches for specific integrations
     this.applyGoveeLocalPortFallback();
   }
 
@@ -774,45 +762,6 @@ export class HomeAssistantService {
     }
   }
 
-  private findPreferredPython(): string | null {
-    const candidates: string[] = [];
-    if (process.platform === 'darwin') {
-      candidates.push('/opt/homebrew/bin/python3.12');
-      candidates.push('/opt/homebrew/bin/python3.11');
-      candidates.push('/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11');
-      candidates.push('/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12');
-      candidates.push('/usr/local/bin/python3.11');
-      candidates.push('/usr/local/bin/python3.12');
-    }
-
-    if (process.platform === 'linux') {
-      candidates.push('/usr/bin/python3.12');
-      candidates.push('/usr/bin/python3.11');
-    }
-
-    candidates.push('python3.12', 'python3.11', 'python3');
-
-    for (const candidate of candidates) {
-      try {
-        const result = spawnSync(candidate, ['--version'], { encoding: 'utf8', timeout: 4000 });
-        if (result.status === 0) {
-          return candidate;
-        }
-      } catch {
-        // Ignore
-      }
-    }
-    return null;
-  }
-
-  private resolveHomeAssistantInstallArgs(): string[] {
-    const version = process.env.AGLIT_HOME_ASSISTANT_VERSION?.trim();
-    if (version) {
-      return [`homeassistant==${version}`];
-    }
-    return ['homeassistant'];
-  }
-
   private shouldManageLocalHomeAssistant(baseUrl?: string): boolean {
     if (process.env.AGLIT_HOME_ASSISTANT_AUTO_START === '0') {
       return false;
@@ -827,36 +776,30 @@ export class HomeAssistantService {
   }
 
   private resolveProvisionScriptPath(): string | null {
-    const candidates: string[] = [];
-    const cwd = process.cwd();
+    const appPath = PathManager.getAppInstallationPath();
 
-    if (cwd.endsWith('packages/desktop-app')) {
-      candidates.push(path.resolve(cwd, 'api/scripts/home_assistant_provision.py'));
-    } else {
-      candidates.push(
-        path.resolve(cwd, 'packages/desktop-app/api/scripts/home_assistant_provision.py')
-      );
-    }
-
-    try {
-      const appPath = PathManager.getAppInstallationPath();
-      candidates.push(path.join(appPath, 'api/scripts/home_assistant_provision.py'));
-      candidates.push(path.join(appPath, 'scripts/home_assistant_provision.py'));
-    } catch {
-      // ignore
-    }
-
-    const dir = __dirname;
-    candidates.push(
-      path.resolve(dir, '../../scripts/home_assistant_provision.py'),
-      path.resolve(dir, '../../../scripts/home_assistant_provision.py'),
-      path.resolve(dir, '../../../../scripts/home_assistant_provision.py')
+    // Production
+    const prodPath = path.join(
+      appPath,
+      'app.asar.unpacked/dist-electron/desktop-app/scripts/home_assistant_provision.py'
     );
+    if (fs.existsSync(prodPath)) {
+      return prodPath;
+    }
 
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        return candidate;
-      }
+    // Dev (dist-electron)
+    const distPath = path.join(
+      appPath,
+      'dist-electron/desktop-app/scripts/home_assistant_provision.py'
+    );
+    if (fs.existsSync(distPath)) {
+      return distPath;
+    }
+
+    // Source location fallback
+    const srcPath = path.join(appPath, 'api/scripts/home_assistant_provision.py');
+    if (fs.existsSync(srcPath)) {
+      return srcPath;
     }
 
     return null;
