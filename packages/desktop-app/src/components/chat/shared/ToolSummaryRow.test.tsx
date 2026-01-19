@@ -1,13 +1,13 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
-import { createRoot } from 'react-dom/client';
 import type { ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
 
 import {
-  filterToolSummary,
-  shouldShowToolInSummary,
-  ToolSummaryList,
-  ToolSummaryRow,
+    filterToolSummary,
+    shouldShowToolInSummary,
+    ToolSummaryList,
+    ToolSummaryRow,
 } from './ToolSummaryRow';
 
 const renderSummary = async (element: ReactElement) => {
@@ -61,7 +61,7 @@ describe('ToolSummaryRow', () => {
             {
               name: 'create',
               label: 'Create',
-              autoExecute: false,
+              isReadOnly: false,
               description: 'Adds a tool',
               count: 3,
             },

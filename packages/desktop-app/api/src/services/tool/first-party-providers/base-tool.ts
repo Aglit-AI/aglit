@@ -64,10 +64,10 @@ export abstract class BaseTool {
   }
 
   /**
-   * Default autoExecute setting - require explicit opt-in for read-only tools
+   * Default isReadOnly setting - require explicit opt-in for read-only tools
    */
-  get autoExecute(): boolean | string[] {
-    const schemaAutoExecute = getToolSchema(this.id)?.autoExecute;
+  get isReadOnly(): boolean | string[] {
+    const schemaAutoExecute = getToolSchema(this.id)?.isReadOnly;
     if (schemaAutoExecute !== undefined) {
       return schemaAutoExecute as boolean | string[];
     }

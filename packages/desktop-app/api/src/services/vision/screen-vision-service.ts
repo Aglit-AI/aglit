@@ -287,8 +287,7 @@ export class ScreenVisionService {
     // Use venv Python - require it to be installed
     const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
     const venvPythonPath = path.join(
-      PathManager.getAppInstallationPath(),
-      'python-venvs',
+      PathManager.getPythonVenvsPath(),
       'vision',
       binDir,
       'python'
@@ -325,8 +324,7 @@ export class ScreenVisionService {
 
     // Prefer the trained UI detector model packaged with the vision venv
     const venvModelsDir = path.join(
-      PathManager.getAppInstallationPath(),
-      'python-venvs',
+      PathManager.getPythonVenvsPath(),
       'vision',
       'models'
     );
@@ -402,8 +400,7 @@ export class ScreenVisionService {
 
     const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
     const venvPythonPath = path.join(
-      PathManager.getAppInstallationPath(),
-      'python-venvs',
+      PathManager.getPythonVenvsPath(),
       'vision',
       binDir,
       'python'
@@ -417,8 +414,7 @@ export class ScreenVisionService {
       modelArgs = ['--model', modelOverride];
     } else {
       const venvModelsDir = path.join(
-        PathManager.getAppInstallationPath(),
-        'python-venvs',
+        PathManager.getPythonVenvsPath(),
         'vision',
         'models'
       );
@@ -561,8 +557,7 @@ export class ScreenVisionService {
       let modelPath = process.env.AGLIT_VISION_MODEL;
       if (!modelPath) {
         const venvModelsDir = path.join(
-          PathManager.getAppInstallationPath(),
-          'python-venvs',
+          PathManager.getPythonVenvsPath(),
           'vision',
           'models'
         );

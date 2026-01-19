@@ -209,12 +209,14 @@ export async function createApp(
   const webAppPort = process.env.VITE_APP_PORT || '6173';
 
   app.use((req: Request, res: Response, next: NextFunction) => {
+    // IMPORTANT: Keep in sync with index.html meta CSP and main.ts CSP
     const csp = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline'",
+      "script-src 'self' 'unsafe-inline' blob:",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https://*.aglit.ai",
-      "connect-src 'self' https://*.aglit.ai wss://*.aglit.ai",
+      "media-src 'self' data: blob:",
+      "connect-src 'self' blob: http://localhost:* ws://localhost:* https://*.aglit.ai wss://*.aglit.ai",
       "form-action 'self' https://*.aglit.ai https://*.trycloudflare.com",
     ].join('; ');
     res.setHeader('Content-Security-Policy', csp);

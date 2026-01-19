@@ -8,9 +8,9 @@ import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { LocalToolsProviderService } from '../../local-tools-provider-service';
 import {
-  ProviderTool,
-  ToolExecutionContext,
-  deriveProviderMetadata,
+    ProviderTool,
+    ToolExecutionContext,
+    deriveProviderMetadata,
 } from '../../tool-provider-types';
 import type { ToolsProviderService } from '../../tools-provider-service';
 import { BaseAgentBuilderTool } from './base-agent-builder-tool';
@@ -158,7 +158,7 @@ export class AgentBuilderProvider {
         providerType,
         providerName,
         requiresAuth: false,
-        autoExecute: spec?.autoExecute,
+        isReadOnly: spec?.isReadOnly,
         inputSchema: ensureObjectSchema(tool.inputSchema),
         outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
       };

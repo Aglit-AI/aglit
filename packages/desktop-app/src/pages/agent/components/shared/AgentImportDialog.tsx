@@ -1,13 +1,13 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { AgentPreviewTabs } from '@aglit-ai/shared-ui';
 import type {
-  AgentAsset,
-  AgentSecurityConfig,
-  ProviderModelSettings,
-  PublishableProfileSummary,
+    AgentAsset,
+    AgentSecurityConfig,
+    ProviderModelSettings,
+    PublishableProfileSummary,
 } from '@aglit-ai/types';
 import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
-import { AgentPreviewTabs } from '@aglit-ai/shared-ui';
 import { Dialog, Transition } from '@headlessui/react';
 import { AlertTriangle, ArrowLeft, Bot, Clock, Download, Loader2, X } from 'lucide-react';
 import type { AgentToolContext } from '../../../../stores/agentStore';
@@ -120,7 +120,7 @@ interface SecuritySummary {
   hasBrowserProfile: boolean;
   hasTerminalProfile: boolean;
   toolCount: number;
-  autoExecuteCount: number;
+  isReadOnlyCount: number;
   desktopProfileLabel: string;
   desktopProfileIsDefault: boolean;
 }
@@ -131,13 +131,13 @@ function getSecuritySummary(agent: ApiAgent): SecuritySummary {
     string,
     Partial<AgentToolContext> | undefined
   >;
-  let autoExecuteCount = 0;
+  let isReadOnlyCount = 0;
   for (const context of Object.values(toolContexts)) {
     if (
-      context?.autoExecute === true ||
-      (Array.isArray(context?.autoExecute) && context.autoExecute.length > 0)
+      context?.isReadOnly === true ||
+      (Array.isArray(context?.isReadOnly) && context.isReadOnly.length > 0)
     ) {
-      autoExecuteCount++;
+      isReadOnlyCount++;
     }
   }
   return {
@@ -145,7 +145,7 @@ function getSecuritySummary(agent: ApiAgent): SecuritySummary {
     hasBrowserProfile: !!securityConfig?.browserProfileId,
     hasTerminalProfile: !!securityConfig?.terminalProfileId,
     toolCount: agent.toolIds?.length || 0,
-    autoExecuteCount,
+    isReadOnlyCount,
     desktopProfileLabel:
       (securityConfig?.desktopAppProfileId ||
         DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP) ===
@@ -199,7 +199,7 @@ function AgentImportPreview({
     );
 
   // Extract auto-execute tool IDs from the agent's tool context
-  const autoExecuteToolIds = useMemo(() => {
+  const isReadOnlyToolIds = useMemo(() => {
     const toolContexts = (agent.toolIdToAgentSpecificToolContext || {}) as Record<
       string,
       Partial<AgentToolContext> | undefined
@@ -207,8 +207,8 @@ function AgentImportPreview({
     return Object.entries(toolContexts)
       .filter(
         ([, context]) =>
-          context?.autoExecute === true ||
-          (Array.isArray(context?.autoExecute) && context.autoExecute.length > 0)
+          context?.isReadOnly === true ||
+          (Array.isArray(context?.isReadOnly) && context.isReadOnly.length > 0)
       )
       .map(([toolId]) => toolId);
   }, [agent.toolIdToAgentSpecificToolContext]);
@@ -230,7 +230,7 @@ function AgentImportPreview({
         categories={agent.categories}
         assets={assets}
         toolIds={agent.toolIds}
-        autoExecuteToolIds={autoExecuteToolIds}
+        isReadOnlyToolIds={isReadOnlyToolIds}
         browserProfile={browserProfile}
         terminalProfile={terminalProfile}
         desktopAppProfile={desktopAppProfile}
@@ -240,11 +240,11 @@ function AgentImportPreview({
       />
 
       {/* Auto-execute Warning */}
-      {security.autoExecuteCount > 0 && (
+      {security.isReadOnlyCount > 0 && (
         <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-500/60 dark:bg-amber-900/30">
           <Clock className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
           <div className="text-xs text-amber-700 dark:text-amber-200">
-            <span className="font-medium">{security.autoExecuteCount} tool(s)</span> are
+            <span className="font-medium">{security.isReadOnlyCount} tool(s)</span> are
             configured to auto-execute without approval.
           </div>
         </div>

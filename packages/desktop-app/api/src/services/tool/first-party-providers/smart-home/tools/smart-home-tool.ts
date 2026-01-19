@@ -453,8 +453,7 @@ export class SmartHomeTool {
     await this.ensureHomeAssistantRunning(baseUrl);
 
     const venvPython = path.join(
-      PathManager.getUserDataPath(),
-      'python-venvs',
+      PathManager.getPythonVenvsPath(),
       'home-assistant',
       'bin',
       'python3'
@@ -867,8 +866,7 @@ except Exception as exc:
 
   private findHomeAssistantComponentsDir(): string | null {
     const venvDir = path.join(
-      PathManager.getAppInstallationPath(),
-      'python-venvs',
+      PathManager.getPythonVenvsPath(),
       'home-assistant'
     );
     const libDir = path.join(venvDir, 'lib');

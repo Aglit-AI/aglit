@@ -253,6 +253,18 @@ export class PathManager {
     return basePath;
   }
 
+  /**
+   * Get the path where Python virtual environments should be stored.
+   * In production, venvs are extracted to user data directory (writable, persists across updates).
+   * In development, venvs are in the package root.
+   */
+  static getPythonVenvsPath(): string {
+    if (this.isDevMode()) {
+      return path.join(this.getAppInstallationPath(), 'python-venvs');
+    }
+    return path.join(this.getUserDataPath(), 'python-venvs');
+  }
+
   // ───────────────────────────────────────────────────────────────
   // Logs / self-automation config
   // ───────────────────────────────────────────────────────────────
@@ -261,7 +273,7 @@ export class PathManager {
    * Detect development mode for logging purposes.
    * Uses NODE_ENV and path-based detection to separate dev and production logs.
    */
-  private static isDevMode(): boolean {
+  static isDevMode(): boolean {
     if (process.env.NODE_ENV === 'production') return false;
     if (process.env.NODE_ENV === 'development') return true;
 

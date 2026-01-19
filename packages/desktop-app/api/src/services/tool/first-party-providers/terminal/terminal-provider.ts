@@ -26,8 +26,8 @@ import {
     ToolExecutionContext,
     deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { TerminalSessionTool } from './tools/terminal-session-tool';
 import { OpenTerminalTool } from './tools/open-terminal';
+import { TerminalSessionTool } from './tools/terminal-session-tool';
 import { TERMINAL_SESSION_TOOL_ID } from './tools/terminal-tool-utils';
 
 @singleton()
@@ -394,7 +394,7 @@ export class TerminalProvider {
         providerType,
         providerName,
         requiresAuth: false,
-        autoExecute: spec?.autoExecute,
+        isReadOnly: spec?.isReadOnly,
         inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
         outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
       };

@@ -5,8 +5,8 @@
 
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
-import * as path from 'path';
 import * as os from 'os';
+import * as path from 'path';
 
 import {
   CallToolResult,
@@ -15,32 +15,28 @@ import {
   P1ChatInput,
   P1TodoInput,
   SessionBugReport,
-  sanitizeBugReports,
-  TOOL_SCHEMAS,
   getToolSchema,
+  sanitizeBugReports
 } from '@aglit-ai/types';
+import { delay, inject, singleton } from 'tsyringe';
 
 // Extract preview variant from unified agent input (legacy alias)
 type P1SystemPreviewAgentInput = Extract<P1AgentInput, { action: 'preview' }>;
-import { delay, inject, singleton } from 'tsyringe';
 
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
+import { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
+import { readAgentMemories } from '../../../agent/agent-memory-storage';
+import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
 import {
   ManualActionChoice,
   PausedToolService,
   PendingApprovalEntry,
   toSessionPausedAction,
 } from '../../../agent/paused-tool-service';
-import { AgentSyncService } from '../../../default/agent-sync-service';
-import { readAgentMemories } from '../../../agent/agent-memory-storage';
-import { AgentLearningService } from '../../../agent/agent-learning-service';
-import * as appMemoryService from '../../../memory/app-memory-service';
-import * as websiteMemoryService from '../../../memory/website-memory-service';
-import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
+import { ApiKeyService } from '../../../auth/api-key-service';
 import { ChatHistoryService } from '../../../chat/chat-history-service';
-import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import {
   ChatOrchestratorService,
   emitEventToSession,
@@ -49,10 +45,17 @@ import {
   setSessionPendingApproval,
   wasSessionFinalized,
 } from '../../../chat/chat-orchestrator-service';
+import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
+import { DesktopService } from '../../../core/desktop-automation-service';
 import { SessionManager } from '../../../core/session-manager';
+import { WindowRecordingService } from '../../../core/window/window-recording-service';
+import { AgentSyncService } from '../../../default/agent-sync-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
+import * as appMemoryService from '../../../memory/app-memory-service';
+import * as websiteMemoryService from '../../../memory/website-memory-service';
+import { RemoteAccessService } from '../../../remote/remote-access-service';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
@@ -63,15 +66,11 @@ import {
 } from '../../tool-provider-types';
 import type { ToolsProviderService } from '../../tools-provider-service';
 import { BaseTool } from '../base-tool';
-import { ApiKeyService } from '../../../auth/api-key-service';
-import { RemoteAccessService } from '../../../remote/remote-access-service';
-import { DesktopService } from '../../../core/desktop-automation-service';
-import { WindowRecordingService } from '../../../core/window/window-recording-service';
 // Consolidated tools
 // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider (not here)
 import { CameraTool } from './tools/camera-tool';
-import { ChatTool } from './tools/chat-tool';
 import { ChatHistoryTool } from './tools/chat-history-tool';
+import { ChatTool } from './tools/chat-tool';
 import { CreateApiKeyTool } from './tools/create-api-key-tool';
 import { DesktopSessionTool } from './tools/desktop-session-tool';
 import { ExecuteToolsTool } from './tools/execute-tools';
@@ -79,24 +78,24 @@ import { ListToolNamesTool } from './tools/list-tool-names';
 import { PreviewAgentTool } from './tools/preview-agent-tool';
 import { PublicChatTool } from './tools/public-chat-tool';
 // SpeakTool removed - all speak actions now route through AvatarTool with action: 'speak'
-import { TaskTool } from './tools/task-tool';
+import { ApprovalsTool } from './tools/approvals-tool';
 import { AvatarTool } from './tools/avatar-tool';
+import { DeviceTool } from './tools/device-tool';
+import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
+import { OfficeTool } from './tools/office-tool';
+import { ProfileTool } from './tools/profile-tool';
+import { TaskTool } from './tools/task-tool';
 import { TaskWebhookTool } from './tools/task-webhook-tool';
 import { TodoTool } from './tools/todo-tool';
-import { ApprovalsTool } from './tools/approvals-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
-import { OfficeTool } from './tools/office-tool';
-import { ProfileTool } from './tools/profile-tool';
-import { DeviceTool } from './tools/device-tool';
-import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
 // Debug tools
-import { ExecuteAppJsTool } from './tools/execute-app-js-tool';
-import { ViewAppLogsTool } from './tools/view-app-logs-tool';
-import { EmulateVoiceInputTool } from './tools/emulate-voice-input-tool';
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
+import { EmulateVoiceInputTool } from './tools/emulate-voice-input-tool';
+import { ExecuteAppJsTool } from './tools/execute-app-js-tool';
+import { ViewAppLogsTool } from './tools/view-app-logs-tool';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
 /**
@@ -714,7 +713,7 @@ export class SystemToolsProvider {
       providerType,
       providerName,
       requiresAuth: false,
-      autoExecute: spec?.autoExecute,
+      isReadOnly: spec?.isReadOnly,
       ...(Array.isArray((tool as any).sampleUtterances)
         ? { sampleUtterances: (tool as any).sampleUtterances }
         : {}),
@@ -744,7 +743,7 @@ export class SystemToolsProvider {
       providerType,
       providerName,
       requiresAuth: false,
-      autoExecute: spec?.autoExecute,
+      isReadOnly: spec?.isReadOnly,
       inputSchema: this.ensureObjectSchema(spec?.inputSchema as ExtendedJSONSchema | undefined),
       outputSchema: spec?.outputSchema
         ? this.ensureObjectSchema(spec.outputSchema as ExtendedJSONSchema)

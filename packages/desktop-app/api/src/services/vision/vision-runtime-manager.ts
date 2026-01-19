@@ -16,8 +16,7 @@ let runtimeReady = false;
 function getVenvPythonPath(): string {
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
   return path.join(
-    PathManager.getAppInstallationPath(),
-    'python-venvs',
+    PathManager.getPythonVenvsPath(),
     'vision',
     binDir,
     'python'
@@ -38,8 +37,7 @@ function isUsableModel(modelPath: string): boolean {
 function hasModel(): boolean {
   // Check venv models dir first (preferred location)
   const venvModelsDir = path.join(
-    PathManager.getAppInstallationPath(),
-    'python-venvs',
+    PathManager.getPythonVenvsPath(),
     'vision',
     'models'
   );

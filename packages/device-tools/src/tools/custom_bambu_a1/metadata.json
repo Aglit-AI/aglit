@@ -6,7 +6,7 @@
     "3D Printing"
   ],
   "type": "script",
-  "autoExecute": ["list_printers", "get_status", "get_camera_url", "get_camera_snapshot"],
+  "isReadOnly": ["list_printers", "get_status", "get_camera_url", "get_camera_snapshot"],
   "sessionId": "device-tools",
   "storagePath": "device-tools/custom_bambu_a1",
   "inputSchema": {

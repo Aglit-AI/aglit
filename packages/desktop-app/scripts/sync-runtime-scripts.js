@@ -29,6 +29,10 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'home_assistant_provision.py'),
   },
   {
+    source: path.join(packageDir, 'api', 'scripts', 'kokoro_server.py'),
+    target: path.join(runtimeScriptsDir, 'kokoro_server.py'),
+  },
+  {
     source: path.join(packageDir, 'electron', 'splash.html'),
     target: path.join(packageDir, 'dist-electron', 'desktop-app', 'electron', 'splash.html'),
   },

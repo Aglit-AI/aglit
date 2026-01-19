@@ -1,12 +1,13 @@
 // ExtendedJSONSchema now used only in generated types
 import type { components } from './generated/desktop-api-types';
 import type {
-  AgentAssetDef,
-  AgentConfigDef,
-  P1AgentExamplePhrase,
-  AgentToolContext,
-  AgentTool,
+    AgentAssetDef,
+    AgentConfigDef,
+    AgentTool,
+    AgentToolContext,
+    P1AgentExamplePhrase,
 } from './generated/tool-schemas';
+import type { ProviderModelSettings } from './provider-types';
 import type { LocalizedString } from './tools/tools';
 
 // Re-export legacy aliases for backwards compatibility
@@ -14,7 +15,6 @@ export type AgentAsset = AgentAssetDef;
 export type AgentConfigReference = AgentConfigDef;
 export type AgentExamplePhrase = P1AgentExamplePhrase;
 export type AgentToolSettings = AgentToolContext;
-import type { ProviderModelSettings } from './provider-types';
 
 export interface AgentSecurityConfig extends Record<string, unknown> {
   /** Execution mode - always 'real-machine' now that VMs are removed */
@@ -448,7 +448,7 @@ export const AgentConfigHelpers = {
   getAutoExecute(agentConfig: AgentConfig, toolId: string): boolean | string[] {
     const context: Partial<Record<string, AgentToolContext>> =
       agentConfig.toolIdToAgentSpecificToolContext ?? {};
-    const setting = context[toolId]?.autoExecute;
+    const setting = context[toolId]?.isReadOnly;
     if (typeof setting === 'boolean') {
       return setting;
     }

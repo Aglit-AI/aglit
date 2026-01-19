@@ -126,6 +126,32 @@ module.exports = async function beforePack(context) {
     console.warn('  ⚠️  @img packages not found in root node_modules');
   }
 
+  // Copy cloudflared package from root node_modules
+  // pnpm hoists this to root, but electron-builder expects it in local node_modules
+  console.log('📦 Copying cloudflared package...');
+  const cloudflaredSource = path.join(projectRoot, 'node_modules', 'cloudflared');
+  const cloudflaredTarget = path.join(packageNodeModules, 'cloudflared');
+
+  if (fs.existsSync(cloudflaredSource)) {
+    // Skip if already exists (not a symlink)
+    if (fs.existsSync(cloudflaredTarget)) {
+      const stats = fs.lstatSync(cloudflaredTarget);
+      if (!stats.isSymbolicLink()) {
+        console.log('  ✅ cloudflared already exists');
+      } else {
+        // Remove symlink, we need real files for packaging
+        fs.unlinkSync(cloudflaredTarget);
+        copyRecursive(cloudflaredSource, cloudflaredTarget);
+        console.log('  ✅ Copied cloudflared');
+      }
+    } else {
+      copyRecursive(cloudflaredSource, cloudflaredTarget);
+      console.log('  ✅ Copied cloudflared');
+    }
+  } else {
+    console.warn('  ⚠️  cloudflared not found in root node_modules');
+  }
+
   // Bundle Python virtual environments for the target platform
   console.log('📦 Bundling Python virtual environments...');
   const platform = context.electronPlatformName; // darwin, win32, linux
@@ -141,6 +167,18 @@ module.exports = async function beforePack(context) {
     }
   } catch (error) {
     console.warn('⚠️  Python venv bundling error:', error.message);
+  }
+
+  // Explicitly copy python-standalone to resources (electron-builder struggles with symlinks)
+  console.log('📦 Copying Python standalone runtime...');
+  const pythonStandaloneSrc = path.join(__dirname, '..', 'resources', 'python-standalone');
+  const pythonStandaloneDest = path.join(__dirname, '..', 'resources', 'python-standalone-packaged');
+  if (fs.existsSync(pythonStandaloneSrc)) {
+    // Copy with symlink preservation
+    copyRecursiveWithSymlinks(pythonStandaloneSrc, pythonStandaloneDest);
+    console.log('  ✅ Copied python-standalone for packaging');
+  } else {
+    console.warn('  ⚠️  python-standalone not found, venvs may not work in packaged app');
   }
 
   // Bundle Kokoro MLX models if available
@@ -161,6 +199,32 @@ module.exports = async function beforePack(context) {
 
   console.log('✅ beforePack completed');
 };
+
+// Helper function to copy directories recursively with symlink support
+function copyRecursiveWithSymlinks(src, dest) {
+  // Remove existing destination to ensure clean copy
+  if (fs.existsSync(dest)) {
+    fs.rmSync(dest, { recursive: true, force: true });
+  }
+
+  fs.mkdirSync(dest, { recursive: true });
+
+  const entries = fs.readdirSync(src, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+
+    if (entry.isSymbolicLink()) {
+      // Copy symlink as symlink (preserving relative target)
+      const linkTarget = fs.readlinkSync(srcPath);
+      fs.symlinkSync(linkTarget, destPath);
+    } else if (entry.isDirectory()) {
+      copyRecursiveWithSymlinks(srcPath, destPath);
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
 
 // Helper function to copy directories recursively
 function copyRecursive(src, dest) {

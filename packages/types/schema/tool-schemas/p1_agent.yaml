@@ -1106,7 +1106,7 @@ p1_agent:
             type: object
             additionalProperties: true
             description: "Pre-filled arguments appended when the tool."
-          autoExecute:
+          isReadOnly:
             description: "Allow the tool to run without."
           securitySettings:
             type: object

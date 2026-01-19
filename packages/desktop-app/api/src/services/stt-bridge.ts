@@ -114,10 +114,39 @@ function killOtherServerProcesses(serverScript: string, keepPid?: number): void 
 }
 
 function getVenvDir(): string {
-  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'whisper');
+  return path.join(PathManager.getPythonVenvsPath(), 'whisper');
 }
 function getVenvPython(): string {
   return path.join(getVenvDir(), 'bin', 'python3');
+}
+
+/**
+ * Get the bundled Python home directory for PYTHONHOME environment variable.
+ * Required for python-build-standalone distributions to find their stdlib.
+ * Returns undefined if using system Python (dev mode).
+ */
+function getBundledPythonHome(): string | undefined {
+  const appPath = PathManager.getAppInstallationPath();
+  const bundledPythonPath = path.join(appPath, 'python-standalone', 'python');
+
+  // Only set PYTHONHOME if bundled Python exists
+  // This allows dev mode to use system Python without interference
+  if (fs.existsSync(path.join(bundledPythonPath, 'bin', 'python3.11'))) {
+    return bundledPythonPath;
+  }
+  return undefined;
+}
+
+/**
+ * Get environment variables for Python processes, including PYTHONHOME if needed.
+ */
+function getPythonEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  const pythonHome = getBundledPythonHome();
+  if (pythonHome) {
+    env.PYTHONHOME = pythonHome;
+  }
+  return env;
 }
 
 function isDiarizeVenvReady(pythonPath: string): boolean {
@@ -125,7 +154,7 @@ function isDiarizeVenvReady(pythonPath: string): boolean {
     const result = spawnSync(
       pythonPath,
       ['-c', 'import numpy, faster_whisper, resemblyzer, librosa, sklearn'],
-      { encoding: 'utf8', timeout: 5000 }
+      { encoding: 'utf8', timeout: 5000, env: getPythonEnv() }
     );
     return result.status === 0;
   } catch {
@@ -135,11 +164,7 @@ function isDiarizeVenvReady(pythonPath: string): boolean {
 
 function getVenvPythonForInvocation(args: string[]): string {
   if (STT_BACKEND === 'whisper' && args.includes('--diarize-local')) {
-    const diarizeDir = path.join(
-      PathManager.getAppInstallationPath(),
-      'python-venvs',
-      'whisper-diarize-local'
-    );
+    const diarizeDir = path.join(PathManager.getPythonVenvsPath(), 'whisper-diarize-local');
     const diarizePython = path.join(diarizeDir, 'bin', 'python3');
     if (fsExists(diarizePython) && isDiarizeVenvReady(diarizePython)) {
       return diarizePython;
@@ -149,11 +174,7 @@ function getVenvPythonForInvocation(args: string[]): string {
 }
 
 function getDiarizeLocalPython(): string | null {
-  const diarizeDir = path.join(
-    PathManager.getAppInstallationPath(),
-    'python-venvs',
-    'whisper-diarize-local'
-  );
+  const diarizeDir = path.join(PathManager.getPythonVenvsPath(), 'whisper-diarize-local');
   const diarizePython = path.join(diarizeDir, 'bin', 'python3');
   if (!fsExists(diarizePython)) {
     return null;
@@ -314,7 +335,7 @@ class WhisperServer {
     return new Promise((resolve, reject) => {
       this.process = spawn(getVenvPython(), [serverPath], {
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env },
+        env: getPythonEnv(),
       });
       console.log(`🎤 [STTServer] PID ${this.process.pid}`);
       if (this.process.pid) {
@@ -808,6 +829,7 @@ async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
   return new Promise(resolve => {
     const proc = spawn(getVenvPython(), ['-c', checkCommand], {
       timeout: effectiveTimeoutMs,
+      env: getPythonEnv(),
     });
 
     let resolved = false;
@@ -920,7 +942,7 @@ async function runPythonScriptStreaming<T>(
     const python = spawn(getVenvPython(), [getScriptPath(), ...options.args], {
       cwd: options.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env },
+      env: getPythonEnv(),
     });
 
     let stderr = '';
@@ -1008,7 +1030,7 @@ async function runPythonScript<T>(
     const python = spawn(pythonPath, [scriptPath, ...options.args], {
       cwd: options.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env },
+      env: getPythonEnv(),
     });
 
     let stdout = '';
@@ -1708,6 +1730,7 @@ async function isPreprocessingAvailable(): Promise<boolean> {
   return new Promise(resolve => {
     const proc = spawn(getVenvPython(), ['-c', 'import noisereduce; print("ok")'], {
       timeout: 5000,
+      env: getPythonEnv(),
     });
 
     let resolved = false;
@@ -1757,7 +1780,7 @@ export async function ensurePreprocessingDeps(): Promise<void> {
       const proc = spawn(
         getVenvPython(),
         ['-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', ...packages],
-        { timeout: 300000 } // 5 minutes
+        { timeout: 300000, env: getPythonEnv() } // 5 minutes
       );
 
       let stderr = '';

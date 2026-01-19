@@ -16,8 +16,8 @@ import { buildDefaultToolReason } from '../../tool-reason';
 import { DesktopTool } from './types';
 import { GlobalToolLock } from './utils/app-focus-lock';
 // Import desktop-level tools (not app-specific)
-import { DesktopWindowTool } from './tools/window';
 import { ScreenVisionService } from '../../../vision/screen-vision-service';
+import { DesktopWindowTool } from './tools/window';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -331,7 +331,7 @@ export class DesktopProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
-        autoExecute: spec?.autoExecute,
+        isReadOnly: spec?.isReadOnly,
         inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
         outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
       };

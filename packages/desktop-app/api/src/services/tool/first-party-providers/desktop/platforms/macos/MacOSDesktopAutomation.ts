@@ -38,6 +38,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   private displayRefreshPromise: Promise<DisplayInfo[]> | null = null;
   private static readonly DISPLAY_CACHE_TTL = 30_000;
   private accessibilityGranted: boolean | null = null; // Cache accessibility status
+  private accessibilityCheckTime = 0; // When we last checked (for TTL on failures)
   private lastPermissionRequestTime = 0; // Debounce permission prompts
 
   async prewarm(): Promise<void> {
@@ -249,9 +250,14 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   // ... (rest of the class)
 
   async checkAccessibilityStatus(): Promise<'granted' | 'denied' | 'unknown'> {
-    // Use cache if we've already verified permissions this session
-    if (this.accessibilityGranted !== null) {
-      return this.accessibilityGranted ? 'granted' : 'denied';
+    const now = Date.now();
+    // Cache successful checks permanently, but retry failed checks after 30 seconds
+    // This allows recovery when user grants permissions without requiring restart
+    if (this.accessibilityGranted === true) {
+      return 'granted';
+    }
+    if (this.accessibilityGranted === false && now - this.accessibilityCheckTime < 30_000) {
+      return 'denied';
     }
 
     try {
@@ -277,6 +283,7 @@ end tell`;
           '✅ [MacOSDesktopAutomation] Accessibility check passed - can access System Events'
         );
         this.accessibilityGranted = true;
+        this.accessibilityCheckTime = now;
         return 'granted';
       }
 
@@ -291,15 +298,18 @@ end tell`;
       if (fallbackResult === 'ok') {
         console.log('✅ [MacOSDesktopAutomation] Accessibility check passed via fallback');
         this.accessibilityGranted = true;
+        this.accessibilityCheckTime = now;
         return 'granted';
       }
 
       console.log('❌ [MacOSDesktopAutomation] Accessibility check failed:', result);
       this.accessibilityGranted = false;
+      this.accessibilityCheckTime = now;
       return 'denied';
     } catch (error) {
       console.warn('⚠️ [MacOSDesktopAutomation] Failed to check accessibility status:', error);
       this.accessibilityGranted = false;
+      this.accessibilityCheckTime = now;
       return 'unknown';
     }
   }

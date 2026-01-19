@@ -290,6 +290,7 @@ export function createSessionAssetsRouter(
 
   baseRouter.registerRoutes([
     {
+      // Note: Using /*assetPath syntax for path-to-regexp v8+ compatibility
       path: '/:agentId/:sessionId/*assetPath',
       method: 'GET',
       handler: serveAssetHandler,

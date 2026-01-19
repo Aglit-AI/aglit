@@ -106,7 +106,7 @@ const pendingRequests = new Map<
 
 function getWhisperVenvDir(diarize: boolean): string {
   const envName = diarize ? 'whisper-diarize-local' : 'whisper';
-  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', envName);
+  return path.join(PathManager.getPythonVenvsPath(), envName);
 }
 
 function getWhisperPython(diarize: boolean): string {

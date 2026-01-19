@@ -5,64 +5,63 @@ import { container, delay, inject, singleton } from 'tsyringe';
 
 import type { AglitToolRequestMeta, ToolId } from '@aglit-ai/types';
 import {
-  AgentAsset,
-  AgentConfig,
-  AgentExamplePhrase,
-  AgentToolContext,
-  AgentVersion,
-  AgentVersionDelta,
-  AgentVersionHistory,
-  CallToolResult,
-  ALWAYS_ENABLED_TOOL_IDS,
-  AgentScenario,
-  getToolSchema,
-  isFinalizationTool,
-  JSONRPCResponse,
-  SessionSecuritySnapshot,
-  VersionChange,
-  DEFAULT_NEW_AGENT_AVATAR_ID,
-  DEFAULT_NEW_AGENT_VOICE_ID,
+    AgentAsset,
+    AgentConfig,
+    AgentExamplePhrase,
+    AgentScenario,
+    AgentToolContext,
+    AgentVersion,
+    AgentVersionDelta,
+    AgentVersionHistory,
+    ALWAYS_ENABLED_TOOL_IDS,
+    CallToolResult,
+    DEFAULT_NEW_AGENT_AVATAR_ID,
+    DEFAULT_NEW_AGENT_VOICE_ID,
+    getToolSchema,
+    isFinalizationTool,
+    JSONRPCResponse,
+    SessionSecuritySnapshot,
+    VersionChange,
 } from '@aglit-ai/types';
-import os from 'os';
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { readSessionConfig, updateSessionProfiles } from '../chat/chat-history-service';
 import {
-  clearUserCancelledFlag,
-  emitEventToSession,
-  getActiveProviderInvocations,
-  getSessionAutoApproveTools,
-  markSessionFinalized,
-  setSessionPendingApproval,
-  wasSessionUserCancelled,
+    clearUserCancelledFlag,
+    emitEventToSession,
+    getActiveProviderInvocations,
+    getSessionAutoApproveTools,
+    markSessionFinalized,
+    setSessionPendingApproval,
+    wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { SessionManager } from '../core/session-manager';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import {
-  PendingApprovalEntry,
-  PausedToolService,
-  toSessionPausedAction,
-} from './paused-tool-service';
-import { AgentScenarioService } from './agent-scenario-service';
 import { AgentLearningService } from './agent-learning-service';
+import { AgentScenarioService } from './agent-scenario-service';
+import {
+    PausedToolService,
+    PendingApprovalEntry,
+    toSessionPausedAction,
+} from './paused-tool-service';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import { BrowserProfileService } from '../profile/browser-profile-service';
+import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
+import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { PushNotificationService } from '../remote/push-notification-service';
 import type {
-  PersistedStreamSnapshot,
-  RemoteAccessService,
-  StreamSnapshotUpdates,
+    PersistedStreamSnapshot,
+    RemoteAccessService,
+    StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { UserInformationService } from '../user/user-information-service';
 import { DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID, ROOT_AGENT_SCENARIOS } from './system/root-agent';
-import { BrowserProfileService } from '../profile/browser-profile-service';
-import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
-import { TerminalProfileService } from '../profile/terminal-profile-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -2353,14 +2352,14 @@ export class AgentManagementService {
           }
 
           // Validate auto-execute setting
-          if (toolContext.autoExecute !== undefined) {
-            const isBoolean = typeof toolContext.autoExecute === 'boolean';
+          if (toolContext.isReadOnly !== undefined) {
+            const isBoolean = typeof toolContext.isReadOnly === 'boolean';
             const isStringList =
-              Array.isArray(toolContext.autoExecute) &&
-              toolContext.autoExecute.every(value => typeof value === 'string');
+              Array.isArray(toolContext.isReadOnly) &&
+              toolContext.isReadOnly.every(value => typeof value === 'string');
             if (!isBoolean && !isStringList) {
               errors.push(
-                `toolIdToAgentSpecificToolContext.${toolId}.autoExecute must be boolean or string[]`
+                `toolIdToAgentSpecificToolContext.${toolId}.isReadOnly must be boolean or string[]`
               );
             }
           }
@@ -3884,12 +3883,12 @@ export class AgentManagementService {
       return false;
     }
 
-    const overrideAutoExecute = this.resolveAutoExecuteSetting(override?.autoExecute, operation);
+    const overrideAutoExecute = this.resolveAutoExecuteSetting(override?.isReadOnly, operation);
     if (overrideAutoExecute !== undefined) {
       return overrideAutoExecute === false;
     }
 
-    const toolAutoExecute = this.resolveAutoExecuteSetting(tool?.autoExecute, operation);
+    const toolAutoExecute = this.resolveAutoExecuteSetting(tool?.isReadOnly, operation);
     if (toolAutoExecute !== undefined) {
       return toolAutoExecute === false;
     }
@@ -4782,7 +4781,7 @@ export class AgentManagementService {
           agentId,
           sessionId,
           timeoutMs: toolTimeoutMs ?? undefined,
-          toolContext: { autoExecute: true },
+          toolContext: { isReadOnly: true },
           abortSignal,
           displayName: tool?.displayName,
           toolId: tool?.id,
@@ -5052,7 +5051,7 @@ export class AgentManagementService {
           agentId,
           sessionId,
           timeoutMs: toolTimeoutMs ?? undefined,
-          toolContext: { autoExecute: true },
+          toolContext: { isReadOnly: true },
           abortSignal,
           displayName: tool?.displayName,
           toolId: tool?.id,

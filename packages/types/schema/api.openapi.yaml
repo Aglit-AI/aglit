@@ -4008,7 +4008,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        autoExecute:
+        isReadOnly:
           oneOf:
             - type: boolean
             - type: array
@@ -4748,7 +4748,7 @@ components:
             $ref: '#/components/schemas/SampleUtteranceConfig'
         type:
           type: string
-        autoExecute:
+        isReadOnly:
           oneOf:
             - type: boolean
             - type: array

@@ -6,9 +6,9 @@ import { TerminalService } from '../../../core/terminal/terminal-automation-serv
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import {
-  ProviderTool,
-  ToolExecutionContext,
-  deriveProviderMetadata,
+    ProviderTool,
+    ToolExecutionContext,
+    deriveProviderMetadata,
 } from '../../tool-provider-types';
 
 // Import consolidated file tool
@@ -22,7 +22,7 @@ export interface FileToolInterface {
   shortDescription?: string;
   categories?: string[];
   providerId?: string;
-  autoExecute?: boolean | string[];
+  isReadOnly?: boolean | string[];
   inputSchema?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   execute(
@@ -115,7 +115,7 @@ export class FileProvider implements FirstPartyToolProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
-        autoExecute: spec?.autoExecute,
+        isReadOnly: spec?.isReadOnly,
         inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
         outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
       };

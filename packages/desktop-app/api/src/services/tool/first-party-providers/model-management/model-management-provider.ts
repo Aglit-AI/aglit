@@ -5,8 +5,8 @@ import { ModelManagementService } from '../../../model-management/model-manageme
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import { ProviderTool, ToolExecutionContext, deriveProviderMetadata } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
-import { ModelManagementProviderTool } from './tools/provider-tool';
 import { ModelManagementModelTool } from './tools/model-tool';
+import { ModelManagementProviderTool } from './tools/provider-tool';
 import { ModelManagementTestRegistrationTool } from './tools/test-registration-tool';
 
 const ensureObjectSchema = (
@@ -61,7 +61,7 @@ export class ModelManagementProvider implements FirstPartyToolProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
-        autoExecute: spec?.autoExecute,
+        isReadOnly: spec?.isReadOnly,
         inputSchema: ensureObjectSchema(tool.inputSchema),
         outputSchema: tool.outputSchema ? ensureObjectSchema(tool.outputSchema) : undefined,
       };

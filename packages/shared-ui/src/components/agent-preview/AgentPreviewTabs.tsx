@@ -3,12 +3,12 @@
  * Provides tabbed navigation between Overview, Tools, Memories, and Security tabs.
  * Ported from packages/web-app/src/pages/AgentPage.tsx
  */
-import { useState } from 'react';
 import type { PublishableProfileSummary } from '@aglit-ai/types';
+import { useState } from 'react';
 import { MemoriesTab } from './MemoriesTab';
 import { OverviewTab } from './OverviewTab';
-import { ToolsTab } from './ToolsTab';
 import { SecurityTab } from './SecurityTab';
+import { ToolsTab } from './ToolsTab';
 
 export type AgentPreviewTabType =
   | 'overview'
@@ -68,7 +68,7 @@ export interface AgentPreviewTabsProps {
   /** Tool execution counts (toolId -> count) - for session dialogs */
   toolExecutionCounts?: Record<string, number>;
   /** Tool IDs that auto-execute without approval */
-  autoExecuteToolIds?: string[];
+  isReadOnlyToolIds?: string[];
   /** Source URL (for imports) */
   sourceUrl?: string;
   /** Browser security profile */
@@ -107,7 +107,7 @@ export function AgentPreviewTabs({
   assets,
   toolIds,
   toolExecutionCounts,
-  autoExecuteToolIds,
+  isReadOnlyToolIds,
   sourceUrl,
   browserProfile,
   terminalProfile,
@@ -311,7 +311,7 @@ export function AgentPreviewTabs({
               perPage={toolsPerPage}
               onToolClick={onToolClick}
               executionCounts={toolExecutionCounts}
-              autoExecuteToolIds={autoExecuteToolIds}
+              isReadOnlyToolIds={isReadOnlyToolIds}
             />
           )}
 

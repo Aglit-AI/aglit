@@ -802,7 +802,7 @@ const generateToolSchemas = () => {
         inputSchema,
         outputSchema,
         provider: providerName,
-        autoExecute: toolDef.x_aglit_ai_autoexecute ?? undefined,
+        isReadOnly: toolDef.x_aglit_ai_autoexecute ?? undefined,
         isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false
       };
 
@@ -813,7 +813,7 @@ const generateToolSchemas = () => {
         inputSchema: runtimeInputSchema,
         outputSchema: runtimeOutputSchema,
         provider: providerName,
-        autoExecute: toolDef.x_aglit_ai_autoexecute ?? undefined,
+        isReadOnly: toolDef.x_aglit_ai_autoexecute ?? undefined,
         isRemoteMCPOnly: toolDef.isRemoteMCPOnly || false
       };
 
@@ -936,7 +936,7 @@ const generateToolSchemas = () => {
     '  displayName: string;',
     '  description?: string;',
     '  categories?: string[];',
-    '  autoExecute?: boolean | string[];',
+    '  isReadOnly?: boolean | string[];',
     '  /** Input schema for MCP (flattened, no unions) */',
     '  inputSchema: Record<string, any> | null;',
     '  outputSchema: Record<string, any> | null;',

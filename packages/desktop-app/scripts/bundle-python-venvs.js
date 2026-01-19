@@ -17,6 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execSync, spawnSync } = require('child_process');
 const os = require('os');
 const { bundlePython } = require('./bundle-python');
@@ -24,6 +25,7 @@ const { bundlePython } = require('./bundle-python');
 const ROOT = path.resolve(__dirname, '..');
 const VENV_SOURCE = path.join(ROOT, 'python-venvs');
 const BUNDLE_DEST = path.join(ROOT, 'resources', 'python-venvs');
+const CACHE_VERSION = '2'; // Bump this to invalidate all caches
 
 // Venvs to bundle per platform
 // null = all platforms, array = specific platforms only
@@ -39,6 +41,72 @@ const VENV_CONFIGS = {
 
 function log(msg) {
   console.log(`[bundle-venvs] ${msg}`);
+}
+
+/**
+ * Compute a cache hash for a venv based on its contents.
+ * Uses pyvenv.cfg content + list of packages in site-packages.
+ */
+function computeVenvHash(venvPath, platform) {
+  const hash = crypto.createHash('sha256');
+  hash.update(CACHE_VERSION);
+  hash.update(platform);
+
+  // Include pyvenv.cfg content (contains Python version info)
+  const pyvenvCfg = path.join(venvPath, 'pyvenv.cfg');
+  if (fs.existsSync(pyvenvCfg)) {
+    hash.update(fs.readFileSync(pyvenvCfg, 'utf8'));
+  }
+
+  // Include list of installed packages (sorted for consistency)
+  const libDir = platform === 'win32'
+    ? path.join(venvPath, 'Lib', 'site-packages')
+    : path.join(venvPath, 'lib');
+
+  if (fs.existsSync(libDir)) {
+    // For Unix, find the python3.x/site-packages directory
+    let sitePackagesDir = libDir;
+    if (platform !== 'win32') {
+      const pythonDirs = fs.readdirSync(libDir).filter(d => d.startsWith('python'));
+      if (pythonDirs.length > 0) {
+        sitePackagesDir = path.join(libDir, pythonDirs[0], 'site-packages');
+      }
+    }
+
+    if (fs.existsSync(sitePackagesDir)) {
+      const packages = fs.readdirSync(sitePackagesDir)
+        .filter(f => f.endsWith('.dist-info') || f.endsWith('.egg-info'))
+        .sort();
+      hash.update(packages.join('\n'));
+    }
+  }
+
+  return hash.digest('hex').slice(0, 16);
+}
+
+/**
+ * Check if a cached archive is valid for the given venv.
+ */
+function isCacheValid(venvPath, archivePath, platform) {
+  const hashFile = archivePath + '.hash';
+
+  if (!fs.existsSync(archivePath) || !fs.existsSync(hashFile)) {
+    return false;
+  }
+
+  const cachedHash = fs.readFileSync(hashFile, 'utf8').trim();
+  const currentHash = computeVenvHash(venvPath, platform);
+
+  return cachedHash === currentHash;
+}
+
+/**
+ * Save cache hash for an archive.
+ */
+function saveCacheHash(venvPath, archivePath, platform) {
+  const hashFile = archivePath + '.hash';
+  const hash = computeVenvHash(venvPath, platform);
+  fs.writeFileSync(hashFile, hash);
 }
 
 /**
@@ -61,10 +129,13 @@ function fixVenvPythonSymlinks(venvPath, platform) {
   }
 
   // Relative path from venv/bin to python-standalone/python/bin
-  // Resources/python-venvs/whisper/bin -> Resources/python-standalone/python/bin
+  // From: Resources/python-venvs/whisper/bin/
+  // To:   Resources/python-standalone/python/bin/python3.11
+  // Need: ../../../python-standalone/python/bin/python3.11
+  // (3 levels up: bin -> whisper -> python-venvs -> Resources)
   const relativePythonPath = platform === 'win32'
-    ? '..\\..\\python-standalone\\python\\python.exe'
-    : '../../python-standalone/python/bin/python3.11';
+    ? '..\\..\\..\\python-standalone\\python\\python.exe'
+    : '../../../python-standalone/python/bin/python3.11';
 
   const pythonLinks = platform === 'win32'
     ? ['python.exe', 'python3.exe']
@@ -79,8 +150,9 @@ function fixVenvPythonSymlinks(venvPath, platform) {
       if (stats.isSymbolicLink()) {
         const currentTarget = fs.readlinkSync(linkPath);
 
-        // Skip if already pointing to bundled Python
-        if (currentTarget.includes('python-standalone')) {
+        // Skip if already pointing to bundled Python with CORRECT path
+        // Must be exactly ../../../python-standalone/... (3 levels up)
+        if (currentTarget === relativePythonPath) {
           continue;
         }
 
@@ -214,38 +286,48 @@ async function compressVenvAsync(venvName, platform) {
   const archiveName = `${venvName}.tar.gz`;
   const archivePath = path.join(BUNDLE_DEST, archiveName);
 
-  // Check if cached archive exists and is newer than source
-  // NOTE: We skip caching for now to ensure symlinks are always fixed
-  // TODO: Add smarter cache invalidation based on symlink targets
-  const skipCache = true;
-  if (!skipCache && fs.existsSync(archivePath)) {
+  // Check if cached archive is valid (hash-based)
+  if (isCacheValid(venvPath, archivePath, platform)) {
     const archiveStat = fs.statSync(archivePath);
-    const venvStat = fs.statSync(venvPath);
-    // If archive is newer than venv directory, reuse it
-    if (archiveStat.mtime > venvStat.mtime) {
-      const sizeMB = (archiveStat.size / 1024 / 1024).toFixed(1);
-      log(`⚡ ${venvName}: ${sizeMB} MB (cached)`);
-      return { name: venvName, path: archivePath, size: archiveStat.size };
-    }
+    const sizeMB = (archiveStat.size / 1024 / 1024).toFixed(1);
+    log(`⚡ ${venvName}: ${sizeMB} MB (cached, unchanged)`);
+    return { name: venvName, path: archivePath, size: archiveStat.size };
   }
 
   log(`📦 Processing ${venvName}...`);
   const startTime = Date.now();
 
-  // Fix Python symlinks to use bundled Python
-  fixVenvPythonSymlinks(venvPath, platform);
+  // Create a temporary copy of the venv to avoid modifying the source
+  // (source venvs use system Python for dev mode)
+  const tempDir = path.join(BUNDLE_DEST, '.temp');
+  const tempVenvPath = path.join(tempDir, venvName);
+  fs.mkdirSync(tempDir, { recursive: true });
+
+  // Copy venv to temp location
+  execSync(`cp -R "${venvPath}" "${tempVenvPath}"`, { stdio: 'pipe' });
+
+  // Fix Python symlinks to use bundled Python (in the temp copy)
+  fixVenvPythonSymlinks(tempVenvPath, platform);
 
   // Sign all native binaries BEFORE compressing (required for notarization)
-  signBinariesInVenv(venvPath);
+  signBinariesInVenv(tempVenvPath);
 
   log(`  📦 Compressing ${venvName}...`);
 
   // Use tar with gzip compression - async version for parallelism
+  // Compress from the temp directory (which has fixed symlinks)
   return new Promise((resolve) => {
     const { spawn } = require('child_process');
-    const tarProcess = spawn('tar', ['-czf', archivePath, '-C', VENV_SOURCE, venvName]);
+    const tarProcess = spawn('tar', ['-czf', archivePath, '-C', tempDir, venvName]);
 
     tarProcess.on('close', (code) => {
+      // Clean up temp copy
+      try {
+        fs.rmSync(tempVenvPath, { recursive: true, force: true });
+      } catch (e) {
+        // Ignore cleanup errors
+      }
+
       if (code !== 0) {
         log(`❌ Failed to compress ${venvName}`);
         resolve(null);
@@ -256,11 +338,20 @@ async function compressVenvAsync(venvName, platform) {
       const sizeMB = (stats.size / 1024 / 1024).toFixed(1);
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
 
+      // Save cache hash for future runs
+      saveCacheHash(venvPath, archivePath, platform);
+
       log(`✅ ${venvName}: ${sizeMB} MB (${elapsed}s)`);
       resolve({ name: venvName, path: archivePath, size: stats.size });
     });
 
     tarProcess.on('error', (err) => {
+      // Clean up temp copy on error too
+      try {
+        fs.rmSync(tempVenvPath, { recursive: true, force: true });
+      } catch (e) {
+        // Ignore cleanup errors
+      }
       log(`❌ Failed to compress ${venvName}: ${err.message}`);
       resolve(null);
     });

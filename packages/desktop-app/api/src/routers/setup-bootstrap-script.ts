@@ -111,7 +111,7 @@ export const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
       PathManager.getAppInstallationPath(),
       'status',
       'whisper-installed.json'
-    )}" ] || [ -x "${path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'whisper', 'bin', 'python3')}" ]`,
+    )}" ] || [ -x "${getShellUserDataPath()}/python-venvs/whisper/bin/python3" ]`,
     installerScript: 'install-whisper.js',
     required: true,
   },

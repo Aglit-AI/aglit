@@ -4,13 +4,14 @@ import * as path from 'path';
 import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { PathManager } from '../../../../../utils/path-manager';
+import { getPythonEnv } from '../../../../../utils/python-env';
 
 // ============================================================================
 // Configuration
 // ============================================================================
 
 function getVenvDir(): string {
-  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'slides');
+  return path.join(PathManager.getPythonVenvsPath(), 'slides');
 }
 
 function getVenvPython(): string {
@@ -130,6 +131,7 @@ class SlidesServer {
     return new Promise((resolve, reject) => {
       this.process = spawn(getVenvPython(), [serverPath], {
         stdio: ['pipe', 'pipe', 'pipe'],
+        env: getPythonEnv(),
       });
 
       this.rl = readline.createInterface({
@@ -306,6 +308,7 @@ function runCommand(command: string, args: string[], timeoutMs = 30000): Promise
   return new Promise(resolve => {
     const proc = spawn(command, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: getPythonEnv(),
     });
 
     let stdout = '';

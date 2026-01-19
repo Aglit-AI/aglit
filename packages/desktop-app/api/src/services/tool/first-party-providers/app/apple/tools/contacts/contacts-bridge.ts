@@ -3,9 +3,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { resolveEventkitScriptPath } from '../eventkit-script';
 import { PathManager } from '../../../../../../../utils/path-manager';
+import { getPythonEnv } from '../../../../../../../utils/python-env';
 
 function getVenvDir(): string {
-  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'eventkit');
+  return path.join(PathManager.getPythonVenvsPath(), 'eventkit');
 }
 function getVenvPython(): string {
   return path.join(getVenvDir(), 'bin', 'python3');
@@ -25,6 +26,7 @@ async function ensurePythonEnvironment(): Promise<void> {
     const checkResult = spawnSync(getVenvPython(), ['-c', 'import objc'], {
       encoding: 'utf8',
       timeout: 5000,
+      env: getPythonEnv(),
     });
 
     if (checkResult.status === 0) {
@@ -75,6 +77,7 @@ async function ensurePythonEnvironment(): Promise<void> {
         {
           encoding: 'utf8',
           timeout: 120000, // 2 minutes for installation
+          env: getPythonEnv(),
         }
       );
 
@@ -89,6 +92,7 @@ async function ensurePythonEnvironment(): Promise<void> {
         {
           encoding: 'utf8',
           timeout: 5000,
+          env: getPythonEnv(),
         }
       );
 
@@ -122,7 +126,7 @@ async function runPythonScript<T>(args: string[]): Promise<RunCommandResult<T>> 
   return new Promise(resolve => {
     const python = spawn(getVenvPython(), [SCRIPT_PATH, ...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env },
+      env: getPythonEnv(),
     });
 
     let stdout = '';

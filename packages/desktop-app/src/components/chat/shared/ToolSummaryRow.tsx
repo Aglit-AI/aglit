@@ -1,14 +1,14 @@
 import { memo, useState } from 'react';
 
 import {
-  Bot,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Globe,
-  Settings,
-  Terminal,
-  Wrench,
+    Bot,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Globe,
+    Settings,
+    Terminal,
+    Wrench,
 } from 'lucide-react';
 
 export interface ToolSummaryItem {
@@ -17,11 +17,11 @@ export interface ToolSummaryItem {
   icon: string | null;
   count: number;
   /** Whether this tool auto-executes without approval */
-  autoExecute?: boolean;
+  isReadOnly?: boolean;
   operations?: Array<{
     name: string;
     label: string;
-    autoExecute: boolean;
+    isReadOnly: boolean;
     description?: string;
     count?: number;
   }>;
@@ -161,7 +161,7 @@ export const ToolCard = memo(function ToolCard({ item, onClick }: ToolCardProps)
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-slate-600/60 bg-slate-700/80 text-slate-100">
                     {operation.label}
                   </span>
-                  {!operation.autoExecute && (
+                  {!operation.isReadOnly && (
                     <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-400/30">
                       Approval required
                     </span>

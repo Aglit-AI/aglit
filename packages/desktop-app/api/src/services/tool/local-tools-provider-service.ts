@@ -1,43 +1,43 @@
-import * as crypto from 'crypto';
 import { exec } from 'child_process';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { promisify } from 'util';
 import { container, inject, singleton } from 'tsyringe';
+import { promisify } from 'util';
 import { perfLog } from '../../utils/perf-log';
 
 const execAsync = promisify(exec);
 
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 
-import { FileStorageManager } from '../core/file-storage-manager';
+import { PathManager } from '../../utils/path-manager';
 import { DesktopAppSecurityService } from '../core/desktop/desktop-app-security-service';
+import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthManager } from './auth/oauth-manager';
 import {
-  ensureToolDirectory,
-  getToolIndexEntry,
-  resolveToolDirectory,
+    normalizeSampleUtterances,
+    SampleUtteranceConfig,
+} from './sample-utterance-matching-service';
+import {
+    ensureToolDirectory,
+    getToolIndexEntry,
+    resolveToolDirectory,
 } from './shared/tool-filesystem';
 import { commitToolVersion } from './shared/tool-git';
 import {
-  ProviderDescriptor,
-  ProviderTool,
-  ToolExecutionContext,
-  ToolExecutionParams,
-  ToolProviderAdapter,
-  buildToolId,
-  normalizeProviderId,
-  normalizeToolName,
-  parseToolId,
+    buildToolId,
+    normalizeProviderId,
+    normalizeToolName,
+    parseToolId,
+    ProviderDescriptor,
+    ProviderTool,
+    ToolExecutionContext,
+    ToolExecutionParams,
+    ToolProviderAdapter,
 } from './tool-provider-types';
 import type { ToolsProviderService } from './tools-provider-service';
-import { PathManager } from '../../utils/path-manager';
-import {
-  normalizeSampleUtterances,
-  SampleUtteranceConfig,
-} from './sample-utterance-matching-service';
 
 type StoredToolDefinition = {
   id: string;
@@ -51,7 +51,7 @@ type StoredToolDefinition = {
   inputSchema: ExtendedJSONSchema;
   outputSchema: ExtendedJSONSchema;
   type: 'script' | 'actions';
-  autoExecute?: boolean | string[];
+  isReadOnly?: boolean | string[];
   security?: {
     browserProfileId?: string;
     terminalProfileId?: string;
@@ -1784,7 +1784,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     })();
 
     // Start with existing tool fields, then incoming tool fields, then override with validated fields
-    // This preserves extra fields like autoExecute, author, tags, etc.
+    // This preserves extra fields like isReadOnly, author, tags, etc.
     const tool: StoredToolDefinition = {
       ...(existing?.tool || {}),
       ...incomingTool,

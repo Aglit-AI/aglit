@@ -13,6 +13,7 @@ import * as path from 'path';
 import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { PathManager } from '../utils/path-manager';
+import { getPythonEnv } from '../utils/python-env';
 
 // ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -59,7 +60,7 @@ function log(...args: unknown[]): void {
 }
 
 function getVenvDir(): string {
-  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'deepfilter');
+  return path.join(PathManager.getPythonVenvsPath(), 'deepfilter');
 }
 
 function getVenvPython(): string {
@@ -226,7 +227,7 @@ class DeepFilterServer {
     return new Promise((resolve, reject) => {
       this.process = spawn(venvPython, [scriptPath], {
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, PYTHONUNBUFFERED: '1' },
+        env: { ...getPythonEnv(), PYTHONUNBUFFERED: '1' },
       });
 
       this.readline = readline.createInterface({

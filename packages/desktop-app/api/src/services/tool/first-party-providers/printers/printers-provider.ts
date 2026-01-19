@@ -1,12 +1,12 @@
 import { CallToolResult, getToolSchema } from '@aglit-ai/types';
 import { singleton } from 'tsyringe';
 
-import {
-  ProviderTool,
-  ToolExecutionContext,
-  deriveProviderMetadata,
-} from '../../tool-provider-types';
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
+import {
+    ProviderTool,
+    ToolExecutionContext,
+    deriveProviderMetadata,
+} from '../../tool-provider-types';
 import { PrintersTool } from './tools/printers-tool';
 
 @singleton()
@@ -52,7 +52,7 @@ export class PrintersProvider implements FirstPartyToolProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
-        autoExecute: spec?.autoExecute,
+        isReadOnly: spec?.isReadOnly,
         inputSchema: (spec?.inputSchema ?? null) as any,
         outputSchema: (spec?.outputSchema ?? null) as any,
       };

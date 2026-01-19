@@ -31,7 +31,7 @@ export interface MCPTool {
   security?: Record<string, unknown>;
   isDefault?: boolean;
   requiresAuth?: boolean;
-  autoExecute?: boolean | string[];
+  isReadOnly?: boolean | string[];
   sampleUtterances?: string[];
   examplePhrases?: Array<string | { phrase: string; description?: string }>;
 }

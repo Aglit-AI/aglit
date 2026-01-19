@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { PathManager } from '../../../../../utils/path-manager';
+import { getPythonEnv } from '../../../../../utils/python-env';
 import { setTimeout as delay } from 'timers/promises';
 import { execFile } from 'child_process';
 import {
@@ -15,7 +16,7 @@ import {
 } from './kokoro-mlx-bridge';
 
 function getVenvDir(): string {
-  return path.join(PathManager.getAppInstallationPath(), 'python-venvs', 'kokoro-tts');
+  return path.join(PathManager.getPythonVenvsPath(), 'kokoro-tts');
 }
 function getVenvPython(): string {
   return path.join(getVenvDir(), 'bin', 'python3');
@@ -175,6 +176,9 @@ function resolveKokoroServerPath(): string {
   // Try PathManager.getAppInstallationPath() for packaged app
   try {
     const appPath = PathManager.getAppInstallationPath();
+    candidates.push(
+      path.join(appPath, 'app.asar.unpacked/dist-electron/desktop-app/scripts/kokoro_server.py')
+    );
     candidates.push(path.join(appPath, 'api/scripts/kokoro_server.py'));
     candidates.push(path.join(appPath, 'scripts/kokoro_server.py'));
   } catch {
@@ -395,7 +399,7 @@ class KokoroServer {
 
     return new Promise((resolve, reject) => {
       const env = {
-        ...process.env,
+        ...getPythonEnv(),
         KOKORO_MODEL_DIR: getModelDir(),
       };
 
@@ -1601,6 +1605,7 @@ function runCommand(command: string, args: string[], timeoutMs = 30000): Promise
   return new Promise(resolve => {
     const proc = spawn(command, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: getPythonEnv(),
     });
 
     let stdout = '';
@@ -1876,7 +1881,7 @@ print('OK')
 
     const proc = spawn(getVenvPython(), ['-c', pythonScript], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: process.env,
+      env: getPythonEnv(),
     });
 
     let stdout = '';
@@ -2120,7 +2125,7 @@ for i in range(0, len(data), chunk_size):
 
     const proc = spawn(getVenvPython(), ['-c', pythonScript], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: process.env,
+      env: getPythonEnv(),
     });
 
     let stderr = '';

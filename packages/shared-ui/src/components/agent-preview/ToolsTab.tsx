@@ -2,16 +2,16 @@
  * Tools tab component for displaying agent tools.
  * Ported verbatim from packages/web-app/src/pages/AgentPage.tsx
  */
-import { useState } from 'react';
 import {
-  FileText,
-  Globe,
-  Monitor,
-  Bot,
-  Paperclip,
-  Terminal,
-  Wrench,
+    Bot,
+    FileText,
+    Globe,
+    Monitor,
+    Paperclip,
+    Terminal,
+    Wrench,
 } from 'lucide-react';
+import { useState } from 'react';
 import { isBuiltInTool, parseToolId, TOOL_CATEGORY_COLORS, TOOLS_PER_PAGE } from '../../utils/tool-utils';
 
 function getSpecialSystemIcon(toolId: string): React.ReactNode | null {
@@ -76,7 +76,7 @@ export interface ToolsTabProps {
   /** Tool execution counts (toolId -> count) - for session dialogs */
   executionCounts?: Record<string, number>;
   /** Tool IDs that auto-execute without approval */
-  autoExecuteToolIds?: string[];
+  isReadOnlyToolIds?: string[];
 }
 
 export function ToolsTab({
@@ -85,10 +85,10 @@ export function ToolsTab({
   onToolClick,
   className = '',
   executionCounts,
-  autoExecuteToolIds,
+  isReadOnlyToolIds,
 }: ToolsTabProps) {
   // Create a Set for O(1) lookup of auto-execute tool IDs
-  const autoExecuteSet = autoExecuteToolIds ? new Set(autoExecuteToolIds) : null;
+  const isReadOnlySet = isReadOnlyToolIds ? new Set(isReadOnlyToolIds) : null;
   const [toolsPage, setToolsPage] = useState(0);
 
   return (
@@ -107,9 +107,9 @@ export function ToolsTab({
                 const { displayName, category } = parseToolId(toolId);
                 const isBuiltin = isBuiltInTool(toolId);
                 const count = executionCounts?.[toolId];
-                // When autoExecuteSet is provided, show approval status
-                const showApprovalBadge = autoExecuteSet !== null;
-                const isAutoExecute = autoExecuteSet?.has(toolId) ?? false;
+                // When isReadOnlySet is provided, show approval status
+                const showApprovalBadge = isReadOnlySet !== null;
+                const isAutoExecute = isReadOnlySet?.has(toolId) ?? false;
                 const specialIcon = getSpecialSystemIcon(toolId);
                 return (
                   <div

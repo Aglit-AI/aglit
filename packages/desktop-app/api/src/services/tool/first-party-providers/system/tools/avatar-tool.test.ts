@@ -81,15 +81,15 @@ describe('AvatarTool', () => {
     });
 
     it('should auto-execute spawn_object', () => {
-      expect(tool.autoExecute).toContain('spawn_object');
+      expect(tool.isReadOnly).toContain('spawn_object');
     });
 
     it('should auto-execute test_avatar', () => {
-      expect(tool.autoExecute).toContain('test_avatar');
+      expect(tool.isReadOnly).toContain('test_avatar');
     });
 
     it('should auto-execute list_avatars', () => {
-      expect(tool.autoExecute).toContain('list_avatars');
+      expect(tool.isReadOnly).toContain('list_avatars');
     });
   });
 

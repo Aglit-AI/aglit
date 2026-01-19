@@ -1,27 +1,27 @@
 import {
-  CallToolResult,
-  getToolSchema,
-  ManualSetupConfig,
-  SetupContext,
-  SetupResult,
-  SetupStatus,
-  ToolExecutionOptions,
+    CallToolResult,
+    getToolSchema,
+    ManualSetupConfig,
+    SetupContext,
+    SetupResult,
+    SetupStatus,
+    ToolExecutionOptions,
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
-import { updateSessionProfiles } from '../../../chat/chat-history-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
+import { updateSessionProfiles } from '../../../chat/chat-history-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { SessionManager } from '../../../core/session-manager';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import {
-  ProviderTool,
-  ToolExecutionContext,
-  deriveProviderMetadata,
+    deriveProviderMetadata,
+    ProviderTool,
+    ToolExecutionContext,
 } from '../../tool-provider-types';
+import { GlobalToolLock } from '../desktop/utils/app-focus-lock';
 import { BrowserActionTool } from './tools/browser-action';
 import { BrowserSessionTool } from './tools/browser-session';
-import { GlobalToolLock } from '../desktop/utils/app-focus-lock';
 
 @singleton()
 export class BrowserProvider {
@@ -467,7 +467,7 @@ export class BrowserProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
-        autoExecute: spec?.autoExecute,
+        isReadOnly: spec?.isReadOnly,
         inputSchema: tool.inputSchema as any,
         browserStreamLabel: (tool as any).browserStreamLabel,
       };

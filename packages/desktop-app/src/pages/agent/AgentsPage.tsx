@@ -50,7 +50,7 @@ import {
   TabConfig,
 } from '../../components/layouts';
 import { EVALUATION_TOOL_IDS } from '../../constants/evaluation-tools';
-import { p1_agentTools } from '../../generated/tool-client';
+import { systemTools } from '../../generated/tool-client';
 import {
   agentKeys,
   deleteAgentMemories as deleteAgentMemoriesApi,
@@ -3737,7 +3737,7 @@ export function AgentsPage() {
                   if (!current) return;
                   try {
                     // Use the agent tool in clone mode
-                    const result = await p1_agentTools.agent(
+                    const result = await systemTools.agent(
                       { action: 'clone', cloneFrom: current.id },
                       'Cloning agent from Agents page UI',
                       { agentId: ROOT_AGENT_ID, userInitiated: true }

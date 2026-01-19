@@ -3381,10 +3381,20 @@ async function initializeServices() {
         remoteAccessSvc.setMainExpressApp();
 
         // CSP middleware with wildcard for *.aglit.ai domains
+        // IMPORTANT: Keep in sync with index.html meta CSP - browsers enforce the intersection of both
         expressApp.use((req: any, res: any, next: any) => {
           const csp =
-            "default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: file: http://localhost:* aglit-ai:; media-src 'self' data: blob: http://localhost:* https: file: aglit-ai:; connect-src 'self' http://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+            "default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* ws://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
           res.setHeader('Content-Security-Policy', csp);
+
+          // DEBUG: Log CSP for HTML requests to help diagnose VRM loading issues
+          if (req.path === '/' || req.path.endsWith('.html')) {
+            const hasBlobInConnectSrc = csp.includes("connect-src 'self' blob:");
+            console.log(
+              `🔒 [CSP] ${req.path} - blob in connect-src: ${hasBlobInConnectSrc}`
+            );
+          }
+
           if (DEBUG_LOGS) {
             console.log('✅ [CSP] Applied CSP with *.aglit.ai wildcard for form-action');
           }
@@ -4258,6 +4268,27 @@ async function initializeServices() {
         // Always serve static files - needed for published chat pages even in dev mode
         const distDir = path.join(__dirname, '../../../dist');
         console.log(`📁 [STATIC] Serving static assets from: ${distDir}`);
+
+        // In packaged app, serve from the unpacked directory FIRST for large binary files (VRM, FBX models)
+        // These are extracted via asarUnpack in electron-builder config to avoid streaming issues with asar
+        // The unpacked middleware must come first so it takes precedence for files that exist in both locations
+        if (app?.isPackaged && distDir.includes('.asar')) {
+          const unpackedDistDir = distDir.replace('.asar', '.asar.unpacked');
+          console.log(`📁 [STATIC] Serving unpacked assets (priority) from: ${unpackedDistDir}`);
+          expressApp.use(
+            '/',
+            express.static(unpackedDistDir, {
+              maxAge: '1h',
+              setHeaders: (res: any) => {
+                res.set('Access-Control-Allow-Origin', '*');
+                res.set('Access-Control-Allow-Methods', 'GET');
+                res.set('Access-Control-Allow-Headers', 'Content-Type');
+              },
+            })
+          );
+        }
+
+        // Serve from the main dist directory (inside asar for packaged app)
         expressApp.use(
           '/',
           express.static(distDir, {
@@ -4269,6 +4300,41 @@ async function initializeServices() {
             },
           })
         );
+
+        // SPA fallback - serve index.html for client-side routes
+        // This ensures React Router routes work in production when served by Express
+        // Note: Using {*splat} syntax for path-to-regexp v8+ compatibility ('*' alone is no longer valid)
+        expressApp.get('{*splat}', (req: any, res: any, next: any) => {
+          // Skip API routes and other server endpoints
+          if (
+            req.path.startsWith('/api/') ||
+            req.path.startsWith('/mcp/') ||
+            req.path.startsWith('/agents/') ||
+            req.path.startsWith('/chats/') ||
+            req.path.startsWith('/health') ||
+            req.path.startsWith('/users/') ||
+            req.path.startsWith('/models/') ||
+            req.path.startsWith('/proxy/') ||
+            req.path.startsWith('/system/') ||
+            req.path.startsWith('/domains/') ||
+            req.path.startsWith('/voice/') ||
+            req.path.startsWith('/tools/')
+          ) {
+            return next();
+          }
+          // Skip .html file requests - let express.static serve them directly
+          // This ensures interactive-learning.html, session-overlay.html, etc. are served correctly
+          if (req.path.endsWith('.html')) {
+            return next();
+          }
+          const indexPath = path.join(distDir, 'index.html');
+          if (fs.existsSync(indexPath)) {
+            console.log(`📄 [SPA] Serving index.html for client route: ${req.path}`);
+            res.sendFile(indexPath);
+          } else {
+            next();
+          }
+        });
 
         // Start the Express server
         let port = Number.parseInt(process.env.SERVER_PORT || `${DEFAULT_SERVER_PORT}`, 10);

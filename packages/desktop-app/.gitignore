@@ -1,3 +1,5 @@
 
 # Bundled Python venvs (built during release)
 resources/python-venvs/*.tar.gz
+resources/python-venvs/*.hash
+python-standalone-packaged

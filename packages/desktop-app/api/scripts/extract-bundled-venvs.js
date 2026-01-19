@@ -27,14 +27,115 @@ function getAppInstallationPath() {
 }
 
 /**
- * Get the path where venvs should be extracted to
+ * Get the user data path (where extracted venvs should live)
+ * This is writable and persists across app updates.
+ */
+function getUserDataPath() {
+  const os = require('os');
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    return override.startsWith('~/')
+      ? path.join(os.homedir(), override.slice(2))
+      : override;
+  }
+  // Determine if we're in dev mode
+  const isDevMode = process.env.NODE_ENV === 'development' ||
+    (process.resourcesPath && process.resourcesPath.includes('node_modules'));
+  const appName = isDevMode ? 'Aglit AI (Dev)' : 'Aglit AI';
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', appName);
+  } else if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, appName);
+  }
+  return path.join(os.homedir(), '.config', appName);
+}
+
+/**
+ * Get the path where venvs should be extracted to.
+ * In production, this is the user data directory (writable, persists across updates).
+ * In development, this is the desktop-app package root.
  */
 function getVenvDestPath() {
+  const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
+  if (isPackaged) {
+    // Production: extract to user data directory (writable)
+    return path.join(getUserDataPath(), 'python-venvs');
+  }
+  // Development: use package root
   return path.join(getAppInstallationPath(), 'python-venvs');
 }
 
 function log(msg) {
   console.log(`[extract-venvs] ${msg}`);
+}
+
+/**
+ * Get the path to the bundled Python standalone in the app bundle.
+ * This is where python-standalone lives regardless of where venvs are extracted.
+ */
+function getBundledPythonPath() {
+  const appPath = getAppInstallationPath();
+  return path.join(appPath, 'python-standalone', 'python', 'bin', 'python3.11');
+}
+
+/**
+ * Fix Python symlinks in a venv to point to the bundled Python in the app bundle.
+ * After extraction to user data, the relative symlinks won't work, so we need
+ * to relink them to the absolute path of python-standalone in the app bundle.
+ */
+function fixPythonSymlinks(venvPath) {
+  const binDir = path.join(venvPath, 'bin');
+  if (!fs.existsSync(binDir)) {
+    return false;
+  }
+
+  const bundledPython = getBundledPythonPath();
+  if (!fs.existsSync(bundledPython)) {
+    log(`⚠️  Bundled Python not found at ${bundledPython}`);
+    return false;
+  }
+
+  // Python symlinks to fix: python, python3, python3.11
+  const pythonLinks = ['python', 'python3', 'python3.11'];
+
+  for (const linkName of pythonLinks) {
+    const linkPath = path.join(binDir, linkName);
+    try {
+      const stats = fs.lstatSync(linkPath);
+      if (stats.isSymbolicLink()) {
+        // Remove old symlink and create new one pointing to bundled Python
+        fs.unlinkSync(linkPath);
+        fs.symlinkSync(bundledPython, linkPath);
+      }
+    } catch {
+      // Link doesn't exist, skip
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Check if a venv's python symlink points to our bundled Python.
+ * In production, this should be an absolute path to the app bundle.
+ * In dev, this can be a relative path.
+ */
+function isUsingBundledPython(pythonPath, destDir) {
+  try {
+    const stats = fs.lstatSync(pythonPath);
+    if (!stats.isSymbolicLink()) {
+      return false;
+    }
+    const target = fs.readlinkSync(pythonPath);
+    const bundledPython = getBundledPythonPath();
+
+    // Accept either absolute path to bundled Python or relative path (dev mode)
+    const correctRelativePath = '../../../python-standalone/python/bin/python3.11';
+    return target === bundledPython || target === correctRelativePath;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -45,16 +146,22 @@ async function extractVenvAsync(archivePath, destDir, venvName) {
   const venvPath = path.join(destDir, venvName);
   const pythonPath = path.join(venvPath, 'bin', 'python3');
 
-  // Skip if already extracted and valid (quick sync check is OK)
+  // Skip if already extracted and valid with bundled Python
   if (fs.existsSync(pythonPath)) {
-    const result = spawnSync(pythonPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
-    if (result.status === 0) {
-      // Already extracted, no need to log
-      return { extracted: false, skipped: true };
+    // Check if symlink points to bundled Python (not system Python)
+    if (!isUsingBundledPython(pythonPath, destDir)) {
+      log(`⚠️  ${venvName} uses system Python, re-extracting with bundled Python...`);
+      fs.rmSync(venvPath, { recursive: true, force: true });
+    } else {
+      const result = spawnSync(pythonPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
+      if (result.status === 0) {
+        // Already extracted and using bundled Python
+        return { extracted: false, skipped: true };
+      }
+      // Invalid venv, remove and re-extract
+      log(`⚠️  ${venvName} invalid, re-extracting...`);
+      fs.rmSync(venvPath, { recursive: true, force: true });
     }
-    // Invalid venv, remove and re-extract
-    log(`⚠️  ${venvName} invalid, re-extracting...`);
-    fs.rmSync(venvPath, { recursive: true, force: true });
   }
 
   log(`📦 Extracting ${venvName}...`);
@@ -83,6 +190,18 @@ async function extractVenvAsync(archivePath, destDir, venvName) {
         log(`❌ ${venvName} extracted but Python not found at ${pythonPath}`);
         resolve({ extracted: false, skipped: false, failed: true });
         return;
+      }
+
+      // Fix Python symlinks to point to bundled Python in app bundle
+      // This is necessary because venvs are extracted to user data but
+      // python-standalone remains in the app bundle
+      const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
+      if (isPackaged) {
+        if (fixPythonSymlinks(venvPath)) {
+          log(`🔗 ${venvName} symlinks fixed to use bundled Python`);
+        } else {
+          log(`⚠️  ${venvName} symlink fix failed - STT/TTS may not work`);
+        }
       }
 
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);

@@ -20,6 +20,7 @@ import {
 } from '../../../utils/providerSettings';
 import { stripPastedTags } from '../PastedContentInput';
 import type { VoiceControls } from './ChatSessionSettingsDialog';
+import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 
 export interface SessionConfigSummary {
   /** Display label for the provider (e.g., "Google", "Anthropic") */
@@ -110,6 +111,32 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   const handleAutoApproveChange = (nextValue: boolean) => {
     onAutoApproveChange(nextValue);
   };
+
+  const toolApprovalMode = useProviderSettingsStore(state => state.toolApprovalMode);
+  const setToolApprovalMode = useProviderSettingsStore(state => state.setToolApprovalMode);
+
+  const approvalModeValue = useMemo(() => {
+    if (autoApproveTools) {
+      return 'approve-all';
+    }
+    return toolApprovalMode === 'all' ? 'manual' : 'read_only';
+  }, [autoApproveTools, toolApprovalMode]);
+
+  const handleApprovalModeChange = useCallback(
+    (value: string) => {
+      if (value === 'approve-all') {
+        handleAutoApproveChange(true);
+        return;
+      }
+      handleAutoApproveChange(false);
+      if (value === 'manual') {
+        void setToolApprovalMode('all');
+        return;
+      }
+      void setToolApprovalMode('read_only');
+    },
+    [handleAutoApproveChange, setToolApprovalMode]
+  );
 
   const handleTtsVolumeChange = (value: number) => {
     const clamped = Math.min(1, Math.max(0, value));
@@ -409,8 +436,8 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             {t('common.sessionSettings.approvalMode')}
           </span>
           <select
-            value={autoApproveTools ? 'approve-all' : 'per-tool'}
-            onChange={e => handleAutoApproveChange(e.target.value === 'approve-all')}
+            value={approvalModeValue}
+            onChange={e => handleApprovalModeChange(e.target.value)}
             className={`appearance-none rounded-md border px-2.5 py-1 text-[11px] sm:text-xs font-medium transition focus:outline-none focus:ring-1 ${
               autoApproveTools
                 ? 'border-sky-500/50 bg-slate-800 text-slate-100 focus:ring-sky-500/50'
@@ -420,8 +447,11 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             <option value="approve-all" className="text-slate-900">
               {t('common.sessionSettings.approveAll')}
             </option>
-            <option value="per-tool" className="text-slate-900">
+            <option value="read_only" className="text-slate-900">
               {t('common.sessionSettings.perToolConfig')}
+            </option>
+            <option value="manual" className="text-slate-900">
+              {t('common.sessionSettings.manual')}
             </option>
           </select>
         </div>

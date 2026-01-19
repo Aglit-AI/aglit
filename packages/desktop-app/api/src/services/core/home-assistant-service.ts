@@ -5,6 +5,7 @@ import path from 'path';
 import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
+import { getPythonEnv } from '../../utils/python-env';
 import { SmartHomeCredentialStore } from './smart-home-credential-store';
 
 const DEFAULT_HOST = '127.0.0.1';
@@ -75,7 +76,7 @@ export class HomeAssistantService {
 
         this.process = spawn(command, args, {
           env: {
-            ...process.env,
+            ...getPythonEnv(),
             PYTHONUNBUFFERED: '1',
             HASS_HTTP_HOST: host,
           },
@@ -202,6 +203,7 @@ export class HomeAssistantService {
     // Verify homeassistant is installed
     const importResult = spawnSync(venvPython, ['-c', 'import homeassistant'], {
       stdio: 'ignore',
+      env: getPythonEnv(),
     });
     if (importResult.status !== 0) {
       throw new Error(
@@ -263,7 +265,7 @@ export class HomeAssistantService {
 
     const result = spawnSync(venvPython, [scriptPath], {
       env: {
-        ...process.env,
+        ...getPythonEnv(),
         AGLIT_HA_CONFIG_DIR: this.getConfigDir(),
         PYTHONUNBUFFERED: '1',
       },
@@ -471,7 +473,7 @@ export class HomeAssistantService {
   }
 
   private getVenvDir(): string {
-    return path.join(PathManager.getAppInstallationPath(), 'python-venvs', VENV_NAME);
+    return path.join(PathManager.getPythonVenvsPath(), VENV_NAME);
   }
 
   private getVenvPython(): string {

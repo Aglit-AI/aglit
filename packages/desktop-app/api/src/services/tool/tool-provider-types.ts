@@ -25,7 +25,7 @@ export type ProviderTool = MCPTool & {
   outputSchema?: ExtendedJSONSchema;
   browserStreamLabel?: string;
   requiresAuth?: boolean;
-  autoExecute?: boolean | string[];
+  isReadOnly?: boolean | string[];
   maxTimeout?: number;
   defaultTimeout?: number;
   validateArgs?: (args: Record<string, any>) => void;

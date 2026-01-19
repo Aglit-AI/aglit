@@ -172,13 +172,13 @@ export function useToolSummary({
 
     const buildOperationSummaries = (
       operations: Array<{ name: string; label: string; description?: string }>,
-      autoExecuteSetting: boolean | string[] | undefined
+      isReadOnlySetting: boolean | string[] | undefined
     ) =>
       operations.map(operation => ({
         ...operation,
-        autoExecute:
-          autoExecuteSetting === true ||
-          (Array.isArray(autoExecuteSetting) && autoExecuteSetting.includes(operation.name)),
+        isReadOnly:
+          isReadOnlySetting === true ||
+          (Array.isArray(isReadOnlySetting) && isReadOnlySetting.includes(operation.name)),
       }));
 
     return toolList.map(id => {
@@ -198,10 +198,10 @@ export function useToolSummary({
         resolveToolIcon(toolId, availableMeta as any);
       const count = executionMeta?.count ?? 0;
 
-      const autoExecuteSetting = availableMeta?.autoExecute;
-      const autoExecute =
-        autoExecuteSetting === true ||
-        (Array.isArray(autoExecuteSetting) && autoExecuteSetting.length > 0);
+      const isReadOnlySetting = availableMeta?.isReadOnly;
+      const isReadOnly =
+        isReadOnlySetting === true ||
+        (Array.isArray(isReadOnlySetting) && isReadOnlySetting.length > 0);
       const operations = extractOperationMeta(
         normalizeSchema(availableMeta?.inputSchema) ?? normalizeSchema(schema?.inputSchema)
       );
@@ -213,7 +213,7 @@ export function useToolSummary({
               name,
               label: observedOperations.get(name)?.label ?? name.replace(/_/g, ' '),
             })),
-        autoExecuteSetting
+        isReadOnlySetting
       ).map(operation => ({
         ...operation,
         count: observedOperations.get(operation.name)?.count ?? 0,
@@ -223,7 +223,7 @@ export function useToolSummary({
         displayName,
         icon: icon ?? null,
         count,
-        autoExecute,
+        isReadOnly,
         operations: operationSummaries,
       };
     });

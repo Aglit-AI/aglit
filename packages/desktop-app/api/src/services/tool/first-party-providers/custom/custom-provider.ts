@@ -8,14 +8,14 @@ import { CallToolResult, getToolSchema } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
-import {
-  ProviderTool,
-  ToolExecutionContext,
-  deriveProviderMetadata,
-} from '../../tool-provider-types';
 import { LocalToolsProviderService } from '../../local-tools-provider-service';
 import { ToolMetricsService } from '../../tool-metrics-service';
-import { CustomTool, CUSTOM_TOOL_ID } from './custom-tool';
+import {
+    ProviderTool,
+    ToolExecutionContext,
+    deriveProviderMetadata,
+} from '../../tool-provider-types';
+import { CUSTOM_TOOL_ID, CustomTool } from './custom-tool';
 
 /**
  * Custom Provider - Provides unified access to all custom tools
@@ -67,7 +67,7 @@ export class CustomProvider implements FirstPartyToolProvider {
         providerType,
         providerName,
         requiresAuth: this.requiresAuth,
-        autoExecute: spec?.autoExecute,
+        isReadOnly: spec?.isReadOnly,
         inputSchema: (spec?.inputSchema ?? tool.inputSchema) as any,
         outputSchema: (spec?.outputSchema ?? tool.outputSchema) as any,
       };

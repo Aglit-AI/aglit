@@ -19,7 +19,7 @@ export interface CustomToolRecord {
     inputSchema: Record<string, unknown>;
     outputSchema: Record<string, unknown>;
     type: 'script' | 'actions';
-    autoExecute?: boolean | string[];
+    isReadOnly?: boolean | string[];
   };
   createdAt: string;
   updatedAt: string;
@@ -89,7 +89,7 @@ export const GET_SATOSHI_TRANSACTIONS_TOOL: CustomToolRecord = {
       },
     },
     type: 'script',
-    autoExecute: true,
+    isReadOnly: true,
   },
   createdAt: '2024-01-01T00:00:00.000Z',
   updatedAt: '2024-01-01T00:00:00.000Z',

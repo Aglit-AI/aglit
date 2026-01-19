@@ -295,7 +295,7 @@ export function ToolConfigureDialog({
       typeof toolContext.requires_approval === 'boolean'
         ? toolContext.requires_approval
         : undefined;
-    let normalizedAutoExecute: boolean | string[] | undefined = toolContext.autoExecute as
+    let normalizedAutoExecute: boolean | string[] | undefined = toolContext.isReadOnly as
       | boolean
       | string[]
       | undefined;
@@ -337,12 +337,12 @@ export function ToolConfigureDialog({
       ? deepClone(toolContext.toolMetadata)
       : undefined;
 
-    const autoExecuteSetting = normalizedAutoExecute ?? toolContext.autoExecute;
+    const isReadOnlySetting = normalizedAutoExecute ?? toolContext.isReadOnly;
     const initialAutoExecute =
-      typeof autoExecuteSetting === 'boolean'
-        ? autoExecuteSetting
-        : Array.isArray(autoExecuteSetting)
-          ? autoExecuteSetting.length > 0
+      typeof isReadOnlySetting === 'boolean'
+        ? isReadOnlySetting
+        : Array.isArray(isReadOnlySetting)
+          ? isReadOnlySetting.length > 0
           : !approvalFlag;
 
     // Extract description overrides from metadata
@@ -364,7 +364,7 @@ export function ToolConfigureDialog({
 
     setLocalToolContext({
       customDescription: toolContext.customDescription || '',
-      autoExecute: autoExecuteSetting ?? initialAutoExecute,
+      isReadOnly: isReadOnlySetting ?? initialAutoExecute,
       toolMetadata: metadataSource,
       fixedInputs: toolContext.fixedInputs || {},
       tags: Array.isArray(toolContext.tags) ? [...toolContext.tags] : [],
@@ -559,12 +559,12 @@ export function ToolConfigureDialog({
         if (actionOptions.length > 0) {
           return {
             ...context,
-            autoExecute: next ? [] : actionOptions.map(option => option.name),
+            isReadOnly: next ? [] : actionOptions.map(option => option.name),
           };
         }
         return {
           ...context,
-          autoExecute: !next,
+          isReadOnly: !next,
         };
       });
       if (!next) {
@@ -578,9 +578,9 @@ export function ToolConfigureDialog({
   const handleActionAutoExecuteToggle = useCallback(
     (actionName: string) => {
       setLocalToolContext(context => {
-        const current = Array.isArray(context.autoExecute)
-          ? new Set(context.autoExecute)
-          : context.autoExecute === true
+        const current = Array.isArray(context.isReadOnly)
+          ? new Set(context.isReadOnly)
+          : context.isReadOnly === true
             ? new Set(actionOptions.map(option => option.name))
             : new Set<string>();
         if (current.has(actionName)) {
@@ -592,7 +592,7 @@ export function ToolConfigureDialog({
         setApprovalRequired(nextList.length !== actionOptions.length);
         return {
           ...context,
-          autoExecute: nextList,
+          isReadOnly: nextList,
         };
       });
     },
@@ -612,18 +612,18 @@ export function ToolConfigureDialog({
     setReasonText(reasonText.trim() || 'This tool needs approval because…');
   }, [approvalRequired, reasonRequired, reasonText]);
 
-  const autoExecuteActions = useMemo(() => {
+  const isReadOnlyActions = useMemo(() => {
     if (actionOptions.length === 0) {
       return new Set<string>();
     }
-    if (Array.isArray(localToolContext.autoExecute)) {
-      return new Set(localToolContext.autoExecute);
+    if (Array.isArray(localToolContext.isReadOnly)) {
+      return new Set(localToolContext.isReadOnly);
     }
-    if (localToolContext.autoExecute === true) {
+    if (localToolContext.isReadOnly === true) {
       return new Set(actionOptions.map(option => option.name));
     }
     return new Set<string>();
-  }, [actionOptions, localToolContext.autoExecute]);
+  }, [actionOptions, localToolContext.isReadOnly]);
 
   const renderSchemaTab = () => (
     <div className="space-y-6">
@@ -1059,7 +1059,7 @@ export function ToolConfigureDialog({
             </div>
             <div className="mt-4 grid gap-2">
               {actionOptions.map(option => {
-                const requiresApproval = !autoExecuteActions.has(option.name);
+                const requiresApproval = !isReadOnlyActions.has(option.name);
                 return (
                   <label
                     key={option.name}
@@ -1210,11 +1210,11 @@ export function ToolConfigureDialog({
       delete nextContext.spokenOverview;
     }
 
-    const currentAutoExecute = localToolContext.autoExecute;
+    const currentAutoExecute = localToolContext.isReadOnly;
     if (Array.isArray(currentAutoExecute)) {
-      nextContext.autoExecute = currentAutoExecute;
+      nextContext.isReadOnly = currentAutoExecute;
     } else {
-      nextContext.autoExecute = !approvalRequired;
+      nextContext.isReadOnly = !approvalRequired;
     }
 
     if (approvalRequired) {
