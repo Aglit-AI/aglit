@@ -140,6 +140,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
     endedSessions: {},
 
     isActive: (sessionId: string) => {
+      if (get().endedSessions[sessionId]) {
+        return false;
+      }
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
       if (localSession) {
@@ -253,7 +256,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           const isLocalRecent =
             localEntry.lastActivity && Date.now() - localEntry.lastActivity < 30000;
           const isLocalActive = localEntry.status === 'active' || localEntry.isStreaming;
-          const isSseNotActive = !sseEntry || (sseEntry.status !== 'active' && !sseEntry.isStreaming);
+          const isSseNotActive =
+            !sseEntry || (sseEntry.status !== 'active' && !sseEntry.isStreaming);
 
           if (isLocalActive && isSseNotActive && isLocalRecent && !nextEnded[sessionId]) {
             mergedActiveSessions[sessionId] = localEntry;

@@ -150,7 +150,10 @@ const GIT_DANGEROUS_FLAGS: Record<string, RegExp[]> = {
 const DANGEROUS_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /\$\(/, reason: 'Command substitution $() not allowed' },
   { pattern: /`[^`]*`/, reason: 'Command substitution with backticks not allowed' },
-  { pattern: /(?:^|[^|])\s*>\s*/, reason: 'Output redirection (>) not allowed' },
+  // Allow stderr redirection to /dev/null (2>/dev/null, 2>&1>/dev/null)
+  // but block stdout redirection (>, 1>) to files
+  { pattern: /(?<![12&])\s*>\s*(?!\/dev\/null|&)/, reason: 'Output redirection (>) not allowed' },
+  { pattern: /1\s*>\s*(?!\/dev\/null|&)/, reason: 'Output redirection (1>) not allowed' },
   { pattern: />>/, reason: 'Append redirection (>>) not allowed' },
   { pattern: /&&/, reason: 'Command chaining (&&) not allowed. Use separate query calls.' },
   { pattern: /\|\|/, reason: 'Command chaining (||) not allowed. Use separate query calls.' },
@@ -334,11 +337,15 @@ The command was rejected because it is not a safe read-only operation.
 - Pipes between read-only commands are allowed
 
 **Not allowed:**
-- Output redirection (>, >>)
+- Output redirection to files (>, 1>, >>)
 - Command chaining (&&, ||, ;)
 - Command substitution ($(), \`\`)
 - Commands that modify files (rm, mv, cp, mkdir, touch, etc.)
 - git commands that modify state (push, commit, add, checkout, etc.)
+
+**Allowed redirections:**
+- Stderr to /dev/null: \`2>/dev/null\`
+- Stderr to stdout: \`2>&1\`
 
 Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`,
             },

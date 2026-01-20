@@ -2767,6 +2767,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const sessionEnded = useSessionStreamingStore(state =>
     sessionStatusKey ? Boolean(state.endedSessions[sessionStatusKey]) : false
   );
+  // Check for pending approval in the SSE store as a fallback
+  const storeHasPendingApproval = useSessionStreamingStore(state =>
+    sessionStatusKey ? Boolean(state.activeSessions[sessionStatusKey]?.hasPendingApproval) : false
+  );
 
   useEffect(() => {
     if (!timelineContainerRef.current) {
@@ -3273,8 +3277,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isOpen, windowed]);
 
-  // Stop button: show when session is active or loading
-  const stopAvailable = !sessionEnded && (isChatActive || loading || Boolean(pendingToolApproval));
+  // Stop button: show when session is active, loading, or has pending tool approval
+  // Use both controller pendingToolApproval and store hasPendingApproval for redundancy
+  const stopAvailable =
+    !sessionEnded &&
+    (isChatActive || loading || Boolean(pendingToolApproval) || storeHasPendingApproval);
 
   // Log sidebar visibility changes
   useEffect(() => {

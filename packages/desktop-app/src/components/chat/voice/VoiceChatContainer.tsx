@@ -29,6 +29,7 @@ import MarkdownRenderer from '../../MarkdownRenderer';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
+import { ThoughtBubble } from './ThoughtBubble';
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
 
 // Debug logging for voice mode state transitions
@@ -526,6 +527,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     sceneState,
     toolExecutionState,
     currentToolReason,
+    isAnyToolActive,
     setAnimation,
     setEmotion,
     restoreSceneState,
@@ -1482,6 +1484,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           onProgress={setLoadingProgress}
           onAnimationComplete={wrappedOnAnimationComplete}
         />
+
+        {/* Thought bubble - shows during tool execution as visual indicator */}
+        {isAnyToolActive && (
+          <ThoughtBubble text="..." position="top-left" isVisible={isAnyToolActive} />
+        )}
 
         {/* Live streams moved to ChatDialog for consistent overlay across voice/text modes */}
 

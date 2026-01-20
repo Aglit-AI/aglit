@@ -45,11 +45,11 @@ import {
   ConversationSearchResult,
   type CreateUserWithOAuthRequest,
   HOME_PAGE_COPY,
-  isValidChatModeParam,
   type Provider,
   type ProviderModelInfo,
   type RootAgentContextId,
   buildRootAgentSession,
+  isValidChatModeParam,
   providerDisplayLabel,
 } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types';
@@ -333,7 +333,6 @@ const APP_VERSION =
     ?.version ??
     '0.1.0');
 
-const AGLIT_LOGO_URI = process.env.EXPO_PUBLIC_LOGO_URI || 'https://aglit.ai/logo.png';
 const GOOGLE_OAUTH_REDIRECT_URI =
   process.env.EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI || 'https://app.aglit.ai/oauth/callback';
 const APPLE_OAUTH_REDIRECT_URI =
@@ -1088,7 +1087,7 @@ const LogoBadge = ({ variant = 'hero' }: { variant?: LogoBadgeVariant }) => (
     style={[styles.logoBadge, variant === 'hero' ? styles.logoBadgeHero : styles.logoBadgeTopBar]}
   >
     <Image
-      source={{ uri: AGLIT_LOGO_URI }}
+      source={require('./assets/icon-trimmed.png')}
       style={[
         styles.logoBadgeLogo,
         variant === 'hero' ? styles.logoBadgeLogoHero : styles.logoBadgeLogoTopBar,
@@ -1343,7 +1342,7 @@ export default function App(): React.JSX.Element {
             style={styles.loaderLogoBox}
           >
             <Image
-              source={{ uri: AGLIT_LOGO_URI }}
+              source={require('./assets/icon-trimmed.png')}
               style={styles.loaderLogo}
               resizeMode="contain"
             />
@@ -1484,9 +1483,7 @@ export default function App(): React.JSX.Element {
             <Text style={styles.biometricSubtitle}>
               Use Face ID or device passcode to continue.
             </Text>
-            {biometricError ? (
-              <Text style={styles.biometricError}>{biometricError}</Text>
-            ) : null}
+            {biometricError ? <Text style={styles.biometricError}>{biometricError}</Text> : null}
             <TouchableOpacity
               style={styles.biometricButton}
               onPress={() => void requestBiometricUnlock()}

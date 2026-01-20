@@ -41,8 +41,7 @@ function run(cmd, cmdArgs, options = {}) {
     env: {
       ...process.env,
       NODE_ENV: 'production',
-      SKIP_CODE_SIGNING: '1',
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false', // Disable signing auto-discovery
+      APPLE_SKIP_NOTARIZE: '1', // Sign but skip notarization for speed
       ...(forceRebuild ? { AGLIT_FORCE_REBUILD: '1' } : {}),
     },
     ...options,
@@ -60,7 +59,7 @@ function run(cmd, cmdArgs, options = {}) {
 async function main() {
   const totalStart = Date.now();
 
-  log('Starting quick bundle (no lint, no type-check, no signing)...\n');
+  log('Starting quick bundle (no lint, no type-check, no notarization)...\n');
 
   // Clean release dir
   if (fs.existsSync(RELEASE_DIR)) {

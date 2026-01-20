@@ -1501,6 +1501,7 @@ export function useChatDialogController({
         return;
       }
 
+      // Update local state
       setCurrentSession(prev => {
         if (!prev || prev.id !== targetSessionId) {
           return prev;
@@ -1535,6 +1536,37 @@ export function useChatDialogController({
           toolExecutions: nextExecutions,
         };
       });
+
+      // Also sync to cross-window store for overlay windows
+      // This ensures executing tools are visible in all windows
+      const storeState = useSessionConversationStore.getState();
+      const storeConvo = storeState.conversations[targetSessionId];
+      if (storeConvo) {
+        const existingExecutions = storeConvo.toolExecutions ?? [];
+        const index = existingExecutions.findIndex(exec => exec.id === executionId);
+        const previousRecord = index >= 0 ? existingExecutions[index] : undefined;
+        const nextRecord = updater(previousRecord);
+
+        if (nextRecord) {
+          const nextExecutions = [...existingExecutions];
+          if (index >= 0) {
+            nextExecutions[index] = nextRecord;
+          } else {
+            nextExecutions.push(nextRecord);
+          }
+          storeState.updateConversation(targetSessionId, {
+            ...storeConvo,
+            toolExecutions: nextExecutions,
+          });
+        } else if (index >= 0) {
+          const reducedExecutions = [...existingExecutions];
+          reducedExecutions.splice(index, 1);
+          storeState.updateConversation(targetSessionId, {
+            ...storeConvo,
+            toolExecutions: reducedExecutions,
+          });
+        }
+      }
     },
     []
   );
@@ -1597,6 +1629,14 @@ export function useChatDialogController({
   const forkHydratedRef = useRef(false);
   // Track which approval notifications have been shown to prevent duplicates
   const shownApprovalNotificationsRef = useRef<Set<string>>(new Set());
+  // Ref to store handleApproveTool for use in processStreamEvent without adding it to dependencies
+  const handleApproveToolRef = useRef<
+    | ((
+        toolExecutionId: string,
+        options?: { silent?: boolean; pendingApproval?: SessionPausedAction }
+      ) => Promise<void>)
+    | undefined
+  >(undefined);
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
   const processedEventCountsRef = useRef<Record<string, number>>({});
   const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
@@ -3425,6 +3465,9 @@ export function useChatDialogController({
     [agentId, currentSession?.id, info, pendingToolApproval, showError, storeSessionKey]
   );
 
+  // Keep ref updated for use in processStreamEvent (avoids adding to its dependencies)
+  handleApproveToolRef.current = handleApproveTool;
+
   const handleRejectTool = useCallback(
     async (
       toolExecutionId: string,
@@ -4121,10 +4164,19 @@ export function useChatDialogController({
         if (sessionEndedRef.current) {
           sessionEndedRef.current = false;
         }
-        // Check if agent mode (autoApproveTools) is enabled - skip notifications if so
+        // Check if agent mode (autoApproveTools) is enabled - auto-approve non-manual tools
         const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
         if (isAgentModeEnabled && pausedAction.type !== 'manual') {
-          // Don't set pendingToolApproval or show notification - tool should auto-approve
+          // Auto-approve the tool since autopilot is enabled
+          // This handles race conditions where the backend started a tool before
+          // receiving the autopilot update, or when autopilot was enabled while
+          // a tool was already pending approval
+          if (handleApproveToolRef.current) {
+            void handleApproveToolRef.current(pausedAction.id, {
+              silent: true,
+              pendingApproval: pausedAction,
+            });
+          }
           return;
         }
 
@@ -5197,6 +5249,25 @@ export function useChatDialogController({
       return;
     }
 
+    // Check if session is still active - if ended, fall back to sending as follow-up
+    const storeState = useSessionStreamingStore.getState();
+    const isSessionEnded = Boolean(storeState.endedSessions[activeSessionId]);
+    const sessionEntry = storeState.activeSessions[activeSessionId];
+    const isSessionActive = sessionEntry?.status === 'active' && !isSessionEnded;
+
+    if (!isSessionActive) {
+      // Session has ended - fall back to sending as follow-up message
+      console.log(
+        '📤 [ChatDialog] Session ended, sending queued message as follow-up:',
+        activeSessionId
+      );
+      setMessage('');
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
+      });
+      return;
+    }
+
     setQueueSubmitting(true);
     try {
       // Use the p1_chat tool with queue_message action to queue message
@@ -5216,10 +5287,22 @@ export function useChatDialogController({
     } finally {
       setQueueSubmitting(false);
     }
-  }, [currentSession?.id, info, message, sessionId, sessionIdRef, setMessage, showError]);
+  }, [
+    agentId,
+    currentSession?.id,
+    handleStream,
+    info,
+    message,
+    resolvedAgent?.name,
+    sessionId,
+    sessionIdRef,
+    setMessage,
+    showError,
+  ]);
 
   // Queue a pending user message that will be injected into the next tool response as x_aglit_user_msg
   // Uses the same chat tool as handleQueueMessage for consistency
+  // Falls back to sending as follow-up if session has ended
   const handleQueuePendingMessage = useCallback(async () => {
     const trimmed = message.trim();
     if (!trimmed) {
@@ -5229,6 +5312,25 @@ export function useChatDialogController({
     const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
     if (!activeSessionId) {
       showError('No active session to queue message for.');
+      return;
+    }
+
+    // Check if session is still active - if ended, fall back to sending as follow-up
+    const storeState = useSessionStreamingStore.getState();
+    const isSessionEnded = Boolean(storeState.endedSessions[activeSessionId]);
+    const sessionEntry = storeState.activeSessions[activeSessionId];
+    const isSessionActive = sessionEntry?.status === 'active' && !isSessionEnded;
+
+    if (!isSessionActive) {
+      // Session has ended - fall back to sending as follow-up message
+      console.log(
+        '📤 [ChatDialog] Session ended, sending pending message as follow-up:',
+        activeSessionId
+      );
+      setMessage('');
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
+      });
       return;
     }
 
@@ -5246,7 +5348,18 @@ export function useChatDialogController({
       console.error('❌ [ChatDialog] Failed to queue pending message:', error);
       showError('Failed to queue message. Please try again.');
     }
-  }, [currentSession?.id, info, message, sessionId, sessionIdRef, setMessage, showError]);
+  }, [
+    agentId,
+    currentSession?.id,
+    handleStream,
+    info,
+    message,
+    resolvedAgent?.name,
+    sessionId,
+    sessionIdRef,
+    setMessage,
+    showError,
+  ]);
 
   useEffect(() => {
     if (!isOpen || !autoLaunch || autoLaunchTriggeredRef.current) {

@@ -215,6 +215,8 @@ export interface UseAvatarControllerResult {
   sceneState: SceneState;
   toolExecutionState: ToolExecutionAnimationState;
   currentToolReason: string | null;
+  /** Whether any tool is currently executing (for thought bubble display) */
+  isAnyToolActive: boolean;
   mimicRequest: MimicRequest | null;
   isMimicking: boolean;
   mimicFrameRef: React.RefObject<MotionFrame | null>;

@@ -4158,19 +4158,15 @@ class VoiceWebSocketService {
             console.log(
               '🎤 [VoiceWS:processWakeWordUtterance] Session already active, queueing message'
             );
-            // Get a random queued message phrase from agent config
-            const queuedPhrases = await this.getQueuedMessagePhrases(agentId);
-            const queuedPhrase = queuedPhrases[Math.floor(Math.random() * queuedPhrases.length)];
+            // Don't speak a generic filler phrase - let the LLM respond to the queued message
+            // via x_aglit_user_msg in the next tool response
 
-            // Send queued_message event to client for UI display
+            // Send queued_message event to client for UI display (without speaking)
             this.sendJson(session.ws, {
               type: 'queued_message',
-              text: queuedPhrase,
+              text: displayText, // Show what the user said, not a generic phrase
               timestamp: Date.now(),
             });
-
-            // Speak the queued message acknowledgment
-            void this.queueSpeech(chatSessionId, queuedPhrase);
 
             this.sendJson(session.ws, {
               type: 'warning',

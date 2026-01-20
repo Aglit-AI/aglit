@@ -3205,9 +3205,10 @@ async function initializeServices() {
         console.log('🔗 Starting Electron bridge server...');
 
         const { startElectronBridgeServer } = require('./electron-bridge-server');
+        // In dev mode (separate API), use 49219 to avoid conflict with prod (49119)
+        const devBridgePort = '49219';
         const bridgeServer = await startElectronBridgeServer({
-          // Use port 49119 by default to avoid conflict with Remote Access Server (49118)
-          port: Number.parseInt(process.env.ELECTRON_BRIDGE_PORT || '49119', 10),
+          port: Number.parseInt(process.env.ELECTRON_BRIDGE_PORT || devBridgePort, 10),
           host: '127.0.0.1',
           autoUpdaterService,
         });

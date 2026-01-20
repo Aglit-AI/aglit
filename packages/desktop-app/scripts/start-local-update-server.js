@@ -92,6 +92,16 @@ app.use(
 
 const server = http.createServer(app);
 
+server.on('error', err => {
+  if (err.code === 'EADDRINUSE') {
+    console.warn(`⚠️ Port ${port} already in use (likely prod app running).`);
+    console.warn('   Skipping local update feed server. This is fine for dev.');
+    // Exit cleanly so concurrently doesn't kill other processes
+    process.exit(0);
+  }
+  throw err;
+});
+
 server.listen(port, host, () => {
   console.log('🌐 Local update feed server running:');
   console.log(`   URL:  http://${host}:${port}`);

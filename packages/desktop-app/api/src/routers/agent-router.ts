@@ -3,8 +3,9 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import type { AgentFact, AgentShortcut, Provider } from '@aglit-ai/types';
+import type { AgentFact, AgentShortcut, Provider, SampleUtteranceConfig } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import {
   readAgentMemoriesWithMetadata,
   writeAgentMemories,
@@ -46,6 +47,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
   const warmSessionManager = container.resolve(WarmSessionManager);
   const systemSettingsService = container.resolve(SystemSettingsService);
+  const toolsProviderService = container.resolve(ToolsProviderService);
 
   const normalizeProvider = (provider: string | undefined): Provider | undefined => {
     if (!provider) return undefined;
@@ -219,15 +221,72 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       const { agentId } = req.params;
 
       // Fetch agent config, overall memories, app memories, and website memories in parallel
-      const [agentConfig, overallMemories, appMemories, websiteMemories] = await Promise.all([
-        agentManagementService.getAgent(agentId),
-        readAgentMemoriesWithMetadata(agentId),
-        getAllAppMemories(agentId),
-        getAllWebsiteMemories(agentId),
-      ]);
+      const [agentConfig, overallMemories, appMemories, websiteMemories, allTools] =
+        await Promise.all([
+          agentManagementService.getAgent(agentId),
+          readAgentMemoriesWithMetadata(agentId),
+          getAllAppMemories(agentId),
+          getAllWebsiteMemories(agentId),
+          toolsProviderService.getAllProviderTools(),
+        ]);
 
       if (!agentConfig) {
         return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      // Build a map of tool IDs to display names for quick lookup
+      const toolDisplayNameMap = new Map<string, string>();
+      for (const tool of allTools) {
+        const toolId = tool.id || tool.name || '';
+        if (toolId) {
+          toolDisplayNameMap.set(toolId, tool.displayName || tool.name || toolId);
+        }
+      }
+
+      // Extract tool shortcuts from toolIdToAgentSpecificToolContext
+      // These are sample utterances configured per-tool in the agent's tool context
+      interface ToolShortcut {
+        toolId: string;
+        toolName: string;
+        utterance: string;
+        fixedInputs?: Record<string, unknown>;
+        spokenOverview?: string;
+      }
+      const toolShortcuts: ToolShortcut[] = [];
+      const toolContexts = agentConfig.toolIdToAgentSpecificToolContext || {};
+
+      for (const [toolId, context] of Object.entries(toolContexts)) {
+        if (!context) continue;
+
+        const sampleUtterances = context.sampleUtterances as SampleUtteranceConfig[] | undefined;
+        if (!sampleUtterances || !Array.isArray(sampleUtterances)) continue;
+
+        const toolName = toolDisplayNameMap.get(toolId) || toolId;
+
+        for (const utterance of sampleUtterances) {
+          // Handle both string and object formats
+          const utteranceText =
+            typeof utterance === 'string' ? utterance : utterance.utterance || '';
+          if (!utteranceText) continue;
+
+          const shortcut: ToolShortcut = {
+            toolId,
+            toolName,
+            utterance: utteranceText,
+          };
+
+          // Include fixedInputs and spokenOverview if available
+          if (typeof utterance === 'object') {
+            if (utterance.fixedInputs) {
+              shortcut.fixedInputs = utterance.fixedInputs;
+            }
+            if (utterance.spokenOverview) {
+              shortcut.spokenOverview = utterance.spokenOverview;
+            }
+          }
+
+          toolShortcuts.push(shortcut);
+        }
       }
 
       res.json({
@@ -243,8 +302,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         },
         // User-defined facts from agent config
         facts: agentConfig.facts || [],
-        // Voice shortcuts mapping phrases to tools
+        // Voice shortcuts mapping phrases to tools (user-defined)
         shortcuts: agentConfig.shortcuts || [],
+        // Tool shortcuts from sample utterances in tool contexts (tool-defined)
+        toolShortcuts,
         memoryEnabled: agentConfig.memoryEnabled ?? true,
       });
     } catch (error) {

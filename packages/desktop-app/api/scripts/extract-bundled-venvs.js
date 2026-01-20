@@ -34,12 +34,11 @@ function getUserDataPath() {
   const os = require('os');
   const override = process.env.AGLIT_USER_DATA_PATH;
   if (override) {
-    return override.startsWith('~/')
-      ? path.join(os.homedir(), override.slice(2))
-      : override;
+    return override.startsWith('~/') ? path.join(os.homedir(), override.slice(2)) : override;
   }
   // Determine if we're in dev mode
-  const isDevMode = process.env.NODE_ENV === 'development' ||
+  const isDevMode =
+    process.env.NODE_ENV === 'development' ||
     (process.resourcesPath && process.resourcesPath.includes('node_modules'));
   const appName = isDevMode ? 'Aglit AI (Dev)' : 'Aglit AI';
   if (process.platform === 'darwin') {
@@ -118,8 +117,8 @@ function fixPythonSymlinks(venvPath) {
 
 /**
  * Check if a venv's python symlink points to our bundled Python.
- * In production, this should be an absolute path to the app bundle.
- * In dev, this can be a relative path.
+ * In production, this must be an absolute path to the app bundle.
+ * In dev, a relative path is acceptable.
  */
 function isUsingBundledPython(pythonPath, destDir) {
   try {
@@ -129,8 +128,15 @@ function isUsingBundledPython(pythonPath, destDir) {
     }
     const target = fs.readlinkSync(pythonPath);
     const bundledPython = getBundledPythonPath();
+    const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
 
-    // Accept either absolute path to bundled Python or relative path (dev mode)
+    // In packaged mode, ONLY accept absolute path to bundled Python
+    // Relative paths don't work when venvs are in user data but python-standalone is in app bundle
+    if (isPackaged) {
+      return target === bundledPython;
+    }
+
+    // In dev mode, accept either absolute or relative path
     const correctRelativePath = '../../../python-standalone/python/bin/python3.11';
     return target === bundledPython || target === correctRelativePath;
   } catch {
@@ -148,9 +154,26 @@ async function extractVenvAsync(archivePath, destDir, venvName) {
 
   // Skip if already extracted and valid with bundled Python
   if (fs.existsSync(pythonPath)) {
-    // Check if symlink points to bundled Python (not system Python)
+    const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
+
+    // Check if symlink points to bundled Python
     if (!isUsingBundledPython(pythonPath, destDir)) {
-      log(`⚠️  ${venvName} uses system Python, re-extracting with bundled Python...`);
+      // Try to fix symlinks first before re-extracting (much faster)
+      if (isPackaged) {
+        log(`🔗 ${venvName} has incorrect symlinks, fixing...`);
+        if (fixPythonSymlinks(venvPath)) {
+          // Verify the fix worked
+          const result = spawnSync(pythonPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
+          if (result.status === 0) {
+            log(`✅ ${venvName} symlinks fixed successfully`);
+            return { extracted: false, skipped: true, fixed: true };
+          }
+        }
+        // Symlink fix failed, need to re-extract
+        log(`⚠️  ${venvName} symlink fix failed, re-extracting...`);
+      } else {
+        log(`⚠️  ${venvName} uses wrong Python, re-extracting...`);
+      }
       fs.rmSync(venvPath, { recursive: true, force: true });
     } else {
       const result = spawnSync(pythonPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
@@ -168,17 +191,17 @@ async function extractVenvAsync(archivePath, destDir, venvName) {
   const startTime = Date.now();
 
   // Extract the archive ASYNCHRONOUSLY to not block the event loop
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     const tarProcess = spawn('tar', ['-xzf', archivePath, '-C', destDir], {
       stdio: 'pipe',
     });
 
     let stderr = '';
-    tarProcess.stderr?.on('data', (data) => {
+    tarProcess.stderr?.on('data', data => {
       stderr += data.toString();
     });
 
-    tarProcess.on('close', (code) => {
+    tarProcess.on('close', code => {
       if (code !== 0) {
         log(`❌ Failed to extract ${venvName}: ${stderr}`);
         resolve({ extracted: false, skipped: false, failed: true });
@@ -209,7 +232,7 @@ async function extractVenvAsync(archivePath, destDir, venvName) {
       resolve({ extracted: true, skipped: false });
     });
 
-    tarProcess.on('error', (err) => {
+    tarProcess.on('error', err => {
       log(`❌ Failed to spawn tar for ${venvName}: ${err.message}`);
       resolve({ extracted: false, skipped: false, failed: true });
     });

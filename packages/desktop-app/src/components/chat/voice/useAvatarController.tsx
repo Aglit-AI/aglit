@@ -99,6 +99,10 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
   // Persists until next content replaces it (game-style dialog)
   const [currentToolReason, setCurrentToolReason] = useState<string | null>(null);
 
+  // Track if ANY tool is currently executing (for thought bubble display)
+  // This is separate from toolExecutionState which only tracks computer tools
+  const [isAnyToolActive, setIsAnyToolActive] = useState(false);
+
   // Mimic state - use ref for high-frequency updates (30fps)
   const [mimicRequest, setMimicRequest] = useState<MimicRequest | null>(null);
   const [isMimicking, setIsMimicking] = useState(false);
@@ -483,6 +487,9 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           break;
 
         case 'tool_start': {
+          // Mark that a tool is executing (for thought bubble)
+          setIsAnyToolActive(true);
+
           // Check if this is a computer-related tool
           const toolName = detail.data?.toolName || detail.data?.name || '';
           console.log('[useAvatarController] tool_start received:', {
@@ -561,6 +568,9 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
 
         case 'tool_complete':
         case 'tool_error': {
+          // Mark that tool execution finished (for thought bubble)
+          setIsAnyToolActive(false);
+
           // End animation if we were in tool execution mode
           if (toolExecutionState.isActive) {
             endToolExecutionAnimation();
@@ -641,6 +651,8 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
     toolExecutionState,
     // Current tool reason
     currentToolReason,
+    // Whether any tool is currently executing (for thought bubble)
+    isAnyToolActive,
     // Mimic state
     mimicRequest,
     isMimicking,

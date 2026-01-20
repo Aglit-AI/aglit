@@ -372,11 +372,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
 
           {/* Right buttons */}
           <div className="flex items-center gap-1">
-            {/* + button to enqueue message (only when session is active) */}
-            {isSessionActive && todo?.onEnqueueClick && (
+            {/* + button to enqueue message (only when session is active AND there's text) */}
+            {isSessionActive && todo?.onEnqueueClick && followUpMessage?.trim() && (
               <button
                 onClick={todo.onEnqueueClick}
-                disabled={todo.queueDisabled || !followUpMessage?.trim()}
+                disabled={todo.queueDisabled}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
                 type="button"
                 aria-label={t('chat.addToQueue')}
@@ -415,27 +415,14 @@ export const ChatInputPanel = memo(function ChatInputPanel({
 
             {/* Stop button or Send button */}
             {onAbort ? (
-              <>
-                {isSessionActive && followUpMessage?.trim() && todo?.onQueuePendingMessage && (
-                  <button
-                    onClick={todo.onQueuePendingMessage}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow"
-                    type="button"
-                    aria-label={t('chat.queueMessage')}
-                    title="Queue message for AI"
-                  >
-                    <Send size={14} />
-                  </button>
-                )}
-                <button
-                  onClick={onAbort}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
-                  type="button"
-                  aria-label={t('chat.terminateRequest')}
-                >
-                  <span className="h-2.5 w-2.5 rounded-sm bg-white" />
-                </button>
-              </>
+              <button
+                onClick={onAbort}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+                type="button"
+                aria-label={t('chat.terminateRequest')}
+              >
+                <span className="h-2.5 w-2.5 rounded-sm bg-white" />
+              </button>
             ) : (
               <button
                 onClick={onSendClick}

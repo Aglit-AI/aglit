@@ -1,12 +1,92 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { AgentFact, AgentShortcut, Task } from '@aglit-ai/types';
-import { Brain, CalendarClock, Lightbulb, Pencil, Pin, Plus, Trash2, X, Zap } from 'lucide-react';
+import type { AgentFact, AgentShortcut } from '@aglit-ai/types';
+import {
+  Brain,
+  ChevronLeft,
+  ChevronRight,
+  Lightbulb,
+  MessageSquareText,
+  Pencil,
+  Pin,
+  Plus,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
 
-import { useTasks } from '../../../hooks/useTasks';
+import { getApiUrl } from '../../../config/api';
 import { Dialog } from '../../Dialog';
+
+const ITEMS_PER_PAGE = 5;
+
+// Pagination component - compact
+function Pagination({
+  currentPage,
+  totalPages,
+  onPageChange,
+}: {
+  currentPage: number;
+  totalPages: number;
+  onPageChange: (page: number) => void;
+}) {
+  if (totalPages <= 1) return null;
+
+  return (
+    <div className="flex items-center justify-center gap-1.5 pt-2">
+      <button
+        type="button"
+        onClick={() => onPageChange(currentPage - 1)}
+        disabled={currentPage === 1}
+        className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+      >
+        <ChevronLeft className="w-3.5 h-3.5" />
+      </button>
+      <span className="text-[10px] text-slate-500">
+        {currentPage}/{totalPages}
+      </span>
+      <button
+        type="button"
+        onClick={() => onPageChange(currentPage + 1)}
+        disabled={currentPage === totalPages}
+        className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+      >
+        <ChevronRight className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+}
+
+// Tab header with description and create button - compact
+function TabHeader({
+  description,
+  onCreateClick,
+  createLabel = 'Create',
+  showCreate = true,
+}: {
+  description: string;
+  onCreateClick?: () => void;
+  createLabel?: string;
+  showCreate?: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 mb-2">
+      <p className="text-[11px] text-slate-500 flex-1">{description}</p>
+      {showCreate && onCreateClick && (
+        <button
+          type="button"
+          onClick={onCreateClick}
+          className="flex items-center gap-1 px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-medium transition-colors shrink-0"
+        >
+          <Plus className="w-2.5 h-2.5" />
+          {createLabel}
+        </button>
+      )}
+    </div>
+  );
+}
 
 // Helper to call API via IPC (for overlay window) or REST
 async function apiCall<T>(
@@ -40,13 +120,21 @@ async function apiCall<T>(
   }
 }
 
-export type AgentMemoryTab = 'learnings' | 'facts' | 'shortcuts' | 'tasks';
+export type AgentMemoryTab = 'learnings' | 'facts' | 'shortcuts' | 'mishearings';
 
 interface EntityMemory {
   id: string;
   content: string;
   createdAt: string;
   updatedAt: string;
+}
+
+interface ToolShortcut {
+  toolId: string;
+  toolName: string;
+  utterance: string;
+  fixedInputs?: Record<string, unknown>;
+  spokenOverview?: string;
 }
 
 interface AgentMemoriesData {
@@ -63,20 +151,21 @@ interface AgentMemoryDialogProps {
   isOpen: boolean;
   onClose: () => void;
   agentId: string;
-  agentName: string;
+  agentName?: string;
 }
 
 export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   isOpen,
   onClose,
   agentId,
-  agentName,
+  agentName: _agentName,
 }: AgentMemoryDialogProps) {
   const { t } = useTypedTranslation();
   const [activeTab, setActiveTab] = useState<AgentMemoryTab>('learnings');
   const [memories, setMemories] = useState<AgentMemoriesData | null>(null);
   const [facts, setFacts] = useState<AgentFact[]>([]);
   const [shortcuts, setShortcuts] = useState<AgentShortcut[]>([]);
+  const [toolShortcuts, setToolShortcuts] = useState<ToolShortcut[]>([]);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -102,6 +191,35 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [newShortcutParams, setNewShortcutParams] = useState('');
   const [newShortcutDescription, setNewShortcutDescription] = useState('');
 
+  // For mishearings (STT corrections)
+  const [sttCorrections, setSttCorrections] = useState<Record<string, string>>({});
+  const [editingSttCorrections, setEditingSttCorrections] = useState<
+    { misheard: string; corrected: string }[]
+  >([]);
+  const [newMisheard, setNewMisheard] = useState('');
+  const [newCorrected, setNewCorrected] = useState('');
+
+  // Pagination state
+  const [factsPage, setFactsPage] = useState(1);
+  const [shortcutsPage, setShortcutsPage] = useState(1);
+  const [mishearingsPage, setMishearingsPage] = useState(1);
+
+  // Creating mode state
+  const [isCreatingFact, setIsCreatingFact] = useState(false);
+  const [isCreatingShortcut, setIsCreatingShortcut] = useState(false);
+  const [isCreatingMishearing, setIsCreatingMishearing] = useState(false);
+
+  // Check if there are unsaved STT corrections
+  const hasUnsavedSttChanges = useMemo(() => {
+    const currentObj: Record<string, string> = {};
+    for (const { misheard, corrected } of editingSttCorrections) {
+      if (misheard.trim() && corrected.trim()) {
+        currentObj[misheard.trim().toLowerCase()] = corrected.trim();
+      }
+    }
+    return JSON.stringify(currentObj) !== JSON.stringify(sttCorrections);
+  }, [editingSttCorrections, sttCorrections]);
+
   // For editing learnings
   const [editingOverall, setEditingOverall] = useState(false);
   const [overallEditText, setOverallEditText] = useState('');
@@ -111,9 +229,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     memoryId: string;
   } | null>(null);
   const [memoryEditContent, setMemoryEditContent] = useState('');
-
-  // Fetch tasks
-  const { data: tasks = [], isLoading: tasksLoading } = useTasks();
 
   // Fetch memories when dialog opens
   useEffect(() => {
@@ -127,11 +242,13 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           memories: AgentMemoriesData;
           facts: AgentFact[];
           shortcuts: AgentShortcut[];
+          toolShortcuts: ToolShortcut[];
           memoryEnabled: boolean;
         }>('GET', `/agents/${agentId}/memories`);
         setMemories(data.memories);
         setFacts(data.facts || []);
         setShortcuts(data.shortcuts || []);
+        setToolShortcuts(data.toolShortcuts || []);
         setMemoryEnabled(data.memoryEnabled ?? true);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load memories');
@@ -140,8 +257,34 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       }
     };
 
+    const fetchSttCorrections = async () => {
+      try {
+        const response = await fetch(
+          `${getApiUrl()}/system/voice/stt/corrections?agentId=${encodeURIComponent(agentId)}`
+        );
+        const data = await response.json();
+        if (data.success && data.corrections) {
+          setSttCorrections(data.corrections);
+        }
+      } catch (err) {
+        console.error('Failed to load STT corrections:', err);
+      }
+    };
+
     void fetchMemories();
+    void fetchSttCorrections();
   }, [isOpen, agentId]);
+
+  // Sync editing corrections when tab switches to mishearings
+  useEffect(() => {
+    if (activeTab === 'mishearings') {
+      const correctionList = Object.entries(sttCorrections).map(([misheard, corrected]) => ({
+        misheard,
+        corrected,
+      }));
+      setEditingSttCorrections(correctionList);
+    }
+  }, [activeTab, sttCorrections]);
 
   // Save facts
   const handleSaveFacts = useCallback(
@@ -525,18 +668,76 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     setShortcutDescription('');
   }, []);
 
+  // --- Mishearings (STT corrections) handlers ---
+
+  const handleAddSttCorrection = useCallback(() => {
+    if (!newMisheard.trim() || !newCorrected.trim()) return;
+    setEditingSttCorrections(prev => [
+      ...prev,
+      { misheard: newMisheard.trim().toLowerCase(), corrected: newCorrected.trim() },
+    ]);
+    setNewMisheard('');
+    setNewCorrected('');
+  }, [newMisheard, newCorrected]);
+
+  const handleRemoveSttCorrection = useCallback((index: number) => {
+    setEditingSttCorrections(prev => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const handleUpdateSttCorrection = useCallback(
+    (index: number, field: 'misheard' | 'corrected', value: string) => {
+      setEditingSttCorrections(prev =>
+        prev.map((c, i) => (i === index ? { ...c, [field]: value } : c))
+      );
+    },
+    []
+  );
+
+  const handleSaveSttCorrections = useCallback(async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      // Convert array back to object
+      const correctionsObj: Record<string, string> = {};
+      for (const { misheard, corrected } of editingSttCorrections) {
+        if (misheard.trim() && corrected.trim()) {
+          correctionsObj[misheard.trim().toLowerCase()] = corrected.trim();
+        }
+      }
+
+      await fetch(`${getApiUrl()}/system/voice/stt/corrections`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agentId,
+          corrections: correctionsObj,
+        }),
+      });
+
+      setSttCorrections(correctionsObj);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save speech corrections');
+    } finally {
+      setSaving(false);
+    }
+  }, [agentId, editingSttCorrections]);
+
   const tabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
     { id: 'learnings', label: 'Learnings', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
     { id: 'shortcuts', label: 'Shortcuts', icon: <Zap className="h-3.5 w-3.5" /> },
-    { id: 'tasks', label: 'Tasks', icon: <CalendarClock className="h-3.5 w-3.5" /> },
+    {
+      id: 'mishearings',
+      label: 'Mishearings',
+      icon: <MessageSquareText className="h-3.5 w-3.5" />,
+    },
   ];
 
   const customHeader = (
     <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-800/60 border-b border-slate-700/40 flex-shrink-0">
       <div className="flex items-center gap-2">
         <Brain className="h-4 w-4 text-sky-400" />
-        <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">{agentName} Memory</h2>
+        <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">Memory</h2>
       </div>
       <button
         type="button"
@@ -832,375 +1033,508 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   };
 
   const renderFactsTab = () => {
-    return (
-      <div className="space-y-4">
-        <div className="text-xs text-slate-400 mb-3">
-          Facts are things you want the agent to always remember. The AI cannot change or forget
-          these.
-        </div>
+    const totalPages = Math.ceil(facts.length / ITEMS_PER_PAGE);
+    const paginatedFacts = facts.slice(
+      (factsPage - 1) * ITEMS_PER_PAGE,
+      factsPage * ITEMS_PER_PAGE
+    );
 
-        {/* Add new fact form */}
-        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3 space-y-2">
-          <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-300 uppercase tracking-wide">
-            <Plus className="h-3 w-3" />
-            Add New Fact
-          </div>
-          <input
-            type="text"
-            value={newFactContent}
-            onChange={e => setNewFactContent(e.target.value)}
-            placeholder="e.g., My dog's name is Max"
-            className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
-          />
-          <div className="flex items-center gap-2">
+    const handleCreateFact = () => {
+      setIsCreatingFact(true);
+      setNewFactContent('');
+      setNewFactCategory('');
+    };
+
+    const handleCancelCreateFact = () => {
+      setIsCreatingFact(false);
+      setNewFactContent('');
+      setNewFactCategory('');
+    };
+
+    const handleSubmitFact = () => {
+      handleAddFact();
+      setIsCreatingFact(false);
+    };
+
+    return (
+      <div className="space-y-2">
+        <TabHeader
+          description="Facts the agent will always remember."
+          onCreateClick={handleCreateFact}
+          createLabel="Add"
+        />
+
+        {/* Create form */}
+        {isCreatingFact && (
+          <div className="border-b border-slate-700/50 pb-2 mb-1 space-y-1.5">
             <input
               type="text"
-              value={newFactCategory}
-              onChange={e => setNewFactCategory(e.target.value)}
-              placeholder="Category (optional)"
-              className="flex-1 rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
+              value={newFactContent}
+              onChange={e => setNewFactContent(e.target.value)}
+              placeholder="e.g., My dog's name is Max"
+              className="w-full rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              autoFocus
             />
-            <button
-              type="button"
-              onClick={handleAddFact}
-              disabled={!newFactContent.trim() || saving}
-              className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              Add
-            </button>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newFactCategory}
+                onChange={e => setNewFactCategory(e.target.value)}
+                placeholder="Category (optional)"
+                className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleCancelCreateFact}
+                className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmitFact}
+                disabled={!newFactContent.trim() || saving}
+                className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                Save
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Facts list */}
         {facts.length === 0 ? (
-          <div className="text-center py-6 text-slate-400 text-xs">
-            No facts yet. Add facts you want the agent to always remember.
-          </div>
+          <div className="text-center py-4 text-slate-500 text-[11px]">No facts yet.</div>
         ) : (
-          <div className="space-y-2">
-            {facts.map(fact => (
-              <div
-                key={fact.id}
-                className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3"
-              >
-                {editingFactId === fact.id ? (
-                  <div className="space-y-2">
-                    <textarea
-                      value={editContent}
-                      onChange={e => setEditContent(e.target.value)}
-                      rows={2}
-                      className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none"
-                    />
-                    <div className="flex items-center gap-2">
+          <>
+            <div className="space-y-1">
+              {paginatedFacts.map(fact => (
+                <div
+                  key={fact.id}
+                  className="group flex items-start gap-2 py-1 px-1.5 rounded hover:bg-slate-800/40"
+                >
+                  {editingFactId === fact.id ? (
+                    <div className="flex-1 space-y-1.5">
                       <input
                         type="text"
-                        value={editCategory}
-                        onChange={e => setEditCategory(e.target.value)}
-                        placeholder="Category (optional)"
-                        className="flex-1 rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
+                        value={editContent}
+                        onChange={e => setEditContent(e.target.value)}
+                        className="w-full rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 focus:border-sky-500/50 focus:outline-none"
                       />
-                      <button
-                        type="button"
-                        onClick={handleSaveEdit}
-                        disabled={!editContent.trim() || saving}
-                        className="rounded-md bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCancelEdit}
-                        className="rounded-md border border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:bg-slate-800"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs text-slate-200">{fact.content}</p>
-                      {fact.category && (
-                        <span className="inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] bg-sky-500/20 text-sky-300">
-                          {fact.category}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleStartEdit(fact)}
-                        className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors"
-                        title="Edit"
-                      >
-                        <svg
-                          className="w-3 h-3"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={editCategory}
+                          onChange={e => setEditCategory(e.target.value)}
+                          placeholder="Category"
+                          className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleCancelEdit}
+                          className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
                         >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-                          />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteFact(fact.id)}
-                        disabled={saving}
-                        className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
-                        title="Delete"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSaveEdit}
+                          disabled={!editContent.trim() || saving}
+                          className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                        >
+                          Save
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
+                  ) : (
+                    <>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[11px] text-slate-200">{fact.content}</p>
+                        {fact.category && (
+                          <span className="inline-block mt-0.5 px-1 py-0.5 rounded text-[9px] bg-sky-500/20 text-sky-300">
+                            {fact.category}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEdit(fact)}
+                          className="p-0.5 text-slate-400 hover:text-slate-200"
+                          title="Edit"
+                        >
+                          <Pencil className="w-2.5 h-2.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteFact(fact.id)}
+                          disabled={saving}
+                          className="p-0.5 text-slate-400 hover:text-rose-400 disabled:opacity-50"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+            <Pagination
+              currentPage={factsPage}
+              totalPages={totalPages}
+              onPageChange={setFactsPage}
+            />
+          </>
         )}
       </div>
     );
   };
 
   const renderShortcutsTab = () => {
-    return (
-      <div className="space-y-4">
-        <div className="text-xs text-slate-400 mb-3">
-          Shortcuts map phrases to specific tools. When you say the phrase, the tool runs with the
-          specified parameters.
-        </div>
+    const allShortcuts = [...shortcuts];
+    const totalPages = Math.ceil(allShortcuts.length / ITEMS_PER_PAGE);
+    const paginatedShortcuts = allShortcuts.slice(
+      (shortcutsPage - 1) * ITEMS_PER_PAGE,
+      shortcutsPage * ITEMS_PER_PAGE
+    );
 
-        {/* Add new shortcut form */}
-        <div className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3 space-y-2">
-          <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-300 uppercase tracking-wide">
-            <Plus className="h-3 w-3" />
-            Add New Shortcut
-          </div>
-          <input
-            type="text"
-            value={newShortcutPhrase}
-            onChange={e => setNewShortcutPhrase(e.target.value)}
-            placeholder="Trigger phrase (e.g., 'check my calendar')"
-            className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
-          />
-          <div className="grid grid-cols-2 gap-2">
+    const handleCreateShortcut = () => {
+      setIsCreatingShortcut(true);
+      setNewShortcutPhrase('');
+      setNewShortcutToolId('');
+      setNewShortcutToolName('');
+      setNewShortcutParams('');
+      setNewShortcutDescription('');
+    };
+
+    const handleCancelCreateShortcut = () => {
+      setIsCreatingShortcut(false);
+    };
+
+    const handleSubmitShortcut = () => {
+      handleAddShortcut();
+      setIsCreatingShortcut(false);
+    };
+
+    return (
+      <div className="space-y-2">
+        <TabHeader
+          description="Map phrases to tools."
+          onCreateClick={handleCreateShortcut}
+          createLabel="Add"
+        />
+
+        {/* Create form */}
+        {isCreatingShortcut && (
+          <div className="border-b border-slate-700/50 pb-2 mb-1 space-y-1.5">
             <input
               type="text"
-              value={newShortcutToolId}
-              onChange={e => setNewShortcutToolId(e.target.value)}
-              placeholder="Tool ID (e.g., p1_calendar)"
-              className="rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
+              value={newShortcutPhrase}
+              onChange={e => setNewShortcutPhrase(e.target.value)}
+              placeholder="Trigger phrase"
+              className="w-full rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              autoFocus
             />
-            <input
-              type="text"
-              value={newShortcutToolName}
-              onChange={e => setNewShortcutToolName(e.target.value)}
-              placeholder="Display name (optional)"
-              className="rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
-            />
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={newShortcutToolId}
+                onChange={e => setNewShortcutToolId(e.target.value)}
+                placeholder="Tool ID"
+                className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={newShortcutToolName}
+                onChange={e => setNewShortcutToolName(e.target.value)}
+                placeholder="Name (opt)"
+                className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newShortcutParams}
+                onChange={e => setNewShortcutParams(e.target.value)}
+                placeholder="JSON params (opt)"
+                className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none font-mono"
+              />
+              <button
+                type="button"
+                onClick={handleCancelCreateShortcut}
+                className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmitShortcut}
+                disabled={!newShortcutPhrase.trim() || !newShortcutToolId.trim() || saving}
+                className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                Save
+              </button>
+            </div>
           </div>
-          <textarea
-            value={newShortcutParams}
-            onChange={e => setNewShortcutParams(e.target.value)}
-            placeholder='Parameters as JSON (e.g., {"action": "list"})'
-            rows={2}
-            className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none font-mono"
-          />
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={newShortcutDescription}
-              onChange={e => setNewShortcutDescription(e.target.value)}
-              placeholder="Description (optional)"
-              className="flex-1 rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
-            />
-            <button
-              type="button"
-              onClick={handleAddShortcut}
-              disabled={!newShortcutPhrase.trim() || !newShortcutToolId.trim() || saving}
-              className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              Add
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* Shortcuts list */}
-        {shortcuts.length === 0 ? (
-          <div className="text-center py-6 text-slate-400 text-xs">
-            No shortcuts yet. Add shortcuts to quickly trigger tools with specific parameters.
-          </div>
+        {shortcuts.length === 0 && toolShortcuts.length === 0 ? (
+          <div className="text-center py-4 text-slate-500 text-[11px]">No shortcuts yet.</div>
         ) : (
-          <div className="space-y-2">
-            {shortcuts.map(shortcut => (
-              <div
-                key={shortcut.id}
-                className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3"
-              >
-                {editingShortcutId === shortcut.id ? (
-                  <div className="space-y-2">
-                    <input
-                      type="text"
-                      value={shortcutPhrase}
-                      onChange={e => setShortcutPhrase(e.target.value)}
-                      placeholder="Trigger phrase"
-                      className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
-                    />
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        value={shortcutToolId}
-                        onChange={e => setShortcutToolId(e.target.value)}
-                        placeholder="Tool ID"
-                        className="rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
-                      />
-                      <input
-                        type="text"
-                        value={shortcutToolName}
-                        onChange={e => setShortcutToolName(e.target.value)}
-                        placeholder="Display name (optional)"
-                        className="rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
-                      />
-                    </div>
-                    <textarea
-                      value={shortcutParams}
-                      onChange={e => setShortcutParams(e.target.value)}
-                      placeholder="Parameters as JSON"
-                      rows={2}
-                      className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 resize-none font-mono"
-                    />
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={shortcutDescription}
-                        onChange={e => setShortcutDescription(e.target.value)}
-                        placeholder="Description (optional)"
-                        className="flex-1 rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleSaveEditShortcut}
-                        disabled={!shortcutPhrase.trim() || !shortcutToolId.trim() || saving}
-                        className="rounded-md bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCancelEditShortcut}
-                        className="rounded-md border border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-300 transition hover:bg-slate-800"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-medium text-slate-200">
-                          "{shortcut.phrase}"
-                        </span>
-                        <span className="text-[10px] text-slate-500">→</span>
-                        <span className="inline-block px-1.5 py-0.5 rounded text-[10px] bg-amber-500/20 text-amber-300 font-mono">
-                          {shortcut.toolName || shortcut.toolId}
-                        </span>
-                      </div>
-                      {shortcut.description && (
-                        <p className="mt-1 text-[11px] text-slate-400">{shortcut.description}</p>
-                      )}
-                      {shortcut.params && Object.keys(shortcut.params).length > 0 && (
-                        <div className="mt-1.5 rounded bg-slate-950/50 px-2 py-1">
-                          <pre className="text-[10px] text-slate-400 font-mono overflow-x-auto">
-                            {JSON.stringify(shortcut.params, null, 2)}
-                          </pre>
+          <>
+            {paginatedShortcuts.length > 0 && (
+              <div className="space-y-1">
+                {paginatedShortcuts.map(shortcut => (
+                  <div
+                    key={shortcut.id}
+                    className="group flex items-center gap-2 py-1 px-1.5 rounded hover:bg-slate-800/40"
+                  >
+                    {editingShortcutId === shortcut.id ? (
+                      <div className="flex-1 space-y-1.5">
+                        <input
+                          type="text"
+                          value={shortcutPhrase}
+                          onChange={e => setShortcutPhrase(e.target.value)}
+                          placeholder="Phrase"
+                          className="w-full rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 focus:border-sky-500/50 focus:outline-none"
+                        />
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={shortcutToolId}
+                            onChange={e => setShortcutToolId(e.target.value)}
+                            placeholder="Tool ID"
+                            className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 focus:border-sky-500/50 focus:outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={shortcutParams}
+                            onChange={e => setShortcutParams(e.target.value)}
+                            placeholder="JSON params"
+                            className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 font-mono focus:border-sky-500/50 focus:outline-none"
+                          />
                         </div>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleStartEditShortcut(shortcut)}
-                        className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors"
-                        title="Edit"
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteShortcut(shortcut.id)}
-                        disabled={saving}
-                        className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
-                        title="Delete"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
+                        <div className="flex items-center gap-1.5 justify-end">
+                          <button
+                            type="button"
+                            onClick={handleCancelEditShortcut}
+                            className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSaveEditShortcut}
+                            disabled={!shortcutPhrase.trim() || !shortcutToolId.trim() || saving}
+                            className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex-1 min-w-0 flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[11px] text-slate-200">"{shortcut.phrase}"</span>
+                          <span className="text-[9px] text-slate-500">→</span>
+                          <span className="px-1 py-0.5 rounded text-[9px] bg-amber-500/20 text-amber-300 font-mono">
+                            {shortcut.toolName || shortcut.toolId}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditShortcut(shortcut)}
+                            className="p-0.5 text-slate-400 hover:text-slate-200"
+                            title="Edit"
+                          >
+                            <Pencil className="w-2.5 h-2.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteShortcut(shortcut.id)}
+                            disabled={saving}
+                            className="p-0.5 text-slate-400 hover:text-rose-400 disabled:opacity-50"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
-                )}
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+            <Pagination
+              currentPage={shortcutsPage}
+              totalPages={totalPages}
+              onPageChange={setShortcutsPage}
+            />
+
+            {/* Tool shortcuts - compact */}
+            {toolShortcuts.length > 0 && (
+              <div className="pt-2 border-t border-slate-800/40">
+                <p className="text-[9px] text-slate-500 uppercase tracking-wide mb-1">
+                  Built-in ({toolShortcuts.length})
+                </p>
+                <div className="space-y-0.5">
+                  {toolShortcuts.slice(0, 2).map((ts, i) => (
+                    <div
+                      key={`${ts.toolId}-${i}`}
+                      className="flex items-center gap-1.5 text-[10px] text-slate-400"
+                    >
+                      <span>"{ts.utterance}"</span>
+                      <span className="text-slate-600">→</span>
+                      <span className="text-emerald-400">{ts.toolName}</span>
+                    </div>
+                  ))}
+                  {toolShortcuts.length > 2 && (
+                    <p className="text-[9px] text-slate-500">+{toolShortcuts.length - 2} more</p>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     );
   };
 
-  const renderTasksTab = () => {
-    if (tasksLoading) {
-      return (
-        <div className="flex items-center justify-center py-8 text-slate-400 text-xs">
-          Loading tasks...
-        </div>
-      );
-    }
+  const renderMishearingsTab = () => {
+    const totalPages = Math.ceil(editingSttCorrections.length / ITEMS_PER_PAGE);
+    const paginatedCorrections = editingSttCorrections.slice(
+      (mishearingsPage - 1) * ITEMS_PER_PAGE,
+      mishearingsPage * ITEMS_PER_PAGE
+    );
 
-    if (tasks.length === 0) {
-      return (
-        <div className="text-center py-8 text-slate-400 text-xs">
-          No tasks configured. Create tasks in the Tasks page.
-        </div>
-      );
-    }
+    const handleCreateMishearing = () => {
+      setIsCreatingMishearing(true);
+      setNewMisheard('');
+      setNewCorrected('');
+    };
+    const handleCancelCreateMishearing = () => {
+      setIsCreatingMishearing(false);
+    };
+    const handleSubmitMishearing = () => {
+      handleAddSttCorrection();
+      setIsCreatingMishearing(false);
+    };
 
     return (
       <div className="space-y-2">
-        <div className="text-xs text-slate-400 mb-3">All scheduled and automated tasks.</div>
-        {tasks.map((task: Task) => (
-          <div key={task.id} className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium text-slate-200">{task.name}</span>
-                  <span
-                    className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                      task.status === 'active'
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : task.status === 'paused'
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'bg-slate-500/20 text-slate-300'
-                    }`}
-                  >
-                    {task.status}
-                  </span>
-                </div>
-                {task.description && (
-                  <p className="mt-1 text-[11px] text-slate-400 line-clamp-2">{task.description}</p>
-                )}
-                {task.nextRunAt && (
-                  <p className="mt-1 text-[10px] text-slate-500">
-                    Next run: {new Date(task.nextRunAt).toLocaleString()}
-                  </p>
-                )}
-              </div>
-            </div>
+        <TabHeader
+          description="Fix misheard words in speech recognition."
+          onCreateClick={handleCreateMishearing}
+          createLabel="Add"
+        />
+
+        {/* Create form */}
+        {isCreatingMishearing && (
+          <div className="border-b border-slate-700/50 pb-2 mb-1 flex items-center gap-1.5">
+            <input
+              type="text"
+              value={newMisheard}
+              onChange={e => setNewMisheard(e.target.value)}
+              placeholder="Misheard"
+              className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              autoFocus
+              onKeyDown={e => e.key === 'Enter' && handleSubmitMishearing()}
+            />
+            <span className="text-slate-500 text-[10px]">→</span>
+            <input
+              type="text"
+              value={newCorrected}
+              onChange={e => setNewCorrected(e.target.value)}
+              placeholder="Correct"
+              className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+              onKeyDown={e => e.key === 'Enter' && handleSubmitMishearing()}
+            />
+            <button
+              type="button"
+              onClick={handleCancelCreateMishearing}
+              className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSubmitMishearing}
+              disabled={!newMisheard.trim() || !newCorrected.trim()}
+              className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+            >
+              Save
+            </button>
           </div>
-        ))}
+        )}
+
+        {/* Corrections list */}
+        {editingSttCorrections.length === 0 ? (
+          <div className="text-center py-4 text-slate-500 text-[11px]">No corrections yet.</div>
+        ) : (
+          <>
+            <div className="space-y-1">
+              {paginatedCorrections.map((correction, index) => {
+                const actualIndex = (mishearingsPage - 1) * ITEMS_PER_PAGE + index;
+                return (
+                  <div
+                    key={actualIndex}
+                    className="group flex items-center gap-1.5 py-1 px-1.5 rounded hover:bg-slate-800/40"
+                  >
+                    <input
+                      type="text"
+                      value={correction.misheard}
+                      onChange={e =>
+                        handleUpdateSttCorrection(actualIndex, 'misheard', e.target.value)
+                      }
+                      placeholder="Misheard"
+                      className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-0.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+                    />
+                    <span className="text-slate-500 text-[10px]">→</span>
+                    <input
+                      type="text"
+                      value={correction.corrected}
+                      onChange={e =>
+                        handleUpdateSttCorrection(actualIndex, 'corrected', e.target.value)
+                      }
+                      placeholder="Correct"
+                      className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-0.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveSttCorrection(actualIndex)}
+                      className="p-0.5 text-slate-400 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                      title="Remove"
+                    >
+                      <Trash2 className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <Pagination
+              currentPage={mishearingsPage}
+              totalPages={totalPages}
+              onPageChange={setMishearingsPage}
+            />
+          </>
+        )}
+
+        {/* Save button */}
+        {hasUnsavedSttChanges && (
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              onClick={handleSaveSttCorrections}
+              disabled={saving}
+              className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+            >
+              {saving ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        )}
       </div>
     );
   };
@@ -1215,10 +1549,10 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       showCloseButton={false}
       variant="floating-window"
       overlayClassName="pointer-events-none"
-      contentClassName="pointer-events-auto px-3 sm:px-4 py-3 sm:py-4"
+      contentClassName="pointer-events-auto px-2 sm:px-3 py-2 sm:py-3"
       topOffset="80px"
     >
-      <div className="space-y-3 text-xs sm:text-sm">
+      <div className="space-y-2 text-xs sm:text-sm">
         {/* Tabs */}
         <div className="overflow-x-auto -mx-3 sm:-mx-6 px-3 sm:px-6">
           <div className="flex border-b border-slate-700 min-w-max">
@@ -1251,11 +1585,11 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         )}
 
         {/* Tab content */}
-        <div className="max-h-[400px] overflow-y-auto">
+        <div className="max-h-[320px] overflow-y-auto">
           {activeTab === 'learnings' && renderLearningsTab()}
           {activeTab === 'facts' && renderFactsTab()}
           {activeTab === 'shortcuts' && renderShortcutsTab()}
-          {activeTab === 'tasks' && renderTasksTab()}
+          {activeTab === 'mishearings' && renderMishearingsTab()}
         </div>
       </div>
     </Dialog>

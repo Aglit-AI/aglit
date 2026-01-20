@@ -1,4 +1,10 @@
-import type { AgentAsset, AgentConfig, AvatarTraitItem, SessionTodoItem } from '@aglit-ai/types';
+import type {
+  AgentAsset,
+  AgentConfig,
+  AgentFact,
+  AvatarTraitItem,
+  SessionTodoItem,
+} from '@aglit-ai/types';
 import { DEFAULT_AVATAR_ACTIONS, DEFAULT_AVATAR_EMOTIONS, TOOL_SCHEMAS } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -258,6 +264,24 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
   return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system action "finalize" to rewrite or revisit the full memory.)`;
 }
 
+/**
+ * Format agent facts for inclusion in system prompt
+ * Facts are immutable user-defined information that the agent should always know
+ */
+function formatFactsForSystemPrompt(facts?: AgentFact[] | null): string | null {
+  if (!facts || facts.length === 0) {
+    return null;
+  }
+
+  const lines: string[] = ['Agent Facts (always true, set by user):'];
+  for (const fact of facts) {
+    const category = fact.category ? ` [${fact.category}]` : '';
+    lines.push(`- ${fact.content}${category}`);
+  }
+
+  return lines.join('\n');
+}
+
 type AvatarTraitResolution = { names: string[]; source: 'config' | 'default' };
 
 function parseAvatarTraitNames(traits: unknown): string[] | null {
@@ -443,6 +467,7 @@ export function buildSystemPromptWithAssets(
   const hasAvatarTool = Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_avatar');
   const assetsSection = formatAgentAssetsForPrompt(agent.assets);
   const memoriesSection = formatMemoriesForSystemPrompt(memories);
+  const factsSection = formatFactsForSystemPrompt(agent.facts);
   const todosSection = formatTodosForSystemPrompt(currentTodos);
   const openAppsSection = formatOpenAppsForSystemPrompt(openApps);
   const userInfoSection = formatUserInfoForSystemPrompt(userInfo);
@@ -501,6 +526,11 @@ export function buildSystemPromptWithAssets(
   // Add user info early so the agent knows who it's talking to
   if (userInfoSection) {
     parts.push(userInfoSection);
+  }
+
+  // Add agent facts early so the agent always knows these immutable truths
+  if (factsSection) {
+    parts.push(factsSection);
   }
 
   if (basePrompt && basePrompt.length > 0) {
