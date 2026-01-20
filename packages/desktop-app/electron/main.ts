@@ -5220,23 +5220,6 @@ async function initializeServices() {
               }
             });
 
-            // Add openExternal handler for opening URLs in browser
-            ipcMain.handle('openExternal', async (event: any, url: any) => {
-              try {
-                console.log('📖 Main process: openExternal called with URL:', url);
-                const { shell } = require('electron');
-                await shell.openExternal(url);
-                console.log('📖 Main process: Successfully opened URL in external browser');
-                return { success: true, message: 'URL opened in external browser' };
-              } catch (error) {
-                console.error('📖 Main process: Failed to open external URL:', error);
-                return {
-                  success: false,
-                  error: error instanceof Error ? error.message : 'Unknown error',
-                };
-              }
-            });
-
             ipcMain.handle('app:quit', async () => {
               try {
                 console.log('🛑 Main process: Quit requested');
@@ -5893,6 +5876,7 @@ if (isElectronContext) {
       }
 
       // Dependencies managed through Settings → Dependencies dialog
+      setupExternalUrlHandlers();
       await ensureRuntime('electron');
 
       // Initialize services (this starts Express server)
@@ -6202,6 +6186,37 @@ function setupSystemAuthHandlers() {
   });
 
   console.log('✅ System auth IPC handlers registered');
+}
+
+/**
+ * Setup IPC handlers for opening external URLs.
+ * These handlers don't depend on the API server and should be registered early.
+ */
+function setupExternalUrlHandlers() {
+  console.log('🌐 Setting up external URL IPC handlers...');
+  try {
+    ipcMain.removeHandler('openExternal');
+  } catch {
+    // Ignore if handler was not registered
+  }
+
+  ipcMain.handle('openExternal', async (_event: any, url: any) => {
+    try {
+      console.log('📖 Main process: openExternal called with URL:', url);
+      const { shell } = require('electron');
+      await shell.openExternal(url);
+      console.log('📖 Main process: Successfully opened URL in external browser');
+      return { success: true, message: 'URL opened in external browser' };
+    } catch (error) {
+      console.error('📖 Main process: Failed to open external URL:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      };
+    }
+  });
+
+  console.log('✅ External URL IPC handlers registered');
 }
 
 /**

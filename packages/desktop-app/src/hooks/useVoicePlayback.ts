@@ -28,6 +28,8 @@ interface UseVoicePlaybackResult {
   playAudio: (audioData: ArrayBuffer) => Promise<void>;
   /** Queue audio for playback */
   queueAudio: (audioData: ArrayBuffer) => void;
+  /** Queue audio for playback and resolve when it finishes */
+  queueAudioAndWait: (audioData: ArrayBuffer) => Promise<void>;
   /** Stop all playback */
   stopPlayback: () => void;
   /** Set volume (0-1) */
@@ -67,7 +69,12 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   const gainNodeRef = useRef<GainNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animationFrameRef = useRef<number | null>(null);
-  const audioQueueRef = useRef<ArrayBuffer[]>([]);
+  type QueuedAudio = {
+    buffer: ArrayBuffer;
+    resolve?: () => void;
+    reject?: (error: unknown) => void;
+  };
+  const audioQueueRef = useRef<QueuedAudio[]>([]);
   const isProcessingRef = useRef(false);
   const currentSourceRef = useRef<AudioBufferSourceNode | null>(null);
   // Throttle audio level updates to prevent excessive re-renders
@@ -265,13 +272,15 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     animationFrameRef.current = requestAnimationFrame(updateAudioLevel);
 
     while (audioQueueRef.current.length > 0) {
-      const audioData = audioQueueRef.current.shift();
-      if (!audioData) continue;
+      const queued = audioQueueRef.current.shift();
+      if (!queued) continue;
 
       try {
-        await playBuffer(ctx, audioData);
+        await playBuffer(ctx, queued.buffer);
+        queued.resolve?.();
       } catch (err: any) {
         log('Failed to play audio:', err);
+        queued.reject?.(err);
         // Continue with next chunk
       }
     }
@@ -375,8 +384,24 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
         'queueLength:',
         audioQueueRef.current.length
       );
-      audioQueueRef.current.push(audioData);
+      audioQueueRef.current.push({ buffer: audioData });
       processQueue();
+    },
+    [processQueue, log]
+  );
+
+  const queueAudioAndWait = useCallback(
+    async (audioData: ArrayBuffer): Promise<void> => {
+      // Resolve immediately when disabled to avoid blocking callers
+      if (disabledRef.current) {
+        log('Audio discarded - playback disabled (window not focused)');
+        return;
+      }
+
+      return new Promise<void>((resolve, reject) => {
+        audioQueueRef.current.push({ buffer: audioData, resolve, reject });
+        processQueue();
+      });
     },
     [processQueue, log]
   );
@@ -422,6 +447,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     audioStartTime,
     playAudio,
     queueAudio,
+    queueAudioAndWait,
     stopPlayback,
     setVolume,
     volume,

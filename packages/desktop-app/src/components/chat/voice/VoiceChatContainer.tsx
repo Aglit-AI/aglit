@@ -499,6 +499,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   type SpeechItem = { text: string; priority: SpeechPriority; id: string };
   const [speechQueue, setSpeechQueue] = useState<SpeechItem[]>([]);
   const isProcessingSpeechRef = useRef(false);
+  const lastAckQueuedAtRef = useRef<number>(0);
   // Track if we're currently playing intro TTS (for greeting animation)
   const [isPlayingIntro, setIsPlayingIntro] = useState(false);
   // Track if user sent a message and we're waiting for LLM response
@@ -555,6 +556,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const queueSpeech = useCallback((text: string, priority: SpeechPriority) => {
     const trimmed = text?.trim();
     if (!trimmed) return;
+    if (priority === 'ack') {
+      const now = Date.now();
+      if (now - lastAckQueuedAtRef.current < 6000) {
+        return;
+      }
+      lastAckQueuedAtRef.current = now;
+    }
     if (priority === 'ack' || priority === 'intro') {
       console.log('[SpeechQueue] Queued:', {
         priority,
@@ -1254,6 +1262,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // We add a 2-second delay to let the window fully open before speaking
   useEffect(() => {
     if (!pendingQueuedMessageFiller || !voiceSessionId) return;
+    if (disableSpeechQueue) {
+      clearQueuedMessageFiller(voiceSessionId);
+      return;
+    }
 
     console.log('[VoiceChatContainer] Scheduling queued-message filler:', {
       sessionId: voiceSessionId,

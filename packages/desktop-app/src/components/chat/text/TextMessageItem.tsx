@@ -3,15 +3,17 @@ import React, { memo, useEffect, useMemo, useRef } from 'react';
 import type {
   SessionConversation,
   SessionMessageAttachment,
+  SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { MessageCircle, Paperclip, User } from 'lucide-react';
+import { Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
 
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { stripPastedTags } from '../PastedContentInput';
 import { resolveToolExecutionKey } from '../toolIdentifiers';
 import {
+  doesExecutionMatchPendingApproval,
   resolveToolAppIcon,
   resolveToolDisplayName,
   resolveToolOperationLabel,
@@ -158,6 +160,10 @@ interface MessageItemProps {
   wasSessionManuallyStopped: boolean;
   truncateToOneLine?: boolean;
   agentName?: string | null;
+  /** Current pending tool approval (to show loading state on matching pill) */
+  pendingToolApproval?: SessionPausedAction | null;
+  /** ID of tool currently being approved */
+  approvingToolId?: string | null;
 }
 
 const AttachmentList = ({
@@ -233,6 +239,8 @@ export const MessageItem = memo(function MessageItem({
   wasSessionManuallyStopped,
   truncateToOneLine = false,
   agentName,
+  pendingToolApproval,
+  approvingToolId,
 }: MessageItemProps) {
   const message = item.data;
   const tools = (message.tools || []) as ToolExecutionRecord[];
@@ -360,6 +368,20 @@ export const MessageItem = memo(function MessageItem({
     });
   }, [tools, item.timestamp]);
   const previousToolCountRef = useRef<number>(toolDisplayList.length);
+  const hasPendingToolPill = useMemo(() => {
+    const hasPendingApproval =
+      pendingToolApproval?.status === 'pending' && pendingToolApproval.type === 'tool';
+    const hasPendingExecution = toolDisplayList.some(tool => {
+      const executionStatus = tool.toolExecutionContext?.status;
+      return (
+        executionStatus === 'pending' ||
+        executionStatus === 'executing' ||
+        tool.approvalStatus === 'pending' ||
+        doesExecutionMatchPendingApproval(tool, pendingToolApproval)
+      );
+    });
+    return Boolean(hasPendingApproval || hasPendingExecution);
+  }, [pendingToolApproval, toolDisplayList]);
 
   useEffect(() => {
     if (!isAssistantMessage) {
@@ -374,6 +396,19 @@ export const MessageItem = memo(function MessageItem({
     }
     previousToolCountRef.current = toolDisplayList.length;
   }, [isAssistantMessage, toolDisplayList.length]);
+
+  useEffect(() => {
+    if (!isAssistantMessage || !hasPendingToolPill) {
+      return;
+    }
+    const container = toolScrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    requestAnimationFrame(() => {
+      container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
+    });
+  }, [hasPendingToolPill, isAssistantMessage]);
 
   const toolScrollContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -439,44 +474,107 @@ export const MessageItem = memo(function MessageItem({
 
           <AttachmentList session={session} attachments={attachments} />
 
-          {toolDisplayList.length > 0 && (
-            <div
-              ref={toolScrollContainerRef}
-              className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
-            >
-              {toolDisplayList.map((tool, toolIdx) => {
-                const normalizedToolId = tool.toolId || tool.toolName || 'unknown_tool';
-                const displayName = String(resolveToolDisplayName(tool) || normalizedToolId);
-                const operationLabel = resolveToolOperationLabel(tool);
-                // Format as "DisplayName: Action" if action exists, otherwise just displayName
-                const toolLabel = operationLabel
-                  ? `${displayName}: ${operationLabel}`
-                  : displayName;
-                const toolIcon = resolveToolAppIcon(tool);
-                return (
-                  <button
-                    key={`${tool.toolUseId || tool.id || normalizedToolId}-${toolIdx}`}
-                    onClick={() => onToolBadgeClick?.(tool)}
-                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition hover:border-sky-500/60 hover:text-sky-100"
-                  >
-                    {toolIcon && (
-                      <img
-                        src={toolIcon}
-                        alt=""
-                        className="w-3.5 h-3.5 shrink-0 rounded-sm object-contain"
-                        onError={e => {
-                          (e.target as HTMLImageElement).style.display = 'none';
-                        }}
-                      />
-                    )}
+          {/* Check if we need to show a synthetic pending tool pill */}
+          {(() => {
+            // Show synthetic pill when: latest assistant message + pending approval + no matching tool in list
+            const hasPendingTool = Boolean(
+              pendingToolApproval &&
+              pendingToolApproval.status === 'pending' &&
+              pendingToolApproval.type === 'tool' &&
+              pendingToolApproval.tool
+            );
+            const existingToolMatchesPending =
+              hasPendingTool &&
+              toolDisplayList.some(tool =>
+                doesExecutionMatchPendingApproval(tool, pendingToolApproval)
+              );
+            const showSyntheticPill =
+              isLatestAssistant && hasPendingTool && !existingToolMatchesPending;
+            const showToolsSection = toolDisplayList.length > 0 || showSyntheticPill;
+
+            if (!showToolsSection) {
+              return null;
+            }
+
+            return (
+              <div
+                ref={toolScrollContainerRef}
+                className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
+              >
+                {toolDisplayList.map((tool, toolIdx) => {
+                  const normalizedToolId = tool.toolId || tool.toolName || 'unknown_tool';
+                  const displayName = String(resolveToolDisplayName(tool) || normalizedToolId);
+                  const operationLabel = resolveToolOperationLabel(tool);
+                  // Format as "DisplayName: Action" if action exists, otherwise just displayName
+                  const toolLabel = operationLabel
+                    ? `${displayName}: ${operationLabel}`
+                    : displayName;
+                  const toolIcon = resolveToolAppIcon(tool);
+                  // Check if this tool matches the pending approval or is currently being approved
+                  const isPendingApproval = doesExecutionMatchPendingApproval(
+                    tool,
+                    pendingToolApproval
+                  );
+                  const isBeingApproved = Boolean(
+                    approvingToolId &&
+                    (tool.toolUseId === approvingToolId || tool.id === approvingToolId)
+                  );
+                  const executionStatus = tool.toolExecutionContext?.status;
+                  const isExecutionPending =
+                    executionStatus === 'pending' || executionStatus === 'executing';
+                  const isApprovalPending = tool.approvalStatus === 'pending';
+                  const showLoadingState =
+                    isPendingApproval || isBeingApproved || isExecutionPending || isApprovalPending;
+                  const pillClass = showLoadingState
+                    ? 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition'
+                    : 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-600/60 bg-slate-800/60 px-2.5 py-1 text-xs text-slate-200 transition hover:border-sky-500/60 hover:text-sky-100';
+                  return (
+                    <button
+                      key={`${tool.toolUseId || tool.id || normalizedToolId}-${toolIdx}`}
+                      onClick={() => onToolBadgeClick?.(tool)}
+                      className={pillClass}
+                    >
+                      {toolIcon && (
+                        <img
+                          src={toolIcon}
+                          alt=""
+                          className="w-3.5 h-3.5 shrink-0 rounded-sm object-contain"
+                          onError={e => {
+                            (e.target as HTMLImageElement).style.display = 'none';
+                          }}
+                        />
+                      )}
+                      <span className="font-medium">
+                        {toolLabel.length > 32 ? `${toolLabel.slice(0, 29)}…` : toolLabel}
+                      </span>
+                      {showLoadingState && (
+                        <Loader2
+                          size={12}
+                          className="text-amber-300 animate-spin"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+                {/* Synthetic pill for pending tool approval */}
+                {showSyntheticPill && pendingToolApproval?.tool && (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition">
                     <span className="font-medium">
-                      {toolLabel.length > 32 ? `${toolLabel.slice(0, 29)}…` : toolLabel}
+                      {(() => {
+                        const name =
+                          pendingToolApproval.tool.displayName ||
+                          pendingToolApproval.tool.name ||
+                          'Tool';
+                        return name.length > 32 ? `${name.slice(0, 29)}…` : name;
+                      })()}
                     </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                    <Loader2 size={12} className="text-amber-300 animate-spin" aria-hidden="true" />
+                  </span>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>

@@ -1,13 +1,29 @@
-import React, { useEffect, useRef, useState, type ReactNode } from 'react';
+import React, { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import type { LiveStream, ToolAnnotation, ToolExecutionRecord } from '@aglit-ai/types';
+import type {
+  LiveStream,
+  SessionPausedAction,
+  ToolAnnotation,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { AlertCircle, Bot, Clock, ExternalLink, Globe, Settings, Terminal, Wrench } from 'lucide-react';
+import {
+  AlertCircle,
+  Bot,
+  Clock,
+  ExternalLink,
+  Globe,
+  Loader2,
+  Settings,
+  Terminal,
+  Wrench,
+} from 'lucide-react';
 
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from './FormattedToolRequestAndResponse';
+import { doesExecutionMatchPendingApproval } from './utils/toolDisplay';
 import { resolveToolAppIcon, resolveToolOperationLabel } from './utils/toolDisplay';
 
 export type ToolSegment = {
@@ -108,6 +124,10 @@ type AssistantReasoningToolRowProps = {
   resolveStreamById?: (streamId: string) => LiveStream | null;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
+  /** Current pending tool approval (to show loading state on matching pill) */
+  pendingToolApproval?: SessionPausedAction | null;
+  /** Whether the tool is currently being approved (show spinner) */
+  isApproving?: boolean;
 };
 
 export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps> = ({
@@ -117,6 +137,8 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   resolveStreamById,
   onToolClick,
   onStreamPreviewClick,
+  pendingToolApproval,
+  isApproving,
 }) => {
   const interactive = typeof onToolClick === 'function';
   const truncatedDisplayName =
@@ -128,11 +150,18 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
     : resolveToolAppIcon(row.tool) || row.streamIcon || row.stream?.appIcon || null;
   const actionLabel = resolveToolOperationLabel(row.tool);
 
+  // Check if this tool matches the current pending approval
+  const isPendingApproval = doesExecutionMatchPendingApproval(row.tool, pendingToolApproval);
+  const showLoadingState = isPendingApproval || isApproving;
+
   const getPillStyleClass = (): string => {
     if (row.isError) {
       return 'border-red-500/60 bg-red-500/10 text-red-200';
     }
     if (row.timedOut) {
+      return 'border-amber-500/60 bg-amber-500/10 text-amber-200';
+    }
+    if (showLoadingState) {
       return 'border-amber-500/60 bg-amber-500/10 text-amber-200';
     }
     if (interactive) {
@@ -149,6 +178,8 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
     <AlertCircle size={12} className="text-red-300" aria-hidden="true" />
   ) : row.timedOut ? (
     <Clock size={12} className="text-amber-300" aria-hidden="true" />
+  ) : showLoadingState ? (
+    <Loader2 size={12} className="text-amber-300 animate-spin" aria-hidden="true" />
   ) : null;
 
   const pillContent = (
@@ -166,9 +197,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
         <Wrench size={12} className="text-slate-400" aria-hidden="true" />
       )}
       <span className="font-medium">{truncatedDisplayName}</span>
-      {actionLabel && (
-        <span className="text-slate-400 font-normal">· {actionLabel}</span>
-      )}
+      {actionLabel && <span className="text-slate-400 font-normal">· {actionLabel}</span>}
       {statusIcon}
     </>
   );

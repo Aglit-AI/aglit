@@ -1,6 +1,11 @@
 import { type Ref, useMemo } from 'react';
 
-import type { LiveStream, SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+import type {
+  LiveStream,
+  SessionConversation,
+  SessionPausedAction,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
 import { ClipboardList, Sparkles, X } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
@@ -23,6 +28,10 @@ interface AssistantReasoningDialogProps {
   compact?: boolean;
   scrollRef?: Ref<HTMLDivElement | null>;
   timelineClassName?: string;
+  /** Current pending tool approval */
+  pendingToolApproval?: SessionPausedAction | null;
+  /** ID of tool currently being approved */
+  approvingToolId?: string | null;
 }
 
 export function AssistantReasoningDialog({
@@ -38,6 +47,8 @@ export function AssistantReasoningDialog({
   compact = false,
   scrollRef,
   timelineClassName,
+  pendingToolApproval,
+  approvingToolId,
 }: AssistantReasoningDialogProps) {
   const toolCount = useMemo(
     () =>
@@ -112,6 +123,8 @@ export function AssistantReasoningDialog({
           resolveStreamById={resolveStreamById}
           onToolClick={onToolClick}
           onStreamPreviewClick={onStreamPreviewClick}
+          pendingToolApproval={pendingToolApproval}
+          approvingToolId={approvingToolId}
         />
       </div>
     </Dialog>

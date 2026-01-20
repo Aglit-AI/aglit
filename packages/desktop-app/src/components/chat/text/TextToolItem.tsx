@@ -158,7 +158,11 @@ export const ToolItem: React.FC<ToolItemProps> = ({
         toolId === 'p1_system_speak' ||
         (toolId === 'p1_system' && toolAction === 'speak');
       if (isSpeakTool && typeof rawExpandedPayload === 'object') {
-        const { phonemes: _phonemes, audioPath: _audioPath, ...rest } = rawExpandedPayload as Record<string, unknown>;
+        const {
+          phonemes: _phonemes,
+          audioPath: _audioPath,
+          ...rest
+        } = rawExpandedPayload as Record<string, unknown>;
         return JSON.stringify(rest, null, 2);
       }
       return JSON.stringify(rawExpandedPayload, null, 2);
@@ -200,6 +204,10 @@ export const ToolItem: React.FC<ToolItemProps> = ({
     const metadataMessage = (execution as any).metadata?.errorMessage;
     if (typeof metadataMessage === 'string' && metadataMessage.trim().length > 0) {
       return metadataMessage;
+    }
+    const metadataReason = (execution as any).metadata?.reason;
+    if (typeof metadataReason === 'string' && metadataReason.trim().length > 0) {
+      return metadataReason;
     }
     return undefined;
   })();

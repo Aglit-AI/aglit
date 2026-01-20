@@ -970,7 +970,7 @@ class SSESubscriptionManager {
       } catch (error) {
         debugWarn('⚠️ [SSEManager] Failed to refresh recent conversations:', error);
       }
-    }, 250);
+    }, 50); // Fast refresh for responsive sidebar updates
   }
 }
 

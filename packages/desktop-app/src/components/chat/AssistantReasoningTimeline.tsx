@@ -3,21 +3,20 @@ import { type Ref, memo, useCallback, useEffect, useMemo, useRef, useState } fro
 import type {
   LiveStream,
   SessionConversation,
+  SessionPausedAction,
   ToolAnnotation,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 
-import { AssistantReasoningToolRow, type ToolSegment } from './AssistantReasoningToolRow';
 import { resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../MarkdownRenderer';
+import { AssistantReasoningToolRow, type ToolSegment } from './AssistantReasoningToolRow';
 import { stripPastedTags } from './PastedContentInput';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from './toolIdentifiers';
-import {
-  resolveToolDisplayName,
-  resolveToolOperationLabel,
-} from './utils/toolDisplay';
+import { resolveToolDisplayName, resolveToolOperationLabel } from './utils/toolDisplay';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
 import { resolveToolReason } from './utils/toolReason';
+
 const MAX_ANNOTATION_OFFSET_MS = 5000;
 
 const findAnnotationForTimestamp = (
@@ -62,6 +61,10 @@ interface AssistantReasoningTimelineProps {
   resolveStreamById?: (streamId: string) => LiveStream | null;
   onToolClick?: (tool: ToolExecutionRecord) => void;
   onStreamPreviewClick?: (streamId: string, frameTimestamp?: number | null) => void;
+  /** Current pending tool approval */
+  pendingToolApproval?: SessionPausedAction | null;
+  /** ID of tool currently being approved */
+  approvingToolId?: string | null;
 }
 
 type MessageSegment = {
@@ -147,6 +150,8 @@ export const AssistantReasoningTimeline = memo(
     resolveStreamById,
     onToolClick,
     onStreamPreviewClick,
+    pendingToolApproval,
+    approvingToolId,
   }: AssistantReasoningTimelineProps) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const [isAtBottom, setIsAtBottom] = useState(true);
@@ -525,6 +530,8 @@ export const AssistantReasoningTimeline = memo(
                 resolveStreamById={resolveStreamById}
                 onToolClick={onToolClick}
                 onStreamPreviewClick={onStreamPreviewClick}
+                pendingToolApproval={pendingToolApproval}
+                isApproving={Boolean(approvingToolId && approvingToolId === toolRow.tool?.id)}
               />
             );
           })}

@@ -133,7 +133,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
   crossWindowSync<SessionStreamingState>('session-streaming-store', {
     // Only sync data state, exclude functions
     include: ['activeSessions', 'endedSessions'],
-    debounceMs: 50, // Fast sync for responsive UI
+    debounceMs: 16, // Single-frame sync for instant sidebar updates
   })((set, get) => ({
     // Session state - updated by SSE subscription
     activeSessions: {},
@@ -146,11 +146,11 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
       if (localSession) {
-        return localSession.status === 'active';
+        return localSession.status === 'active' || localSession.isStreaming === true;
       }
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
-      return session?.status === 'active';
+      return session?.status === 'active' || session?.messageStreamActive === true;
     },
     markSessionActive: (sessionId: string, metadata) => {
       if (!sessionId) return;
@@ -283,8 +283,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
 // ============================================================================
 
 // Debounce Zustand updates to reduce re-renders
+// Use a short debounce (16ms = ~1 frame) for fast UI updates while still batching rapid events
 let debounceTimer: number | null = null;
-const ZUSTAND_UPDATE_DEBOUNCE_MS = 100;
+const ZUSTAND_UPDATE_DEBOUNCE_MS = 16;
 
 // Helper to perform the actual state update
 const performStateUpdate = () => {

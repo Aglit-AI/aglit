@@ -42,7 +42,6 @@ import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session
 import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
 import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
-import { BaseRouter } from '../utils/base-router.js';
 // NOTE: BrowserProfileService and TerminalProfileService imports removed - use tools API instead
 
 const AUTH_ROUTE = '/chats/auth';
@@ -2057,20 +2056,31 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           }
 
           const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
+          const targetUrl = `${getMainServerUrl()}${targetPath}`;
 
-          console.log(`🔄 [UserChat] Proxying tool execution via IPC: ${targetPath}`);
+          console.log(`🔄 [UserChat] Proxying tool execution via HTTP: ${targetUrl}`);
           console.log(`🔄 [UserChat] Tool execution body:`, JSON.stringify(req.body, null, 2));
 
-          const result = await BaseRouter.handleApiRequest(
-            {
-              method: 'POST',
-              path: targetPath,
-              body: req.body ?? {},
+          const response = await fetch(targetUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
             },
-            { isIpc: true, allowError: true }
-          );
+            body: JSON.stringify(req.body ?? {}),
+          });
 
-          res.status(result.statusCode).json(result.body ?? {});
+          const rawText = await response.text();
+          let payload: any = null;
+          if (rawText) {
+            try {
+              payload = JSON.parse(rawText);
+            } catch {
+              payload = { success: false, error: rawText };
+            }
+          }
+
+          res.status(response.status).json(payload ?? {});
         } catch (error: any) {
           console.error('❌ [UserChat] Failed to proxy tool execution:', error);
           res.status(500).json({

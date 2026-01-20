@@ -32,6 +32,12 @@ interface OAuthRequestSession {
   createdAt: Date;
 }
 
+interface StoredOAuthRequestSession {
+  state: string;
+  redirectUrl?: string;
+  createdAt: string;
+}
+
 interface LegacyAuthenticatedUserSession {
   user: any;
   accessToken?: string;
@@ -59,6 +65,7 @@ export class UserOAuthRouter {
     '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
   private static sessions = new Map<string, OAuthRequestSession>(); // Static to persist across instances
   private unifiedStorage: UnifiedOAuthStorage | null = null; // Unified OAuth storage
+  private static readonly REQUEST_SESSION_STORAGE_KEY = 'requestSessions';
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     // Load unified OAuth storage on startup
@@ -132,6 +139,95 @@ export class UserOAuthRouter {
       );
     } catch {
       // Failed to persist storage
+    }
+  }
+
+  private async loadRequestSessionsFromStorage(): Promise<
+    Record<string, StoredOAuthRequestSession>
+  > {
+    const stored = await this.storageManager.get<Record<string, StoredOAuthRequestSession>>(
+      OAuthStorageHelper.STORAGE_KEY,
+      UserOAuthRouter.REQUEST_SESSION_STORAGE_KEY
+    );
+    return stored ?? {};
+  }
+
+  private async saveRequestSessionsToStorage(
+    sessions: Record<string, StoredOAuthRequestSession>
+  ): Promise<void> {
+    try {
+      await this.storageManager.put(
+        OAuthStorageHelper.STORAGE_KEY,
+        UserOAuthRouter.REQUEST_SESSION_STORAGE_KEY,
+        sessions
+      );
+    } catch {
+      // Failed to persist request sessions
+    }
+  }
+
+  private async storeOAuthRequestSession(session: OAuthRequestSession): Promise<void> {
+    UserOAuthRouter.sessions.set(session.state, session);
+    const stored = await this.loadRequestSessionsFromStorage();
+    stored[session.state] = {
+      state: session.state,
+      redirectUrl: session.redirectUrl,
+      createdAt: session.createdAt.toISOString(),
+    };
+    await this.saveRequestSessionsToStorage(stored);
+  }
+
+  private async getOAuthRequestSession(state: string): Promise<OAuthRequestSession | null> {
+    const existing = UserOAuthRouter.sessions.get(state);
+    if (existing) {
+      return existing;
+    }
+
+    const stored = await this.loadRequestSessionsFromStorage();
+    const entry = stored[state];
+    if (!entry) {
+      return null;
+    }
+
+    const session: OAuthRequestSession = {
+      state: entry.state,
+      redirectUrl: entry.redirectUrl,
+      createdAt: new Date(entry.createdAt),
+    };
+    UserOAuthRouter.sessions.set(state, session);
+    return session;
+  }
+
+  private async removeOAuthRequestSession(state: string): Promise<void> {
+    UserOAuthRouter.sessions.delete(state);
+    const stored = await this.loadRequestSessionsFromStorage();
+    if (stored[state]) {
+      delete stored[state];
+      await this.saveRequestSessionsToStorage(stored);
+    }
+  }
+
+  private async pruneOAuthRequestSessions(maxAgeMs: number): Promise<void> {
+    const cutoff = Date.now() - maxAgeMs;
+    let storedDirty = false;
+
+    for (const [key, session] of UserOAuthRouter.sessions.entries()) {
+      if (session.createdAt.getTime() < cutoff) {
+        UserOAuthRouter.sessions.delete(key);
+      }
+    }
+
+    const stored = await this.loadRequestSessionsFromStorage();
+    for (const [key, entry] of Object.entries(stored)) {
+      const createdAt = Date.parse(entry.createdAt);
+      if (!Number.isFinite(createdAt) || createdAt < cutoff) {
+        delete stored[key];
+        storedDirty = true;
+      }
+    }
+
+    if (storedDirty) {
+      await this.saveRequestSessionsToStorage(stored);
     }
   }
 
@@ -262,20 +358,16 @@ export class UserOAuthRouter {
       const redirectUrl = req.query.redirect as string;
 
       // Store session for callback validation
-      UserOAuthRouter.sessions.set(state, {
+      const session: OAuthRequestSession = {
         state,
         redirectUrl,
         createdAt: new Date(),
-      });
+      };
+      await this.storeOAuthRequestSession(session);
 
       // Clean up old sessions (> 2 hours in development, 1 hour in production)
       const maxAgeMs = process.env.NODE_ENV === 'development' ? 2 * 60 * 60 * 1000 : 60 * 60 * 1000;
-      const cutoffTime = new Date(Date.now() - maxAgeMs);
-      for (const [key, session] of UserOAuthRouter.sessions.entries()) {
-        if (session.createdAt < cutoffTime) {
-          UserOAuthRouter.sessions.delete(key);
-        }
-      }
+      await this.pruneOAuthRequestSessions(maxAgeMs);
 
       // Generate OAuth URL locally (only needs client ID, not secret)
       const authUrl = this.buildGoogleOAuthUrl(state);
@@ -299,7 +391,7 @@ export class UserOAuthRouter {
       }
 
       // Verify state
-      const session = UserOAuthRouter.sessions.get(state as string);
+      const session = await this.getOAuthRequestSession(state as string);
 
       if (!session) {
         return res.status(400).json({
@@ -401,7 +493,7 @@ export class UserOAuthRouter {
         }
 
         // Clean up OAuth session
-        UserOAuthRouter.sessions.delete(state as string);
+        await this.removeOAuthRequestSession(state as string);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         const errorStack = error instanceof Error ? error.stack : undefined;
@@ -447,11 +539,12 @@ export class UserOAuthRouter {
       const redirectUrl = req.query.redirect as string;
 
       // Store session for callback validation (shared with Google OAuth sessions)
-      UserOAuthRouter.sessions.set(state, {
+      const session: OAuthRequestSession = {
         state,
         redirectUrl,
         createdAt: new Date(),
-      });
+      };
+      await this.storeOAuthRequestSession(session);
 
       // Build Apple OAuth URL
       // response_mode=form_post is required for web - Apple POSTs the response to the callback
@@ -489,7 +582,7 @@ export class UserOAuthRouter {
       }
 
       // Check if we have a session for this state
-      const session = UserOAuthRouter.sessions.get(state);
+      const session = await this.getOAuthRequestSession(state);
       if (!session) {
         return res.json({
           status: 'pending',
@@ -524,10 +617,10 @@ export class UserOAuthRouter {
 
       // Verify the state matches our stored session (if provided)
       if (state) {
-        const session = UserOAuthRouter.sessions.get(state);
+        const session = await this.getOAuthRequestSession(state);
         if (session) {
           // Clean up the session
-          UserOAuthRouter.sessions.delete(state);
+          await this.removeOAuthRequestSession(state);
         }
       }
 

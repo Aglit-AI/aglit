@@ -308,8 +308,12 @@ const collectFollowUpSuggestions = (
   }
 
   // Accept suggestions from finalize tool OR avatar speak action
-  const isFinalize = normalizedId === FINALIZE_TOOL_ID;
-  const isAvatarSpeak = normalizedId === 'p1_avatar' && (execution as any).args?.action === 'speak';
+  // Support both legacy p1_system_finalize_message and consolidated p1_system with action: finalize
+  const executionAction = execution.arguments?.action;
+  const isFinalize =
+    normalizedId === FINALIZE_TOOL_ID ||
+    (normalizedId === 'p1_system' && executionAction === 'finalize');
+  const isAvatarSpeak = normalizedId === 'p1_avatar' && executionAction === 'speak';
 
   if (!isFinalize && !isAvatarSpeak) {
     return null;
@@ -815,6 +819,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     );
   }, [pendingToolApproval]);
 
+  // Clear sticky approval when user clicks approve or reject
+  // This ensures the approval card disappears immediately on user action
+  useEffect(() => {
+    if (approvingToolId || rejectingToolId) {
+      setStickyPendingApproval(null);
+    }
+  }, [approvingToolId, rejectingToolId]);
+
   const effectivePendingApproval = pendingToolApproval ?? stickyPendingApproval;
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
 
@@ -978,6 +990,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // TTS audio playback for voice responses
   const {
     queueAudio: queueTTSAudio,
+    queueAudioAndWait: queueTTSAudioAndWait,
     stopPlayback: stopTTSPlayback,
     isPlaying: isTTSPlaying,
     audioLevel: ttsAudioLevel,
@@ -1006,6 +1019,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const lastPartialRef = useRef<string>('');
   const earlyCommitRef = useRef<{ text: string; timestamp: number } | null>(null);
   const lastTranscriptionRef = useRef<{ text: string; timestamp: number } | null>(null);
+  const lastSentVoiceMessageRef = useRef<{ text: string; timestamp: number } | null>(null);
   const intentResolvedTranscriptionRef = useRef<string | null>(null);
 
   const playTTSAudioFromUrl = useCallback(
@@ -1028,12 +1042,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           resolved,
           size: audioBuffer.byteLength,
         });
-        queueTTSAudio(audioBuffer);
+        await queueTTSAudioAndWait(audioBuffer);
       } catch (err) {
         console.error('[playTTSAudioFromUrl] Error:', err);
       }
     },
-    [isTTSPlaying, queueTTSAudio]
+    [queueTTSAudioAndWait]
+  );
+
+  const sendVoiceMessageOnce = useCallback(
+    (text: string) => {
+      const normalized = normalizeSpokenText(text);
+      if (!normalized) return;
+      const now = Date.now();
+      const lastSent = lastSentVoiceMessageRef.current;
+      if (lastSent && lastSent.text === normalized && now - lastSent.timestamp < 5000) {
+        return;
+      }
+      lastSentVoiceMessageRef.current = { text: normalized, timestamp: now };
+      void sendVoiceMessage(text);
+    },
+    [sendVoiceMessage]
   );
 
   // Note: Filler phrases and voice language are now handled server-side in voice-websocket-service.ts
@@ -1168,7 +1197,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!voiceServerLoopEnabled && !suppressSend) {
         // In voice mode, send the message. In text mode with mic, append to input.
         if (isVoiceModeRef.current) {
-          void sendVoiceMessage(trimmed);
+          sendVoiceMessageOnce(trimmed);
         } else {
           // Text mode dictation - append transcription to input field
           setMessage(prev => {
@@ -1209,7 +1238,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setVoiceAssistantResponse(null);
         // Only early-commit in voice mode (not text mode dictation)
         if (!voiceServerLoopEnabled && isVoiceModeRef.current) {
-          void sendVoiceMessage(trimmed);
+          sendVoiceMessageOnce(trimmed);
         }
       }, EARLY_ENDPOINT_DEBOUNCE_MS);
     },
@@ -1562,6 +1591,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     lastPartialRef.current = '';
     earlyCommitRef.current = null;
     lastTranscriptionRef.current = null;
+    lastSentVoiceMessageRef.current = null;
     if (partialCommitTimerRef.current !== null) {
       window.clearTimeout(partialCommitTimerRef.current);
       partialCommitTimerRef.current = null;
@@ -3278,10 +3308,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [isOpen, windowed]);
 
   // Stop button: show when session is active, loading, or has pending tool approval
-  // Use both controller pendingToolApproval and store hasPendingApproval for redundancy
-  const stopAvailable =
-    !sessionEnded &&
-    (isChatActive || loading || Boolean(pendingToolApproval) || storeHasPendingApproval);
+  // Use effectivePendingApproval (includes sticky state) to match approval dialog visibility
+  // Also check store hasPendingApproval for redundancy
+  // IMPORTANT: If there's a pending approval, show stop button even if session is "ended"
+  // because the session isn't really done until the approval is resolved
+  const hasPendingApproval = Boolean(effectivePendingApproval) || storeHasPendingApproval;
+  const stopAvailable = hasPendingApproval || (!sessionEnded && (isChatActive || loading));
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -3974,19 +4006,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ? (pendingTool.arguments as Record<string, any>)
         : null;
     if (!pendingArguments) return null;
-    const toolName =
-      pendingTool?.name ?? pendingTool?.resolvedId ?? pendingTool?.displayName ?? 'pending_tool';
+    const toolId = pendingTool?.resolvedId ?? pendingTool?.name ?? 'pending_tool';
+    const schema = typeof toolId === 'string' ? getToolSchema(toolId) : null;
+    const schemaDisplayName =
+      schema?.displayName && typeof schema.displayName === 'string'
+        ? schema.displayName.trim()
+        : null;
+    const toolName = toolId;
     return {
       id: effectivePendingApproval.id,
       toolName,
-      displayName: pendingTool?.displayName ?? toolName,
+      displayName: pendingTool?.displayName ?? schemaDisplayName ?? 'Tool',
       arguments: pendingArguments,
       result: null,
       isError: false,
       timestamp: effectivePendingApproval.createdAt,
       filePath: '',
       metadata: {
-        resolvedToolId: pendingTool?.resolvedId ?? pendingTool?.name ?? pendingTool?.displayName,
+        resolvedToolId: pendingTool?.resolvedId ?? pendingTool?.name ?? toolId,
       },
     };
   }, [effectivePendingApproval]);

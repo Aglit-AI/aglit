@@ -2964,6 +2964,17 @@ export function useChatDialogController({
       sessionIdRef.current = newSessionId;
       setSessionId(newSessionId);
 
+      // Immediately mark session active so sidebar shows it without waiting for SSE
+      markSessionActive(newSessionId, {
+        agentId,
+        agentName: resolvedAgent?.name ?? agentId,
+        title: resolvedAgent?.name || agentId,
+        provider:
+          normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
+        lastActivity: Date.now(),
+        isStreaming: true,
+      });
+
       // Clear any stale cached conversation data for this session ID
       // (warm sessions may reuse IDs, so the store might have old data)
       useSessionConversationStore.getState().clearConversation(newSessionId);
@@ -4696,7 +4707,12 @@ export function useChatDialogController({
 
         // In voice mode, trigger the filler speech via voiceSessionStore (only if filler configured)
         if (voiceMode && queuedSessionId && fillerPhrase) {
-          useVoiceSessionStore.getState().triggerQueuedMessageFiller(queuedSessionId, fillerPhrase);
+          const voiceSession = useVoiceSessionStore.getState().sessions[queuedSessionId];
+          if (!voiceSession?.voiceServerLoopEnabled) {
+            useVoiceSessionStore
+              .getState()
+              .triggerQueuedMessageFiller(queuedSessionId, fillerPhrase);
+          }
         }
 
         info('Message queued. It will send after the current response finishes.');
@@ -4792,6 +4808,16 @@ export function useChatDialogController({
           };
           sessionIdRef.current = resolvedSessionId;
           setSessionId(resolvedSessionId);
+
+          // Immediately mark session active so sidebar shows it without waiting for SSE
+          markSessionActive(resolvedSessionId, {
+            agentId,
+            agentName: resolvedAgent?.name ?? agentId,
+            title: messageWithSystemPrompt || resolvedAgent?.name || agentId,
+            provider: sessionProvider,
+            lastActivity: Date.now(),
+            isStreaming: true,
+          });
 
           // Immediately subscribe to SSE events for the new session
           // Don't wait for useEffect - ensures events flow for windowed mode
@@ -5249,16 +5275,14 @@ export function useChatDialogController({
       return;
     }
 
-    // Check if session is still active - if ended, fall back to sending as follow-up
+    // Check if session is still active - if not, fall back to sending as follow-up
     const storeState = useSessionStreamingStore.getState();
-    const isSessionEnded = Boolean(storeState.endedSessions[activeSessionId]);
-    const sessionEntry = storeState.activeSessions[activeSessionId];
-    const isSessionActive = sessionEntry?.status === 'active' && !isSessionEnded;
+    const isSessionActive = storeState.isActive(activeSessionId);
 
     if (!isSessionActive) {
-      // Session has ended - fall back to sending as follow-up message
+      // Session is no longer active - fall back to sending as follow-up message
       console.log(
-        '📤 [ChatDialog] Session ended, sending queued message as follow-up:',
+        '📤 [ChatDialog] Session inactive, sending queued message as follow-up:',
         activeSessionId
       );
       setMessage('');
@@ -5315,16 +5339,14 @@ export function useChatDialogController({
       return;
     }
 
-    // Check if session is still active - if ended, fall back to sending as follow-up
+    // Check if session is still active - if not, fall back to sending as follow-up
     const storeState = useSessionStreamingStore.getState();
-    const isSessionEnded = Boolean(storeState.endedSessions[activeSessionId]);
-    const sessionEntry = storeState.activeSessions[activeSessionId];
-    const isSessionActive = sessionEntry?.status === 'active' && !isSessionEnded;
+    const isSessionActive = storeState.isActive(activeSessionId);
 
     if (!isSessionActive) {
-      // Session has ended - fall back to sending as follow-up message
+      // Session is no longer active - fall back to sending as follow-up message
       console.log(
-        '📤 [ChatDialog] Session ended, sending pending message as follow-up:',
+        '📤 [ChatDialog] Session inactive, sending pending message as follow-up:',
         activeSessionId
       );
       setMessage('');

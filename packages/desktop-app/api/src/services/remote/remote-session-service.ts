@@ -168,6 +168,7 @@ export class RemoteSessionService {
     options: {
       userEmail?: string | null;
       includeCodes?: boolean;
+      refreshFromStorage?: boolean;
     } = {}
   ): Promise<RemoteSessionSummary> {
     await this.ensureInitialized();
@@ -177,6 +178,12 @@ export class RemoteSessionService {
       typeof options.userEmail === 'string' && options.userEmail.trim().length > 0
         ? this.normalizeEmail(options.userEmail)
         : null;
+
+    if (options.refreshFromStorage) {
+      const persisted = await this.storageManager.get<PersistedState>(STORAGE_DB, STORAGE_KEY);
+      const snapshot = this.coercePersistedState(persisted);
+      return this.buildSummarySnapshot(options.includeCodes === true, normalizedEmail, snapshot);
+    }
 
     return this.buildSummarySnapshot(options.includeCodes === true, normalizedEmail);
   }
@@ -213,9 +220,13 @@ export class RemoteSessionService {
 
   private buildSummarySnapshot(
     includeCodes = false,
-    filterEmail?: string | null
+    filterEmail?: string | null,
+    snapshot?: {
+      sessions?: StoredSession[];
+      challenges?: StoredChallenge[];
+    }
   ): RemoteSessionSummary {
-    const sessions = Array.from(this.sessions.values())
+    const sessions = (snapshot?.sessions ?? Array.from(this.sessions.values()))
       .filter(session => session.status === 'active')
       .filter(session => (filterEmail ? session.userEmail === filterEmail : true))
       .map(session => this.toClientSession(session))
@@ -225,7 +236,7 @@ export class RemoteSessionService {
         return bTime - aTime;
       });
 
-    const challenges = Array.from(this.challenges.values())
+    const challenges = (snapshot?.challenges ?? Array.from(this.challenges.values()))
       .filter(challenge => challenge.status === 'pending')
       .filter(challenge => (filterEmail ? challenge.userEmail === filterEmail : true))
       .map(challenge => this.toChallenge(challenge, includeCodes))
@@ -1099,65 +1110,38 @@ export class RemoteSessionService {
     }
 
     const persisted = await this.storageManager.get<PersistedState>(STORAGE_DB, STORAGE_KEY);
-    if (persisted) {
-      if (persisted.sessions) {
-        for (const session of Object.values(persisted.sessions)) {
-          const normalizedEmail = this.normalizeEmail(session.userEmail);
-          const coerced: StoredSession = {
-            ...session,
-            userEmail: normalizedEmail,
-            status: session.status ?? (session.revokedAt ? 'revoked' : 'active'),
-            lastAccessedAt: session.lastAccessedAt ?? session.createdAt ?? null,
-            tokenHash: session.tokenHash,
-            encryptionPublicKey: session.encryptionPublicKey ?? null,
-            encryptionServerPublicKey: session.encryptionServerPublicKey ?? null,
-            encryptionServerPrivateKey: session.encryptionServerPrivateKey ?? null,
-            encryptionKeyAlgorithm: session.encryptionKeyAlgorithm ?? null,
-          };
-          const normalizedIp = this.normalizeIpAddress(coerced.ipAddress ?? null);
-          coerced.ipAddress = normalizedIp ?? coerced.ipAddress ?? null;
-          if (!coerced.location && coerced.ipAddress) {
-            coerced.location = this.lookupLocationForIp(coerced.ipAddress);
-          }
-          this.sessions.set(coerced.sessionId, coerced);
+    const snapshot = this.coercePersistedState(persisted);
+    if (snapshot.sessions.length > 0) {
+      for (const session of snapshot.sessions) {
+        this.sessions.set(session.sessionId, session);
 
-          // Pre-warm encryption key cache for active sessions with encryption material
-          // This prevents 'no_encryption_key' errors on first request after app restart
-          if (
-            coerced.status === 'active' &&
-            coerced.encryptionPublicKey &&
-            coerced.encryptionServerPrivateKey
-          ) {
-            try {
-              const derivedKey = this.deriveEncryptionKey(coerced);
-              this.encryptionKeyCache.set(coerced.sessionId, {
-                key: derivedKey,
-                expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
-              });
-            } catch (err) {
-              // Log but don't fail startup - key will be derived on first request
-              console.warn(
-                `[RemoteSessionService] Failed to pre-warm encryption cache for session ${coerced.sessionId}:`,
-                err
-              );
-            }
+        // Pre-warm encryption key cache for active sessions with encryption material
+        // This prevents 'no_encryption_key' errors on first request after app restart
+        if (
+          session.status === 'active' &&
+          session.encryptionPublicKey &&
+          session.encryptionServerPrivateKey
+        ) {
+          try {
+            const derivedKey = this.deriveEncryptionKey(session);
+            this.encryptionKeyCache.set(session.sessionId, {
+              key: derivedKey,
+              expiresAt: Date.now() + ENCRYPTION_KEY_CACHE_TTL_MS,
+            });
+          } catch (err) {
+            // Log but don't fail startup - key will be derived on first request
+            console.warn(
+              `[RemoteSessionService] Failed to pre-warm encryption cache for session ${session.sessionId}:`,
+              err
+            );
           }
         }
       }
+    }
 
-      if (persisted.challenges) {
-        for (const challenge of Object.values(persisted.challenges)) {
-          const normalizedEmail = this.normalizeEmail(challenge.userEmail);
-          const coerced: StoredChallenge = {
-            ...challenge,
-            userEmail: normalizedEmail,
-            code: typeof challenge.code === 'string' ? challenge.code : null,
-            status: challenge.status ?? 'pending',
-            attempts: Number.isFinite(challenge.attempts) ? challenge.attempts : 0,
-            lastAttemptAt: challenge.lastAttemptAt ?? null,
-          };
-          this.challenges.set(coerced.challengeId, coerced);
-        }
+    if (snapshot.challenges.length > 0) {
+      for (const challenge of snapshot.challenges) {
+        this.challenges.set(challenge.challengeId, challenge);
       }
     }
 
@@ -1211,6 +1195,58 @@ export class RemoteSessionService {
       await this.persistState();
       this.emitSummaryUpdate();
     }
+  }
+
+  private coercePersistedState(persisted: PersistedState | null): {
+    sessions: StoredSession[];
+    challenges: StoredChallenge[];
+  } {
+    if (!persisted) {
+      return { sessions: [], challenges: [] };
+    }
+
+    const sessions: StoredSession[] = [];
+    const challenges: StoredChallenge[] = [];
+
+    if (persisted.sessions) {
+      for (const session of Object.values(persisted.sessions)) {
+        const normalizedEmail = this.normalizeEmail(session.userEmail);
+        const coerced: StoredSession = {
+          ...session,
+          userEmail: normalizedEmail,
+          status: session.status ?? (session.revokedAt ? 'revoked' : 'active'),
+          lastAccessedAt: session.lastAccessedAt ?? session.createdAt ?? null,
+          tokenHash: session.tokenHash,
+          encryptionPublicKey: session.encryptionPublicKey ?? null,
+          encryptionServerPublicKey: session.encryptionServerPublicKey ?? null,
+          encryptionServerPrivateKey: session.encryptionServerPrivateKey ?? null,
+          encryptionKeyAlgorithm: session.encryptionKeyAlgorithm ?? null,
+        };
+        const normalizedIp = this.normalizeIpAddress(coerced.ipAddress ?? null);
+        coerced.ipAddress = normalizedIp ?? coerced.ipAddress ?? null;
+        if (!coerced.location && coerced.ipAddress) {
+          coerced.location = this.lookupLocationForIp(coerced.ipAddress);
+        }
+        sessions.push(coerced);
+      }
+    }
+
+    if (persisted.challenges) {
+      for (const challenge of Object.values(persisted.challenges)) {
+        const normalizedEmail = this.normalizeEmail(challenge.userEmail);
+        const coerced: StoredChallenge = {
+          ...challenge,
+          userEmail: normalizedEmail,
+          code: typeof challenge.code === 'string' ? challenge.code : null,
+          status: challenge.status ?? 'pending',
+          attempts: Number.isFinite(challenge.attempts) ? challenge.attempts : 0,
+          lastAttemptAt: challenge.lastAttemptAt ?? null,
+        };
+        challenges.push(coerced);
+      }
+    }
+
+    return { sessions, challenges };
   }
 
   private calculateSessionExpiry(): string | null {

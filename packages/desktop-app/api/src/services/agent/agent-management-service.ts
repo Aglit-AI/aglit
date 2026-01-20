@@ -26,6 +26,7 @@ import {
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { readSessionConfig, updateSessionProfiles } from '../chat/chat-history-service';
+import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import {
   clearUserCancelledFlag,
   emitEventToSession,
@@ -5400,11 +5401,13 @@ export class AgentManagementService {
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
       const hiddenFlags = this.buildHiddenConversationFlags(rejection.hiddenFromConversation);
+      const rejectionReason = rejection.reason?.trim();
+      const rejectionContent = rejectionReason ? `REJECTED: ${rejectionReason}` : 'REJECTED';
       const toolLogEntry = {
         role: 'tool',
         tool_name: toolName,
         tool_use_id: rejection.toolExecutionId,
-        content: 'REJECTED',
+        content: rejectionContent,
         arguments: args,
         is_error: true,
         timestamp: rejection.rejectedAt,
@@ -5413,7 +5416,8 @@ export class AgentManagementService {
           agentId,
           mode: 'one-shot',
           approvalStatus: 'rejected',
-          reason: rejection.reason,
+          reason: rejectionReason,
+          errorMessage: rejectionReason,
           ...(rejection.displayName
             ? {
                 displayName: rejection.displayName,
@@ -5447,6 +5451,24 @@ export class AgentManagementService {
         fs.promises
           .appendFile(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8')
           .catch(() => {});
+
+        if (!rejection.hiddenFromConversation) {
+          const hiddenPathToken = `${path.sep}hidden${path.sep}`;
+          const isHiddenSession =
+            sessionPath.includes(hiddenPathToken) || sessionPath.endsWith(`${path.sep}hidden`);
+          if (!isHiddenSession) {
+            try {
+              const pendingMessageService = container.resolve(PendingUserMessageService);
+              const sessionId = path.basename(sessionPath);
+              pendingMessageService.queue(sessionId, rejection.reason.trim());
+            } catch (error) {
+              console.warn(
+                '⚠️ [AgentManagementService] Failed to queue tool rejection reason:',
+                error
+              );
+            }
+          }
+        }
       }
 
       // Skip tool-use file logging for hidden sessions to save disk space

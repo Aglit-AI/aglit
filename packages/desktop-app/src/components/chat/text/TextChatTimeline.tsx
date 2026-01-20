@@ -25,7 +25,11 @@ import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
-import { doesExecutionMatchPendingApproval } from '../utils/toolDisplay';
+import {
+  doesExecutionMatchPendingApproval,
+  resolveToolDisplayName,
+  resolveToolOperationLabel,
+} from '../utils/toolDisplay';
 import { computeClickOverlay, resolveToolPreviewFrame } from '../utils/toolPreview';
 import {
   formatToolReasonText,
@@ -151,8 +155,10 @@ export function buildTimelineItems(session: SessionConversation | null): TextCha
     if (reason) {
       return formatToolReasonText(reason) ?? reason;
     }
-    const displayName = primaryTool.displayName || primaryTool.toolName;
-    return formatToolReasonText(`Executing ${displayName}`) ?? `Executing ${displayName}`;
+    const displayName = resolveToolDisplayName(primaryTool) ?? primaryTool.displayName ?? null;
+    const operation = resolveToolOperationLabel(primaryTool);
+    const label = displayName ? (operation ? `${displayName}: ${operation}` : displayName) : 'tool';
+    return formatToolReasonText(`Executing ${label}`) ?? `Executing ${label}`;
   };
 
   // Process messages
@@ -821,6 +827,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     resolveStreamById,
     isStreaming,
     pendingToolApproval,
+    approvingToolId,
     collapsedMessages,
     onToggleMessageCollapsed,
   } = controller;
@@ -1387,6 +1394,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         wasSessionManuallyStopped={wasSessionManuallyStopped}
         truncateToOneLine={shouldTruncate}
         agentName={agentName}
+        pendingToolApproval={pendingToolApproval}
+        approvingToolId={approvingToolId}
       />
     );
   };
@@ -1769,6 +1778,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           compact={!isDialogOpen}
           scrollRef={assistantDialogScrollRef}
           timelineClassName="max-h-[70vh] sm:max-h-[76vh]"
+          pendingToolApproval={pendingToolApproval}
+          approvingToolId={approvingToolId}
         />
       )}
 

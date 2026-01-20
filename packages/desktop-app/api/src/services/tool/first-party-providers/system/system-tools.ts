@@ -2105,8 +2105,14 @@ export class SystemToolsProvider {
 
         // Queue TTS confirmation if there's an active voice session with callbacks
         if (sessionId && voiceTTSService.canSpeak(sessionId)) {
-          const toolName = tool?.name || 'the tool';
-          void voiceTTSService.queueSpeech(sessionId, `Approved. Running ${toolName}.`);
+          const displayName =
+            typeof tool?.displayName === 'string' && tool.displayName.trim().length > 0
+              ? tool.displayName.trim()
+              : null;
+          const speech = displayName
+            ? `Approved. Running ${displayName}.`
+            : 'Approved. Running it now.';
+          void voiceTTSService.queueSpeech(sessionId, speech);
         }
 
         return {

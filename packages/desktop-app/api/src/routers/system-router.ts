@@ -1568,9 +1568,14 @@ export function createSystemRouter(
       const remoteSessionService = container.resolve(RemoteSessionService);
       const systemSettingsService = container.resolve(SystemSettingsService);
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+      const refreshFromStorage =
+        process.env.AGLIT_SEPARATE_API === '1' ||
+        process.env.AGLIT_API_MODE === 'hmr' ||
+        process.env.NODE_ENV !== 'production';
 
       const summary: RemoteSessionSummary = await remoteSessionService.getSummary({
         includeCodes: true,
+        refreshFromStorage,
       });
 
       res.json({
@@ -1698,23 +1703,27 @@ export function createSystemRouter(
   >(async (req, res) => {
     console.log('🔐 [System] Remote sessions SSE handler invoked');
     try {
-      // Set SSE headers to keep connection alive
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
-      res.setHeader('X-Accel-Buffering', 'no'); // Disable nginx buffering if proxied
-      res.flushHeaders();
-      console.log('🔐 [System] Remote sessions SSE headers sent');
+      // NOTE: SSE headers are already set by the base router's streaming wrapper
+      // Do not set headers here - just start sending data
+      console.log('🔐 [System] Remote sessions SSE starting (headers set by base router)');
 
       const remoteSessionService = container.resolve(RemoteSessionService);
       const systemSettingsService = container.resolve(SystemSettingsService);
+      const refreshFromStorage =
+        process.env.AGLIT_SEPARATE_API === '1' ||
+        process.env.AGLIT_API_MODE === 'hmr' ||
+        process.env.NODE_ENV !== 'production';
 
       const sendPayload = async (summaryOverride?: RemoteSessionSummary) => {
-        const summary =
-          summaryOverride ??
-          (await remoteSessionService.getSummary({
-            includeCodes: true,
-          }));
+        const summary = refreshFromStorage
+          ? await remoteSessionService.getSummary({
+              includeCodes: true,
+              refreshFromStorage,
+            })
+          : (summaryOverride ??
+            (await remoteSessionService.getSummary({
+              includeCodes: true,
+            })));
         const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
         const payload = JSON.stringify({
           summary,
@@ -1735,6 +1744,14 @@ export function createSystemRouter(
 
       console.log('🔐 [System] Remote sessions SSE stream established');
 
+      const refreshTimer = refreshFromStorage
+        ? setInterval(() => {
+            void sendPayload().catch(error => {
+              console.warn('⚠️ [System] Failed to refresh remote session summary:', error);
+            });
+          }, 5000)
+        : null;
+
       const keepAlive = setInterval(() => {
         try {
           res.write(':\n\n');
@@ -1748,6 +1765,9 @@ export function createSystemRouter(
         req.on('close', () => {
           console.log('🔐 [System] Remote sessions SSE stream closed by client');
           clearInterval(keepAlive);
+          if (refreshTimer) {
+            clearInterval(refreshTimer);
+          }
           unsubscribe();
           resolve();
         });
