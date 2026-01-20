@@ -1,5 +1,4 @@
 
-# Bundled Python venvs (built during release)
-resources/python-venvs/*.tar.gz
+# Bundled Python venvs - tar.gz tracked by LFS, hash files are local cache
 resources/python-venvs/*.hash
 python-standalone-packaged
