@@ -15,6 +15,7 @@ import {
   AVATAR_MODELS,
   deriveStreamTitle,
   getAvatarModel,
+  getToolSchema,
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
