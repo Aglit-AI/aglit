@@ -213,7 +213,7 @@ const listSongs = async (windowId: string) => {
   for (const entry of entries) {
     const href = entry.getAttribute('href') || '';
     if (!href) continue;
-    const url = href.startsWith('http') ? href : `${location.origin}${href}`;
+    const url = href.startsWith('http') ? href : location.origin + href;
     if (seen.has(url)) continue;
     seen.add(url);
 
@@ -305,16 +305,27 @@ const run = async () => {
   };
 
   console.log(JSON.stringify(output, null, 2));
-  process.exit(0);
 };
 
 run().catch(error => {
   console.error('[custom_suno] Failed:', error);
+  const errorMessage = error instanceof Error ? error.message : String(error);
+  const errorStack = error instanceof Error ? error.stack : undefined;
   const output: SunoToolOutput = {
     success: false,
     action: 'generate_song',
-    error: error instanceof Error ? error.message : String(error),
+    error: errorMessage,
+    errorDetails: {
+      message: errorMessage,
+      stack: errorStack,
+      hint: errorMessage.includes('IPC config not found')
+        ? 'The desktop app may not be running. Ensure Aglit AI is running before using this tool.'
+        : errorMessage.includes('windowId missing')
+          ? 'Browser navigation failed. The browser may not have opened correctly.'
+          : errorMessage.includes('prompt or lyrics')
+            ? 'You must provide either a prompt or lyrics to generate a song.'
+            : 'An unexpected error occurred. Check the error message for details.',
+    },
   };
   console.log(JSON.stringify(output, null, 2));
-  process.exit(1);
 });
