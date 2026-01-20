@@ -114,6 +114,10 @@ function ensureSwiftBinary() {
       if (fs.existsSync(source)) {
         log(`Found metallib at ${source}`);
         fs.mkdirSync(path.dirname(metallibBundlePath), { recursive: true });
+        // Remove existing to avoid nested copy
+        if (fs.existsSync(metallibBundlePath)) {
+          fs.rmSync(metallibBundlePath, { recursive: true, force: true });
+        }
         spawnSync('cp', ['-R', source, metallibBundlePath]);
         log('Metallib bundle copied successfully.');
         copied = true;
@@ -149,9 +153,12 @@ function copyBinaryToDist() {
   fs.copyFileSync(binaryPath, outputBinaryPath);
   fs.chmodSync(outputBinaryPath, 0o755);
 
-  // Copy metallib bundle
+  // Copy metallib bundle (remove existing to avoid nested copy)
   const outputMetallibPath = path.join(outputDir, 'mlx-swift_Cmlx.bundle');
   if (fs.existsSync(metallibBundlePath)) {
+    if (fs.existsSync(outputMetallibPath)) {
+      fs.rmSync(outputMetallibPath, { recursive: true, force: true });
+    }
     spawnSync('cp', ['-R', metallibBundlePath, outputMetallibPath]);
   }
 
