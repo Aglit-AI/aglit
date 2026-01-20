@@ -392,11 +392,16 @@ async function reloadRouters(changedFiles: string[]): Promise<boolean> {
     if (routerBasenames.some(basename => key.includes(basename))) {
       toDelete.push(key);
     }
+    // Also clear server.ts since it imports router factories at the top level
+    // Without this, the old router factory references are used
+    if (key.includes('/api/src/server.ts') || key.includes('/api/src/server.js')) {
+      toDelete.push(key);
+    }
   }
   for (const key of toDelete) {
     delete require.cache[key];
   }
-  console.log(`[HMR] Cleared ${toDelete.length} cached router modules`);
+  console.log(`[HMR] Cleared ${toDelete.length} cached router modules (including server.ts)`);
 
   try {
     const { buildRouterFactories } = require('./src/server');

@@ -1466,7 +1466,6 @@ function findSenderWindowState(sender: Electron.WebContents): AvatarWindowState 
   for (const [_key, ws] of state.windows) {
     // Check main window
     if (!ws.window.isDestroyed() && ws.window.webContents === sender) {
-      console.log(`[SessionOverlay] Found sender ${senderId} in windows map: ${_key}`);
       return ws;
     }
     // Check stream dock companion window

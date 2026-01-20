@@ -1164,7 +1164,6 @@ export function createSystemRouter(
 
         // Use default local user ID for desktop app (no OAuth required)
         const userId = 'default-user';
-        console.log(`✅ [System] Using local user ID: ${userId}`);
 
         const storage = container.resolve<StorageInterface>('StorageInterface');
         const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
@@ -1235,7 +1234,6 @@ export function createSystemRouter(
         const finalRemoteAccessSetting =
           await remoteAccessService.getUserRemoteAccessSetting(userId);
         const systemSettings = await systemSettingsService.getSettings();
-        console.info('[SystemRouter] /user-settings updated settings:', systemSettings);
 
         res.json({
           success: true,
@@ -1698,7 +1696,16 @@ export function createSystemRouter(
     '/system/security/remote-sessions/stream',
     'get'
   >(async (req, res) => {
+    console.log('🔐 [System] Remote sessions SSE handler invoked');
     try {
+      // Set SSE headers to keep connection alive
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no'); // Disable nginx buffering if proxied
+      res.flushHeaders();
+      console.log('🔐 [System] Remote sessions SSE headers sent');
+
       const remoteSessionService = container.resolve(RemoteSessionService);
       const systemSettingsService = container.resolve(SystemSettingsService);
 
@@ -1726,16 +1733,20 @@ export function createSystemRouter(
 
       const unsubscribe = remoteSessionService.subscribe(listener);
 
+      console.log('🔐 [System] Remote sessions SSE stream established');
+
       const keepAlive = setInterval(() => {
         try {
           res.write(':\n\n');
-        } catch {
-          // Ignore errors when connection already closed
+          console.log('🔐 [System] Remote sessions SSE keep-alive sent');
+        } catch (err) {
+          console.warn('🔐 [System] Remote sessions SSE keep-alive failed:', err);
         }
-      }, 25000);
+      }, 15000); // Reduced to 15 seconds for more frequent keep-alives
 
       await new Promise<void>(resolve => {
         req.on('close', () => {
+          console.log('🔐 [System] Remote sessions SSE stream closed by client');
           clearInterval(keepAlive);
           unsubscribe();
           resolve();

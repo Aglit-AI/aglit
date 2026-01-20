@@ -84,13 +84,13 @@ interface ElectronAvatarModeAPI {
     sessionId?: string | null,
     mode?: 'text' | 'voice',
     initialData?: {
-        agentName?: string;
-        introductionPhrases?: string[];
-        examplePhrases?: string[];
-        examplePhraseTagFilter?: string | string[];
-        agentConfig?: AgentConfig;
-        skipMinimize?: boolean;
-      }
+      agentName?: string;
+      introductionPhrases?: string[];
+      examplePhrases?: string[];
+      examplePhraseTagFilter?: string | string[];
+      agentConfig?: AgentConfig;
+      skipMinimize?: boolean;
+    }
   ) => Promise<{ success: boolean; windowKey?: string }>;
   disable: (sessionIdOrKey?: string) => Promise<{ success: boolean }>;
   updateSession?: (agentId: string, sessionId: string) => Promise<{ success: boolean }>;
@@ -157,16 +157,14 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
   // Skip when windowed=true (we're already in windowed mode)
   // Skip for text mode - only auto-enable overlay for voice mode
   useEffect(() => {
-    console.log('[useAvatarOverlay] Voice mode effect check:', {
-      windowed,
-      isOpen,
-      avatarOverlayEnabledRef: avatarOverlayEnabledRef.current,
-      skipAutoOverlay,
-      mode,
-      agentId,
-    });
     // Skip if windowed mode (we're already in the overlay), not open, already enabled, explicitly skipped, or text mode
-    if (windowed || !isOpen || avatarOverlayEnabledRef.current || skipAutoOverlay || mode !== 'voice') {
+    if (
+      windowed ||
+      !isOpen ||
+      avatarOverlayEnabledRef.current ||
+      skipAutoOverlay ||
+      mode !== 'voice'
+    ) {
       return;
     }
 
@@ -191,7 +189,7 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
             name: agent?.name ?? agentConfig.name,
             introductionPhrases: suggestedPhrases?.introductionPhrase
               ? [suggestedPhrases.introductionPhrase, ...(agent?.introductionPhrases ?? [])]
-              : agent?.introductionPhrases ?? agentConfig.introductionPhrases,
+              : (agent?.introductionPhrases ?? agentConfig.introductionPhrases),
             examplePhrases: agentConfig.examplePhrases,
             fillerPhrases: agent?.fillerPhrases ?? agentConfig.fillerPhrases,
             wakeWords: agent?.wakeWords ?? agentConfig.wakeWords,
@@ -279,10 +277,7 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
       // Actually close the overlay window to prevent duplicates when reopening
       const electronAPI = getElectronAPI();
       if (electronAPI?.avatarMode?.disable && sessionId) {
-        console.log(
-          '[useAvatarOverlay] Dialog closing, disabling overlay for session:',
-          sessionId
-        );
+        console.log('[useAvatarOverlay] Dialog closing, disabling overlay for session:', sessionId);
         electronAPI.avatarMode.disable(sessionId).catch(err => {
           console.warn('[useAvatarOverlay] Failed to disable overlay on close:', err);
         });

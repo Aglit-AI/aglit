@@ -1042,14 +1042,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             framesSent++;
           }
 
-          // Log frame stats periodically
+          // Update lastLogTime for internal tracking
           if (now - lastLogTime > LOG_INTERVAL_MS) {
-            console.log('🎤 [VoiceService] Audio stats:', {
-              framesSent,
-              framesDropped,
-              energy: energy.toFixed(4),
-              isTTSPlaying: currentState.isTTSPlaying,
-            });
             lastLogTime = now;
           }
         };

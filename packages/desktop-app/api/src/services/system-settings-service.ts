@@ -565,16 +565,17 @@ export class SystemSettingsService {
           const modelsRaw = ep.models as Record<string, unknown>;
           sanitized.models = {};
           for (const cap of ['chat', 'vision', 'tts', 'stt', 'embedding'] as const) {
-            if (Array.isArray(modelsRaw[cap])) {
-              sanitized.models[cap] = modelsRaw[cap]
+            const capModels = modelsRaw[cap];
+            if (Array.isArray(capModels)) {
+              sanitized.models[cap] = (capModels as unknown[])
                 .filter((m): m is Record<string, unknown> => m !== null && typeof m === 'object')
-                .map(m => ({
+                .map((m: Record<string, unknown>) => ({
                   id: typeof m.id === 'string' ? m.id : '',
                   displayName: typeof m.displayName === 'string' ? m.displayName : undefined,
                   voices: Array.isArray(m.voices) ? m.voices : undefined,
                   languages: Array.isArray(m.languages) ? m.languages : undefined,
                 }))
-                .filter(m => m.id.trim() !== '');
+                .filter((m: { id: string }) => m.id.trim() !== '');
             }
           }
         }

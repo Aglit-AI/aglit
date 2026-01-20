@@ -99,6 +99,7 @@ export const en = {
         securityDescription: 'Security profiles used for this session',
         tabs: {
           details: 'Details',
+          audio: 'Audio',
           tools: 'Tools',
           security: 'Security',
         },
@@ -2606,6 +2607,7 @@ export const en = {
         title: 'Settings',
         tabs: {
           details: 'Details',
+          audio: 'Audio',
           tools: 'Tools',
           security: 'Security',
         },

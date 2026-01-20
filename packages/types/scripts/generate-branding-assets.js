@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+
+const { execSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const repoRoot = path.resolve(__dirname, '..', '..', '..');
+const brandingDir = path.join(__dirname, '..', 'assets', 'branding');
+const generatedDir = path.join(brandingDir, 'generated');
+
+const sourceIcon = path.join(brandingDir, 'icon-source.png');
+const transparentSquare = path.join(generatedDir, 'icon-square-transparent.png');
+const appSquare = path.join(generatedDir, 'icon-square-app.png');
+const trimmedIcon = path.join(generatedDir, 'icon-trimmed.png');
+const markIcon = path.join(generatedDir, 'icon-mark.png');
+const markMask = path.join(generatedDir, 'icon-mask.png');
+
+const iconSizes = [16, 32, 48, 64, 128, 256, 512, 1024];
+const logoSize = 512;
+const faviconSize = 64;
+const traySize = 32;
+const appBackground = '#1a1c2d';
+const transparentFuzz = '3%';
+const contentScale = 0.9;
+const backgroundFuzz = '12%';
+const markThreshold = '55%';
+
+function hasCommand(cmd, label) {
+  try {
+    execSync(cmd, { stdio: 'ignore' });
+    return true;
+  } catch (error) {
+    console.warn(`⚠️  Missing dependency: ${label}`);
+    return false;
+  }
+}
+
+function run(cmd) {
+  execSync(cmd, { stdio: 'inherit' });
+}
+
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+function copyFile(from, to) {
+  ensureDir(path.dirname(to));
+  fs.copyFileSync(from, to);
+}
+
+function identifySize(filePath) {
+  const output = execSync(`magick identify -format "%w %h" "${filePath}"`, {
+    encoding: 'utf-8',
+  }).trim();
+  const [width, height] = output.split(/\s+/).map(Number);
+  return { width, height };
+}
+
+function getPixelColor(filePath, x, y) {
+  const output = execSync(`magick "${filePath}" -format "%[pixel:p{${x},${y}}]" info:`, {
+    encoding: 'utf-8',
+  }).trim();
+  return output;
+}
+
+function getCornerColor(filePath) {
+  const output = execSync(`magick "${filePath}" -format "%[pixel:p{0,0}]" info:`, {
+    encoding: 'utf-8',
+  }).trim();
+  return output;
+}
+
+function createTransparentSquare() {
+  if (!fs.existsSync(sourceIcon)) {
+    console.error(`❌ Source icon not found: ${sourceIcon}`);
+    process.exit(1);
+  }
+
+  const { width, height } = identifySize(sourceIcon);
+  const size = Math.max(width, height);
+
+  // Remove background to create transparent version for logo-icon usage
+  const backgroundColor = getCornerColor(sourceIcon);
+  run(
+    `magick "${sourceIcon}" -fuzz ${backgroundFuzz} -transparent "${backgroundColor}" "${trimmedIcon}"`
+  );
+
+  // Create black silhouette for tray icon and startup screen
+  run(
+    `magick "${trimmedIcon}" -alpha extract \\( +clone -fill black -colorize 100% \\) +swap -alpha off -compose copy_opacity -composite "${markIcon}"`
+  );
+
+  // Create transparent square (logo only, no background)
+  run(
+    `magick "${trimmedIcon}" -background none -gravity center -extent ${size}x${size} "${transparentSquare}"`
+  );
+}
+
+function createAppSquare() {
+  // For the app icon, use the source directly (it already has the correct background)
+  // Add padding by making the content smaller relative to the final square
+  const { width, height } = identifySize(sourceIcon);
+  const size = Math.max(width, height);
+  const paddedSize = Math.round(size * 1.15); // 15% padding on each side
+  const contentSize = Math.round(size * 0.85); // Scale down content to 85%
+
+  run(
+    `magick "${sourceIcon}" -resize ${contentSize}x${contentSize} -background "${appBackground}" -gravity center -extent ${paddedSize}x${paddedSize} "${appSquare}"`
+  );
+}
+
+function generateSizedIcons(baseFile, prefix) {
+  for (const size of iconSizes) {
+    const outputFile = path.join(generatedDir, `${prefix}-${size}x${size}.png`);
+    run(`magick "${baseFile}" -resize ${size}x${size} "${outputFile}"`);
+  }
+}
+
+function generateIcns() {
+  const iconsetDir = path.join(generatedDir, 'icon.iconset');
+  if (fs.existsSync(iconsetDir)) {
+    fs.rmSync(iconsetDir, { recursive: true, force: true });
+  }
+  fs.mkdirSync(iconsetDir);
+
+  const macIconMap = {
+    16: ['icon_16x16.png'],
+    32: ['icon_16x16@2x.png', 'icon_32x32.png'],
+    128: ['icon_128x128.png'],
+    256: ['icon_128x128@2x.png', 'icon_256x256.png'],
+    512: ['icon_256x256@2x.png', 'icon_512x512.png'],
+    1024: ['icon_512x512@2x.png'],
+  };
+
+  for (const [size, names] of Object.entries(macIconMap)) {
+    const source = path.join(generatedDir, `icon-${size}x${size}.png`);
+    for (const name of names) {
+      fs.copyFileSync(source, path.join(iconsetDir, name));
+    }
+  }
+
+  const icnsTarget = path.join(repoRoot, 'assets', 'icons', 'icon.icns');
+  run(`iconutil -c icns "${iconsetDir}" -o "${icnsTarget}"`);
+  fs.rmSync(iconsetDir, { recursive: true, force: true });
+}
+
+function copyOutputs() {
+  const assetsDir = path.join(repoRoot, 'assets', 'icons');
+  const logoSource = path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`);
+  const faviconSource = path.join(generatedDir, `icon-${faviconSize}x${faviconSize}.png`);
+  const trayTarget = path.join(
+    repoRoot,
+    'packages',
+    'desktop-app',
+    'resources',
+    'assets',
+    'icons',
+    'aglit-trayTemplate.png'
+  );
+
+  ensureDir(assetsDir);
+
+  for (const size of iconSizes) {
+    copyFile(
+      path.join(generatedDir, `icon-${size}x${size}.png`),
+      path.join(assetsDir, `icon-${size}x${size}.png`)
+    );
+  }
+
+  copyFile(path.join(generatedDir, 'icon-1024x1024.png'), path.join(assetsDir, 'icon.png'));
+  copyFile(path.join(generatedDir, 'icon-256x256.png'), path.join(assetsDir, 'icon.ico.png'));
+  copyFile(path.join(generatedDir, 'icon-512x512.png'), path.join(assetsDir, 'linux-icon.png'));
+
+  copyFile(
+    path.join(generatedDir, 'icon-1024x1024.png'),
+    path.join(repoRoot, 'packages', 'mobile-app', 'assets', 'icon.png')
+  );
+
+  copyFile(logoSource, path.join(repoRoot, 'packages', 'web-app', 'public', 'logo.png'));
+  copyFile(faviconSource, path.join(repoRoot, 'packages', 'web-app', 'public', 'favicon.png'));
+  copyFile(logoSource, path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo.png'));
+  copyFile(
+    faviconSource,
+    path.join(repoRoot, 'packages', 'web-app', 'public-store', 'favicon.png')
+  );
+
+  copyFile(logoSource, path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo.png'));
+  copyFile(faviconSource, path.join(repoRoot, 'packages', 'desktop-app', 'public', 'favicon.png'));
+
+  // Create tray icon (inverted: black frame with transparent A cutout)
+  const trayTemp = path.join(generatedDir, 'tray-temp.png');
+  // Resize mark to fit in tray size with padding
+  run(
+    `magick "${markIcon}" -resize 22x22 -gravity center -background none -extent ${traySize}x${traySize} "${trayTemp}"`
+  );
+  // Extract alpha and invert it, then apply to black background
+  run(`magick "${trayTemp}" -alpha extract -negate "${trayTemp}"`);
+  run(
+    `magick -size ${traySize}x${traySize} xc:black "${trayTemp}" -compose copy_opacity -composite "${trayTarget}"`
+  );
+
+  // Create logo-icon.png (black silhouette for startup screen on light backgrounds)
+  const logoIconTarget = path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo-icon.png');
+  run(
+    `magick "${markIcon}" -resize 128x128 -gravity center -background none -extent 128x128 "${logoIconTarget}"`
+  );
+
+  // Also copy to web-app for LogoBadge component
+  copyFile(logoIconTarget, path.join(repoRoot, 'packages', 'web-app', 'public', 'logo-icon.png'));
+  copyFile(
+    logoIconTarget,
+    path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo-icon.png')
+  );
+}
+
+function main() {
+  const hasMagick = hasCommand('command -v magick', 'ImageMagick (magick)');
+  if (!hasMagick) {
+    console.warn('⚠️  Skipping branding asset generation (ImageMagick not installed).');
+    return;
+  }
+
+  const hasIconutil = hasCommand('command -v iconutil', 'iconutil');
+
+  ensureDir(generatedDir);
+
+  console.log('🎨 Generating branding assets from icon-source.png...');
+  createTransparentSquare();
+  createAppSquare();
+  generateSizedIcons(appSquare, 'icon');
+  // Logo should have the dark background, same as app icons
+  run(
+    `magick "${appSquare}" -resize ${logoSize}x${logoSize} "${path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`)}"`
+  );
+  if (hasIconutil) {
+    generateIcns();
+  } else {
+    console.warn('⚠️  Skipping icon.icns generation (iconutil not available).');
+  }
+  copyOutputs();
+
+  console.log('✅ Branding assets updated.');
+}
+
+if (require.main === module) {
+  main();
+}

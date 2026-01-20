@@ -1,5 +1,5 @@
 import { exec, spawn, spawnSync } from 'child_process';
-import { randomBytes, randomInt } from 'crypto';
+import { randomBytes, randomInt, randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
 import type { WebContents } from 'electron';
 import log from 'electron-log/main';
@@ -2987,7 +2987,7 @@ async function initializeServices() {
       container.registerInstance('DynamicClientRegistry', dynamicClientRegistry);
 
       // Register OAuth provider as singleton (shared across all services)
-      let oauthStart = Date.now();
+      const oauthStart = Date.now();
       const oauthProvider = new ApiKeyOAuthProvider(
         apiKeyService,
         dynamicClientRegistry,
@@ -3020,7 +3020,7 @@ async function initializeServices() {
       console.log('✅ Remote session service initialized');
 
       // Initialize AgentManagementService first (needed by tool providers)
-      let agentMgmtStart = Date.now();
+      const agentMgmtStart = Date.now();
       const agentManagementService = new AgentManagementService(
         null as any,
         storageManager,
@@ -3266,7 +3266,7 @@ async function initializeServices() {
 
       // Now start the Express server (only if not in separate API mode)
       if (!isSeparateAPI) {
-        let expressStart = Date.now();
+        const expressStart = Date.now();
         console.log('🚀 Starting Express Server...');
 
         // Create Express app
@@ -3384,15 +3384,13 @@ async function initializeServices() {
         // IMPORTANT: Keep in sync with index.html meta CSP - browsers enforce the intersection of both
         expressApp.use((req: any, res: any, next: any) => {
           const csp =
-            "default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* ws://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
+            "default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: file: http://localhost:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* https: file: aglit-ai:; connect-src 'self' blob: http://localhost:* ws://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;";
           res.setHeader('Content-Security-Policy', csp);
 
           // DEBUG: Log CSP for HTML requests to help diagnose VRM loading issues
           if (req.path === '/' || req.path.endsWith('.html')) {
             const hasBlobInConnectSrc = csp.includes("connect-src 'self' blob:");
-            console.log(
-              `🔒 [CSP] ${req.path} - blob in connect-src: ${hasBlobInConnectSrc}`
-            );
+            console.log(`🔒 [CSP] ${req.path} - blob in connect-src: ${hasBlobInConnectSrc}`);
           }
 
           if (DEBUG_LOGS) {
@@ -5345,6 +5343,50 @@ async function initializeServices() {
   }
 }
 
+/**
+ * Prime Gemini model by sending a warmup request.
+ * This reduces first-request latency by pre-caching tool definitions and tokens.
+ */
+async function primeGeminiModel(serverPort: number): Promise<void> {
+  const startTime = Date.now();
+  console.log('🔥 [Startup] Priming Gemini model...');
+
+  try {
+    // Create a hidden session and send "hi" to warm up the model
+    const sessionId = `warmup-${crypto.randomUUID()}`;
+    const response = await fetch(`http://localhost:${serverPort}/chats`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        agentId: 'root-agent',
+        sessionId,
+        message: 'hi',
+        hidden: true, // Don't show in chat history
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    // Consume the stream to completion
+    const reader = response.body?.getReader();
+    if (reader) {
+      while (true) {
+        const { done } = await reader.read();
+        if (done) break;
+      }
+    }
+
+    const elapsed = Date.now() - startTime;
+    console.log(`✅ [Startup] Gemini warmup completed in ${elapsed}ms`);
+  } catch (error) {
+    const elapsed = Date.now() - startTime;
+    console.warn(`⚠️ [Startup] Gemini warmup failed after ${elapsed}ms:`, error);
+    throw error;
+  }
+}
+
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, 'preload.js');
@@ -5821,7 +5863,8 @@ if (isElectronContext) {
 
             const currentStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
             if (currentStatus !== 'granted') {
-              const result = await PermissionManager.requestScreenRecordingPermission(systemPreferences);
+              const result =
+                await PermissionManager.requestScreenRecordingPermission(systemPreferences);
               if (result.granted) {
                 PermissionManager.recordPrompt(appVersion, true, false);
               } else {
@@ -5870,6 +5913,12 @@ if (isElectronContext) {
       const serverPort = parseInt(process.env.SERVER_PORT || '49117');
       console.log(`🔐 OAuth configured for localhost callback on port ${serverPort}`);
       console.log('✅ [Startup] Services initialized, app ready');
+
+      // Fire-and-forget: Prime Gemini model to reduce first-request latency
+      // This sends a hidden "hi" message to warm up the model's token cache
+      primeGeminiModel(serverPort).catch(err => {
+        console.warn('⚠️ [Startup] Gemini warmup failed (non-fatal):', err.message);
+      });
 
       ensureVisionRuntimeInBackground('electron-startup');
     } catch (error) {

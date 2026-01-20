@@ -183,8 +183,14 @@ export class RemoteSessionService {
 
   subscribe(listener: (summary: RemoteSessionSummary) => void): () => void {
     this.summaryListeners.add(listener);
+    console.log(
+      `🔐 [RemoteSessionService] Listener subscribed (total: ${this.summaryListeners.size})`
+    );
     return () => {
       this.summaryListeners.delete(listener);
+      console.log(
+        `🔐 [RemoteSessionService] Listener unsubscribed (total: ${this.summaryListeners.size})`
+      );
     };
   }
 
@@ -230,11 +236,17 @@ export class RemoteSessionService {
 
   private emitSummaryUpdate(): void {
     if (!this.initialized || !this.summaryListeners.size) {
+      console.log(
+        `🔐 [RemoteSessionService] emitSummaryUpdate skipped - initialized: ${this.initialized}, listeners: ${this.summaryListeners.size}`
+      );
       return;
     }
 
     // Include codes so the desktop app can show the 2FA dialog with the code
     const snapshot = this.buildSummarySnapshot(true);
+    console.log(
+      `🔐 [RemoteSessionService] emitSummaryUpdate - ${snapshot.challenges.length} challenges, ${snapshot.sessions.length} sessions to ${this.summaryListeners.size} listeners`
+    );
     for (const listener of this.summaryListeners) {
       try {
         listener(snapshot);

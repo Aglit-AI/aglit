@@ -74,7 +74,6 @@ export class UserOAuthRouter {
    */
   private buildGoogleOAuthUrl(state: string): string {
     const redirectUri = UserOAuthRouter.DEFAULT_REDIRECT_URI;
-    console.log('🔐 [OAuth] Generating Google auth URL with redirect URI:', redirectUri);
 
     const scopes = [
       'https://www.googleapis.com/auth/userinfo.profile',
@@ -108,20 +107,12 @@ export class UserOAuthRouter {
       );
 
       if (!storage) {
-        console.log(
-          '🔄 [UserOAuth] No unified storage found, creating empty storage (migration disabled for fresh auth)...'
-        );
         storage = OAuthStorageHelper.createEmptyStorage();
       }
 
       // Skip automatic cleanup on startup - only cleanup when refresh tokens fail
       this.unifiedStorage = storage;
-
-      console.log(
-        `✅ [UserOAuth] Loaded unified storage with ${this.unifiedStorage.metadata.activeSessionCount} active sessions`
-      );
-    } catch (error) {
-      console.log('ℹ️ [UserOAuth] Creating new unified storage:', (error as Error).message);
+    } catch {
       this.unifiedStorage = OAuthStorageHelper.createEmptyStorage();
       await this.persistUnifiedStorage();
     }
@@ -139,11 +130,8 @@ export class UserOAuthRouter {
         'sessions',
         this.unifiedStorage
       );
-      console.log(
-        `💾 [UserOAuth] Persisted unified storage with ${this.unifiedStorage.metadata.totalSessions} sessions`
-      );
-    } catch (error) {
-      console.error('❌ [UserOAuth] Failed to persist unified storage:', error);
+    } catch {
+      // Failed to persist storage
     }
   }
 
@@ -157,15 +145,6 @@ export class UserOAuthRouter {
 
     // If session expires within 5 minutes, try to refresh
     if (tokenExpiry <= fiveMinutesFromNow && session.tokens.refreshToken) {
-      console.log('🔄 [UserOAuth] Session expiring soon, attempting refresh...', {
-        tokenExpiry: tokenExpiry.toISOString(),
-        timeUntilExpiry:
-          Math.floor((tokenExpiry.getTime() - now.getTime()) / 1000 / 60) + ' minutes',
-        hasRefreshToken: !!session.tokens.refreshToken,
-        userEmail: session.user.email,
-        provider: session.user.provider,
-      });
-
       try {
         // Use Cloudflare Worker public API to refresh token (has client secrets)
         // Add timeout to prevent hanging when management API is unavailable
@@ -190,15 +169,8 @@ export class UserOAuthRouter {
         if (refreshResponse.ok) {
           const tokenData = await refreshResponse.json();
 
-          console.log('✅ [UserOAuth] Token refresh response received', {
-            hasAccessToken: !!tokenData.accessToken,
-            hasRefreshToken: !!tokenData.refreshToken,
-            expiresIn: tokenData.expiresIn,
-          });
-
           // Validate the response contains required fields
           if (!tokenData.accessToken) {
-            console.error('❌ [UserOAuth] Refresh response missing access token:', tokenData);
             throw new Error('Invalid refresh response: missing access token');
           }
 
@@ -234,26 +206,10 @@ export class UserOAuthRouter {
             await this.persistUnifiedStorage();
           }
 
-          console.log(
-            '✅ [UserOAuth] Session refreshed successfully for user:',
-            session.user.email
-          );
           return updatedSession;
         } else {
-          const errorText = await refreshResponse.text();
-          console.error('❌ [UserOAuth] Token refresh failed:', {
-            status: refreshResponse.status,
-            statusText: refreshResponse.statusText,
-            error: errorText,
-            userEmail: session.user.email,
-          });
-
           // If refresh fails with 401, the refresh token is definitely invalid
           if (refreshResponse.status === 401) {
-            console.warn(
-              '⚠️ [UserOAuth] Refresh token is invalid (401), marking session for cleanup'
-            );
-
             // Mark session as inactive and trigger cleanup for this specific session
             const expiredSession: UserOAuthSession = {
               ...session,
@@ -270,26 +226,13 @@ export class UserOAuthRouter {
                 session.sessionId
               );
               await this.persistUnifiedStorage();
-              console.log(
-                '🗑️ [UserOAuth] Removed session with invalid refresh token:',
-                session.user.email
-              );
             }
 
             return expiredSession;
-          } else {
-            // For other errors (network, server issues), keep the session alive
-            console.warn('⚠️ [UserOAuth] Temporary refresh failure, keeping session alive:', {
-              status: refreshResponse.status,
-              userEmail: session.user.email,
-            });
           }
+          // For other errors (network, server issues), keep the session alive
         }
-      } catch (error) {
-        console.error('❌ [UserOAuth] Token refresh network error:', {
-          error: error instanceof Error ? error.message : String(error),
-          userEmail: session.user.email,
-        });
+      } catch {
         // Don't mark session as inactive on network errors - these are temporary
       }
     }
@@ -318,9 +261,6 @@ export class UserOAuthRouter {
       const state = Math.random().toString(36).substring(7);
       const redirectUrl = req.query.redirect as string;
 
-      console.log('🔐 [OAuth] Generating auth URL with state:', state);
-      console.log('🔐 [OAuth] Current sessions count:', UserOAuthRouter.sessions.size);
-
       // Store session for callback validation
       UserOAuthRouter.sessions.set(state, {
         state,
@@ -328,29 +268,17 @@ export class UserOAuthRouter {
         createdAt: new Date(),
       });
 
-      console.log('🔐 [OAuth] Stored session, new count:', UserOAuthRouter.sessions.size);
-      console.log('🔐 [OAuth] All stored states:', Array.from(UserOAuthRouter.sessions.keys()));
-
       // Clean up old sessions (> 2 hours in development, 1 hour in production)
       const maxAgeMs = process.env.NODE_ENV === 'development' ? 2 * 60 * 60 * 1000 : 60 * 60 * 1000;
       const cutoffTime = new Date(Date.now() - maxAgeMs);
-      let cleanedCount = 0;
       for (const [key, session] of UserOAuthRouter.sessions.entries()) {
         if (session.createdAt < cutoffTime) {
           UserOAuthRouter.sessions.delete(key);
-          cleanedCount++;
         }
-      }
-
-      if (cleanedCount > 0) {
-        console.log(
-          `🧹 [OAuth] Cleaned up ${cleanedCount} sessions older than ${maxAgeMs / (60 * 60 * 1000)} hours`
-        );
       }
 
       // Generate OAuth URL locally (only needs client ID, not secret)
       const authUrl = this.buildGoogleOAuthUrl(state);
-      console.log('🔐 [OAuth] Generated auth URL:', authUrl);
 
       res.json({ authUrl });
     } catch (error) {
@@ -366,33 +294,14 @@ export class UserOAuthRouter {
     try {
       const { code, state } = req.query;
 
-      console.log('🔐 [OAuth] Callback received with state:', state);
-      console.log('🔐 [OAuth] Current sessions count:', UserOAuthRouter.sessions.size);
-      console.log('🔐 [OAuth] Available states:', Array.from(UserOAuthRouter.sessions.keys()));
-
       if (!code || !state) {
-        console.error('🔐 [OAuth] Missing code or state:', { code: !!code, state: !!state });
         return res.status(400).json({ error: 'Missing authorization code or state' });
       }
 
       // Verify state
       const session = UserOAuthRouter.sessions.get(state as string);
-      console.log('🔐 [OAuth] Session lookup result:', {
-        found: !!session,
-        state: state as string,
-      });
 
       if (!session) {
-        console.error('🔐 [OAuth] Invalid or expired state. Available sessions:', {
-          requestedState: state as string,
-          availableStates: Array.from(UserOAuthRouter.sessions.keys()),
-          sessionCount: UserOAuthRouter.sessions.size,
-          sessionDetails: Array.from(UserOAuthRouter.sessions.entries()).map(([key, sess]) => ({
-            state: key,
-            createdAt: sess.createdAt.toISOString(),
-            ageMinutes: Math.floor((Date.now() - sess.createdAt.getTime()) / 60000),
-          })),
-        });
         return res.status(400).json({
           error: 'Invalid or expired state',
           message:
@@ -403,10 +312,6 @@ export class UserOAuthRouter {
       }
 
       // Use the authorization code to get user info and tokens via Cloudflare Worker
-      console.log(
-        '🔄 [UserOAuth] Using authorization code to get user data from Cloudflare Worker...'
-      );
-
       const requestPayload = {
         provider: 'google',
         authorizationCode: code as string,
@@ -414,16 +319,6 @@ export class UserOAuthRouter {
       };
 
       const workerUrl = `${getManagementApiBase()}/users/create-with-oauth`;
-      console.log('📤 [UserOAuth] Sending to Cloudflare Worker:', {
-        url: workerUrl,
-        managementApiBase: getManagementApiBase(),
-        payload: {
-          hasAuthCode: !!requestPayload.authorizationCode,
-          authCodeLength: requestPayload.authorizationCode?.length,
-          authCodePrefix: requestPayload.authorizationCode?.substring(0, 20) + '...',
-          redirectUri: requestPayload.redirectUri,
-        },
-      });
 
       try {
         // Call Cloudflare Worker with authorization code - it will handle token exchange
@@ -457,7 +352,6 @@ export class UserOAuthRouter {
         }
 
         const workerData = await workerResponse.json();
-        console.log('✅ [UserOAuth] Got user data from Cloudflare Worker');
 
         // Extract user and token data
         const user = workerData.user;
@@ -473,11 +367,6 @@ export class UserOAuthRouter {
         // Use actual token expiry from Cloudflare Worker response, not a fixed 1-hour from now
         const tokenExpiresIn = workerData.expiresIn || 3600; // Default to 3600 seconds if not provided
         const tokenExpiry = new Date(now.getTime() + tokenExpiresIn * 1000);
-
-        console.log('🔐 [UserOAuth] Token expiry details:', {
-          expiresInSeconds: tokenExpiresIn,
-          expiresAt: tokenExpiry.toISOString(),
-        });
 
         const userSession: UserOAuthSession = {
           sessionId,
@@ -557,8 +446,6 @@ export class UserOAuthRouter {
       const state = `apple::desktop::${Math.random().toString(36).substring(7)}`;
       const redirectUrl = req.query.redirect as string;
 
-      console.log('🍎 [OAuth] Generating Apple auth URL with state:', state);
-
       // Store session for callback validation (shared with Google OAuth sessions)
       UserOAuthRouter.sessions.set(state, {
         state,
@@ -579,7 +466,6 @@ export class UserOAuthRouter {
       });
 
       const authUrl = `https://appleid.apple.com/auth/authorize?${appleAuthParams.toString()}`;
-      console.log('🍎 [OAuth] Generated Apple auth URL:', authUrl);
 
       res.json({ authUrl });
     } catch (error) {
@@ -636,16 +522,10 @@ export class UserOAuthRouter {
         return res.status(400).json({ error: 'Missing id_token' });
       }
 
-      console.log('🍎 [OAuth] Processing Apple callback from deep link');
-
       // Verify the state matches our stored session (if provided)
       if (state) {
         const session = UserOAuthRouter.sessions.get(state);
-        if (!session) {
-          console.warn(
-            '🍎 [OAuth] State not found in sessions, but continuing with token validation'
-          );
-        } else {
+        if (session) {
           // Clean up the session
           UserOAuthRouter.sessions.delete(state);
         }
@@ -673,10 +553,6 @@ export class UserOAuthRouter {
       }
 
       const data = await response.json();
-      console.log('🍎 [OAuth] Received user data from Cloudflare:', {
-        hasUser: !!data.user,
-        hasSessionId: !!data.sessionId,
-      });
 
       if (!data.user || !data.sessionId) {
         return res.status(500).json({ error: 'Invalid response from authentication server' });
@@ -722,7 +598,6 @@ export class UserOAuthRouter {
         maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
       });
 
-      console.log('✅ [OAuth] Apple Sign In complete for user:', data.user.email);
       res.json({ success: true, user: data.user });
     } catch (error) {
       console.error('Apple OAuth callback error:', error);
@@ -792,21 +667,11 @@ export class UserOAuthRouter {
       if (sessionId && this.unifiedStorage) {
         // REST call with cookie
         userSession = this.unifiedStorage.userSessions[sessionId] || null;
-        console.log('🔐 [UserOAuth] Logging out via cookie session:', {
-          sessionId: sessionId.substring(0, 5) + '...',
-          found: !!userSession,
-        });
       }
 
       if (!userSession && this.unifiedStorage) {
         // IPC call without cookie - logout the most recent user (assumes single-user desktop app)
         userSession = OAuthStorageHelper.getMostRecentSession(this.unifiedStorage);
-        if (userSession) {
-          console.log(
-            '🔐 [UserOAuth] Logging out most recent authenticated user for IPC call:',
-            userSession.user.email
-          );
-        }
       }
 
       if (userSession && this.unifiedStorage) {
@@ -822,9 +687,8 @@ export class UserOAuthRouter {
                 },
               }
             );
-            console.log('🔄 [UserOAuth] Refresh token revoked from Google');
-          } catch (error) {
-            console.warn('⚠️ [UserOAuth] Failed to revoke refresh token:', error);
+          } catch {
+            // Failed to revoke refresh token
           }
         }
 
@@ -833,10 +697,6 @@ export class UserOAuthRouter {
           this.unifiedStorage,
           userSession.sessionId
         );
-        console.log('🔐 [UserOAuth] User session logged out:', {
-          sessionId: userSession.sessionId.substring(0, 5) + '...',
-          userEmail: userSession.user.email,
-        });
 
         // Persist the updated storage after logout
         await this.persistUnifiedStorage();
@@ -1033,7 +893,6 @@ export class UserOAuthRouter {
           return accessToken;
         } else if (testResponse.status === 400 || testResponse.status === 401) {
           // Token is invalid, try to refresh it
-          console.log('🔄 [UserOAuth] Google token expired/invalid, refreshing...');
           const refreshedToken = await UserOAuthRouter.refreshAccessToken(storageManager);
 
           if (refreshedToken) {
@@ -1041,16 +900,9 @@ export class UserOAuthRouter {
             cachedAccessToken = { token: refreshedToken, validatedAt: Date.now() };
             return refreshedToken;
           } else {
-            console.error(
-              '❌ [UserOAuth] Failed to refresh access token, re-authentication required'
-            );
             return null;
           }
         } else {
-          console.warn(
-            '⚠️ [UserOAuth] Unexpected response from token validation:',
-            testResponse.status
-          );
           // Assume token is valid if we can't determine status (e.g. API down)
           return accessToken;
         }
@@ -1061,15 +913,13 @@ export class UserOAuthRouter {
         const isExpired = expiresAt.getTime() - 5 * 60 * 1000 < Date.now();
 
         if (isExpired) {
-          console.log(`🔄 [UserOAuth] ${provider} token expired (local check), refreshing...`);
           const refreshedToken = await UserOAuthRouter.refreshAccessToken(storageManager);
           return refreshedToken;
         }
 
         return accessToken;
       }
-    } catch (error) {
-      console.error('❌ [UserOAuth] Error in getAccessTokenAndRefreshIfExpired:', error);
+    } catch {
       return null;
     }
   }
@@ -1078,101 +928,74 @@ export class UserOAuthRouter {
    * Refresh access token using refresh token (static method for other services)
    */
   static async refreshAccessToken(storageManager: FileStorageManager): Promise<string | null> {
+    // Load unified storage to find a refresh token
     try {
-      console.log('🔄 [UserOAuth] Attempting to refresh expired access token...');
+      const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
 
-      // Load unified storage to find a refresh token
-      try {
-        const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
-          OAuthStorageHelper.STORAGE_KEY,
-          'sessions'
-        );
-
-        if (!unifiedStorage || !unifiedStorage.userSessions) {
-          console.log('❌ [UserOAuth] No unified storage found');
-          return null;
-        }
-
-        // Find a session with a refresh token
-        const sessionToRefresh = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
-
-        if (!sessionToRefresh || !sessionToRefresh.tokens.refreshToken) {
-          console.log('❌ [UserOAuth] No session with refresh token found');
-          return null;
-        }
-
-        console.log(
-          '🔍 [UserOAuth] Found session to refresh for user:',
-          sessionToRefresh.user.email
-        );
-
-        // Use Cloudflare Worker public API to refresh token (has client secrets)
-        // Add timeout to prevent hanging if the management API is unavailable
-        const refreshResponse = await fetch(`${getManagementApiBase()}/users/refresh-token`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            refreshToken: sessionToRefresh.tokens.refreshToken,
-            userEmail: sessionToRefresh.user.email,
-            provider: sessionToRefresh.user.provider || 'google', // Default to google for backwards compatibility
-          }),
-          signal: AbortSignal.timeout(10000), // 10 second timeout
-        });
-
-        if (refreshResponse.ok) {
-          const tokenData = await refreshResponse.json();
-          // Handle both Google OAuth format and Cloudflare Worker format
-          const newAccessToken = tokenData.accessToken || tokenData.access_token;
-
-          if (!newAccessToken) {
-            console.error('❌ [UserOAuth] No access token in refresh response:', tokenData);
-            return null;
-          }
-
-          // Update the session in unified storage
-          const updatedSession: UserOAuthSession = {
-            ...sessionToRefresh,
-            tokens: {
-              ...sessionToRefresh.tokens,
-              accessToken: newAccessToken,
-              refreshToken: tokenData.refreshToken || sessionToRefresh.tokens.refreshToken,
-              expiresAt: new Date(
-                Date.now() + (tokenData.expires_in || tokenData.expiresIn || 3600) * 1000
-              ).toISOString(),
-            },
-            session: {
-              ...sessionToRefresh.session,
-              lastActivity: new Date().toISOString(),
-            },
-          };
-
-          // Update unified storage
-          const updatedStorage = OAuthStorageHelper.addSession(unifiedStorage, updatedSession);
-          await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
-
-          return newAccessToken;
-        } else {
-          const errorText = await refreshResponse.text();
-          console.error(
-            '❌ [UserOAuth] Public API token refresh failed:',
-            refreshResponse.status,
-            errorText
-          );
-          console.log('🔍 [UserOAuth] Refresh request details:', {
-            url: `${getManagementApiBase()}/users/refresh-token`,
-            userEmail: sessionToRefresh.user.email,
-            hasRefreshToken: !!sessionToRefresh.tokens.refreshToken,
-          });
-          return null;
-        }
-      } catch (storageError) {
-        console.error('❌ [UserOAuth] Storage access error during refresh:', storageError);
+      if (!unifiedStorage || !unifiedStorage.userSessions) {
         return null;
       }
-    } catch (error) {
-      console.error('❌ [UserOAuth] Token refresh error:', error);
+
+      // Find a session with a refresh token
+      const sessionToRefresh = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
+
+      if (!sessionToRefresh || !sessionToRefresh.tokens.refreshToken) {
+        return null;
+      }
+
+      // Use Cloudflare Worker public API to refresh token (has client secrets)
+      // Add timeout to prevent hanging if the management API is unavailable
+      const refreshResponse = await fetch(`${getManagementApiBase()}/users/refresh-token`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          refreshToken: sessionToRefresh.tokens.refreshToken,
+          userEmail: sessionToRefresh.user.email,
+          provider: sessionToRefresh.user.provider || 'google', // Default to google for backwards compatibility
+        }),
+        signal: AbortSignal.timeout(10000), // 10 second timeout
+      });
+
+      if (refreshResponse.ok) {
+        const tokenData = await refreshResponse.json();
+        // Handle both Google OAuth format and Cloudflare Worker format
+        const newAccessToken = tokenData.accessToken || tokenData.access_token;
+
+        if (!newAccessToken) {
+          return null;
+        }
+
+        // Update the session in unified storage
+        const updatedSession: UserOAuthSession = {
+          ...sessionToRefresh,
+          tokens: {
+            ...sessionToRefresh.tokens,
+            accessToken: newAccessToken,
+            refreshToken: tokenData.refreshToken || sessionToRefresh.tokens.refreshToken,
+            expiresAt: new Date(
+              Date.now() + (tokenData.expires_in || tokenData.expiresIn || 3600) * 1000
+            ).toISOString(),
+          },
+          session: {
+            ...sessionToRefresh.session,
+            lastActivity: new Date().toISOString(),
+          },
+        };
+
+        // Update unified storage
+        const updatedStorage = OAuthStorageHelper.addSession(unifiedStorage, updatedSession);
+        await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
+
+        return newAccessToken;
+      } else {
+        return null;
+      }
+    } catch {
       return null;
     }
   }

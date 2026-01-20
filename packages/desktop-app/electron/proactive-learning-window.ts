@@ -184,7 +184,19 @@ function openProactiveLearningWindow(): void {
     },
   });
 
-  const isDev = process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
+  // Use path-based detection to match main.ts behavior
+  const execPath = process.execPath || process.argv[0] || '';
+  const isDev = (() => {
+    if (process.env.NODE_ENV === 'production') return false;
+    if (process.env.NODE_ENV === 'development') return true;
+    // If running from a bundled .app, it's production
+    if (execPath.includes('.app/Contents/MacOS/')) return false;
+    // If running from dist-electron or node_modules/.bin, it's likely development
+    if (execPath.includes('dist-electron') || execPath.includes('node_modules/.bin/electron'))
+      return true;
+    return true;
+  })();
+
   if (isDev) {
     const devURL =
       process.env.VITE_DEV_SERVER_URL ||
@@ -352,7 +364,13 @@ function ensureDir(targetPath: string): void {
 }
 
 function isDevMode(): boolean {
-  return process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
+  const execPath = process.execPath || process.argv[0] || '';
+  if (process.env.NODE_ENV === 'production') return false;
+  if (process.env.NODE_ENV === 'development') return true;
+  if (execPath.includes('.app/Contents/MacOS/')) return false;
+  if (execPath.includes('dist-electron') || execPath.includes('node_modules/.bin/electron'))
+    return true;
+  return true;
 }
 
 function resolveUserDataRoot(): string {

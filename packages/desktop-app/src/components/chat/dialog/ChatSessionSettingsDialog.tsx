@@ -14,6 +14,7 @@ import { buildSessionExportData, downloadJson } from '../../../utils/downloadUti
 import { Dialog } from '../../Dialog';
 import type { ToolSummaryItem } from '../shared/ToolSummaryRow';
 import { ToolSummaryList } from '../shared/ToolSummaryRow';
+import { SessionAudioTab } from './SessionAudioTab';
 import type { SessionConfigSummary } from './SessionDetailsTab';
 import { SessionDetailsTab } from './SessionDetailsTab';
 import type { ProfileSecurityData, SessionProfilesSummary } from './SessionSecurityTab';
@@ -22,10 +23,16 @@ import { SessionSecurityTab } from './SessionSecurityTab';
 // Re-export types for backwards compatibility
 export type { SessionConfigSummary, ProfileSecurityData, SessionProfilesSummary };
 
-export type ChatSessionSettingsTab = 'details' | 'session' | 'tools' | 'profiles';
+export type ChatSessionSettingsTab = 'details' | 'audio' | 'session' | 'tools' | 'profiles';
 /** @deprecated Use ChatSessionSettingsTab instead */
 export type ChatConfigSection = 'session' | 'tools' | 'profiles';
-export type RecordingLikeState = 'idle' | 'recording' | 'connecting' | 'processing' | 'starting' | 'error';
+export type RecordingLikeState =
+  | 'idle'
+  | 'recording'
+  | 'connecting'
+  | 'processing'
+  | 'starting'
+  | 'error';
 
 export interface VoiceControls {
   isVoiceMode: boolean;
@@ -158,6 +165,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
 
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
     { id: 'details', label: t('common.sessionSettings.tabs.details') },
+    { id: 'audio', label: t('common.sessionSettings.tabs.audio') },
     { id: 'tools', label: t('common.sessionSettings.tabs.tools') },
     { id: 'profiles', label: t('common.sessionSettings.tabs.security') },
   ];
@@ -258,7 +266,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             displaySessionId={displaySessionId}
             autoApproveTools={autoApproveTools}
             onAutoApproveChange={onAutoApproveChange}
-            voiceControls={voiceControls}
             chatTitle={chatTitle}
             onSaveChatTitle={onSaveChatTitle}
             renameSaving={renameSaving}
@@ -274,6 +281,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
             providerSettingsDisabledReason={providerSettingsDisabledReason}
           />
         ) : null}
+        {activeTab === 'audio' ? <SessionAudioTab voiceControls={voiceControls} /> : null}
         {activeTab === 'tools' ? renderToolsTab() : null}
         {activeTab === 'profiles' ? <SessionSecurityTab sessionProfiles={sessionProfiles} /> : null}
       </div>

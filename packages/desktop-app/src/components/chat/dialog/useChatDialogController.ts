@@ -1405,6 +1405,7 @@ export function useChatDialogController({
   forkSessionId = null,
   sessionContext = null,
   examplePhraseTagFilter = null,
+  windowed = false,
 }: ControllerConfig): ChatDialogController {
   // For autoLaunch, don't prefill the input (user doesn't need to see it)
   // For manual launches, prefill by default
@@ -1721,37 +1722,6 @@ export function useChatDialogController({
   const storeSessionActiveStatus =
     Boolean(storeActiveSession && storeActiveSession.status === 'active') && !storeSessionEnded;
 
-  // Debug logging for session active status determination
-  useEffect(() => {
-    console.log('🔍 [useChatDialogController] Session state debug:', {
-      storeSessionKey,
-      storeActiveSession: storeActiveSession
-        ? {
-            status: storeActiveSession.status,
-            streamId: storeActiveSession.streamId,
-            isStreaming: storeActiveSession.isStreaming,
-            hasPendingApproval: storeActiveSession.hasPendingApproval,
-          }
-        : null,
-      storeSessionEnded,
-      storeSessionStopped,
-      storeSessionActiveStatus,
-      locallyAborted,
-      isChatActive: storeSessionActiveStatus && !locallyAborted,
-      activeSessionsMapKeys: Object.keys(activeSessionsMap),
-      endedSessionsMapKeys: Object.keys(endedSessionsMap),
-    });
-  }, [
-    storeSessionKey,
-    storeActiveSession,
-    storeSessionEnded,
-    storeSessionStopped,
-    storeSessionActiveStatus,
-    locallyAborted,
-    activeSessionsMap,
-    endedSessionsMap,
-  ]);
-
   useEffect(() => {
     if (!stopLatchActive) {
       return;
@@ -2030,8 +2000,12 @@ export function useChatDialogController({
     if (timeSinceLastSubmit < 2000) {
       return;
     }
+    // In windowed mode, skip API calls - main window handles API and syncs via cross-window store
+    if (windowed) {
+      return;
+    }
     void refreshQueuedMessages(activeSessionId);
-  }, [sessionId, currentSession?.id, refreshQueuedMessages]);
+  }, [sessionId, currentSession?.id, refreshQueuedMessages, windowed]);
 
   const rebuildConversationFromEvents = useCallback(
     (targetSessionId: string) => {
@@ -2802,7 +2776,6 @@ export function useChatDialogController({
       }
     };
   }, [effectiveLoading, streamingOutput, fillerPhrases]);
-
 
   // Proactively hydrate live streams when an active session has no frames yet.
   // This helps recover when SSE/live_stream events are missed while a session is running.
@@ -3792,7 +3765,10 @@ export function useChatDialogController({
         });
 
         // Refresh queue state after session stops (queue events may not have been delivered)
-        void refreshQueuedMessages(trackedSessionId);
+        // Skip in windowed mode - main window handles API calls
+        if (!windowed) {
+          void refreshQueuedMessages(trackedSessionId);
+        }
 
         // Backend manages completion status via SSE
         return;

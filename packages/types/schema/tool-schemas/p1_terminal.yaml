@@ -16,16 +16,20 @@ p1_terminal:
   x_aglit_ai_autoexecute:
     - list
     - change_directory
+    - query
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [ open, type, list, close, change_directory ]
+        enum: [ open, type, list, close, change_directory, query ]
         description: "The action to perform."
       path:
         type: string
         description: "Target directory path (change_directory action)."
+      command:
+        type: string
+        description: "Read-only shell command for query action (ls, cat, grep, rg, find, git status, etc.). Pipes allowed. No writes, redirects, or command chaining."
       text:
         type: string
         description: "The command or keystrokes to send."

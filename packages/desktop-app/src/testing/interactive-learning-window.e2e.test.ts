@@ -1,5 +1,5 @@
 /**
- * E2E test for Interactive Learning window.
+ * E2E test for Speech to Text Debugging window.
  *
  * Run with:
  *   npx tsx packages/desktop-app/src/testing/interactive-learning-window.e2e.test.ts
@@ -24,14 +24,13 @@ const appendFrame = async (framesPath: string) => {
 };
 
 const resolveFramesPath = (userDataRoot: string) => {
-  const logsRoot = path.basename(userDataRoot) === 'logs'
-    ? userDataRoot
-    : path.join(userDataRoot, 'logs');
+  const logsRoot =
+    path.basename(userDataRoot) === 'logs' ? userDataRoot : path.join(userDataRoot, 'logs');
   return path.join(logsRoot, 'voice-learning', 'frames.jsonl');
 };
 
 async function run(): Promise<void> {
-  console.log('\n🧪 Interactive Learning Window E2E\n');
+  console.log('\n🧪 Speech to Text Debugging Window E2E\n');
   const launch = await launchDesktopApp({
     extraEnv: {
       AGLIT_INTERACTIVE_LEARNING_ENABLED: '1',
@@ -50,27 +49,35 @@ async function run(): Promise<void> {
   });
 
   let learningPage: typeof mainWindow | null = null;
-  await waitForCondition(async () => {
-    const windows = launch.app.windows();
-    const match = windows.find(win => win.url().includes('interactive-learning'));
-    if (match) {
-      learningPage = match;
-      return true;
-    }
-    return false;
-  }, 15000, 250);
+  await waitForCondition(
+    async () => {
+      const windows = launch.app.windows();
+      const match = windows.find(win => win.url().includes('interactive-learning'));
+      if (match) {
+        learningPage = match;
+        return true;
+      }
+      return false;
+    },
+    15000,
+    250
+  );
 
   if (!learningPage) {
-    throw new Error('Interactive learning window not found');
+    throw new Error('Speech to Text Debugging window not found');
   }
   await learningPage.waitForLoadState('domcontentloaded');
 
-  await waitForCondition(async () => {
-    const text = await learningPage.textContent('body');
-    return Boolean(text?.includes(TEST_TRANSCRIPT));
-  }, 15000, 250);
+  await waitForCondition(
+    async () => {
+      const text = await learningPage.textContent('body');
+      return Boolean(text?.includes(TEST_TRANSCRIPT));
+    },
+    15000,
+    250
+  );
 
-  console.log('✅ Interactive Learning window shows transcript');
+  console.log('✅ Speech to Text Debugging window shows transcript');
 
   const child = launch.app.process();
   if (child && !child.killed) {
@@ -80,6 +87,6 @@ async function run(): Promise<void> {
 }
 
 run().catch(error => {
-  console.error('❌ Interactive Learning E2E failed:', error);
+  console.error('❌ Speech to Text Debugging E2E failed:', error);
   process.exit(1);
 });

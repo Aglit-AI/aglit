@@ -1185,12 +1185,15 @@ export default function App() {
       }
 
       try {
-        const source = new EventSource(
-          `${getApiBaseUrl()}/system/security/remote-sessions/stream`,
-          { withCredentials: true }
-        );
+        const streamUrl = `${getApiBaseUrl()}/system/security/remote-sessions/stream`;
+        console.log('🔐 [App] Opening remote sessions SSE stream:', streamUrl);
+        const source = new EventSource(streamUrl, { withCredentials: true });
 
         challengeStreamRef.current = source;
+
+        source.onopen = () => {
+          console.log('🔐 [App] Remote sessions SSE stream connected');
+        };
 
         source.onmessage = event => {
           try {
@@ -1198,6 +1201,13 @@ export default function App() {
               summary?: RemoteSessionSummary;
             };
             if (payload?.summary) {
+              console.log(
+                '🔐 [App] Remote sessions SSE received update:',
+                payload.summary.challenges?.length ?? 0,
+                'challenges,',
+                payload.summary.sessions?.length ?? 0,
+                'sessions'
+              );
               void processChallengeSummary(payload.summary);
             }
           } catch (parseError) {
@@ -1205,10 +1215,12 @@ export default function App() {
           }
         };
 
-        source.onerror = () => {
+        source.onerror = err => {
+          console.error('🔐 [App] Remote sessions SSE stream error:', err);
           source.close();
           challengeStreamRef.current = null;
           if (!closed) {
+            console.log('🔐 [App] Retrying remote sessions SSE stream in 5s...');
             retryTimer = window.setTimeout(establishStream, 5000);
           }
         };

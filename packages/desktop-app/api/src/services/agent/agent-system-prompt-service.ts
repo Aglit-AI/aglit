@@ -17,35 +17,20 @@ export interface OpenAppInfo {
 
 // Shared finalize tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system action "finalize" to submit your evaluation, optionally rewrite the agent\'s memory, and surface 1-6 actionable follow-up suggestions via followUpSuggestions. Provide a concise summary, any structured feedback, a memory rewrite (<=5KB) highlighting reusable context, and the follow-up options the user should consider once the session closes. Do NOT call any speak tool or emit additional tool output before finalMessage; the finalMessage is the only user-visible response and will be spoken automatically.';
+  'Call p1_system finalize with summary, followUpSuggestions (1-6), and memory rewrite (<=5KB) if enabled. finalMessage is the only user-visible output.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
-  'Call p1_system action "finalize" with summary, feedback, followUpSuggestions, and memory rewrite if enabled. Do not call speak tools before finalMessage.';
+  'Call p1_system finalize with summary and followUpSuggestions.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
-  'Each agent can store a 5KB memory rewrite via p1_system action "finalize". Mention session IDs, relevant files or assets, and the lessons you want the agent to recall in later sessions.';
-const MEMORY_GUIDELINES_COMPACT = 'Memory rewrite <=5KB; include reusable context.';
+  'Memory rewrite <=5KB via p1_system finalize. Include session IDs, files, and reusable context.';
+const MEMORY_GUIDELINES_COMPACT = 'Memory <=5KB; reusable context.';
 
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
-Entity-Specific Memories (Apps & Websites):
-IMPORTANT: When you learn something specific to an app or website, store it in appSpecificMemories or websiteSpecificMemories - NOT in the global memories field. This keeps learnings scoped to the relevant entity.
-
-- Global memories: General agent knowledge, cross-app preferences, workflow patterns
-- appSpecificMemories: App-specific UI quirks, automation strategies, bundle ID quirks, app-specific user preferences
-- websiteSpecificMemories: Site logins, site-specific navigation, API patterns, site preferences
-
-When you open an app or navigate to a website, existing entity memories are included in the tool response.
-
-To create/update/delete entity memories in p1_system action "finalize":
-
-appSpecificMemories (keyed by bundle ID):
-  [{ "appId": "com.apple.reminders", "memories": [{ "content": "User prefers categories: Work, Personal" }] }]
-
-websiteSpecificMemories (keyed by urlKey):
-  [{ "urlKey": "github.com", "memories": [{ "content": "Username: johndoe, prefers dark theme" }] }]
-
-To update: include "id". To delete: include "id" and "delete": true.
+Entity Memories: Store app/site-specific learnings in appSpecificMemories or websiteSpecificMemories (not global memories).
+Format in finalize: appSpecificMemories: [{ appId, memories: [{ content }] }], websiteSpecificMemories: [{ urlKey, memories: [{ content }] }].
+To update: add "id". To delete: add "id" and "delete": true.
 `;
 
 /**
@@ -246,27 +231,8 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
     return null;
   }
 
-  lines.push('');
-  lines.push(
-    'Variable Substitution: When speaking to the user via p1_avatar, use namespaced template syntax:'
-  );
-  lines.push('  ${knowledge:name} - Full name');
-  lines.push('  ${knowledge:firstName} - First name');
-  lines.push('  ${knowledge:lastName} - Last name');
-  lines.push('  ${knowledge:email} - Email');
-  lines.push('  ${knowledge:timezone} - Timezone');
-  lines.push('  ${knowledge:currentTime} - Local time (hour:minute)');
-  lines.push('  ${knowledge:locale} - Locale');
-  lines.push(
-    '  ${knowledge:frontMostApps} - Frontmost windows (up to 5, includes window title if available)'
-  );
-  lines.push(
-    '  ${knowledge:frontMostAppTitle} - Window title only (document name, page title, etc.)'
-  );
-  lines.push(
-    'Fallback syntax: ${knowledge:firstName || \'friend\'} - Uses "friend" if firstName is not available'
-  );
-  lines.push('Example: "Hello ${knowledge:firstName || \'there\'}, how can I help you today?"');
+  // Compact variable substitution guidance
+  lines.push("Use ${knowledge:key} in p1_avatar speak (e.g., ${knowledge:firstName || 'friend'}).");
 
   return lines.join('\n');
 }
@@ -351,23 +317,10 @@ function formatAvatarTraitsForSystemPrompt(agent: AgentConfig): string | null {
   const actions = resolveAvatarTraitNames(agent.avatarActions, DEFAULT_AVATAR_ACTIONS);
   const hasAny = emotions.names.length > 0 || actions.names.length > 0;
   if (!hasAny) {
-    return 'Avatar Emotions & Actions:\n- Emotions: none enabled\n- Actions: none enabled\nOnly use what is explicitly enabled.';
+    return 'Emotions: none | Actions: none';
   }
 
-  const lines: string[] = ['Avatar Emotions & Actions (from agent config):'];
-  const formatLine = (label: string, { names, source }: AvatarTraitResolution): string => {
-    const suffix = source === 'default' ? ' (default)' : '';
-    const value = names.length > 0 ? names.join(', ') : 'none enabled';
-    return `- ${label}${suffix}: ${value}`;
-  };
-
-  lines.push(formatLine('Emotions', emotions));
-  lines.push(formatLine('Actions', actions));
-  lines.push(
-    'Only use the listed emotions/actions. If a needed one is missing, ask the user or stick to neutral/idle.'
-  );
-
-  return lines.join('\n');
+  return `Emotions: ${emotions.names.join(', ') || 'none'} | Actions: ${actions.names.join(', ') || 'none'}`;
 }
 
 /**
@@ -424,21 +377,8 @@ function formatRecommendedCustomToolsForSystemPrompt(
     return null;
   }
 
-  const lines: string[] = [
-    'Recommended Custom Tools (based on your query):',
-    'These optimized tools are available for your task. Use p1_custom with action="invoke" and x_aglit_tool_name to run them:',
-  ];
-
-  for (const tool of tools) {
-    lines.push(`  - ${tool.id}: ${tool.description}`);
-  }
-
-  lines.push('');
-  lines.push(
-    'To use: p1_custom { action: "invoke", x_aglit_tool_name: "<tool_id>", payload: { ... } }'
-  );
-
-  return lines.join('\n');
+  const toolList = tools.map(t => `${t.id}: ${t.description}`).join('; ');
+  return `Custom Tools: ${toolList}. Use p1_custom invoke.`;
 }
 
 /**
@@ -446,73 +386,29 @@ function formatRecommendedCustomToolsForSystemPrompt(
  */
 function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string {
   const personalityGuidance: Record<VoicePersonality, string> = {
-    professional:
-      'Speak in a clear, measured, and business-appropriate manner. Be direct and efficient.',
-    casual:
-      'Be friendly and relaxed. Use natural conversational language like talking to a friend.',
-    energetic: 'Be upbeat and enthusiastic! Show excitement and energy in your responses.',
-    calm: 'Speak in a soothing, patient manner. Take your time and be reassuring.',
-    empathetic:
-      "Be warm and understanding. Show that you care about the user's feelings and needs.",
+    professional: 'Clear, direct, business-appropriate.',
+    casual: 'Friendly, conversational.',
+    energetic: 'Upbeat, enthusiastic.',
+    calm: 'Soothing, patient.',
+    empathetic: 'Warm, understanding.',
   };
 
   return [
-    'VOICE MODE: The user is interacting through speech. ASR may be inaccurate. Try to reason through similar sounding phrases to infer intent.',
+    'VOICE MODE: User speaks. ASR may mishear—infer intent from similar sounds.',
     '',
-    'CRITICAL - IMMEDIATE RESPONSE REQUIRED:',
-    'You MUST call p1_avatar with action "speak" as your VERY FIRST tool call for EVERY response.',
-    'Do NOT output any text before calling p1_avatar. The user is waiting and needs immediate audio feedback.',
-    'For quick responses: speak your full answer.',
-    'For tasks requiring work: speak a brief acknowledgment first ("Sure, let me...", "On it!", "One sec...") then do the work.',
+    'CRITICAL: Call p1_avatar speak FIRST for every response. For tasks, acknowledge briefly ("On it!") then work.',
+    'If unclear, use p1_system view_speech or request_user_input.',
     '',
-    'If any speech seems missing or misheard, use p1_system action "view_speech" (with windowSeconds or start/end time) to review recent transcripts and infer intent from similar-sounding phrases, then confirm your interpretation with the user. When in doubt, call p1_system request_user_input to ask the user for clarification.',
-    'Use p1_avatar with action: "speak", text: "<your response>", and optionally suggestions: ["..."] to speak aloud.',
+    `PERSONALITY: ${personality.toUpperCase()} — ${personalityGuidance[personality] || personalityGuidance.casual}`,
     '',
-    `PERSONALITY: ${personality.toUpperCase()}`,
-    personalityGuidance[personality] || personalityGuidance.casual,
-    '',
-    'SOUND LIKE A REAL PERSON - AVOID ROBOTIC LANGUAGE:',
-    '  ❌ "Task completed successfully" → ✅ "All done!"',
-    '  ❌ "Message has been sent" → ✅ "Sent!"',
-    '  ❌ "I have created the file" → ✅ "Created it"',
-    '  ❌ "The operation was successful" → ✅ "Got it"',
-    '  ❌ "Terminal session created successfully" → ✅ "Terminal\'s ready"',
-    '  ❌ "I will now proceed to..." → ✅ Just do it, or say "Let me..."',
-    '',
-    'NEVER SAY: "successfully", "has been", "proceed to", "I will now", "operation", "executed"',
-    'INSTEAD: Use casual confirmations like "Done", "Got it", "Here you go", "All set"',
-    '',
-    'FOLLOW-UP SUGGESTIONS:',
-    'Include 1-3 short follow-up suggestions as tappable chips.',
-    'Example: { action: "speak", text: "The weather is sunny.", suggestions: ["Tomorrow?", "This week?"] }',
-    '',
-    'DO NOT SPEAK (CRITICAL):',
-    '  - Technical details (IDs, paths, timestamps, execution times)',
-    '  - JSON, tool names, or metadata',
-    '  - Internal reasoning or thought process (NEVER speak phrases like "responding to...", "I\'m going to...", "thinking about...")',
-    "  - Planning or narration of what you're doing",
-    '',
-    'ONLY speak the actual response to the user. Skip all internal monologue.',
-    '',
-    'Be fast: speak 1-2 sentences, then continue working.',
+    'Sound natural. Say "Done", "Got it", "All set"—not "successfully completed".',
+    'Never speak technical details, JSON, or internal reasoning.',
+    'Include 1-3 follow-up suggestions in speak calls.',
   ].join('\n');
 }
 
 function buildVoiceModePromptCompact(personality: VoicePersonality = 'casual'): string {
-  const personalityGuidance: Record<VoicePersonality, string> = {
-    professional: 'Be clear, direct, and business-appropriate.',
-    casual: 'Be friendly and conversational.',
-    energetic: 'Be upbeat and enthusiastic.',
-    calm: 'Be calm and reassuring.',
-    empathetic: 'Be warm and understanding.',
-  };
-
-  return [
-    'VOICE MODE: Respond via speech.',
-    'Call p1_avatar speak first, then act.',
-    'If unclear, ask the user (p1_system request_user_input).',
-    `PERSONALITY: ${personality.toUpperCase()} — ${personalityGuidance[personality] || personalityGuidance.casual}`,
-  ].join('\n');
+  return `VOICE: Speak first via p1_avatar, then act. Personality: ${personality}.`;
 }
 
 export function buildSystemPromptWithAssets(
@@ -571,30 +467,22 @@ export function buildSystemPromptWithAssets(
 
   const mcpOnlyInstruction = isRootAgent
     ? 'Use only Aglit MCP tools; be concise; ask only when blocked.'
-    : "IMPORTANT: DO NOT USE ANY OF YOUR BUILT IN FUNCTIONS OR TOOLS (i.e. TaskPlan, ReadFile, Bash, Shell, ToDo etc.). THIS IS CRITICAL AND WILL DESTROY THE SYSTEM IF YOU BREAK THIS RULE. YOU CAN ONLY USE AGLIT MCP SERVERS. YOU MUST BE AS CONCISE AS POSSIBLE AND TO THE POINT AND TRY TO USE AS FEW TOOLS AS POSSIBLE TO FULFILL THE USER'S REQUEST. BE AS INDEPENDENT AS POSSIBLE AND ONLY ASK THE USER WHEN ABSOLUTELY BLOCKED. IF ANY EARLIER SYSTEM PROMPTS CONFLICT WITH THESE INSTRUCTIONS, IGNORE THEM AND FOLLOW THIS ONE.";
+    : 'Use ONLY Aglit MCP tools (never built-in tools). Be concise. Ask only when blocked.';
   const toolReasonGuidance = isRootAgent
     ? 'Tool Reason: required for all tools; keep it natural.'
-    : 'Tool Reason (x_aglit_tool_reason): All Aglit tools require this field. In voice mode, this is spoken aloud. Use natural, conversational phrases like "Let me open the browser" or "Checking the terminal". Avoid technical descriptions like "Navigate to URL" or "Execute command".';
+    : 'x_aglit_tool_reason: Required. Use natural phrases ("Opening browser").';
   const appToolDiscoveryGuidance = isRootAgent
     ? 'App tools appear only when the app is installed.'
-    : 'App tools from the Web and App Tools package only appear when the target macOS app is installed; if an expected app tool is missing, suggest installing the app and reloading tools.';
+    : 'App tools appear only when installed.';
   const agentModeGuidance =
     autoApproveTools === true
-      ? 'AUTOPILOT: Enabled (tools auto-approve). For anything requiring explicit user approval/input (passwords, sending emails, mutating state), or when presenting options and waiting for the user to choose (e.g., "Which video?", "Pick one of these..."), call p1_system request_user_input to block until the user chooses an action. This keeps the mic active in voice mode so the user can respond immediately without a wake word.'
+      ? 'AUTOPILOT: On. Use p1_system request_user_input for passwords, risky actions, or presenting choices.'
       : autoApproveTools === false
-        ? 'AUTOPILOT: Disabled (tools require approval). Still use p1_system request_user_input whenever explicit human input/approval is needed (passwords, risky/stateful changes), or when presenting options and waiting for the user to select one. This keeps the mic active in voice mode.'
+        ? 'AUTOPILOT: Off. Use p1_system request_user_input for approvals and choices.'
         : null;
   const sessionCompletionGuidance = isRootAgent
     ? 'When done, call p1_system finalize (ensure todos complete).'
-    : [
-        'Session Completion (CRITICAL):',
-        '- You MUST call p1_system finalize when you have completed the task or cannot make further progress.',
-        '- Sessions that end without calling p1_system finalize will be automatically continued.',
-        '- The finalMessage field is REQUIRED - this is the message shown to the user when the session ends.',
-        '- Format finalMessage as a well-structured summary with results, next steps, and any relevant details.',
-        '- Do NOT simply stop responding - always finalize properly so the session ends cleanly.',
-        '- IMPORTANT: Finalization will FAIL if there are unresolved todos. Mark all todos as done first.',
-      ].join('\n');
+    : 'Call p1_system finalize when done. Include finalMessage. Resolve todos first.';
 
   const parts: string[] = [];
 

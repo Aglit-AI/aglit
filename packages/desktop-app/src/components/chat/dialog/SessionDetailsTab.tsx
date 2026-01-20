@@ -10,17 +10,15 @@ import {
   getVisionModels,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { Bot } from 'lucide-react';
+import { Bot, ChevronDown } from 'lucide-react';
 
+import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { getAssetPath } from '../../../utils/assets';
-import { VoiceMicControl } from '../voice/VoiceMicControl';
 import {
   getDefaultModelForProvider,
   getDefaultVisionModelForProvider,
 } from '../../../utils/providerSettings';
 import { stripPastedTags } from '../PastedContentInput';
-import type { VoiceControls } from './ChatSessionSettingsDialog';
-import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 
 export interface SessionConfigSummary {
   /** Display label for the provider (e.g., "Google", "Anthropic") */
@@ -53,7 +51,6 @@ interface SessionDetailsTabProps {
   onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
   providerSettingsDisabled?: boolean;
   providerSettingsDisabledReason?: string;
-  voiceControls?: VoiceControls;
 }
 
 export const SessionDetailsTab = memo(function SessionDetailsTab({
@@ -74,7 +71,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   onProviderSettingsChange,
   providerSettingsDisabled = false,
   providerSettingsDisabledReason = 'Stop the session before changing providers.',
-  voiceControls,
 }: SessionDetailsTabProps) {
   const { t } = useTypedTranslation();
 
@@ -137,11 +133,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     },
     [handleAutoApproveChange, setToolApprovalMode]
   );
-
-  const handleTtsVolumeChange = (value: number) => {
-    const clamped = Math.min(1, Math.max(0, value));
-    voiceControls?.onTtsVolumeChange(clamped);
-  };
 
   const [chatProvider, setChatProvider] = useState<Provider | null>(
     sessionProviderSettings?.chatProvider ?? null
@@ -280,7 +271,9 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
               {(chatProvider || sessionConfigSummary.providerRaw) && (
                 <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center shrink-0">
                   <img
-                    src={getAssetPath(getProviderLogoFile(chatProvider ?? sessionConfigSummary.providerRaw!))}
+                    src={getAssetPath(
+                      getProviderLogoFile(chatProvider ?? sessionConfigSummary.providerRaw!)
+                    )}
                     alt=""
                     className="h-full w-full object-contain"
                   />
@@ -328,7 +321,9 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
               {(visionProvider || sessionConfigSummary.visionProviderRaw) && (
                 <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center shrink-0">
                   <img
-                    src={getAssetPath(getProviderLogoFile(visionProvider ?? sessionConfigSummary.visionProviderRaw!))}
+                    src={getAssetPath(
+                      getProviderLogoFile(visionProvider ?? sessionConfigSummary.visionProviderRaw!)
+                    )}
                     alt=""
                     className="h-full w-full object-contain"
                   />
@@ -390,70 +385,37 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             </button>
           </div>
         )}
-        {voiceControls ? (
-          <>
-            <div className="flex items-center justify-between gap-3 px-3 py-2 border-b border-slate-800/50">
-              <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">Microphone</span>
-              {voiceControls.isVoiceMode ? (
-                <VoiceMicControl
-                  isVoiceMode={voiceControls.isVoiceMode}
-                  isMicMuted={voiceControls.isMicMuted}
-                  recordingState={voiceControls.recordingState}
-                  micAudioLevel={voiceControls.micAudioLevel}
-                  isWakeWordListening={voiceControls.isWakeWordListening}
-                  isApprovalListening={voiceControls.isApprovalListening}
-                  selectedAudioDeviceId={voiceControls.selectedAudioDeviceId}
-                  onSelectDevice={voiceControls.onSelectDevice}
-                  onToggle={voiceControls.onToggleMic}
-                  enableDeviceMenu
-                />
-              ) : (
-                <span className="text-[11px] text-slate-500">Enable voice mode to adjust.</span>
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-3 px-3 py-2 border-b border-slate-800/50">
-              <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">Speaker</span>
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={Math.round(voiceControls.ttsVolume * 100)}
-                  onChange={event => handleTtsVolumeChange(Number(event.target.value) / 100)}
-                  className="w-32 accent-sky-400"
-                />
-                <span className="text-[11px] text-slate-400 w-10 text-right">
-                  {Math.round(voiceControls.ttsVolume * 100)}%
-                </span>
-              </div>
-            </div>
-          </>
-        ) : null}
         {/* Approval Mode row */}
         <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-slate-800/50">
           <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">
             {t('common.sessionSettings.approvalMode')}
           </span>
-          <select
-            value={approvalModeValue}
-            onChange={e => handleApprovalModeChange(e.target.value)}
-            className={`appearance-none rounded-md border px-2.5 py-1 text-[11px] sm:text-xs font-medium transition focus:outline-none focus:ring-1 ${
-              autoApproveTools
-                ? 'border-sky-500/50 bg-slate-800 text-slate-100 focus:ring-sky-500/50'
-                : 'border-slate-700/70 bg-slate-900 text-slate-300 focus:border-slate-600 focus:ring-slate-500/50'
-            }`}
-          >
-            <option value="approve-all" className="text-slate-900">
-              {t('common.sessionSettings.approveAll')}
-            </option>
-            <option value="read_only" className="text-slate-900">
-              {t('common.sessionSettings.perToolConfig')}
-            </option>
-            <option value="manual" className="text-slate-900">
-              {t('common.sessionSettings.manual')}
-            </option>
-          </select>
+          <div className="relative inline-flex items-center">
+            <select
+              value={approvalModeValue}
+              onChange={e => handleApprovalModeChange(e.target.value)}
+              className={`z-0 appearance-none rounded-md border px-2.5 py-1 pr-7 text-[11px] sm:text-xs font-medium transition focus:outline-none focus:ring-1 ${
+                autoApproveTools
+                  ? 'border-sky-500/50 bg-slate-800 text-slate-100 focus:ring-sky-500/50'
+                  : 'border-slate-700/70 bg-slate-900 text-slate-300 focus:border-slate-600 focus:ring-slate-500/50'
+              }`}
+            >
+              <option value="approve-all" className="text-slate-900">
+                {t('common.sessionSettings.approveAll')}
+              </option>
+              <option value="read_only" className="text-slate-900">
+                {t('common.sessionSettings.perToolConfig')}
+              </option>
+              <option value="manual" className="text-slate-900">
+                {t('common.sessionSettings.manual')}
+              </option>
+            </select>
+            <ChevronDown
+              size={14}
+              className="pointer-events-none absolute right-2 top-1/2 z-10 -translate-y-1/2 text-slate-400"
+              aria-hidden="true"
+            />
+          </div>
         </div>
         {/* Session ID row */}
         <div className="flex items-center justify-between gap-2 px-3 py-2">

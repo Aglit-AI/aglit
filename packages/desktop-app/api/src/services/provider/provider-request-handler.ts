@@ -304,6 +304,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
   };
 
   const AGLIT_APP_ID = 'ai.aglit.desktop';
+  const DEV_APP_ID = (process.env.AGLIT_DEV_BUNDLE_ID || '').toLowerCase();
   const ELECTRON_DEV_APP_ID = 'com.github.electron';
 
   // System UI apps that should be excluded from frontmost detection
@@ -344,6 +345,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
     // Check bundle ID (prod: ai.aglit.desktop, dev: com.github.electron)
     if (appIdLower === AGLIT_APP_ID) return true;
+    if (DEV_APP_ID && appIdLower === DEV_APP_ID) return true;
 
     // In dev mode, Electron uses the generic com.github.electron bundle ID.
     // Filter ALL Electron dev windows - it's unlikely users are using Aglit
@@ -836,19 +838,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
   };
 
-  // E2E timing helper - always log for latency debugging
-  const timeStart = (label: string): (() => void) => {
+  // E2E timing helper - disabled by default, enable via AGLIT_E2E_TIMING=1
+  const E2E_TIMING_ENABLED = process.env.AGLIT_E2E_TIMING === '1';
+  const timeStart = (_label: string): (() => void) => {
+    if (!E2E_TIMING_ENABLED) return () => {};
     const start = performance.now();
     return () => {
-      const elapsed = performance.now() - start;
-      console.log(`⏱️ [E2E:TIMING] ${label}: ${elapsed.toFixed(0)}ms`);
+      const _elapsed = performance.now() - start;
+      // E2E timing disabled - enable via AGLIT_E2E_TIMING=1
     };
   };
 
   const executeInvocationHandler = async (req: Request, res: Response) => {
     const endE2E = timeStart('TOTAL E2E');
     const requestReceivedAt = performance.now();
-    console.log(`📨 [E2E:TIMING] Request received at ${new Date().toISOString()}`);
 
     verboseLog('🎯 [ProviderInvocationRouter] executeInvocationHandler (streaming) called');
     verboseLog('🎯 [ProviderInvocationRouter] Request params:', req.params);
@@ -1838,11 +1841,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         throw new Error('No provider configured for agent or request.');
       }
 
-      const startInvocationAt = performance.now();
-      console.log(
-        `⏱️ [E2E:TIMING] Pre-invocation setup: ${(startInvocationAt - requestReceivedAt).toFixed(0)}ms`
-      );
-
       await new Promise<void>(resolve => {
         const invocationStartedAt = performance.now();
         let firstOutputReceived = false;
@@ -2239,18 +2237,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
               if (!firstOutputReceived) {
                 firstOutputReceived = true;
-                console.log(
-                  `⏱️ [E2E:TIMING] Provider invocation → first output: ${(performance.now() - invocationStartedAt).toFixed(0)}ms`
-                );
-                console.log(
-                  `⏱️ [E2E:TIMING] Request received → first output: ${(performance.now() - requestReceivedAt).toFixed(0)}ms`
-                );
-                const preview =
-                  strippedChunk.length > 500 ? `${strippedChunk.slice(0, 500)}…` : strippedChunk;
-                console.log(
-                  `🧾 [ProviderInvocationRouter] First output chunk (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}, bytes=${rawChunk.length}):`,
-                  preview.replace(/\n/g, '\\n')
-                );
               }
               safeWrite({
                 type: 'output',

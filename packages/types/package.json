@@ -19,8 +19,9 @@
   },
   "scripts": {
     "generate:api-types": "node ../../scripts/sync-api-types.js",
+    "generate:branding-assets": "node scripts/generate-branding-assets.js",
     "generate:interfaces": "pnpm run generate:api-types && node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-tool-interface.js && node ../../scripts/sync-task-interface.js",
-    "prebuild": "pnpm run generate:interfaces",
+    "prebuild": "pnpm run generate:branding-assets && pnpm run generate:interfaces",
     "build": "tsc",
     "dev": "tsc",
     "prebuild:watch": "pnpm run generate:interfaces",

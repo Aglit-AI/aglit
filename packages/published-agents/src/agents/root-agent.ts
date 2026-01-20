@@ -554,7 +554,7 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
       NEWS_URL: 'https://news.yahoo.com',
       CHECKERBOARD_SIZE: '8',
     },
-    isVisibleInDropdown: true,
+    isVisibleInDropdown: false,
   },
   {
     id: 'blockchain-walkthrough',
@@ -656,6 +656,5 @@ export {
   OSWORLD_STATS,
   ROOT_AGENT as ROOT_PUBLISHED_AGENT,
   ROOT_AGENT_ID as ROOT_PUBLISHED_AGENT_ID,
-  ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS
+  ROOT_AGENT_SCENARIOS as ROOT_PUBLISHED_SCENARIOS,
 };
-

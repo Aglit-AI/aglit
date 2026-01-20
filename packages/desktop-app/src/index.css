@@ -247,7 +247,6 @@ html {
 .startup-screen .startup-logo img {
   width: 38px;
   height: 38px;
-  filter: invert(1);
 }
 
 .startup-screen p {

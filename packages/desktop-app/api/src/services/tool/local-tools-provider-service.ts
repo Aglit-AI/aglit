@@ -17,25 +17,25 @@ import { DesktopAppSecurityService } from '../core/desktop/desktop-app-security-
 import { FileStorageManager } from '../core/file-storage-manager';
 import { OAuthManager } from './auth/oauth-manager';
 import {
-    normalizeSampleUtterances,
-    SampleUtteranceConfig,
+  normalizeSampleUtterances,
+  SampleUtteranceConfig,
 } from './sample-utterance-matching-service';
 import {
-    ensureToolDirectory,
-    getToolIndexEntry,
-    resolveToolDirectory,
+  ensureToolDirectory,
+  getToolIndexEntry,
+  resolveToolDirectory,
 } from './shared/tool-filesystem';
 import { commitToolVersion } from './shared/tool-git';
 import {
-    buildToolId,
-    normalizeProviderId,
-    normalizeToolName,
-    parseToolId,
-    ProviderDescriptor,
-    ProviderTool,
-    ToolExecutionContext,
-    ToolExecutionParams,
-    ToolProviderAdapter,
+  buildToolId,
+  normalizeProviderId,
+  normalizeToolName,
+  parseToolId,
+  ProviderDescriptor,
+  ProviderTool,
+  ToolExecutionContext,
+  ToolExecutionParams,
+  ToolProviderAdapter,
 } from './tool-provider-types';
 import type { ToolsProviderService } from './tools-provider-service';
 
@@ -1442,7 +1442,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       case 'ts': {
         // Use tsx to run TypeScript files - it properly handles TS imports without explicit extensions
         const tsxBinary = this.resolveTsxBinary();
-        shellCommand = `${tsxBinary} ${escapeArg(normalizedRelativePath)}`;
+        const tsxTarget =
+          tsxBinary.startsWith('npx ') || tsxBinary === 'npx'
+            ? scriptAbsolute
+            : normalizedRelativePath;
+        shellCommand = `${tsxBinary} ${escapeArg(tsxTarget)}`;
         break;
       }
       default: {
@@ -1503,6 +1507,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       CUSTOM_TOOL_LANGUAGE: inferredLanguage,
       ...envOverrides,
     };
+    // Pass session context to custom tool subprocess so it can associate browser windows
+    // with the correct chat session for live streaming
+    if (execution.context?.sessionId) {
+      environmentVariables.AGLIT_SESSION_ID = execution.context.sessionId;
+    }
+    if (execution.context?.agentId) {
+      environmentVariables.AGLIT_AGENT_ID = execution.context.agentId;
+    }
     if (!environmentVariables.AGLIT_USER_DATA_PATH) {
       const userDataPath = PathManager.getUserDataPath();
       environmentVariables.AGLIT_USER_DATA_PATH = userDataPath;

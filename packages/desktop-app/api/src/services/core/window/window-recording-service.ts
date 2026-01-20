@@ -327,8 +327,15 @@ export class WindowRecordingService {
 
       // Skip emitting frames when window is minimized or off-screen
       // This prevents black frames from polluting the live stream
-      if (screenKitResult.windowStatus === 'minimized' || screenKitResult.windowStatus === 'off_screen') {
-        this.updateCaptureHealth(session.sessionKey, 'degraded', `Window is ${screenKitResult.windowStatus}`);
+      if (
+        screenKitResult.windowStatus === 'minimized' ||
+        screenKitResult.windowStatus === 'off_screen'
+      ) {
+        this.updateCaptureHealth(
+          session.sessionKey,
+          'degraded',
+          `Window is ${screenKitResult.windowStatus}`
+        );
         this.logCaptureEvent(session, 'frame_skipped_window_hidden', {
           durationMs: screenKitDuration,
           windowStatus: screenKitResult.windowStatus,
@@ -530,7 +537,10 @@ export class WindowRecordingService {
       console.log(`⏱️ [WindowRecordingService] worker.listWindows took ${Date.now() - start}ms`);
       return result;
     } catch (error) {
-      console.warn('⚠️ [WindowRecordingService] Failed to list windows via ScreenCaptureKit:', error);
+      console.warn(
+        '⚠️ [WindowRecordingService] Failed to list windows via ScreenCaptureKit:',
+        error
+      );
       return null;
     }
   }
@@ -1658,7 +1668,9 @@ export class WindowRecordingService {
       });
       const captureMs = Date.now() - captureStart;
       if (captureMs > 1000) {
-        console.warn(`⚠️ [WindowRecordingService] Slow capture: ${captureMs}ms for window ${numericId}`);
+        console.warn(
+          `⚠️ [WindowRecordingService] Slow capture: ${captureMs}ms for window ${numericId}`
+        );
       }
       const convertStart = Date.now();
       const buffer = await this.convertRawBufferToPreferredFormat(result.buffer, format, quality);
@@ -1686,7 +1698,9 @@ export class WindowRecordingService {
       await attemptCapture(5000);
     } catch (error) {
       this.throwPermissionAwareCaptureError('window screenshot', error);
-      console.warn('⚠️ [WindowRecordingService] Retrying window screenshot after helper restart...');
+      console.warn(
+        '⚠️ [WindowRecordingService] Retrying window screenshot after helper restart...'
+      );
       await this.restartScreenCaptureHelper();
       await attemptCapture(15000);
     }
@@ -1771,7 +1785,9 @@ export class WindowRecordingService {
       await attemptCapture(5000);
     } catch (error) {
       this.throwPermissionAwareCaptureError('display screenshot', error);
-      console.warn('⚠️ [WindowRecordingService] Retrying display screenshot after helper restart...');
+      console.warn(
+        '⚠️ [WindowRecordingService] Retrying display screenshot after helper restart...'
+      );
       await this.restartScreenCaptureHelper();
       await attemptCapture(20000);
     }
@@ -1901,14 +1917,22 @@ export class WindowRecordingService {
 
   private assertScreenRecordingPermission(context: string): void {
     const status = this.getScreenRecordingStatus();
+    // Log the permission status for debugging
+    console.log(
+      `🔐 [WindowRecordingService] Screen recording permission status: ${status} (context: ${context})`
+    );
     if (status === 'unknown' || status === 'granted') {
       return;
     }
-    void this.requestScreenRecordingPermission();
-    throw new Error(
-      `Screen recording permission is "${status}" (required for ${context}). ` +
-        'Open System Settings → Privacy & Security → Screen Recording, enable "Aglit AI", then restart the desktop app.'
+    // Don't throw immediately - the helper may still work even if Electron's check says denied.
+    // Electron caches permission status and may not reflect recent permission grants.
+    // Instead, log a warning and let the capture attempt proceed.
+    // If the helper also fails, throwPermissionAwareCaptureError will surface the permission issue.
+    console.warn(
+      `⚠️ [WindowRecordingService] Electron reports screen recording permission as "${status}" for ${context}. ` +
+        'Attempting capture anyway - helper may have access. If this fails, restart the app after granting permission.'
     );
+    void this.requestScreenRecordingPermission();
   }
 
   private throwPermissionAwareCaptureError(context: string, error: unknown): void {

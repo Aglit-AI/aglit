@@ -13,10 +13,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { ChatDialog } from '../chat/dialog/ChatDialog';
-import type { ChatUIMode } from '../chat/dialog/types';
 import type { Agent } from '../../stores/agentStore';
 import type { ApiAgent } from '../../types/api';
+import { ChatDialog } from '../chat/dialog/ChatDialog';
+import type { ChatUIMode } from '../chat/dialog/types';
 
 type AgentConfig = Agent | ApiAgent;
 
@@ -96,7 +96,6 @@ export function WindowedChatApp() {
   // Handle session ID change from ChatDialog (when new session created)
   const handleSessionIdChange = useCallback(
     (newSessionId: string | null) => {
-      console.log('[WindowedChat] Session ID changed:', newSessionId);
       if (!newSessionId) {
         setSessionId(null);
         return;

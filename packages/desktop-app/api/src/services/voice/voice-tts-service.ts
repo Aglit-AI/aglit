@@ -281,6 +281,15 @@ class VoiceTTSService {
   }
 
   /**
+   * Check if a session exists AND has callbacks ready for TTS.
+   * Use this to check if queueSpeech will actually process audio.
+   */
+  canSpeak(chatSessionId: string): boolean {
+    const state = this.sessions.get(chatSessionId);
+    return Boolean(state?.callbacks);
+  }
+
+  /**
    * Queue speech for TTS playback (FIFO).
    * Config is optional - uses stored session config if not provided.
    */
@@ -317,6 +326,8 @@ class VoiceTTSService {
     const needsTypingAnimation = !/^\s*\{\s*\$?action:/i.test(text);
     const textWithAnimation = needsTypingAnimation ? `\${action:typing} ${text}` : text;
 
+    // Capture state to ensure it's defined for the closure
+    const sessionState = state;
     return new Promise<void>((resolve, reject) => {
       const item: SpeechQueueItem = {
         id: `speech_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -325,11 +336,11 @@ class VoiceTTSService {
         reject,
       };
 
-      state.queue.push(item);
+      sessionState.queue.push(item);
       ttsLog(`🗣️ [TTS] Queued: "${text.slice(0, 50)}..."`);
 
       // Start processing if not already running and callbacks are ready
-      if (state?.callbacks) {
+      if (sessionState.callbacks) {
         void this.processQueue(chatSessionId, effectiveConfig);
       }
     });

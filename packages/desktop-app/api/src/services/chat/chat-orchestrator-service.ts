@@ -5,13 +5,13 @@ import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
 // Performance timing helper for provider invocation debugging
-const TIMING_ENABLED = process.env.AGLIT_PROVIDER_TIMING === '1' || true; // Always enabled for now
-function timeStart(label: string): () => void {
+const TIMING_ENABLED = process.env.AGLIT_PROVIDER_TIMING === '1';
+function timeStart(_label: string): () => void {
   if (!TIMING_ENABLED) return () => {};
   const start = performance.now();
   return () => {
-    const elapsed = performance.now() - start;
-    console.log(`⏱️ [ChatOrchestrator:TIMING] ${label}: ${elapsed.toFixed(2)}ms`);
+    const _elapsed = performance.now() - start;
+    // Timing logs disabled - enable via AGLIT_PROVIDER_TIMING=1
   };
 }
 
@@ -155,7 +155,6 @@ const globalAny = globalThis as unknown as { [HMR_STATE_KEY]?: ChatOrchestratorH
 
 // Reuse existing state from globalThis or create fresh containers
 if (!globalAny[HMR_STATE_KEY]) {
-  console.log('[ChatOrchestrator] Creating fresh HMR state (first load or server restart)');
   globalAny[HMR_STATE_KEY] = {
     activeProviderInvocations: new Map<string, ProviderInvocationRegistryEntry>(),
     lastToolEventSignature: new Map<string, string>(),
@@ -163,10 +162,6 @@ if (!globalAny[HMR_STATE_KEY]) {
     finalizedSessions: new Set<string>(),
     sessionRestartAttempts: new Map<string, number>(),
   };
-} else {
-  console.log(
-    `[ChatOrchestrator] HMR reload: preserving ${globalAny[HMR_STATE_KEY].activeProviderInvocations.size} active sessions`
-  );
 }
 
 const hmrState = globalAny[HMR_STATE_KEY];
@@ -597,12 +592,6 @@ export const removePersistedInvocationsForSession = (sessionId: string): number 
     }
   }
 
-  if (removed > 0) {
-    console.log(
-      `🧹 [ProviderInvocationRegistry] Removed ${removed} invocation(s) for session ${sessionId}`
-    );
-  }
-
   return removed;
 };
 
@@ -622,10 +611,6 @@ export function registerProviderInvocation(
     return;
   }
 
-  console.log(
-    `📝 [ProviderInvocationRegistry] Registering: streamId=${streamId}, sessionId=${entry.sessionId}, agentId=${entry.agentId}`
-  );
-
   const existing = activeProviderInvocations.get(streamId);
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
 
@@ -637,9 +622,6 @@ export function registerProviderInvocation(
         continue;
       }
       if (existingEntry.sessionId === targetSessionId) {
-        console.log(
-          `[ProviderInvocationRegistry] Replacing existing stream ${existingStreamId} for session ${targetSessionId} with ${streamId}`
-        );
         unregisterProviderInvocation(existingStreamId, { persist: options.persist });
       }
     }
@@ -650,12 +632,6 @@ export function registerProviderInvocation(
     status: entry.status ?? existing?.status ?? 'active',
   };
   activeProviderInvocations.set(streamId, entryWithStatus);
-
-  // Debug: log registry state after registration
-  const allSessions = Array.from(activeProviderInvocations.keys());
-  console.log(
-    `📝 [ProviderInvocationRegistry] After set: Map size=${activeProviderInvocations.size}, keys=[${allSessions.join(', ')}]`
-  );
 
   if (options.persist !== false) {
     persistActiveInvocationRecord(streamId, entryWithStatus);
@@ -672,12 +648,6 @@ export function unregisterProviderInvocation(
     return;
   }
 
-  const entry = activeProviderInvocations.get(streamId);
-  console.log(
-    `🗑️ [ProviderInvocationRegistry] Unregistering: streamId=${streamId}, sessionId=${entry?.sessionId ?? 'unknown'}`,
-    new Error().stack?.split('\n').slice(1, 5).join('\n')
-  );
-  const existing = activeProviderInvocations.get(streamId);
   activeProviderInvocations.delete(streamId);
   lastToolEventSignature.delete(streamId);
   if (options.persist !== false) {
@@ -693,9 +663,6 @@ export function killProviderInvocation(
 ): boolean {
   const entry = activeProviderInvocations.get(streamId);
   if (!entry) {
-    console.log(
-      `⚠️ [ProviderInvocationRegistry] No active process found for streamId: ${streamId}`
-    );
     return false;
   }
 
@@ -703,10 +670,6 @@ export function killProviderInvocation(
   const pid = entry.pid;
 
   try {
-    console.log(
-      `🛑 [ProviderInvocationRegistry] Killing CLI process for agent ${agentId}, streamId: ${streamId}`
-    );
-
     // Mark session as stopped in registry
     entry.status = 'stopped';
     persistActiveInvocationRecord(streamId, entry);
@@ -737,9 +700,6 @@ export function killProviderInvocation(
 
     // Notify all subscribers
     if (entry.subscribers && entry.subscribers.size > 0) {
-      console.log(
-        `📢 [ProviderInvocationRegistry] Sending completion to ${entry.subscribers.size} subscribers`
-      );
       for (const subscriber of entry.subscribers) {
         try {
           subscriber(completionEvent);
@@ -777,9 +737,6 @@ export function killProviderInvocation(
             toolsUsedCount: entry.toolsUsedCount ?? 0,
           }
         );
-        console.log(
-          `📊 [ProviderInvocationRegistry] Submitted evaluation (score=0) for stopped session ${entry.sessionId}`
-        );
       } catch (evalError) {
         console.warn(
           '⚠️ [ProviderInvocationRegistry] Failed to submit evaluation for stopped session:',
@@ -799,28 +756,18 @@ export function killProviderInvocation(
     if (pid && pid > 0) {
       const target = process.platform !== 'win32' ? -pid : pid;
       try {
-        console.log(`🧨 [ProviderInvocationRegistry] Sending ${signal} to PID ${pid}`);
         process.kill(target, signal);
-      } catch (groupError) {
-        console.warn(
-          `⚠️ [ProviderInvocationRegistry] Failed to send ${signal} to PID ${pid}:`,
-          groupError
-        );
+      } catch {
+        // Process may have already exited
       }
 
       setTimeout(() => {
         if (activeProviderInvocations.has(streamId)) {
           try {
-            console.log(
-              `⚠️ [ProviderInvocationRegistry] Force killing PID ${pid} for streamId: ${streamId}`
-            );
             const killTarget = process.platform !== 'win32' ? -pid : pid;
             process.kill(killTarget, 'SIGKILL');
-          } catch (killError) {
-            console.warn(
-              '⚠️ [ProviderInvocationRegistry] Failed to force kill process:',
-              killError
-            );
+          } catch {
+            // Process may have already exited
           }
         }
       }, 2000);
@@ -830,18 +777,11 @@ export function killProviderInvocation(
     // This prevents CPU leak from capture loops continuing after session stop
     const sessionId = entry.sessionId;
     if (agentId && sessionId) {
-      console.log(
-        `🛑 [ProviderInvocationRegistry] Stopping live streams for agent=${agentId}, session=${sessionId}`
-      );
       void stopLiveStreamsForSession(agentId, sessionId);
     }
 
     // Keep session in registry with 'stopped' status for replay purposes
     // DO NOT unregister - sessions should remain visible after stopping
-    console.log(
-      `✅ [ProviderInvocationRegistry] Session stopped but kept in registry for replay: ${streamId}`
-    );
-
     return true;
   } catch (error) {
     console.error(
@@ -924,8 +864,6 @@ async function stopLiveStreamsForSession(agentId: string, sessionId: string): Pr
         );
       }
     }
-
-    console.log(`✅ [stopLiveStreamsForSession] Completed stream cleanup for session ${sessionId}`);
   } catch (error) {
     console.warn(
       `⚠️ [stopLiveStreamsForSession] Error during cleanup for session ${sessionId}:`,
@@ -1099,13 +1037,9 @@ export function markSessionFinalized(sessionId: string): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
       entry.finalized = true;
-      console.log(`✅ [ProviderInvocationRegistry] Session ${sessionId} marked as finalized`);
       return true;
     }
   }
-  console.warn(
-    `⚠️ [ProviderInvocationRegistry] Could not mark session ${sessionId} as finalized - not found`
-  );
   return false;
 }
 
@@ -1324,21 +1258,11 @@ export function broadcastToSubscribers(streamId: string, event: Record<string, u
     }
   }
 
-  // Debug logging for session_stop events
   if (eventType === 'session_stop') {
-    console.log(`📢 [ProviderInvocationRegistry] Broadcasting session_stop to stream: ${streamId}`);
-    console.log(
-      `📢 [ProviderInvocationRegistry] Entry exists: ${!!entry}, Subscribers: ${entry?.subscribers?.size ?? 0}`
-    );
     lastToolEventSignature.delete(streamId);
   }
 
   if (!entry?.subscribers || entry.subscribers.size === 0) {
-    if (eventType === 'session_stop') {
-      console.warn(
-        `⚠️ [ProviderInvocationRegistry] No subscribers for session_stop on stream: ${streamId}`
-      );
-    }
     return false;
   }
 
@@ -1347,13 +1271,8 @@ export function broadcastToSubscribers(streamId: string, event: Record<string, u
     try {
       subscriber(event);
       emitted = true;
-      if (eventType === 'session_stop') {
-        console.log(
-          `✅ [ProviderInvocationRegistry] Delivered session_stop to subscriber on stream: ${streamId}`
-        );
-      }
-    } catch (error) {
-      console.warn('⚠️ [ProviderInvocationRegistry] Failed to broadcast to subscriber:', error);
+    } catch {
+      // Subscriber may have disconnected
     }
   }
 
@@ -1420,7 +1339,6 @@ export function emitEventToSession(
   if (event.type === 'session_finalized') {
     markSessionAsFinalized(sessionId);
     markSessionFinalized(sessionId);
-    console.log(`🏁 [ChatOrchestratorService] Session ${sessionId} marked as properly finalized`);
   }
 
   // Try direct lookup by sessionId as key first
@@ -2431,32 +2349,6 @@ export class ChatOrchestratorService {
         })
       : null;
 
-    if (stdinContent) {
-      const attachmentPrompt = sanitized.imageAttachment?.prompt ?? effectivePrompt ?? undefined;
-      console.log('[ChatOrchestrator] Built stdin content for image attachment:', {
-        length: stdinContent.length,
-        promptLength: attachmentPrompt ? attachmentPrompt.length : 0,
-      });
-    }
-
-    const redactedArgsForLog = commandArgs.map(arg =>
-      arg.length > 0 ? `[string:${arg.length} chars]` : '[string:empty]'
-    );
-
-    const promptLength = effectivePrompt ? effectivePrompt.length : 0;
-    const promptSummary = promptLength > 0 ? `[suppressed:${promptLength} chars]` : null;
-
-    console.log('[ChatOrchestrator] Spawning provider invocation:', {
-      provider,
-      command: commandExecutable,
-      argsCount: commandArgs.length,
-      argsPreview: redactedArgsForLog,
-      hasStdinContent: !!stdinContent,
-      stdinContentLength: stdinContent?.length,
-      promptLength: promptLength || undefined,
-      promptPreview: promptSummary,
-    });
-
     const normalizedProvider = provider.toLowerCase();
     const keepStdinOpenForProvider =
       normalizedProvider.includes('gemini') || normalizedProvider.includes('google');
@@ -2486,17 +2378,10 @@ export class ChatOrchestratorService {
     endSpawnInvocation();
 
     handle.onExit((code, signal) => {
-      console.log(
-        `[ChatOrchestratorService] Process for session ${sessionId} exited (code=${code}, signal=${signal})`
-      );
-
       // Sub-invocations (e.g., image analysis using a different provider) should NOT
       // emit session_stop or affect session lifecycle. They share the same sessionId
       // as the main invocation but are independent short-lived processes.
       if (request.isSubInvocation) {
-        console.log(
-          `[ChatOrchestratorService] Skipping session lifecycle for sub-invocation ${sessionId}`
-        );
         return;
       }
 
@@ -2523,10 +2408,6 @@ export class ChatOrchestratorService {
 
       if (shouldRestart) {
         const attemptNumber = getAndIncrementRestartAttempts(sessionId);
-        console.log(
-          `⚠️ [ChatOrchestratorService] Session ${sessionId} exited without calling finalize tool. ` +
-            `Restarting to steer agent to finalize (attempt ${attemptNumber}/${MAX_FINALIZE_RESTART_ATTEMPTS})`
-        );
 
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
@@ -2858,18 +2739,11 @@ export class ChatOrchestratorService {
     );
 
     if (desktopService) {
-      console.log(`   Calling desktopService.stopDesktopStreamsForSession...`);
       try {
         await desktopService.stopDesktopStreamsForSession(agentId, sessionId);
-        console.log(`   ✅ desktopService.stopDesktopStreamsForSession completed`);
-      } catch (error) {
-        console.warn(
-          `⚠️ [ChatOrchestratorService] Failed to stop desktop streams for session ${sessionId}:`,
-          error
-        );
+      } catch {
+        // Desktop service may not be available
       }
-    } else {
-      console.log(`   ⚠️ DesktopService not available, skipping stream cleanup`);
     }
 
     const cameraService = this.resolveOptionalService<CameraCaptureService>(
@@ -2891,12 +2765,8 @@ export class ChatOrchestratorService {
     try {
       const streamingInterceptor = container.resolve(ToolExecutionStreamingInterceptor);
       await streamingInterceptor.stopStreamingForSession(sessionId);
-      console.log(`   ✅ streamingInterceptor.stopStreamingForSession completed`);
-    } catch (error) {
-      console.warn(
-        `⚠️ [ChatOrchestratorService] Failed to clear streaming interceptor keys for session ${sessionId}:`,
-        error
-      );
+    } catch {
+      // Streaming interceptor may not be available
     }
 
     try {

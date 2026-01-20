@@ -5,7 +5,7 @@ import { act } from 'react-dom/test-utils';
 import { describe, expect, it, jest } from '@jest/globals';
 
 import type { ApiAgent } from '../../../types/api';
-import { ChatDialogHeader } from './ChatDialogHeader';
+import { DesktopChatHeader } from './DesktopChatHeader';
 
 const renderHeader = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -27,7 +27,7 @@ const renderHeader = async (element: ReactElement) => {
   };
 };
 
-describe('ChatDialogHeader', () => {
+describe('DesktopChatHeader', () => {
   it('renders agent info and action buttons in default mode', async () => {
     // Default headers should include publish + docs actions.
     const onAgentClick = jest.fn();
@@ -38,7 +38,7 @@ describe('ChatDialogHeader', () => {
       })
     );
     const { host, cleanup } = await renderHeader(
-      <ChatDialogHeader
+      <DesktopChatHeader
         agent={{
           id: 'agent-1',
           name: 'Atlas',
@@ -81,7 +81,7 @@ describe('ChatDialogHeader', () => {
     const onBack = jest.fn();
     const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
     const { host, cleanup } = await renderHeader(
-      <ChatDialogHeader
+      <DesktopChatHeader
         agent={null}
         agentId="public-agent"
         allowSessionActions={false}

@@ -20,7 +20,7 @@ export const LogoBadge = ({ variant = 'default', className = '' }: LogoBadgeProp
 
   return (
     <span className={`group ${wrapperClasses} ${className}`}>
-      <img src="/logo.png" alt="Aglit AI" className={imageClasses} />
+      <img src="/logo-icon.png" alt="Aglit AI" className={imageClasses} />
       <span className={textClasses}>Aglit AI</span>
     </span>
   );

@@ -3,10 +3,25 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import type { Provider } from '@aglit-ai/types';
+import type { AgentFact, AgentShortcut, Provider } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import {
+  readAgentMemoriesWithMetadata,
+  writeAgentMemories,
+  clearAgentMemories,
+} from '../services/agent/agent-memory-storage';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
+import {
+  getAllAppMemories,
+  updateAppMemory,
+  deleteAppMemory,
+} from '../services/memory/app-memory-service';
+import {
+  getAllWebsiteMemories,
+  updateWebsiteMemory,
+  deleteWebsiteMemory,
+} from '../services/memory/website-memory-service';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import type { RouteDefinition } from '../utils/route-registry';
@@ -68,7 +83,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const initializeSessionHandler = createTypedHandler<'/agents/{agentId}/sessions/init', 'post'>(
     async (req, res) => {
       try {
-        const sessionInitStart = performance.now();
         const { agentId } = req.params;
         const { provider, model, context } = req.body ?? {};
 
@@ -82,7 +96,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         }
 
         // Load agent config and system settings in parallel to reduce latency
-        const fetchStart = performance.now();
         const [agentConfig, systemSettings] = await Promise.all([
           agentManagementService.getAgent(agentId).catch((err: any) => {
             console.warn(`⚠️ [AgentRouter] Failed to resolve agent for ${agentId}:`, err);
@@ -90,7 +103,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           }),
           systemSettingsService.getSettings().catch(() => null),
         ]);
-        console.log(`⏱️ [AgentRouter:TIMING] Session init: agent+settings fetch: ${(performance.now() - fetchStart).toFixed(0)}ms`);
         let agentVersion: number | null = agentConfig?.version ?? null;
 
         // Determine provider: request > agent config > system settings > error
@@ -105,7 +117,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           ) as Provider;
           providerSource = 'agent';
         } else if (systemSettings?.providerSettings?.chatProvider) {
-          normalizedProvider = normalizeProvider(systemSettings.providerSettings.chatProvider) as Provider;
+          normalizedProvider = normalizeProvider(
+            systemSettings.providerSettings.chatProvider
+          ) as Provider;
           providerSource = 'system';
         } else {
           return res.status(400).json({
@@ -125,7 +139,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
         }
 
         let warmRecord: any = null;
-        const warmStart = performance.now();
         try {
           warmRecord = await warmSessionManager.reserveWarmSession(
             agentId,
@@ -135,14 +148,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
             agentVersion,
             sessionContext
           );
-        } catch (warmError) {
-          console.warn(
-            '⚠️ [AgentRouter] Warm session reservation failed, falling back to cold start:',
-            warmError
-          );
+        } catch {
+          // Warm session reservation failed, will fall back to cold start
         }
-        console.log(`⏱️ [AgentRouter:TIMING] Session init: warm session check: ${(performance.now() - warmStart).toFixed(0)}ms (${warmRecord ? 'HIT' : 'MISS'})`);
-        console.log(`⏱️ [AgentRouter:TIMING] Session init: TOTAL: ${(performance.now() - sessionInitStart).toFixed(0)}ms`);
 
         if (warmRecord) {
           if (warmRecord.agentVersion !== undefined) {
@@ -205,6 +213,294 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     }
   );
 
+  // Get all memories for an agent (app, website, overall, facts)
+  const getAgentMemoriesHandler = async (req: any, res: any) => {
+    try {
+      const { agentId } = req.params;
+
+      // Fetch agent config, overall memories, app memories, and website memories in parallel
+      const [agentConfig, overallMemories, appMemories, websiteMemories] = await Promise.all([
+        agentManagementService.getAgent(agentId),
+        readAgentMemoriesWithMetadata(agentId),
+        getAllAppMemories(agentId),
+        getAllWebsiteMemories(agentId),
+      ]);
+
+      if (!agentConfig) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      res.json({
+        success: true,
+        agentId,
+        memories: {
+          // Overall cross-session memory text
+          overall: overallMemories,
+          // App-specific memories by bundle ID
+          apps: appMemories,
+          // Website-specific memories by URL key
+          websites: websiteMemories,
+        },
+        // User-defined facts from agent config
+        facts: agentConfig.facts || [],
+        // Voice shortcuts mapping phrases to tools
+        shortcuts: agentConfig.shortcuts || [],
+        memoryEnabled: agentConfig.memoryEnabled ?? true,
+      });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to get agent memories:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to get agent memories',
+      });
+    }
+  };
+
+  // Update facts for an agent
+  const updateAgentFactsHandler = async (req: any, res: any) => {
+    try {
+      const { agentId } = req.params;
+      const { facts } = req.body;
+
+      if (!Array.isArray(facts)) {
+        return res.status(400).json({ error: 'facts must be an array' });
+      }
+
+      // Validate each fact
+      const now = new Date().toISOString();
+      const validatedFacts: AgentFact[] = facts.map((fact: any, index: number) => {
+        if (!fact.content || typeof fact.content !== 'string') {
+          throw new Error(`Fact at index ${index} must have a content string`);
+        }
+        return {
+          id: fact.id || crypto.randomUUID(),
+          content: fact.content.trim(),
+          category: fact.category?.trim() || undefined,
+          createdAt: fact.createdAt || now,
+          updatedAt: now,
+        };
+      });
+
+      // Update agent with new facts
+      const updatedAgent = await agentManagementService.updateAgent(agentId, {
+        facts: validatedFacts,
+      });
+
+      res.json({
+        success: true,
+        agentId,
+        facts: updatedAgent.facts || [],
+      });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to update agent facts:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to update agent facts',
+      });
+    }
+  };
+
+  // Update shortcuts for an agent
+  const updateAgentShortcutsHandler = async (req: any, res: any) => {
+    try {
+      const { agentId } = req.params;
+      const { shortcuts } = req.body;
+
+      if (!Array.isArray(shortcuts)) {
+        return res.status(400).json({ error: 'shortcuts must be an array' });
+      }
+
+      // Validate each shortcut
+      const now = new Date().toISOString();
+      const validatedShortcuts: AgentShortcut[] = shortcuts.map((shortcut: any, index: number) => {
+        if (!shortcut.phrase || typeof shortcut.phrase !== 'string') {
+          throw new Error(`Shortcut at index ${index} must have a phrase string`);
+        }
+        if (!shortcut.toolId || typeof shortcut.toolId !== 'string') {
+          throw new Error(`Shortcut at index ${index} must have a toolId string`);
+        }
+        return {
+          id: shortcut.id || crypto.randomUUID(),
+          phrase: shortcut.phrase.trim(),
+          toolId: shortcut.toolId,
+          toolName: shortcut.toolName?.trim() || undefined,
+          params: shortcut.params || undefined,
+          description: shortcut.description?.trim() || undefined,
+          createdAt: shortcut.createdAt || now,
+          updatedAt: now,
+        };
+      });
+
+      // Update agent with new shortcuts
+      const updatedAgent = await agentManagementService.updateAgent(agentId, {
+        shortcuts: validatedShortcuts,
+      });
+
+      res.json({
+        success: true,
+        agentId,
+        shortcuts: updatedAgent.shortcuts || [],
+      });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to update agent shortcuts:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to update agent shortcuts',
+      });
+    }
+  };
+
+  // Update overall memories for an agent
+  const updateOverallMemoriesHandler = async (req: any, res: any) => {
+    try {
+      const { agentId } = req.params;
+      const { text } = req.body;
+
+      if (text === undefined) {
+        return res.status(400).json({ error: 'text field is required' });
+      }
+
+      if (typeof text !== 'string') {
+        return res.status(400).json({ error: 'text must be a string' });
+      }
+
+      if (text.trim().length === 0) {
+        // If empty, clear the memories
+        await clearAgentMemories(agentId);
+      } else {
+        await writeAgentMemories(agentId, text.trim());
+      }
+
+      const updatedMemories = await readAgentMemoriesWithMetadata(agentId);
+      res.json({
+        success: true,
+        agentId,
+        overall: updatedMemories,
+      });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to update overall memories:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to update overall memories',
+      });
+    }
+  };
+
+  // Delete overall memories for an agent
+  const deleteOverallMemoriesHandler = async (req: any, res: any) => {
+    try {
+      const { agentId } = req.params;
+      await clearAgentMemories(agentId);
+      res.json({ success: true, agentId });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to delete overall memories:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to delete overall memories',
+      });
+    }
+  };
+
+  // Update an app memory
+  const updateAppMemoryHandler = async (req: any, res: any) => {
+    try {
+      const { agentId, appId, memoryId } = req.params;
+      const { content } = req.body;
+
+      if (!content || typeof content !== 'string') {
+        return res.status(400).json({ error: 'content must be a non-empty string' });
+      }
+
+      const updated = await updateAppMemory(
+        agentId,
+        decodeURIComponent(appId),
+        memoryId,
+        content.trim()
+      );
+      if (!updated) {
+        return res.status(404).json({ error: 'Memory not found' });
+      }
+
+      res.json({ success: true, memory: updated });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to update app memory:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to update app memory',
+      });
+    }
+  };
+
+  // Delete an app memory
+  const deleteAppMemoryHandler = async (req: any, res: any) => {
+    try {
+      const { agentId, appId, memoryId } = req.params;
+      const deleted = await deleteAppMemory(agentId, decodeURIComponent(appId), memoryId);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Memory not found' });
+      }
+      res.json({ success: true });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to delete app memory:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to delete app memory',
+      });
+    }
+  };
+
+  // Update a website memory
+  const updateWebsiteMemoryHandler = async (req: any, res: any) => {
+    try {
+      const { agentId, memoryId } = req.params;
+      const { urlKey, content } = req.body;
+
+      if (!urlKey || typeof urlKey !== 'string') {
+        return res.status(400).json({ error: 'urlKey must be a non-empty string' });
+      }
+      if (!content || typeof content !== 'string') {
+        return res.status(400).json({ error: 'content must be a non-empty string' });
+      }
+
+      const updated = await updateWebsiteMemory(agentId, urlKey, memoryId, content.trim());
+      if (!updated) {
+        return res.status(404).json({ error: 'Memory not found' });
+      }
+
+      res.json({ success: true, memory: updated });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to update website memory:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to update website memory',
+      });
+    }
+  };
+
+  // Delete a website memory
+  const deleteWebsiteMemoryHandler = async (req: any, res: any) => {
+    try {
+      const { agentId, memoryId } = req.params;
+      const { urlKey } = req.body;
+
+      if (!urlKey || typeof urlKey !== 'string') {
+        return res.status(400).json({ error: 'urlKey must be a non-empty string' });
+      }
+
+      const deleted = await deleteWebsiteMemory(agentId, urlKey, memoryId);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Memory not found' });
+      }
+      res.json({ success: true });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to delete website memory:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to delete website memory',
+      });
+    }
+  };
+
   // Register routes
   // NOTE: All agent management is now via p1_system_agent tool.
   // Tool approval is now via p1_system tool (approve/reject actions).
@@ -222,7 +518,41 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     { path: '/:agentId/sessions/init', method: 'POST', handler: initializeSessionHandler },
   ];
 
+  // Memory endpoints - available via both IPC and REST
+  const memoryRoutes: RouteDefinition[] = [
+    { path: '/:agentId/memories', method: 'GET', handler: getAgentMemoriesHandler },
+    { path: '/:agentId/facts', method: 'PUT', handler: updateAgentFactsHandler },
+    { path: '/:agentId/shortcuts', method: 'PUT', handler: updateAgentShortcutsHandler },
+    // Overall memory endpoints
+    { path: '/:agentId/memories/overall', method: 'PUT', handler: updateOverallMemoriesHandler },
+    { path: '/:agentId/memories/overall', method: 'DELETE', handler: deleteOverallMemoriesHandler },
+    // App memory endpoints
+    {
+      path: '/:agentId/memories/apps/:appId/:memoryId',
+      method: 'PUT',
+      handler: updateAppMemoryHandler,
+    },
+    {
+      path: '/:agentId/memories/apps/:appId/:memoryId',
+      method: 'DELETE',
+      handler: deleteAppMemoryHandler,
+    },
+    // Website memory endpoints
+    {
+      path: '/:agentId/memories/websites/:memoryId',
+      method: 'PUT',
+      handler: updateWebsiteMemoryHandler,
+    },
+    {
+      path: '/:agentId/memories/websites/:memoryId',
+      method: 'DELETE',
+      handler: deleteWebsiteMemoryHandler,
+    },
+  ];
+
   ipcRouter.registerRoutes(routes);
+  ipcRouter.registerRoutes(memoryRoutes);
+  restRouter.registerRoutes(memoryRoutes);
 
   // NOTE: Tool execution and session initialization are IPC-only.
   // If you see "404 not found" errors for these endpoints, update the code to use IPC via

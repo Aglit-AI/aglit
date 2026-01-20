@@ -1343,7 +1343,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <FlaskConical size={16} className="text-amber-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Interactive Learning</p>
+                      <p className="text-sm font-medium text-slate-100">Speech to Text Debugging</p>
                       <p className="text-[11px] text-slate-400">
                         Open a floating review window to tag wake word usage, misheard utterances,
                         and cutoffs.
@@ -1351,7 +1351,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs text-slate-400">Enable Interactive Learning</span>
+                    <span className="text-xs text-slate-400">Enable Speech to Text Debugging</span>
                     <button
                       type="button"
                       onClick={() => setInteractiveLearningEnabled(!interactiveLearningEnabled)}
@@ -1389,8 +1389,8 @@ export const SettingsDialog = memo(function SettingsDialog({
                         </span>
                       </div>
                       <p className="mt-1 text-[11px] text-amber-200/80">
-                        Splits speakers in Interactive Learning. This is experimental and can make
-                        voice transcription extremely slow.
+                        Splits speakers in Speech to Text Debugging. This is experimental and can
+                        make voice transcription extremely slow.
                       </p>
                     </div>
                     <button

@@ -3,7 +3,6 @@ import { useAuth } from '@/hooks/useAuth';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
 import { useAgentStore } from '@/stores/agentStore';
-import { useLiveStreamStore } from '@/stores/liveStreamStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionConversationStore } from '@/stores/sessionConversationStore';
 import {
@@ -362,26 +361,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const initialSceneState = conversation?.sessionContext?.sceneState ?? null;
   const initialDialogContent = conversation?.sessionContext?.lastDialogContent ?? null;
 
-  // Read liveStreams from liveStreamStore
-  const getSessionStreams = useLiveStreamStore(state => state.getSessionStreams);
-  const allStreams = useLiveStreamStore(state => state.streams);
-  const liveStreams = useMemo(
-    () => (sessionId ? getSessionStreams(sessionId) : []),
-    [sessionId, getSessionStreams]
-  );
-
-  // Debug logging for live streams
-  useEffect(() => {
-    console.log('[VoiceChat] Live streams debug:', {
-      sessionId,
-      voiceSessionId,
-      liveStreamsCount: liveStreams.length,
-      liveStreamIds: liveStreams.map(s => s.streamId),
-      allSessionIds: Object.keys(allStreams),
-      allStreamsForSession: sessionId ? allStreams[sessionId] : null,
-    });
-  }, [sessionId, voiceSessionId, liveStreams, allStreams]);
-
   const playedSpeakAudioRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     playedSpeakAudioRef.current.clear();
@@ -471,7 +450,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const {
     onApproveTool: onApprovePendingTool,
     onRejectTool: onRejectPendingTool,
-    onApproveAllTools,
     onViewApprovalDetails,
   } = useApprovalHandlers(voiceSessionId);
 
@@ -826,11 +804,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
     : 'Reject';
 
-  const handleApproveAllToolsClick = useCallback(() => {
-    suppressFillerAfterApproval();
-    onApproveAllTools?.();
-  }, [onApproveAllTools, suppressFillerAfterApproval]);
-
   const handleApprovePendingToolClick = useCallback(() => {
     suppressFillerAfterApproval();
     onApprovePendingTool?.();
@@ -1094,9 +1067,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     const skipIntro = Boolean(
       pendingWakeWordMessage || wakeWordMessageDispatched || skipIntroPhrase
     );
-    console.log(
-      `[AvatarMode] Intro check: isLoaded=${isLoaded} hasExisting=${hasExistingMessages} queued=${alreadyQueued} skipIntro=${skipIntro} skipIntroPhrase=${skipIntroPhrase} phrases=${introductionPhrases.length} agentId=${agentId} mountId=${mountId} hasInitialContent=${!!initialDialogContent}`
-    );
 
     // Skip if: already queued, missing agent, avatar not loaded, has existing messages, or has restored content
     if (
@@ -1117,7 +1087,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
     introSpokenRef.current = true;
     trackIntroQueued(agentId, sessionId, mountId);
-    console.log('[AvatarMode] Triggering intro via tool:', phrase.slice(0, 50));
 
     // Call avatar tool directly to speak the intro - this handles variable substitution
     // and TTS generation on the backend, bypassing the speech queue
@@ -1682,19 +1651,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           {showApprovalActions && (
             <div className="mx-2 mb-2 flex justify-end pointer-events-auto">
               <div className="flex flex-col gap-1.5 w-28">
-                {!isManualApproval && (
-                  <button
-                    type="button"
-                    onClick={handleApproveAllToolsClick}
-                    disabled={effectiveIsApproving || effectiveIsRejecting}
-                    className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                    style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                  >
-                    <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
-                      Autopilot
-                    </div>
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={handleApprovePendingToolClick}

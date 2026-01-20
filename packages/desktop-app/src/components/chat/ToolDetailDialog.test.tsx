@@ -1,10 +1,19 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
-import { createRoot } from 'react-dom/client';
 import type { ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+
+import { describe, expect, it, jest } from '@jest/globals';
+
+import { ToolDetailDialog } from './ToolDetailDialog';
 
 jest.mock('../Dialog', () => ({
-  Dialog: ({ headerContent, children }: { headerContent?: React.ReactNode; children: React.ReactNode }) => (
+  Dialog: ({
+    headerContent,
+    children,
+  }: {
+    headerContent?: React.ReactNode;
+    children: React.ReactNode;
+  }) => (
     <div>
       {headerContent}
       {children}
@@ -24,8 +33,6 @@ jest.mock('./FormattedToolRequestAndResponse', () => ({
 jest.mock('./live-stream/ToolLiveStreamPreview', () => ({
   ToolLiveStreamPreview: () => <div>ToolLiveStreamPreview</div>,
 }));
-
-import { ToolDetailDialog } from './ToolDetailDialog';
 
 const renderDialog = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -52,12 +59,14 @@ describe('ToolDetailDialog', () => {
     // Header should show tool name and reason text.
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog
-        execution={{
-          toolName: 'p1_system_wait',
-          displayName: 'Wait',
-          arguments: {},
-          result: null,
-        } as any}
+        execution={
+          {
+            toolName: 'p1_system_wait',
+            displayName: 'Wait',
+            arguments: {},
+            result: null,
+          } as any
+        }
         onClose={jest.fn()}
         toolReason="UI: waiting"
       />
@@ -73,12 +82,14 @@ describe('ToolDetailDialog', () => {
     // Response tab should render result content when present.
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog
-        execution={{
-          toolName: 'p1_system_wait',
-          displayName: 'Wait',
-          arguments: {},
-          result: { content: [{ type: 'text', text: 'Done waiting' }] },
-        } as any}
+        execution={
+          {
+            toolName: 'p1_system_wait',
+            displayName: 'Wait',
+            arguments: {},
+            result: { content: [{ type: 'text', text: 'Done waiting' }] },
+          } as any
+        }
         onClose={jest.fn()}
       />
     );
@@ -106,11 +117,13 @@ describe('ToolDetailDialog', () => {
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog
         execution={null}
-        pendingApproval={{
-          id: 'pending-1',
-          status: 'pending',
-          tool: { name: 'p1_system_wait', displayName: 'Wait', arguments: {} },
-        } as any}
+        pendingApproval={
+          {
+            id: 'pending-1',
+            status: 'pending',
+            tool: { name: 'p1_system_wait', displayName: 'Wait', arguments: {} },
+          } as any
+        }
         onClose={onClose}
         onApprove={onApprove}
         onReject={onReject}
@@ -124,13 +137,8 @@ describe('ToolDetailDialog', () => {
     const rejectButton = Array.from(host.querySelectorAll('button')).find(button =>
       button.textContent?.includes('Reject')
     );
-    const approveAllButton = Array.from(host.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Autopilot')
-    );
-
     expect(approveButton).not.toBeNull();
     expect(rejectButton).not.toBeNull();
-    expect(approveAllButton).not.toBeNull();
 
     await act(async () => {
       rejectButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -138,12 +146,6 @@ describe('ToolDetailDialog', () => {
 
     expect(onClose).toHaveBeenCalled();
     expect(onReject).toHaveBeenCalled();
-
-    await act(async () => {
-      approveAllButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    expect(onApproveAll).toHaveBeenCalled();
 
     await cleanup();
   });

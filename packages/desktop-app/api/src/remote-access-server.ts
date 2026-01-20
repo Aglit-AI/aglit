@@ -146,33 +146,8 @@ const extractSsePayload = (segment: string): any => {
   }
 };
 
-const logSsePayloadPreview = (context: string, payload: unknown): void => {
-  try {
-    if (!payload || typeof payload !== 'object') {
-      console.log('🧊 [RemoteAccess] SSE payload (non-object)', { context, preview: payload });
-      return;
-    }
-    const typedPayload = payload as Record<string, unknown>;
-    const hasBinary = typedPayload._binary === true;
-    const dataValue = typedPayload.data;
-    const dataLength = typeof dataValue === 'string' ? dataValue.length : undefined;
-    const preview: Record<string, unknown> = {
-      context,
-      type: typedPayload.type,
-      hasBinary,
-      dataLength,
-      keys: Object.keys(typedPayload),
-    };
-    if (typeof typedPayload.sessionId === 'string') {
-      preview.sessionId = typedPayload.sessionId;
-    }
-    if (typeof typedPayload.displayId === 'string') {
-      preview.displayId = typedPayload.displayId;
-    }
-    console.log('🧊 [RemoteAccess] SSE payload', preview);
-  } catch {
-    // Swallow logging errors to avoid interfering with streaming
-  }
+const logSsePayloadPreview = (_context: string, _payload: unknown): void => {
+  // Logging disabled - SSE payloads are very frequent
 };
 
 const pipeEncryptedSseStream = async (
@@ -345,12 +320,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   });
 
   // Mount subdomain resolver middleware at app level BEFORE all routes
-  console.log('🔧 [RemoteAccess] Mounting subdomain resolver middleware...');
   const subdomainResolver = createSubdomainResolver({
     allowLocalhost: true,
   });
   app.use(subdomainResolver);
-  console.log('✅ [RemoteAccess] Subdomain resolver middleware mounted');
 
   app.use(createRemoteAccessWebhookRouter());
 
@@ -436,9 +409,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
 
         if (cloudflareEmail && (authMode === 'oauth' || authMode === 'oauth-token')) {
-          console.log(
-            `✅ [RemoteAccess] Allowing OAuth-authenticated request from ${cloudflareEmail} despite Anywhere Access being disabled`
-          );
           return next();
         }
 
@@ -507,16 +477,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       try {
         const mapping = await remoteAccessSvc.getRemoteAccessMapping(agentId);
         if (mapping && !mapping.publicRequireApiKey) {
-          console.log(
-            `🔓 [RemoteAccess] Agent ${agentId} does not require API key for public access`
-          );
           return next();
         }
-      } catch (error) {
-        console.warn(
-          `⚠️ [RemoteAccess] Failed to verify API key requirement for ${agentId}:`,
-          error
-        );
+      } catch {
+        // Failed to check mapping, require API key
       }
 
       return res.status(401).json({
@@ -538,14 +502,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           );
         }
 
-        console.log(`❌ [RemoteAccess] Invalid API key for agent: ${agentId}`);
         return res.status(401).json({
           error: 'Unauthorized',
           message: 'Invalid API key',
         });
       }
 
-      console.log(`✅ [RemoteAccess] API key validated for agent: ${agentId}`);
       next();
     } catch (error) {
       console.error('❌ [RemoteAccess] API key validation error:', error);
@@ -761,7 +723,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   try {
     const assetsDir = path.join(distDir, 'assets');
     if (fs.existsSync(assetsDir)) {
-      console.log(`📦 [RemoteAccess] Serving static assets from ${assetsDir}`);
       const assetStaticOptions = {
         index: false,
         maxAge: 0,
@@ -1016,15 +977,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const isDev = process.env.NODE_ENV !== 'production';
   const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
 
-  if (isDev) {
-    console.log(
-      `🔥 [RemoteAccess] Development mode - will proxy remote chat routes to Vite dev server (port ${VITE_DEV_PORT})`
-    );
-    console.log(`📁 [RemoteAccess] Static assets from: ${distDir} (for remote access routes)`);
-  } else {
-    console.log(`📁 [RemoteAccess] Production mode - serving static assets from: ${distDir}`);
-  }
-
   // Proxy remote chat pages to Vite dev server in development for rapid iteration
   if (isDev) {
     try {
@@ -1184,7 +1136,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy API requests needed by remote chat UI back to the main desktop API
   app.use('/api', async (req: any, res: any) => {
-    console.log(`🔀 [RemoteAccess] Proxying API request: ${req.method} ${req.originalUrl}`);
     if (req.method === 'OPTIONS') {
       res.status(200).end();
       return;
@@ -1324,12 +1275,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const arrayBuffer = await response.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
-      console.log('🧊 [RemoteAccess] Session asset upstream payload', {
-        path: normalizedPath,
-        agentId,
-        sessionId: requestedSessionId,
-        byteLength: buffer.length,
-      });
       const remoteReq = req as RemoteAccessRequest;
       if (remoteReq.encryptionKey) {
         const remoteSessionService = container.resolve(RemoteSessionService);
@@ -1545,12 +1490,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const arrayBuffer = await response.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
-      console.log('🧊 [RemoteAccess] Session asset payload (prefixed route)', {
-        path: normalizedPath,
-        agentId,
-        sessionId: requestedSessionId,
-        byteLength: buffer.length,
-      });
       const remoteReq = req as RemoteAccessRequest;
       const encryptionKey = remoteReq.encryptionKey ?? null;
 
@@ -1762,8 +1701,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         queryParams.size > 0 ? `?${queryParams.toString()}` : ''
       }`;
 
-      console.log(`🔄 [RemoteAccess] Proxying terminal request: ${req.method} ${targetPath}`);
-
       const headers: Record<string, string> = {};
       const acceptHeader = req.headers['accept'];
       if (typeof acceptHeader === 'string') {
@@ -1884,10 +1821,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const fullPath = `/chats${normalizedPath}`;
-
-      console.log(
-        `🔄 [RemoteAccess] Proxying chat request for ${agentId}: ${req.method} ${fullPath}`
-      );
 
       try {
         const url = `${getMainServerUrl()}${fullPath}`;
@@ -2060,10 +1993,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     const queryString = queryParams.toString();
     const fullPath = `${targetPath}${queryString ? `?${queryString}` : ''}`;
-
-    console.log(
-      `🔄 [RemoteAccess] Proxying session request for ${agentId}: ${req.method} ${fullPath}`
-    );
 
     const contentTypeHeader = req.headers['content-type'];
     const contentTypeValue = Array.isArray(contentTypeHeader)
@@ -2270,10 +2199,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
 
-    console.log(
-      `🔄 [RemoteAccess] Tool ${action} for ${agentId}: toolExecutionId=${toolExecutionId}`
-    );
-
     const toolBody = {
       toolName: 'p1_system',
       args: {
@@ -2370,7 +2295,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     const targetPath = `/chats/${encodeURIComponent(sessionId)}/agent-mode?agentId=${encodeURIComponent(agentId)}`;
-    console.log(`🔄 [RemoteAccess] Proxying agent-mode toggle: PATCH ${targetPath}`);
 
     try {
       const url = `${getMainServerUrl()}${targetPath}`;
@@ -2417,7 +2341,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const targetPath = `/chats/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(
         agentId
       )}`;
-      console.log(`🔄 [RemoteAccess] Proxying chat hydration for ${agentId}: GET ${targetPath}`);
 
       try {
         const url = `${getMainServerUrl()}${targetPath}`;
@@ -2458,10 +2381,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   });
 
   // Mount the MCP router at the root
-  console.log('🔧 [RemoteAccess] Mounting MCP router...');
   const mcpRouter = createRemoteAccessMcpRouter();
   app.use('/', mcpRouter);
-  console.log('✅ [RemoteAccess] MCP router mounted');
 
   // Add robots.txt endpoint for subdomain privacy
   app.get('/robots.txt', (req: any, res: any) => {
@@ -2511,7 +2432,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     app.get('/public-agents', async (_req, res) => {
       try {
         const viteUrl = `http://localhost:${VITE_DEV_PORT}/public-agents`;
-        console.log(`🔄 [RemoteAccess] Proxying to Vite dev server: ${viteUrl}`);
         const response = await fetch(viteUrl);
         const html = await response.text();
         res.setHeader('Content-Type', 'text/html');
@@ -2529,7 +2449,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     app.get('/public-chats', async (_req, res) => {
       try {
         const viteUrl = `http://localhost:${VITE_DEV_PORT}/public-chats`;
-        console.log(`🔄 [RemoteAccess] Proxying to Vite dev server: ${viteUrl}`);
         const response = await fetch(viteUrl);
         const html = await response.text();
         res.setHeader('Content-Type', 'text/html');
@@ -2595,7 +2514,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // 404 handler for unknown routes
   app.use((req, res) => {
-    console.log(`❌ [RemoteAccess] 404 Not Found: ${req.method} ${req.path}`);
     res.status(404).json({
       error: 'Not Found',
       message: 'This endpoint is not available on the remote access server',
@@ -2697,10 +2615,6 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 return;
               }
 
-              console.log(
-                `✅ [VoiceWS] Remote session validated for ${pathname}, session: ${session.sessionId?.substring(0, 8)}...`
-              );
-
               // Check if E2E encryption is requested
               const e2eEnabled = url.searchParams.get('e2e') === '1';
               if (e2eEnabled && session.sessionId) {
@@ -2710,11 +2624,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                   );
                   // Attach the encryption key to the request for the voice service to use
                   (request as any).__e2eEncryptionKey = key;
-                  console.log(
-                    `🔐 [VoiceWS] E2E encryption key prepared for session ${session.sessionId.substring(0, 8)}...`
-                  );
-                } catch (keyError) {
-                  console.warn(`⚠️ [VoiceWS] Failed to get encryption key:`, keyError);
+                } catch {
                   // Continue without E2E - the voice service will handle missing key
                 }
               }
@@ -2735,15 +2645,6 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
         }
       });
 
-      console.log(`🌐 Remote Access Server running on http://${host}:${port}`);
-      console.log(`📊 Health check: http://${host}:${port}/health`);
-      console.log(`💬 Chat endpoint: http://${host}:${port}/chat`);
-      console.log(`🌍 Public Agents: http://${host}:${port}/public-agents`);
-      console.log(`💬 Remote Chats: http://${host}:${port}/public-chats`);
-      console.log(`🔒 MCP endpoints: http://${host}:${port}/ (via subdomain routing)`);
-      console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
-      console.log('⚠️  Cloudflare tunnel points directly to this server');
-      console.log('⏱️  Server timeouts disabled for SSE streaming support');
       remoteAccessSvc?.markRemoteGatewayReady('ready');
       resolve(server);
     });

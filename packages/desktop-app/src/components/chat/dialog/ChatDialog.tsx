@@ -18,7 +18,7 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { GripVertical, Settings, X } from 'lucide-react';
+import { Brain, GripVertical, Settings, X } from 'lucide-react';
 
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -27,6 +27,7 @@ import { executeTool } from '../../../hooks/useToolsAPI';
 import { useAllTools } from '../../../hooks/useUser';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
 import { useVoiceService } from '../../../hooks/useVoiceService';
+import type { Agent } from '../../../stores/agentStore';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import {
   deriveStreamTargetHints,
@@ -39,7 +40,6 @@ import { useProviderSettingsStore } from '../../../stores/providerSettingsStore'
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceServiceStore } from '../../../stores/voiceServiceStore';
-import type { Agent } from '../../../stores/agentStore';
 import {
   registerApprovalHandlers,
   registerTTSPlayer,
@@ -81,10 +81,11 @@ import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { computeClickOverlay, deriveOverlayFromAnnotations } from '../utils/toolPreview';
 import { VoiceChatContainer, preloadVRM } from '../voice';
 import { getStoredAudioDevice, storeAudioDevice } from '../voice/VoiceWaveButton';
+import { AgentMemoryDialog } from './AgentMemoryDialog';
 import { ChatDeleteDialog } from './ChatDeleteDialog';
-import { ChatDialogHeader } from './ChatDialogHeader';
 import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
+import { DesktopChatHeader } from './DesktopChatHeader';
 import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatDialogProps } from './types';
 import { useAutoApproveHandler } from './useAutoApproveHandler';
@@ -1903,6 +1904,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     null
   );
   const [isAssistantReasoningOpen, setIsAssistantReasoningOpen] = useState(false);
+  const [isMemoryDialogOpen, setIsMemoryDialogOpen] = useState(false);
   const [assistantReasoningMessages, setAssistantReasoningMessages] = useState<
     AssistantChainMessage[] | null
   >(null);
@@ -3274,23 +3276,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Stop button: show when session is active or loading
   const stopAvailable = !sessionEnded && (isChatActive || loading || Boolean(pendingToolApproval));
 
-  // Debug logging for stop button visibility
-  useEffect(() => {
-    const sessionKey = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
-    console.log('🛑 [ChatDialog] Stop button state:', {
-      sessionKey,
-      stopAvailable,
-      sessionEnded,
-      isChatActive,
-      loading,
-      pendingToolApproval: Boolean(pendingToolApproval),
-      // Additional context
-      currentSessionId: currentSession?.id,
-      sessionIdProp: sessionId,
-      initialSessionId: initialSession?.id,
-    });
-  }, [stopAvailable, sessionEnded, isChatActive, loading, pendingToolApproval, currentSession?.id, sessionId, initialSession?.id]);
-
   // Log sidebar visibility changes
   useEffect(() => {
     if (!ENABLE_SESSION_DEBUG_LOGS) {
@@ -3534,7 +3519,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const mainPanel = (
     <div className={mainPanelClasses}>
       {!hideHeader ? (
-        <ChatDialogHeader
+        <DesktopChatHeader
           agent={agent}
           agentId={agentId}
           allowSessionActions={allowSessionActions}
@@ -4170,76 +4155,49 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <div className="flex items-center gap-2 min-w-0">
             <GripVertical size={16} className="text-slate-400 shrink-0" />
             <span className="text-xs font-medium text-slate-300 truncate">{resolvedAgentName}</span>
+            {/* Autopilot button - next to agent name */}
+            <div
+              className="no-drag shrink-0"
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            >
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoApproveTools}
+                onClick={() => handleAutoApproveChange(!autoApproveTools)}
+                disabled={!allowSessionActions}
+                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  autoApproveTools
+                    ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                    : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
+                }`}
+                title={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+                aria-label={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+              >
+                Autopilot
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    autoApproveTools
+                      ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
+                      : 'bg-slate-500'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
           <div
             className="no-drag flex items-center gap-2 shrink-0"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            {/* Voice controls (temporarily hidden) */}
-            {/* {isVoiceMode ? (
-              <>
-                <VoiceMicControl
-                  isVoiceMode={isVoiceMode}
-                  isMicMuted={isMicMuted}
-                  recordingState={recordingState}
-                  micAudioLevel={micAudioLevel}
-                  isWakeWordListening={isWakeWordListening}
-                  isApprovalListening={isApprovalListening}
-                  selectedAudioDeviceId={selectedAudioDeviceId}
-                  onSelectDevice={handleAudioDeviceSelect}
-                  onToggle={handleHeaderMicToggle}
-                  enableDeviceMenu
-                />
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setWindowedVolumeOpen(open => !open)}
-                    className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white border border-slate-600/60 transition-colors"
-                    title="Avatar volume"
-                    aria-label="Avatar volume"
-                  >
-                    <Volume2 size={14} />
-                  </button>
-                  {windowedVolumeOpen ? (
-                    <div className="absolute right-0 mt-2 w-48 rounded-lg border border-slate-700 bg-slate-900/95 px-3 py-2 shadow-xl z-50">
-                      <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-200">
-                        <span>Avatar volume</span>
-                        <span>{Math.round(ttsVolume * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={1}
-                        value={Math.round(ttsVolume * 100)}
-                        onChange={event => setTTSVolume(Number(event.target.value) / 100)}
-                        className="w-full accent-sky-400"
-                      />
-                    </div>
-                  ) : null}
-                </div>
-              </>
-            ) : null} */}
+            {/* Memory button */}
             <button
               type="button"
-              role="switch"
-              aria-checked={autoApproveTools}
-              onClick={() => handleAutoApproveChange(!autoApproveTools)}
-              disabled={!allowSessionActions}
-              className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                autoApproveTools
-                  ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
-                  : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
-              }`}
-              title={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
-              aria-label={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+              onClick={() => setIsMemoryDialogOpen(true)}
+              className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
+              title="Agent Memory"
+              aria-label="Agent Memory"
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  autoApproveTools ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]' : 'bg-slate-500'
-                }`}
-              />
-              Autopilot
+              <Brain size={14} />
             </button>
             {allowSessionActions ? (
               <button
@@ -4287,6 +4245,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {reasoningToolDialog}
         {rejectReasonDialog}
         {expandedStreamDialog}
+        <AgentMemoryDialog
+          isOpen={isMemoryDialogOpen}
+          onClose={() => setIsMemoryDialogOpen(false)}
+          agentId={agentId}
+          agentName={resolvedAgentName}
+        />
 
         {/* Fixed drag strip at top - stays above dialogs for window dragging */}
         {ReactDOM.createPortal(

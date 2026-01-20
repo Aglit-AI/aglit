@@ -5,35 +5,35 @@ import { container, delay, inject, singleton } from 'tsyringe';
 
 import type { AglitToolRequestMeta, ToolId } from '@aglit-ai/types';
 import {
-    AgentAsset,
-    AgentConfig,
-    AgentExamplePhrase,
-    AgentScenario,
-    AgentToolContext,
-    AgentVersion,
-    AgentVersionDelta,
-    AgentVersionHistory,
-    ALWAYS_ENABLED_TOOL_IDS,
-    CallToolResult,
-    DEFAULT_NEW_AGENT_AVATAR_ID,
-    DEFAULT_NEW_AGENT_VOICE_ID,
-    getToolSchema,
-    isFinalizationTool,
-    JSONRPCResponse,
-    SessionSecuritySnapshot,
-    VersionChange,
+  AgentAsset,
+  AgentConfig,
+  AgentExamplePhrase,
+  AgentScenario,
+  AgentToolContext,
+  AgentVersion,
+  AgentVersionDelta,
+  AgentVersionHistory,
+  ALWAYS_ENABLED_TOOL_IDS,
+  CallToolResult,
+  DEFAULT_NEW_AGENT_AVATAR_ID,
+  DEFAULT_NEW_AGENT_VOICE_ID,
+  getToolSchema,
+  isFinalizationTool,
+  JSONRPCResponse,
+  SessionSecuritySnapshot,
+  VersionChange,
 } from '@aglit-ai/types';
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
 import { readSessionConfig, updateSessionProfiles } from '../chat/chat-history-service';
 import {
-    clearUserCancelledFlag,
-    emitEventToSession,
-    getActiveProviderInvocations,
-    getSessionAutoApproveTools,
-    markSessionFinalized,
-    setSessionPendingApproval,
-    wasSessionUserCancelled,
+  clearUserCancelledFlag,
+  emitEventToSession,
+  getActiveProviderInvocations,
+  getSessionAutoApproveTools,
+  markSessionFinalized,
+  setSessionPendingApproval,
+  wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -43,9 +43,9 @@ import { ToolsProviderService } from '../tool/tools-provider-service';
 import { AgentLearningService } from './agent-learning-service';
 import { AgentScenarioService } from './agent-scenario-service';
 import {
-    PausedToolService,
-    PendingApprovalEntry,
-    toSessionPausedAction,
+  PausedToolService,
+  PendingApprovalEntry,
+  toSessionPausedAction,
 } from './paused-tool-service';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
@@ -54,9 +54,9 @@ import { DesktopAppProfileService } from '../profile/desktop-app-profile-service
 import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { PushNotificationService } from '../remote/push-notification-service';
 import type {
-    PersistedStreamSnapshot,
-    RemoteAccessService,
-    StreamSnapshotUpdates,
+  PersistedStreamSnapshot,
+  RemoteAccessService,
+  StreamSnapshotUpdates,
 } from '../remote/remote-access-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { UserInformationService } from '../user/user-information-service';
@@ -1343,14 +1343,8 @@ export class AgentManagementService {
     const now = Date.now();
     const cached = resolvedAgentCache.get(agentId);
     if (cached && now - cached.cachedAt < AGENT_CONFIG_CACHE_TTL_MS) {
-      console.log(
-        `⏱️ [AgentManagement:CACHE] HIT for ${agentId} (age: ${now - cached.cachedAt}ms)`
-      );
       return cached.config;
     }
-    console.log(
-      `⏱️ [AgentManagement:CACHE] MISS for ${agentId} (cached: ${!!cached}, age: ${cached ? now - cached.cachedAt : 'N/A'}ms)`
-    );
 
     const ephemeral = this.getEphemeralAgent(agentId);
     if (ephemeral) {
@@ -1996,6 +1990,8 @@ export class AgentManagementService {
       'introductionPhrases',
       'toolIds',
       'toolIdToAgentSpecificToolContext',
+      'facts',
+      'shortcuts',
     ];
 
     // Only root-agent has update restrictions - all other agents are fully modifiable

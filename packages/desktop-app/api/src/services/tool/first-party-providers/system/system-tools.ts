@@ -16,7 +16,7 @@ import {
   P1TodoInput,
   SessionBugReport,
   getToolSchema,
-  sanitizeBugReports
+  sanitizeBugReports,
 } from '@aglit-ai/types';
 import { delay, inject, singleton } from 'tsyringe';
 
@@ -96,6 +96,8 @@ import { RemoteCameraService } from '../../../core/camera/remote-camera-service'
 import { EmulateVoiceInputTool } from './tools/emulate-voice-input-tool';
 import { ExecuteAppJsTool } from './tools/execute-app-js-tool';
 import { ViewAppLogsTool } from './tools/view-app-logs-tool';
+// Voice TTS for approval confirmations
+import { voiceTTSService } from '../../../voice/voice-tts-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
 /**
@@ -2101,6 +2103,12 @@ export class SystemToolsProvider {
           manualActionId
         );
 
+        // Queue TTS confirmation if there's an active voice session with callbacks
+        if (sessionId && voiceTTSService.canSpeak(sessionId)) {
+          const toolName = tool?.name || 'the tool';
+          void voiceTTSService.queueSpeech(sessionId, `Approved. Running ${toolName}.`);
+        }
+
         return {
           content: [
             {
@@ -2129,6 +2137,11 @@ export class SystemToolsProvider {
           typeof reason === 'string' ? reason : undefined,
           fallbackInfo
         );
+
+        // Queue TTS confirmation if there's an active voice session with callbacks
+        if (sessionId && voiceTTSService.canSpeak(sessionId)) {
+          void voiceTTSService.queueSpeech(sessionId, "Rejected. I'll find another approach.");
+        }
 
         return {
           content: [

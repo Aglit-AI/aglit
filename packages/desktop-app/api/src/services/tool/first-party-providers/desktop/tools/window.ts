@@ -205,12 +205,14 @@ const normalizeWindowId = (value: unknown): string | undefined => {
 };
 
 const AGLIT_APP_ID = 'ai.aglit.desktop';
+const DEV_APP_ID = (process.env.AGLIT_DEV_BUNDLE_ID || '').toLowerCase();
 const ELECTRON_DEV_APP_ID = 'com.github.electron';
 
 const isAglitWindow = (win: { appId?: string; ownerName?: string }): boolean => {
   const appIdLower = win.appId?.toLowerCase() ?? '';
   const ownerLower = win.ownerName?.toLowerCase() ?? '';
   if (appIdLower === AGLIT_APP_ID) return true;
+  if (DEV_APP_ID && appIdLower === DEV_APP_ID) return true;
   if (appIdLower === ELECTRON_DEV_APP_ID) return true;
   if (ownerLower === 'electron') return true;
   return false;

@@ -177,7 +177,7 @@ function openInteractiveLearningWindow(): void {
     height: windowHeight,
     frame: false,
     backgroundColor: '#0f172a',
-    title: 'Interactive Learning',
+    title: 'Speech to Text Debugging',
     resizable: false,
     minimizable: true,
     maximizable: false,
@@ -193,7 +193,18 @@ function openInteractiveLearningWindow(): void {
     },
   });
 
-  const isDev = process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
+  // Use path-based detection to match main.ts behavior
+  const execPath = process.execPath || process.argv[0] || '';
+  const isDev = (() => {
+    if (process.env.NODE_ENV === 'production') return false;
+    if (process.env.NODE_ENV === 'development') return true;
+    // If running from a bundled .app, it's production
+    if (execPath.includes('.app/Contents/MacOS/')) return false;
+    // If running from dist-electron or node_modules/.bin, it's likely development
+    if (execPath.includes('dist-electron') || execPath.includes('node_modules/.bin/electron'))
+      return true;
+    return true;
+  })();
 
   if (isDev) {
     const devURL =
@@ -203,7 +214,9 @@ function openInteractiveLearningWindow(): void {
   } else {
     // In production, load from Express server (same as main window)
     const serverPort = parseInt(process.env.SERVER_PORT || '49117');
-    void interactiveLearningWindow.loadURL(`http://localhost:${serverPort}/interactive-learning.html`);
+    void interactiveLearningWindow.loadURL(
+      `http://localhost:${serverPort}/interactive-learning.html`
+    );
   }
 
   interactiveLearningWindow.on('close', event => {
@@ -242,7 +255,7 @@ function getExistingInteractiveWindow(): BrowserWindow | null {
   const windows = BrowserWindow.getAllWindows().filter(win => {
     if (win.isDestroyed()) return false;
     const url = win.webContents?.getURL?.() ?? '';
-    return win.getTitle() === 'Interactive Learning' || url.includes('interactive-learning');
+    return win.getTitle() === 'Speech to Text Debugging' || url.includes('interactive-learning');
   });
 
   if (windows.length === 0) {
@@ -460,7 +473,13 @@ function getFramesPath(): string {
 }
 
 function isDevMode(): boolean {
-  return process.env.NODE_ENV !== 'production' && process.env.AGLIT_IS_PACKAGED !== '1';
+  const execPath = process.execPath || process.argv[0] || '';
+  if (process.env.NODE_ENV === 'production') return false;
+  if (process.env.NODE_ENV === 'development') return true;
+  if (execPath.includes('.app/Contents/MacOS/')) return false;
+  if (execPath.includes('dist-electron') || execPath.includes('node_modules/.bin/electron'))
+    return true;
+  return true;
 }
 
 function resolveUserDataRoot(): string {

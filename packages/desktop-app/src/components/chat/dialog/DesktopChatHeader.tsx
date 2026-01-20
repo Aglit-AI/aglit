@@ -1,19 +1,20 @@
 import { memo, useCallback, useState } from 'react';
 
 import type { ProviderModelSettings } from '@aglit-ai/types';
-import { Bot, Maximize2, Settings } from 'lucide-react';
+import { Bot, Brain, Maximize2, Settings } from 'lucide-react';
 
 import type { ApiAgent } from '../../../types/api';
 import { DocsButton } from '../../DocsButton';
 import { GradientButton } from '../../GradientButton';
 import { ChatPublishDialog } from '../ChatPublishDialog';
+import { AgentMemoryDialog } from './AgentMemoryDialog';
 import { ChatDocsDialog } from './ChatDocsDialog';
-import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import type { VoiceControls } from './ChatSessionSettingsDialog';
+import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatAgentSummary } from './types';
 
-type ChatDialogHeaderBarProps = {
+type DesktopChatHeaderBarProps = {
   agent: ChatAgentSummary | null;
   agentId: string;
   allowSessionActions: boolean;
@@ -28,10 +29,11 @@ type ChatDialogHeaderBarProps = {
   onBack?: (() => void) | null;
   chatTitle?: string;
   onOpenSettings?: () => void;
+  onOpenMemory?: () => void;
   onExpand?: () => void;
 };
 
-const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
+const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   agent,
   agentId,
   allowSessionActions,
@@ -46,8 +48,9 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
   onBack,
   chatTitle,
   onOpenSettings,
+  onOpenMemory,
   onExpand,
-}: ChatDialogHeaderBarProps) {
+}: DesktopChatHeaderBarProps) {
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
   const subtitleText = agent?.shortDescription || agent?.description || 'Interactive session';
@@ -259,10 +262,26 @@ const ChatDialogHeaderBar = memo(function ChatDialogHeaderBar({
             >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  autopilotEnabled ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]' : 'bg-slate-500'
+                  autopilotEnabled
+                    ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
+                    : 'bg-slate-500'
                 }`}
               />
               Autopilot
+            </button>
+          ) : null}
+
+          {/* Memory button - between Autopilot and Settings */}
+          {onOpenMemory ? (
+            <button
+              type="button"
+              onClick={onOpenMemory}
+              className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-purple-400/40 hover:text-purple-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/60"
+              title="Agent Memory"
+              aria-label="Agent Memory"
+              style={noDrag}
+            >
+              <Brain className="h-3.5 w-3.5" />
             </button>
           ) : null}
 
@@ -298,8 +317,8 @@ type SettingsHandlerProps = {
   voiceControls?: VoiceControls;
 };
 
-type ChatDialogHeaderProps = Omit<
-  ChatDialogHeaderBarProps,
+type DesktopChatHeaderProps = Omit<
+  DesktopChatHeaderBarProps,
   'publishLoading' | 'onPublish' | 'onDocsClick' | 'onOpenSettings'
 > & {
   loadPublishAgent: () => Promise<ApiAgent | null>;
@@ -312,7 +331,7 @@ type ChatDialogHeaderProps = Omit<
   onOpenSettings?: () => void;
 };
 
-export function ChatDialogHeader({
+export function DesktopChatHeader({
   agent,
   agentId,
   allowSessionActions,
@@ -330,11 +349,12 @@ export function ChatDialogHeader({
   onOpenSettings: externalOpenSettings,
   autopilotEnabled,
   onAutopilotToggle,
-}: ChatDialogHeaderProps) {
+}: DesktopChatHeaderProps) {
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishApiAgent, setPublishApiAgent] = useState<ApiAgent | null>(null);
   const [publishLoading, setPublishLoading] = useState(false);
   const [docsDialogOpen, setDocsDialogOpen] = useState(false);
+  const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
 
   const openSettings = useChatSettingsStore(state => state.openSettings);
 
@@ -362,9 +382,13 @@ export function ChatDialogHeader({
 
   const handleOpenSettings = externalOpenSettings ?? internalOpenSettings;
 
+  const handleOpenMemory = useCallback(() => {
+    setMemoryDialogOpen(true);
+  }, []);
+
   return (
     <>
-      <ChatDialogHeaderBar
+      <DesktopChatHeaderBar
         agent={agent}
         agentId={agentId}
         allowSessionActions={allowSessionActions}
@@ -381,6 +405,7 @@ export function ChatDialogHeader({
         onOpenSettings={
           externalOpenSettings ?? (allowSessionActions ? handleOpenSettings : undefined)
         }
+        onOpenMemory={handleOpenMemory}
         onExpand={onExpand}
       />
 
@@ -412,6 +437,13 @@ export function ChatDialogHeader({
         providerSettingsDisabled={settingsHandlers?.providerSettingsDisabled}
         providerSettingsDisabledReason={settingsHandlers?.providerSettingsDisabledReason}
         voiceControls={settingsHandlers?.voiceControls}
+      />
+
+      <AgentMemoryDialog
+        isOpen={memoryDialogOpen}
+        onClose={() => setMemoryDialogOpen(false)}
+        agentId={agentId}
+        agentName={agent?.name ?? agentId}
       />
     </>
   );

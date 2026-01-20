@@ -6,18 +6,20 @@
  */
 import ReactDOM from 'react-dom/client';
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
 import { WindowedChatApp } from './components/windowed-chat/WindowedChatApp';
 // Initialize i18n before rendering
 import './i18n';
 import './overlay.css';
 // Ensure live stream store syncs from main window on startup
 import { useLiveStreamStore } from './stores/liveStreamStore';
-// Ensure session streaming store syncs from main window on startup
-// This is critical for stop button to work - activeSessions state comes from main window
-import { useSessionStreamingStore } from './stores/sessionStreamingStore';
 // Ensure session conversation store syncs from main window on startup
 // This is critical for voice mode - messages created by voice server loop sync to overlay
 import { useSessionConversationStore } from './stores/sessionConversationStore';
+// Ensure session streaming store syncs from main window on startup
+// This is critical for stop button to work - activeSessions state comes from main window
+import { useSessionStreamingStore } from './stores/sessionStreamingStore';
 // Ensure theme is applied on startup (cross-window sync will keep it in sync)
 import { useThemeStore } from './stores/themeStore';
 
@@ -36,8 +38,23 @@ useSessionStreamingStore.getState();
 // This ensures conversation messages from voice mode are available in overlay
 useSessionConversationStore.getState();
 
+// Create a QueryClient for the overlay (same config as main window)
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 5 * 60 * 1000, // 5 minutes
+      gcTime: 10 * 60 * 1000, // 10 minutes
+      retry: 1,
+    },
+  },
+});
+
 // Mount the app
 const root = document.getElementById('root');
 if (root) {
-  ReactDOM.createRoot(root).render(<WindowedChatApp />);
+  ReactDOM.createRoot(root).render(
+    <QueryClientProvider client={queryClient}>
+      <WindowedChatApp />
+    </QueryClientProvider>
+  );
 }

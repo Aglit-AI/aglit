@@ -1,11 +1,11 @@
 // ExtendedJSONSchema now used only in generated types
 import type { components } from './generated/desktop-api-types';
 import type {
-    AgentAssetDef,
-    AgentConfigDef,
-    AgentTool,
-    AgentToolContext,
-    P1AgentExamplePhrase,
+  AgentAssetDef,
+  AgentConfigDef,
+  AgentTool,
+  AgentToolContext,
+  P1AgentExamplePhrase,
 } from './generated/tool-schemas';
 import type { ProviderModelSettings } from './provider-types';
 import type { LocalizedString } from './tools/tools';
@@ -428,6 +428,59 @@ export interface AgentConfig extends Omit<
    * imported from an external source (store or another user's published agent).
    */
   importSource?: ImportSource;
+
+  /**
+   * User-defined facts that persist across sessions and cannot be overwritten by the LLM.
+   * These are immutable from the LLM's perspective and take precedence over dynamic memories.
+   * Example: "I live in San Francisco", "My dog's name is Max", "I prefer metric units"
+   */
+  facts?: AgentFact[];
+
+  /**
+   * Voice shortcuts that map phrases to specific tool executions.
+   * When the user says the phrase, the tool is executed with the configured parameters.
+   */
+  shortcuts?: AgentShortcut[];
+}
+
+/**
+ * A user-defined fact that the agent should always remember.
+ * Facts are immutable from the LLM's perspective.
+ */
+export interface AgentFact {
+  /** Unique identifier for this fact */
+  id: string;
+  /** The fact content */
+  content: string;
+  /** Optional category for organization (e.g., "preferences", "personal", "work") */
+  category?: string;
+  /** ISO timestamp when the fact was created */
+  createdAt: string;
+  /** ISO timestamp when the fact was last updated */
+  updatedAt: string;
+}
+
+/**
+ * A shortcut that maps an utterance/phrase to a specific tool execution.
+ * When the user says the phrase, the tool is executed with the specified parameters.
+ */
+export interface AgentShortcut {
+  /** Unique identifier for this shortcut */
+  id: string;
+  /** The phrase/utterance that triggers this shortcut */
+  phrase: string;
+  /** The tool ID to execute when triggered */
+  toolId: string;
+  /** Tool display name (for UI display) */
+  toolName?: string;
+  /** Parameters to pass to the tool */
+  params?: Record<string, unknown>;
+  /** Optional description of what this shortcut does */
+  description?: string;
+  /** ISO timestamp when the shortcut was created */
+  createdAt: string;
+  /** ISO timestamp when the shortcut was last updated */
+  updatedAt: string;
 }
 
 // Helper functions for managing the consolidated structure

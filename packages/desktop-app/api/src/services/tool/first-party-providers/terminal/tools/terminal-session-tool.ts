@@ -6,11 +6,12 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ChangeDirectoryTool } from './change-directory-tool';
 import { CloseTerminalTool } from './close-terminal';
 import { OpenTerminalTool } from './open-terminal';
+import { QueryTool } from './query-tool';
 import { TypeTool } from './type-tool';
 import { ViewTerminalTool } from './view-terminal';
 import { TERMINAL_SESSION_TOOL_ID } from './terminal-tool-utils';
 
-type TerminalSessionAction = 'open' | 'type' | 'list' | 'close' | 'change_directory';
+type TerminalSessionAction = 'open' | 'type' | 'list' | 'close' | 'change_directory' | 'query';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected terminal session action: ${x}`);
@@ -22,6 +23,7 @@ export class TerminalSessionTool {
   private readonly viewTool = new ViewTerminalTool();
   private readonly closeTool = new CloseTerminalTool();
   private readonly changeDirectoryTool = new ChangeDirectoryTool();
+  private readonly queryTool = new QueryTool();
 
   get id(): string {
     return 'p1_terminal';
@@ -58,8 +60,11 @@ export class TerminalSessionTool {
       throw new Error('Arguments must be an object.');
     }
     const action = args.action as TerminalSessionAction | undefined;
-    if (!action || !['open', 'type', 'list', 'close', 'change_directory'].includes(action)) {
-      throw new Error('action must be one of: open, type, list, close, change_directory.');
+    if (
+      !action ||
+      !['open', 'type', 'list', 'close', 'change_directory', 'query'].includes(action)
+    ) {
+      throw new Error('action must be one of: open, type, list, close, change_directory, query.');
     }
     if (action === 'change_directory') {
       if (typeof args.path !== 'string' || args.path.length === 0) {
@@ -74,6 +79,11 @@ export class TerminalSessionTool {
       }
       if (typeof args.submit_command !== 'boolean') {
         throw new Error('submit_command must be a boolean for type action.');
+      }
+    }
+    if (action === 'query') {
+      if (typeof args.command !== 'string' || args.command.length === 0) {
+        throw new Error('command is required and must be a non-empty string for query action.');
       }
     }
     if (
@@ -128,6 +138,9 @@ export class TerminalSessionTool {
         break;
       case 'change_directory':
         result = await this.changeDirectoryTool.execute(terminalService, rest, context);
+        break;
+      case 'query':
+        result = await this.queryTool.execute(terminalService, rest, context);
         break;
       default:
         assertNever(action);

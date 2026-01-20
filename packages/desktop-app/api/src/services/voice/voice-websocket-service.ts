@@ -847,7 +847,9 @@ class VoiceWebSocketService {
       // Log first few binary messages to verify audio is arriving (skip if muted)
       if (!session.micMuted && (!session.frameCount || session.frameCount < 3)) {
         voiceConsoleLog(`🎤 [VoiceWS] Received binary audio: ${data.length} bytes`);
-        voiceLog(`🎤 [VoiceWS] Received binary audio: ${data.length} bytes, sessionId=${session.config.sessionId}, frame=${session.frameCount ?? 0}`);
+        voiceLog(
+          `🎤 [VoiceWS] Received binary audio: ${data.length} bytes, sessionId=${session.config.sessionId}, frame=${session.frameCount ?? 0}`
+        );
       }
       this.handleAudioData(session, data);
     } else {
@@ -2033,11 +2035,25 @@ class VoiceWebSocketService {
       }
 
       if (chatSessionId && agentId && hasPendingApprovals) {
-        voiceLog(
-          `🔍 [VoiceWS] Intent check (pending approvals): "${transcription.substring(0, 50)}"`
-        );
+        // Quick keyword check to avoid LLM calls for obvious non-approval speech
+        const lower = effectiveTranscription.toLowerCase();
+        const mightBeApproval =
+          /\b(approve|approved|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed|no|nah|nope|stop|cancel|reject|don['']t)\b/.test(
+            lower
+          );
+
+        if (!mightBeApproval) {
+          voiceLog(
+            `🔍 [VoiceWS] Pending approvals but no approval keywords detected - skipping LLM intent check: "${transcription.substring(0, 50)}"`
+          );
+        } else {
+          voiceLog(
+            `🔍 [VoiceWS] Intent check (pending approvals): "${transcription.substring(0, 50)}"`
+          );
+        }
+
         const intentHandler = this.getVoiceIntentHandler();
-        if (intentHandler) {
+        if (intentHandler && mightBeApproval) {
           try {
             const intentResult = await intentHandler.classifyIntent(
               transcription,
@@ -2477,9 +2493,21 @@ class VoiceWebSocketService {
         // Update rolling buffer
         this.updateRollingTextBuffer(session, text);
 
-        // Check for pending approvals first - route to intent classifier
+        // Check for wake word via wake word service (string matching only, no STT)
+        // IMPORTANT: Check wake word FIRST before routing to intent classifier
+        // to avoid burning LLM quota on background noise/TV audio
+        const wakeWordResult = voiceWakeWordService.processTranscriptionForWakeWord(
+          rawText,
+          session.wakeWords,
+          session.awaitingWakeWord
+        );
+
+        const wakeWordDetected =
+          wakeWordResult.action === 'wake_word' && wakeWordResult.matchedWord;
+
+        // Only route to intent classifier if wake word was detected AND there are pending approvals
         const chatSessionId = session.config.sessionId;
-        if (chatSessionId) {
+        if (wakeWordDetected && chatSessionId) {
           const { PausedToolService: PTS } = require('../agent/paused-tool-service');
           const pausedToolService = container.resolve(PTS) as any;
           const pendingApprovals =
@@ -2487,7 +2515,7 @@ class VoiceWebSocketService {
 
           if (pendingApprovals.length > 0) {
             voiceConsoleLog(
-              `👂 [WakeWord] Session has ${pendingApprovals.length} pending approval(s) - routing to intent classifier`
+              `👂 [WakeWord] Wake word "${wakeWordResult.matchedWord}" detected with ${pendingApprovals.length} pending approval(s) - routing to intent classifier`
             );
             void this.handlePendingApprovalUtterance(session, text, chatSessionId);
             if (debugAudioPath) {
@@ -2503,18 +2531,11 @@ class VoiceWebSocketService {
           }
         }
 
-        // Check for wake word via wake word service (string matching only, no STT)
-        const wakeWordResult = voiceWakeWordService.processTranscriptionForWakeWord(
-          rawText,
-          session.wakeWords,
-          session.awaitingWakeWord
-        );
-
-        if (wakeWordResult.action === 'wake_word' && wakeWordResult.matchedWord) {
-          // Wake word detected - trigger the handler
+        if (wakeWordDetected) {
+          // Wake word detected (no pending approvals) - trigger the handler
           this.triggerWakeWordDetection(
             session,
-            wakeWordResult.matchedWord,
+            wakeWordResult.matchedWord!,
             text,
             wakeWordResult.matchIndex || 0
           );
@@ -3547,6 +3568,7 @@ class VoiceWebSocketService {
           return;
         }
         // No wake word detected - only allow approval commands when pending approvals exist.
+        // IMPORTANT: Pre-filter with keywords to avoid burning LLM quota on background noise
         const chatSessionId = session.config.sessionId;
         if (chatSessionId) {
           const { PausedToolService: PTS } = require('../agent/paused-tool-service');
@@ -3555,11 +3577,24 @@ class VoiceWebSocketService {
             pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
 
           if (pendingApprovals.length > 0) {
-            voiceConsoleLog(
-              `🛑 [BargeIn] Session has ${pendingApprovals.length} pending approval(s) - checking for approval command: "${text}"`
-            );
-            void this.handlePendingApprovalUtterance(session, text, chatSessionId);
-            return;
+            // Quick keyword check to avoid LLM calls for obvious non-approval speech
+            const lower = text.toLowerCase();
+            const mightBeApproval =
+              /\b(approve|approved|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed|no|nah|nope|stop|cancel|reject|don['']t)\b/.test(
+                lower
+              );
+
+            if (mightBeApproval) {
+              voiceConsoleLog(
+                `🛑 [BargeIn] Session has ${pendingApprovals.length} pending approval(s) - checking for approval command: "${text}"`
+              );
+              void this.handlePendingApprovalUtterance(session, text, chatSessionId);
+              return;
+            } else {
+              voiceConsoleLog(
+                `🛑 [BargeIn] Session has pending approvals but speech doesn't match approval keywords - ignoring: "${text.substring(0, 50)}..."`
+              );
+            }
           }
         }
 

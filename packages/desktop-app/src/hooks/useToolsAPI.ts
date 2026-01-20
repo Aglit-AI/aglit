@@ -226,7 +226,6 @@ export async function executeTool<
         path: `/agents/${agentId}/tools/execute`,
         body: request,
       });
-      console.log(`🔧 [executeTool] Raw IPC response for ${toolName}:`, ipcResponse);
       response = ipcResponse as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else {
       // Fallback to REST for non-desktop contexts (should not happen in normal usage)
@@ -262,7 +261,7 @@ export async function executeTool<
         metaKeys: meta ? Object.keys(meta) : [],
         hasMetaResult: meta && 'result' in meta,
         actualDataKeys: actualData ? Object.keys(actualData) : [],
-        actualData: actualData
+        actualData: actualData,
       });
     }
 

@@ -157,8 +157,6 @@ function isManagedTunnelHost(hostname: string): boolean {
 export async function createRemoteAccessMCPHttpRouter(
   _config: MCPRouterConfig = {}
 ): Promise<Router> {
-  console.log('🚀 [MCP Router] Creating MCP router with OAuth 2.1 authentication using MCP SDK');
-
   // Resolve services from DI container
   const agentService = container.resolve<AgentManagementService>('AgentManagementService');
   const toolsProviderService = container.resolve(ToolsProviderService);
@@ -187,13 +185,11 @@ export async function createRemoteAccessMCPHttpRouter(
   const getResponseBaseUrl = async (req: any) => {
     const host = req.get('Host') || req.headers.host;
     const forwardedHost = req.get('X-Forwarded-Host') || req.headers['x-forwarded-host'];
-    console.log(`🔍 [getResponseBaseUrl] Host: ${host}, X-Forwarded-Host: ${forwardedHost}`);
 
     // If there's a forwarded host, that's the original URL the client used
     if (forwardedHost) {
       const protocol = req.get('X-Forwarded-Proto') || req.protocol || 'https';
       const originalUrl = `${protocol}://${forwardedHost}`;
-      console.log(`🔄 [getResponseBaseUrl] Using forwarded host: ${originalUrl}`);
       return originalUrl;
     }
 
@@ -203,7 +199,6 @@ export async function createRemoteAccessMCPHttpRouter(
       if (isManagedTunnelHost(lowerHost)) {
         const protocol = req.get('X-Forwarded-Proto') || req.protocol || 'https';
         const tunnelUrl = `${protocol}://${host}`;
-        console.log(`🌐 [getResponseBaseUrl] Managed tunnel detected, returning: ${tunnelUrl}`);
         return tunnelUrl;
       }
 
@@ -213,16 +208,13 @@ export async function createRemoteAccessMCPHttpRouter(
       ) {
         const protocol = req.get('X-Forwarded-Proto') || req.protocol || 'https';
         const stableUrl = `${protocol}://${host}`;
-        console.log(`🔒 [getResponseBaseUrl] Stable domain detected, returning: ${stableUrl}`);
         return stableUrl;
       }
     }
 
     // For localhost or other cases, fall back to the stable subdomain URL
-    console.log(`🏠 [getResponseBaseUrl] No host match, falling back to stable subdomain`);
     const remoteAccessService = container.resolve('RemoteAccessService') as any;
     const fallbackUrl = await remoteAccessService.getStableSubdomainUrl(req);
-    console.log(`🔄 [getResponseBaseUrl] Fallback URL: ${fallbackUrl}`);
     return fallbackUrl;
   };
 
@@ -864,9 +856,8 @@ export async function createRemoteAccessMCPHttpRouter(
               name === 'p1_system_copy_assistant_response' ||
               name === 'p1_system_stop_session'
             ) {
-              const { SystemToolsProvider } = await import(
-                '../services/tool/first-party-providers/system/system-tools.js'
-              );
+              const { SystemToolsProvider } =
+                await import('../services/tool/first-party-providers/system/system-tools.js');
               const systemToolsProvider = container.resolve(SystemToolsProvider);
               const result = await systemToolsProvider.executeTool(name, normalizedArgs || {}, {
                 id: `mcp:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -890,8 +881,7 @@ export async function createRemoteAccessMCPHttpRouter(
                   : [
                       {
                         type: 'text',
-                        text:
-                          typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+                        text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
                       },
                     ];
               return {
