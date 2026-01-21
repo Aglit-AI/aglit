@@ -87,7 +87,7 @@ const BORDER_DRAWING_TOOLS = new Set([
   'p1_browser_type',
   'p1_browser_navigate',
 ]);
-const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 15 * 60 * 1000;
+const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 1000;
 const normalizeProviderSettings = (settings?: ProviderModelSettings | null) => ({
   chatProvider: settings?.chatProvider ?? null,
   chatModel: settings?.chatModel ?? null,
@@ -2788,7 +2788,8 @@ export function useChatDialogController({
 
   const fillerPhrases = resolvedApiAgent?.fillerPhrases;
 
-  // Effect to manage filler phrase timer
+  // Effect to manage filler phrase timer (text mode only)
+  // Voice server loop mode handles filler server-side via voice-websocket-service.ts
   useEffect(() => {
     // Clear existing timer
     if (fillerTimerRef.current) {
@@ -2796,10 +2797,21 @@ export function useChatDialogController({
       fillerTimerRef.current = null;
     }
 
-    // Start timer if we're waiting and no streaming output yet
+    // Skip client-side filler if voice server loop is enabled (server handles it)
+    const voiceSession = sessionId ? useVoiceSessionStore.getState().sessions[sessionId] : null;
+    if (voiceSession?.voiceServerLoopEnabled) {
+      return;
+    }
+
+    // Skip if no filler phrases configured
+    if (!fillerPhrases?.length) {
+      return;
+    }
+
+    // Start timer if loading and no streaming content yet
     if (effectiveLoading && !streamingOutput && !streamingBufferRef.current) {
       fillerTimerRef.current = setTimeout(() => {
-        // Only set filler if still no streaming output and agent has filler phrases
+        // Double-check no content arrived while timer was pending
         if (!streamingBufferRef.current) {
           const filler = getAgentFillerPhrase(fillerPhrases);
           if (filler) {
@@ -2815,7 +2827,7 @@ export function useChatDialogController({
         fillerTimerRef.current = null;
       }
     };
-  }, [effectiveLoading, streamingOutput, fillerPhrases]);
+  }, [effectiveLoading, streamingOutput, fillerPhrases, sessionId]);
 
   // Proactively hydrate live streams when an active session has no frames yet.
   // This helps recover when SSE/live_stream events are missed while a session is running.
@@ -4003,6 +4015,11 @@ export function useChatDialogController({
               ...(previous?.metadata ?? {}),
               ...metadata,
             },
+            // Set toolExecutionContext.status to 'executing' so UI shows loading indicator
+            toolExecutionContext: {
+              ...(previous?.toolExecutionContext ?? {}),
+              status: 'executing' as const,
+            },
             requiresApproval:
               toolData.requiresApproval === true ||
               (toolData.metadata?.requiresApproval as boolean) === true ||
@@ -4120,6 +4137,11 @@ export function useChatDialogController({
             isError: nextIsError,
             timestamp: eventTimestamp,
             metadata: mergedMetadata,
+            // Set toolExecutionContext.status to 'completed' or 'error' so UI updates
+            toolExecutionContext: {
+              ...(baseRecord.toolExecutionContext ?? {}),
+              status: nextIsError ? ('error' as const) : ('completed' as const),
+            },
             requiresApproval: baseRecord.requiresApproval || requiresApprovalParam,
             approvalStatus:
               baseRecord.requiresApproval || requiresApprovalParam
@@ -5624,6 +5646,18 @@ export function useChatDialogController({
     // Never overwrite a richer local session with a poorer shared snapshot.
     if (currentSession?.id === targetSessionId && sharedTotal < localTotal) {
       return;
+    }
+
+    if (currentSession?.id === targetSessionId) {
+      const sharedSignatures = new Set(
+        (sharedConversation.messages ?? []).map(message => buildMessageSignature(message))
+      );
+      const localHasExtraMessages = (currentSession.messages ?? []).some(
+        message => !sharedSignatures.has(buildMessageSignature(message))
+      );
+      if (localHasExtraMessages) {
+        return;
+      }
     }
 
     // Only sync if shared has more data, provider settings changed (with parity), or no local session.

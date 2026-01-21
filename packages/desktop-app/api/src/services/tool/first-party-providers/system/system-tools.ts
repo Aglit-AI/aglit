@@ -90,6 +90,7 @@ import { TodoTool } from './tools/todo-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
+import { WaitForMessageTool } from './tools/wait-for-message-tool';
 // Debug tools
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
@@ -129,6 +130,7 @@ export class SystemToolsProvider {
   // speakTool removed - speak is now handled by avatarTool with action: 'speak'
   private avatarTool: AvatarTool;
   private waitTool: WaitTool;
+  private waitForMessageTool: WaitForMessageTool;
   private updateSystemTool: UpdateSystemTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
   private emitLiveStreamTool: EmitLiveStreamTool;
@@ -190,6 +192,7 @@ export class SystemToolsProvider {
     // speakTool removed - speak is handled by avatarTool
     this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
+    this.waitForMessageTool = new WaitForMessageTool();
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.emitLiveStreamTool = new EmitLiveStreamTool(this.liveStreamService);
     this.updateSystemTool = new UpdateSystemTool();
@@ -346,6 +349,8 @@ export class SystemToolsProvider {
         switch (action) {
           case 'wait':
             return this.waitTool.execute(args, context);
+          case 'wait_for_message':
+            return this.waitForMessageTool.execute(args, context);
           case 'finalize':
             return this.finalizeTask(args, context);
           case 'approve':

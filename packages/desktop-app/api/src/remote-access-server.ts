@@ -850,7 +850,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
       const { sessionId } = req.params;
       const query = new URLSearchParams(req.query as any);
-      const targetUrl = `${getMainServerUrl()}/api/chats/${encodeURIComponent(sessionId)}?${query.toString()}`;
+      const targetUrl = `${getMainServerUrl()}/api/chats/${encodeURIComponent(sessionId as string)}?${query.toString()}`;
       try {
         const response = await fetch(targetUrl, {
           method: 'GET',
@@ -2212,7 +2212,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     };
 
     try {
-      const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
+      const targetPath = `/agents/${encodeURIComponent(agentId as string)}/tools/execute`;
       const result = await BaseRouter.handleApiRequest(
         {
           method: 'POST',
@@ -2294,7 +2294,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
 
-    const targetPath = `/chats/${encodeURIComponent(sessionId)}/agent-mode?agentId=${encodeURIComponent(agentId)}`;
+    const targetPath = `/chats/${encodeURIComponent(sessionId as string)}/agent-mode?agentId=${encodeURIComponent(agentId as string)}`;
 
     try {
       const url = `${getMainServerUrl()}${targetPath}`;
@@ -2338,7 +2338,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
-      const targetPath = `/chats/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(
+      const targetPath = `/chats/${encodeURIComponent(sessionId as string)}?agentId=${encodeURIComponent(
         agentId
       )}`;
 

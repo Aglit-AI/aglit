@@ -30,6 +30,7 @@
 
 import { WebSocket, WebSocketServer } from 'ws';
 import { IncomingMessage } from 'http';
+import { getToolSchema } from '@aglit-ai/types';
 import {
   invokeSession,
   addSubscriber,
@@ -1114,6 +1115,7 @@ class VoiceWebSocketService {
                   tool?: {
                     displayName?: string;
                     name?: string;
+                    resolvedId?: string;
                     arguments?: { x_aglit_tool_reason?: string };
                   };
                   message?: string;
@@ -1123,7 +1125,16 @@ class VoiceWebSocketService {
             if (pausedData?.id) {
               session.pendingApprovalToolIds?.add(pausedData.id);
             }
-            const toolName = pausedData?.tool?.displayName || pausedData?.tool?.name || 'a tool';
+            const toolId = pausedData?.tool?.resolvedId || pausedData?.tool?.name || '';
+            const schemaDisplayName =
+              toolId && typeof toolId === 'string'
+                ? (getToolSchema(toolId)?.displayName?.trim() ?? null)
+                : null;
+            const toolName =
+              pausedData?.tool?.displayName ||
+              schemaDisplayName ||
+              pausedData?.tool?.name ||
+              'a tool';
             const toolReason = pausedData?.tool?.arguments?.x_aglit_tool_reason;
             const approvalMessage = this.buildApprovalPrompt(toolName, toolReason);
             // Prepend typing animation for avatar
@@ -2913,6 +2924,8 @@ class VoiceWebSocketService {
     const approvalHint = '(You can say approve, approve all, reject, or details)';
     if (toolReason) {
       const reasonText = toolReason.trim().replace(/[.!?]+$/, '');
+      const toolLabel = toolName.trim();
+      const prefix = toolLabel.length > 0 ? `${toolLabel}: ${reasonText}` : reasonText;
       const variants = [
         'I need your approval.',
         'Can I get your approval to continue?',
@@ -2923,7 +2936,7 @@ class VoiceWebSocketService {
         'I need your go-ahead to proceed.',
         'Can you approve this so I can continue?',
       ];
-      return `${reasonText}. ${this.pickRandom(variants)} ${approvalHint}`;
+      return `${prefix}. ${this.pickRandom(variants)} ${approvalHint}`;
     }
 
     const variants = [

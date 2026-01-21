@@ -97,6 +97,8 @@ type ExtractedLLMInfo = {
   voiceMode?: boolean;
   sceneState?: SessionSceneState;
   lastDialogContent?: string | null;
+  hiddenUntilUserMessage?: boolean;
+  awaitingUserMessage?: boolean;
 };
 
 const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
@@ -919,6 +921,14 @@ ${toolsList}
               | undefined;
             const provider = (entryMetadata?.provider || '').toLowerCase();
             const entryToolName = entry.tool_name || 'unknown';
+            // Determine the status based on whether tool execution completed
+            // Tools from logs have completed execution (either successfully or with error)
+            const isPendingApproval = entry.content === 'PENDING_APPROVAL';
+            const toolExecutionStatus = isPendingApproval
+              ? ('pending' as const)
+              : entry.is_error
+                ? ('error' as const)
+                : ('completed' as const);
             const toolRecord: ToolExecutionRecord = {
               id: entry.tool_use_id || `tool-${Date.now()}`,
               toolName: entryToolName,
@@ -930,8 +940,11 @@ ${toolsList}
               filePath: conversationLogPath,
               metadata: entryMetadata,
               provider,
-              approvalStatus:
-                approvalStatus || (entry.content === 'PENDING_APPROVAL' ? 'pending' : undefined),
+              // Set toolExecutionContext so UI knows execution status
+              toolExecutionContext: {
+                status: toolExecutionStatus,
+              },
+              approvalStatus: approvalStatus || (isPendingApproval ? 'pending' : undefined),
             };
             const entryHidden = this.isConversationEntryHidden(entry);
             const hiddenFromConversation =
@@ -2011,6 +2024,10 @@ export interface SessionConfigPayload {
   voiceMode?: boolean;
   /** Last dialog content in avatar mode (for persistence across session reopen) */
   lastDialogContent?: string | null;
+  /** Hide session from conversation lists until a user message is logged. */
+  hiddenUntilUserMessage?: boolean;
+  /** Prewarm flag indicating the session is waiting for its first user message. */
+  awaitingUserMessage?: boolean;
   [key: string]: any;
 }
 

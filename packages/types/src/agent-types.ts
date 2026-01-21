@@ -394,6 +394,8 @@ export interface AgentConfig extends Omit<
   hidden?: boolean;
   /** When true, the agent can be managed but cannot be launched. */
   disabled?: boolean;
+  /** When true, prewarm a hidden session at startup to reduce first-turn latency. */
+  prewarmOnStartup?: boolean;
   /** Indicates whether the agent shipped with the product (immutable). */
   isDefault?: boolean;
   /** ISO timestamp marking when the agent was deleted. Used for tombstones of default agents. */

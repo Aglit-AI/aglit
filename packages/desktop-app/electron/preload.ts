@@ -86,6 +86,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.removeAllListeners('chat:stream');
     ipcRenderer.removeAllListeners('llm-stream-chunk');
   },
+  onSystemSuspend: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('system:suspend', handler);
+    return () => {
+      ipcRenderer.removeListener('system:suspend', handler);
+    };
+  },
+  onSystemResume: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('system:resume', handler);
+    return () => {
+      ipcRenderer.removeListener('system:resume', handler);
+    };
+  },
   // Model API
   fetchModels: () => ipcRenderer.invoke('models:fetch-all'),
 

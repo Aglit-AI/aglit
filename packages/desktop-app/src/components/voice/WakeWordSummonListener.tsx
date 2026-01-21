@@ -92,6 +92,7 @@ const getAgentWakeWords = (agent: Agent): string[] => {
 };
 
 export function WakeWordSummonListener() {
+  const [isSystemSuspended, setIsSystemSuspended] = useState(false);
   const { error: showErrorToast } = useToast();
   const agents = useAgentStore(state => state.agents);
   const wakeWordSummonEnabled = useProviderSettingsStore(state => state.wakeWordSummonEnabled);
@@ -375,6 +376,31 @@ export function WakeWordSummonListener() {
     ]
   );
 
+  useEffect(() => {
+    const api = (window as { electronAPI?: { onSystemSuspend?: (cb: () => void) => () => void } })
+      .electronAPI;
+    if (!api?.onSystemSuspend) {
+      return;
+    }
+    const unsubscribe = api.onSystemSuspend(() => {
+      setIsSystemSuspended(true);
+      useVoiceServiceStore.getState().stopCapture();
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    const api = (window as { electronAPI?: { onSystemResume?: (cb: () => void) => () => void } })
+      .electronAPI;
+    if (!api?.onSystemResume) {
+      return;
+    }
+    const unsubscribe = api.onSystemResume(() => {
+      setIsSystemSuspended(false);
+    });
+    return unsubscribe;
+  }, []);
+
   // Track overlay state so the main window doesn't capture audio while voice overlay is active.
   useEffect(() => {
     if (!isDesktop || isOverlayWindow) {
@@ -516,7 +542,8 @@ export function WakeWordSummonListener() {
       (wakeWordSummonEnabled || interactiveLearningEnabled) &&
       isDesktop &&
       !isOverlayWindow &&
-      (interactiveLearningEnabled || wakeWordsCount > 0);
+      (interactiveLearningEnabled || wakeWordsCount > 0) &&
+      !isSystemSuspended;
 
     // Debug logging for audio capture conditions
     console.log('[WakeWordSummon] Capture effect running:', {
@@ -571,6 +598,7 @@ export function WakeWordSummonListener() {
     hasActiveVoiceSession,
     activeAgentId,
     overlayVoiceActive,
+    isSystemSuspended,
   ]);
 
   // Show errors

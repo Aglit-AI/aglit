@@ -140,6 +140,25 @@ p1_desktop:
       filename:
         type: string
         description: "Custom filename for screenshot."
+      visionMode:
+        type: string
+        enum: [ sync, defer, skip ]
+        description: "Vision index behavior for view/screenshot actions."
+      downscaleWidth:
+        type: number
+        description: "Target width for vision downscaling (null disables downscaling)."
+      fast:
+        type: boolean
+        description: "Enable faster view (defer vision + smaller downscale + skip extras)."
+      includeScriptingInfo:
+        type: boolean
+        description: "Include app scripting info in view results."
+      includeMemories:
+        type: boolean
+        description: "Include app memories in view results."
+      includeAppIcon:
+        type: boolean
+        description: "Include app icon in view results."
       # Recording params
       display:
         type: number

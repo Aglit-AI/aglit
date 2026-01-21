@@ -892,6 +892,7 @@ export default function App() {
 
   // Evaluate whether the guided setup should be shown (provider setup only now)
   useEffect(() => {
+    console.log('[App] 🕐 Setup useEffect triggered');
     if (skipSetupFlag) {
       setShowGeminiAutoSetupDialog(false);
       setShowProviderSetupDialog(false);
@@ -908,15 +909,29 @@ export default function App() {
 
     const setupCheckTimer = setTimeout(() => {
       const runInitialSetupCheck = async () => {
+        const setupStart = performance.now();
+        console.log('[App] 🕐 Starting setup check...');
         try {
+          const credentialsStart = performance.now();
           const credentialsResponse = await typedApi.get(
             '/system/setup/providers/gemini/credentials'
           );
+          console.log(
+            `[App] 🕐 Gemini credentials check: ${(performance.now() - credentialsStart).toFixed(0)}ms`
+          );
           const hasGeminiCredentials = Boolean(credentialsResponse?.data?.exists);
 
+          const providerStatusStart = performance.now();
           const providerStatus = await fetchProviderSetupStatus();
+          console.log(
+            `[App] 🕐 Provider status fetch: ${(performance.now() - providerStatusStart).toFixed(0)}ms`
+          );
           // Initialize SSOT provider settings store
+          const refreshStart = performance.now();
           providerSettingsStore.getState().refresh();
+          console.log(
+            `[App] 🕐 Provider settings refresh: ${(performance.now() - refreshStart).toFixed(0)}ms`
+          );
           const chatProvider = providerStatus.providerSettings?.chatProvider ?? null;
           const normalizedChatProvider =
             typeof chatProvider === 'string' ? chatProvider.trim().toLowerCase() : null;
@@ -963,6 +978,9 @@ export default function App() {
           setShowProviderSetupDialog(false);
           setShowVisionProviderSetupDialog(false);
         } finally {
+          console.log(
+            `[App] 🕐 Total setup check: ${(performance.now() - setupStart).toFixed(0)}ms`
+          );
           setInitialSetupChecked(true);
         }
       };

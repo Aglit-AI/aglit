@@ -106,18 +106,34 @@ export const handleReconnection = async ({
   );
 
   let clientDisconnected = false;
-  const handleDisconnect = () => {
+  const handleDisconnect = (source: string) => {
     if (clientDisconnected) return;
     clientDisconnected = true;
-    console.log(`🔌 [ProviderInvocationRouter] Reconnected client disconnected: ${sessionId}`);
+    console.log(
+      `🔌 [ProviderInvocationRouter] Reconnected client disconnected: ${sessionId} (source: ${source})`
+    );
     removeSubscriber(existingSession.streamId, writeEvent);
   };
 
-  req.on('close', handleDisconnect);
-  req.on('aborted', handleDisconnect);
-  res.on('close', handleDisconnect);
+  // Check if request/response is already closed before adding listeners
+  // This can happen if the connection was already terminated
+  if (req.destroyed || res.writableEnded) {
+    console.log(
+      `⚠️ [ProviderInvocationRouter] Request already closed, cannot reconnect: ${sessionId}`
+    );
+    return true;
+  }
+
+  req.on('close', () => handleDisconnect('req.close'));
+  req.on('aborted', () => handleDisconnect('req.aborted'));
+  res.on('close', () => handleDisconnect('res.close'));
+  res.on('finish', () => handleDisconnect('res.finish'));
 
   writeEvent({ type: 'reconnected', sessionId });
+
+  console.log(
+    `✅ [ProviderInvocationRouter] Reconnection established, waiting for events: ${sessionId}`
+  );
 
   return true;
 };

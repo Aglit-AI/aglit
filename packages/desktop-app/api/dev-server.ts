@@ -258,7 +258,7 @@ async function startDevServer() {
 
   // Watch for changes in API src and published-agents
   const watcher = chokidar.watch([API_SRC_DIR, PUBLISHED_AGENTS_SRC_DIR], {
-    ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/, /dist\//],
+    ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/, /dist\//, /generated\//],
     persistent: true,
   });
 

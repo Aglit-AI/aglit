@@ -11,6 +11,23 @@ set -e
 SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
+# Ensure stale dev ports are cleared before boot
+kill_listening_port() {
+  local port="$1"
+  local pids
+  pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -n "$pids" ]]; then
+    echo "⚠️  Killing process(es) on port $port: $pids"
+    kill $pids 2>/dev/null || true
+    sleep 0.2
+    pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+    if [[ -n "$pids" ]]; then
+      echo "⚠️  Forcing process(es) off port $port: $pids"
+      kill -9 $pids 2>/dev/null || true
+    fi
+  fi
+}
+
 # Use Electron's standard userData path for dev
 if [[ "$OSTYPE" == "darwin"* ]]; then
   LOG_DIR="$HOME/Library/Application Support/Aglit AI (Dev)/logs"
@@ -76,6 +93,12 @@ pkill -9 -f "aglit-ai.*nodemon" 2>/dev/null || true
 pkill -9 -f "Electron" 2>/dev/null || true
 pkill -9 -f "published-agents.*watch" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/sdk.*watch" 2>/dev/null || true
+
+# Kill stale listeners on expected dev ports
+kill_listening_port 49217
+kill_listening_port 49218
+kill_listening_port 49219
+kill_listening_port 49221
 
 # Clear old logs
 > "$LOG_DIR/dev-desktop.log"

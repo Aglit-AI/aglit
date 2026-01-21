@@ -35,6 +35,9 @@ const MEMORY_GUIDELINES_COMPACT = 'Memory <=5KB; reusable context.';
 const TOOL_REJECTION_GUIDANCE =
   'Tool rejections: If a tool is rejected and the user provides a reason (often right after a REJECTED tool), acknowledge it immediately and treat it as the next request. Add a TODO if you cannot act yet.';
 
+const USER_FOLLOWUP_GUIDANCE =
+  'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for.';
+
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
 Entity Memories: Store app/site-specific learnings in appSpecificMemories or websiteSpecificMemories (not global memories).
@@ -431,10 +434,6 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     'Sound natural. Say "Done", "Got it", "All set"—not "successfully completed".',
     'Never speak technical details, JSON, or internal reasoning.',
     'Include 1-3 follow-up suggestions in speak calls.',
-    '',
-    'USER FOLLOW-UPS: If a tool response contains _meta.x_aglit_user_msg, the user spoke during execution.',
-    'Acknowledge immediately via p1_avatar speak, then address their request (pivot or explain you will handle it next).',
-    'If the user rejects a tool and provides a reason, acknowledge it immediately and treat it as the new request.',
   ].join('\n');
 }
 
@@ -522,6 +521,7 @@ export function buildSystemPromptWithAssets(
   parts.push(mcpOnlyInstruction);
   parts.push(toolReasonGuidance);
   parts.push(TOOL_REJECTION_GUIDANCE);
+  parts.push(USER_FOLLOWUP_GUIDANCE);
   parts.push(appToolDiscoveryGuidance);
   if (agentModeGuidance) {
     parts.push(agentModeGuidance);

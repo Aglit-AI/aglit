@@ -367,25 +367,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     title: string | null;
   }
 
-  const formatFrontmostAppInfo = (win: DesktopWindow): FrontmostAppInfo | null => {
-    const appName = win.ownerName || win.appId;
-    if (!appName) {
-      return null;
-    }
-
-    const windowId = typeof win.id === 'number' ? win.id : win.numericId;
+  const formatWindowLabel = (win: DesktopWindow): string | null => {
     const title = typeof win.title === 'string' && win.title.trim() ? win.title.trim() : null;
+    const windowId = typeof win.id === 'number' ? win.id : win.numericId;
 
-    // Build label with app name, window title (if available), and window ID
-    let label = appName;
+    if (title && windowId) {
+      return `"${title}" (Window Id ${windowId})`;
+    }
     if (title) {
-      label += ` - "${title}"`;
+      return `"${title}"`;
     }
     if (windowId) {
-      label += ` (Window Id ${windowId})`;
+      return `Window Id ${windowId}`;
     }
-
-    return { label, title };
+    return null;
   };
 
   const resolveFrontmostApp = async (): Promise<FrontmostAppInfo | null> => {
@@ -410,20 +405,49 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return aOrder - bOrder;
       });
 
-      const topWindows = ordered.slice(0, 5);
-      const labels = topWindows
-        .map((win, index) => {
-          const info = formatFrontmostAppInfo(win);
-          if (!info) return null;
-          return `${index + 1}. ${info.label}`;
-        })
-        .filter((label): label is string => Boolean(label));
+      const appEntries: Array<{
+        key: string;
+        name: string;
+        windows: DesktopWindow[];
+      }> = [];
+      const appIndex = new Map<string, number>();
 
-      if (labels.length === 0) {
+      for (const win of ordered) {
+        const appName = win.ownerName || win.appId;
+        if (!appName) {
+          continue;
+        }
+        const key = appName.toLowerCase();
+        let index = appIndex.get(key);
+        if (index === undefined) {
+          if (appEntries.length >= 3) {
+            continue;
+          }
+          appEntries.push({ key, name: appName, windows: [] });
+          index = appEntries.length - 1;
+          appIndex.set(key, index);
+        }
+        if (index < 3) {
+          appEntries[index].windows.push(win);
+        }
+      }
+
+      if (appEntries.length === 0) {
         return null;
       }
 
-      const primary = topWindows[0];
+      const labels: string[] = [];
+      appEntries.forEach((entry, appIdx) => {
+        labels.push(`${appIdx + 1}. ${entry.name}`);
+        const windowLabels = entry.windows
+          .map(formatWindowLabel)
+          .filter((label): label is string => Boolean(label));
+        windowLabels.forEach(label => {
+          labels.push(`   - ${label}`);
+        });
+      });
+
+      const primary = ordered[0];
       const primaryTitle =
         typeof primary?.title === 'string' && primary.title.trim().length > 0
           ? primary.title.trim()
@@ -879,6 +903,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         voiceMode,
         hidden, // Hidden mode: skip all file I/O (for ephemeral invocations like intent classification)
         autoApproveTools, // Test mode: bypass tool approvals for this session
+        provider: requestBodyProvider, // Provider override from request body (e.g., for priming)
+        model: requestBodyModel, // Model override from request body
       } = req.body ?? {};
 
       const queuedMessageId =
@@ -1067,16 +1093,28 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      // Provider/Model Precedence: session-config > agent config > system settings > error
+      // Provider/Model Precedence: request body > session-config > agent config > system settings > error
+      // Request body provider is used for explicit overrides (e.g., priming specific providers)
       // Session-config is set by ChatTool when a specific provider is requested
       const agentProvider = effectiveAgentProviderSettings?.chatProvider as Provider | undefined;
       const agentModel = effectiveAgentProviderSettings?.chatModel;
       const systemDefaultModel = await getSystemDefaultModel();
       const systemDefaultProvider = await getSystemDefaultProvider();
 
+      // Normalize request body provider if provided
+      const normalizedRequestBodyProvider = requestBodyProvider
+        ? normalizeProvider(requestBodyProvider as string)
+        : undefined;
+
       let effectiveProviderForAgent: Provider;
-      let providerSource: 'session' | 'agent' | 'system' | null = null;
-      if (sessionConfigProvider) {
+      let providerSource: 'request' | 'session' | 'agent' | 'system' | null = null;
+      if (normalizedRequestBodyProvider) {
+        effectiveProviderForAgent = normalizedRequestBodyProvider;
+        providerSource = 'request';
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using request body provider override: ${effectiveProviderForAgent}`
+        );
+      } else if (sessionConfigProvider) {
         effectiveProviderForAgent = sessionConfigProvider;
         providerSource = 'session';
         verboseLog(

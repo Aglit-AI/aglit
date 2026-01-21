@@ -2024,6 +2024,21 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
+  // Extract agentId from remote-access API paths like:
+  // /remote-access/user/api/agents/{agentId}/tools/execute
+  // /remote-access/user/api/agents/{agentId}/send
+  // /remote-access/user/api/agents/{agentId}/chat-config
+  // /remote-access/public/api/agents/{agentId}/...
+  const remoteAccessAgentsMatch = url.pathname.match(
+    /^\/remote-access\/(?:user|public)\/api\/agents\/([^/]+)(?:\/|$)/
+  );
+  if (remoteAccessAgentsMatch) {
+    const agentIdFromPath = decodeURIComponent(remoteAccessAgentsMatch[1] ?? '').trim();
+    if (agentIdFromPath && !url.searchParams.has('agentId')) {
+      url.searchParams.set('agentId', agentIdFromPath);
+    }
+  }
+
   const publicChatMatch = url.pathname === '/chats' || url.pathname.startsWith('/chats/');
   let scopeInfo = resolveScopeFromPath(url.pathname);
 

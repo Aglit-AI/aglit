@@ -31,6 +31,7 @@ const DEBOUNCE_DELAY = 500;
 
 let debounceTimer: NodeJS.Timeout | null = null;
 let isBuilding = false;
+let typesDirty = true;
 
 /**
  * Run a command and return a promise
@@ -70,8 +71,12 @@ async function buildAndDeploy(): Promise<void> {
   try {
     console.log('\n🔨 Building...');
 
-    // Build types first (dependency)
-    await runCommand('pnpm', ['run', 'build'], path.resolve(rootDir, '../types'));
+    if (typesDirty) {
+      // Build types first (dependency)
+      await runCommand('pnpm', ['run', 'build'], path.resolve(rootDir, '../types'));
+    } else {
+      console.log('✅ Types unchanged, skipping types build.');
+    }
 
     // Build published-agents
     await runCommand('pnpm', ['run', 'build'], rootDir);
@@ -84,6 +89,7 @@ async function buildAndDeploy(): Promise<void> {
     const elapsed = Date.now() - startTime;
     console.log(`✅ Done in ${elapsed}ms`);
     console.log('👀 Watching for changes...\n');
+    typesDirty = false;
   } catch (error) {
     console.error('❌ Build/deploy failed:', error);
   } finally {
@@ -120,6 +126,7 @@ async function main(): Promise<void> {
   const watcher = watch([`${srcDir}/**/*.ts`, `${typesDir}/**/*.ts`], {
     persistent: true,
     ignoreInitial: true,
+    ignored: [path.join(typesDir, 'generated/**')],
     awaitWriteFinish: {
       stabilityThreshold: 100,
       pollInterval: 100,
@@ -129,18 +136,27 @@ async function main(): Promise<void> {
   watcher.on('change', filePath => {
     const relativePath = path.relative(rootDir, filePath);
     console.log(`📝 Changed: ${relativePath}`);
+    if (filePath.startsWith(typesDir)) {
+      typesDirty = true;
+    }
     debouncedBuildAndDeploy();
   });
 
   watcher.on('add', filePath => {
     const relativePath = path.relative(rootDir, filePath);
     console.log(`➕ Added: ${relativePath}`);
+    if (filePath.startsWith(typesDir)) {
+      typesDirty = true;
+    }
     debouncedBuildAndDeploy();
   });
 
   watcher.on('unlink', filePath => {
     const relativePath = path.relative(rootDir, filePath);
     console.log(`➖ Removed: ${relativePath}`);
+    if (filePath.startsWith(typesDir)) {
+      typesDirty = true;
+    }
     debouncedBuildAndDeploy();
   });
 

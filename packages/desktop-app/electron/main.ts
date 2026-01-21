@@ -22,7 +22,11 @@ import {
 } from '../api/src/services/sdk/local-sdk-server';
 import { callLocalSdkIpc } from '@aglit-ai/sdk/dist/ipc-client';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
-import { setupSessionOverlayHandlers, enableSessionOverlay } from './session-overlay';
+import {
+  setupSessionOverlayHandlers,
+  enableSessionOverlay,
+  broadcastOverlayFocusState,
+} from './session-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
 export const logger = log;
@@ -31,6 +35,7 @@ const DEFAULT_SERVER_PORT = 49117;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_LOG_RETENTION_DAYS = 7;
 let proactiveUserActivityListenerRegistered = false;
+let systemSuspendListenerRegistered = false;
 let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
 let proactiveIdleLastValue: number | null = null;
 let proactiveIdleLastSentAt = 0;
@@ -155,10 +160,14 @@ const resolveLogRetentionDays = (): number => {
   return DEFAULT_LOG_RETENTION_DAYS;
 };
 
+// Maximum number of rotated log files to keep (prevents disk exhaustion)
+const MAX_ROTATED_LOG_FILES = 20;
+
 const cleanupArchivedLogs = (
   directory: string | undefined,
   activeFileName: string | undefined,
-  retentionWindowMs: number
+  retentionWindowMs: number,
+  maxFiles: number = MAX_ROTATED_LOG_FILES
 ): void => {
   if (!directory || !activeFileName || retentionWindowMs <= 0) {
     return;
@@ -175,6 +184,9 @@ const cleanupArchivedLogs = (
   const { name: baseName, ext } = path.parse(activeFileName);
   const timestampedPrefix = `${baseName}-`;
   const legacyPrefix = `${baseName}.old`;
+
+  // Collect all rotated log files with their stats
+  const rotatedFiles: Array<{ fullPath: string; mtimeMs: number }> = [];
 
   entries.forEach(entry => {
     if (!entry.isFile()) {
@@ -199,14 +211,32 @@ const cleanupArchivedLogs = (
       return;
     }
 
+    // Remove files older than retention window
     if (now - stats.mtimeMs > retentionWindowMs) {
       try {
         fs.rmSync(fullPath);
       } catch {
         // Ignore cleanup errors so logging never fails.
       }
+      return;
     }
+
+    rotatedFiles.push({ fullPath, mtimeMs: stats.mtimeMs });
   });
+
+  // If we still have more than maxFiles, remove the oldest ones
+  if (rotatedFiles.length > maxFiles) {
+    // Sort by modification time (oldest first)
+    rotatedFiles.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    const toRemove = rotatedFiles.slice(0, rotatedFiles.length - maxFiles);
+    for (const file of toRemove) {
+      try {
+        fs.rmSync(file.fullPath);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
 };
 
 const rotateLogWithRetention = (
@@ -372,8 +402,8 @@ try {
 
   const fileLevel = (process.env.AGLIT_LOG_FILE_LEVEL ||
     process.env.AGLIT_LOG_LEVEL ||
-    'info') as any;
-  const consoleLevel = (process.env.AGLIT_LOG_CONSOLE_LEVEL || 'info') as any;
+    'error') as any;
+  const consoleLevel = (process.env.AGLIT_LOG_CONSOLE_LEVEL || 'error') as any;
 
   log.transports.file.level = fileLevel;
   log.transports.console.level = consoleLevel;
@@ -1969,6 +1999,62 @@ const registerExternalApiIpcHandlers = () => {
   );
 };
 
+/**
+ * Register app-level IPC handlers (version, focus, quit).
+ * These are mode-agnostic and should be registered for both local and external API modes.
+ */
+const registerAppLevelIpcHandlers = () => {
+  // Version handler
+  ipcMain.removeHandler('app:get-version');
+  ipcMain.handle('app:get-version', () => {
+    try {
+      const path = require('path');
+      const packageJsonPath = path.join(__dirname, '..', '..', '..', 'package.json');
+      const packageJson = require(packageJsonPath);
+      console.log(`📦 App version from package.json: ${packageJson.version}`);
+      return packageJson.version || app.getVersion();
+    } catch (error) {
+      console.warn('Failed to read version from package.json:', error);
+      return app.getVersion();
+    }
+  });
+
+  // Focus handler (for OAuth success page)
+  ipcMain.removeHandler('app:focus');
+  ipcMain.handle('app:focus', async () => {
+    try {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        if (app) app.focus({ steal: true });
+        console.log('✅ Main process: Successfully focused main window');
+        return { success: true };
+      }
+      console.log('❌ Main process: No main window to focus');
+      return { success: false, error: 'No main window available' };
+    } catch (error) {
+      console.error('❌ Main process: Failed to focus window:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  });
+
+  // Quit handler
+  ipcMain.removeHandler('app:quit');
+  ipcMain.handle('app:quit', async () => {
+    try {
+      console.log('🛑 Main process: Quit requested');
+      app.quit();
+      return { success: true };
+    } catch (error) {
+      console.error('❌ Main process: Failed to quit:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+    }
+  });
+
+  console.log('✅ [IPC] App-level handlers registered');
+};
+
 const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
   ipcMain.removeAllListeners('provider-invocations:stream:cancel');
   ipcMain.on(
@@ -3205,8 +3291,8 @@ async function initializeServices() {
         console.log('🔗 Starting Electron bridge server...');
 
         const { startElectronBridgeServer } = require('./electron-bridge-server');
-        // In dev mode (separate API), use 49219 to avoid conflict with prod (49119)
-        const devBridgePort = '49219';
+        // In dev mode (separate API), use 49221 to avoid conflict with remote chat (49219)
+        const devBridgePort = '49221';
         const bridgeServer = await startElectronBridgeServer({
           port: Number.parseInt(process.env.ELECTRON_BRIDGE_PORT || devBridgePort, 10),
           host: '127.0.0.1',
@@ -3254,6 +3340,7 @@ async function initializeServices() {
         registerExternalProviderInvocationHandlers(apiBaseUrl);
         setupSystemAuthHandlers();
         setupAutoUpdaterHandlers();
+        registerAppLevelIpcHandlers();
 
         // Store bridge server for cleanup
         (global as any).__electronBridgeServer = bridgeServer;
@@ -5191,65 +5278,8 @@ async function initializeServices() {
             );
             console.log('✅ [IPC] Session events stream handler registered (local API mode)');
 
-            // Add app focus handler for OAuth success page
-            ipcMain.handle('app:focus', async (event: any) => {
-              try {
-                if (mainWindow) {
-                  // Show and focus the main window
-                  if (mainWindow.isMinimized()) mainWindow.restore();
-                  mainWindow.show();
-                  mainWindow.focus();
-
-                  // Bring app to front (macOS specific)
-                  if (app) {
-                    app.focus({ steal: true });
-                  }
-
-                  console.log('✅ Main process: Successfully focused main window');
-                  return { success: true };
-                } else {
-                  console.log('❌ Main process: No main window to focus');
-                  return { success: false, error: 'No main window available' };
-                }
-              } catch (error) {
-                console.error('❌ Main process: Failed to focus window:', error);
-                return {
-                  success: false,
-                  error: error instanceof Error ? error.message : 'Unknown error',
-                };
-              }
-            });
-
-            ipcMain.handle('app:quit', async () => {
-              try {
-                console.log('🛑 Main process: Quit requested');
-                app.quit();
-                return { success: true };
-              } catch (error) {
-                console.error('❌ Main process: Failed to quit:', error);
-                return {
-                  success: false,
-                  error: error instanceof Error ? error.message : 'Unknown error',
-                };
-              }
-            });
-
-            // Add version handler
-            ipcMain.handle('app:get-version', () => {
-              // In development, app.getVersion() returns Electron version, not package version
-              // Read from package.json at the project root
-              try {
-                const path = require('path');
-                const packageJsonPath = path.join(__dirname, '..', '..', '..', 'package.json');
-                const packageJson = require(packageJsonPath);
-                console.log(`📦 App version from package.json: ${packageJson.version}`);
-                return packageJson.version || app.getVersion();
-              } catch (error) {
-                console.warn('Failed to read version from package.json:', error);
-                console.log(`📦 Falling back to app.getVersion(): ${app.getVersion()}`);
-                return app.getVersion();
-              }
-            });
+            // Register shared app-level handlers (version, focus, quit)
+            registerAppLevelIpcHandlers();
 
             // Initialize BrowserView handlers
             setupBrowserViewHandlers();
@@ -5328,42 +5358,42 @@ async function initializeServices() {
 }
 
 /**
- * Prime Gemini model by sending a warmup request.
+ * Prime Gemini model by sending a warmup request via the SDK.
  * This reduces first-request latency by pre-caching tool definitions and tokens.
+ * Uses hidden session mode to avoid polluting chat history.
  */
-async function primeGeminiModel(serverPort: number): Promise<void> {
+async function primeGeminiModel(_serverPort: number): Promise<void> {
   const startTime = Date.now();
   console.log('🔥 [Startup] Priming Gemini model...');
 
   try {
-    // Create a hidden session and send "hi" to warm up the model
-    const sessionId = `warmup-${crypto.randomUUID()}`;
-    const response = await fetch(`http://localhost:${serverPort}/chats`, {
+    // Use SDK's IPC to call p1_chat with explicit provider: 'gemini' and session_id: 'hidden'
+    const result = await callLocalSdkIpc({
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        agentId: 'root-agent',
-        sessionId,
-        message: 'hi',
-        hidden: true, // Don't show in chat history
-      }),
+      path: '/agents/root-agent/tools/execute',
+      body: {
+        jsonrpc: '2.0',
+        id: `warmup-${Date.now()}`,
+        params: {
+          name: 'p1_chat',
+          arguments: {
+            action: 'send_message',
+            message: 'hi',
+            provider: 'gemini',
+            session_id: 'hidden',
+            x_aglit_tool_reason: 'Startup: Gemini warmup',
+          },
+        },
+      },
     });
 
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
-
-    // Consume the stream to completion
-    const reader = response.body?.getReader();
-    if (reader) {
-      while (true) {
-        const { done } = await reader.read();
-        if (done) break;
-      }
-    }
-
     const elapsed = Date.now() - startTime;
-    console.log(`✅ [Startup] Gemini warmup completed in ${elapsed}ms`);
+
+    if (result && typeof result === 'object' && 'error' in result) {
+      console.warn(`⚠️ [Startup] Gemini warmup returned error after ${elapsed}ms:`, result.error);
+    } else {
+      console.log(`✅ [Startup] Gemini warmup completed in ${elapsed}ms`);
+    }
   } catch (error) {
     const elapsed = Date.now() - startTime;
     console.warn(`⚠️ [Startup] Gemini warmup failed after ${elapsed}ms:`, error);
@@ -5527,6 +5557,31 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   setupSessionOverlayHandlers(mainWindow);
   setupInteractiveLearningHandlers();
   setupProactiveLearningHandlers();
+  if (powerMonitor && !systemSuspendListenerRegistered) {
+    systemSuspendListenerRegistered = true;
+    powerMonitor.on('suspend', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('system:suspend');
+      }
+      broadcastOverlayFocusState(false);
+    });
+    powerMonitor.on('lock-screen', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('system:suspend');
+      }
+      broadcastOverlayFocusState(false);
+    });
+    powerMonitor.on('resume', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('system:resume');
+      }
+    });
+    powerMonitor.on('unlock-screen', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('system:resume');
+      }
+    });
+  }
   if (powerMonitor && !proactiveUserActivityListenerRegistered) {
     proactiveUserActivityListenerRegistered = true;
     powerMonitor.on('user-did-something', (_event: any, details: any) => {

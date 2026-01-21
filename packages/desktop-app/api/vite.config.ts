@@ -94,7 +94,7 @@ export default defineConfig({
     // Watch settings
     watch: {
       // Ignore node_modules to avoid performance issues
-      ignored: ['**/node_modules/**', '**/dist/**'],
+      ignored: ['**/node_modules/**', '**/dist/**', '**/generated/**'],
     },
   },
 

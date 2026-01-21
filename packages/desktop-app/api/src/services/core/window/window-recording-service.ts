@@ -138,6 +138,8 @@ export class WindowRecordingService {
   private getSourcesQueue: Promise<any> = Promise.resolve();
   private screenCaptureKitWorker: ScreenCaptureKitWorker | null = null;
   private screenshotSessionIdleTimers = new Map<string, NodeJS.Timeout>();
+  /** Maps screenshot session keys to the set of sessionIds that are using them */
+  private screenshotSessionOwners = new Map<string, Set<string>>();
 
   // Cache getSources() results to reduce repeated calls
   private getSourcesCache: {
@@ -1579,20 +1581,54 @@ export class WindowRecordingService {
       }
     }
 
-    if (matchingKeys.length === 0) {
+    if (matchingKeys.length > 0) {
+      console.log(
+        `🛑 [WindowRecordingService] Stopping ${matchingKeys.length} capture(s) for session ${sessionId}`
+      );
+
+      for (const key of matchingKeys) {
+        await this.stopWindowCapture(key);
+      }
+    }
+
+    // Also release screenshot sessions owned by this sessionId
+    const screenshotSessionsToRelease: string[] = [];
+    for (const [sessionKey, owners] of this.screenshotSessionOwners.entries()) {
+      if (owners.has(sessionId)) {
+        owners.delete(sessionId);
+        // If no more owners, release the screenshot session immediately
+        if (owners.size === 0) {
+          this.screenshotSessionOwners.delete(sessionKey);
+          screenshotSessionsToRelease.push(sessionKey);
+        }
+      }
+    }
+
+    if (screenshotSessionsToRelease.length > 0) {
+      console.log(
+        `🛑 [WindowRecordingService] Releasing ${screenshotSessionsToRelease.length} screenshot session(s) for session ${sessionId}`
+      );
+
+      for (const sessionKey of screenshotSessionsToRelease) {
+        // Clear the idle timer
+        const timer = this.screenshotSessionIdleTimers.get(sessionKey);
+        if (timer) {
+          clearTimeout(timer);
+          this.screenshotSessionIdleTimers.delete(sessionKey);
+        }
+        // Release the ScreenCaptureKit session
+        await this.releaseScreenshotSession(sessionKey);
+        console.log(
+          `✅ [WindowRecordingService] Released screenshot session ${sessionKey} for session ${sessionId}`
+        );
+      }
+    }
+
+    if (matchingKeys.length === 0 && screenshotSessionsToRelease.length === 0) {
       console.log(`✅ [WindowRecordingService] No active captures for session ${sessionId}`);
-      return;
+    } else {
+      console.log(`✅ [WindowRecordingService] Stopped captures for session ${sessionId}`);
     }
-
-    console.log(
-      `🛑 [WindowRecordingService] Stopping ${matchingKeys.length} capture(s) for session ${sessionId}`
-    );
-
-    for (const key of matchingKeys) {
-      await this.stopWindowCapture(key);
-    }
-
-    console.log(`✅ [WindowRecordingService] Stopped captures for session ${sessionId}`);
   }
 
   /**
@@ -1625,6 +1661,8 @@ export class WindowRecordingService {
       width?: number;
       height?: number;
       allowFocus?: boolean;
+      /** Session ID that owns this capture (for cleanup when session ends) */
+      sessionId?: string;
     }
   ): Promise<void> {
     this.assertScreenRecordingPermission('window screenshot');
@@ -1655,6 +1693,14 @@ export class WindowRecordingService {
     }
 
     const sessionKey = `screenshot-window-${numericId}`;
+
+    // Track which sessionId owns this screenshot session for cleanup
+    if (options?.sessionId) {
+      const owners = this.screenshotSessionOwners.get(sessionKey) ?? new Set();
+      owners.add(options.sessionId);
+      this.screenshotSessionOwners.set(sessionKey, owners);
+    }
+
     const attemptCapture = async (timeoutMs: number): Promise<void> => {
       const captureStart = Date.now();
       const result = await worker.capture({
@@ -1718,6 +1764,8 @@ export class WindowRecordingService {
       quality?: number;
       width?: number;
       height?: number;
+      /** Session ID that owns this capture (for cleanup when session ends) */
+      sessionId?: string;
     }
   ): Promise<void> {
     this.assertScreenRecordingPermission('display screenshot');
@@ -1749,6 +1797,14 @@ export class WindowRecordingService {
     }
 
     const sessionKey = `screenshot-display-${normalizedDisplayId}`;
+
+    // Track which sessionId owns this screenshot session for cleanup
+    if (options?.sessionId) {
+      const owners = this.screenshotSessionOwners.get(sessionKey) ?? new Set();
+      owners.add(options.sessionId);
+      this.screenshotSessionOwners.set(sessionKey, owners);
+    }
+
     const attemptCapture = async (timeoutMs: number): Promise<void> => {
       const captureStart = Date.now();
       const result = await worker.capture({

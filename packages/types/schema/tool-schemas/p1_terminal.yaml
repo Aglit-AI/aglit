@@ -12,27 +12,28 @@
 
 p1_terminal:
   displayName: Terminal
-  description: "Unified terminal session management."
+  description: "Terminal session management. Use 'query' action for read-only shell commands (ls, find, grep, git status) - it auto-executes without approval. Use 'type' for interactive or write commands. For file searches, prefer p1_file search action as it's faster."
   x_aglit_ai_autoexecute:
     - list
     - change_directory
     - query
+    - open
   inputSchema:
     type: object
     properties:
       action:
         type: string
         enum: [ open, type, list, close, change_directory, query ]
-        description: "The action to perform."
+        description: "IMPORTANT: Use 'query' for read-only commands (git status, git diff, ls, cat, grep, find) - this auto-executes without approval. Use 'type' ONLY for interactive sessions or write operations that modify files/state."
       path:
         type: string
         description: "Target directory path (change_directory action)."
       command:
         type: string
-        description: "Read-only shell command for query action (ls, cat, grep, rg, find, git status, etc.). Pipes allowed. No writes, redirects, or command chaining."
+        description: "Read-only shell command for query action. Supports: ls, cat, grep, rg, find, git status, git log, git diff, etc. Pipes allowed. No writes, redirects, or destructive commands. This auto-executes - use for quick lookups instead of opening a terminal."
       text:
         type: string
-        description: "The command or keystrokes to send."
+        description: "For 'type' action only: keystrokes to send to an interactive terminal session. Do NOT use for read-only commands - use 'query' action with 'command' parameter instead."
       submit_command:
         type: boolean
         description: "Set to true to execute the."

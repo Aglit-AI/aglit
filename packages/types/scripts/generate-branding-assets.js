@@ -7,6 +7,8 @@ const path = require('path');
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const brandingDir = path.join(__dirname, '..', 'assets', 'branding');
 const generatedDir = path.join(brandingDir, 'generated');
+const cacheStamp = path.join(generatedDir, '.branding-assets.stamp');
+const lockFile = path.join(generatedDir, '.branding-assets.lock');
 
 const sourceIcon = path.join(brandingDir, 'icon-source.png');
 const transparentSquare = path.join(generatedDir, 'icon-square-transparent.png');
@@ -24,6 +26,7 @@ const transparentFuzz = '3%';
 const contentScale = 0.9;
 const backgroundFuzz = '12%';
 const markThreshold = '55%';
+const lockTimeoutMs = 5 * 60 * 1000;
 
 function hasCommand(cmd, label) {
   try {
@@ -46,6 +49,80 @@ function ensureDir(dir) {
 function copyFile(from, to) {
   ensureDir(path.dirname(to));
   fs.copyFileSync(from, to);
+}
+
+function getMtimeMs(filePath) {
+  try {
+    return fs.statSync(filePath).mtimeMs;
+  } catch (error) {
+    return null;
+  }
+}
+
+function hasFreshOutputs(minMtimeMs) {
+  const requiredGenerated = [
+    transparentSquare,
+    appSquare,
+    trimmedIcon,
+    markIcon,
+    path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`),
+  ];
+  const requiredIcons = iconSizes.map(size => path.join(generatedDir, `icon-${size}x${size}.png`));
+  const requiredOutputs = [
+    ...requiredGenerated,
+    ...requiredIcons,
+    path.join(repoRoot, 'assets', 'icons', 'icon.png'),
+    path.join(repoRoot, 'assets', 'icons', 'icon.ico.png'),
+    path.join(repoRoot, 'assets', 'icons', 'linux-icon.png'),
+    path.join(repoRoot, 'packages', 'mobile-app', 'assets', 'icon.png'),
+    path.join(repoRoot, 'packages', 'web-app', 'public', 'logo.png'),
+    path.join(repoRoot, 'packages', 'web-app', 'public', 'favicon.png'),
+    path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo.png'),
+    path.join(repoRoot, 'packages', 'web-app', 'public-store', 'favicon.png'),
+    path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo.png'),
+    path.join(repoRoot, 'packages', 'desktop-app', 'public', 'favicon.png'),
+    path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo-icon.png'),
+    path.join(
+      repoRoot,
+      'packages',
+      'desktop-app',
+      'resources',
+      'assets',
+      'icons',
+      'aglit-trayTemplate.png'
+    ),
+  ];
+
+  return requiredOutputs.every(filePath => {
+    const mtime = getMtimeMs(filePath);
+    return mtime !== null && mtime >= minMtimeMs;
+  });
+}
+
+function isUpToDate() {
+  const sourceMtime = getMtimeMs(sourceIcon);
+  const scriptMtime = getMtimeMs(__filename);
+  const stampMtime = getMtimeMs(cacheStamp);
+  if (!sourceMtime || !scriptMtime) {
+    return false;
+  }
+
+  const minMtime = Math.max(sourceMtime, scriptMtime);
+  return Boolean(stampMtime && stampMtime >= minMtime && hasFreshOutputs(minMtime));
+}
+
+function acquireLock() {
+  if (fs.existsSync(lockFile)) {
+    const lockMtime = getMtimeMs(lockFile);
+    if (lockMtime && Date.now() - lockMtime < lockTimeoutMs) {
+      console.warn('⚠️  Branding asset generation already running, skipping.');
+      return false;
+    }
+    fs.rmSync(lockFile, { force: true });
+  }
+
+  fs.closeSync(fs.openSync(lockFile, 'wx'));
+  return true;
 }
 
 function identifySize(filePath) {
@@ -224,22 +301,36 @@ function main() {
 
   ensureDir(generatedDir);
 
-  console.log('🎨 Generating branding assets from icon-source.png...');
-  createTransparentSquare();
-  createAppSquare();
-  generateSizedIcons(appSquare, 'icon');
-  // Logo should have the dark background, same as app icons
-  run(
-    `magick "${appSquare}" -resize ${logoSize}x${logoSize} "${path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`)}"`
-  );
-  if (hasIconutil) {
-    generateIcns();
-  } else {
-    console.warn('⚠️  Skipping icon.icns generation (iconutil not available).');
+  if (!acquireLock()) {
+    return;
   }
-  copyOutputs();
 
-  console.log('✅ Branding assets updated.');
+  try {
+    if (isUpToDate()) {
+      console.log('✅ Branding assets already up to date, skipping.');
+      return;
+    }
+
+    console.log('🎨 Generating branding assets from icon-source.png...');
+    createTransparentSquare();
+    createAppSquare();
+    generateSizedIcons(appSquare, 'icon');
+    // Logo should have the dark background, same as app icons
+    run(
+      `magick "${appSquare}" -resize ${logoSize}x${logoSize} "${path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`)}"`
+    );
+    if (hasIconutil) {
+      generateIcns();
+    } else {
+      console.warn('⚠️  Skipping icon.icns generation (iconutil not available).');
+    }
+    copyOutputs();
+
+    fs.writeFileSync(cacheStamp, JSON.stringify({ updatedAt: new Date().toISOString() }));
+    console.log('✅ Branding assets updated.');
+  } finally {
+    fs.rmSync(lockFile, { force: true });
+  }
 }
 
 if (require.main === module) {

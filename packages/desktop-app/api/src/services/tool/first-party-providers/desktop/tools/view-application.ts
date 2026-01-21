@@ -30,6 +30,7 @@ type ScreenVisionAttachment = {
   sessionAssetUri?: string;
   payload: ScreenVisionPayload;
 } | null;
+type VisionMode = 'sync' | 'defer' | 'skip';
 
 /** Structured result returned by p1_desktop_view */
 interface AppViewResult {
@@ -111,6 +112,28 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
     if (args.format && !['webp', 'png', 'jpg'].includes(args.format)) {
       throw new Error('format must be one of: webp, png, jpg');
+    }
+    if (args.visionMode && !['sync', 'defer', 'skip'].includes(args.visionMode)) {
+      throw new Error('visionMode must be one of: sync, defer, skip');
+    }
+    if (
+      args.downscaleWidth !== undefined &&
+      args.downscaleWidth !== null &&
+      typeof args.downscaleWidth !== 'number'
+    ) {
+      throw new Error('downscaleWidth must be a number or null');
+    }
+    if (args.fast !== undefined && typeof args.fast !== 'boolean') {
+      throw new Error('fast must be a boolean');
+    }
+    if (args.includeScriptingInfo !== undefined && typeof args.includeScriptingInfo !== 'boolean') {
+      throw new Error('includeScriptingInfo must be a boolean');
+    }
+    if (args.includeMemories !== undefined && typeof args.includeMemories !== 'boolean') {
+      throw new Error('includeMemories must be a boolean');
+    }
+    if (args.includeAppIcon !== undefined && typeof args.includeAppIcon !== 'boolean') {
+      throw new Error('includeAppIcon must be a boolean');
     }
   }
 
@@ -203,6 +226,11 @@ export class DesktopViewTool extends BaseDesktopTool {
     try {
       appName = await this.getAppNameFromBundleId(appId);
       const format: 'webp' | 'png' | 'jpg' = args.format || 'webp';
+      const visionMode = this.resolveVisionMode(args);
+      const downscaleWidth = this.resolveDownscaleWidth(args);
+      const includeScriptingInfo = this.resolveIncludeFlag(args.includeScriptingInfo, args.fast);
+      const includeMemories = this.resolveIncludeFlag(args.includeMemories, args.fast);
+      const includeAppIcon = this.resolveIncludeFlag(args.includeAppIcon, args.fast);
       const targetWindowIdStr: string | undefined = args.windowId;
       const targetWindowId: number | undefined = targetWindowIdStr
         ? parseInt(targetWindowIdStr, 10)
@@ -315,16 +343,23 @@ export class DesktopViewTool extends BaseDesktopTool {
           }
 
           const visionStart = performance.now();
-          const vision = await this.generateVisionIndex({
-            screenshotPath: screenshot.screenshotPath,
-            artifactPath: screenshot.artifactPath,
-            metadata: {
-              appId,
-              windowId: screenshot.windowId,
-              appName,
-              ...(reusedVisionMetadata ?? {}),
-            },
-          });
+          const vision =
+            visionMode === 'skip'
+              ? null
+              : await this.generateVisionIndex(
+                  {
+                    screenshotPath: screenshot.screenshotPath,
+                    artifactPath: screenshot.artifactPath,
+                    metadata: {
+                      appId,
+                      windowId: screenshot.windowId,
+                      appName,
+                      ...(reusedVisionMetadata ?? {}),
+                    },
+                    downscaleWidth,
+                  },
+                  { defer: visionMode === 'defer' }
+                );
           perfLog(
             `[Perf] generateVisionIndex took ${(performance.now() - visionStart).toFixed(0)}ms`
           );
@@ -394,15 +429,18 @@ export class DesktopViewTool extends BaseDesktopTool {
       // Fetch scripting info and memories (accessibility tree moved to separate tool - too slow)
       const frontmostCapture = captures[0];
       const [scriptingInfo, appMemories] = await Promise.all([
-        getFullAppScriptingInfo(appId).catch(err => {
-          console.warn(`⚠️ [DesktopView] Failed to get scripting info:`, err?.message || err);
-          return null;
-        }),
-        // Fetch app memories for this agent
-        appMemoryService.getAppMemories(normalizedContext.agentId, appId).catch(err => {
-          console.warn(`⚠️ [DesktopView] Failed to fetch app memories:`, err?.message || err);
-          return [] as EntityMemory[];
-        }),
+        includeScriptingInfo
+          ? getFullAppScriptingInfo(appId).catch(err => {
+              console.warn(`⚠️ [DesktopView] Failed to get scripting info:`, err?.message || err);
+              return null;
+            })
+          : Promise.resolve(null),
+        includeMemories
+          ? appMemoryService.getAppMemories(normalizedContext.agentId, appId).catch(err => {
+              console.warn(`⚠️ [DesktopView] Failed to fetch app memories:`, err?.message || err);
+              return [] as EntityMemory[];
+            })
+          : Promise.resolve([] as EntityMemory[]),
       ]);
 
       // Build structured result
@@ -442,7 +480,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       const totalTime = performance.now() - totalStart;
 
       const toolReason = `View ${appName || appId}`;
-      const appIcon = await getAppIconBase64(appId).catch(() => null);
+      const appIcon = includeAppIcon ? await getAppIconBase64(appId).catch(() => null) : null;
 
       // Extract windowId from first captured window for stream matching (as string)
       const primaryWindowId = String(captures[0]?.windowId ?? prioritizedWindows[0]?.id ?? '');
@@ -622,6 +660,8 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
 
     const format: 'webp' | 'png' | 'jpg' = args?.format || 'webp';
+    const visionMode = this.resolveVisionMode(args);
+    const downscaleOverride = this.resolveDownscaleWidth(args);
     const displaysStart = performance.now();
     const displays = await this.withTimeout(
       () => this.desktopService.getDisplays(),
@@ -666,20 +706,33 @@ export class DesktopViewTool extends BaseDesktopTool {
           perfLog(`[Perf] captureDisplayScreenshot took ${captureMs.toFixed(0)}ms`);
         }
         const visionStart = performance.now();
-        const targetWidth = Math.min(1920, display.bounds.width || 1920);
-        const vision = await this.generateVisionIndex({
-          screenshotPath: capture.screenshotPath,
-          artifactPath: capture.artifactPath,
-          metadata: {
-            displayId: display.id,
-            bounds: display.bounds,
-          },
-          downscaleWidth: targetWidth > 0 ? targetWidth : undefined,
-        });
+        const targetWidth =
+          downscaleOverride === null
+            ? null
+            : typeof downscaleOverride === 'number'
+              ? Math.min(downscaleOverride, display.bounds.width || downscaleOverride)
+              : Math.min(1920, display.bounds.width || 1920);
+        const vision =
+          visionMode === 'skip'
+            ? null
+            : await this.generateVisionIndex(
+                {
+                  screenshotPath: capture.screenshotPath,
+                  artifactPath: capture.artifactPath,
+                  metadata: {
+                    displayId: display.id,
+                    bounds: display.bounds,
+                  },
+                  downscaleWidth: targetWidth && targetWidth > 0 ? targetWidth : null,
+                },
+                { defer: visionMode === 'defer' }
+              );
         const visionMs = performance.now() - visionStart;
-        totalVisionMs += visionMs;
-        if (visionMs > 500) {
-          perfLog(`[Perf] generateVisionIndex took ${visionMs.toFixed(0)}ms`);
+        if (visionMode !== 'skip') {
+          totalVisionMs += visionMs;
+          if (visionMs > 500) {
+            perfLog(`[Perf] generateVisionIndex took ${visionMs.toFixed(0)}ms`);
+          }
         }
 
         captures.push({
@@ -1495,5 +1548,38 @@ export class DesktopViewTool extends BaseDesktopTool {
       }
     }
     this.frameVisionCache.set(frameUri, this.cloneVisionPayload(payload));
+  }
+
+  private resolveVisionMode(args: any): VisionMode {
+    const mode = typeof args?.visionMode === 'string' ? args.visionMode : undefined;
+    if (mode === 'sync' || mode === 'defer' || mode === 'skip') {
+      return mode;
+    }
+    const envMode = (process.env.AGLIT_DESKTOP_VIEW_VISION_MODE || '').toLowerCase();
+    if (envMode === 'sync' || envMode === 'defer' || envMode === 'skip') {
+      return envMode as VisionMode;
+    }
+    return args?.fast ? 'defer' : 'sync';
+  }
+
+  private resolveDownscaleWidth(args: any): number | null | undefined {
+    if (args?.downscaleWidth === null) {
+      return null;
+    }
+    if (typeof args?.downscaleWidth === 'number') {
+      return args.downscaleWidth;
+    }
+    const envWidth = Number(process.env.AGLIT_DESKTOP_VIEW_DOWNSCALE_WIDTH ?? '');
+    if (Number.isFinite(envWidth) && envWidth > 0) {
+      return envWidth;
+    }
+    return args?.fast ? 960 : undefined;
+  }
+
+  private resolveIncludeFlag(value: unknown, fast?: boolean): boolean {
+    if (typeof value === 'boolean') {
+      return value;
+    }
+    return !fast;
   }
 }

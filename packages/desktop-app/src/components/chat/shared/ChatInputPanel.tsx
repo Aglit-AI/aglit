@@ -166,14 +166,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const isVoiceMode = voiceState.isVoiceMode;
   const isDictating = voiceState.isDictating;
 
-  // Session active/streaming state from sessionStreamingStore
-  const isActiveFromStore = useSessionStreamingStore(state => state.isActive);
+  // Session streaming state from sessionStreamingStore
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
-
-  // Derive streaming and session active states
-  const isSessionActive = useMemo(() => {
-    return isActiveFromStore(sessionId);
-  }, [isActiveFromStore, sessionId]);
 
   const isStreaming = useMemo(() => {
     // Use override if provided (for local loading states like hydration)
@@ -237,25 +231,33 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [todo?.queueDialogSignal]);
 
   const handleQueueButton = useCallback(() => {
-    if (canQueueCurrentMessage && isSessionActive && todo?.onEnqueueClick) {
+    // If there's a message, send/enqueue it (backend decides based on session state)
+    // Otherwise, open the todo dialog to view queued items
+    if (canQueueCurrentMessage && todo?.onEnqueueClick) {
       todo.onEnqueueClick();
     } else {
       setQueueDialogOpen(true);
     }
-  }, [canQueueCurrentMessage, isSessionActive, todo]);
+  }, [canQueueCurrentMessage, todo]);
+
+  // Check if we have a valid session (not a placeholder/fallback ID)
+  const hasActiveSession =
+    activeSessionEntry?.status === 'active' || activeSessionEntry?.isStreaming;
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
-        if (isSessionActive && todo?.onEnqueueClick && trimmedMessage.length > 0) {
+        // If there's an active session with text, use queue/enqueue path (backend decides)
+        // Otherwise fall back to onSendClick to start a new session
+        if (trimmedMessage.length > 0 && hasActiveSession && todo?.onEnqueueClick) {
           todo.onEnqueueClick();
         } else if (!followUpDisabled) {
           onSendClick();
         }
       }
     },
-    [isSessionActive, todo, trimmedMessage.length, followUpDisabled, onSendClick]
+    [todo, trimmedMessage.length, hasActiveSession, followUpDisabled, onSendClick]
   );
 
   const handleCloseQueueDialog = useCallback(() => {
@@ -372,8 +374,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
 
           {/* Right buttons */}
           <div className="flex items-center gap-1">
-            {/* + button to enqueue message (only when session is active AND there's text) */}
-            {isSessionActive && todo?.onEnqueueClick && followUpMessage?.trim() && (
+            {/* + button to enqueue message during active session */}
+            {hasActiveSession && todo?.onEnqueueClick && followUpMessage?.trim() && (
               <button
                 onClick={todo.onEnqueueClick}
                 disabled={todo.queueDisabled}

@@ -184,7 +184,41 @@ def ensure_macos_ocr_binary() -> Optional[Path]:
         return None
     if not MAC_VISION_SCRIPT.exists():
         return None
-    return None
+    bin_path = MAC_VISION_BINARY
+    try:
+        bin_path.parent.mkdir(parents=True, exist_ok=True)
+    except Exception as exc:
+        print(f"⚠️ Failed to create macOS OCR bin directory: {exc}", file=sys.stderr)
+        return None
+
+    def is_binary_fresh() -> bool:
+        if not bin_path.exists():
+            return False
+        try:
+            return bin_path.stat().st_mtime >= MAC_VISION_SCRIPT.stat().st_mtime
+        except Exception:
+            return False
+
+    if is_binary_fresh():
+        return bin_path
+
+    try:
+        result = subprocess.run(
+            ['xcrun', 'swiftc', str(MAC_VISION_SCRIPT), '-O', '-o', str(bin_path)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        if result.stderr:
+            print(f"⚠️ macOS OCR compiler warnings: {result.stderr.strip()}", file=sys.stderr)
+    except FileNotFoundError:
+        return None
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.strip() if exc.stderr else str(exc)
+        print(f"⚠️ macOS OCR compile failed: {detail}", file=sys.stderr)
+        return None
+
+    return bin_path if bin_path.exists() else None
 
 
 def run_macos_vision_ocr(image_path: str, lang: str) -> Optional[List[Dict[str, Any]]]:
@@ -207,7 +241,7 @@ def run_macos_vision_ocr(image_path: str, lang: str) -> Optional[List[Dict[str, 
 
     command_variants: List[List[str]] = []
     if binary_path is not None:
-        command_variants.append([str(binary_path), '-module-cache-path', str(module_cache_dir)])
+        command_variants.append([str(binary_path)])
     command_variants.append(['xcrun', 'swift', str(MAC_VISION_SCRIPT), '-module-cache-path', str(module_cache_dir)])
 
     last_error: Optional[BaseException] = None

@@ -844,6 +844,7 @@ export class DesktopService {
   async stopDesktopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
     const prefix = `${agentId}:${sessionId}:`;
     const targets = new Set<string>();
+    const recording = this.getRecording(sessionId);
 
     console.log(
       `🛑 [DesktopService] stopAllStreamsForSession called for agent=${agentId}, session=${sessionId}`
@@ -873,6 +874,18 @@ export class DesktopService {
     for (const key of this.desktopStreamCaptureLoopHandles.keys()) {
       if (key.startsWith(prefix)) {
         targets.add(key);
+      }
+    }
+
+    if (recording) {
+      try {
+        await this.stopRecording(recording.pid);
+        this.removeRecording(sessionId);
+      } catch (error) {
+        console.warn(
+          `⚠️ [DesktopService] Failed to stop recording for session ${sessionId}:`,
+          error
+        );
       }
     }
 
@@ -1885,6 +1898,7 @@ export class DesktopService {
         {
           format: 'png',
           quality: 100,
+          sessionId: params.sessionId,
         }
       );
     } else {
@@ -1899,6 +1913,7 @@ export class DesktopService {
         format: 'jpeg',
         quality: 80,
         allowFocus: false,
+        sessionId: params.sessionId,
       });
     }
 

@@ -134,14 +134,20 @@ const isLikelyWindowedOverlay = (win: DesktopWindow): boolean => {
   return width <= OVERLAY_MAX_WIDTH || height <= OVERLAY_MAX_HEIGHT;
 };
 
-const formatFrontmostAppLabel = (win: DesktopWindow): string | null => {
-  const appName = win.ownerName || win.appId;
-  if (!appName) {
-    return null;
-  }
-
+const formatWindowLabel = (win: DesktopWindow): string | null => {
+  const title = typeof win.title === 'string' && win.title.trim() ? win.title.trim() : null;
   const windowId = typeof win.id === 'number' ? win.id : win.numericId;
-  return windowId ? `${appName} (Window Id ${windowId})` : appName;
+
+  if (title && windowId) {
+    return `"${title}" (Window Id ${windowId})`;
+  }
+  if (title) {
+    return `"${title}"`;
+  }
+  if (windowId) {
+    return `Window Id ${windowId}`;
+  }
+  return null;
 };
 
 const resolveFrontmostApp = async (desktopService: DesktopService): Promise<string | null> => {
@@ -155,16 +161,53 @@ const resolveFrontmostApp = async (desktopService: DesktopService): Promise<stri
     const bOrder = b.zOrderIndex ?? 999;
     return aOrder - bOrder;
   });
-  let frontmost = ordered[0] ?? null;
+  const filtered = ordered.filter(
+    win => win.appId && !isLikelyWindowedOverlay(win) && win.appId.toLowerCase() !== AGLIT_APP_ID
+  );
 
-  if (frontmost?.appId && isLikelyWindowedOverlay(frontmost)) {
-    const fallback = ordered.find(win => win.appId && win.appId.toLowerCase() !== AGLIT_APP_ID);
-    if (fallback) {
-      frontmost = fallback;
+  const appEntries: Array<{
+    key: string;
+    name: string;
+    windows: DesktopWindow[];
+  }> = [];
+  const appIndex = new Map<string, number>();
+
+  for (const win of filtered) {
+    const appName = win.ownerName || win.appId;
+    if (!appName) {
+      continue;
+    }
+    const key = appName.toLowerCase();
+    let index = appIndex.get(key);
+    if (index === undefined) {
+      if (appEntries.length >= 3) {
+        continue;
+      }
+      appEntries.push({ key, name: appName, windows: [] });
+      index = appEntries.length - 1;
+      appIndex.set(key, index);
+    }
+    if (index < 3) {
+      appEntries[index].windows.push(win);
     }
   }
 
-  return frontmost ? formatFrontmostAppLabel(frontmost) : null;
+  if (appEntries.length === 0) {
+    return null;
+  }
+
+  const labels: string[] = [];
+  appEntries.forEach((entry, appIdx) => {
+    labels.push(`${appIdx + 1}. ${entry.name}`);
+    const windowLabels = entry.windows
+      .map(formatWindowLabel)
+      .filter((label): label is string => Boolean(label));
+    windowLabels.forEach(label => {
+      labels.push(`   - ${label}`);
+    });
+  });
+
+  return labels.join('\n');
 };
 
 /**
@@ -181,7 +224,7 @@ const resolveFrontmostApp = async (desktopService: DesktopService): Promise<stri
  * - email - Email
  * - timezone - Timezone
  * - locale - Locale
- * - frontMostApps - Frontmost windows (up to 5)
+ * - frontMostApps - Frontmost apps (up to 3) with window list
  * - currentTime - Local time (hour:minute)
  *
  * If a variable doesn't exist and no fallback is provided, it's removed from the text.
@@ -988,6 +1031,12 @@ export class AvatarTool extends BaseTool {
 
               // Parse animations from original text
               const animations = parseActionMarkers(processedText);
+              console.log('[AvatarTool] 🎬 Parsed animations from text:', {
+                processedTextPreview: processedText.slice(0, 100),
+                hasActionMarker: processedText.includes('${action:'),
+                animations,
+                animationsLength: animations.length,
+              });
               ttsResult = {
                 path: outputPath,
                 animations: animations.length > 0 ? animations : undefined,

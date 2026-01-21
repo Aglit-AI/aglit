@@ -14,6 +14,7 @@ p1_system:
   description: "Core session/system actions."
   x_aglit_ai_autoexecute:
     - wait
+    - wait_for_message
     - finalize
     - execute_app_js
     - view_app_logs
@@ -35,6 +36,17 @@ p1_system:
             description: "Seconds to wait (1-30)."
             minimum: 1
             maximum: 30
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: wait_for_message
+            description: Action to perform.
+          session_id:
+            type: string
+            description: "Optional session ID to wait on (defaults to current session)."
       - type: object
         additionalProperties: false
         required: [ action, finalMessage ]
@@ -427,6 +439,40 @@ p1_system:
             type: number
             description: Waited.
         required: [ action, success, waited ]
+        additionalProperties: false
+      - type: object
+        properties:
+          action:
+            type: string
+            const: wait_for_message
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          message:
+            type: string
+            description: User message received.
+          recommendedCustomTools:
+            type: array
+            items:
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+                description:
+                  type: string
+              required: [ id, name, description ]
+              additionalProperties: false
+            description: Recommended custom tools based on the user message.
+          frontMostApps:
+            type: string
+            description: Frontmost window labels.
+          frontMostAppTitle:
+            type: string
+            description: Frontmost window title.
+        required: [ action, success, message ]
         additionalProperties: false
       - type: object
         properties:

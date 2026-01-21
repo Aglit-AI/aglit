@@ -107,6 +107,16 @@ function formatSpeakerTags(text: string): string {
   });
 }
 
+function normalizeUserQueueText(text: string): string {
+  return text
+    .replace(/\[SPEAKER_\d+\]:/gi, '')
+    .replace(/^you:\s*/i, '')
+    .replace(/^user\s+\d+:\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 /** Check if there are multiple unique speakers */
 function hasMultipleSpeakers(segments: SpeakerSegment[]): boolean {
   if (segments.length === 0) return false;
@@ -436,7 +446,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const effectiveVoiceTranscription = storeState.voiceTranscription ?? null;
   const effectiveLastUserMessage = storeState.lastUserMessage ?? null;
   const effectiveSpeakerSegments = storeState.speakerSegments;
-  const effectiveVoiceAssistantResponse = storeState.voiceAssistantResponse ?? null;
   const effectiveVoiceError = storeState.voiceError ?? null;
 
   // Session state from store
@@ -511,6 +520,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     // Suppress filler for a short window; reset after first use
     fillerSuppressionUntilRef.current = Date.now() + 4000;
   }, []);
+  const lastFillerQueuedAtRef = useRef(0);
+  const lastFillerKeyRef = useRef<string | null>(null);
   // Current/last spoken text for dialog display - initialize from persisted content if available
   const [dialogText, setDialogText] = useState<string | null>(initialDialogContent ?? null);
 
@@ -527,7 +538,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     isSpeaking,
     sceneState,
     toolExecutionState,
-    currentToolReason,
     isAnyToolActive,
     setAnimation,
     setEmotion,
@@ -745,7 +755,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       }
       wasTTSPlayingRef.current = false;
       // Clear dialogText when speech finishes AND queue is empty
-      // This allows currentToolReason to show in the fallback chain
       if (speechQueue.length === 0) {
         setDialogText(null);
       }
@@ -828,8 +837,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Track previous approval status to detect transitions
   const prevApprovalStatusRef = useRef<string | null>(null);
-  // Flag to briefly suppress fallback content after approval clears
-  const [approvalJustCleared, setApprovalJustCleared] = useState(false);
 
   // Clear dialogText and speech queue when approval completes (prevents flash of old content)
   useEffect(() => {
@@ -840,11 +847,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     if (prevStatus === 'pending' && currentStatus !== 'pending') {
       setDialogText(null);
       setSpeechQueue([]);
-      setApprovalJustCleared(true);
-      // Clear the flag after a short delay to allow new content to arrive
-      const timeout = setTimeout(() => setApprovalJustCleared(false), 500);
       prevApprovalStatusRef.current = currentStatus;
-      return () => clearTimeout(timeout);
+      return;
     }
 
     prevApprovalStatusRef.current = currentStatus;
@@ -853,57 +857,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Thought bubble just shows "Thinking..." while waiting for LLM
   // const thoughtBubbleText = null; // Temporarily disabled
 
-  // Extract approval text for display (if pending)
-  const approvalDialogText = useMemo(() => {
-    if (!showApprovalActions || !effectivePendingApproval) return null;
-    const reason = effectivePendingApproval.tool?.arguments?.x_aglit_tool_reason;
-    if (reason && typeof reason === 'string') return reason;
-    if (effectivePendingApproval.message) return effectivePendingApproval.message;
-    const toolName =
-      effectivePendingApproval.tool?.displayName || effectivePendingApproval.tool?.name;
-    if (toolName) return `Requesting to use: ${toolName}`;
-    return 'Tool approval pending.';
-  }, [showApprovalActions, effectivePendingApproval]);
-
-  // Dialog displays: approval text, tool reason, queue dialog text, voice response, streaming text, or empty
-  // Use multiple fallbacks to ensure dialog shows something when content is available
-  // currentToolReason takes priority over dialogText since it reflects what the agent is CURRENTLY doing
-  // (dialogText is what was last spoken, which may be stale during tool execution)
-  // Strip phoneme syntax (e.g., [Aglit](/ˈæɡlɪt/)) for clean display
-  const rawDialogText =
-    approvalDialogText ||
-    currentToolReason ||
-    dialogText ||
-    effectiveVoiceAssistantResponse ||
-    streamingText ||
-    '';
+  // Dialog text should only reflect spoken content (current sentence being said).
+  // Prefer speakingText (server-loop speak_text), then local dialogText (p1_avatar speech).
+  const rawDialogText = speakingText || dialogText || '';
   const displayDialogText = stripAllTTSFormatting(rawDialogText, userInfoForSubstitution);
   const [dialogHasOverflow, setDialogHasOverflow] = useState(false);
   const [dialogCanScrollUp, setDialogCanScrollUp] = useState(false);
   const [dialogCanScrollDown, setDialogCanScrollDown] = useState(false);
 
-  // Preserve last displayed text to avoid flash of empty content during transitions
-  // (e.g., when streamingText clears but TTS queue hasn't processed yet)
-  // The dialog should persist until a NEW user message arrives, not just until TTS finishes
-  const lastDisplayedTextRef = useRef<string>('');
-  if (displayDialogText && !approvalJustCleared) {
-    lastDisplayedTextRef.current = displayDialogText;
-  }
-  // Clear the ref when approval just cleared to prevent showing old content
-  if (approvalJustCleared) {
-    lastDisplayedTextRef.current = '';
-  }
-  // Track when a new user message arrives for transition handling
-  const hasNewUserMessage =
-    effectiveIsProcessing || effectiveIsLoading || userMessageQueue.length > 0;
-  const prevHasNewUserMessageRef = useRef(false);
-  prevHasNewUserMessageRef.current = hasNewUserMessage;
-
-  // Use current text if available, otherwise fall back to last displayed text
-  // Keep showing last phrase even while processing new messages (user can see previous response)
-  // Skip fallback only if approval just cleared (prevents flash of old intro text)
-  const effectiveDialogText =
-    displayDialogText || (!approvalJustCleared ? lastDisplayedTextRef.current : '');
+  const effectiveDialogText = displayDialogText || '';
 
   const shouldRenderDialog = Boolean(effectiveDialogText || showApprovalActions);
   // Always allow dialog click to open reasoning; handler is optional but usually provided
@@ -1078,6 +1040,21 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       pendingWakeWordMessage || wakeWordMessageDispatched || skipIntroPhrase
     );
 
+    // Debug: Log intro phrase conditions
+    console.log('[AvatarMode] Intro phrase check:', {
+      mountId,
+      agentId,
+      sessionId,
+      isLoaded,
+      hasExistingMessages,
+      initialDialogContent: !!initialDialogContent,
+      alreadyQueued,
+      skipIntro,
+      pendingWakeWordMessage: !!pendingWakeWordMessage,
+      wakeWordMessageDispatched,
+      skipIntroPhrase,
+    });
+
     // Skip if: already queued, missing agent, avatar not loaded, has existing messages, or has restored content
     if (
       alreadyQueued ||
@@ -1087,8 +1064,23 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       initialDialogContent || // Skip greeting if we have restored content from previous session
       skipIntro
     ) {
+      console.log('[AvatarMode] Intro phrase SKIPPED:', {
+        reason: alreadyQueued
+          ? 'alreadyQueued'
+          : !agentId
+            ? 'noAgentId'
+            : !isLoaded
+              ? 'notLoaded'
+              : hasExistingMessages
+                ? 'hasExistingMessages'
+                : initialDialogContent
+                  ? 'hasInitialDialogContent'
+                  : 'skipIntro',
+      });
       return;
     }
+
+    console.log('[AvatarMode] Intro phrase TRIGGERED');
 
     // Prefer summon greeting when present, otherwise use agent intro/default
     const phrase = summonGreeting ?? getRandomIntroPhrase() ?? DEFAULT_INTRO_PHRASE;
@@ -1135,7 +1127,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
             hasData: !!data,
             dataKeys: data ? Object.keys(data) : [],
             animations: data?.animations,
+            animationsLength: data?.animations?.length,
             text: data?.text?.slice(0, 50),
+            audioPath: data?.audioPath,
+            rawResult: result,
           });
 
           // Update dialog with processed text (variables substituted)
@@ -1203,6 +1198,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
     // Only trigger on transition from not-loading to loading
     if (effectiveIsLoading && !wasLoadingRef.current && !isPlayingIntro && !effectiveIsTTSPlaying) {
+      const fillerKey =
+        normalizeUserQueueText(effectiveLastUserMessage ?? '') ||
+        normalizeUserQueueText(effectiveVoiceTranscription ?? '') ||
+        'loading';
+      const now = Date.now();
+      if (fillerKey === lastFillerKeyRef.current && now - lastFillerQueuedAtRef.current < 10000) {
+        wasLoadingRef.current = effectiveIsLoading;
+        return;
+      }
       // User just sent a message - mark as waiting for response
       voiceDebugLog('Filler trigger (normal mode):', {
         effectiveIsLoading,
@@ -1218,6 +1222,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         // Use agent's configured filler phrases
         const ack = fillerPhrases[Math.floor(Math.random() * fillerPhrases.length)];
         queueSpeech(ack, 'ack');
+        lastFillerKeyRef.current = fillerKey;
+        lastFillerQueuedAtRef.current = now;
       }
     }
     wasLoadingRef.current = effectiveIsLoading;
@@ -1228,6 +1234,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     queueSpeech,
     disableSpeechQueue,
     fillerPhrases,
+    effectiveLastUserMessage,
+    effectiveVoiceTranscription,
   ]);
 
   // Server loop mode filler trigger - fires when user message is added to queue
@@ -1272,9 +1280,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       text: pendingQueuedMessageFiller.slice(0, 120),
     });
     const timeoutId = setTimeout(() => {
+      const fillerKey = normalizeUserQueueText(pendingQueuedMessageFiller);
+      const now = Date.now();
+      if (fillerKey && fillerKey === lastFillerKeyRef.current) {
+        if (now - lastFillerQueuedAtRef.current < 10000) {
+          return;
+        }
+      }
       // Queue the filler speech with 'ack' priority
       console.log('[VoiceChatContainer] Queueing queued-message filler now');
       queueSpeech(pendingQueuedMessageFiller, 'ack');
+      lastFillerKeyRef.current = fillerKey || pendingQueuedMessageFiller.trim().toLowerCase();
+      lastFillerQueuedAtRef.current = now;
     }, 2000);
 
     // Clear the trigger immediately (we've captured the filler text)
@@ -1387,47 +1404,61 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // in the onEvent callback. See ChatDialog's voiceRecorderOptions.onEvent.
 
   // =========== USER MESSAGE QUEUE MANAGEMENT ===========
-  // Add new user messages to the queue immediately when they arrive
-  // Cross-check both refs to prevent duplicates when same text comes through both paths
-  const lastQueuedMessageRef = useRef<string | null>(null);
-  const lastQueuedTranscriptionRef = useRef<string | null>(null);
+  // Add user messages to the queue, with HMR-safe deduplication.
+  // We check both refs AND the current queue to prevent duplicates on HMR remount.
+  const lastQueuedTextRef = useRef<string | null>(null);
+  const lastQueuedAtRef = useRef(0);
 
+  // Helper to add message if not already in queue (HMR-safe)
+  const addToQueueIfNew = useCallback((text: string) => {
+    if (!text) return;
+    const normalized = normalizeUserQueueText(text);
+    if (!normalized) return;
+    // Skip if this exact text was just queued (ref check for rapid updates)
+    if (normalized === lastQueuedTextRef.current && Date.now() - lastQueuedAtRef.current < 2000) {
+      return;
+    }
+
+    setUserMessageQueue(prev => {
+      // Also check if text is already in queue (HMR safety)
+      if (prev.some(msg => normalizeUserQueueText(msg.text) === normalized)) return prev;
+
+      lastQueuedTextRef.current = normalized;
+      lastQueuedAtRef.current = Date.now();
+      return [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          text,
+          timestamp: Date.now(),
+          fading: false,
+        },
+      ];
+    });
+  }, []);
+
+  // Add lastUserMessage to queue
   useEffect(() => {
     const text = effectiveLastUserMessage?.trim();
-    if (!text) return;
-    // Skip if already queued via either path
-    if (text === lastQueuedMessageRef.current) return;
-    if (text === lastQueuedTranscriptionRef.current) return;
-    lastQueuedMessageRef.current = text;
+    if (text) addToQueueIfNew(text);
+  }, [effectiveLastUserMessage, addToQueueIfNew]);
 
-    const newMessage: UserMessageItem = {
-      id: crypto.randomUUID(),
-      text,
-      timestamp: Date.now(),
-      fading: false,
-    };
-    setUserMessageQueue(prev => [...prev, newMessage]);
-  }, [effectiveLastUserMessage]);
-
-  // Also add voice transcriptions to the queue
+  // Add voice transcriptions to queue
   useEffect(() => {
     const text = effectiveVoiceTranscription
       ? formatSpeakerTags(effectiveVoiceTranscription).trim()
       : '';
-    if (!text) return;
-    // Skip if already queued via either path
-    if (text === lastQueuedTranscriptionRef.current) return;
-    if (text === lastQueuedMessageRef.current) return;
-    lastQueuedTranscriptionRef.current = text;
-
-    const newMessage: UserMessageItem = {
-      id: crypto.randomUUID(),
-      text,
-      timestamp: Date.now(),
-      fading: false,
-    };
-    setUserMessageQueue(prev => [...prev, newMessage]);
-  }, [effectiveVoiceTranscription]);
+    if (text) {
+      const normalized = normalizeUserQueueText(text);
+      const lastUserNormalized = effectiveLastUserMessage
+        ? normalizeUserQueueText(effectiveLastUserMessage)
+        : '';
+      if (normalized && normalized === lastUserNormalized) {
+        return;
+      }
+    }
+    if (text) addToQueueIfNew(text);
+  }, [effectiveVoiceTranscription, effectiveLastUserMessage, addToQueueIfNew]);
 
   // Timer to manage message fading and removal
   useEffect(() => {

@@ -221,27 +221,53 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   }, [volume]);
 
   // Update disabled ref and stop playback when disabled changes to true
+  // Use a grace period to avoid stopping audio on brief focus changes (e.g., during reconnection)
+  const disableTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     disabledRef.current = disabled;
-    if (disabled) {
-      // Stop all playback when disabled (window lost focus)
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-        animationFrameRef.current = null;
-      }
-      if (currentSourceRef.current) {
-        try {
-          currentSourceRef.current.stop();
-        } catch {
-          // Ignore
-        }
-        currentSourceRef.current = null;
-      }
-      audioQueueRef.current = [];
-      isProcessingRef.current = false;
-      setIsPlaying(false);
-      setAudioLevel(0);
+
+    // Clear any pending disable timer when focus is restored
+    if (!disabled && disableTimerRef.current) {
+      clearTimeout(disableTimerRef.current);
+      disableTimerRef.current = null;
+      return;
     }
+
+    if (disabled) {
+      // Grace period before stopping audio (500ms) - allows brief focus changes
+      // during reconnection, approval dialogs, etc. without interrupting audio
+      disableTimerRef.current = setTimeout(() => {
+        disableTimerRef.current = null;
+        // Re-check disabled state in case focus was restored during grace period
+        if (!disabledRef.current) {
+          return;
+        }
+        // Stop all playback when disabled (window lost focus)
+        if (animationFrameRef.current) {
+          cancelAnimationFrame(animationFrameRef.current);
+          animationFrameRef.current = null;
+        }
+        if (currentSourceRef.current) {
+          try {
+            currentSourceRef.current.stop();
+          } catch {
+            // Ignore
+          }
+          currentSourceRef.current = null;
+        }
+        audioQueueRef.current = [];
+        isProcessingRef.current = false;
+        setIsPlaying(false);
+        setAudioLevel(0);
+      }, 500);
+    }
+
+    return () => {
+      if (disableTimerRef.current) {
+        clearTimeout(disableTimerRef.current);
+        disableTimerRef.current = null;
+      }
+    };
   }, [disabled]);
 
   // Process audio queue

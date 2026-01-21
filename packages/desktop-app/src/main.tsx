@@ -4,12 +4,12 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import App from './App';
+import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
 // Initialize i18n before rendering - must be imported early
 import './i18n';
 import './index.css';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
-import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
 import { useThemeStore } from './stores/themeStore';
 
 // Check if we're in remote chat mode early (before splash timing)
@@ -26,6 +26,11 @@ const isRemoteChatMode =
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
 const MIN_STARTUP_SCREEN_MS = isRemoteChatMode ? 0 : 3500;
 const splashShownAt = performance.now();
+console.log(
+  '[main.tsx] 🕐 React starting to render at',
+  splashShownAt.toFixed(0),
+  'ms from page load'
+);
 
 const hideInitialStartupScreen = () => {
   const splash = document.getElementById('initial-startup-screen');

@@ -5,6 +5,9 @@
  * This module can run independently of Electron, enabling Vite HMR for the backend.
  */
 
+// Filter console logs based on AGLIT_LOG_LEVEL (must be first import)
+import './utils/console-log-filter';
+
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 

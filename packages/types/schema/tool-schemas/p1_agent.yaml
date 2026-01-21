@@ -1548,6 +1548,9 @@ p1_agent:
           disabled:
             type: boolean
             description: Disabled.
+          prewarmOnStartup:
+            type: boolean
+            description: Prewarm a hidden session on startup.
           isDefault:
             type: boolean
             description: Is default.

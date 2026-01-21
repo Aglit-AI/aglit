@@ -2233,7 +2233,7 @@ export function AppPortalHomePage() {
                   </div>
 
                   {agentsLoading ? (
-                    <div className="flex items-center gap-3 rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 text-slate-300">
+                    <div className="flex items-center gap-3 rounded-2xl border border-sky-400/25 bg-slate-950/70 px-5 py-6 text-slate-300">
                       <Bot className="h-4 w-4 animate-pulse text-sky-300" />
                       <span className="text-sm">{t('webApp.loadingAgents')}</span>
                     </div>
@@ -2253,7 +2253,7 @@ export function AppPortalHomePage() {
                       </div>
                     )
                   ) : agents.length === 0 ? (
-                    <div className="rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 text-sm text-slate-400">
+                    <div className="rounded-2xl border border-sky-400/25 bg-slate-950/70 px-5 py-6 text-sm text-slate-400">
                       <p className="font-medium text-slate-300">
                         {HOME_PAGE_COPY.emptyAgents.title}
                       </p>
@@ -2265,7 +2265,7 @@ export function AppPortalHomePage() {
                         {agents.map(agent => (
                           <div
                             key={agent.id}
-                            className="flex w-64 flex-shrink-0 flex-col justify-between rounded-2xl border border-slate-800/60 bg-slate-900/70 px-5 py-6 transition hover:border-sky-400/30 hover:bg-slate-900"
+                            className="flex w-64 flex-shrink-0 flex-col justify-between rounded-2xl border border-sky-400/25 bg-slate-950/70 px-5 py-6 transition hover:border-sky-400/45 hover:bg-slate-950/85"
                           >
                             <div className="space-y-3">
                               <h3 className="text-lg font-semibold text-slate-50 line-clamp-1">

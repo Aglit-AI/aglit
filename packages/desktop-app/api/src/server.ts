@@ -9,6 +9,9 @@
  *   Production: node dist/server.js
  */
 
+// Filter console logs based on AGLIT_LOG_LEVEL (must be first import)
+import './utils/console-log-filter';
+
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';

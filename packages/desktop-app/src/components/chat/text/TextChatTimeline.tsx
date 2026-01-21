@@ -1678,23 +1678,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     !streamingText.trim().startsWith('[')
   );
 
-  // Check if the last timeline item is already an assistant message with content
-  // If so, don't show the streaming text element (it would duplicate the message)
-  const lastDisplayItem = displayItems[displayItems.length - 1];
-  const lastItemIsAssistantWithContent =
-    lastDisplayItem?.type === 'message' &&
-    lastDisplayItem?.data?.role === 'assistant' &&
-    (lastDisplayItem?.data as any)?.content?.trim?.().length > 0;
-
   // Streaming text element - styled to match regular assistant messages
   // Shows at most 3 lines of streaming text, no animated dots
-  // Only show if we don't already have an assistant message displayed
   // Strip TTS formatting and substitute knowledge variables for clean display
   const cleanStreamingText = streamingText
     ? stripAllTTSFormatting(streamingText, userInfoForSubstitution)
     : '';
   const streamingTextElement =
-    hasStreamingText && !lastItemIsAssistantWithContent && cleanStreamingText ? (
+    hasStreamingText && cleanStreamingText ? (
       <div className="pb-4 last:pb-0">
         <div className="flex justify-start px-1 sm:px-3">
           <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">

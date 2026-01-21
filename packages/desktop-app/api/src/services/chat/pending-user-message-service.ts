@@ -14,6 +14,7 @@ export class PendingUserMessageService {
    * Only one message can be pending at a time per session
    */
   private pendingMessages = new Map<string, string>();
+  private pendingWaiters = new Map<string, Set<(message: string) => void>>();
 
   /**
    * Queue a user message to be included in the next tool response
@@ -22,7 +23,14 @@ export class PendingUserMessageService {
     if (!sessionId || !message?.trim()) {
       return;
     }
-    this.pendingMessages.set(sessionId, message.trim());
+    const trimmed = message.trim();
+    const waiters = this.pendingWaiters.get(sessionId);
+    if (waiters && waiters.size > 0) {
+      this.pendingWaiters.delete(sessionId);
+      waiters.forEach(resolve => resolve(trimmed));
+      return;
+    }
+    this.pendingMessages.set(sessionId, trimmed);
   }
 
   /**
@@ -60,5 +68,49 @@ export class PendingUserMessageService {
    */
   clearAll(): void {
     this.pendingMessages.clear();
+    this.pendingWaiters.clear();
+  }
+
+  /**
+   * Wait for the next pending message (or return immediately if already queued).
+   */
+  async waitForMessage(sessionId: string, timeoutMs: number): Promise<string | null> {
+    if (!sessionId) {
+      return null;
+    }
+    const existing = this.consumePending(sessionId);
+    if (existing) {
+      return existing;
+    }
+
+    return await new Promise<string | null>(resolve => {
+      let timeoutHandle: NodeJS.Timeout | null = null;
+
+      const finalize = (value: string | null) => {
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle);
+        }
+        resolve(value);
+      };
+
+      const waiters = this.pendingWaiters.get(sessionId) ?? new Set<(message: string) => void>();
+      const resolver = (message: string) => finalize(message);
+      waiters.add(resolver);
+      this.pendingWaiters.set(sessionId, waiters);
+
+      timeoutHandle = setTimeout(
+        () => {
+          const activeWaiters = this.pendingWaiters.get(sessionId);
+          if (activeWaiters) {
+            activeWaiters.delete(resolver);
+            if (activeWaiters.size === 0) {
+              this.pendingWaiters.delete(sessionId);
+            }
+          }
+          finalize(null);
+        },
+        Math.max(0, timeoutMs)
+      );
+    });
   }
 }

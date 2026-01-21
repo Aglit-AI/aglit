@@ -44,6 +44,13 @@ interface AvatarWindowState {
   dialogPanelWindow?: BrowserWindow | null; // Companion window for expanded dialogs (left side)
 }
 
+// Queued event for when overlay window is being recreated
+interface QueuedEvent {
+  eventType: string;
+  payload: unknown;
+  timestamp: number;
+}
+
 // Global state for all overlay windows
 interface SessionOverlayManagerState {
   windows: Map<string, AvatarWindowState>; // keyed by windowKey
@@ -51,6 +58,7 @@ interface SessionOverlayManagerState {
   nextWindowOffset: number; // offset for cascading new windows
   preloadedWindows: BrowserWindow[]; // pool of preloaded windows for instant opening
   preloadPromise: Promise<void> | null; // tracks preloading state
+  eventQueue: Map<string, QueuedEvent[]>; // queued events for sessions without active windows
 }
 
 const state: SessionOverlayManagerState = {
@@ -59,7 +67,11 @@ const state: SessionOverlayManagerState = {
   nextWindowOffset: 0,
   preloadedWindows: [],
   preloadPromise: null,
+  eventQueue: new Map(),
 };
+
+// How long to keep queued events (30 seconds) - if window doesn't show up, discard
+const EVENT_QUEUE_TTL_MS = 30000;
 
 // Target pool size - keep this many windows preloaded
 // Each window uses ~50MB. Set to 0 to disable preloading.
@@ -583,6 +595,19 @@ export async function enableSessionOverlay(
     avatarWindow.focus();
     state.focusedWindowKey = windowKey;
 
+    // Flush any queued events that arrived while window was being recreated
+    const newWindowState = state.windows.get(windowKey);
+    if (newWindowState) {
+      flushQueuedEventsToWindow(windowKey, newWindowState);
+      // Also check agentId queue in case events were queued by agent before session existed
+      if (agentId !== windowKey) {
+        const agentQueue = state.eventQueue.get(agentId);
+        if (agentQueue && agentQueue.length > 0) {
+          flushQueuedEventsToWindow(agentId, newWindowState);
+        }
+      }
+    }
+
     console.log(
       `[SessionOverlay] Window created: ${windowKey} (sessionId: ${sessionId ?? 'pending'})`
     );
@@ -642,6 +667,23 @@ export function updateOverlaySession(agentId: string, sessionId: string): { succ
   }
 
   windowState.window.webContents.send('session-overlay:session-updated', { sessionId });
+
+  // Flush any queued events for this session that arrived before window was assigned
+  flushQueuedEventsToWindow(newKey, windowState);
+  // Also check events queued by agentId
+  if (agentId !== newKey) {
+    const agentQueue = state.eventQueue.get(agentId);
+    if (agentQueue && agentQueue.length > 0) {
+      flushQueuedEventsToWindow(agentId, windowState);
+    }
+  }
+  // And events queued by sessionId directly
+  if (sessionId !== newKey) {
+    const sessionQueue = state.eventQueue.get(sessionId);
+    if (sessionQueue && sessionQueue.length > 0) {
+      flushQueuedEventsToWindow(sessionId, windowState);
+    }
+  }
 
   console.log(`[SessionOverlay] Session updated: ${pendingKey} -> ${newKey}`);
   return { success: true };
@@ -1270,6 +1312,74 @@ export function closeDialogPanel(sessionIdOrKey: string): { success: boolean } {
 }
 
 /**
+ * Queue an event for later delivery when window becomes available.
+ * Critical events (like paused_action_created) are queued to prevent loss
+ * during window recreation.
+ */
+function queueEventForSession(sessionIdOrKey: string, eventType: string, payload: unknown): void {
+  // Only queue critical events that need approval dialog
+  const criticalEvents = ['paused_action_created', 'paused_action_resolved'];
+  if (!criticalEvents.includes(eventType)) {
+    return;
+  }
+
+  let queue = state.eventQueue.get(sessionIdOrKey);
+  if (!queue) {
+    queue = [];
+    state.eventQueue.set(sessionIdOrKey, queue);
+  }
+
+  queue.push({
+    eventType,
+    payload,
+    timestamp: Date.now(),
+  });
+
+  console.log(
+    `[SessionOverlay] Queued ${eventType} for ${sessionIdOrKey} (queue size: ${queue.length})`
+  );
+}
+
+/**
+ * Flush queued events to the window, removing expired events.
+ */
+function flushQueuedEventsToWindow(windowKey: string, windowState: AvatarWindowState): void {
+  // Try both windowKey and sessionId as queue keys
+  const keysToCheck = [windowKey];
+  if (windowState.sessionId && windowState.sessionId !== windowKey) {
+    keysToCheck.push(windowState.sessionId);
+  }
+
+  const now = Date.now();
+
+  for (const key of keysToCheck) {
+    const queue = state.eventQueue.get(key);
+    if (!queue || queue.length === 0) continue;
+
+    // Filter expired events and deliver valid ones
+    const validEvents = queue.filter(e => now - e.timestamp < EVENT_QUEUE_TTL_MS);
+    const expiredCount = queue.length - validEvents.length;
+
+    if (expiredCount > 0) {
+      console.log(`[SessionOverlay] Discarded ${expiredCount} expired events for ${key}`);
+    }
+
+    if (validEvents.length > 0) {
+      console.log(`[SessionOverlay] Flushing ${validEvents.length} queued events to ${windowKey}`);
+      for (const event of validEvents) {
+        windowState.window.webContents.send('session-overlay:session-event', {
+          type: event.eventType,
+          payload: event.payload,
+        });
+      }
+    }
+
+    // Clear the queue
+    state.eventQueue.delete(key);
+  }
+}
+
+/**
  * Forward a session event to the appropriate overlay window
  */
 export function forwardSessionEventToOverlay(
@@ -1279,6 +1389,8 @@ export function forwardSessionEventToOverlay(
 ): void {
   const windowState = findWindowState(sessionIdOrKey);
   if (!windowState || windowState.window.isDestroyed()) {
+    // Queue critical events for when window is recreated
+    queueEventForSession(sessionIdOrKey, eventType, payload);
     return;
   }
 
@@ -1311,6 +1423,8 @@ export function forwardSessionEventByAgentId(
   }
 
   if (!windowState || windowState.window.isDestroyed()) {
+    // Queue critical events for when window is recreated
+    queueEventForSession(agentId, eventType, payload);
     return;
   }
 
@@ -2287,4 +2401,16 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
 
   // Start preloading immediately for fast first open
   void preloadOverlayWindow();
+}
+
+export function broadcastOverlayFocusState(focused: boolean): void {
+  if (!focused) {
+    state.focusedWindowKey = null;
+  }
+  for (const windowState of state.windows.values()) {
+    if (windowState.window.isDestroyed()) {
+      continue;
+    }
+    windowState.window.webContents.send('session-overlay:focus', { focused });
+  }
 }
