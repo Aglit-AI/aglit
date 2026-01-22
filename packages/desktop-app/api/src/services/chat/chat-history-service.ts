@@ -323,6 +323,8 @@ export class ChatHistoryService {
     if (!conversation && fs.existsSync(sessionPath)) {
       const agentName = await this.loadAgentName(sessionPath, agentId);
       const extractedInfo = await this.extractLLMInfo(sessionPath);
+      const hiddenUntilUserMessage = extractedInfo.hiddenUntilUserMessage === true;
+      const awaitingUserMessage = extractedInfo.awaitingUserMessage === true;
       return {
         id: sessionId,
         agentId,
@@ -339,6 +341,11 @@ export class ChatHistoryService {
           hasError: false,
           providerSettings: extractedInfo.providerSettings,
           hasPendingApproval: false,
+          ...(extractedInfo.lastDialogContent
+            ? { lastDialogContent: extractedInfo.lastDialogContent }
+            : {}),
+          ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
+          ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
         },
       };
     }
@@ -615,12 +622,12 @@ export class ChatHistoryService {
 
     // Always load messages for title generation, even if not requested
     const t2 = Date.now();
-    const allMessages = await this.loadConversationMessages(sessionPath, []);
+    let allMessages = await this.loadConversationMessages(sessionPath, []);
     const msgTime = Date.now() - t2;
 
     // Load tool executions FIRST so emptiness check sees them
     const t3 = Date.now();
-    const allToolExecutions = await this.loadToolExecutions(sessionPath);
+    let allToolExecutions = await this.loadToolExecutions(sessionPath);
     const toolTime = Date.now() - t3;
 
     const totalTime = Date.now() - startTime;
@@ -640,8 +647,32 @@ export class ChatHistoryService {
     }
 
     const hasUserMessages = allMessages.some(message => message.role === 'user');
-    if (extractedInfo.hiddenUntilUserMessage && !hasUserMessages) {
+    const shouldHideUntilUserMessage = extractedInfo.hiddenUntilUserMessage && !hasUserMessages;
+    if (shouldHideUntilUserMessage && !options.includeMessages && !options.includeToolExecutions) {
       return null;
+    }
+
+    const firstUserTimestamp = hasUserMessages
+      ? Math.min(
+          ...allMessages
+            .filter(message => message.role === 'user')
+            .map(message => message.timestamp.getTime())
+        )
+      : null;
+
+    if (firstUserTimestamp !== null && Number.isFinite(firstUserTimestamp)) {
+      allMessages = allMessages.map(message => {
+        if (message.role !== 'user' && message.timestamp.getTime() < firstUserTimestamp) {
+          return { ...message, hidden: true };
+        }
+        return message;
+      });
+      allToolExecutions = allToolExecutions.map(execution => {
+        if (execution.timestamp.getTime() < firstUserTimestamp) {
+          return { ...execution, hiddenFromConversation: true };
+        }
+        return execution;
+      });
     }
 
     // Filter out sessions that only have UI-initiated tool calls (e.g., p1_todo view on chat open)
@@ -654,7 +685,8 @@ export class ChatHistoryService {
       return null;
     }
 
-    const toolExecutions = options.includeToolExecutions ? allToolExecutions : [];
+    const toolExecutions =
+      options.includeToolExecutions && !shouldHideUntilUserMessage ? allToolExecutions : [];
 
     // Always check allToolExecutions for paused action, even when not including full tool data
     // This ensures status is accurate for summary views that don't need full tool execution details
@@ -698,7 +730,7 @@ export class ChatHistoryService {
     }
 
     // Use messages based on options
-    let messages = options.includeMessages ? allMessages : [];
+    let messages = options.includeMessages && !shouldHideUntilUserMessage ? allMessages : [];
 
     // Treat both "unknown" and explicit MCP providers as external MCP
     const providerKey = providerSettings?.chatProvider
@@ -791,10 +823,14 @@ ${toolsList}
       ...(voiceMode !== undefined ? { voiceMode } : {}),
       ...(sceneState ? { sceneState } : {}),
       ...(lastDialogContent ? { lastDialogContent } : {}),
+      ...(extractedInfo.hiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
+      ...(extractedInfo.awaitingUserMessage ? { awaitingUserMessage: true } : {}),
     };
 
     const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
-    const finalizationMetadata = this.extractFinalizationMetadata(messages);
+    const finalizationMetadata = this.extractFinalizationMetadata(
+      shouldHideUntilUserMessage ? allMessages : messages
+    );
 
     const conversation: SessionConversation = {
       id: sessionId,
@@ -1201,6 +1237,9 @@ ${toolsList}
               ? { metadata: preservedMetadata }
               : {}),
           };
+          if (entry.hidden === true) {
+            message.hidden = true;
+          }
           if (attachments.length > 0) {
             message.attachments = attachments;
           }
@@ -2541,11 +2580,10 @@ export async function updateSessionDialogContent(
       config.createdAt = new Date().toISOString();
     }
 
-    if (config.awaitingUserMessage || config.hiddenUntilUserMessage) {
-      config.awaitingUserMessage = false;
-      config.hiddenUntilUserMessage = false;
-      config.context = null;
-    }
+    // Note: Don't clear awaitingUserMessage/hiddenUntilUserMessage here.
+    // Those flags are managed by consumePrewarmMessage (when user sends message)
+    // and updateSessionPrewarmState. Clearing them here would break prewarm
+    // because this function is called when the greeting is first spoken.
 
     config.lastDialogContent = content;
     config.updatedAt = new Date().toISOString();

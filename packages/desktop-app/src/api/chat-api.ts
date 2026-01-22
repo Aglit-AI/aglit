@@ -91,6 +91,7 @@ import {
   getPublicChatApiKey,
   getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
+  getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
@@ -286,7 +287,7 @@ const buildUrlForContext = (context: ChatContext, path: string): string => {
 
 const parseResponsePayload = async (
   response: Response,
-  remoteSessionId: string | null,
+  shouldDecryptRemote: boolean,
   publicAuthSessionId: string | null
 ): Promise<any> => {
   const contentType = response.headers.get('content-type') ?? '';
@@ -308,7 +309,7 @@ const parseResponsePayload = async (
     throw new Error('Invalid JSON response received from server');
   }
 
-  if (remoteSessionId && isEncryptedEnvelope(parsed)) {
+  if (shouldDecryptRemote && isEncryptedEnvelope(parsed)) {
     try {
       return await decryptPayload(parsed as EncryptedPayloadEnvelope);
     } catch (decryptError) {
@@ -364,6 +365,13 @@ const buildHeaders = async (
     }
   }
 
+  if (context === 'user-remote') {
+    const clientInstanceId = getRemoteSessionClientId();
+    if (clientInstanceId) {
+      headers['X-Aglit-Client-Instance'] = clientInstanceId;
+    }
+  }
+
   // Add public chat API key
   if (context === 'public-remote') {
     const authSessionId = getPublicChatAuthSessionId();
@@ -399,27 +407,23 @@ const buildHeaders = async (
     }
   }
 
-  if (context !== 'public-remote') {
+  if (context === 'user-remote') {
     // Add request signing for ALL requests when 2FA is enabled
     // This protects both read (GET) and write (POST/PUT/DELETE) operations
-    const remoteSessionId = getRemoteSessionId();
-
-    if (remoteSessionId) {
-      try {
-        // Use {} for empty body to match Express's json() middleware behavior
-        // Express sets req.body = {} when no body is provided, so we must sign {}
-        const signingHeaders = await getSigningHeaders(body ?? {});
-        if (signingHeaders) {
-          headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-          headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-        } else {
-          console.warn(
-            `[ChatAPI] No signing key found for session ${remoteSessionId.slice(0, 8)}... (path=${_path})`
-          );
-        }
-      } catch (err) {
-        console.warn('[ChatAPI] Failed to sign request:', err);
+    try {
+      // Use {} for empty body to match Express's json() middleware behavior
+      // Express sets req.body = {} when no body is provided, so we must sign {}
+      const signingHeaders = await getSigningHeaders(body ?? {});
+      if (signingHeaders) {
+        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+      } else {
+        console.warn('[ChatAPI] No signing key found for device (user-remote request)', {
+          path: _path,
+        });
       }
+    } catch (err) {
+      console.warn('[ChatAPI] Failed to sign request:', err);
     }
   }
 
@@ -507,7 +511,11 @@ const makeRequest = async <T>(
     setDesktopDirectUrl(proxiedOrigin);
   }
 
-  const parsedBody = await parseResponsePayload(response, remoteSessionId, publicAuthSessionId);
+  const parsedBody = await parseResponsePayload(
+    response,
+    context === 'user-remote',
+    publicAuthSessionId
+  );
 
   if (!response.ok) {
     let errorMessage =
@@ -1191,7 +1199,8 @@ export class ChatAPI {
     }
 
     const resolvedSessionId =
-      sessionId ?? (params?.sessionId && typeof params.sessionId === 'string' ? params.sessionId : undefined);
+      sessionId ??
+      (params?.sessionId && typeof params.sessionId === 'string' ? params.sessionId : undefined);
 
     return makeRequest<T>(this.context, method ?? 'GET', path, body, {
       sessionId: resolvedSessionId,

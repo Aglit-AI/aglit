@@ -890,7 +890,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     const { provider, model, context } = req.body ?? {};
     const result = await initializeAgentSession(
       { agentId: agentId.trim(), provider, model, context },
-      { agentManagementService, systemSettingsService, storageManager, warmSessionManager }
+      {
+        agentManagementService,
+        systemSettingsService,
+        storageManager,
+        warmSessionManager,
+        pendingUserMessageService,
+      }
     );
     res.status(result.status).json(result.body);
   };

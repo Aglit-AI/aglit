@@ -70,6 +70,7 @@ import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-t
 import { inferMimeTypeFromPath, normalizeInputPath } from '../../file/file-tool-service';
 import {
   updateSessionAgentMode,
+  updateSessionPrewarmState,
   updateSessionProviderSettings,
   updateSessionVoiceMode,
 } from '../../../../chat/chat-history-service';
@@ -78,6 +79,7 @@ import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
 import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
 import { resolveVoiceAndLanguage, synthesizeToFile } from './kokoro-bridge';
+import { ChatHistoryService } from '../../../../chat/chat-history-service';
 
 /**
  * Unified tool for chat management
@@ -191,10 +193,42 @@ export class ChatTool extends ChatInvocationTool {
     if (!sessionId) {
       return this.createErrorResult('session_id is required for queue_message action.');
     }
+    const agentId = this.resolveAgentId(undefined, context);
 
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
       pendingMessageService.queue(sessionId, message);
+      console.log(`⏱️ [ChatTool] Queued user message for ${sessionId} (${message.length} chars)`);
+      if (agentId) {
+        try {
+          const sessionPath = path.join(
+            PathManager.getUserDataPath(),
+            'agents',
+            agentId,
+            'sessions',
+            sessionId
+          );
+          await updateSessionPrewarmState(sessionPath, {
+            hiddenUntilUserMessage: false,
+            awaitingUserMessage: false,
+            context: null,
+          });
+        } catch (updateError) {
+          console.warn('⚠️ [ChatTool] Failed to update prewarm state:', updateError);
+        }
+      }
+      try {
+        const chatHistoryService = container.resolve(ChatHistoryService);
+        await chatHistoryService.logUserMessage(sessionId, context?.agentId ?? 'unknown', {
+          content: message,
+          timestamp: new Date(),
+          metadata: {
+            source: 'queued_user_message',
+          },
+        });
+      } catch (logError) {
+        console.warn('⚠️ [ChatTool] Failed to log queued user message:', logError);
+      }
 
       return {
         content: [
@@ -1679,9 +1713,7 @@ export class ChatTool extends ChatInvocationTool {
     try {
       setSessionAutoApproveTools(sessionId, true);
       await updateSessionAgentMode(sessionPath, { autoApproveTools: true });
-      console.log(
-        `[ChatTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`
-      );
+      console.log(`[ChatTool] Autopilot enabled (autoApproveTools=true) for session ${sessionId}`);
     } catch (error) {
       console.warn('[ChatTool] Failed to enable autopilot for session:', error);
     }

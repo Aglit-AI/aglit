@@ -55,12 +55,36 @@ export const useSessionConversationStore = create<SessionConversationState>()(
       set(state => {
         const existing = state.conversations[sessionId];
 
-        // Preserve any queued messages that haven't been sent yet
-        // These are client-side only and would be lost on server updates
-        const queuedMessages = existing?.messages?.filter(msg => msg.status === 'queued') ?? [];
+        const nextMessages = conversation.messages ?? [];
+        const existingMessages = existing?.messages ?? [];
 
-        if (queuedMessages.length === 0) {
-          // No queued messages to preserve, just replace
+        const existingSignatures = new Set<string>();
+        const existingClientIds = new Set<string>();
+        nextMessages.forEach(message => {
+          const content = typeof message.content === 'string' ? message.content.trim() : '';
+          existingSignatures.add(`${message.role}:${content}`);
+          if (message.clientMessageId) {
+            existingClientIds.add(message.clientMessageId);
+          }
+        });
+
+        // Preserve queued messages and optimistic user messages not yet in server payload.
+        const preservedMessages = existingMessages.filter(message => {
+          if (message.status === 'queued') {
+            return true;
+          }
+          if (message.role !== 'user' || !message.clientMessageId) {
+            return false;
+          }
+          if (existingClientIds.has(message.clientMessageId)) {
+            return false;
+          }
+          const content = typeof message.content === 'string' ? message.content.trim() : '';
+          const signature = `${message.role}:${content}`;
+          return !existingSignatures.has(signature);
+        });
+
+        if (preservedMessages.length === 0) {
           return {
             conversations: {
               ...state.conversations,
@@ -69,13 +93,16 @@ export const useSessionConversationStore = create<SessionConversationState>()(
           };
         }
 
-        // Merge: new conversation messages + preserved queued messages at the end
+        const mergedMessages = [...nextMessages, ...preservedMessages].sort(
+          (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+        );
+
         return {
           conversations: {
             ...state.conversations,
             [sessionId]: {
               ...conversation,
-              messages: [...(conversation.messages ?? []), ...queuedMessages],
+              messages: mergedMessages,
             },
           },
         };

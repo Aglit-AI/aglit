@@ -12,8 +12,18 @@ import Security
 @objc(SharedKeychainModule)
 class SharedKeychainModule: NSObject {
 
-    private static let appGroupId = "group.ai.aglit.mobile"
+    private static let keychainAccessGroupSuffix = "group.ai.aglit.mobile"
     private static let encryptionKeyService = "ai.aglit.mobile.encryptionPrivateKey"
+
+    private static func resolveKeychainAccessGroup() -> String {
+        guard let prefix = Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String,
+              !prefix.isEmpty else {
+            return keychainAccessGroupSuffix
+        }
+
+        let normalizedPrefix = prefix.hasSuffix(".") ? prefix : "\(prefix)."
+        return "\(normalizedPrefix)\(keychainAccessGroupSuffix)"
+    }
 
     /// Store the encryption private key in the shared keychain
     @objc
@@ -23,11 +33,13 @@ class SharedKeychainModule: NSObject {
             return
         }
 
+        let accessGroup = SharedKeychainModule.resolveKeychainAccessGroup()
+
         // Delete existing key first
         let deleteQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: SharedKeychainModule.encryptionKeyService,
-            kSecAttrAccessGroup as String: SharedKeychainModule.appGroupId
+            kSecAttrAccessGroup as String: accessGroup
         ]
         SecItemDelete(deleteQuery as CFDictionary)
 
@@ -35,7 +47,7 @@ class SharedKeychainModule: NSObject {
         let addQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: SharedKeychainModule.encryptionKeyService,
-            kSecAttrAccessGroup as String: SharedKeychainModule.appGroupId,
+            kSecAttrAccessGroup as String: accessGroup,
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
@@ -54,10 +66,11 @@ class SharedKeychainModule: NSObject {
     /// Retrieve the encryption private key from the shared keychain
     @objc
     func getEncryptionKey(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        let accessGroup = SharedKeychainModule.resolveKeychainAccessGroup()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: SharedKeychainModule.encryptionKeyService,
-            kSecAttrAccessGroup as String: SharedKeychainModule.appGroupId,
+            kSecAttrAccessGroup as String: accessGroup,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -80,10 +93,11 @@ class SharedKeychainModule: NSObject {
     /// Delete the encryption private key from the shared keychain
     @objc
     func deleteEncryptionKey(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        let accessGroup = SharedKeychainModule.resolveKeychainAccessGroup()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: SharedKeychainModule.encryptionKeyService,
-            kSecAttrAccessGroup as String: SharedKeychainModule.appGroupId
+            kSecAttrAccessGroup as String: accessGroup
         ]
 
         let status = SecItemDelete(query as CFDictionary)
@@ -100,10 +114,11 @@ class SharedKeychainModule: NSObject {
     /// Check if encryption key exists in shared keychain
     @objc
     func hasEncryptionKey(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        let accessGroup = SharedKeychainModule.resolveKeychainAccessGroup()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: SharedKeychainModule.encryptionKeyService,
-            kSecAttrAccessGroup as String: SharedKeychainModule.appGroupId,
+            kSecAttrAccessGroup as String: accessGroup,
             kSecReturnData as String: false
         ]
 

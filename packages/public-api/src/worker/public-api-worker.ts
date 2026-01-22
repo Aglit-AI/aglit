@@ -16,10 +16,11 @@ import storeApp from './agent-store-worker';
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
 import { applyRemoteChatRoutes, type RemoteChatVariables } from './remote-chat-proxy-worker';
+import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import { createRequestObservabilityMiddleware } from './middleware/request-observability';
 
-interface Env extends DatadogMetricsEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
   SUBDOMAIN_REGISTRY: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;

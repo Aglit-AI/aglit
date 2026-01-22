@@ -775,34 +775,40 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!pendingUserMessageService) {
           return false;
         }
-        const sessionPath = storageManager.getFullFilePath(
-          ['agents', agentId, 'sessions', targetSessionId],
-          { ensureParent: false }
-        );
-        const configPath = path.join(sessionPath, 'session-config.json');
-        let awaitingUserMessage = false;
+        const delivered = pendingUserMessageService.tryDeliverToWaiter(targetSessionId, userQuery);
+        if (delivered) {
+          const sessionPath = storageManager.getFullFilePath(
+            ['agents', agentId, 'sessions', targetSessionId],
+            { ensureParent: false }
+          );
+          await updateSessionPrewarmState(sessionPath, {
+            hiddenUntilUserMessage: false,
+            awaitingUserMessage: false,
+            context: null,
+          });
+          return true;
+        }
+
+        // No active waiter - clear any stale disk state for observability.
         try {
+          const sessionPath = storageManager.getFullFilePath(
+            ['agents', agentId, 'sessions', targetSessionId],
+            { ensureParent: false }
+          );
+          const configPath = path.join(sessionPath, 'session-config.json');
           if (fs.existsSync(configPath)) {
             const rawConfig = fs.readFileSync(configPath, 'utf-8');
             const parsedConfig = JSON.parse(rawConfig) as { awaitingUserMessage?: boolean };
-            awaitingUserMessage = parsedConfig.awaitingUserMessage === true;
+            if (parsedConfig.awaitingUserMessage === true) {
+              console.log(`🧹 [Prewarm] Clearing stale awaitingUserMessage for ${targetSessionId}`);
+              await updateSessionPrewarmState(sessionPath, { awaitingUserMessage: false });
+            }
           }
         } catch {
-          awaitingUserMessage = false;
+          // Ignore cleanup errors
         }
 
-        if (!awaitingUserMessage) {
-          return false;
-        }
-
-        pendingUserMessageService.queue(targetSessionId, userQuery);
-
-        await updateSessionPrewarmState(sessionPath, {
-          hiddenUntilUserMessage: false,
-          awaitingUserMessage: false,
-          context: null,
-        });
-        return true;
+        return false;
       };
 
       const queuedMessageId =
@@ -854,75 +860,46 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           // We must verify the session is BOTH awaiting a message AND actively running.
           const wasConsumedByPrewarm = await consumePrewarmMessage(sessionId, query);
           if (wasConsumedByPrewarm) {
-            // Message was queued to a prewarmed session. Check if the session is active.
-            // Wait briefly and retry to give the prewarm session time to register.
-            const MAX_ACTIVE_CHECK_RETRIES = 5;
-            const ACTIVE_CHECK_DELAY_MS = 100;
-            let foundActiveSession = false;
-
-            for (let attempt = 0; attempt < MAX_ACTIVE_CHECK_RETRIES; attempt++) {
-              const activeInvocations = getActiveProviderInvocations();
-              const existingSession = activeInvocations.find(
-                inv => inv.sessionId === sessionId && inv.status === 'active'
-              );
-              if (existingSession) {
-                foundActiveSession = true;
-                break;
-              }
-              if (attempt < MAX_ACTIVE_CHECK_RETRIES - 1) {
-                await new Promise(resolve => setTimeout(resolve, ACTIVE_CHECK_DELAY_MS));
-              }
-            }
-
-            if (foundActiveSession) {
-              // Session is active - log user message and redirect to reconnection.
-              if (!suppressUserMessageLog) {
-                const prewarmSessionPath = storageManager.getFullFilePath([
-                  'agents',
-                  agentId,
-                  'sessions',
-                  sessionId,
-                ]);
-                const conversationLogPath = path.join(prewarmSessionPath, 'conversation.jsonl');
-                const userLogEntry = {
-                  role: 'user',
-                  content: query,
-                  timestamp: new Date().toISOString(),
-                  metadata: {
-                    mode: 'prewarm-resume',
-                  },
-                };
-                try {
-                  fs.appendFileSync(
-                    conversationLogPath,
-                    JSON.stringify(userLogEntry) + '\n',
-                    'utf-8'
-                  );
-                  verboseLog(
-                    '📝 [ProviderInvocationRouter] Logged user message for prewarmed session'
-                  );
-                } catch (logError) {
-                  console.warn(
-                    '⚠️ [ProviderInvocationRouter] Failed to log user message for prewarm:',
-                    logError
-                  );
-                }
-              }
-
-              verboseLog(
-                `✅ [ProviderInvocationRouter] Prewarmed session ${sessionId} is active, redirecting to reconnect`
-              );
-              if (await handleReconnection({ req, res, sessionId, agentId })) {
-                return;
+            // Message delivered to active waiter - log and reconnect to stream.
+            if (!suppressUserMessageLog) {
+              const prewarmSessionPath = storageManager.getFullFilePath([
+                'agents',
+                agentId,
+                'sessions',
+                sessionId,
+              ]);
+              const conversationLogPath = path.join(prewarmSessionPath, 'conversation.jsonl');
+              const userLogEntry = {
+                role: 'user',
+                content: query,
+                timestamp: new Date().toISOString(),
+                metadata: {
+                  mode: 'prewarm-resume',
+                },
+              };
+              try {
+                fs.appendFileSync(
+                  conversationLogPath,
+                  JSON.stringify(userLogEntry) + '\n',
+                  'utf-8'
+                );
+                verboseLog(
+                  '📝 [ProviderInvocationRouter] Logged user message for prewarmed session'
+                );
+              } catch (logError) {
+                console.warn(
+                  '⚠️ [ProviderInvocationRouter] Failed to log user message for prewarm:',
+                  logError
+                );
               }
             }
 
-            // Session is not active (prewarm may have failed or server restarted).
-            // Clear the pending message and continue with a new invocation.
-            pendingUserMessageService.clear(sessionId);
             verboseLog(
-              `⚠️ [ProviderInvocationRouter] Prewarmed session ${sessionId} not active, continuing with new invocation`
+              `✅ [ProviderInvocationRouter] Prewarmed session ${sessionId} received message, reconnecting`
             );
+            if (await handleReconnection({ req, res, sessionId, agentId })) {
+              return;
+            }
           }
         } catch (error) {
           console.warn('⚠️ [ProviderInvocationRouter] Failed to consume prewarm message:', error);
@@ -1355,10 +1332,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // PREWARM: Use minimal system prompt for fast greeting
         const userName = userInfo?.firstName || 'there';
         systemPromptForSession = `You are ${agentConfig?.name || 'Lucas'}, an AI assistant.
-Your task is simple: speak the exact greeting provided using p1_avatar speak action, then finalize the session.
+Your task is simple: call p1_system with action: "finalize" in THIS FIRST TURN.
+Set finalMessage to the greeting provided in the prompt (this will be spoken automatically by the client).
 Use \${knowledge:firstName || '${userName}'} for the user's name in the greeting.
-After speaking, call p1_system finalize with the greeting as finalMessage and any provided followUpSuggestions.
-IMPORTANT: Only use p1_avatar (speak action) and p1_system (finalize action). No other tools.`;
+Include any provided followUpSuggestions in the finalize call.
+Do not wait for any user message. Do not do any other work. Do not call any other tools.
+IMPORTANT: Only use p1_system with action "finalize". No other tools.
+Example finalize call:
+{"action":"finalize","finalMessage":"<greeting>","followUpSuggestions":["..."]}`;
         verboseLog('🚀 [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {
         systemPromptForSession = agentConfig
@@ -1396,7 +1377,7 @@ IMPORTANT: Only use p1_avatar (speak action) and p1_system (finalize action). No
           }
 
           // PREWARM: Use only essential tools for greeting
-          const PREWARM_TOOL_IDS = ['p1_avatar', 'p1_system'];
+          const PREWARM_TOOL_IDS = ['p1_system'];
           const snapshotToolIds =
             prewarm === true
               ? PREWARM_TOOL_IDS
@@ -1674,9 +1655,34 @@ IMPORTANT: Only use p1_avatar (speak action) and p1_system (finalize action). No
           console.log(`📝 [ProviderInvocationRouter] res.writableEnded: ${res.writableEnded}`);
         }
 
+        const payload: Record<string, unknown> = Object.prototype.hasOwnProperty.call(
+          event,
+          '__serverTiming'
+        )
+          ? event
+          : {
+              ...event,
+              __serverTiming: {
+                emittedAt: Date.now(),
+                ...(() => {
+                  const rawTimestamp = event?.timestamp;
+                  if (typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp)) {
+                    return { sourceTimestamp: rawTimestamp };
+                  }
+                  if (typeof rawTimestamp === 'string') {
+                    const parsed = Date.parse(rawTimestamp);
+                    if (Number.isFinite(parsed)) {
+                      return { sourceTimestamp: parsed };
+                    }
+                  }
+                  return {};
+                })(),
+              },
+            };
+
         try {
           if (!res.writableEnded) {
-            res.write(`data: ${JSON.stringify(event)}\n\n`);
+            res.write(`data: ${JSON.stringify(payload)}\n\n`);
             if (eventType === 'session_stop') {
               console.log(
                 `✅ [ProviderInvocationRouter] Wrote session_stop to primary SSE response`
@@ -1693,7 +1699,7 @@ IMPORTANT: Only use p1_avatar (speak action) and p1_system (finalize action). No
 
         // Broadcast to any additional subscribers
         try {
-          broadcastToSubscribers(registryStreamId, event);
+          broadcastToSubscribers(registryStreamId, payload);
         } catch (broadcastError) {
           console.warn(
             '⚠️ [ProviderInvocationRouter] Failed to broadcast SSE event:',
@@ -2285,15 +2291,20 @@ IMPORTANT: Only use p1_avatar (speak action) and p1_system (finalize action). No
                 );
               }
 
-              const deltaStop =
+              const stopReason =
                 typeof event === 'object' &&
                 event !== null &&
                 event.type === 'message_delta' &&
                 event.delta &&
                 typeof event.delta === 'object' &&
-                event.delta.stop_reason === 'end_turn';
+                typeof event.delta.stop_reason === 'string'
+                  ? event.delta.stop_reason
+                  : null;
+              const shouldEmitMessageEnd =
+                (typeof stopReason === 'string' && stopReason.length > 0) ||
+                event?.type === 'message_stop';
 
-              if (deltaStop) {
+              if (shouldEmitMessageEnd) {
                 safeWrite({
                   type: 'message_stream_end',
                   timestamp: new Date(),

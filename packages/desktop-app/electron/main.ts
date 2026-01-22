@@ -2789,6 +2789,11 @@ const isMCPOnly =
 // Separate API mode: API runs in a separate process with Vite HMR
 // Electron shell only handles native features (notifications, dialogs, Touch ID, etc.)
 const isSeparateAPI = process.env.AGLIT_SEPARATE_API === '1' && !isMCPOnly;
+if (isSeparateAPI && process.env.NODE_ENV !== 'production') {
+  // Avoid XPC helper auth issues in dev; use socket IPC directly.
+  process.env.AGLIT_SDK_BYPASS_XPC = '1';
+  process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = '1';
+}
 
 // Debug logging for mode detection
 console.log('🔍 [DEBUG] Mode detection:', {

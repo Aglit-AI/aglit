@@ -822,8 +822,11 @@ export class RemoteAccessService extends EventEmitter {
         return await this.getPrimaryUserId();
       }
       const userService = container.resolve('UserInformationService') as any;
-      const user = await userService.getCurrentUser();
-      return user?.id || (await this.getPrimaryUserId());
+      if (typeof userService?.getCurrentUser === 'function') {
+        const user = await userService.getCurrentUser();
+        return user?.id || (await this.getPrimaryUserId());
+      }
+      return await this.getPrimaryUserId();
     } catch {
       return null;
     }
@@ -5828,8 +5831,8 @@ export class RemoteAccessService extends EventEmitter {
 
     await this.ensureRemoteChatServer();
 
-    // Use the actual port the remote chat server is listening on, not the separate remote access server port
-    const remoteAccessPort = this.remoteChatServer?.port ?? this.getRemoteAccessServerPort();
+    // User remote access tunnels must target the Remote Access Server, not the remote chat server.
+    const remoteAccessPort = this.getRemoteAccessServerPort();
 
     this.log(`🔐 Enabling user remote access for user ${userId} on port ${remoteAccessPort}`);
 

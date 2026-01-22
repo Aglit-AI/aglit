@@ -16,7 +16,7 @@ import os.log
 private let logger = OSLog(subsystem: "ai.aglit.mobile.NotificationService", category: "RichNotification")
 
 // MARK: - Constants
-private let appGroupId = "group.ai.aglit.mobile"
+private let keychainAccessGroupSuffix = "group.ai.aglit.mobile"
 private let encryptionKeyKeychainKey = "ai.aglit.mobile.encryptionPrivateKey"
 
 class NotificationService: UNNotificationServiceExtension {
@@ -98,6 +98,16 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     // MARK: - E2E Decryption
+
+    private func resolveKeychainAccessGroup() -> String {
+        guard let prefix = Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String,
+              !prefix.isEmpty else {
+            return keychainAccessGroupSuffix
+        }
+
+        let normalizedPrefix = prefix.hasSuffix(".") ? prefix : "\(prefix)."
+        return "\(normalizedPrefix)\(keychainAccessGroupSuffix)"
+    }
 
     /// Decrypt the encrypted payload from the notification
     private func decryptPayload(from userInfo: [AnyHashable: Any]) -> [String: Any]? {
@@ -220,10 +230,11 @@ class NotificationService: UNNotificationServiceExtension {
 
     /// Get the device's encryption private key from the shared keychain
     private func getPrivateKeyFromKeychain() -> String? {
+        let accessGroup = resolveKeychainAccessGroup()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: encryptionKeyKeychainKey,
-            kSecAttrAccessGroup as String: appGroupId,
+            kSecAttrAccessGroup as String: accessGroup,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]

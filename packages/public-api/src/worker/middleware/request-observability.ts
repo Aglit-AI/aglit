@@ -1,4 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
+import type { DatadogLogsEnv } from '../../core/datadog-logs';
+import { sendDatadogLogs } from '../../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../../core/datadog-metrics';
 import { sendDatadogMetrics } from '../../core/datadog-metrics';
 
@@ -56,16 +58,17 @@ export const createRequestObservabilityMiddleware = (
   return async (c, next) => {
     const start = Date.now();
     let status = 200;
+    let caughtError: unknown = null;
     try {
       await next();
       status = c.res?.status ?? status;
     } catch (error) {
       status = c.res?.status ?? 500;
-      throw error;
-    } finally {
-      if (!shouldTrackMetrics(c.req.method)) {
-        return;
-      }
+      caughtError = error;
+    }
+
+    // Track observability after try/catch to avoid return in finally
+    if (shouldTrackMetrics(c.req.method)) {
       const durationMs = Date.now() - start;
       const route = getRouteLabel(c);
       const tags = buildMetricTags({
@@ -97,8 +100,23 @@ export const createRequestObservabilityMiddleware = (
         });
       }
 
-      const env = (c.env ?? {}) as DatadogMetricsEnv;
+      const env = (c.env ?? {}) as DatadogMetricsEnv & DatadogLogsEnv;
       const sendPromise = sendDatadogMetrics(env, metrics);
+      const logPromise =
+        status >= 500
+          ? sendDatadogLogs(env, [
+              {
+                message: `${logPrefix} ${c.req.method} ${route} ${status} ${durationMs}ms`,
+                level: 'error',
+                tags,
+                source: options.source,
+                attributes: {
+                  status,
+                  duration_ms: durationMs,
+                },
+              },
+            ])
+          : Promise.resolve();
       const executionCtx = (() => {
         try {
           return (c as { executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } })
@@ -109,11 +127,18 @@ export const createRequestObservabilityMiddleware = (
       })();
       if (executionCtx?.waitUntil) {
         executionCtx.waitUntil(sendPromise);
+        executionCtx.waitUntil(logPromise);
       } else {
         void sendPromise;
+        void logPromise;
       }
 
       console.log(`${logPrefix} ${c.req.method} ${route} ${status} ${durationMs}ms`);
+    }
+
+    // Re-throw if we caught an error
+    if (caughtError !== null) {
+      throw caughtError;
     }
   };
 };

@@ -10,6 +10,7 @@ set -e
 
 SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export TERM="${TERM:-xterm-256color}"
 
 # Ensure stale dev ports are cleared before boot
 kill_listening_port() {
@@ -166,5 +167,10 @@ echo ""
 echo "Use 'pnpm run dev:logs' to dump logs for LLM analysis"
 echo ""
 
-# Attach to the session
-tmux attach-session -t "$SESSION_NAME"
+# Attach to the session (skip if terminal can't clear)
+if tput clear >/dev/null 2>&1; then
+  tmux attach-session -t "$SESSION_NAME"
+else
+  echo "⚠️ Terminal does not support clear; tmux session started."
+  echo "Run: TERM=xterm-256color tmux attach -t $SESSION_NAME"
+fi

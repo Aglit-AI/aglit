@@ -552,22 +552,81 @@ async function registerDeviceWithBackend(
 }
 
 // Parse deep link URL to extract navigation target
-// Format: aglit-ai://session/{agentId}/{sessionId}
-type DeepLinkTarget = {
-  agentId: string;
-  sessionId: string;
-} | null;
+// Formats:
+// - aglit-ai://session/{agentId}/{sessionId}
+// - aglit-ai://voice?agentId={agentId}
+// - aglit-ai://chat?agentId={agentId}
+type DeepLinkTarget =
+  | {
+      type: 'session';
+      agentId: string;
+      sessionId: string;
+      mode?: ChatModeParam | null;
+    }
+  | {
+      type: 'start';
+      agentId?: string | null;
+      mode: ChatModeParam;
+    }
+  | null;
+
+const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://', 'aglit://'];
+const PRIMARY_DEEP_LINK_SCHEME = 'aglit-ai';
+const DEFAULT_VOICE_CHAT_MODE: ChatModeParam = 'voice';
+const DEFAULT_TEXT_CHAT_MODE: ChatModeParam = 'chat';
+
+const readQueryParam = (value: unknown): string | undefined => {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return typeof value[0] === 'string' ? value[0] : undefined;
+  }
+  return undefined;
+};
+
+const buildQuickLaunchUrl = (agentId: string, mode: ChatModeParam) => {
+  const params = new URLSearchParams();
+  if (agentId) {
+    params.set('agentId', agentId);
+  }
+  const host = mode === 'voice' || mode === 'speak' ? 'voice' : 'chat';
+  return `${PRIMARY_DEEP_LINK_SCHEME}://${host}?${params.toString()}`;
+};
 
 function parseDeepLink(url: string): DeepLinkTarget {
   try {
-    // Handle aglit-ai:// scheme
-    if (!url.startsWith('aglit-ai://')) {
+    // Handle aglit-ai:// or aglit:// scheme
+    if (!AGLIT_DEEP_LINK_PREFIXES.some(prefix => url.startsWith(prefix))) {
       return null;
     }
 
     // Use expo-linking's parse which works across RN environments
     const parsed = Linking.parse(url);
+    const queryParams = parsed.queryParams ?? {};
     const pathParts = (parsed.path || '').split('/').filter(Boolean);
+    const modeParam = readQueryParam(queryParams.mode);
+    const mode = isValidChatModeParam(modeParam) ? modeParam : null;
+
+    if (parsed.hostname === 'voice') {
+      const agentIdFromPath = pathParts[0];
+      const agentIdFromQuery = readQueryParam(queryParams.agentId);
+      return {
+        type: 'start',
+        agentId: agentIdFromPath || agentIdFromQuery || null,
+        mode: mode ?? DEFAULT_VOICE_CHAT_MODE,
+      };
+    }
+
+    if (parsed.hostname === 'chat' || parsed.hostname === 'text') {
+      const agentIdFromPath = pathParts[0];
+      const agentIdFromQuery = readQueryParam(queryParams.agentId);
+      return {
+        type: 'start',
+        agentId: agentIdFromPath || agentIdFromQuery || null,
+        mode: mode ?? DEFAULT_TEXT_CHAT_MODE,
+      };
+    }
 
     // In aglit-ai://session/agentId/sessionId, Linking.parse() treats:
     // - "session" as the hostname
@@ -581,8 +640,8 @@ function parseDeepLink(url: string): DeepLinkTarget {
     const agentId = pathParts[0];
     const sessionId = pathParts[1];
 
-    console.log('[DeepLink] Parsed:', { agentId, sessionId });
-    return { agentId, sessionId };
+    console.log('[DeepLink] Parsed:', { agentId, sessionId, mode });
+    return { type: 'session', agentId, sessionId, mode };
   } catch (error) {
     console.error('[DeepLink] Failed to parse URL:', error);
     return null;
@@ -1748,6 +1807,49 @@ export default function App(): React.JSX.Element {
     void setupPushNotifications();
   }, [hasSession, userEmail, accessTokenVersion]);
 
+  const resolveAgentTitle = useCallback(
+    (agentId?: string | null) => {
+      if (!agentId || agentId === ROOT_AGENT_ID) {
+        return ROOT_AGENT_NAME;
+      }
+      const agent = agents.find(item => item.id === agentId);
+      return agent?.name || 'Voice Chat';
+    },
+    [agents]
+  );
+
+  const openDeepLinkTarget = useCallback(
+    (target: Exclude<DeepLinkTarget, null>) => {
+      setShowNavDrawer(false);
+      setShowAccountDrawer(false);
+      if (target.type === 'session') {
+        setActiveChat({
+          agentId: target.agentId,
+          title: 'Session', // Will be updated by WebView
+          sessionId: target.sessionId,
+          mode: target.mode ?? undefined,
+        });
+        return;
+      }
+
+      const agentId = target.agentId || ROOT_AGENT_ID;
+      const requestedMode = target.mode;
+      const resolvedMode =
+        requestedMode === 'voice' ||
+        requestedMode === 'speak' ||
+        requestedMode === 'text' ||
+        requestedMode === 'chat'
+          ? requestedMode
+          : DEFAULT_TEXT_CHAT_MODE;
+      setActiveChat({
+        agentId,
+        title: resolveAgentTitle(agentId),
+        mode: resolvedMode,
+      });
+    },
+    [resolveAgentTitle]
+  );
+
   // Handle deep link navigation from push notifications or URL schemes
   const handleDeepLink = useCallback(
     (url: string | null) => {
@@ -1766,15 +1868,10 @@ export default function App(): React.JSX.Element {
         return;
       }
 
-      // Open the chat with the session
       console.log('[DeepLink] Opening chat:', target);
-      setActiveChat({
-        agentId: target.agentId,
-        title: 'Session', // Will be updated by WebView
-        sessionId: target.sessionId,
-      });
+      openDeepLinkTarget(target);
     },
-    [hasSession]
+    [hasSession, openDeepLinkTarget]
   );
 
   const decryptNotificationPayload = useCallback(async (payload: Record<string, unknown>) => {
@@ -1839,13 +1936,9 @@ export default function App(): React.JSX.Element {
       const target = pendingDeepLinkRef.current;
       pendingDeepLinkRef.current = null;
       console.log('[DeepLink] Processing pending deep link after session ready:', target);
-      setActiveChat({
-        agentId: target.agentId,
-        title: 'Session',
-        sessionId: target.sessionId,
-      });
+      openDeepLinkTarget(target);
     }
-  }, [hasSession]);
+  }, [hasSession, openDeepLinkTarget]);
 
   // Set up notification response and deep link listeners
   useEffect(() => {
@@ -2168,6 +2261,25 @@ export default function App(): React.JSX.Element {
   const visionModels = visionProvider
     ? (providerModels[visionProvider] || []).filter(m => m.supportsVision)
     : [];
+  const shortcutAgents = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ id: string; name: string }> = [];
+    list.push({ id: ROOT_AGENT_ID, name: ROOT_AGENT_NAME });
+    seen.add(ROOT_AGENT_ID);
+    agents.forEach(agent => {
+      if (seen.has(agent.id)) {
+        return;
+      }
+      list.push({ id: agent.id, name: agent.name || agent.id });
+      seen.add(agent.id);
+    });
+    return list;
+  }, [agents]);
+  const openShortcutUrl = useCallback((url: string) => {
+    void Linking.openURL(url).catch(error => {
+      console.warn('[Shortcuts] Failed to open URL:', url, error);
+    });
+  }, []);
 
   const renderAccountDrawer = () => {
     const isTabletDevice = isTablet();
@@ -2432,6 +2544,72 @@ export default function App(): React.JSX.Element {
                     </View>
                   )}
                 </View>
+              </View>
+
+              {/* Shortcuts Section */}
+              <View style={styles.providerSettingsSection}>
+                <View style={styles.providerSettingsHeader}>
+                  <MessageSquare size={16} color="#38bdf8" strokeWidth={2.2} />
+                  <Text style={styles.providerSettingsTitle}>Shortcuts</Text>
+                </View>
+                <Text style={styles.providerSettingsDescription}>
+                  Use these URLs in the iPhone Action Button or Shortcuts app to start a chat with
+                  an agent.
+                </Text>
+                {shortcutAgents.length === 0 ? (
+                  <Text style={styles.providerErrorText}>No agents available yet.</Text>
+                ) : (
+                  shortcutAgents.map(agent => {
+                    const voiceUrl = buildQuickLaunchUrl(agent.id, DEFAULT_VOICE_CHAT_MODE);
+                    const textUrl = buildQuickLaunchUrl(agent.id, DEFAULT_TEXT_CHAT_MODE);
+                    return (
+                      <View key={agent.id} style={styles.shortcutCard}>
+                        <Text style={styles.shortcutAgentName} numberOfLines={1}>
+                          {agent.name}
+                        </Text>
+                        <Text style={styles.shortcutAgentId} numberOfLines={1}>
+                          {agent.id}
+                        </Text>
+
+                        <View style={styles.shortcutLinkBlock}>
+                          <View style={styles.shortcutLinkRow}>
+                            <View style={styles.shortcutLinkLabel}>
+                              <VoiceBarsIcon size={14} color="#38bdf8" strokeWidth={2} />
+                              <Text style={styles.shortcutLinkLabelText}>Voice</Text>
+                            </View>
+                            <TouchableOpacity
+                              style={styles.shortcutOpenButton}
+                              onPress={() => openShortcutUrl(voiceUrl)}
+                            >
+                              <Text style={styles.shortcutOpenButtonText}>Open</Text>
+                            </TouchableOpacity>
+                          </View>
+                          <Text selectable style={styles.shortcutUrlText}>
+                            {voiceUrl}
+                          </Text>
+                        </View>
+
+                        <View style={styles.shortcutLinkBlock}>
+                          <View style={styles.shortcutLinkRow}>
+                            <View style={styles.shortcutLinkLabel}>
+                              <MessageSquare size={14} color="#38bdf8" strokeWidth={2} />
+                              <Text style={styles.shortcutLinkLabelText}>Text</Text>
+                            </View>
+                            <TouchableOpacity
+                              style={styles.shortcutOpenButton}
+                              onPress={() => openShortcutUrl(textUrl)}
+                            >
+                              <Text style={styles.shortcutOpenButtonText}>Open</Text>
+                            </TouchableOpacity>
+                          </View>
+                          <Text selectable style={styles.shortcutUrlText}>
+                            {textUrl}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })
+                )}
               </View>
 
               {/* Language Section */}
@@ -7975,6 +8153,59 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  shortcutCard: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.5)',
+    backgroundColor: 'rgba(2,6,23,0.45)',
+    gap: 6,
+  },
+  shortcutAgentName: {
+    color: '#f8fafc',
+    fontWeight: '600',
+    fontSize: 13,
+  },
+  shortcutAgentId: {
+    color: '#94a3b8',
+    fontSize: 11,
+  },
+  shortcutLinkBlock: {
+    marginTop: 6,
+    gap: 4,
+  },
+  shortcutLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  shortcutLinkLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  shortcutLinkLabelText: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  shortcutUrlText: {
+    color: '#e2e8f0',
+    fontSize: 12,
+  },
+  shortcutOpenButton: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.4)',
+    backgroundColor: 'rgba(56,189,248,0.12)',
+  },
+  shortcutOpenButtonText: {
+    color: '#38bdf8',
+    fontSize: 11,
+    fontWeight: '600',
   },
   providerIcon: {
     width: 20,

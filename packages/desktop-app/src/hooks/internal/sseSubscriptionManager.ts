@@ -1,7 +1,7 @@
 import { ActiveSessionSnapshot } from '@aglit-ai/types';
 
 import { chatAPI } from '../../api/chat-api';
-import { clearRemoteSessionToken, getRemoteSessionId, setRemoteSessionId } from '../../config/api';
+import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
 import {
   decryptPayload,
   isEncryptedEnvelope,
@@ -475,16 +475,13 @@ class SSESubscriptionManager {
           throw new Error(`Failed to connect to active sessions stream: ${response.status}`);
         }
 
-        const remoteSessionId = getRemoteSessionId();
-
         // NOTE: We intentionally do NOT update the server encryption public key from SSE responses.
         // The key is only set during 2FA completion to avoid race conditions.
 
         if (!response.body) {
           throw new Error('Failed to connect to active sessions stream: missing body');
         }
-        const isEncryptedStream =
-          response.headers.get('x-aglit-encrypted') === '1' && !!remoteSessionId;
+        const isEncryptedStream = response.headers.get('x-aglit-encrypted') === '1';
 
         debugLog('✅ [SSEManager] Connected via HTTP SSE');
         this.isConnecting = false;
@@ -521,7 +518,7 @@ class SSESubscriptionManager {
 
             try {
               let event = JSON.parse(payload);
-              if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
+              if (isEncryptedStream && isEncryptedEnvelope(event)) {
                 try {
                   event = await decryptPayload(event as EncryptedPayloadEnvelope);
                 } catch (decryptError) {
@@ -602,7 +599,7 @@ class SSESubscriptionManager {
 
     const hasSessionSubscription = sessionEventsManager.isSubscribed(sessionId);
 
-    if (eventType === 'session_stop' || eventType === 'session_finalized') {
+    if (eventType === 'session_stop') {
       // Session ended - mark as ended and remove from active sessions
       if (session) {
         session.status = 'ended';
@@ -612,6 +609,22 @@ class SSESubscriptionManager {
         debugLog(`🏁 [SSEManager] Session ${sessionId} ended via global event`);
       }
       // Notify with immediate=true to bypass debounce for stop events
+      this.notifyListeners(true);
+    } else if (eventType === 'session_finalized') {
+      // Session finalized but kept alive for follow-ups (prewarm/continuous sessions)
+      if (session) {
+        session.messageStreamActive = false;
+        session.status = session.status ?? 'active';
+      }
+      this.notifyListeners(true);
+    } else if (eventType === 'session_paused') {
+      if (session) {
+        session.messageStreamActive = false;
+        session.status = session.status ?? 'active';
+      }
+      if (!hasSessionSubscription) {
+        sessionEventsManager.injectEvent(sessionId, event);
+      }
       this.notifyListeners(true);
     } else if (eventType === 'paused_action_created') {
       // Tool approval needed
@@ -822,6 +835,19 @@ class SSESubscriptionManager {
       }
     } else if (lastEvent.type === 'message_stream_end') {
       // Model finished generating (explicit end event from backend)
+      if (session.messageStreamActive) {
+        session.messageStreamActive = false;
+        this.notifyListeners();
+      }
+    } else if (
+      lastEvent.type === 'session_paused' &&
+      (lastEvent as { reason?: string }).reason === 'awaiting_user_message'
+    ) {
+      if (session.messageStreamActive) {
+        session.messageStreamActive = false;
+        this.notifyListeners();
+      }
+    } else if (lastEvent.type === 'session_finalized') {
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
         this.notifyListeners();

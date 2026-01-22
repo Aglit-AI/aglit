@@ -18,6 +18,7 @@
         "CFBundleURLTypes": [
           {
             "CFBundleURLSchemes": [
+              "aglit-ai",
               "aglit",
               "com.googleusercontent.apps.457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3"
             ]

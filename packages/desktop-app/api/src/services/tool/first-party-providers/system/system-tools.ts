@@ -36,7 +36,7 @@ import {
   toSessionPausedAction,
 } from '../../../agent/paused-tool-service';
 import { ApiKeyService } from '../../../auth/api-key-service';
-import { ChatHistoryService } from '../../../chat/chat-history-service';
+import { ChatHistoryService, updateSessionPrewarmState } from '../../../chat/chat-history-service';
 import {
   ChatOrchestratorService,
   clearFinalizedFlag,
@@ -350,7 +350,11 @@ export class SystemToolsProvider {
       // Note: speak action removed - use p1_avatar with action: speak instead
       // ────────────────────────────────────────────
       case 'p1_system': {
-        const action = args.action as string;
+        const action =
+          (args.action as string | undefined) ??
+          (typeof (args as { finalMessage?: unknown }).finalMessage === 'string'
+            ? 'finalize'
+            : undefined);
         switch (action) {
           case 'wait':
             return this.waitTool.execute(args, context);
@@ -1088,6 +1092,32 @@ export class SystemToolsProvider {
       }
 
       const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
+      const targetAgentId = (context?.agentId || 'unknown').toString();
+
+      const showPrewarmTranscript = process.env.AGLIT_SHOW_PREWARM_TRANSCRIPT === '1';
+      let hideFinalMessageInConversation = false;
+      if (context?.sessionId && targetAgentId !== 'unknown') {
+        try {
+          const sessionPath = path.join(
+            PathManager.getUserDataPath(),
+            'agents',
+            targetAgentId,
+            'sessions',
+            context.sessionId
+          );
+          const configPath = path.join(sessionPath, 'session-config.json');
+          if (fs.existsSync(configPath)) {
+            const rawConfig = fs.readFileSync(configPath, 'utf-8');
+            const parsedConfig = JSON.parse(rawConfig) as {
+              hiddenUntilUserMessage?: boolean;
+            };
+            hideFinalMessageInConversation =
+              parsedConfig.hiddenUntilUserMessage === true && !showPrewarmTranscript;
+          }
+        } catch (error) {
+          console.warn('⚠️ [SystemTools] Failed to read session config for finalize:', error);
+        }
+      }
 
       // Emit session_finalized event with the final message and follow-up suggestions
       if (context?.sessionId) {
@@ -1097,6 +1127,7 @@ export class SystemToolsProvider {
           summary,
           followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
           bugs,
+          hiddenFromConversation: hideFinalMessageInConversation,
           timestamp: new Date().toISOString(),
         });
         console.log(
@@ -1115,6 +1146,8 @@ export class SystemToolsProvider {
             role: 'assistant',
             content: finalMessage.trim(),
             timestamp: new Date().toISOString(),
+            ...(hideFinalMessageInConversation ? { hidden: true } : {}),
+            ...(hideFinalMessageInConversation ? { hiddenFromConversation: true } : {}),
             metadata: {
               messageType: 'message', // Final answer from finalize tool (not a 'thought')
               followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
@@ -1152,7 +1185,6 @@ export class SystemToolsProvider {
         }
       }
 
-      const targetAgentId = (context?.agentId || 'unknown').toString();
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
 
       // Send push notification for session completion with the final message
@@ -1266,20 +1298,6 @@ export class SystemToolsProvider {
         }
       }
 
-      // Terminate the session after finalization (with delay to allow events to propagate)
-      // The delay ensures:
-      // 1. The tool result is returned to the provider
-      // 2. The SSE stream delivers session_finalized to all clients
-      if (context?.sessionId) {
-        const sessionIdToKill = context.sessionId;
-        setTimeout(() => {
-          console.log(
-            `🛑 [SystemTools] Terminating session ${sessionIdToKill} after finalize_message`
-          );
-          killProcessBySessionId(sessionIdToKill);
-        }, 1000);
-      }
-
       console.log('📝 [SYSTEM] Finalize message:', {
         sessionId: context?.sessionId,
         agentId: targetAgentId,
@@ -1293,7 +1311,12 @@ export class SystemToolsProvider {
 
       // Queue agent learning updates (shortcuts, phrases, scenarios) for async processing
       let suggestedPhrasesUpdated = false;
-      if (targetAgentId !== 'unknown' && context?.sessionId && this.agentLearningService) {
+      if (
+        !hideFinalMessageInConversation &&
+        targetAgentId !== 'unknown' &&
+        context?.sessionId &&
+        this.agentLearningService
+      ) {
         try {
           await this.agentLearningService.recordFinalizedSession({
             agentId: targetAgentId,
@@ -1321,21 +1344,64 @@ export class SystemToolsProvider {
 
       // Wait for next user message to make session continuous
       // Sessions never end - they wait for follow-up messages indefinitely
-      if (context?.sessionId) {
+      if (context?.sessionId !== undefined) {
+        const sessionId = (context.sessionId ?? '').trim();
+        if (!sessionId) {
+          return {
+            content: [],
+            isError: false,
+          };
+        }
         const CONTINUOUS_SESSION_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
+        const KEEPALIVE_INTERVAL_MS = 15000;
 
         const pendingService = container.resolve(PendingUserMessageService);
+        const waitPromise = pendingService.waitForMessage(sessionId, CONTINUOUS_SESSION_TIMEOUT_MS);
+
+        if (context?.sessionId) {
+          try {
+            if (targetAgentId !== 'unknown') {
+              const sessionPath = path.join(
+                PathManager.getUserDataPath(),
+                'agents',
+                targetAgentId,
+                'sessions',
+                context.sessionId
+              );
+              await updateSessionPrewarmState(sessionPath, { awaitingUserMessage: true });
+            }
+          } catch (error) {
+            console.warn('⚠️ [SystemTools] Failed to mark session awaiting user message:', error);
+          }
+
+          emitEventToSession(context.sessionId, {
+            type: 'session_paused',
+            reason: 'awaiting_user_message',
+            message: 'Session is ready and waiting for your message.',
+            timestamp: new Date().toISOString(),
+          });
+        }
+
         console.log(
-          `🔄 [SystemTools] Session ${context.sessionId} finalized, waiting for follow-up message...`
+          `🔄 [SystemTools] Session ${sessionId} finalized, waiting for follow-up message...`
         );
 
-        const nextMessage = await pendingService.waitForMessage(
-          context.sessionId,
-          CONTINUOUS_SESSION_TIMEOUT_MS
-        );
+        const keepAliveTimer = setInterval(() => {
+          emitEventToSession(sessionId, {
+            type: 'session_keepalive',
+            timestamp: new Date().toISOString(),
+          });
+        }, KEEPALIVE_INTERVAL_MS);
+
+        let nextMessage: string | null = null;
+        try {
+          nextMessage = await waitPromise;
+        } finally {
+          clearInterval(keepAliveTimer);
+        }
 
         // Empty string means session was cancelled/stopped - return cleanly
-        if (nextMessage === '') {
+        if (nextMessage === '' || nextMessage === null) {
           console.log(
             `🛑 [SystemTools] Session ${context.sessionId} was cancelled, ending cleanly`
           );
@@ -1357,14 +1423,29 @@ export class SystemToolsProvider {
           // Clear finalized flag so agent can finalize again on next turn
           clearFinalizedFlag(context.sessionId);
 
-          // Get recommended tools based on the new message
+          const queuedAt = pendingService.takeLastQueuedAt(context.sessionId);
+          emitEventToSession(context.sessionId, {
+            type: 'follow_up_received',
+            queuedAt: queuedAt ?? undefined,
+            timestamp: new Date().toISOString(),
+          });
+
+          // Get recommended tools based on the new message (timeboxed to keep warm follow-ups fast)
           let recommendedTools: { id: string; name: string; description: string }[] = [];
           if (this.toolsProviderService?.getRecommendedCustomTools) {
             try {
-              recommendedTools = await this.toolsProviderService.getRecommendedCustomTools(
-                nextMessage,
-                5
-              );
+              const timeoutMs = 200;
+              recommendedTools = await Promise.race([
+                this.toolsProviderService.getRecommendedCustomTools(nextMessage, 5),
+                new Promise<typeof recommendedTools>(resolve =>
+                  setTimeout(() => resolve([]), timeoutMs)
+                ),
+              ]);
+              if (recommendedTools.length === 0) {
+                console.log(
+                  `⏱️ [SystemTools] Recommended tools timed out after ${timeoutMs}ms for ${context.sessionId}`
+                );
+              }
             } catch {
               // Ignore errors getting recommendations
             }

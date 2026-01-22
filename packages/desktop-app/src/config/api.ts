@@ -538,6 +538,14 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   };
 };
 
+export const isRemoteUserChat = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const mode = (window as any).__CHAT_MODE__;
+  return mode === 'user' || mode === 'two-factor';
+};
+
 const generateClientInstanceId = (): string => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();

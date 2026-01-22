@@ -14,6 +14,7 @@ export class PendingUserMessageService {
    * Only one message can be pending at a time per session
    */
   private pendingMessages = new Map<string, string>();
+  private lastQueuedAt = new Map<string, number>();
   private pendingWaiters = new Map<string, Set<(message: string) => void>>();
 
   /**
@@ -24,6 +25,7 @@ export class PendingUserMessageService {
       return;
     }
     const trimmed = message.trim();
+    this.lastQueuedAt.set(sessionId, Date.now());
     const waiters = this.pendingWaiters.get(sessionId);
     if (waiters && waiters.size > 0) {
       this.pendingWaiters.delete(sessionId);
@@ -31,6 +33,26 @@ export class PendingUserMessageService {
       return;
     }
     this.pendingMessages.set(sessionId, trimmed);
+  }
+
+  /**
+   * Atomically deliver a message to an active waiter if one exists.
+   * Returns true only when a waiter was present and the message was delivered.
+   * Does NOT store the message for later delivery.
+   */
+  tryDeliverToWaiter(sessionId: string, message: string): boolean {
+    if (!sessionId || !message?.trim()) {
+      return false;
+    }
+    const waiters = this.pendingWaiters.get(sessionId);
+    if (waiters && waiters.size > 0) {
+      const trimmed = message.trim();
+      this.pendingWaiters.delete(sessionId);
+      this.lastQueuedAt.set(sessionId, Date.now());
+      waiters.forEach(resolve => resolve(trimmed));
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -57,10 +79,19 @@ export class PendingUserMessageService {
   }
 
   /**
+   * Check if a session currently has an active waiter.
+   */
+  hasWaiter(sessionId: string): boolean {
+    const waiters = this.pendingWaiters.get(sessionId);
+    return Boolean(waiters && waiters.size > 0);
+  }
+
+  /**
    * Clear the pending message for a session without returning it
    */
   clear(sessionId: string): void {
     this.pendingMessages.delete(sessionId);
+    this.lastQueuedAt.delete(sessionId);
   }
 
   /**
@@ -69,6 +100,7 @@ export class PendingUserMessageService {
   clearAll(): void {
     this.pendingMessages.clear();
     this.pendingWaiters.clear();
+    this.lastQueuedAt.clear();
   }
 
   /**
@@ -83,6 +115,22 @@ export class PendingUserMessageService {
       waiters.forEach(resolve => resolve(''));
     }
     this.pendingMessages.delete(sessionId);
+    this.lastQueuedAt.delete(sessionId);
+  }
+
+  /**
+   * Return and clear the last queued timestamp for a session.
+   */
+  takeLastQueuedAt(sessionId: string): number | null {
+    if (!sessionId) {
+      return null;
+    }
+    const queuedAt = this.lastQueuedAt.get(sessionId);
+    if (queuedAt !== undefined) {
+      this.lastQueuedAt.delete(sessionId);
+      return queuedAt;
+    }
+    return null;
   }
 
   /**

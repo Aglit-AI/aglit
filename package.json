@@ -117,8 +117,8 @@
     "get-stream": "^8.0.0",
     "@types/react": "19.2.6",
     "@types/react-dom": "19.2.3",
-    "react": "19.2.3",
-    "react-dom": "19.2.3"
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
   },
   "description": "A desktop application with MCP (Model Context Protocol) tools that integrates with Google APIs for real email, calendar, and file management. Supports both local and secure remote MCP server hosting for AI platform testing.",
   "main": "commitlint.config.js",
@@ -155,8 +155,8 @@
       "workerd"
     ],
     "overrides": {
-      "react": "19.2.3",
-      "react-dom": "19.2.3"
+      "react": "19.1.0",
+      "react-dom": "19.1.0"
     }
   }
 }

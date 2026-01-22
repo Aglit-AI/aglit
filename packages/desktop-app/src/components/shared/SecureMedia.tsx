@@ -11,16 +11,17 @@ import { ImgHTMLAttributes, VideoHTMLAttributes, memo, useEffect, useRef, useSta
 
 import {
   getApiUrl,
-  getRemoteSessionId,
+  getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  isRemoteUserChat,
 } from '../../config/api';
-import { getSigningHeaders } from '../../utils/requestSigning';
 import {
+  type EncryptedPayloadEnvelope,
   decryptPayload,
   isEncryptedEnvelope,
-  type EncryptedPayloadEnvelope,
 } from '../../utils/requestEncryption';
+import { getSigningHeaders } from '../../utils/requestSigning';
 
 // Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
 const SECURE_ASSET_CACHE_LIMIT = 100;
@@ -41,10 +42,8 @@ function urlNeedsSecureFetch(url: string): boolean {
 
   if (!isSecurePath) return false;
 
-  // Only require secure fetch if we have a remote session ID (indicating remote access mode)
-  // For local dev, we can load images directly without fetch/convert overhead
-  const sessionId = getRemoteSessionId();
-  return sessionId !== null;
+  // Only require secure fetch for user-remote chat contexts
+  return isRemoteUserChat();
 }
 
 /**
@@ -126,7 +125,7 @@ async function fetchWithSignedHeaders(
   url: string,
   options?: { assetId?: string }
 ): Promise<string> {
-  const sessionId = getRemoteSessionId();
+  const shouldSign = isRemoteUserChat();
   const sessionToken = getRemoteSessionToken();
   const cacheKey = getAssetCacheKey(url, options?.assetId);
   const enableCache = urlNeedsSecureFetch(url) && !!cacheKey;
@@ -163,8 +162,13 @@ async function fetchWithSignedHeaders(
       headers['X-Aglit-Remote-Session'] = sessionToken;
     }
 
-    // Add signing headers if we have a session ID
-    if (sessionId) {
+    const clientInstanceId = getRemoteSessionClientId();
+    if (clientInstanceId) {
+      headers['X-Aglit-Client-Instance'] = clientInstanceId;
+    }
+
+    // Add signing headers for user-remote contexts
+    if (shouldSign) {
       try {
         // Sign with empty body for GET requests
         const signingHeaders = await getSigningHeaders({});
@@ -173,10 +177,7 @@ async function fetchWithSignedHeaders(
           headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
         } else {
           // This is the key diagnostic - if null, signing key was not found
-          console.warn(
-            '[SecureMedia] getSigningHeaders returned null - no signing key for session:',
-            sessionId
-          );
+          console.warn('[SecureMedia] getSigningHeaders returned null - no signing key for device');
         }
       } catch (error) {
         console.warn('[SecureMedia] Failed to get signing headers:', error);
@@ -188,7 +189,8 @@ async function fetchWithSignedHeaders(
     let lastUrlUsed = baseUrl;
 
     for (let cacheAttempt = 0; cacheAttempt < 2; cacheAttempt++) {
-      const targetUrl = cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
+      const targetUrl =
+        cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
       lastUrlUsed = targetUrl;
 
       let attempt = 0;
@@ -357,7 +359,7 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     return response.text();
   }
 
-  const sessionId = getRemoteSessionId();
+  const shouldSign = isRemoteUserChat();
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
@@ -379,8 +381,13 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     headers['X-Aglit-Remote-Session'] = sessionToken;
   }
 
-  // Add signing headers if we have a session ID
-  if (sessionId) {
+  const clientInstanceId = getRemoteSessionClientId();
+  if (clientInstanceId) {
+    headers['X-Aglit-Client-Instance'] = clientInstanceId;
+  }
+
+  // Add signing headers for user-remote contexts
+  if (shouldSign) {
     try {
       const signingHeaders = await getSigningHeaders({});
       if (signingHeaders) {
@@ -397,7 +404,8 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   let lastUrlUsed = baseUrl;
 
   for (let cacheAttempt = 0; cacheAttempt < 2; cacheAttempt++) {
-    const targetUrl = cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
+    const targetUrl =
+      cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
     lastUrlUsed = targetUrl;
 
     let attempt = 0;
@@ -487,7 +495,7 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
     return response.arrayBuffer();
   }
 
-  const sessionId = getRemoteSessionId();
+  const shouldSign = isRemoteUserChat();
   const sessionToken = getRemoteSessionToken();
 
   // Build the full URL
@@ -509,8 +517,13 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
     headers['X-Aglit-Remote-Session'] = sessionToken;
   }
 
-  // Add signing headers if we have a session ID
-  if (sessionId) {
+  const clientInstanceId = getRemoteSessionClientId();
+  if (clientInstanceId) {
+    headers['X-Aglit-Client-Instance'] = clientInstanceId;
+  }
+
+  // Add signing headers for user-remote contexts
+  if (shouldSign) {
     try {
       const signingHeaders = await getSigningHeaders({});
       if (signingHeaders) {
@@ -527,7 +540,8 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
   let lastUrlUsed = baseUrl;
 
   for (let cacheAttempt = 0; cacheAttempt < 2; cacheAttempt++) {
-    const targetUrl = cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
+    const targetUrl =
+      cacheAttempt === 0 ? baseUrl : needsCacheBuster ? addCacheBuster(baseUrl) : baseUrl;
     lastUrlUsed = targetUrl;
 
     let attempt = 0;
@@ -658,7 +672,9 @@ async function decryptBinaryEnvelope(
   const binary = base64ToUint8Array(decrypted.data);
   const blob = new Blob([toArrayBuffer(binary)], {
     type:
-      typeof decrypted.contentType === 'string' ? decrypted.contentType : 'application/octet-stream',
+      typeof decrypted.contentType === 'string'
+        ? decrypted.contentType
+        : 'application/octet-stream',
   });
   return blobToDataUrl(blob);
 }

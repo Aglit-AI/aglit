@@ -20,7 +20,7 @@
  * signature query parameters instead of headers.
  */
 
-import { getRemoteSessionId } from '../config/api';
+import { isRemoteUserChat } from '../config/api';
 
 const DB_NAME = 'aglit-request-signing';
 const STORE_NAME = 'signing-keys';
@@ -524,9 +524,8 @@ export async function isEd25519Supported(): Promise<boolean> {
 export async function signUrl(url: string): Promise<string> {
   if (!url) return url;
 
-  const sessionId = getRemoteSessionId();
-  if (!sessionId) {
-    // Not in remote session mode, no signing needed
+  if (!isRemoteUserChat()) {
+    // Not in user-remote chat mode, no signing needed
     return url;
   }
 
@@ -577,8 +576,7 @@ export async function signUrl(url: string): Promise<string> {
 export function urlNeedsSigning(url: string): boolean {
   if (!url) return false;
 
-  const sessionId = getRemoteSessionId();
-  if (!sessionId) return false;
+  if (!isRemoteUserChat()) return false;
 
   // Check if this is a session asset or API URL that needs signing
   return (

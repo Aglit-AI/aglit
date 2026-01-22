@@ -9,13 +9,16 @@ import { AgentManagementService } from '../agent/agent-management-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { WarmSessionManager } from '../core/warm-session-manager';
 import { SystemSettingsService } from '../system-settings-service';
-import { createPrewarmSession } from './prewarm-session-service';
+import { ensurePrewarmPoolForAgent } from './prewarm-session-service';
+import { getActiveProviderInvocations } from './chat-orchestrator-service';
+import { PendingUserMessageService } from './pending-user-message-service';
 
 export interface InitSessionDeps {
   agentManagementService: AgentManagementService;
   storageManager: FileStorageManager;
   warmSessionManager: WarmSessionManager;
   systemSettingsService: SystemSettingsService;
+  pendingUserMessageService: PendingUserMessageService;
 }
 
 export interface InitSessionParams {
@@ -47,8 +50,13 @@ export async function initializeAgentSession(
   deps: InitSessionDeps
 ): Promise<InitSessionResult> {
   const { agentId, provider, model, context } = params;
-  const { agentManagementService, systemSettingsService, storageManager, warmSessionManager } =
-    deps;
+  const {
+    agentManagementService,
+    systemSettingsService,
+    storageManager,
+    warmSessionManager,
+    pendingUserMessageService,
+  } = deps;
 
   try {
     let sessionContext: string | null = null;
@@ -109,6 +117,9 @@ export async function initializeAgentSession(
     } | null = null;
     if (!sessionContext) {
       try {
+        const activeSessionIds = new Set(
+          getActiveProviderInvocations(true).map(invocation => invocation.sessionId)
+        );
         const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
           ensureParent: false,
         });
@@ -139,7 +150,18 @@ export async function initializeAgentSession(
             continue;
           }
 
-          if (!parsed?.awaitingUserMessage || !parsed?.hiddenUntilUserMessage) {
+          if (!parsed?.hiddenUntilUserMessage) {
+            continue;
+          }
+
+          if (!pendingUserMessageService.hasWaiter(entry.name)) {
+            continue;
+          }
+
+          if (!activeSessionIds.has(entry.name)) {
+            console.warn(
+              `⚠️ [SessionInit] Skipping prewarmed session ${entry.name} - no active invocation`
+            );
             continue;
           }
 
@@ -176,7 +198,7 @@ export async function initializeAgentSession(
           : agentVersion;
 
       // Replenish the prewarm pool in background (don't await)
-      void createPrewarmSession({
+      void ensurePrewarmPoolForAgent({
         agentManagementService,
         storageManager,
         agentId,
@@ -195,6 +217,20 @@ export async function initializeAgentSession(
           agentVersion: prewarmedVersion ?? null,
         },
       };
+    }
+
+    if (
+      !sessionContext &&
+      agentConfig?.prewarmOnStartup === true &&
+      agentConfig?.disabled !== true
+    ) {
+      void ensurePrewarmPoolForAgent({
+        agentManagementService,
+        storageManager,
+        agentId,
+      }).catch(error => {
+        console.warn(`⚠️ [SessionInit] Failed to seed prewarm pool for ${agentId}:`, error);
+      });
     }
 
     let warmRecord: any = null;

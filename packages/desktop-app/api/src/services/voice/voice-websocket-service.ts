@@ -64,6 +64,7 @@ import {
 } from '../agent/system/root-agent';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import { updateSessionPrewarmState } from '../chat/chat-history-service';
 import { PathManager } from '../../utils/path-manager';
 import type { FileStorageManager } from '../core/file-storage-manager';
 // ─── Modular Services ─────────────────────────────────────────────────────────
@@ -3016,6 +3017,32 @@ class VoiceWebSocketService {
       entry => entry.sessionId === chatSessionId && entry.status === 'active'
     );
     if (existing) {
+      try {
+        const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+        const sessionPath = storageManager.getFullFilePath(
+          ['agents', agentId, 'sessions', chatSessionId],
+          { ensureParent: false }
+        );
+        const configPath = path.join(sessionPath, 'session-config.json');
+        if (fs.existsSync(configPath)) {
+          const rawConfig = fs.readFileSync(configPath, 'utf-8');
+          const parsedConfig = JSON.parse(rawConfig) as { awaitingUserMessage?: boolean };
+          if (parsedConfig.awaitingUserMessage === true) {
+            const pendingService = container.resolve(PendingUserMessageService);
+            pendingService.queue(chatSessionId, text);
+            await updateSessionPrewarmState(sessionPath, {
+              hiddenUntilUserMessage: false,
+              awaitingUserMessage: false,
+              context: null,
+            });
+            voiceLog(`⏱️ [VoiceWS] Queued follow-up message for awaiting session ${chatSessionId}`);
+            return true;
+          }
+        }
+      } catch (error) {
+        voiceLog(`⚠️ [VoiceWS] Failed to queue follow-up for ${chatSessionId}: ${error}`);
+      }
+
       this.sendJson(session.ws, {
         type: 'warning',
         message: 'Session already active; skipping server-side voice invocation.',
@@ -3669,13 +3696,14 @@ class VoiceWebSocketService {
           type: 'session_paused',
           reason: 'awaiting_user_message',
           message: 'Session is ready and waiting for your message.',
-          skipIntro: true, // Intro was already spoken during prewarm
+          skipIntro: false,
           timestamp: Date.now(),
         });
 
-        // Disable wake word requirement so user can speak immediately
-        // The session is ready and just waiting for user input
-        session.awaitingWakeWord = false;
+        // Only disable wake word if explicitly configured to do so
+        if (session.config.disableWakeWord === true) {
+          session.awaitingWakeWord = false;
+        }
 
         // Clear any TTS state that might be stale from prewarm
         session.ttsBuffer = '';

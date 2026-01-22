@@ -1,9 +1,11 @@
 import {
   getApiUrl,
   getPublicChatApiKey,
+  getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  isRemoteUserChat,
 } from '../config/api';
 import { getSigningHeaders } from '../utils/requestSigning';
 import {
@@ -270,6 +272,14 @@ class ApiClient {
         }
       }
 
+      const isUserRemoteChat = isRemoteUserChat();
+      if (isUserRemoteChat) {
+        const clientInstanceId = getRemoteSessionClientId();
+        if (clientInstanceId && !this.hasHeader(headers, 'x-aglit-client-instance')) {
+          headers['X-Aglit-Client-Instance'] = clientInstanceId;
+        }
+      }
+
       const isPublicChatMode =
         typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
       const publicChatApiKey = getPublicChatApiKey();
@@ -285,7 +295,8 @@ class ApiClient {
 
       // Add request signing headers for ALL requests in remote session mode (2FA)
       // This protects both read (GET) and write (POST/PUT/DELETE) operations
-      const remoteSessionId = getRemoteSessionId();
+      const remoteSessionId = isUserRemoteChat ? getRemoteSessionId() : null;
+      const shouldSignRemoteRequests = isUserRemoteChat && !request.isFormData;
 
       // For requests in remote session mode, we need to ensure body consistency:
       // - Sign {} for empty bodies on mutating requests
@@ -296,8 +307,7 @@ class ApiClient {
         request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'OPTIONS';
       const shouldDefaultEmptyBody =
         isMutatingRequest &&
-        remoteSessionId &&
-        !request.isFormData &&
+        shouldSignRemoteRequests &&
         (request.body === undefined || request.body === null);
       const canonicalBody: unknown = shouldDefaultEmptyBody ? {} : request.body;
       let payloadToSend: unknown = canonicalBody;
@@ -333,7 +343,7 @@ class ApiClient {
         body = undefined;
       }
 
-      if (remoteSessionId && !request.isFormData) {
+      if (shouldSignRemoteRequests) {
         try {
           // Sign the body object (not stringified) - server does the same
           // For GET requests, sign {} to match Express json() behavior
@@ -349,7 +359,7 @@ class ApiClient {
             headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
           } else {
             console.warn(
-              `[API] No signing key found for session ${remoteSessionId.slice(0, 8)}... (${request.method} ${resolvedPath})`
+              `[API] No signing key found for device (user-remote request: ${request.method} ${resolvedPath})`
             );
           }
         } catch (signingError) {

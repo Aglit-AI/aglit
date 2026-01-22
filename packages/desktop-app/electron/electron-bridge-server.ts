@@ -323,9 +323,10 @@ export async function startElectronBridgeServer(
   });
 
   // Execute JavaScript in renderer
+  // Optional: pass `targetWindow: "main" | "session-overlay" | "all"` to control which window(s) to execute in
   bridgeApp.post('/bridge/execute-js', async (req: Request, res: Response) => {
     try {
-      const { code, timeout = 30000 } = req.body;
+      const { code, timeout = 30000, targetWindow: targetWindowType = 'main' } = req.body;
 
       if (!code || typeof code !== 'string') {
         return res.status(400).json({
@@ -334,14 +335,29 @@ export async function startElectronBridgeServer(
         });
       }
 
-      // Find the main window
-      let targetWindow = mainWindow;
-      if (!targetWindow || targetWindow.isDestroyed()) {
-        const windows = BrowserWindow.getAllWindows();
+      // Find the appropriate window based on targetWindow parameter
+      const windows = BrowserWindow.getAllWindows().filter(
+        win => !win.isDestroyed() && !win.webContents.getURL().includes('devtools')
+      );
+
+      let targetWindow: BrowserWindow | null = null;
+
+      if (targetWindowType === 'session-overlay') {
+        // Explicitly target the session overlay
         targetWindow =
-          windows.find(
-            win => !win.isDestroyed() && !win.webContents.getURL().includes('devtools')
-          ) || null;
+          windows.find(win => win.webContents.getURL().includes('session-overlay')) || null;
+      } else {
+        // Default ('main'): target main window (not session-overlay)
+        // First check if mainWindow reference is valid
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          targetWindow = mainWindow;
+        } else {
+          // Find main window by URL (not session-overlay)
+          targetWindow =
+            windows.find(win => !win.webContents.getURL().includes('session-overlay')) ||
+            windows[0] ||
+            null;
+        }
       }
 
       if (!targetWindow) {

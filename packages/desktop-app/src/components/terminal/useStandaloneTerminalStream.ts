@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
-  getRemoteSessionId,
+  getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  isRemoteUserChat,
 } from '@/config/api';
 import { typedApi } from '@/api/desktop-api';
 import {
@@ -162,8 +163,12 @@ export function useStandaloneTerminalStream({
         if (remoteSessionToken) {
           headers['X-Aglit-Remote-Session'] = remoteSessionToken;
         }
-        const remoteSessionId = getRemoteSessionId();
-        if (remoteSessionId) {
+        const shouldSign = isRemoteUserChat();
+        const clientInstanceId = getRemoteSessionClientId();
+        if (clientInstanceId) {
+          headers['X-Aglit-Client-Instance'] = clientInstanceId;
+        }
+        if (shouldSign) {
           try {
             const signingHeaders = await getSigningHeaders({});
             if (signingHeaders) {
@@ -194,7 +199,6 @@ export function useStandaloneTerminalStream({
         }
         clearRetryTimeout();
 
-        const sessionEncryptionId = getRemoteSessionId();
         const encryptedStream = response.headers.get('x-aglit-encrypted') === '1';
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -216,14 +220,17 @@ export function useStandaloneTerminalStream({
           try {
             let message: any = JSON.parse(raw);
             if (encryptedStream) {
-              if (!sessionEncryptionId || !isEncryptedEnvelope(message)) {
+              if (!isEncryptedEnvelope(message)) {
                 console.warn('[useStandaloneTerminalStream] Expected encrypted payload');
                 return;
               }
               try {
                 message = await decryptPayload(message as EncryptedPayloadEnvelope);
               } catch (decryptError) {
-                console.warn('[useStandaloneTerminalStream] Decryption failed, triggering re-auth:', decryptError);
+                console.warn(
+                  '[useStandaloneTerminalStream] Decryption failed, triggering re-auth:',
+                  decryptError
+                );
                 if (typeof window !== 'undefined') {
                   window.dispatchEvent(
                     new CustomEvent('remoteSessionAuthRequired', {
@@ -233,11 +240,14 @@ export function useStandaloneTerminalStream({
                 }
                 return;
               }
-            } else if (sessionEncryptionId && isEncryptedEnvelope(message)) {
+            } else if (isEncryptedEnvelope(message)) {
               try {
                 message = await decryptPayload(message as EncryptedPayloadEnvelope);
               } catch (decryptError) {
-                console.warn('[useStandaloneTerminalStream] Decryption failed, triggering re-auth:', decryptError);
+                console.warn(
+                  '[useStandaloneTerminalStream] Decryption failed, triggering re-auth:',
+                  decryptError
+                );
                 if (typeof window !== 'undefined') {
                   window.dispatchEvent(
                     new CustomEvent('remoteSessionAuthRequired', {

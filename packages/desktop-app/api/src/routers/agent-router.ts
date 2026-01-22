@@ -6,6 +6,7 @@ import { container } from 'tsyringe';
 
 import type { AgentFact, AgentShortcut, SampleUtteranceConfig } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import {
@@ -50,6 +51,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const warmSessionManager = container.resolve(WarmSessionManager);
   const systemSettingsService = container.resolve(SystemSettingsService);
   const toolsProviderService = container.resolve(ToolsProviderService);
+  const pendingUserMessageService = container.resolve(PendingUserMessageService);
 
   // MCP-compliant tools execution endpoint with optional streaming
   const executeToolHandler = (req: any, res: any) => {
@@ -79,7 +81,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       const { provider, model, context } = req.body ?? {};
       const result = await initializeAgentSession(
         { agentId, provider, model, context },
-        { agentManagementService, systemSettingsService, storageManager, warmSessionManager }
+        {
+          agentManagementService,
+          systemSettingsService,
+          storageManager,
+          warmSessionManager,
+          pendingUserMessageService,
+        }
       );
       res.status(result.status).json(result.body as any);
     }

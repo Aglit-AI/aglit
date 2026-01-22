@@ -220,6 +220,11 @@ const HELPER_RETRYABLE_PATTERNS = [
 const shouldRetryHelper = (message: string): boolean =>
   HELPER_RETRYABLE_PATTERNS.some(pattern => pattern.test(message));
 
+const HELPER_AUTH_FAILURE_PATTERNS = [/unauthorized/i, /invalid token/i, /handshake rejected/i];
+
+const shouldRestartHelper = (message: string): boolean =>
+  HELPER_AUTH_FAILURE_PATTERNS.some(pattern => pattern.test(message));
+
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 type HelperRunResult = {
@@ -400,6 +405,15 @@ const getPersistentHelper = (helperPath: string, configPath: string): Persistent
   return persistentHelpers.get(key)!;
 };
 
+const resetPersistentHelper = (helperPath: string, configPath: string) => {
+  const key = `${helperPath}:${configPath}`;
+  const helper = persistentHelpers.get(key);
+  if (helper) {
+    helper.destroy();
+    persistentHelpers.delete(key);
+  }
+};
+
 const runHelperOnce = async (
   helperPath: string,
   payload: string,
@@ -507,7 +521,17 @@ const callViaHelper = async (
   // Use persistent helper for better performance (eliminates process spawn overhead)
   if (usePersistentHelper()) {
     const helper = getPersistentHelper(helperPath, configPath);
-    return helper.send(request, timeoutMs);
+    try {
+      return await helper.send(request, timeoutMs);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (shouldRestartHelper(message)) {
+        resetPersistentHelper(helperPath, configPath);
+        const retryHelper = getPersistentHelper(helperPath, configPath);
+        return await retryHelper.send(request, timeoutMs);
+      }
+      throw error;
+    }
   }
 
   // Fallback to one-shot mode

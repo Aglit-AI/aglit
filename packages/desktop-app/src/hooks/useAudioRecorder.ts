@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { chatAPI } from '../api/chat-api';
-import { getRemoteSessionToken, getAccessTokenFromCookie } from '../config/api';
+import {
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getAccessTokenFromCookie,
+} from '../config/api';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { encryptBinary, decryptBinary, isE2EEncryptionReady } from '../utils/requestEncryption';
+import { signUrl } from '../utils/requestSigning';
 
 /**
  * Detect if running in mobile WebView where AudioWorklet blob URLs may be blocked.
@@ -778,47 +783,38 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   );
 
   // Get WebSocket URL based on context
-  const getWebSocketUrl = useCallback((): string => {
+  const getWebSocketUrl = useCallback(async (): Promise<string> => {
     const context = chatAPI.getContext();
 
     // Build the WebSocket path based on context
-    let wsPath = '/voice/ws';
-    if (context === 'user-remote') {
-      wsPath = '/remote-access/user/api/voice/ws';
-    } else if (context === 'public-remote') {
-      wsPath = '/remote-access/public/api/voice/ws';
-    }
+    const wsPath = '/voice/ws';
 
     // Use chatAPI.getStreamUrl() which handles all contexts properly
     // (including public-remote where getActiveSessionsStreamUrl() would throw)
     const httpUrl = chatAPI.getStreamUrl(wsPath);
-    const baseUrl = new URL(httpUrl);
-    const protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-
-    // Build query params for remote contexts
-    // WebSocket API doesn't support custom headers, so we pass auth via query params
-    const queryParams = new URLSearchParams();
+    const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const baseUrl = new URL(httpUrl, baseOrigin);
     if (context === 'user-remote' || context === 'public-remote') {
       // Add agentId for routing
       if (agentId) {
-        queryParams.set('agentId', agentId);
+        baseUrl.searchParams.set('agentId', agentId);
       }
       // Add remote session token for authentication
       // This is the 2FA-verified session token, not the raw OAuth credential
       const sessionToken = getRemoteSessionToken();
       if (sessionToken) {
-        queryParams.set('remoteSession', sessionToken);
+        baseUrl.searchParams.set('remoteSession', sessionToken);
       }
 
       // Add OAuth access token for mobile WebSocket auth (cookies may not be sent)
       const accessToken = getAccessTokenFromCookie();
       if (accessToken) {
-        queryParams.set('token', accessToken);
+        baseUrl.searchParams.set('token', accessToken);
       }
 
       // Signal E2E encryption if enabled
       if (e2eEnabledRef.current) {
-        queryParams.set('e2e', '1');
+        baseUrl.searchParams.set('e2e', '1');
       }
     }
 

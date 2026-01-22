@@ -10,6 +10,8 @@ import { readSuggestedPhrases } from '../agent/agent-suggested-phrases-storage';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { SystemSettingsService } from '../system-settings-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
+import { getActiveProviderInvocations } from './chat-orchestrator-service';
+import { PendingUserMessageService } from './pending-user-message-service';
 
 // Prewarm generates a greeting so it's ready when user opens the chat.
 // The greeting is visible and the session finalizes normally.
@@ -18,27 +20,34 @@ interface PrewarmPhrases {
   examplePhrases: string[];
 }
 
+const DEFAULT_PREWARM_POOL_SIZE = 2;
+const PREWARM_WARMING_MAX_AGE_MS = 2 * 60 * 1000;
+const PREWARM_INFLIGHT = new Set<string>();
+
 const buildPrewarmQuery = (phrases: PrewarmPhrases): string => {
   const parts: string[] = [];
 
   if (phrases.introPhrase) {
-    parts.push(`Speak this exact intro phrase using p1_avatar: "${phrases.introPhrase}".`);
-  } else {
-    parts.push('Greet the user briefly using p1_avatar speak action.');
-  }
-
-  // Finalize immediately - finalize now waits for next message automatically
-  if (phrases.examplePhrases.length > 0) {
-    const phrasesJson = JSON.stringify(phrases.examplePhrases);
     parts.push(
-      `Then finalize with the greeting as finalMessage and these followUpSuggestions: ${phrasesJson}`
+      `Call p1_system with action: "finalize" and finalMessage set to "${phrases.introPhrase}".`
     );
   } else {
-    parts.push('Then finalize with the greeting as finalMessage.');
+    parts.push('Call p1_system with action: "finalize" and finalMessage set to a brief greeting.');
   }
+
+  // Finalize immediately - finalize now waits for next message automatically.
+  if (phrases.examplePhrases.length > 0) {
+    const phrasesJson = JSON.stringify(phrases.examplePhrases);
+    parts.push(`Include followUpSuggestions: ${phrasesJson}.`);
+  }
+
+  parts.push('Do this immediately in the first turn. Do not call other tools or output text.');
 
   return parts.join(' ');
 };
+
+const shouldShowPrewarmTranscript = (): boolean =>
+  process.env.AGLIT_SHOW_PREWARM_TRANSCRIPT === '1';
 
 /**
  * Get the best intro phrase and example phrases for an agent:
@@ -87,18 +96,20 @@ const getPrewarmPhrases = async (agent: AgentConfig): Promise<PrewarmPhrases> =>
 const resolvePrewarmAgents = (agents: AgentConfig[]): AgentConfig[] =>
   agents.filter(agent => agent.prewarmOnStartup === true && agent.disabled !== true);
 
-/**
- * Check if there's already a prewarmed session awaiting for this agent.
- */
-const hasAwaitingPrewarmSession = async (
+const countAwaitingPrewarmSessions = async (
   agentId: string,
   storageManager: FileStorageManager
-): Promise<boolean> => {
+): Promise<number> => {
   try {
+    const activeSessionIds = new Set(
+      getActiveProviderInvocations(true).map(invocation => invocation.sessionId)
+    );
+    const pendingUserMessageService = container.resolve(PendingUserMessageService);
     const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
       ensureParent: false,
     });
     const entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
+    let count = 0;
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
@@ -108,18 +119,53 @@ const hasAwaitingPrewarmSession = async (
         const parsed = JSON.parse(rawConfig) as {
           awaitingUserMessage?: boolean;
           hiddenUntilUserMessage?: boolean;
+          updatedAt?: string;
+          createdAt?: string;
         };
-        if (parsed.awaitingUserMessage === true && parsed.hiddenUntilUserMessage === true) {
-          return true;
+        if (parsed.hiddenUntilUserMessage === true) {
+          if (pendingUserMessageService.hasWaiter(entry.name)) {
+            if (activeSessionIds.has(entry.name)) {
+              count += 1;
+            } else {
+              console.warn(
+                `⚠️ [Prewarm] Skipping stale prewarm session ${entry.name} (no active invocation)`
+              );
+            }
+          } else if (parsed.awaitingUserMessage === true) {
+            console.warn(
+              `⚠️ [Prewarm] Skipping stale prewarm session ${entry.name} (no active waiter)`
+            );
+          } else {
+            const updatedAt = parsed.updatedAt ? Date.parse(parsed.updatedAt) : NaN;
+            const createdAt = parsed.createdAt ? Date.parse(parsed.createdAt) : NaN;
+            const timestamp = Number.isFinite(updatedAt)
+              ? updatedAt
+              : Number.isFinite(createdAt)
+                ? createdAt
+                : 0;
+            if (timestamp > 0 && Date.now() - timestamp <= PREWARM_WARMING_MAX_AGE_MS) {
+              count += 1;
+            }
+          }
         }
       } catch {
         continue;
       }
     }
-    return false;
+    return count;
   } catch {
-    return false;
+    return 0;
   }
+};
+
+/**
+ * Check if there's already a prewarmed session awaiting for this agent.
+ */
+const hasAwaitingPrewarmSession = async (
+  agentId: string,
+  storageManager: FileStorageManager
+): Promise<boolean> => {
+  return (await countAwaitingPrewarmSessions(agentId, storageManager)) > 0;
 };
 
 const resolveProvider = (value?: string | null): Provider | null =>
@@ -172,6 +218,7 @@ const initSession = async (
       createdAt: now,
       updatedAt: now,
       context: null,
+      hiddenUntilUserMessage: true,
     };
 
     await fs.writeFile(
@@ -211,7 +258,7 @@ const startPrewarmInvocation = async (agent: AgentConfig, sessionId: string): Pr
         body: JSON.stringify({
           query: prewarmQuery,
           sessionId,
-          suppressUserMessageLog: true, // Hide the system query, greeting will be visible
+          suppressUserMessageLog: !shouldShowPrewarmTranscript(), // Show prewarm query only when toggled
           prewarm: true, // Use minimal prompt and tools for faster greeting
         }),
       }
@@ -233,6 +280,31 @@ const startPrewarmInvocation = async (agent: AgentConfig, sessionId: string): Pr
         while (true) {
           const { done } = await reader.read();
           if (done) break;
+        }
+        try {
+          const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+          const sessionPath = storageManager.getFullFilePath(
+            ['agents', agent.id, 'sessions', sessionId],
+            { ensureParent: false }
+          );
+          const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+          const rawConfig = await fs.readFile(sessionConfigPath, 'utf-8');
+          const parsed = JSON.parse(rawConfig) as { awaitingUserMessage?: boolean };
+          if (parsed.awaitingUserMessage !== true) {
+            console.warn(
+              `⚠️ [Prewarm] Session ${sessionId} did not finalize; re-prewarming ${agent.id}`
+            );
+            const agentManagementService =
+              container.resolve<AgentManagementService>('AgentManagementService');
+            await createPrewarmSession({
+              agentManagementService,
+              storageManager,
+              agentId: agent.id,
+              minCount: DEFAULT_PREWARM_POOL_SIZE,
+            });
+          }
+        } catch (error) {
+          console.warn(`⚠️ [Prewarm] Failed to verify prewarm finalize for ${agent.id}:`, error);
         }
       } catch (error) {
         console.warn(`⚠️ [Prewarm] Prewarm stream ended unexpectedly for ${agent.id}:`, error);
@@ -258,8 +330,17 @@ export async function createPrewarmSession(options: {
   agentManagementService: AgentManagementService;
   storageManager: FileStorageManager;
   agentId: string;
+  minCount?: number;
 }): Promise<string | null> {
+  const inflightKey = options.agentId;
+  if (PREWARM_INFLIGHT.has(inflightKey)) {
+    console.log(`[Prewarm] Skipping ${options.agentId} - prewarm already in flight`);
+    return null;
+  }
+  PREWARM_INFLIGHT.add(inflightKey);
+
   const { agentManagementService, storageManager, agentId } = options;
+  const minCount = Math.max(1, options.minCount ?? 1);
 
   try {
     const agent = await agentManagementService.getAgent(agentId);
@@ -273,10 +354,9 @@ export async function createPrewarmSession(options: {
       return null;
     }
 
-    // Skip if there's already an awaiting prewarmed session
-    const hasAwaiting = await hasAwaitingPrewarmSession(agentId, storageManager);
-    if (hasAwaiting) {
-      console.log(`[Prewarm] Skipping ${agentId} - already has awaiting session`);
+    const awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
+    if (awaitingCount >= minCount) {
+      console.log(`[Prewarm] Skipping ${agentId} - pool satisfied (${awaitingCount}/${minCount})`);
       return null;
     }
 
@@ -299,14 +379,44 @@ export async function createPrewarmSession(options: {
       error instanceof Error ? error.message : error
     );
     return null;
+  } finally {
+    PREWARM_INFLIGHT.delete(inflightKey);
+  }
+}
+
+export async function ensurePrewarmPoolForAgent(options: {
+  agentManagementService: AgentManagementService;
+  storageManager: FileStorageManager;
+  agentId: string;
+  minCount?: number;
+}): Promise<void> {
+  const { agentManagementService, storageManager, agentId } = options;
+  const minCount = Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE);
+  let awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
+  let attempts = 0;
+
+  while (awaitingCount < minCount && attempts < minCount) {
+    attempts += 1;
+    const created = await createPrewarmSession({
+      agentManagementService,
+      storageManager,
+      agentId,
+      minCount,
+    });
+    if (!created) {
+      break;
+    }
+    awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
   }
 }
 
 export async function prewarmAgentSessions(options: {
   agentManagementService: AgentManagementService;
   storageManager: FileStorageManager;
+  minCount?: number;
 }): Promise<void> {
   const { agentManagementService, storageManager } = options;
+  const minCount = Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE);
   const agents = await agentManagementService.getAllAgents(true);
   const targets = resolvePrewarmAgents(agents);
 
@@ -318,27 +428,12 @@ export async function prewarmAgentSessions(options: {
 
   await Promise.all(
     targets.map(async agent => {
-      // Skip if there's already an awaiting prewarmed session
-      const hasAwaiting = await hasAwaitingPrewarmSession(agent.id, storageManager);
-      if (hasAwaiting) {
-        console.log(`[Prewarm] Skipping ${agent.id} - already has awaiting session`);
-        return;
-      }
-
-      const sessionId = await initSession(agent, storageManager);
-      if (!sessionId) {
-        return;
-      }
-
-      // Session is visible from the start - greeting will be shown to user
-      const success = await startPrewarmInvocation(agent, sessionId);
-
-      if (!success) {
-        console.warn(`⚠️ [Prewarm] Failed to invoke prewarm session for ${agent.id}`);
-        return;
-      }
-
-      console.log(`✅ [Prewarm] Session ready for ${agent.id} (${sessionId})`);
+      await ensurePrewarmPoolForAgent({
+        agentManagementService,
+        storageManager,
+        agentId: agent.id,
+        minCount,
+      });
     })
   );
 }

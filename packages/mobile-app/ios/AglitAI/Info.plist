@@ -22,16 +22,19 @@
     <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
     <key>CFBundleShortVersionString</key>
     <string>0.1.109</string>
-    <key>CFBundleSignature</key>
-    <string>????</string>
-    <key>CFBundleURLTypes</key>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<key>AppIdentifierPrefix</key>
+	<string>$(AppIdentifierPrefix)</string>
+	<key>CFBundleURLTypes</key>
     <array>
       <dict>
         <key>CFBundleURLSchemes</key>
-        <array>
-          <string>aglit</string>
-          <string>com.googleusercontent.apps.457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3</string>
-        </array>
+		<array>
+			<string>aglit-ai</string>
+			<string>aglit</string>
+			<string>com.googleusercontent.apps.457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3</string>
+		</array>
       </dict>
     </array>
     <key>CFBundleVersion</key>

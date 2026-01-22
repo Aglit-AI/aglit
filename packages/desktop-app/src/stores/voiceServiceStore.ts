@@ -18,7 +18,12 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import { chatAPI } from '../api/chat-api';
-import { getRemoteSessionToken, getAccessTokenFromCookie } from '../config/api';
+import {
+  getRemoteSessionClientId,
+  getRemoteSessionToken,
+  getAccessTokenFromCookie,
+} from '../config/api';
+import { signUrl } from '../utils/requestSigning';
 import { encryptBinary, decryptBinary, isE2EEncryptionReady } from '../utils/requestEncryption';
 
 // Re-export types for consumers
@@ -365,38 +370,37 @@ function computePcmEnergy(pcmData: Int16Array): number {
   return Math.sqrt(sumSquares / pcmData.length);
 }
 
-function getWebSocketUrl(): string {
+async function getWebSocketUrl(): Promise<string> {
   const context = chatAPI.getContext();
 
   // Build the WebSocket path based on context
-  let wsPath = '/voice/ws';
-  if (context === 'user-remote') {
-    wsPath = '/remote-access/user/api/voice/ws';
-  } else if (context === 'public-remote') {
-    wsPath = '/remote-access/public/api/voice/ws';
-  }
+  const wsPath = '/voice/ws';
 
   // Use chatAPI.getStreamUrl() which handles all contexts properly
   // (including public-remote where getActiveSessionsStreamUrl() would throw)
   const httpUrl = chatAPI.getStreamUrl(wsPath);
-  const baseUrl = new URL(httpUrl);
-  const protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-
-  const queryParams = new URLSearchParams();
+  const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+  const baseUrl = new URL(httpUrl, baseOrigin);
   if (context === 'user-remote' || context === 'public-remote') {
     const sessionToken = getRemoteSessionToken();
     if (sessionToken) {
-      queryParams.set('remoteSession', sessionToken);
+      baseUrl.searchParams.set('remoteSession', sessionToken);
     }
     const accessToken = getAccessTokenFromCookie();
     if (accessToken) {
-      queryParams.set('token', accessToken);
+      baseUrl.searchParams.set('token', accessToken);
+    }
+    if (context === 'user-remote') {
+      const clientInstanceId = getRemoteSessionClientId();
+      if (clientInstanceId) {
+        baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
+      }
     }
   }
 
-  const queryString = queryParams.toString();
-  // Use baseUrl.pathname to preserve the path from getStreamUrl
-  return `${protocol}//${baseUrl.host}${baseUrl.pathname}${queryString ? '?' + queryString : ''}`;
+  const unsignedUrl = baseUrl.toString();
+  const signedUrl = context === 'user-remote' ? await signUrl(unsignedUrl) : unsignedUrl;
+  return signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
 }
 
 function normalizeWakeWord(value: string): string {
@@ -579,7 +583,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           e2eEnabled = await isE2EEncryptionReady();
         }
 
-        const wsUrl = getWebSocketUrl();
+        const wsUrl = await getWebSocketUrl();
         console.log('🎤 [VoiceService] Connecting to:', wsUrl);
 
         const ws = new WebSocket(wsUrl);
@@ -905,17 +909,38 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       try {
         console.log('🎤 [VoiceService] Starting audio capture');
 
-        // Get microphone
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            deviceId: deviceId ? { exact: deviceId } : undefined,
-            channelCount: 1,
-            sampleRate: state.sampleRate,
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
+        let stream: MediaStream;
+        try {
+          console.log('🎤 [VoiceService] Requesting microphone access');
+          // Get microphone
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: deviceId ? { exact: deviceId } : undefined,
+              channelCount: 1,
+              sampleRate: state.sampleRate,
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+        } catch (error) {
+          console.error('❌ [VoiceService] getUserMedia failed:', error);
+          set({ _captureInProgress: false });
+          return;
+        }
+
+        const tracks = stream.getAudioTracks();
+        if (tracks.length === 0) {
+          console.error('❌ [VoiceService] No audio tracks available from microphone');
+        } else {
+          console.log('🎤 [VoiceService] Microphone track acquired:', {
+            label: tracks[0].label,
+            enabled: tracks[0].enabled,
+            muted: tracks[0].muted,
+            readyState: tracks[0].readyState,
+            settings: tracks[0].getSettings(),
+          });
+        }
 
         const audioContext = new AudioContext({ sampleRate: state.sampleRate });
         const analyser = audioContext.createAnalyser();

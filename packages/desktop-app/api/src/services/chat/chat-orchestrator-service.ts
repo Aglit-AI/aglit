@@ -1338,6 +1338,23 @@ export function emitEventToSession(
     return false;
   }
 
+  if (!Object.prototype.hasOwnProperty.call(event, '__serverTiming')) {
+    let sourceTimestamp: number | undefined;
+    const rawTimestamp = event.timestamp;
+    if (typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp)) {
+      sourceTimestamp = rawTimestamp;
+    } else if (typeof rawTimestamp === 'string') {
+      const parsed = Date.parse(rawTimestamp);
+      if (Number.isFinite(parsed)) {
+        sourceTimestamp = parsed;
+      }
+    }
+    (event as Record<string, unknown>).__serverTiming = {
+      emittedAt: Date.now(),
+      ...(sourceTimestamp !== undefined ? { sourceTimestamp } : {}),
+    };
+  }
+
   // Track session_finalized events to know if the session properly finalized
   if (event.type === 'session_finalized') {
     markSessionAsFinalized(sessionId);

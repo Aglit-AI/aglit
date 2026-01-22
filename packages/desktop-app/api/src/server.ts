@@ -303,6 +303,10 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     electronBridgeUrl,
   } = options;
 
+  if (!process.env.SERVER_PORT) {
+    process.env.SERVER_PORT = String(port);
+  }
+
   console.log('[API Server] Starting standalone server...');
 
   // Bootstrap services
@@ -348,9 +352,23 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     prewarmAgentSessions({
       agentManagementService: services.agentManagementService,
       storageManager: services.storageManager,
+      minCount: 2,
     }).catch(error => {
       console.warn('[API Server] Prewarm sessions failed:', error);
     });
+  }
+
+  if (!skipWarmup) {
+    const PREWARM_REFRESH_INTERVAL_MS = 2 * 60 * 1000;
+    setInterval(() => {
+      prewarmAgentSessions({
+        agentManagementService: services.agentManagementService,
+        storageManager: services.storageManager,
+        minCount: 2,
+      }).catch(error => {
+        console.warn('[API Server] Prewarm refresh failed:', error);
+      });
+    }, PREWARM_REFRESH_INTERVAL_MS);
   }
 
   // Prewarm TTS/STT and provider caches in background (all in parallel)

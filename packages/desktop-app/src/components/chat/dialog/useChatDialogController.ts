@@ -1388,6 +1388,11 @@ type ChatDialogController = {
   ensureSessionForVoice: () => Promise<string | null>;
   /** Adopt a session ID created by the voice pipeline so chat mode hydrates the same session */
   syncSessionId: (sessionId: string) => void;
+  /** Update local session context without waiting for hydration */
+  updateLocalSessionContext: (
+    sessionId: string,
+    patch: Partial<SessionConversation['sessionContext']>
+  ) => void;
 };
 
 export function useChatDialogController({
@@ -1653,6 +1658,9 @@ export function useChatDialogController({
   const sessionContextRef = useRef<Record<string, SessionContextSnapshot>>({});
   const appliedSnapshotVersionRef = useRef<number | null>(null);
   const pendingClientMessagesRef = useRef<Record<string, SessionMessage[]>>({});
+  const awaitingUserMessageRef = useRef<Record<string, boolean>>({});
+  const queuedMessageStartRef = useRef<Record<string, number>>({});
+  const followUpReceivedAtRef = useRef<Record<string, number>>({});
 
   const { info, error: showError } = useToast();
   const updateLiveStream = useLiveStreamStore(state => state.updateStream);
@@ -2266,6 +2274,16 @@ export function useChatDialogController({
         title: normalized.title,
         liveStreamSnapshots: normalized.liveStreamSnapshots,
       };
+      if (typeof normalized.sessionContext?.awaitingUserMessage === 'boolean') {
+        awaitingUserMessageRef.current[normalized.id] =
+          normalized.sessionContext.awaitingUserMessage;
+        if (
+          normalized.sessionContext.awaitingUserMessage &&
+          sessionIdRef.current === normalized.id
+        ) {
+          setLoading(false);
+        }
+      }
       const events = conversationToEvents(normalized);
       sessionEventsRef.current[normalized.id] = events;
       // Only append and consume pending messages when data comes from server.
@@ -3567,6 +3585,48 @@ export function useChatDialogController({
       // Forward relevant events to avatar overlay if active
       forwardEventToAvatarOverlay(trackedSessionId, event.type, event);
 
+      if (event.type === 'follow_up_received') {
+        const now = performance.now();
+        followUpReceivedAtRef.current[trackedSessionId] = now;
+        const queuedAt = (event as { queuedAt?: number }).queuedAt;
+        if (queuedAt) {
+          console.log(
+            `⏱️ [FE:TIMING] Follow-up queued -> server received: ${Math.round(
+              Date.now() - queuedAt
+            )}ms`
+          );
+        }
+        return;
+      }
+
+      if (
+        event.type === 'tool_start' ||
+        event.type === 'message_start' ||
+        event.type === 'text_delta'
+      ) {
+        if (awaitingUserMessageRef.current[trackedSessionId]) {
+          awaitingUserMessageRef.current[trackedSessionId] = false;
+        }
+        const queuedAt = queuedMessageStartRef.current[trackedSessionId];
+        if (queuedAt) {
+          console.log(
+            `⏱️ [FE:TIMING] Queued message -> first activity: ${Math.round(
+              performance.now() - queuedAt
+            )}ms`
+          );
+          delete queuedMessageStartRef.current[trackedSessionId];
+        }
+        const followUpAt = followUpReceivedAtRef.current[trackedSessionId];
+        if (followUpAt) {
+          console.log(
+            `⏱️ [FE:TIMING] Follow-up received -> first activity: ${Math.round(
+              performance.now() - followUpAt
+            )}ms`
+          );
+          delete followUpReceivedAtRef.current[trackedSessionId];
+        }
+      }
+
       if (event.type === 'queued_messages_updated' || event.type === 'todos_updated') {
         const payload = (event as Record<string, any>)?.data ?? {};
         const items = Array.isArray(payload?.items)
@@ -3654,9 +3714,15 @@ export function useChatDialogController({
         const finalMessage = (event as any)?.finalMessage;
         const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
         const bugReports = sanitizeBugReportPayload((event as any)?.bugs);
+        const hiddenFromConversation = (event as any)?.hiddenFromConversation === true;
 
         // Add the final message as an assistant message and store follow-up suggestions
-        if (finalMessage && typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
+        if (
+          !hiddenFromConversation &&
+          finalMessage &&
+          typeof finalMessage === 'string' &&
+          finalMessage.trim().length > 0
+        ) {
           const finalAssistantMessage: SessionMessage = {
             role: 'assistant',
             content: finalMessage.trim(),
@@ -4371,6 +4437,13 @@ export function useChatDialogController({
       }
 
       if (event.type === 'session_paused') {
+        const pauseReason = (event as { reason?: string }).reason;
+        if (pauseReason === 'awaiting_user_message') {
+          awaitingUserMessageRef.current[trackedSessionId] = true;
+          setLoading(false);
+          return;
+        }
+
         // Session has been paused for approval - keep it active but don't close connection
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
@@ -4631,6 +4704,115 @@ export function useChatDialogController({
       storeActiveSession?.hasPendingApproval,
       currentSession?.pausedAction?.status,
     ]
+  );
+
+  const updateLocalSessionContext = useCallback(
+    (targetSessionId: string, patch: Partial<SessionConversation['sessionContext']>) => {
+      if (!targetSessionId) {
+        return;
+      }
+      const store = useSessionConversationStore.getState();
+      const existing = store.getConversation(targetSessionId);
+      if (existing) {
+        const nextSessionContext = { ...(existing.sessionContext ?? {}), ...patch };
+        const updated = { ...existing, sessionContext: nextSessionContext };
+        store.updateConversation(targetSessionId, updated);
+        const contextSnapshot = sessionContextRef.current[targetSessionId];
+        if (contextSnapshot) {
+          sessionContextRef.current[targetSessionId] = {
+            ...contextSnapshot,
+            sessionContext: nextSessionContext,
+          };
+        }
+        if (currentSession?.id === targetSessionId) {
+          setCurrentSession(prev =>
+            prev ? { ...prev, sessionContext: nextSessionContext } : prev
+          );
+        }
+        return;
+      }
+
+      if (currentSession?.id === targetSessionId) {
+        const nextSessionContext = { ...(currentSession.sessionContext ?? {}), ...patch };
+        setCurrentSession(prev => (prev ? { ...prev, sessionContext: nextSessionContext } : prev));
+        const contextSnapshot = sessionContextRef.current[targetSessionId];
+        if (contextSnapshot) {
+          sessionContextRef.current[targetSessionId] = {
+            ...contextSnapshot,
+            sessionContext: nextSessionContext,
+          };
+        }
+      }
+    },
+    [currentSession]
+  );
+
+  const maybeQueueAwaitingMessage = useCallback(
+    async (text: string, options?: { clearInput?: boolean }) => {
+      const trimmed = text.trim();
+      if (!trimmed) {
+        return false;
+      }
+
+      const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+      if (!activeSessionId) {
+        return false;
+      }
+
+      if (!awaitingUserMessageRef.current[activeSessionId]) {
+        return false;
+      }
+
+      const storeState = useSessionStreamingStore.getState();
+      const isSessionActive = storeState.isActive(activeSessionId);
+      if (!isSessionActive) {
+        console.warn(
+          '⚠️ [ChatDialog] Session awaiting user message but not active; falling back to new stream:',
+          activeSessionId
+        );
+        awaitingUserMessageRef.current[activeSessionId] = false;
+        return false;
+      }
+
+      const queuedMessage: SessionMessage = {
+        role: 'user',
+        content: trimmed,
+        timestamp: new Date(),
+        status: 'queued',
+      };
+      ensureClientMessageId(queuedMessage);
+      useSessionConversationStore.getState().appendMessage(activeSessionId, queuedMessage);
+      pendingClientMessagesRef.current[activeSessionId] = [
+        ...(pendingClientMessagesRef.current[activeSessionId] ?? []),
+        queuedMessage,
+      ];
+
+      setQueueSubmitting(true);
+      setLoading(true);
+      queuedMessageStartRef.current[activeSessionId] = performance.now();
+      try {
+        const result = await p1_chatTools.chat(
+          { action: 'queue_message', session_id: activeSessionId, message: trimmed },
+          'User queuing message for awaiting session'
+        );
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to queue message');
+        }
+        awaitingUserMessageRef.current[activeSessionId] = false;
+        if (options?.clearInput) {
+          setMessage('');
+        }
+        return true;
+      } catch (error) {
+        console.error('❌ [ChatDialog] Failed to queue awaiting message:', error);
+        showError('Failed to queue message. Please try again.');
+        setLoading(false);
+        return false;
+      } finally {
+        setQueueSubmitting(false);
+      }
+    },
+    [currentSession?.id, sessionId, setMessage, showError]
   );
 
   // No reconnection logic needed - SSE events flow automatically
@@ -5250,12 +5432,18 @@ export function useChatDialogController({
       const attachments = options?.attachment ? [options.attachment] : undefined;
 
       setMessage('');
+      if (!attachments || attachments.length === 0) {
+        const queued = await maybeQueueAwaitingMessage(trimmed, { clearInput: false });
+        if (queued) {
+          return;
+        }
+      }
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
         attachments,
       });
     },
-    [resolvedAgent?.name, agentId, handleStream, message]
+    [resolvedAgent?.name, agentId, handleStream, maybeQueueAwaitingMessage, message]
   );
 
   const sendTextMessage = useCallback(
@@ -5263,11 +5451,16 @@ export function useChatDialogController({
       const trimmed = text.trim();
       if (!trimmed) return;
 
+      const queued = await maybeQueueAwaitingMessage(trimmed);
+      if (queued) {
+        return;
+      }
+
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
       });
     },
-    [resolvedAgent?.name, agentId, handleStream]
+    [resolvedAgent?.name, agentId, handleStream, maybeQueueAwaitingMessage]
   );
 
   // Send a voice transcription as a chat message (bypasses message state)
@@ -5277,12 +5470,17 @@ export function useChatDialogController({
       const trimmed = text.trim();
       if (!trimmed) return;
 
+      const queued = await maybeQueueAwaitingMessage(trimmed);
+      if (queued) {
+        return;
+      }
+
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
         voiceMode: true,
       });
     },
-    [resolvedAgent?.name, agentId, handleStream]
+    [resolvedAgent?.name, agentId, handleStream, maybeQueueAwaitingMessage]
   );
 
   const handleQueueMessage = useCallback(async () => {
@@ -5296,6 +5494,19 @@ export function useChatDialogController({
       showError('Start the session before queuing a message.');
       return;
     }
+
+    const queuedMessage: SessionMessage = {
+      role: 'user',
+      content: trimmed,
+      timestamp: new Date(),
+      status: 'queued',
+    };
+    ensureClientMessageId(queuedMessage);
+    useSessionConversationStore.getState().appendMessage(activeSessionId, queuedMessage);
+    pendingClientMessagesRef.current[activeSessionId] = [
+      ...(pendingClientMessagesRef.current[activeSessionId] ?? []),
+      queuedMessage,
+    ];
 
     // Check if session is still active - if not, fall back to sending as follow-up
     const storeState = useSessionStreamingStore.getState();
@@ -5360,6 +5571,19 @@ export function useChatDialogController({
       showError('No active session to queue message for.');
       return;
     }
+
+    const queuedMessage: SessionMessage = {
+      role: 'user',
+      content: trimmed,
+      timestamp: new Date(),
+      status: 'queued',
+    };
+    ensureClientMessageId(queuedMessage);
+    useSessionConversationStore.getState().appendMessage(activeSessionId, queuedMessage);
+    pendingClientMessagesRef.current[activeSessionId] = [
+      ...(pendingClientMessagesRef.current[activeSessionId] ?? []),
+      queuedMessage,
+    ];
 
     // Check if session is still active - if not, fall back to sending as follow-up
     const storeState = useSessionStreamingStore.getState();
@@ -5924,5 +6148,6 @@ export function useChatDialogController({
     stopLatchActive,
     ensureSessionForVoice,
     syncSessionId,
+    updateLocalSessionContext,
   };
 }

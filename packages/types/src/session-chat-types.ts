@@ -216,6 +216,10 @@ export interface SessionContext {
   sceneState?: SessionSceneState;
   /** Last displayed dialog content in avatar mode (for persistence across session reopen) */
   lastDialogContent?: string | null;
+  /** Hide session from conversation lists until a user message is logged. */
+  hiddenUntilUserMessage?: boolean;
+  /** Prewarm flag indicating the session is waiting for its first user message. */
+  awaitingUserMessage?: boolean;
 }
 
 /**
@@ -572,6 +576,7 @@ export interface ConversationLogEntry {
   role: 'user' | 'assistant' | 'system' | 'tool';
   content: string;
   timestamp: string; // ISO 8601 timestamp
+  hidden?: boolean;
   hidden_from_conversation?: boolean;
   hiddenFromConversation?: boolean;
   // Tool-specific fields (when role === 'tool')
