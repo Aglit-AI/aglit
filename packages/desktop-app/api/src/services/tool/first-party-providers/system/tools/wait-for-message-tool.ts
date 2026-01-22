@@ -6,10 +6,16 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { ToolsProviderService } from '../../../tools-provider-service';
 import { DesktopService } from '../../../../core/desktop-automation-service';
+import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
+import { buildWaitForMessageMacroContext } from '../../../../agent/system-macro-service';
+import { updateSessionPrewarmState } from '../../../../chat/chat-history-service';
+import { readSuggestedPhrases } from '../../../../agent/agent-suggested-phrases-storage';
+import type { FileStorageManager } from '../../../../core/file-storage-manager';
 
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
 
 type RecommendedTool = { id: string; name: string; description: string };
+type FrontmostAppInfo = { label: string; title?: string | null };
 
 export class WaitForMessageTool extends BaseTool {
   get id(): string {
@@ -35,9 +41,28 @@ export class WaitForMessageTool extends BaseTool {
     const sessionId =
       (typeof args.session_id === 'string' && args.session_id.trim()) ||
       (context?.sessionId ?? '').trim();
+    const agentId = (context?.agentId ?? '').trim();
 
     if (!sessionId) {
       return this.createErrorResult('wait_for_message requires an active sessionId.');
+    }
+
+    // Mark session as awaiting user message so it can be found by session-init
+    if (agentId) {
+      try {
+        const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+        const sessionPath = storageManager.getFullFilePath(
+          ['agents', agentId, 'sessions', sessionId],
+          { ensureParent: false }
+        );
+        await updateSessionPrewarmState(sessionPath, {
+          awaitingUserMessage: true,
+          hiddenUntilUserMessage: true,
+        });
+        console.log(`[WaitForMessage] Marked session ${sessionId} as awaiting user message`);
+      } catch (error) {
+        console.warn(`⚠️ [WaitForMessage] Failed to mark session as awaiting user message:`, error);
+      }
     }
 
     const pendingService = container.resolve(PendingUserMessageService);
@@ -52,6 +77,8 @@ export class WaitForMessageTool extends BaseTool {
 
     const recommendedCustomTools = await this.getRecommendedTools(message);
     const frontMostApps = await this.getFrontmostApps();
+    const macroContext = buildWaitForMessageMacroContext();
+    const examplePhrases = agentId ? await this.getExamplePhrases(agentId) : [];
 
     return this.createSuccessResult(
       {
@@ -59,8 +86,10 @@ export class WaitForMessageTool extends BaseTool {
         success: true,
         message,
         recommendedCustomTools,
-        frontMostApps: frontMostApps?.label ?? null,
-        frontMostAppTitle: frontMostApps?.title ?? null,
+        frontMostApps: frontMostApps?.label ?? undefined,
+        frontMostAppTitle: frontMostApps?.title ?? undefined,
+        macroContext,
+        examplePhrases,
       },
       'system',
       'User message received.'
@@ -79,7 +108,7 @@ export class WaitForMessageTool extends BaseTool {
     }
   }
 
-  private async getFrontmostApps(): Promise<{ label: string; title?: string } | null> {
+  private async getFrontmostApps(): Promise<FrontmostAppInfo | null> {
     let desktopService: DesktopService | null = null;
     try {
       desktopService = container.resolve(DesktopService);
@@ -93,40 +122,24 @@ export class WaitForMessageTool extends BaseTool {
 
     try {
       const windows = await desktopService.getWindows();
-      if (!windows || windows.length === 0) {
-        return null;
-      }
-
-      const ordered = [...windows].sort((a, b) => {
-        const aOrder = a.zOrderIndex ?? 999;
-        const bOrder = b.zOrderIndex ?? 999;
-        return aOrder - bOrder;
-      });
-
-      const entries: Array<{ name: string; title?: string }> = [];
-      const seen = new Set<string>();
-
-      for (const win of ordered) {
-        const appName = win.ownerName || win.appId;
-        if (!appName) continue;
-        const key = appName.toLowerCase();
-        if (seen.has(key)) continue;
-        seen.add(key);
-        entries.push({ name: appName, title: win.title || undefined });
-        if (entries.length >= 3) break;
-      }
-
-      if (entries.length === 0) {
-        return null;
-      }
-
-      const labelLines = entries.map((entry, index) => `${index + 1}. ${entry.name}`);
-      return {
-        label: labelLines.join('\n'),
-        title: entries[0]?.title,
-      };
+      return formatFrontmostWindowSummary(windows);
     } catch {
       return null;
+    }
+  }
+
+  private async getExamplePhrases(agentId: string): Promise<string[]> {
+    try {
+      const suggestedPhrases = await readSuggestedPhrases(agentId);
+      if (!suggestedPhrases?.examplePhrases?.length) {
+        return [];
+      }
+      return suggestedPhrases.examplePhrases
+        .slice(0, 3)
+        .map(p => (typeof p === 'string' ? p : p.phrase))
+        .filter((p): p is string => !!p?.trim());
+    } catch {
+      return [];
     }
   }
 }

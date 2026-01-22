@@ -1,12 +1,9 @@
+/// <reference types="jest" />
 /**
  * Voice Language Detection E2E Tests
  *
  * Tests that Whisper correctly auto-detects language when no language is specified.
  * This verifies the fix for the hardcoded 'en' default that was forcing English transcription.
- *
- * To run:
- *   cd packages/desktop-app && SERVER_PORT=49217 npx tsx \
- *     api/src/services/voice/voice-language-detection.e2e.test.ts
  */
 
 import * as path from 'path';
@@ -27,7 +24,6 @@ const VOICE_DEBUG_DIR = path.join(
  * Check if a string contains CJK characters (Chinese, Japanese, Korean)
  */
 function containsCJK(text: string): boolean {
-  // Unicode ranges for CJK: Chinese, Japanese Hiragana/Katakana, Korean Hangul
   return /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(text);
 }
 
@@ -35,7 +31,6 @@ function containsCJK(text: string): boolean {
  * Check if a string contains Chinese characters
  */
 function containsChinese(text: string): boolean {
-  // Unicode range for CJK Unified Ideographs
   return /[\u4e00-\u9fff]/.test(text);
 }
 
@@ -43,134 +38,98 @@ function containsChinese(text: string): boolean {
  * Check if a string looks like English (ASCII letters and common punctuation)
  */
 function looksLikeEnglish(text: string): boolean {
-  // If >80% ASCII letters, it's probably English
   const asciiLetters = text.replace(/[^a-zA-Z]/g, '').length;
   const totalLetters = text.replace(/[\s\d\W]/g, '').length;
   return totalLetters > 0 && asciiLetters / totalLetters > 0.8;
 }
 
-// Simple test helpers
-function assert(condition: boolean, message: string): void {
-  if (!condition) {
-    throw new Error(`Assertion failed: ${message}`);
-  }
-}
+const SERVER_URL = `http://localhost:${process.env.SERVER_PORT || '49217'}`;
 
-async function test(name: string, fn: () => Promise<void>): Promise<boolean> {
-  console.log(`\n📋 Test: ${name}`);
+async function checkServerAvailable(): Promise<void> {
   try {
-    await fn();
-    console.log(`   ✅ Passed`);
-    return true;
-  } catch (error) {
-    console.log(`   ❌ Failed: ${(error as Error).message}`);
-    return false;
+    const response = await fetch(`${SERVER_URL}/health`);
+    if (!response.ok) {
+      throw new Error(`Server returned ${response.status}`);
+    }
+  } catch {
+    throw new Error(`Server not available at ${SERVER_URL}. Start with "pnpm run dev".`);
   }
 }
 
-async function main() {
-  console.log('='.repeat(60));
-  console.log('Voice Language Auto-Detection E2E Tests');
-  console.log('='.repeat(60));
-
+describe('Voice Language Auto-Detection E2E Tests', () => {
   const debugDirExists = fs.existsSync(VOICE_DEBUG_DIR);
 
-  if (!debugDirExists) {
-    console.warn(`⚠️ Voice debug directory not found: ${VOICE_DEBUG_DIR}`);
-    console.warn('Some tests will be skipped. Speak Chinese to generate test files.');
-  }
+  beforeAll(async () => {
+    await checkServerAvailable();
+  });
 
-  const results: boolean[] = [];
+  const getAudioFiles = () => {
+    if (!debugDirExists) return [];
+    return fs
+      .readdirSync(VOICE_DEBUG_DIR)
+      .filter(f => f.endsWith('.wav'))
+      .sort()
+      .reverse();
+  };
 
-  // Test 1: Auto-detect language when not specified
-  results.push(
-    await test('Should auto-detect language when not specified (no forced English)', async () => {
-      if (!debugDirExists) {
-        console.log('   ⏭️ Skipping: No voice debug directory');
-        return;
-      }
-
-      const files = fs
-        .readdirSync(VOICE_DEBUG_DIR)
-        .filter(f => f.endsWith('.wav'))
-        .sort()
-        .reverse();
-
+  describe('Language auto-detection', () => {
+    it('should auto-detect language when not specified (no forced English)', async () => {
+      const files = getAudioFiles();
       if (files.length === 0) {
-        console.log('   ⏭️ Skipping: No audio files found');
-        return;
+        console.log('   ⏭️ No audio files in voice-debug directory - skipping');
+        return; // Skip if no audio files (not a failure condition for this test)
       }
 
-      // Test with the 5 most recent files
       const recentFiles = files.slice(0, 5);
       const testResults: { file: string; text: string; hasChinese: boolean }[] = [];
 
       for (const file of recentFiles) {
         const filePath = path.join(VOICE_DEBUG_DIR, file);
 
-        try {
-          // Transcribe WITHOUT specifying language (should auto-detect)
-          const result = await transcribeAudio(filePath, {
-            backend: 'whisper',
-            // Note: NOT passing language - should auto-detect
-          });
+        const result = await transcribeAudio(filePath, {
+          backend: 'whisper',
+        });
 
-          const text = result.text?.trim() || '';
-          testResults.push({
-            file,
-            text,
-            hasChinese: containsChinese(text),
-          });
+        const text = result.text?.trim() || '';
+        testResults.push({
+          file,
+          text,
+          hasChinese: containsChinese(text),
+        });
 
-          console.log(
-            `   📝 ${file}: "${text.slice(0, 100)}${text.length > 100 ? '...' : ''}" (Chinese: ${containsChinese(text)})`
-          );
-        } catch (error) {
-          console.warn(`   ⚠️ Failed to transcribe ${file}:`, error);
-        }
+        console.log(
+          `   📝 ${file}: "${text.slice(0, 100)}${text.length > 100 ? '...' : ''}" (Chinese: ${containsChinese(text)})`
+        );
       }
 
       console.log('\n   📊 Summary:');
       console.log(`      Files tested: ${testResults.length}`);
       console.log(`      With Chinese output: ${testResults.filter(r => r.hasChinese).length}`);
-      console.log(`      Non-empty transcriptions: ${testResults.filter(r => r.text.length > 0).length}`);
+      console.log(
+        `      Non-empty transcriptions: ${testResults.filter(r => r.text.length > 0).length}`
+      );
 
-      assert(testResults.length > 0, 'Expected at least one successful transcription');
-    })
-  );
+      expect(testResults.length).toBeGreaterThan(0);
+    });
 
-  // Test 2: Compare auto-detect vs forced English
-  results.push(
-    await test('Should transcribe Chinese audio with Chinese output (not English phonetic)', async () => {
-      if (!debugDirExists) {
-        console.log('   ⏭️ Skipping: No voice debug directory');
-        return;
-      }
-
-      const files = fs
-        .readdirSync(VOICE_DEBUG_DIR)
-        .filter(f => f.endsWith('.wav'))
-        .sort()
-        .reverse()
-        .slice(0, 3);
+    it('should transcribe Chinese audio with Chinese output (not English phonetic)', async () => {
+      const files = getAudioFiles().slice(0, 3);
 
       if (files.length === 0) {
-        console.log('   ⏭️ Skipping: No audio files');
+        console.log('   ⏭️ No audio files - skipping');
         return;
       }
 
       let foundChineseAudio = false;
+      let testedFiles = 0;
 
       for (const file of files) {
         const filePath = path.join(VOICE_DEBUG_DIR, file);
 
-        // Transcribe with auto-detection
         const autoResult = await transcribeAudio(filePath, {
           backend: 'whisper',
-          // No language specified - should auto-detect
         });
 
-        // Transcribe forcing English
         const englishResult = await transcribeAudio(filePath, {
           backend: 'whisper',
           language: 'en',
@@ -178,13 +137,12 @@ async function main() {
 
         const autoText = autoResult.text?.trim() || '';
         const englishText = englishResult.text?.trim() || '';
+        testedFiles++;
 
         console.log(`\n   📁 ${file}:`);
         console.log(`      Auto-detect: "${autoText.slice(0, 80)}"`);
         console.log(`      Force English: "${englishText.slice(0, 80)}"`);
 
-        // If auto-detect returns Chinese but forced-English returns ASCII,
-        // then the fix is working correctly
         if (containsChinese(autoText) && looksLikeEnglish(englishText)) {
           console.log('      ✅ Language auto-detection working correctly!');
           foundChineseAudio = true;
@@ -193,36 +151,24 @@ async function main() {
         }
       }
 
-      // If we found Chinese audio, verify auto-detection worked
+      // At minimum we should have tested files
+      expect(testedFiles).toBeGreaterThan(0);
+
       if (foundChineseAudio) {
         console.log('\n   ✅ Verified: Chinese audio transcribed correctly with auto-detection');
       } else {
-        console.log('\n   ℹ️ No Chinese audio found - test passes (no assertion on English audio)');
+        console.log('\n   ℹ️ No Chinese audio found in test files');
       }
-    })
-  );
+    });
 
-  // Test 3: Verify preprocessing doesn't cause English hallucinations
-  results.push(
-    await test('Should NOT produce English hallucinations for Asian language audio', async () => {
-      if (!debugDirExists) {
-        console.log('   ⏭️ Skipping: No voice debug directory');
-        return;
-      }
-
-      const files = fs
-        .readdirSync(VOICE_DEBUG_DIR)
-        .filter(f => f.endsWith('.wav'))
-        .sort()
-        .reverse()
-        .slice(0, 5);
+    it('should NOT produce English hallucinations for Asian language audio', async () => {
+      const files = getAudioFiles().slice(0, 5);
 
       if (files.length === 0) {
-        console.log('   ⏭️ Skipping: No audio files');
+        console.log('   ⏭️ No audio files - skipping');
         return;
       }
 
-      // Common Whisper hallucination patterns for non-English audio
       const hallucinations = [
         "i'm sorry",
         'sorry',
@@ -234,49 +180,34 @@ async function main() {
         'see you next time',
       ];
 
+      const hallucinationFiles: string[] = [];
+
       for (const file of files) {
         const filePath = path.join(VOICE_DEBUG_DIR, file);
 
         const result = await transcribeAudio(filePath, {
           backend: 'whisper',
-          // No language specified - should auto-detect
         });
 
         const text = (result.text?.trim() || '').toLowerCase();
-
-        // Check for hallucination patterns
         const foundHallucinations = hallucinations.filter(h => text.includes(h));
 
         if (foundHallucinations.length > 0) {
-          // If we found hallucinations, check if the audio should have been non-English
-          // by also checking if the result contains any CJK characters
           const hasCJK = containsCJK(text);
 
           if (!hasCJK && looksLikeEnglish(text)) {
             console.log(`\n   ⚠️ ${file}: Possible hallucination detected`);
             console.log(`      Text: "${text.slice(0, 80)}"`);
             console.log(`      Patterns found: ${foundHallucinations.join(', ')}`);
-            console.log('      This may indicate preprocessing is corrupting non-English speech.');
-            // Don't fail the test - just warn. The audio might actually be English.
+            hallucinationFiles.push(file);
           }
         } else {
           console.log(`   ✅ ${file}: No hallucinations detected`);
         }
       }
-    })
-  );
 
-  // Summary
-  console.log('\n' + '='.repeat(60));
-  const passed = results.filter(r => r).length;
-  const total = results.length;
-  console.log(`Results: ${passed}/${total} tests passed`);
-  console.log('='.repeat(60));
-
-  process.exit(passed === total ? 0 : 1);
-}
-
-main().catch(err => {
-  console.error('❌ Test runner failed:', err);
-  process.exit(1);
+      // Fail if any hallucinations were detected
+      expect(hallucinationFiles).toEqual([]);
+    });
+  });
 });

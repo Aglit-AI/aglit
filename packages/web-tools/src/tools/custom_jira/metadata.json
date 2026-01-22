@@ -1,0 +1,140 @@
+{
+  "name": "Jira",
+  "description": "Action-based automation for Jira Cloud - view projects, search issues, and open issues.",
+  "categories": ["Web", "Business", "Project Management", "Issue Tracking"],
+  "type": "script",
+  "sessionId": "web-tools",
+  "storagePath": "web-tools/custom_jira",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["open", "view_projects", "search_issues", "open_issue"],
+        "description": "Action to perform on Jira."
+      },
+      "siteUrl": {
+        "type": "string",
+        "description": "Base Jira site URL (e.g. https://yourcompany.atlassian.net)."
+      },
+      "query": {
+        "type": "string",
+        "description": "JQL query for searching issues."
+      },
+      "issueKey": {
+        "type": "string",
+        "description": "Issue key (e.g. PROJ-123) for open_issue action."
+      },
+      "windowId": {
+        "type": "string",
+        "description": "Reuse an existing browser window ID."
+      },
+      "browserType": {
+        "type": "string",
+        "enum": ["chrome", "safari", "firefox", "edge"],
+        "description": "Browser type override."
+      },
+      "displayNumber": {
+        "type": "number",
+        "description": "Display number to open the browser on (0 = primary)."
+      },
+      "waitMs": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "Wait time after navigation."
+      },
+      "returnView": {
+        "type": "boolean",
+        "description": "Include desktop view index metadata in output."
+      }
+    },
+    "required": ["action"]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "success": {
+        "type": "boolean"
+      },
+      "action": {
+        "type": "string"
+      },
+      "siteUrl": {
+        "type": "string"
+      },
+      "query": {
+        "type": "string"
+      },
+      "issueKey": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "windowId": {
+        "type": "string"
+      },
+      "appId": {
+        "type": "string"
+      },
+      "capturePath": {
+        "type": "string"
+      },
+      "screenshotPath": {
+        "type": "string"
+      },
+      "view": {
+        "type": "object",
+        "properties": {
+          "indexPath": {
+            "type": "string"
+          },
+          "indexUri": {
+            "type": "string"
+          },
+          "windowId": {
+            "type": "string"
+          }
+        }
+      },
+      "error": {
+        "type": "string"
+      }
+    }
+  },
+  "entryPoint": "main.js",
+  "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "open jira",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "view jira projects",
+      "fixedInputs": {
+        "action": "view_projects"
+      }
+    },
+    {
+      "utterance": "search jira for {query}",
+      "fixedInputs": {
+        "action": "search_issues"
+      }
+    },
+    {
+      "utterance": "open jira issue {issueKey}",
+      "fixedInputs": {
+        "action": "open_issue"
+      }
+    }
+  ],
+  "website": "atlassian.net",
+  "dependencyAlias": "aglit-tool-deps:custom_jira",
+  "dependencies": {}
+}

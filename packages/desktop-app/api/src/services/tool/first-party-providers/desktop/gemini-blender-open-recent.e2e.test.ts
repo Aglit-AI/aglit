@@ -170,7 +170,8 @@ async function ensureTestAgent(): Promise<boolean> {
 async function executeToolAPI(
   toolName: string,
   args: Record<string, any>,
-  sessionId?: string
+  sessionId?: string,
+  options?: { reason?: string }
 ): Promise<ExecuteToolResult> {
   const runSessionId = sessionId ?? `test-session-${Date.now()}`;
 
@@ -182,7 +183,7 @@ async function executeToolAPI(
           name: toolName,
           arguments: {
             ...args,
-            x_aglit_tool_reason: args.x_aglit_tool_reason || `E2E Test: ${toolName}`,
+            x_aglit_tool_reason: options?.reason || `E2E Test: ${toolName}`,
           },
         },
         _meta: {

@@ -39,7 +39,9 @@ const sdkModule = (() => {
 const { executeTool: sdkExecuteTool } = sdkModule;
 
 if (process.env.NODE_ENV !== 'production') {
-  const devUserData = process.env.AGLIT_USER_DATA_PATH ?? path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
+  const devUserData =
+    process.env.AGLIT_USER_DATA_PATH ??
+    path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
   process.env.AGLIT_USER_DATA_PATH = devUserData;
 
   const devIpcDir = process.env.AGLIT_SDK_IPC_DIR ?? path.join(devUserData, 'ipc');
@@ -47,6 +49,10 @@ if (process.env.NODE_ENV !== 'production') {
 
   process.env.AGLIT_SDK_IPC_CONFIG_PATH =
     process.env.AGLIT_SDK_IPC_CONFIG_PATH ?? path.join(devIpcDir, 'sdk-ipc.json');
+
+  // Bypass XPC and use Unix socket directly for tests (more reliable in test environment)
+  process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC ?? '1';
+  process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK ?? '1';
 }
 export interface ToolExecutionResult {
   success: boolean;
@@ -82,6 +88,11 @@ export interface ExecuteToolOptions {
    */
   sessionId?: string;
   timeout?: number;
+  /**
+   * Custom reason for the tool execution (for auditing/debugging).
+   * Defaults to 'Test: ${toolName}'.
+   */
+  reason?: string;
 }
 
 export interface SynthesizeSpeechOptions {
@@ -177,8 +188,7 @@ export class TestHarness {
         await new Promise(resolve => setTimeout(resolve, delayMs));
       }
     }
-    console.log('Server not available - start with: pnpm run dev');
-    return false;
+    throw new Error(`Server not available at ${this.serverUrl}. Start with: pnpm run dev`);
   }
 
   /**
@@ -566,7 +576,7 @@ export class TestHarness {
       // Cast to Record to allow adding reason property (not in schema types)
       const argsWithReason = {
         ...(args as Record<string, unknown>),
-        x_aglit_tool_reason: `Test: ${toolName}`,
+        x_aglit_tool_reason: options?.reason ?? `Test: ${toolName}`,
       };
 
       const sdkResultPromise = sdkExecuteTool({

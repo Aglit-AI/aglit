@@ -167,7 +167,8 @@ async function deleteTestAgent(): Promise<void> {
 async function executeToolAPI(
   toolName: string,
   args: Record<string, any>,
-  sessionId?: string
+  sessionId?: string,
+  options?: { reason?: string }
 ): Promise<ToolResult> {
   // Use a stable-but-unique session ID when not provided so the browser tooling
   // can create session files (hidden sessions skip session dirs and break follow-ups).
@@ -183,7 +184,7 @@ async function executeToolAPI(
           name: toolName,
           arguments: {
             ...args,
-            x_aglit_tool_reason: args.x_aglit_tool_reason || `E2E Test: ${toolName}`,
+            x_aglit_tool_reason: options?.reason || `E2E Test: ${toolName}`,
           },
         },
         _meta: {

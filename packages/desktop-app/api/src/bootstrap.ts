@@ -297,11 +297,15 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
   container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
 
-  // Prewarm containers for agents
+  // Prewarm containers for agents (limit to 2 to conserve memory)
+  const MAX_PREWARM_AGENTS = 2;
   const allAgentIds = agentManagementService.getAllAgentIds();
   if (allAgentIds.length > 0 && !options.skipWarmup) {
-    console.log(`[Bootstrap] Scheduling warm containers for ${allAgentIds.length} agent(s)`);
-    void warmSessionManager.prewarmAgents(allAgentIds);
+    const agentsToWarm = allAgentIds.slice(0, MAX_PREWARM_AGENTS);
+    console.log(
+      `[Bootstrap] Scheduling warm containers for ${agentsToWarm.length}/${allAgentIds.length} agent(s)`
+    );
+    void warmSessionManager.prewarmAgents(agentsToWarm);
   }
 
   // Initialize evaluation and PDF services
@@ -420,15 +424,22 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     console.warn('[Bootstrap] Failed to start evaluation publisher:', error);
   }
 
-  taskScheduler.start();
+  // Start task scheduler (defer in dev mode for faster startup)
+  if (!options.skipWarmup) {
+    taskScheduler.start();
+  } else {
+    setTimeout(() => taskScheduler.start(), 10000);
+  }
 
-  // Initialize STT corrections with defaults
-  try {
-    const { sttCorrectionsService } = await import('./services/voice/stt-corrections-service');
-    await sttCorrectionsService.initializeDefaults();
-    console.log('[Bootstrap] STT corrections initialized');
-  } catch (error) {
-    console.warn('[Bootstrap] Failed to initialize STT corrections:', error);
+  // Initialize STT corrections with defaults (skip in dev for faster startup)
+  if (!options.skipWarmup) {
+    try {
+      const { sttCorrectionsService } = await import('./services/voice/stt-corrections-service');
+      await sttCorrectionsService.initializeDefaults();
+      console.log('[Bootstrap] STT corrections initialized');
+    } catch (error) {
+      console.warn('[Bootstrap] Failed to initialize STT corrections:', error);
+    }
   }
 
   const elapsed = Date.now() - startTime;

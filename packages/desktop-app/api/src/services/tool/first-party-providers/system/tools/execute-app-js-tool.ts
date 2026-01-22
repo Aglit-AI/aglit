@@ -1,18 +1,14 @@
 import type { CallToolResult } from '@aglit-ai/types';
-import { BrowserWindow } from 'electron';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_TIMEOUT_MS = 60000;
-const MAX_CONSOLE_LOGS = 100;
-
-interface ConsoleLogEntry {
-  level: 'log' | 'warn' | 'error' | 'info' | 'debug';
-  message: string;
-  timestamp: number;
-}
+// In dev mode (separate API), bridge runs on 49221. In prod (embedded API), it runs on 49119.
+const DEFAULT_BRIDGE_PORT = process.env.NODE_ENV === 'production' ? 49119 : 49221;
+const BRIDGE_PORT = Number(process.env.ELECTRON_BRIDGE_PORT || DEFAULT_BRIDGE_PORT);
+const BRIDGE_HOST = '127.0.0.1';
 
 /**
  * Execute JavaScript in the Aglit AI desktop app's renderer process.
@@ -24,12 +20,11 @@ interface ConsoleLogEntry {
  * - React DevTools if available
  * - Zustand stores if exposed via window.__ZUSTAND_STORES__
  * - All global variables in the renderer
+ *
+ * This tool works by calling the Electron bridge server which runs
+ * in the Electron main process and has access to BrowserWindow.
  */
 export class ExecuteAppJsTool extends BaseTool {
-  private consoleLogs: ConsoleLogEntry[] = [];
-  private consoleHandler: ((event: any, level: number, message: string) => void) | null = null;
-  private attachedWebContents: Electron.WebContents | null = null;
-
   get id(): string {
     return 'p1_system_execute_app_js';
   }
@@ -41,16 +36,16 @@ The code runs in the Electron renderer context with access to:
 - window, document (full DOM access)
 - React components and state (via React DevTools hooks if available)
 - Zustand stores (if exposed via window.__ZUSTAND_STORES__)
-- Console output is captured and returned
 
 Use cases:
 - Inspect current app state
 - Debug UI issues
 - Test features programmatically
 - Query DOM elements
+- Click buttons and interact with UI
 - Access React component state
 
-Returns the result of the expression and any console logs generated during execution.`;
+Returns the result of the expression.`;
   }
 
   get shortDescription(): string {
@@ -59,56 +54,6 @@ Returns the result of the expression and any console logs generated during execu
 
   get categories(): string[] {
     return ['System', 'Debug'];
-  }
-
-  private getMainWindow(): BrowserWindow | null {
-    const windows = BrowserWindow.getAllWindows();
-    // Find the main window (not destroyed, not a dev tools window)
-    const mainWindow = windows.find(
-      win => !win.isDestroyed() && !win.webContents.getURL().includes('devtools')
-    );
-    return mainWindow || null;
-  }
-
-  private attachConsoleListener(webContents: Electron.WebContents): void {
-    // Clear previous logs
-    this.consoleLogs = [];
-
-    // Remove any existing listener
-    this.detachConsoleListener();
-
-    this.attachedWebContents = webContents;
-    this.consoleHandler = (_event: any, level: number, message: string) => {
-      const levelMap: Record<number, ConsoleLogEntry['level']> = {
-        0: 'debug',
-        1: 'log',
-        2: 'warn',
-        3: 'error',
-        4: 'info',
-      };
-
-      if (this.consoleLogs.length < MAX_CONSOLE_LOGS) {
-        this.consoleLogs.push({
-          level: levelMap[level] || 'log',
-          message,
-          timestamp: Date.now(),
-        });
-      }
-    };
-
-    webContents.on('console-message', this.consoleHandler);
-  }
-
-  private detachConsoleListener(): void {
-    if (this.attachedWebContents && this.consoleHandler) {
-      try {
-        this.attachedWebContents.removeListener('console-message', this.consoleHandler);
-      } catch {
-        // Ignore if already removed or destroyed
-      }
-    }
-    this.attachedWebContents = null;
-    this.consoleHandler = null;
   }
 
   async execute(
@@ -127,72 +72,36 @@ Returns the result of the expression and any console logs generated during execu
       MAX_TIMEOUT_MS
     );
 
-    const mainWindow = this.getMainWindow();
-    if (!mainWindow) {
-      return this.createErrorResult(
-        'No main window found. The desktop app may not be fully initialized.',
-        { windowId: 'system' }
-      );
-    }
-
-    const webContents = mainWindow.webContents;
-    if (!webContents || webContents.isDestroyed()) {
-      return this.createErrorResult('Main window webContents is not available or destroyed', {
-        windowId: 'system',
-      });
-    }
-
-    // Attach console listener to capture logs during execution
-    this.attachConsoleListener(webContents);
-
     try {
-      // Wrap the code to capture both result and any errors
-      const wrappedCode = `
-        (async () => {
-          try {
-            const __result__ = await (async () => { ${code} })();
-            return { success: true, result: __result__ };
-          } catch (e) {
-            return { success: false, error: e.message, stack: e.stack };
+      // Call the Electron bridge server to execute the JavaScript
+      const response = await fetch(`http://${BRIDGE_HOST}:${BRIDGE_PORT}/bridge/execute-js`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          code,
+          timeout: timeoutMs,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        return this.createErrorResult(
+          `JavaScript execution error: ${result.error || 'Unknown error'}`,
+          {
+            windowId: 'system',
+            stack: result.stack,
           }
-        })()
-      `;
-
-      // Execute with timeout
-      const resultPromise = webContents.executeJavaScript(wrappedCode, true);
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`Execution timed out after ${timeoutMs}ms`)), timeoutMs)
-      );
-
-      const result = (await Promise.race([resultPromise, timeoutPromise])) as {
-        success: boolean;
-        result?: unknown;
-        error?: string;
-        stack?: string;
-      };
-
-      // Detach console listener
-      this.detachConsoleListener();
-
-      // Collect console logs
-      const consoleLogs = [...this.consoleLogs];
-      this.consoleLogs = [];
-
-      if (!result.success) {
-        return this.createErrorResult(`JavaScript execution error: ${result.error}`, {
-          windowId: 'system',
-          stack: result.stack,
-          consoleLogs,
-        });
+        );
       }
 
       // Serialize the result safely
       let serializedResult: unknown;
       try {
-        // Try to serialize - handles circular references
-        serializedResult = JSON.parse(JSON.stringify(result.result));
+        serializedResult = result.result;
       } catch {
-        // If serialization fails, convert to string representation
         serializedResult = String(result.result);
       }
 
@@ -201,33 +110,26 @@ Returns the result of the expression and any console logs generated during execu
           ? JSON.stringify(serializedResult, null, 2)
           : String(serializedResult ?? 'undefined');
 
-      const consoleOutput =
-        consoleLogs.length > 0
-          ? `\n\nConsole output (${consoleLogs.length} entries):\n${consoleLogs
-              .map(log => `[${log.level}] ${log.message}`)
-              .join('\n')}`
-          : '';
-
       return this.createSuccessResult(
         {
           result: serializedResult,
-          consoleLogs,
           executionTimeMs: Date.now(),
         },
         'system',
-        `JavaScript executed successfully.\n\nResult:\n${resultSummary}${consoleOutput}`
+        `JavaScript executed successfully.\n\nResult:\n${resultSummary}`
       );
     } catch (error) {
-      this.detachConsoleListener();
-      const consoleLogs = [...this.consoleLogs];
-      this.consoleLogs = [];
+      // Check if it's a connection error (bridge not available)
+      if (error instanceof Error && error.message.includes('fetch')) {
+        return this.createErrorResult(
+          'Could not connect to Electron bridge. Make sure the desktop app is running.',
+          { windowId: 'system' }
+        );
+      }
 
       return this.createErrorResult(
         `Failed to execute JavaScript: ${error instanceof Error ? error.message : String(error)}`,
-        {
-          windowId: 'system',
-          consoleLogs,
-        }
+        { windowId: 'system' }
       );
     }
   }

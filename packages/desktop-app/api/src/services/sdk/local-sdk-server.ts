@@ -39,8 +39,7 @@ const XPC_ENDPOINT_NAME = 'sdk-xpc.endpoint';
 const HANDSHAKE_TYPE = 'handshake';
 
 const resolveIpcDir = (): string =>
-  process.env.AGLIT_SDK_IPC_DIR?.trim() ||
-  path.join(PathManager.getUserDataPath(), IPC_DIR_NAME);
+  process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(PathManager.getUserDataPath(), IPC_DIR_NAME);
 
 const resolveConfigPath = (): string => {
   const override = process.env.AGLIT_SDK_IPC_CONFIG_PATH?.trim();
@@ -54,14 +53,12 @@ const resolveTokenPath = (ipcDir: string): string => path.join(ipcDir, IPC_TOKEN
 
 const resolveXpcEndpointPath = (ipcDir: string): string => path.join(ipcDir, XPC_ENDPOINT_NAME);
 
-const resolveXpcServiceName = (): string => {
-  if (process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim()) {
-    return process.env.AGLIT_SDK_XPC_SERVICE_NAME.trim();
-  }
-  return process.env.NODE_ENV === 'development'
-    ? 'ai.aglit.sdk.broker.dev'
-    : 'ai.aglit.sdk.broker';
-};
+const getElectronAppId = (): string =>
+  process.env.ELECTRON_APP_ID?.trim() ||
+  (process.env.NODE_ENV === 'development' ? 'ai.aglit.desktop.dev' : 'ai.aglit.desktop');
+
+const resolveXpcServiceName = (): string =>
+  process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim() || `${getElectronAppId()}.sdk.broker`;
 
 const isXpcOnly = (): boolean => {
   const override = process.env.AGLIT_SDK_XPC_ONLY?.trim();
@@ -156,6 +153,23 @@ const writeConfig = (configPath: string, config: LocalSdkIpcConfig): void => {
   }
 };
 
+const ensureConfigOnDisk = (config: LocalSdkIpcConfig): void => {
+  const configPath = resolveConfigPath();
+  if (fs.existsSync(configPath)) {
+    return;
+  }
+  const ipcDir = resolveIpcDir();
+  const xpcEndpointPath = resolveXpcEndpointPath(ipcDir);
+  const xpcServiceName = resolveXpcServiceName();
+  const payload = isXpcOnly()
+    ? buildClientConfig(config, config.helperPath, xpcEndpointPath, xpcServiceName)
+    : config;
+  writeConfig(configPath, payload);
+  if (!fs.existsSync(configPath)) {
+    console.warn('⚠️ [LocalSDK] IPC config still missing after write attempt.');
+  }
+};
+
 const buildClientConfig = (
   base: LocalSdkIpcConfig,
   helperPath: string | undefined,
@@ -164,6 +178,9 @@ const buildClientConfig = (
 ): LocalSdkIpcConfig => ({
   version: base.version,
   transport: 'xpc',
+  // Include socket endpoint/token for Electron to configure the XPC broker
+  endpoint: base.endpoint,
+  token: base.token,
   helperPath,
   xpcEndpointPath,
   xpcServiceName,
@@ -266,6 +283,7 @@ export function startLocalSdkServer(): LocalSdkServerHandle | null {
   }
 
   const config = loadOrCreateConfig();
+  ensureConfigOnDisk(config);
   if (!config.endpoint || !config.token) {
     throw new Error('Local SDK IPC config missing endpoint or token.');
   }

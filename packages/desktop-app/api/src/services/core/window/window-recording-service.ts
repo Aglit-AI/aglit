@@ -28,6 +28,41 @@ const DEFAULT_WINDOW_CAPTURE_WIDTH = 1440;
 const DEFAULT_WINDOW_CAPTURE_HEIGHT = 900;
 const MAX_WINDOW_CAPTURE_DIMENSION = 4096;
 const SCREENSHOT_SESSION_IDLE_MS = 60_000; // Release keep-alive screenshot sessions after idle period
+const AGLIT_APP_ID = 'ai.aglit.desktop';
+const DEV_APP_ID = (process.env.AGLIT_DEV_BUNDLE_ID || '').toLowerCase();
+const ELECTRON_DEV_APP_ID = 'com.github.electron';
+const SYSTEM_UI_APPS = new Set([
+  'control center',
+  'controlcenter',
+  'notification center',
+  'notificationcenter',
+  'system preferences',
+  'systempreferences',
+  'system settings',
+  'systemsettings',
+  'spotlight',
+  'siri',
+  'dock',
+  'window server',
+  'windowserver',
+  'loginwindow',
+  'screencaptureui',
+  'universalcontrol',
+]);
+
+export interface FrontmostWindowSource {
+  appId?: string | null;
+  ownerName?: string | null;
+  title?: string | null;
+  id?: number | null;
+  numericId?: number | null;
+  zOrderIndex?: number | null;
+}
+
+export interface FrontmostWindowSummary {
+  label: string;
+  title?: string | null;
+}
 
 export interface WindowInfo {
   id: string;
@@ -79,6 +114,109 @@ export interface CaptureFrame {
   };
   format: 'webp' | 'jpeg' | 'png';
 }
+
+const shouldExcludeFromFrontmost = (win: FrontmostWindowSource): boolean => {
+  const appIdLower = (win.appId ?? '').toLowerCase();
+  const ownerLower = (win.ownerName ?? '').toLowerCase();
+
+  if (SYSTEM_UI_APPS.has(ownerLower) || SYSTEM_UI_APPS.has(ownerLower.replace(/\s+/g, ''))) {
+    return true;
+  }
+
+  if (appIdLower === AGLIT_APP_ID) return true;
+  if (DEV_APP_ID && appIdLower === DEV_APP_ID) return true;
+  if (appIdLower === ELECTRON_DEV_APP_ID) return true;
+  if (ownerLower === 'electron') return true;
+
+  return false;
+};
+
+const formatWindowLabel = (win: FrontmostWindowSource): string | null => {
+  const title =
+    typeof win.title === 'string' && win.title.trim().length > 0 ? win.title.trim() : null;
+  const windowId = typeof win.id === 'number' ? win.id : (win.numericId ?? null);
+
+  if (title && windowId) {
+    return `"${title}" (Window Id ${windowId})`;
+  }
+  if (title) {
+    return `"${title}"`;
+  }
+  if (windowId) {
+    return `Window Id ${windowId}`;
+  }
+  return null;
+};
+
+export const formatFrontmostWindowSummary = (
+  windows: FrontmostWindowSource[],
+  options?: { maxApps?: number }
+): FrontmostWindowSummary | null => {
+  if (!Array.isArray(windows) || windows.length === 0) {
+    return null;
+  }
+
+  const candidates = windows.filter(win => win.appId && !shouldExcludeFromFrontmost(win));
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const ordered = [...candidates].sort((a, b) => {
+    const aOrder = a.zOrderIndex ?? 999;
+    const bOrder = b.zOrderIndex ?? 999;
+    return aOrder - bOrder;
+  });
+
+  const maxApps = options?.maxApps ?? 3;
+  const appEntries: Array<{ key: string; name: string; windows: FrontmostWindowSource[] }> = [];
+  const appIndex = new Map<string, number>();
+
+  for (const win of ordered) {
+    const appName = win.ownerName || win.appId;
+    if (!appName) {
+      continue;
+    }
+    const key = appName.toLowerCase();
+    let index = appIndex.get(key);
+    if (index === undefined) {
+      if (appEntries.length >= maxApps) {
+        continue;
+      }
+      appEntries.push({ key, name: appName, windows: [] });
+      index = appEntries.length - 1;
+      appIndex.set(key, index);
+    }
+    if (index < maxApps) {
+      appEntries[index].windows.push(win);
+    }
+  }
+
+  if (appEntries.length === 0) {
+    return null;
+  }
+
+  const labels: string[] = [];
+  appEntries.forEach((entry, appIdx) => {
+    labels.push(`${appIdx + 1}. ${entry.name}`);
+    const windowLabels = entry.windows
+      .map(formatWindowLabel)
+      .filter((label): label is string => Boolean(label));
+    windowLabels.forEach(label => {
+      labels.push(`   - ${label}`);
+    });
+  });
+
+  const primary = ordered[0];
+  const primaryTitle =
+    typeof primary?.title === 'string' && primary.title.trim().length > 0
+      ? primary.title.trim()
+      : null;
+
+  return {
+    label: labels.join('\n'),
+    title: primaryTitle,
+  };
+};
 
 type FrameListener = (frame: CaptureFrame) => void;
 

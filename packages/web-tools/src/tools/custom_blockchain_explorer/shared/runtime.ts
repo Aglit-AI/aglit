@@ -92,7 +92,10 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
 
     return { data: result };
   } catch (error) {
-    console.error(`[runTool] ${request.toolName} error:`, error instanceof Error ? error.message : String(error));
+    console.error(
+      `[runTool] ${request.toolName} error:`,
+      error instanceof Error ? error.message : String(error)
+    );
     throw error;
   }
 }
@@ -106,5 +109,4 @@ export function unwrapToolResult(response: any): any | null {
   return result;
 }
 
-export const sleep = (ms: number): Promise<void> =>
-  new Promise(resolve => setTimeout(resolve, ms));
+export const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));

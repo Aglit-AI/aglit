@@ -30,7 +30,10 @@ import {
 } from '../tool/first-party-providers/system/tools/chat-history-service';
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
 
-import { DesktopService } from '../core/desktop-automation-service';
+import {
+  DesktopService,
+  stopRecordingForSessionFromRegistrySync,
+} from '../core/desktop-automation-service';
 import { CameraCaptureService } from '../core/camera/camera-capture-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
@@ -1379,6 +1382,8 @@ export function killProcessBySessionId(
   if (!sessionId) {
     return false;
   }
+
+  stopRecordingForSessionFromRegistrySync(sessionId);
 
   const { markUserCancelled = true } = options;
   const matchingStreams: string[] = [];

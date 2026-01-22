@@ -1,9 +1,10 @@
 #!/usr/bin/env -S npx ts-node
 import type { GeminiToolInput, GeminiToolOutput } from './shared/action-tool-types.js';
 import { resolveToolInput } from './shared/args.js';
+import fs from 'node:fs';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
 
-type GeminiAction = GeminiToolInput['action'] | 'send_chat' | 'generate_image';
+type GeminiAction = GeminiToolInput['action'] | 'send_chat' | 'generate_image' | 'attach_image';
 
 type NavigationResult = {
   windowId: string;
@@ -46,6 +47,7 @@ type NormalizedInput = GeminiToolInput & {
   openFirst: boolean;
   waitForResponse: boolean;
   responseTimeoutMs: number;
+  imagePath?: string;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -56,6 +58,9 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'search_conversations',
     'send_chat',
     'generate_image',
+    'attach_image',
+    'new_chat',
+    'open_settings',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -75,6 +80,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     openFirst: parseBoolean(raw.openFirst) ?? false,
     waitForResponse: parseBoolean(raw.waitForResponse) ?? false,
     responseTimeoutMs: parseNumber(raw.responseTimeoutMs) ?? 30000,
+    imagePath: parseString(raw.imagePath),
   };
 };
 
@@ -253,11 +259,75 @@ const searchConversations = async (windowId: string, query: string, openFirst: b
   return runBrowserScript(windowId, script, 'Search Gemini conversations');
 };
 
+const attachImage = async (windowId: string, imagePath: string) => {
+  if (!fs.existsSync(imagePath)) {
+    return { attached: false, error: `Image file not found at ${imagePath}` };
+  }
+
+  const openFilePickerScript = `(() => {
+  const input = document.querySelector('input[type=\"file\"]');
+  if (input) {
+    return { found: true, clicked: false };
+  }
+  const button = document.querySelector('button[aria-label*=\"upload\" i], button[aria-label*=\"attach\" i], button[aria-label*=\"image\" i], button[title*=\"upload\" i], button[title*=\"attach\" i]');
+  if (button) {
+    button.click();
+    return { found: false, clicked: true };
+  }
+  return { found: false, clicked: false };
+})()`;
+
+  const pickerState = await runBrowserScript(windowId, openFilePickerScript, 'Open Gemini upload');
+  await sleep(500);
+
+  const selectResponse = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'select_file',
+      windowId,
+      filePath: imagePath,
+      selector: 'input[type=\"file\"]',
+    },
+    reason: 'Attach image in Gemini',
+  });
+
+  const selectResult = unwrapToolResult(selectResponse);
+  const attached = Boolean(selectResult?.success ?? true);
+
+  return {
+    attached,
+    method: pickerState?.clicked ? 'button' : 'direct',
+    pickerState,
+    selectResult,
+  };
+};
+
+const openNewChat = async (windowId: string) => {
+  const script = `(() => {
+  const candidates = [
+    'a[href=\"/app\"]',
+    'button[aria-label*=\"New chat\" i]',
+    'button[aria-label*=\"New\" i]'
+  ];
+  for (const selector of candidates) {
+    const el = document.querySelector(selector);
+    if (el) {
+      el.click();
+      return { clicked: true, selector };
+    }
+  }
+  return { clicked: false };
+})()`;
+
+  return runBrowserScript(windowId, script, 'Open Gemini new chat');
+};
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  const nav = await navigateTo(BASE_URL, input, 'Open Gemini');
+  const targetUrl = input.action === 'open_settings' ? `${BASE_URL}/settings` : BASE_URL;
+  const nav = await navigateTo(targetUrl, input, 'Open Gemini');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
@@ -265,7 +335,29 @@ const run = async () => {
 
   let data: GeminiToolOutput['data'] | undefined;
 
-  if (input.action === 'ask' || input.action === 'send_chat') {
+  if (input.action === 'attach_image') {
+    if (!input.imagePath) {
+      throw new Error('imagePath is required for attach_image action.');
+    }
+    if (!input.prompt) {
+      throw new Error('prompt is required for attach_image action.');
+    }
+    const attachResult = await attachImage(nav.windowId, input.imagePath);
+    const sendResult = await sendPrompt(nav.windowId, input.prompt);
+    data = {
+      ...attachResult,
+      promptSent: Boolean(sendResult?.sent),
+      sendResult,
+    };
+
+    if (input.waitForResponse && sendResult?.sent) {
+      await sleep(2000);
+      const responseResult = await waitForResponse(nav.windowId, input.responseTimeoutMs);
+      data = { ...data, ...responseResult };
+    }
+  } else if (input.action === 'new_chat') {
+    data = await openNewChat(nav.windowId);
+  } else if (input.action === 'ask' || input.action === 'send_chat') {
     if (!input.prompt) {
       throw new Error('prompt is required for ask/send_chat action.');
     }

@@ -335,6 +335,9 @@ export class DesktopWindowTool extends BaseDesktopTool {
       'get_cursor_position',
       'get_displays',
       'list_apps',
+      'start_recording',
+      'stop_recording',
+      'restart_capture_helper',
     ];
     if (!actionsWithoutAppId.includes(action) && !normalizeAppId(args?.appId)) {
       throw new Error('appId is required');

@@ -472,6 +472,9 @@ p1_system:
           frontMostAppTitle:
             type: string
             description: Frontmost window title.
+          macroContext:
+            type: string
+            description: Knowledge macro placeholders for downstream substitution.
         required: [ action, success, message ]
         additionalProperties: false
       - type: object

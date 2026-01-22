@@ -136,6 +136,33 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     {agentDisplayName}
                   </span>
                 )}
+                {/* Autopilot inline with agent name for publicChat variant */}
+                {isPublicChat && showAutopilotToggle ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autopilotEnabled}
+                    onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
+                    disabled={!allowSessionActions}
+                    className={`flex-shrink-0 inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                      autopilotEnabled
+                        ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                        : 'border-slate-700/60 bg-slate-900/60 text-slate-300'
+                    }`}
+                    title={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
+                    aria-label={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
+                    style={noDrag}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        autopilotEnabled
+                          ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
+                          : 'bg-slate-500'
+                      }`}
+                    />
+                    Autopilot
+                  </button>
+                ) : null}
                 {/* Settings button for non-public chat variants (public chat shows it on the right) */}
                 {showSettingsButton && !isPublicChat ? (
                   <button
@@ -172,22 +199,38 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          {/* Settings button - always first in public chat variant */}
-          {showSettingsButton && isPublicChat ? (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-              title={settingsLabel}
-              aria-label={settingsLabel}
-              style={noDrag}
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
-          {/* Voice controls (temporarily hidden) */}
-          {/*
+        {/* Right side controls */}
+        {isPublicChat ? (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenMemory ? (
+              <button
+                type="button"
+                onClick={onOpenMemory}
+                className="flex-shrink-0 inline-flex items-center justify-center rounded-lg bg-slate-700/50 p-1.5 text-slate-300 transition hover:bg-slate-600/70 hover:text-purple-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/60"
+                title="Agent Memory"
+                aria-label="Agent Memory"
+                style={noDrag}
+              >
+                <Brain className="h-4 w-4" />
+              </button>
+            ) : null}
+            {showSettingsButton ? (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="flex-shrink-0 inline-flex items-center justify-center rounded-lg bg-slate-700/50 p-1.5 text-slate-300 transition hover:bg-slate-600/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+                title={settingsLabel}
+                aria-label={settingsLabel}
+                style={noDrag}
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            {/* Voice controls (temporarily hidden) */}
+            {/*
           {onVoiceVolumeChange || onMicClick ? (
             <div className="flex items-center gap-1">
               {onVoiceVolumeChange ? (
@@ -244,59 +287,60 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
             </div>
           ) : null}
           */}
-          {showAutopilotToggle ? (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autopilotEnabled}
-              onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
-              disabled={!allowSessionActions}
-              className={`flex-shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                autopilotEnabled
-                  ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
-                  : 'border-slate-700/60 bg-slate-900/60 text-slate-300'
-              }`}
-              title={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
-              aria-label={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
-              style={noDrag}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
+            {showAutopilotToggle ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autopilotEnabled}
+                onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
+                disabled={!allowSessionActions}
+                className={`flex-shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
                   autopilotEnabled
-                    ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
-                    : 'bg-slate-500'
+                    ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                    : 'border-slate-700/60 bg-slate-900/60 text-slate-300'
                 }`}
-              />
-              Autopilot
-            </button>
-          ) : null}
+                title={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
+                aria-label={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
+                style={noDrag}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    autopilotEnabled
+                      ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
+                      : 'bg-slate-500'
+                  }`}
+                />
+                Autopilot
+              </button>
+            ) : null}
 
-          {/* Memory button - between Autopilot and Settings */}
-          {onOpenMemory ? (
-            <button
-              type="button"
-              onClick={onOpenMemory}
-              className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-purple-400/40 hover:text-purple-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/60"
-              title="Agent Memory"
-              aria-label="Agent Memory"
-              style={noDrag}
-            >
-              <Brain className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
+            {/* Memory button - between Autopilot and Settings */}
+            {onOpenMemory ? (
+              <button
+                type="button"
+                onClick={onOpenMemory}
+                className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-purple-400/40 hover:text-purple-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/60"
+                title="Agent Memory"
+                aria-label="Agent Memory"
+                style={noDrag}
+              >
+                <Brain className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
 
-          {showDocsButton ? <DocsButton onClick={onDocsClick} variant="header" /> : null}
-          {showPublishButton ? (
-            <GradientButton
-              onClick={onPublish}
-              disabled={publishDisabled}
-              size="md"
-              className="px-3 py-2 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
-            >
-              {publishLoading ? 'Preparing…' : 'Publish'}
-            </GradientButton>
-          ) : null}
-        </div>
+            {showDocsButton ? <DocsButton onClick={onDocsClick} variant="header" /> : null}
+            {showPublishButton ? (
+              <GradientButton
+                onClick={onPublish}
+                disabled={publishDisabled}
+                size="md"
+                className="px-3 py-2 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
+              >
+                {publishLoading ? 'Preparing…' : 'Publish'}
+              </GradientButton>
+            ) : null}
+          </div>
+        )}
       </div>
     </header>
   );

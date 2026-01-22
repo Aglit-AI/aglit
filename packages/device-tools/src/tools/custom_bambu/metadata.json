@@ -1,0 +1,311 @@
+{
+  "name": "Bambu A1 Printer",
+  "description": "Control a Bambu A1 printer over LAN/cloud endpoints. Supports listing printers, status checks, camera access, and submitting print jobs.",
+  "categories": ["Hardware", "3D Printing"],
+  "type": "script",
+  "sessionId": "device-tools",
+  "storagePath": "device-tools/custom_bambu",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "list_printers",
+          "get_status",
+          "light_on",
+          "light_off",
+          "pause_print",
+          "resume_print",
+          "stop_print",
+          "get_camera_url",
+          "open_camera",
+          "get_camera_snapshot",
+          "emit_live_stream",
+          "send_print"
+        ],
+        "description": "Action to perform on the printer."
+      },
+      "printerId": {
+        "type": "string",
+        "description": "System printer id for p1_printers fallback."
+      },
+      "printerHost": {
+        "type": "string",
+        "description": "Printer hostname or IP address."
+      },
+      "serial": {
+        "type": "string",
+        "description": "Printer serial number (optional)."
+      },
+      "accessToken": {
+        "type": "string",
+        "description": "Access token for LAN/cloud APIs (optional)."
+      },
+      "accessCode": {
+        "type": "string",
+        "description": "LAN access code for bambulabs_api (optional)."
+      },
+      "cameraUrl": {
+        "type": "string",
+        "description": "Direct camera stream URL (rtsp/http)."
+      },
+      "cameraSnapshotUrl": {
+        "type": "string",
+        "description": "URL for a single camera snapshot image."
+      },
+      "streamId": {
+        "type": "string",
+        "description": "Optional stream ID override for emit_live_stream."
+      },
+      "streamType": {
+        "type": "string",
+        "description": "Optional stream type override for emit_live_stream."
+      },
+      "streamStatus": {
+        "type": "string",
+        "enum": ["running", "ended", "error"],
+        "description": "Stream status for emit_live_stream."
+      },
+      "agentId": {
+        "type": "string",
+        "description": "Agent ID override for emit_live_stream."
+      },
+      "sessionId": {
+        "type": "string",
+        "description": "Session ID override for emit_live_stream."
+      },
+      "appId": {
+        "type": "string",
+        "description": "Override appId for emit_live_stream."
+      },
+      "appName": {
+        "type": "string",
+        "description": "Override appName for emit_live_stream."
+      },
+      "windowId": {
+        "type": "string",
+        "description": "Override windowId for emit_live_stream."
+      },
+      "windowName": {
+        "type": "string",
+        "description": "Override windowName for emit_live_stream."
+      },
+      "statusUrl": {
+        "type": "string",
+        "description": "HTTP endpoint for printer status."
+      },
+      "submitUrl": {
+        "type": "string",
+        "description": "HTTP endpoint for submitting print jobs."
+      },
+      "listUrl": {
+        "type": "string",
+        "description": "Optional endpoint to list printers from a custom service."
+      },
+      "headers": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "Base headers to send with API requests."
+      },
+      "statusHeaders": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "Headers to send with status requests."
+      },
+      "submitHeaders": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "Headers to send with print submission requests."
+      },
+      "cameraHeaders": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "Headers to send with camera snapshot requests."
+      },
+      "statusBody": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Optional JSON body for status requests."
+      },
+      "submitBody": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Optional JSON payload for print submission requests."
+      },
+      "submitMode": {
+        "type": "string",
+        "enum": ["multipart", "json", "raw"],
+        "description": "How to send print job payloads."
+      },
+      "filePath": {
+        "type": "string",
+        "description": "Path to a local G-code/3MF file to submit or print."
+      },
+      "fileField": {
+        "type": "string",
+        "description": "Multipart form field name for file uploads (default: file)."
+      },
+      "fileName": {
+        "type": "string",
+        "description": "Override filename in multipart uploads."
+      },
+      "plateNumber": {
+        "type": "number",
+        "description": "Plate number for LAN print start (default: 1)."
+      },
+      "useSystemPrinters": {
+        "type": "boolean",
+        "description": "Use p1_printers for list/print when true."
+      },
+      "includeOffline": {
+        "type": "boolean",
+        "description": "Include offline printers when listing system printers."
+      },
+      "openInBrowser": {
+        "type": "boolean",
+        "description": "Open HTTP camera URLs in a browser (open_camera)."
+      },
+      "timeoutMs": {
+        "type": "number",
+        "description": "HTTP timeout in milliseconds."
+      },
+      "configuredPrinters": {
+        "type": "array",
+        "description": "Optional list of known printers to return with list_printers.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "serial": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "online": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "required": ["action"]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "success": {
+        "type": "boolean"
+      },
+      "action": {
+        "type": "string"
+      },
+      "printers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "serial": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "online": {
+              "type": "boolean"
+            },
+            "data": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "status": {
+        "type": ["object", "string"],
+        "additionalProperties": true
+      },
+      "cameraUrl": {
+        "type": "string"
+      },
+      "cameraSnapshotPath": {
+        "type": "string"
+      },
+      "stream": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "job": {
+        "type": ["object", "string"],
+        "additionalProperties": true
+      },
+      "request": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "status": {
+            "type": "number"
+          }
+        }
+      },
+      "data": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "error": {
+        "type": "string"
+      }
+    },
+    "required": ["success", "action"]
+  },
+  "entryPoint": "main.js",
+  "language": "javascript",
+  "website": "bambulab.com",
+  "dependencyAlias": "aglit-tool-deps:custom_bambu",
+  "dependencies": {
+    "pip": ["bambulabs_api"]
+  }
+}

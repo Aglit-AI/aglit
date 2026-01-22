@@ -5826,11 +5826,12 @@ export class RemoteAccessService extends EventEmitter {
       throw new Error('Remote access worker mode disabled on this instance');
     }
 
-    const remoteAccessPort = this.getRemoteAccessServerPort();
+    await this.ensureRemoteChatServer();
+
+    // Use the actual port the remote chat server is listening on, not the separate remote access server port
+    const remoteAccessPort = this.remoteChatServer?.port ?? this.getRemoteAccessServerPort();
 
     this.log(`🔐 Enabling user remote access for user ${userId} on port ${remoteAccessPort}`);
-
-    await this.ensureRemoteChatServer();
 
     this.userRemoteAccessUserId = userId;
 

@@ -54,7 +54,8 @@ export async function runAppTool(config: AppToolConfig): Promise<void> {
 
   const viewResult = unwrapToolResult(viewResponse) || {};
   const firstWindow = Array.isArray(viewResult.windows) ? viewResult.windows[0] : null;
-  const vision = firstWindow && typeof firstWindow === 'object' ? (firstWindow as any).vision : null;
+  const vision =
+    firstWindow && typeof firstWindow === 'object' ? (firstWindow as any).vision : null;
   const indexPath = vision && typeof vision.indexPath === 'string' ? vision.indexPath : null;
   const indexUri = vision && typeof vision.indexUri === 'string' ? vision.indexUri : null;
 

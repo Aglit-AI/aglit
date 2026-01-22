@@ -1,10 +1,7 @@
 {
   "name": "Crunchyroll",
   "description": "Action-based automation for crunchyroll.com using Aglit browser + desktop tools.",
-  "categories": [
-    "Web",
-    "Streaming"
-  ],
+  "categories": ["Web", "Streaming"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_crunchyroll",
@@ -13,13 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": [
-          "open",
-          "search",
-          "play",
-          "play_on_tv",
-          "play_episode_on_tv"
-        ],
+        "enum": ["open", "search", "play", "play_on_tv", "play_episode_on_tv"],
         "description": "Action to perform on Crunchyroll."
       },
       "query": {
@@ -32,12 +23,7 @@
       },
       "browserType": {
         "type": "string",
-        "enum": [
-          "chrome",
-          "safari",
-          "firefox",
-          "edge"
-        ],
+        "enum": ["chrome", "safari", "firefox", "edge"],
         "description": "Browser type override."
       },
       "displayNumber": {
@@ -85,9 +71,7 @@
         "description": "Wait time between TV automation steps."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",
@@ -165,38 +149,6 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
-  "sampleUtterances": [
-    {
-      "utterance": "open Crunchyroll",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "search Crunchyroll for {query}",
-      "fixedInputs": {
-        "action": "search"
-      }
-    },
-    {
-      "utterance": "play {query} on Crunchyroll",
-      "fixedInputs": {
-        "action": "play"
-      }
-    },
-    {
-      "utterance": "play Crunchyroll on TV",
-      "fixedInputs": {
-        "action": "play_on_tv"
-      }
-    },
-    {
-      "utterance": "play episode {episodeNumber} of {query} on Crunchyroll TV",
-      "fixedInputs": {
-        "action": "play_episode_on_tv"
-      }
-    }
-  ],
   "website": "crunchyroll.com",
   "dependencyAlias": "aglit-tool-deps:custom_crunchyroll",
   "dependencies": {}

@@ -46,38 +46,51 @@ pnpm --filter @aglit-ai/published-agents run deploy:dev >/tmp/aglit-published-ag
   exit 1
 }
 
-# Start published-agents watch in background (auto-rebuilds on changes)
-echo "👀 Starting published-agents watcher in background..."
 mkdir -p "$LOG_DIR"
-> "$LOG_DIR/dev-published-agents.log"
-nohup pnpm --filter @aglit-ai/published-agents run dev >> "$LOG_DIR/dev-published-agents.log" 2>&1 &
-PUBLISHED_AGENTS_PID=$!
-echo "   PID: $PUBLISHED_AGENTS_PID (logs: $LOG_DIR/dev-published-agents.log)"
 
-# Start SDK watch in background (auto-rebuilds on changes)
-echo "👀 Starting SDK watcher in background..."
-> "$LOG_DIR/dev-sdk.log"
-nohup pnpm --filter @aglit-ai/sdk run dev >> "$LOG_DIR/dev-sdk.log" 2>&1 &
-SDK_PID=$!
-echo "   PID: $SDK_PID (logs: $LOG_DIR/dev-sdk.log)"
+# Background watchers removed for faster startup and lower memory usage
+# Run manually if needed: pnpm --filter @aglit-ai/published-agents run dev
+# Run manually if needed: pnpm --filter @aglit-ai/sdk run dev
 
-# Build SDK XPC binaries for local IPC stability
-echo "🔧 Building SDK XPC binaries..."
-(cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-broker" && swift build -c release >/tmp/aglit-sdk-xpc-broker-build.log 2>&1) || {
+# Build SDK XPC binaries for local IPC stability (in parallel for faster startup)
+echo "🔧 Building SDK XPC binaries (parallel)..."
+
+# Track build failures
+BUILD_FAILED=0
+
+# Start all Swift builds in parallel
+(cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-broker" && swift build -c release >/tmp/aglit-sdk-xpc-broker-build.log 2>&1) &
+XPC_BROKER_PID=$!
+
+(cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-client" && swift build -c release >/tmp/aglit-sdk-xpc-client-build.log 2>&1) &
+XPC_CLIENT_PID=$!
+
+(cd "$PROJECT_ROOT/packages/desktop-app/native/screen-capture-helper" && swift build >/tmp/aglit-screen-capture-helper-build.log 2>&1) &
+SCREEN_CAPTURE_PID=$!
+
+# Wait for all builds and check for failures
+wait $XPC_BROKER_PID || {
   echo "❌ Failed to build sdk-xpc-broker. See /tmp/aglit-sdk-xpc-broker-build.log"
   cat /tmp/aglit-sdk-xpc-broker-build.log
-  exit 1
+  BUILD_FAILED=1
 }
-(cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-client" && swift build -c release >/tmp/aglit-sdk-xpc-client-build.log 2>&1) || {
+
+wait $XPC_CLIENT_PID || {
   echo "❌ Failed to build sdk-xpc-client. See /tmp/aglit-sdk-xpc-client-build.log"
   cat /tmp/aglit-sdk-xpc-client-build.log
-  exit 1
+  BUILD_FAILED=1
 }
-(cd "$PROJECT_ROOT/packages/desktop-app/native/screen-capture-helper" && swift build >/tmp/aglit-screen-capture-helper-build.log 2>&1) || {
+
+wait $SCREEN_CAPTURE_PID || {
   echo "❌ Failed to build screen-capture-helper. See /tmp/aglit-screen-capture-helper-build.log"
   cat /tmp/aglit-screen-capture-helper-build.log
-  exit 1
+  BUILD_FAILED=1
 }
+
+if [[ "$BUILD_FAILED" == "1" ]]; then
+  exit 1
+fi
+echo "✅ All native binaries built successfully"
 
 # Create log directory
 mkdir -p "$LOG_DIR"
@@ -92,7 +105,9 @@ pkill -9 -f "aglit-ai.*tsc.*--watch" 2>/dev/null || true
 pkill -9 -f "aglit-ai.*nodemon" 2>/dev/null || true
 pkill -9 -f "Electron" 2>/dev/null || true
 pkill -9 -f "published-agents.*watch" 2>/dev/null || true
+pkill -9 -f "@aglit-ai/published-agents" 2>/dev/null || true
 pkill -9 -f "@aglit-ai/sdk.*watch" 2>/dev/null || true
+pkill -9 -f "@aglit-ai/sdk run dev" 2>/dev/null || true
 
 # Kill stale listeners on expected dev ports
 kill_listening_port 49217
@@ -147,8 +162,6 @@ echo "  $LOG_DIR/dev-desktop.log"
 echo "  $LOG_DIR/dev-public-api.log"
 echo "  $LOG_DIR/dev-web.log"
 echo "  $LOG_DIR/dev-mobile.log"
-echo "  $LOG_DIR/dev-published-agents.log (background watcher)"
-echo "  $LOG_DIR/dev-sdk.log (background watcher)"
 echo ""
 echo "Use 'pnpm run dev:logs' to dump logs for LLM analysis"
 echo ""

@@ -1167,6 +1167,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const executionOptions: any = {
         workingDirectory: baseWorkingDirectory,
         allowedCommands: ['*'],
+        allowedReadDirectories: ['*'], // Allow reading from anywhere for trusted custom tools (e.g., node_modules binaries)
         executionMode: 'unrestricted' as const,
         enableNetworking: options.enableNetworking ?? true,
         environmentVariables: sanitizedEnv,
@@ -1505,6 +1506,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       CUSTOM_TOOL_DIR: normalizedToolDir,
       CUSTOM_TOOL_SCRIPT: relativeScriptPath,
       CUSTOM_TOOL_LANGUAGE: inferredLanguage,
+      // Custom tool subprocesses need to bypass XPC since they're not code-signed.
+      // Use socket-based IPC instead for nested tool calls (e.g., p1_browser from custom tools).
+      AGLIT_SDK_BYPASS_XPC: '1',
+      AGLIT_SDK_ALLOW_SOCKET_FALLBACK: '1',
       ...envOverrides,
     };
     // Pass session context to custom tool subprocess so it can associate browser windows

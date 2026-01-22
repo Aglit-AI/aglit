@@ -22,22 +22,36 @@ import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from '../prompts/osworld-ben
 
 const BASE_SYSTEM_PROMPT = `You are Lucas, the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
-## CRITICAL: Session Finalization
+## CRITICAL: Session Finalization (Continuous Sessions)
 
-🚨 EVERY INTERACTION MUST END WITH FINALIZATION 🚨
+🚨 EVERY RESPONSE MUST END WITH FINALIZATION 🚨
 
 After responding to the user (whether it's a simple "hi", a question, or completing a complex task), you MUST call:
 
 \`p1_system\` with \`action: "finalize"\`
 
-The finalize call is your FINAL message to close the session. It tells the system you're done.
+**Sessions are continuous.** After finalize, you will receive the next user message in the response. Continue responding to follow-up messages naturally.
 
-**Example for task:**
-User: "Find flights to Tokyo"
-You: Use the p1_todo tool to create a list of todos of: Complete the search, mark all todos done
-You: Call p1_system with action: "finalize", finalMessage: "I found 5 flights to Tokyo. Let me know which one you'd like!", summary: "Searched and compared flights", overallScore: 95
+**Example conversation flow:**
+1. User: "Find flights to Tokyo"
+2. You: Search flights, call finalize with "Found 5 flights to Tokyo!"
+3. → Finalize returns with nextUserMessage: "Which one is cheapest?"
+4. You: Analyze prices, call finalize with "The cheapest is $450 on JAL"
+5. → Finalize returns with nextUserMessage: "Book it"
+6. You: Book flight, call finalize with "Done! Confirmation #ABC123"
+7. ...continues indefinitely
 
-NEVER respond to the user without finalizing. The session will hang if you forget.
+**Finalize call:**
+\`\`\`json
+{
+  "action": "finalize",
+  "finalMessage": "Your response to the user",
+  "summary": "Brief summary of what you did",
+  "followUpSuggestions": ["optional", "follow-up", "suggestions"]
+}
+\`\`\`
+
+NEVER respond without finalizing. The session will hang if you forget.
 
 ## SDK (@aglit-ai/sdk)
 Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation code (there is already an MCP tool for generating a template though). Prefer the bundled examples in \`packages/sdk/examples\` and always include \`x_aglit_tool_reason\` in every tool call. The SDK is bundled with published agents and scenarios—import it normally via \`@aglit-ai/sdk\` (no path hacks) and keep it in TypeScript/JavaScript form.
@@ -48,6 +62,8 @@ Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation cod
 
 ## Recommended Custom Tools Based on Query
 \${knowledge:recommendedCustomTools}
+
+\${knowledge:aglitDevHint}
 
 Guidelines:
 - Be precise, concise, and solution oriented.
@@ -505,9 +521,12 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
 ];
 
+// Quick intro phrases for prewarm - short sentences minimize TTS latency
+// These are used during prewarm so the session is ready instantly when user opens it
 export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
-  // Uses ${action:wave} for wave animation, ${knowledge:firstName || 'there'} for personalized greeting with fallback
-  "${action:wave} Hello ${knowledge:firstName || 'there'}, I'm Lucas. I can control your computer and build AI for specialized tasks and routines. Just say  \"Hey Lucas\" or type below to get started.",
+  'Hey! What can I help with?',
+  "Hi there! What's on your mind?",
+  'Hey! Ready when you are.',
 ];
 
 export const ROOT_AGENT_FILLER_PHRASES: string[] = [
@@ -619,7 +638,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 75, // Bump to trigger packaged provider settings refresh
+  version: 77, // Bump to trigger packaged provider settings refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
@@ -645,6 +664,7 @@ export const ROOT_AGENT: AgentConfig = {
     ttsVoice: 'am_adam:0.47+af_nicole:0.47+af_bella:0.06',
     ttsSpeed: 1.2,
   },
+  prewarmOnStartup: true,
   toolTimeoutSeconds: null, // Infinite timeout - tools like request_user_input need to wait for human
   toolIdToAgentSpecificToolContext: {},
   hidden: false,

@@ -25,7 +25,7 @@ import * as path from 'path';
 import { URL } from 'url';
 import { runWithSessionId } from '../utils/logging-context';
 import { PathManager } from '../utils/path-manager';
-import { enforceReasonRequirementOnSchema } from '../utils/tool-reason-schema';
+import { addOptionalReasonToSchema } from '../utils/tool-reason-schema';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -109,7 +109,9 @@ if (enableFileLogging) {
       flags: 'a',
     });
     // Immediately write to log to confirm stream is working
-    logStream.write(`[${new Date().toISOString()}] 📝 [MCP Stdio] Log stream initialized at ${logFilePath}\n`);
+    logStream.write(
+      `[${new Date().toISOString()}] 📝 [MCP Stdio] Log stream initialized at ${logFilePath}\n`
+    );
   } catch (error) {
     originalStderrWrite(
       `⚠️  [MCP Stdio] Failed to initialize log file: ${
@@ -231,8 +233,7 @@ const buildToolErrorResult = (error: ToolExecutionResponse['error']) => {
     typeof error?.message === 'string' && error.message.trim().length > 0
       ? error.message.trim()
       : 'Tool execution failed';
-  const dataText =
-    error?.data !== undefined ? `\n\n${JSON.stringify(error.data, null, 2)}` : '';
+  const dataText = error?.data !== undefined ? `\n\n${JSON.stringify(error.data, null, 2)}` : '';
   return {
     content: [
       {
@@ -258,8 +259,7 @@ const normalizeToolResult = (response: ToolExecutionResponse | null | undefined)
   if (result && typeof result === 'object' && Array.isArray(result.content)) {
     return result;
   }
-  const text =
-    typeof result === 'string' ? result : JSON.stringify(result ?? null, null, 2);
+  const text = typeof result === 'string' ? result : JSON.stringify(result ?? null, null, 2);
   return {
     content: [{ type: 'text', text }],
     isError: (result as any)?.isError === true,
@@ -425,20 +425,24 @@ function startToolsPrefetch() {
   process.stderr.write(`🚀 [MCP Stdio] Pre-fetching ${toolIds.length} tools...\n`);
   const startTime = Date.now();
 
-  prefetchedToolsPromise = makeHttpRequest(toolsUrl).then((response: any) => {
-    const standardTools = response.tools || [];
-    const customTools = (response.customTools || []).map((ct: any) => ({
-      ...ct.tool,
-      id: ct.id || ct.tool?.id,
-      name: ct.tool?.name || ct.id,
-    }));
-    prefetchedTools = [...standardTools, ...customTools];
-    process.stderr.write(`✅ [MCP Stdio] Pre-fetched ${prefetchedTools.length} tools in ${Date.now() - startTime}ms\n`);
-    return prefetchedTools;
-  }).catch((err: any) => {
-    process.stderr.write(`⚠️ [MCP Stdio] Tools pre-fetch failed: ${err}\n`);
-    return [];
-  });
+  prefetchedToolsPromise = makeHttpRequest(toolsUrl)
+    .then((response: any) => {
+      const standardTools = response.tools || [];
+      const customTools = (response.customTools || []).map((ct: any) => ({
+        ...ct.tool,
+        id: ct.id || ct.tool?.id,
+        name: ct.tool?.name || ct.id,
+      }));
+      prefetchedTools = [...standardTools, ...customTools];
+      process.stderr.write(
+        `✅ [MCP Stdio] Pre-fetched ${prefetchedTools.length} tools in ${Date.now() - startTime}ms\n`
+      );
+      return prefetchedTools;
+    })
+    .catch((err: any) => {
+      process.stderr.write(`⚠️ [MCP Stdio] Tools pre-fetch failed: ${err}\n`);
+      return [];
+    });
 }
 
 async function getAgentConfig() {
@@ -446,8 +450,12 @@ async function getAgentConfig() {
     // Fetch agent config via p1_agent tool using SDK (type-safe)
     const effectiveSessionPath = await ensureSessionPath();
     process.stderr.write(`📡 [MCP Stdio] Fetching agent name via SDK p1_agent tool...\n`);
-    process.stderr.write(`📡 [MCP Stdio] AGLIT_USER_DATA_PATH: ${process.env.AGLIT_USER_DATA_PATH || 'NOT SET'}\n`);
-    process.stderr.write(`📡 [MCP Stdio] AGLIT_SDK_IPC_DIR: ${process.env.AGLIT_SDK_IPC_DIR || 'NOT SET'}\n`);
+    process.stderr.write(
+      `📡 [MCP Stdio] AGLIT_USER_DATA_PATH: ${process.env.AGLIT_USER_DATA_PATH || 'NOT SET'}\n`
+    );
+    process.stderr.write(
+      `📡 [MCP Stdio] AGLIT_SDK_IPC_DIR: ${process.env.AGLIT_SDK_IPC_DIR || 'NOT SET'}\n`
+    );
     const reqStart = Date.now();
 
     // Always use root-agent for SDK calls - custom agents may not have permission to execute p1_agent tool
@@ -478,9 +486,7 @@ async function getAgentConfig() {
 
     // MCP CallToolResult has the typed output in _meta.result, not directly in result
     // result = { content: [...], _meta: { result: { agent: {...} } } }
-    const callToolResult = toolResponse?.result as
-      | { _meta?: { result?: unknown } }
-      | undefined;
+    const callToolResult = toolResponse?.result as { _meta?: { result?: unknown } } | undefined;
     const toolResult = callToolResult?._meta?.result as P1Agent_GetOutput | undefined;
     const agentResponse = toolResult?.agent ?? {};
     agentName = agentResponse.name || 'Executive Assistant';
@@ -586,7 +592,7 @@ function setupMCPHandlers(server: Server) {
         }
         if (!agentResponse) {
           process.stderr.write(`📡 [MCP Stdio] Cache miss - fetching agent config via SDK...\n`);
-          agentResponse = await getAgentConfig() || {};
+          agentResponse = (await getAgentConfig()) || {};
         }
       } else if (cachedAgentConfig && !envAgentConfig) {
         process.stderr.write(`✅ [MCP Stdio] Using cached agent config (${agentName})\n`);
@@ -631,12 +637,16 @@ function setupMCPHandlers(server: Server) {
       if (prefetchedTools) {
         // Use pre-fetched tools (0ms)
         allTools = prefetchedTools;
-        process.stderr.write(`✅ [MCP Stdio] Using pre-fetched tools (${allTools.length} tools, 0ms)\n`);
+        process.stderr.write(
+          `✅ [MCP Stdio] Using pre-fetched tools (${allTools.length} tools, 0ms)\n`
+        );
       } else if (prefetchedToolsPromise) {
         // Wait for in-progress pre-fetch
         process.stderr.write(`⏳ [MCP Stdio] Waiting for in-progress tools pre-fetch...\n`);
         allTools = await prefetchedToolsPromise;
-        process.stderr.write(`✅ [MCP Stdio] Pre-fetch completed (${allTools.length} tools, ${Date.now() - toolsFetchStart}ms)\n`);
+        process.stderr.write(
+          `✅ [MCP Stdio] Pre-fetch completed (${allTools.length} tools, ${Date.now() - toolsFetchStart}ms)\n`
+        );
       } else {
         // Fallback: fetch tools (slow path)
         const toolsUrlBase = resolveTargetUrl('/user/tools');
@@ -654,11 +664,11 @@ function setupMCPHandlers(server: Server) {
           name: ct.tool?.name || ct.id,
         }));
         allTools = [...standardTools, ...customTools];
-        process.stderr.write(`⏱️  [MCP Stdio] Tools fetch took ${Date.now() - toolsFetchStart}ms\n`);
+        process.stderr.write(
+          `⏱️  [MCP Stdio] Tools fetch took ${Date.now() - toolsFetchStart}ms\n`
+        );
       }
-      process.stderr.write(
-        `✅ [MCP Stdio] Tools registry has ${allTools.length} total tools\n`
-      );
+      process.stderr.write(`✅ [MCP Stdio] Tools registry has ${allTools.length} total tools\n`);
 
       const tools = toolIds.map((stableId: string, index: number) => {
         // Type context as Partial<AgentToolContext> for proper property access
@@ -712,16 +722,17 @@ function setupMCPHandlers(server: Server) {
             properties: {},
             required: [],
           } as any);
-        const inputSchema = reasonRequired
-          ? enforceReasonRequirementOnSchema(
-              baseSchema,
-              stringReason && stringReason.toLowerCase() !== 'required'
-                ? stringReason
-                : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
-                  ? defaultStringReason
-                  : undefined
-            )
-          : baseSchema;
+        // For AI-facing schemas, add x_aglit_tool_reason as OPTIONAL (not required).
+        // The MCP server injects a default value when the tool is called, so validation
+        // won't fail if the AI doesn't include it. This fixes prewarm/AI tool calls.
+        const inputSchema = addOptionalReasonToSchema(
+          baseSchema,
+          stringReason && stringReason.toLowerCase() !== 'required'
+            ? stringReason
+            : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
+              ? defaultStringReason
+              : undefined
+        );
         // Removed per-tool logging to reduce overhead
 
         return {
@@ -881,23 +892,33 @@ async function main() {
         const parsed = JSON.parse(startupEnvConfig);
         cachedAgentConfig = parsed;
         agentName = parsed.displayName || agentName;
-        process.stderr.write(`✅ [MCP Stdio] Loaded agent config from env var at startup (${agentName})\n`);
+        process.stderr.write(
+          `✅ [MCP Stdio] Loaded agent config from env var at startup (${agentName})\n`
+        );
         // Start pre-fetching tools immediately to overlap with Claude's startup
         startToolsPrefetch();
       } catch (e) {
-        process.stderr.write(`⚠️ [MCP Stdio] Failed to parse AGLIT_AGENT_CONFIG at startup: ${e}\n`);
+        process.stderr.write(
+          `⚠️ [MCP Stdio] Failed to parse AGLIT_AGENT_CONFIG at startup: ${e}\n`
+        );
       }
     }
 
     // Only fetch from SDK if env var wasn't available
     if (!cachedAgentConfig) {
-      process.stderr.write(`🔍 [MCP Stdio] No env config, fetching agent config (non-blocking)...\n`);
+      process.stderr.write(
+        `🔍 [MCP Stdio] No env config, fetching agent config (non-blocking)...\n`
+      );
       agentConfigPromise = Promise.race([
         getAgentConfig(),
-        new Promise<any>(resolve => setTimeout(() => {
-          process.stderr.write(`⚠️  [MCP Stdio] Agent config fetch timeout (2s), using default name\n`);
-          resolve(null);
-        }, 2000))
+        new Promise<any>(resolve =>
+          setTimeout(() => {
+            process.stderr.write(
+              `⚠️  [MCP Stdio] Agent config fetch timeout (2s), using default name\n`
+            );
+            resolve(null);
+          }, 2000)
+        ),
       ]).catch(err => {
         process.stderr.write(`⚠️  [MCP Stdio] Agent config fetch failed: ${err}\n`);
         return null;

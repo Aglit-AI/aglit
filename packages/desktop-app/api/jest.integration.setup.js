@@ -5,7 +5,25 @@
 require('reflect-metadata');
 
 if (!process.env.AGLIT_USER_DATA_PATH && process.env.NODE_ENV !== 'production') {
-  process.env.AGLIT_USER_DATA_PATH = require('path').join(require('os').homedir(), '.aglit-ai-dev');
+  const path = require('path');
+  const os = require('os');
+  const home = os.homedir();
+  let userDataPath;
+  if (process.platform === 'darwin') {
+    userDataPath = path.join(home, 'Library', 'Application Support', 'Aglit AI (Dev)');
+  } else if (process.platform === 'win32') {
+    userDataPath = path.join(
+      process.env.APPDATA || path.join(home, 'AppData', 'Roaming'),
+      'Aglit AI (Dev)'
+    );
+  } else {
+    userDataPath = path.join(home, '.config', 'Aglit AI (Dev)');
+  }
+  process.env.AGLIT_USER_DATA_PATH = userDataPath;
+}
+
+if (!process.env.AGLIT_SDK_BYPASS_XPC) {
+  process.env.AGLIT_SDK_BYPASS_XPC = '1';
 }
 
 // Mock crypto.randomUUID if needed

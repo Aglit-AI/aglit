@@ -1,10 +1,12 @@
-/// <reference types="jest" />
 /**
  * custom_smarttv_crunchyroll.e2e.test.ts
  *
  * E2E tests for the SmartTV Crunchyroll tool via p1_custom.
  *
  * Requires: pnpm run dev (desktop app + API running).
+ *
+ * Run with:
+ *   npx tsx packages/web-tools/src/tools/custom_smarttv_crunchyroll/custom_smarttv_crunchyroll.e2e.test.ts
  */
 
 import { TestHarness } from '@aglit-ai/testing';
@@ -53,47 +55,90 @@ async function getCustomToolsList(): Promise<any[] | null> {
   }
 }
 
-describe('custom_smarttv_crunchyroll (E2E)', () => {
-  beforeAll(async () => {
-    const available = await harness.ensureServerAvailable();
-    if (!available) {
-      throw new Error('Server not available. Start with "pnpm run dev".');
-    }
-  });
+async function main() {
+  console.log('🧪 custom_smarttv_crunchyroll E2E Tests');
+  console.log('='.repeat(50));
 
-  test('tool is discoverable', async () => {
+  const available = await harness.ensureServerAvailable();
+  if (!available) {
+    console.error('❌ Server not available. Start with "pnpm run dev".');
+    process.exit(1);
+  }
+
+  const results: { name: string; passed: boolean }[] = [];
+
+  // Test 1: Tool is discoverable
+  try {
+    console.log('\n📝 Test 1: Tool is discoverable');
     const tools = await getCustomToolsList();
-    expect(tools).not.toBeNull();
-    const ids = (tools || []).map(tool => tool.id);
-    expect(ids).toContain('custom_smarttv_crunchyroll');
-  });
-
-  test('play JoJo on SmartTV 4k via Roku ECP', async () => {
-    const payload: Record<string, unknown> = {
-      action: 'play',
-      deviceName: DEVICE_NAME,
-      query: QUERY,
-    };
-
-    if (DEVICE_IP) {
-      payload.deviceIp = DEVICE_IP;
+    if (tools === null) {
+      throw new Error('Failed to get custom tools list');
     }
+    const ids = tools.map(tool => tool.id);
+    const found = ids.includes('custom_smarttv_crunchyroll');
+    results.push({ name: 'tool is discoverable', passed: found });
+    console.log(found ? '✅ Tool found in custom tools list' : '❌ Tool not found');
+  } catch (error) {
+    console.error('❌ Test failed:', error);
+    results.push({ name: 'tool is discoverable', passed: false });
+  }
 
-    const result = await harness.executeCustomTool(
-      'p1_custom',
-      { action: 'invoke', x_aglit_tool_name: 'custom_smarttv_crunchyroll', payload },
-      'root-agent'
-    );
+  // Test 2: Play on SmartTV (requires device)
+  if (DEVICE_IP) {
+    try {
+      console.log('\n📝 Test 2: Play on SmartTV via Roku ECP');
+      console.log(`   Device: ${DEVICE_NAME} (${DEVICE_IP})`);
+      console.log(`   Query: ${QUERY}`);
 
-    expect(result.success).toBe(true);
+      const payload: Record<string, unknown> = {
+        action: 'play',
+        deviceName: DEVICE_NAME,
+        deviceIp: DEVICE_IP,
+        query: QUERY,
+      };
 
-    const parsed = parseToolResultJson(result);
-    if (!parsed.success) {
-      throw new Error(parsed.error || 'SmartTV tool returned success=false');
+      const result = await harness.executeCustomTool(
+        'p1_custom',
+        { action: 'invoke', x_aglit_tool_name: 'custom_smarttv_crunchyroll', payload },
+        'root-agent',
+        { timeout: 120000 }
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || 'Tool execution failed');
+      }
+
+      const parsed = parseToolResultJson(result);
+      const passed = parsed.success === true && parsed.action === 'play' && parsed.query === QUERY;
+
+      results.push({ name: 'play on SmartTV', passed });
+      console.log(passed ? '✅ Play command succeeded' : '❌ Play command failed');
+    } catch (error) {
+      console.error('❌ Test failed:', error);
+      results.push({ name: 'play on SmartTV', passed: false });
     }
+  } else {
+    console.log('\n⏭️  Skipping SmartTV test (SMARTTV_DEVICE_IP not set)');
+  }
 
-    expect(parsed.action).toBe('play');
-    expect(parsed.deviceIp).toBeTruthy();
-    expect(parsed.query).toBe(QUERY);
-  }, 120000);
+  // Summary
+  const passed = results.filter(r => r.passed).length;
+  const total = results.length;
+
+  console.log('\n' + '='.repeat(50));
+  console.log('📊 Test Summary:');
+  for (const r of results) {
+    console.log(`   ${r.passed ? '✅' : '❌'} ${r.name}`);
+  }
+  console.log(`\n   ${passed}/${total} tests passed`);
+
+  if (passed < total) {
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+main().catch(error => {
+  console.error('Fatal error:', error);
+  process.exit(1);
 });

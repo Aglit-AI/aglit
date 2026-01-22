@@ -1,11 +1,7 @@
 {
   "name": "SmartTV Crunchyroll",
   "description": "Proof-of-concept Roku ECP remote control for launching Crunchyroll and playing JoJo's Bizarre Adventure on a named TV.",
-  "categories": [
-    "App",
-    "Streaming",
-    "TV"
-  ],
+  "categories": ["App", "Streaming", "TV"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_smarttv_crunchyroll",
@@ -14,12 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": [
-          "discover",
-          "launch",
-          "play",
-          "macro"
-        ],
+        "enum": ["discover", "launch", "play", "macro"],
         "description": "Action to perform against the Roku device."
       },
       "deviceName": {
@@ -82,9 +73,7 @@
         "description": "Discovery timeout for SSDP search."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",
@@ -146,32 +135,6 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
-  "sampleUtterances": [
-    {
-      "utterance": "discover Roku devices for Crunchyroll",
-      "fixedInputs": {
-        "action": "discover"
-      }
-    },
-    {
-      "utterance": "launch Crunchyroll on Roku",
-      "fixedInputs": {
-        "action": "launch"
-      }
-    },
-    {
-      "utterance": "play {query} on Crunchyroll TV",
-      "fixedInputs": {
-        "action": "play"
-      }
-    },
-    {
-      "utterance": "run Crunchyroll Roku macro",
-      "fixedInputs": {
-        "action": "macro"
-      }
-    }
-  ],
   "website": "crunchyroll.com",
   "dependencyAlias": "aglit-tool-deps:custom_smarttv_crunchyroll",
   "dependencies": {}

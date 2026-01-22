@@ -1,7 +1,7 @@
 {
   "name": "Gemini",
   "description": "Action-based automation for gemini.google.com using Aglit browser + desktop tools.",
-  "categories": ["Web", "AI", "Gemini", "Google"],
+  "categories": ["Web", "AI"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_gemini",
@@ -16,7 +16,9 @@
           "send_chat",
           "generate_image",
           "attach_image",
-          "search_conversations"
+          "search_conversations",
+          "new_chat",
+          "open_settings"
         ],
         "description": "Action to perform on Gemini."
       },
@@ -180,67 +182,5 @@
   "language": "javascript",
   "website": "gemini.google.com",
   "dependencyAlias": "aglit-tool-deps:custom_gemini",
-  "dependencies": {},
-  "sampleUtterances": [
-    {
-      "utterance": "open gemini",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "ask gemini {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "ask gemini to {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "check if the gemini tools work",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "use gemini to {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "send a message to gemini",
-      "fixedInputs": {
-        "action": "send_chat"
-      }
-    },
-    {
-      "utterance": "chat with gemini",
-      "fixedInputs": {
-        "action": "send_chat"
-      }
-    },
-    {
-      "utterance": "generate an image with gemini",
-      "fixedInputs": {
-        "action": "generate_image"
-      }
-    },
-    {
-      "utterance": "have gemini generate {prompt}",
-      "fixedInputs": {
-        "action": "generate_image"
-      }
-    },
-    {
-      "utterance": "search gemini conversations",
-      "fixedInputs": {
-        "action": "search_conversations"
-      }
-    }
-  ]
+  "dependencies": {}
 }

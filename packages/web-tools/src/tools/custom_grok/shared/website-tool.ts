@@ -60,8 +60,7 @@ const resolveWebsiteInput = (raw: Record<string, unknown>): WebsiteToolInput => 
       ? raw.displayNumber
       : undefined,
   javascript: typeof raw.javascript === 'string' ? raw.javascript : undefined,
-  waitMs:
-    typeof raw.waitMs === 'number' && Number.isFinite(raw.waitMs) ? raw.waitMs : undefined,
+  waitMs: typeof raw.waitMs === 'number' && Number.isFinite(raw.waitMs) ? raw.waitMs : undefined,
   skipInspect: typeof raw.skipInspect === 'boolean' ? raw.skipInspect : undefined,
 });
 
@@ -74,14 +73,19 @@ const joinUrl = (baseUrl: string, path?: string): string => {
 
 const resolveTargetUrl = (config: WebsiteToolConfig, input: WebsiteToolInput): string => {
   if (input.url) return input.url;
-  const baseUrl = input.baseUrl || config.baseUrl || (config.website ? `https://${config.website}` : '');
+  const baseUrl =
+    input.baseUrl || config.baseUrl || (config.website ? `https://${config.website}` : '');
   if (!baseUrl) {
     throw new Error('No baseUrl or website available to build the target URL.');
   }
   return joinUrl(baseUrl, input.path);
 };
 
-const resolveWebsiteLabel = (config: WebsiteToolConfig, input: WebsiteToolInput, url: string): string => {
+const resolveWebsiteLabel = (
+  config: WebsiteToolConfig,
+  input: WebsiteToolInput,
+  url: string
+): string => {
   if (input.website) return input.website;
   if (config.website) return config.website;
   try {

@@ -1,0 +1,274 @@
+import * as crypto from 'crypto';
+import { promises as fs } from 'fs';
+import * as fsSync from 'fs';
+import * as path from 'path';
+
+import type { Provider } from '@aglit-ai/types';
+
+import { AgentManagementService } from '../agent/agent-management-service';
+import { FileStorageManager } from '../core/file-storage-manager';
+import { WarmSessionManager } from '../core/warm-session-manager';
+import { SystemSettingsService } from '../system-settings-service';
+import { createPrewarmSession } from './prewarm-session-service';
+
+export interface InitSessionDeps {
+  agentManagementService: AgentManagementService;
+  storageManager: FileStorageManager;
+  warmSessionManager: WarmSessionManager;
+  systemSettingsService: SystemSettingsService;
+}
+
+export interface InitSessionParams {
+  agentId: string;
+  provider?: string;
+  model?: string;
+  context?: string | null;
+}
+
+export interface InitSessionResult {
+  status: number;
+  body: Record<string, any>;
+}
+
+const normalizeProvider = (provider: string | undefined): Provider | undefined => {
+  if (!provider) return undefined;
+  const normalized = provider.toLowerCase();
+  if (normalized === 'anthropic') return 'claude';
+  if (normalized === 'openai') return 'codex';
+  if (normalized === 'google') return 'gemini';
+  if (normalized === 'claude' || normalized === 'codex' || normalized === 'gemini') {
+    return normalized as Provider;
+  }
+  return undefined;
+};
+
+export async function initializeAgentSession(
+  params: InitSessionParams,
+  deps: InitSessionDeps
+): Promise<InitSessionResult> {
+  const { agentId, provider, model, context } = params;
+  const { agentManagementService, systemSettingsService, storageManager, warmSessionManager } =
+    deps;
+
+  try {
+    let sessionContext: string | null = null;
+    if (context !== undefined && context !== null) {
+      if (typeof context !== 'string') {
+        return { status: 400, body: { error: 'context must be a string' } };
+      }
+      const trimmed = context.trim();
+      sessionContext = trimmed.length > 0 ? trimmed : null;
+    }
+
+    const [agentConfig, systemSettings] = await Promise.all([
+      agentManagementService.getAgent(agentId).catch((err: any) => {
+        console.warn(`⚠️ [SessionInit] Failed to resolve agent for ${agentId}:`, err);
+        return null;
+      }),
+      systemSettingsService.getSettings().catch(() => null),
+    ]);
+    let agentVersion: number | null = agentConfig?.version ?? null;
+
+    let normalizedProvider: Provider;
+    let providerSource: 'session' | 'agent' | 'system';
+    if (provider) {
+      normalizedProvider = normalizeProvider(provider) as Provider;
+      providerSource = 'session';
+    } else if (agentConfig?.providerSettings?.chatProvider) {
+      normalizedProvider = normalizeProvider(agentConfig.providerSettings.chatProvider) as Provider;
+      providerSource = 'agent';
+    } else if (systemSettings?.providerSettings?.chatProvider) {
+      normalizedProvider = normalizeProvider(
+        systemSettings.providerSettings.chatProvider
+      ) as Provider;
+      providerSource = 'system';
+    } else {
+      return {
+        status: 400,
+        body: {
+          error:
+            'No provider configured. Please configure a provider in agent settings or system settings.',
+        },
+      };
+    }
+
+    let normalizedModel: string | null = null;
+    if (model && model.trim()) {
+      normalizedModel = model.trim();
+    } else if (agentConfig?.providerSettings?.chatModel) {
+      normalizedModel = agentConfig.providerSettings.chatModel;
+    } else {
+      normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
+    }
+
+    let prewarmedSessionId: string | null = null;
+    let prewarmedConfig: {
+      providerSettings?: { chatProvider?: string; chatModel?: string | null };
+      providerSource?: 'session' | 'agent' | 'system';
+      agentVersion?: number | null;
+    } | null = null;
+    if (!sessionContext) {
+      try {
+        const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
+          ensureParent: false,
+        });
+        const entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
+        let bestCandidate: { id: string; updatedAt: number } | null = null;
+
+        for (const entry of entries) {
+          if (!entry.isDirectory()) {
+            continue;
+          }
+          const configPath = path.join(sessionsRoot, entry.name, 'session-config.json');
+          if (!fsSync.existsSync(configPath)) {
+            continue;
+          }
+          let parsed: any = null;
+          try {
+            const rawConfig = await fs.readFile(configPath, 'utf-8');
+            parsed = JSON.parse(rawConfig) as {
+              awaitingUserMessage?: boolean;
+              hiddenUntilUserMessage?: boolean;
+              updatedAt?: string;
+              createdAt?: string;
+              providerSettings?: { chatProvider?: string; chatModel?: string | null };
+              providerSource?: 'session' | 'agent' | 'system';
+              agentVersion?: number | null;
+            };
+          } catch {
+            continue;
+          }
+
+          if (!parsed?.awaitingUserMessage || !parsed?.hiddenUntilUserMessage) {
+            continue;
+          }
+
+          const updatedAt = parsed?.updatedAt ? Date.parse(parsed.updatedAt) : NaN;
+          const createdAt = parsed?.createdAt ? Date.parse(parsed.createdAt) : NaN;
+          const timestamp = Number.isFinite(updatedAt)
+            ? updatedAt
+            : Number.isFinite(createdAt)
+              ? createdAt
+              : 0;
+
+          if (!bestCandidate || timestamp > bestCandidate.updatedAt) {
+            bestCandidate = { id: entry.name, updatedAt: timestamp };
+            prewarmedConfig = parsed;
+          }
+        }
+
+        prewarmedSessionId = bestCandidate?.id ?? null;
+      } catch (error) {
+        console.warn('⚠️ [SessionInit] Failed to find prewarmed session:', error);
+        prewarmedSessionId = null;
+        prewarmedConfig = null;
+      }
+    }
+
+    if (prewarmedSessionId) {
+      const prewarmedProvider =
+        normalizeProvider(prewarmedConfig?.providerSettings?.chatProvider) ?? normalizedProvider;
+      const prewarmedModel =
+        prewarmedConfig?.providerSettings?.chatModel ?? normalizedModel ?? null;
+      const prewarmedVersion =
+        typeof prewarmedConfig?.agentVersion === 'number'
+          ? prewarmedConfig.agentVersion
+          : agentVersion;
+
+      // Replenish the prewarm pool in background (don't await)
+      void createPrewarmSession({
+        agentManagementService,
+        storageManager,
+        agentId,
+      }).catch(error => {
+        console.warn(`⚠️ [SessionInit] Failed to replenish prewarm pool for ${agentId}:`, error);
+      });
+
+      console.log(`✅ [SessionInit] Using prewarmed session ${prewarmedSessionId} for ${agentId}`);
+      return {
+        status: 200,
+        body: {
+          success: true,
+          sessionId: prewarmedSessionId,
+          provider: prewarmedProvider ?? normalizedProvider,
+          model: prewarmedModel,
+          agentVersion: prewarmedVersion ?? null,
+        },
+      };
+    }
+
+    let warmRecord: any = null;
+    try {
+      warmRecord = await warmSessionManager.reserveWarmSession(
+        agentId,
+        normalizedProvider,
+        normalizedModel,
+        providerSource,
+        agentVersion,
+        sessionContext
+      );
+    } catch {
+      // Warm session reservation failed, will fall back to cold start
+    }
+
+    if (warmRecord) {
+      if (warmRecord.agentVersion !== undefined) {
+        agentVersion = warmRecord.agentVersion ?? null;
+      }
+      return {
+        status: 200,
+        body: {
+          success: true,
+          sessionId: warmRecord.sessionId,
+          provider: warmRecord.lastProvider ?? normalizedProvider,
+          model: warmRecord.lastModel ?? normalizedModel,
+          agentVersion,
+        },
+      };
+    }
+
+    const sessionId = crypto.randomUUID();
+    const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
+    await fs.mkdir(sessionPath, { recursive: true });
+
+    const conversationPath = path.join(sessionPath, 'conversation.jsonl');
+    await fs.writeFile(conversationPath, '', 'utf-8');
+
+    const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+    const now = new Date().toISOString();
+    const sessionConfig = {
+      providerSettings: {
+        chatProvider: normalizedProvider,
+        chatModel: normalizedModel,
+        visionProvider: normalizedProvider,
+        visionModel: normalizedModel,
+      },
+      providerSource,
+      visionProviderSource: providerSource,
+      createdAt: now,
+      updatedAt: now,
+      context: sessionContext,
+    };
+
+    await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
+
+    return {
+      status: 200,
+      body: {
+        success: true,
+        sessionId,
+        provider: normalizedProvider,
+        model: normalizedModel,
+      },
+    };
+  } catch (error) {
+    console.error('❌ [SessionInit] Failed to initialize session:', error);
+    return {
+      status: 500,
+      body: {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to initialize session',
+      },
+    };
+  }
+}

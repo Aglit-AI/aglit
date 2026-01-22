@@ -1,11 +1,7 @@
 {
   "name": "Blockchain Explorer",
   "description": "Fetch wallet transactions by scraping blockchain explorers (etherscan.io for ETH, blockchain.com for BTC). No API key required.",
-  "categories": [
-    "Web",
-    "Blockchain",
-    "Crypto"
-  ],
+  "categories": ["Web", "Blockchain", "Crypto"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_blockchain_explorer",
@@ -14,10 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": [
-          "get_transactions",
-          "get_address_info"
-        ],
+        "enum": ["get_transactions", "get_address_info"],
         "description": "Action: get_transactions (scrape tx list) or get_address_info (balance/summary)."
       },
       "address": {
@@ -26,10 +19,7 @@
       },
       "chain": {
         "type": "string",
-        "enum": [
-          "btc",
-          "eth"
-        ],
+        "enum": ["btc", "eth"],
         "description": "Blockchain: btc or eth (default: eth)."
       },
       "limit": {
@@ -47,10 +37,7 @@
         "description": "Keep browser open after scraping (default: false)."
       }
     },
-    "required": [
-      "action",
-      "address"
-    ]
+    "required": ["action", "address"]
   },
   "outputSchema": {
     "type": "object",
@@ -119,36 +106,6 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
-  "sampleUtterances": [
-    {
-      "utterance": "check etherscan address {address}",
-      "fixedInputs": {
-        "action": "get_address_info",
-        "chain": "eth"
-      }
-    },
-    {
-      "utterance": "get ethereum transactions for {address}",
-      "fixedInputs": {
-        "action": "get_transactions",
-        "chain": "eth"
-      }
-    },
-    {
-      "utterance": "check blockchain.com address {address}",
-      "fixedInputs": {
-        "action": "get_address_info",
-        "chain": "btc"
-      }
-    },
-    {
-      "utterance": "get bitcoin transactions for {address}",
-      "fixedInputs": {
-        "action": "get_transactions",
-        "chain": "btc"
-      }
-    }
-  ],
   "website": "etherscan.io",
   "dependencyAlias": "aglit-tool-deps:custom_blockchain_explorer",
   "dependencies": {}

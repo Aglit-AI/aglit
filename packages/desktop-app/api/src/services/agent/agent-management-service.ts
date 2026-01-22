@@ -37,6 +37,10 @@ import {
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
+import {
+  DesktopService,
+  stopRecordingForSessionFromRegistry,
+} from '../core/desktop-automation-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { SessionManager } from '../core/session-manager';
 import { ProviderTool } from '../tool/tool-provider-types';
@@ -70,6 +74,8 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => undefined;
 
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
+const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000;
+const WAIT_FOR_MESSAGE_ACTION = 'wait_for_message';
 
 const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LOG_LENGTH) => {
   try {
@@ -492,8 +498,17 @@ export class AgentManagementService {
 
   private resolveToolTimeoutMillis(
     agentConfig: AgentConfig | null | undefined,
-    toolId?: string
+    toolId?: string,
+    toolArgs?: Record<string, any> | null
   ): number | null {
+    const toolAction = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
+    if (
+      toolAction === WAIT_FOR_MESSAGE_ACTION &&
+      (toolId === 'p1_system' || toolId === 'p1_system_wait_for_message')
+    ) {
+      return WAIT_FOR_MESSAGE_TIMEOUT_MS;
+    }
+
     if (toolId && agentConfig?.toolIdToAgentSpecificToolContext) {
       const toolContext = agentConfig.toolIdToAgentSpecificToolContext[toolId] as
         | (AgentToolContext & { timeoutSeconds?: number | null })
@@ -1987,6 +2002,7 @@ export class AgentManagementService {
       'model',
       'startDirectory',
       'toolTimeoutSeconds',
+      'prewarmOnStartup',
       'examplePhrases',
       'introductionPhrases',
       'toolIds',
@@ -2819,6 +2835,14 @@ export class AgentManagementService {
               normalizedToolReason ?? undefined
             );
           }
+
+          try {
+            const desktopService = container.resolve(DesktopService);
+            await stopRecordingForSessionFromRegistry(requestSessionId);
+            await desktopService.stopRecordingForSession(requestSessionId);
+          } catch {
+            // Desktop service may not be available
+          }
         }
 
         verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
@@ -2912,7 +2936,7 @@ export class AgentManagementService {
       }
 
       // Non-streaming execution using typed method with agent-configured timeout
-      const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName);
+      const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName, args);
       const toolTimeoutSeconds =
         toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
       const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
@@ -2930,7 +2954,11 @@ export class AgentManagementService {
         .catch(() => {});
       const toolExecutionId = toolExecutionIdForNonStreaming;
       const toolStartIso = new Date(toolStartTimeMs).toISOString();
-      const hideToolExecutionFromConversation = this.shouldHideToolExecutionFromConversation(_meta);
+      const hideToolExecutionFromConversation = this.shouldHideToolExecutionFromConversation(
+        _meta,
+        toolName,
+        args
+      );
 
       const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
       const toolDisplayName = tool.displayName || toolName;
@@ -3314,7 +3342,11 @@ export class AgentManagementService {
         await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
           toolExecutionId: toolExecutionIdForNonStreaming,
           message: errorMessage,
-          hiddenFromConversation: this.shouldHideToolExecutionFromConversation(_meta),
+          hiddenFromConversation: this.shouldHideToolExecutionFromConversation(
+            _meta,
+            toolName,
+            args
+          ),
           displayName: tool?.displayName,
         }).catch(logError => {
           console.warn(
@@ -4293,6 +4325,9 @@ export class AgentManagementService {
           : {}),
         toolUseFileName: toolFileName,
         toolUseFilePath: toolFilePath,
+        ...(toolName === 'p1_system' && args?.action === WAIT_FOR_MESSAGE_ACTION
+          ? { includeInLlm: true }
+          : {}),
         ...hiddenFlags,
       };
 
@@ -4692,7 +4727,11 @@ export class AgentManagementService {
       );
     }
 
-    const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig ?? null, resolvedToolId);
+    const toolTimeoutMs = this.resolveToolTimeoutMillis(
+      agentConfig ?? null,
+      resolvedToolId,
+      toolArgs
+    );
     const toolTimeoutSeconds =
       toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
     const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
@@ -5016,7 +5055,7 @@ export class AgentManagementService {
       );
     }
 
-    const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig ?? null, toolName);
+    const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig ?? null, toolName, toolArgs);
 
     // Execute tool in background, similar to approvePendingTool
     void (async () => {
@@ -5819,10 +5858,26 @@ export class AgentManagementService {
     return null;
   }
 
-  private shouldHideToolExecutionFromConversation(meta: AglitToolRequestMeta): boolean {
+  private shouldHideToolExecutionFromConversation(
+    meta: AglitToolRequestMeta,
+    toolName?: string,
+    toolArgs?: Record<string, any> | null
+  ): boolean {
     // Allow hiding for any source when explicitly requested
     // This is used by MCP internal calls (like agent config fetching) and UI-initiated hidden actions
-    return meta?.hiddenFromConversation === true;
+    if (meta?.hiddenFromConversation === true) {
+      return true;
+    }
+
+    const action = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
+    if (
+      action === WAIT_FOR_MESSAGE_ACTION &&
+      (toolName === 'p1_system' || toolName === 'p1_system_wait_for_message')
+    ) {
+      return true;
+    }
+
+    return false;
   }
 
   private mergeScenarioLists(

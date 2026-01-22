@@ -50,6 +50,7 @@ import { container } from 'tsyringe';
 import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
 import { BugReportService } from './services/bug/bug-report-service';
+import { prewarmAgentSessions } from './services/chat/prewarm-session-service';
 
 const DEFAULT_SERVER_PORT = 49117;
 
@@ -342,6 +343,15 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     });
     httpServer.on('error', reject);
   });
+
+  if (!skipWarmup) {
+    prewarmAgentSessions({
+      agentManagementService: services.agentManagementService,
+      storageManager: services.storageManager,
+    }).catch(error => {
+      console.warn('[API Server] Prewarm sessions failed:', error);
+    });
+  }
 
   // Prewarm TTS/STT and provider caches in background (all in parallel)
   if (!skipWarmup) {

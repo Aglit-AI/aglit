@@ -412,6 +412,41 @@ function formatRecommendedCustomToolsForSystemPrompt(
 }
 
 /**
+ * Format Aglit AI development hint for system prompt
+ * Detects if the aglit-ai project exists at ~/Projects/aglit-ai
+ * and provides guidance for making improvements to the codebase
+ */
+function formatAglitDevHintForSystemPrompt(): string {
+  const homeDir = process.env.HOME || process.env.USERPROFILE || '';
+  const aglitProjectPath = path.join(homeDir, 'Projects', 'aglit-ai');
+
+  if (!fs.existsSync(aglitProjectPath)) {
+    return '';
+  }
+
+  return `## Aglit AI Development
+Aglit AI codebase is available at ~/Projects/aglit-ai. If you detect errors, bugs, or improvements that would make tasks easier:
+
+**Delegate to coding LLMs:** Use Claude Code, Codex, or Gemini CLI to implement features and fixes. If one struggles or fails, switch to another. Push them to produce high-quality, well-documented code with these standards:
+
+**Code Quality Standards (enforce these with the coding LLM):**
+- NO standalone helper/utility files. Keep logic co-located or use well-named service classes (e.g., AgentMemoryService, ChatHistoryService).
+- Files MUST be < 750 lines. Split large files by service or component.
+- Every feature needs a co-located \`.test.ts\` (Jest unit test) or \`.e2e.test.ts\` (integration test).
+- Test changes work. Run related e2e tests. Use p1_system action "execute_app_js" to control/test the Aglit AI app UI.
+- Commit frequently with descriptive messages.
+
+**Documentation (CRITICAL - DO THIS FIRST):**
+- Before any code changes, check if AGENTS.md exists in the working directory.
+- If AGENTS.md does NOT exist: CREATE IT immediately with project context, patterns, and conventions.
+- If symlinks don't exist, CREATE THEM: \`ln -s AGENTS.md CLAUDE.md && ln -s AGENTS.md GEMINI.md && ln -s AGENTS.md CODEX.md\`
+- Keep AGENTS.md under 40KB. If larger, split into sections (e.g., AGENTS-services.md, AGENTS-components.md).
+- Update AGENTS.md with any new patterns, services, or important context discovered during development.
+
+Push changes to remote when complete. This improves the platform for future interactions.`;
+}
+
+/**
  * Build the voice mode prompt section
  */
 function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string {
@@ -487,6 +522,12 @@ export function buildSystemPromptWithAssets(
       /\$\{knowledge:recommendedCustomTools\}/g,
       recommendedCustomToolsContent
     );
+  }
+
+  // Substitute ${knowledge:aglitDevHint} macro - provides development context when aglit-ai is detected
+  if (basePrompt && basePrompt.includes('${knowledge:aglitDevHint}')) {
+    const aglitDevHintContent = formatAglitDevHintForSystemPrompt();
+    basePrompt = basePrompt.replace(/\$\{knowledge:aglitDevHint\}/g, aglitDevHintContent);
   }
 
   // Finalize tool is always available for all agents

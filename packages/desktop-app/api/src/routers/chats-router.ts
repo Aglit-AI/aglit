@@ -39,8 +39,10 @@ import { TerminalProfileService } from '../services/profile/terminal-profile-ser
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
+import { initializeAgentSession } from '../services/chat/session-init-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
+import { WarmSessionManager } from '../services/core/warm-session-manager';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -208,30 +210,33 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionTodoService = container.resolve(SessionTodoService);
-  const pendingUserMessageService = container.resolve(PendingUserMessageService);
+  const warmSessionManager = container.resolve(WarmSessionManager);
   const systemSettingsService = container.resolve(SystemSettingsService);
+  const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const browserProfileService = container.resolve(BrowserProfileService);
   const terminalProfileService = container.resolve(TerminalProfileService);
 
-  const { handler: executeInvocationHandler, processQueuedMessages } = createProviderRequestHandler({
-    agentManagementService,
-    sessionOrchestratorService,
-    storageManager,
-    toolApprovalService,
-    toolsProviderService,
-    browserService,
-    desktopService,
-    terminalService,
-    desktopCapturerService,
-    apiKeyService,
-    liveStreamStateService,
-    liveStreamEventStore,
-    sessionTodoService,
-    pendingUserMessageService,
-    systemSettingsService,
-    browserProfileService,
-    terminalProfileService,
-  });
+  const { handler: executeInvocationHandler, processQueuedMessages } = createProviderRequestHandler(
+    {
+      agentManagementService,
+      sessionOrchestratorService,
+      storageManager,
+      toolApprovalService,
+      toolsProviderService,
+      browserService,
+      desktopService,
+      terminalService,
+      desktopCapturerService,
+      apiKeyService,
+      liveStreamStateService,
+      liveStreamEventStore,
+      sessionTodoService,
+      pendingUserMessageService,
+      systemSettingsService,
+      browserProfileService,
+      terminalProfileService,
+    }
+  );
 
   // Active sessions stream subscribers
   const activeSessionsStreamSubscribers = new Set<
@@ -686,6 +691,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         );
       }
 
+      // Cancel any pending message waiters (continuous sessions waiting for follow-up)
+      pendingUserMessageService.cancelWaiters(sessionId);
+
       try {
         await agentManagementService.rejectPendingApprovalsForSession(
           sessionId,
@@ -831,11 +839,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       const limitParam = req.query.limit;
       const parsedLimit = typeof limitParam === 'string' ? parseInt(limitParam, 10) : NaN;
-      const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20;
+      const limit =
+        Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20;
 
       const searchService = container.resolve(ConversationSearchService);
       const stats = searchService.getStats();
-      console.log('🔍 [ChatsRouter] Search request:', { query, limit, indexedCount: stats.totalIndexed });
+      console.log('🔍 [ChatsRouter] Search request:', {
+        query,
+        limit,
+        indexedCount: stats.totalIndexed,
+      });
 
       if (stats.totalIndexed === 0) {
         console.log('🔍 [ChatsRouter] Index empty, starting indexing...');
@@ -868,7 +881,26 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const initSessionHandler = async (req: Request, res: Response) => {
+    const agentIdQuery = req.query?.agentId;
+    const agentId = Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery;
+    if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
+      return res.status(400).json({ error: 'agentId is required' });
+    }
+    const { provider, model, context } = req.body ?? {};
+    const result = await initializeAgentSession(
+      { agentId: agentId.trim(), provider, model, context },
+      { agentManagementService, systemSettingsService, storageManager, warmSessionManager }
+    );
+    res.status(result.status).json(result.body);
+  };
+
   baseRouter.registerRoutes([
+    {
+      path: '/init',
+      method: 'POST',
+      handler: initSessionHandler,
+    },
     // Search chats (local full-text search)
     {
       path: '/search',

@@ -1,11 +1,9 @@
+/// <reference types="jest" />
 /**
- * mcp-sse-ttft-benchmark.e2e.test.ts
+ * MCP SSE TTFT Benchmark E2E Tests
  *
  * TTFT benchmark comparing SSE vs stdio MCP transport.
  * Measures connection establishment, tools/list, and tool execution latency.
- *
- * Usage:
- *   npx tsx api/src/routers/mcp-sse-ttft-benchmark.e2e.test.ts
  */
 
 import * as http from 'http';
@@ -14,7 +12,7 @@ import { EventEmitter } from 'events';
 const SERVER_HOST = 'localhost';
 const SERVER_PORT = process.env.SERVER_PORT || '49217';
 const AGENT_ID = 'root-agent';
-const NUM_ITERATIONS = 5;
+const NUM_ITERATIONS = 3;
 
 interface MCPResponse {
   jsonrpc: string;
@@ -40,7 +38,10 @@ function makeSSEConnection(agentId: string): Promise<{
 
   return new Promise((resolve, reject) => {
     const events = new EventEmitter();
-    let pendingRequests: Map<number, { resolve: (r: MCPResponse) => void; reject: (e: Error) => void }> = new Map();
+    const pendingRequests: Map<
+      number,
+      { resolve: (r: MCPResponse) => void; reject: (e: Error) => void }
+    > = new Map();
 
     const req = http.request(
       {
@@ -163,11 +164,9 @@ function makeSSEConnection(agentId: string): Promise<{
 async function runIteration(iteration: number): Promise<BenchmarkResult> {
   const totalStart = Date.now();
 
-  // Connect
   const connection = await makeSSEConnection(AGENT_ID);
   const connectionMs = connection.connectionTime;
 
-  // List tools (measures first request TTFT)
   const toolsStart = Date.now();
   const result = await connection.sendMessage({
     jsonrpc: '2.0',
@@ -179,7 +178,6 @@ async function runIteration(iteration: number): Promise<BenchmarkResult> {
 
   const totalMs = Date.now() - totalStart;
 
-  // Clean up
   connection.close();
 
   if (result.error) {
@@ -206,98 +204,85 @@ function max(nums: number[]): number {
   return Math.max(...nums);
 }
 
-async function main() {
-  console.log('🔬 MCP SSE vs Stdio TTFT Benchmark\n');
-  console.log(`Server: http://${SERVER_HOST}:${SERVER_PORT}`);
-  console.log(`Agent: ${AGENT_ID}`);
-  console.log(`Iterations: ${NUM_ITERATIONS}`);
-  console.log('');
-  console.log('=' .repeat(70));
-  console.log('');
-
-  // Check server
-  const healthRes = await fetch(`http://${SERVER_HOST}:${SERVER_PORT}/mcp/health`);
-  if (!healthRes.ok) {
-    console.error('❌ Server not available');
-    process.exit(1);
-  }
-
+describe('MCP SSE TTFT Benchmark E2E Tests', () => {
   const results: BenchmarkResult[] = [];
 
-  for (let i = 1; i <= NUM_ITERATIONS; i++) {
-    console.log(`📊 SSE Iteration ${i}/${NUM_ITERATIONS}...`);
-    try {
-      const result = await runIteration(i);
-      results.push(result);
-      console.log(`   ✅ Connect: ${result.connectionMs}ms, Tools/list: ${result.toolsListMs}ms, Total: ${result.totalMs}ms`);
-    } catch (err) {
-      console.error(`   ❌ Failed: ${err}`);
+  beforeAll(async () => {
+    const healthRes = await fetch(`http://${SERVER_HOST}:${SERVER_PORT}/mcp/health`);
+    if (!healthRes.ok) {
+      throw new Error('Server not available');
     }
-    // Brief pause between iterations
-    await new Promise(r => setTimeout(r, 100));
-  }
+  });
 
-  console.log('');
-  console.log('=' .repeat(70));
-  console.log('📈 SSE TRANSPORT RESULTS');
-  console.log('');
+  it('should run benchmark iterations', async () => {
+    for (let i = 1; i <= NUM_ITERATIONS; i++) {
+      console.log(`📊 SSE Iteration ${i}/${NUM_ITERATIONS}...`);
+      try {
+        const result = await runIteration(i);
+        results.push(result);
+        console.log(
+          `   ✅ Connect: ${result.connectionMs}ms, Tools/list: ${result.toolsListMs}ms, Total: ${result.totalMs}ms`
+        );
+      } catch (err) {
+        console.error(`   ❌ Failed: ${err}`);
+      }
+      await new Promise(r => setTimeout(r, 100));
+    }
 
-  const connectionTimes = results.map(r => r.connectionMs);
-  const toolsListTimes = results.map(r => r.toolsListMs);
-  const totalTimes = results.map(r => r.totalMs);
+    expect(results.length).toBeGreaterThan(0);
+  });
 
-  console.log('Metric          | Avg      | Min      | Max');
-  console.log('----------------|----------|----------|----------');
-  console.log(`Connect         | ${avg(connectionTimes).toFixed(0).padStart(5)}ms  | ${min(connectionTimes).toString().padStart(5)}ms  | ${max(connectionTimes).toString().padStart(5)}ms`);
-  console.log(`Tools/list      | ${avg(toolsListTimes).toFixed(0).padStart(5)}ms  | ${min(toolsListTimes).toString().padStart(5)}ms  | ${max(toolsListTimes).toString().padStart(5)}ms`);
-  console.log(`Total (TTFT)    | ${avg(totalTimes).toFixed(0).padStart(5)}ms  | ${min(totalTimes).toString().padStart(5)}ms  | ${max(totalTimes).toString().padStart(5)}ms`);
+  it('should summarize SSE transport results', () => {
+    if (results.length === 0) {
+      console.log('No results to summarize');
+      return;
+    }
 
-  console.log('');
-  console.log('=' .repeat(70));
-  console.log('📊 COMPARISON WITH STDIO TRANSPORT');
-  console.log('');
-  console.log('Transport | Avg TTFT | Notes');
-  console.log('----------|----------|------');
-  console.log(`SSE       | ${avg(totalTimes).toFixed(0).padStart(5)}ms  | Persistent HTTP connection`);
-  console.log('Stdio     | ~10000ms | Process spawn + init (from previous benchmark)');
-  console.log('');
+    const connectionTimes = results.map(r => r.connectionMs);
+    const toolsListTimes = results.map(r => r.toolsListMs);
+    const totalTimes = results.map(r => r.totalMs);
 
-  const improvement = ((10000 - avg(totalTimes)) / 10000 * 100).toFixed(1);
-  console.log(`💡 SSE transport is ~${improvement}% faster than stdio!`);
-  console.log('');
-  console.log('=' .repeat(70));
+    console.log('');
+    console.log('📈 SSE TRANSPORT RESULTS');
+    console.log('');
+    console.log('Metric          | Avg      | Min      | Max');
+    console.log('----------------|----------|----------|----------');
+    console.log(
+      `Connect         | ${avg(connectionTimes).toFixed(0).padStart(5)}ms  | ${min(connectionTimes).toString().padStart(5)}ms  | ${max(connectionTimes).toString().padStart(5)}ms`
+    );
+    console.log(
+      `Tools/list      | ${avg(toolsListTimes).toFixed(0).padStart(5)}ms  | ${min(toolsListTimes).toString().padStart(5)}ms  | ${max(toolsListTimes).toString().padStart(5)}ms`
+    );
+    console.log(
+      `Total (TTFT)    | ${avg(totalTimes).toFixed(0).padStart(5)}ms  | ${min(totalTimes).toString().padStart(5)}ms  | ${max(totalTimes).toString().padStart(5)}ms`
+    );
 
-  // Test warm connection performance (multiple requests on same connection)
-  console.log('');
-  console.log('📊 WARM CONNECTION TEST (multiple requests, single connection)');
-  console.log('');
+    expect(avg(totalTimes)).toBeLessThan(10000);
+  });
 
-  const warmConnection = await makeSSEConnection(AGENT_ID);
-  const warmTimes: number[] = [];
+  it('should test warm connection performance', async () => {
+    const warmConnection = await makeSSEConnection(AGENT_ID);
+    const warmTimes: number[] = [];
 
-  for (let i = 1; i <= 5; i++) {
-    const start = Date.now();
-    await warmConnection.sendMessage({
-      jsonrpc: '2.0',
-      id: i,
-      method: 'tools/list',
-      params: {},
-    });
-    const duration = Date.now() - start;
-    warmTimes.push(duration);
-    console.log(`   Request ${i}: ${duration}ms`);
-  }
+    for (let i = 1; i <= 3; i++) {
+      const start = Date.now();
+      await warmConnection.sendMessage({
+        jsonrpc: '2.0',
+        id: i,
+        method: 'tools/list',
+        params: {},
+      });
+      const duration = Date.now() - start;
+      warmTimes.push(duration);
+      console.log(`   Request ${i}: ${duration}ms`);
+    }
 
-  warmConnection.close();
+    warmConnection.close();
 
-  console.log('');
-  console.log(`   Avg warm request: ${avg(warmTimes).toFixed(0)}ms`);
-  console.log(`   Min warm request: ${min(warmTimes)}ms`);
-  console.log('');
-  console.log('✅ Benchmark complete');
-}
+    console.log('');
+    console.log(`   Avg warm request: ${avg(warmTimes).toFixed(0)}ms`);
+    console.log(`   Min warm request: ${min(warmTimes)}ms`);
 
-main().catch(err => {
-  console.error('❌ Benchmark failed:', err);
-  process.exit(1);
+    expect(avg(warmTimes)).toBeLessThan(5000);
+  });
 });

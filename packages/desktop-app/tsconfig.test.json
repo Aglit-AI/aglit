@@ -23,9 +23,13 @@
       "@aglit-ai/types/*": ["../types/src/*"],
       "@aglit-ai/crypto": ["../crypto/src/index"],
       "@aglit-ai/crypto/*": ["../crypto/src/*"],
+      "@aglit-ai/testing": ["../testing/src/index"],
+      "@aglit-ai/testing/*": ["../testing/src/*"],
+      "@aglit-ai/sdk": ["../sdk/src/index"],
+      "@aglit-ai/sdk/*": ["../sdk/src/*"],
       "@/*": ["src/*"]
     }
   },
-  "include": ["electron/**/*", "tests/**/*", "src/**/*"],
+  "include": ["electron/**/*", "tests/**/*", "src/**/*", "api/src/**/*"],
   "exclude": ["node_modules", "dist-electron", "dist-test", "test-results", "playwright-report"]
 }

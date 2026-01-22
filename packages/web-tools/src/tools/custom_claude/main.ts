@@ -20,7 +20,7 @@ type ViewSummary = {
   windowId?: string;
 };
 
-const BASE_URL = 'https://claude.ai/new';
+const BASE_URL = 'https://claude.ai';
 const DEFAULT_WAIT_MS = 1200;
 
 const parseString = (value: unknown): string | undefined => {
@@ -48,7 +48,13 @@ type NormalizedInput = ClaudeToolInput & {
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as ClaudeAction;
-  const allowed: ClaudeAction[] = ['open', 'ask', 'search_conversations'];
+  const allowed: ClaudeAction[] = [
+    'open',
+    'ask',
+    'search_conversations',
+    'new_chat',
+    'open_settings',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -191,18 +197,41 @@ const searchConversations = async (windowId: string, query: string, openFirst: b
   return runBrowserScript(windowId, script, 'Search Claude conversations');
 };
 
+const openNewChat = async (windowId: string) => {
+  const script = `(() => {
+  const candidates = [
+    'a[href=\"/new\"]',
+    'a[aria-label*=\"New chat\" i]',
+    'button[aria-label*=\"New chat\" i]'
+  ];
+  for (const selector of candidates) {
+    const el = document.querySelector(selector);
+    if (el) {
+      el.click();
+      return { clicked: true, selector };
+    }
+  }
+  return { clicked: false };
+})()`;
+
+  return runBrowserScript(windowId, script, 'Open Claude new chat');
+};
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  const nav = await navigateTo(BASE_URL, input, 'Open Claude');
+  const targetUrl = input.action === 'open_settings' ? `${BASE_URL}/settings` : `${BASE_URL}/new`;
+  const nav = await navigateTo(targetUrl, input, 'Open Claude');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
 
   let data: ClaudeToolOutput['data'] | undefined;
-  if (input.action === 'ask') {
+  if (input.action === 'new_chat') {
+    data = await openNewChat(nav.windowId);
+  } else if (input.action === 'ask') {
     if (!input.prompt) {
       throw new Error('prompt is required for ask action.');
     }

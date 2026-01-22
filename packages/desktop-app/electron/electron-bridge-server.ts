@@ -18,14 +18,7 @@
 
 import express, { type Express, type Request, type Response } from 'express';
 import http from 'http';
-import {
-  app,
-  BrowserWindow,
-  Notification,
-  dialog,
-  shell,
-  systemPreferences,
-} from 'electron';
+import { app, BrowserWindow, Notification, dialog, shell, systemPreferences } from 'electron';
 
 // Use 49119 to avoid conflict with Remote Access Server (49118)
 const DEFAULT_BRIDGE_PORT = 49119;
@@ -329,6 +322,97 @@ export async function startElectronBridgeServer(
     }
   });
 
+  // Execute JavaScript in renderer
+  bridgeApp.post('/bridge/execute-js', async (req: Request, res: Response) => {
+    try {
+      const { code, timeout = 30000 } = req.body;
+
+      if (!code || typeof code !== 'string') {
+        return res.status(400).json({
+          success: false,
+          error: 'code parameter is required and must be a string',
+        });
+      }
+
+      // Find the main window
+      let targetWindow = mainWindow;
+      if (!targetWindow || targetWindow.isDestroyed()) {
+        const windows = BrowserWindow.getAllWindows();
+        targetWindow =
+          windows.find(
+            win => !win.isDestroyed() && !win.webContents.getURL().includes('devtools')
+          ) || null;
+      }
+
+      if (!targetWindow) {
+        return res.status(503).json({
+          success: false,
+          error: 'No main window available',
+        });
+      }
+
+      const webContents = targetWindow.webContents;
+      if (!webContents || webContents.isDestroyed()) {
+        return res.status(503).json({
+          success: false,
+          error: 'WebContents not available',
+        });
+      }
+
+      // Wrap the code to capture both result and errors
+      const wrappedCode = `
+        (async () => {
+          try {
+            const __result__ = await (async () => { ${code} })();
+            return { success: true, result: __result__ };
+          } catch (e) {
+            return { success: false, error: e.message, stack: e.stack };
+          }
+        })()
+      `;
+
+      // Execute with timeout
+      const timeoutMs = Math.min(Math.max(Number(timeout) || 30000, 1000), 60000);
+      const resultPromise = webContents.executeJavaScript(wrappedCode, true);
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`Execution timed out after ${timeoutMs}ms`)), timeoutMs)
+      );
+
+      const result = (await Promise.race([resultPromise, timeoutPromise])) as {
+        success: boolean;
+        result?: unknown;
+        error?: string;
+        stack?: string;
+      };
+
+      if (!result.success) {
+        return res.status(500).json({
+          success: false,
+          error: result.error,
+          stack: result.stack,
+        });
+      }
+
+      // Serialize the result safely
+      let serializedResult: unknown;
+      try {
+        serializedResult = JSON.parse(JSON.stringify(result.result));
+      } catch {
+        serializedResult = String(result.result);
+      }
+
+      res.json({
+        success: true,
+        result: serializedResult,
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        error: error.message,
+      });
+    }
+  });
+
   // Quit app
   bridgeApp.post('/bridge/quit', (req: Request, res: Response) => {
     res.json({ success: true });
@@ -351,7 +435,7 @@ export async function startElectronBridgeServer(
 
   const close = async () => {
     console.log('[Electron Bridge] Shutting down...');
-    await new Promise<void>((resolve) => {
+    await new Promise<void>(resolve => {
       httpServer.close(() => resolve());
     });
   };

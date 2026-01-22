@@ -2037,7 +2037,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     )
   );
 
-  // Proxy tool execution to main server - needed for live stream interact mode
+  // Direct tool execution via AgentManagementService - no localhost HTTP proxy
+  // This is more secure than exposing REST endpoints on localhost
   apiRouter.post(
     '/agents/:agentId/tools/execute',
     userChatSecurity,
@@ -2055,34 +2056,17 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             });
           }
 
-          const targetPath = `/agents/${encodeURIComponent(agentId)}/tools/execute`;
-          const targetUrl = `${getMainServerUrl()}${targetPath}`;
+          console.log(`🔧 [UserChat] Direct tool execution for agent: ${agentId}`);
 
-          console.log(`🔄 [UserChat] Proxying tool execution via HTTP: ${targetUrl}`);
-          console.log(`🔄 [UserChat] Tool execution body:`, JSON.stringify(req.body, null, 2));
+          // Resolve AgentManagementService and execute tool directly
+          const agentManagementSvc =
+            container.resolve<AgentManagementService>('AgentManagementService');
 
-          const response = await fetch(targetUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-            },
-            body: JSON.stringify(req.body ?? {}),
-          });
-
-          const rawText = await response.text();
-          let payload: any = null;
-          if (rawText) {
-            try {
-              payload = JSON.parse(rawText);
-            } catch {
-              payload = { success: false, error: rawText };
-            }
-          }
-
-          res.status(response.status).json(payload ?? {});
+          // The executeAgentTool method reads agentId from req.params and body from req.body
+          // It handles streaming responses and all tool execution logic internally
+          return agentManagementSvc.executeAgentTool(req as any, res);
         } catch (error: any) {
-          console.error('❌ [UserChat] Failed to proxy tool execution:', error);
+          console.error('❌ [UserChat] Failed to execute tool:', error);
           res.status(500).json({
             success: false,
             error: error?.message || 'Failed to execute tool',

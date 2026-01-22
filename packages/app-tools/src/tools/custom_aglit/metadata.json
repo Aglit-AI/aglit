@@ -1,28 +1,16 @@
 {
   "name": "Aglit",
   "description": "Action-based automation for the Aglit AI desktop app. Supports launching agents, executing JavaScript for debugging, viewing logs, and UI automation via vision-based clicking.",
-  "categories": [
-    "App",
-    "Debug",
-    "Self-Test"
-  ],
+  "categories": ["App", "Debug", "Self-Test"],
   "type": "script",
-  "sessionId": "web-and-app-tools",
-  "storagePath": "web-and-app-tools/custom_aglit",
+  "sessionId": "app-tools",
+  "storagePath": "app-tools/custom_aglit",
   "inputSchema": {
     "type": "object",
     "properties": {
       "action": {
         "type": "string",
-        "enum": [
-          "view",
-          "launch_agent",
-          "execute_js",
-          "view_logs",
-          "click",
-          "type",
-          "open"
-        ],
+        "enum": ["view", "launch_agent", "execute_js", "view_logs", "click", "type", "open"],
         "description": "Action to perform on the Aglit app."
       },
       "agentName": {
@@ -39,16 +27,7 @@
       },
       "logSource": {
         "type": "string",
-        "enum": [
-          "main",
-          "desktop",
-          "public-api",
-          "web",
-          "mobile",
-          "voice",
-          "mcp-stdio",
-          "all"
-        ],
+        "enum": ["main", "desktop", "public-api", "web", "mobile", "voice", "mcp-stdio", "all"],
         "description": "Log source to read (for view_logs action)."
       },
       "logLines": {
@@ -106,9 +85,7 @@
         "description": "Execution timeout for execute_js (ms)."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",
@@ -233,5 +210,7 @@
       }
     }
   ],
-  "appId": "ai.aglit.desktop"
+  "appId": "ai.aglit.desktop",
+  "dependencyAlias": "aglit-tool-deps:custom_aglit",
+  "dependencies": {}
 }

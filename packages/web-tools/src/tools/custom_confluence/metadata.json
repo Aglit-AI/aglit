@@ -1,0 +1,154 @@
+{
+  "name": "Confluence",
+  "description": "Action-based automation for Confluence Cloud - search pages, open spaces, and navigate to pages.",
+  "categories": ["Web", "Business", "Documentation", "Knowledge"],
+  "type": "script",
+  "sessionId": "web-tools",
+  "storagePath": "web-tools/custom_confluence",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["open", "search", "open_space", "open_page"],
+        "description": "Action to perform on Confluence."
+      },
+      "siteUrl": {
+        "type": "string",
+        "description": "Base Confluence site URL (e.g. https://yourcompany.atlassian.net)."
+      },
+      "query": {
+        "type": "string",
+        "description": "Search query for Confluence content."
+      },
+      "spaceKey": {
+        "type": "string",
+        "description": "Space key for open_space action."
+      },
+      "pageId": {
+        "type": "string",
+        "description": "Page ID for open_page action."
+      },
+      "pagePath": {
+        "type": "string",
+        "description": "Optional path slug for open_page action."
+      },
+      "windowId": {
+        "type": "string",
+        "description": "Reuse an existing browser window ID."
+      },
+      "browserType": {
+        "type": "string",
+        "enum": ["chrome", "safari", "firefox", "edge"],
+        "description": "Browser type override."
+      },
+      "displayNumber": {
+        "type": "number",
+        "description": "Display number to open the browser on (0 = primary)."
+      },
+      "waitMs": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "Wait time after navigation."
+      },
+      "returnView": {
+        "type": "boolean",
+        "description": "Include desktop view index metadata in output."
+      }
+    },
+    "required": ["action"]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "success": {
+        "type": "boolean"
+      },
+      "action": {
+        "type": "string"
+      },
+      "siteUrl": {
+        "type": "string"
+      },
+      "query": {
+        "type": "string"
+      },
+      "spaceKey": {
+        "type": "string"
+      },
+      "pageId": {
+        "type": "string"
+      },
+      "pagePath": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "windowId": {
+        "type": "string"
+      },
+      "appId": {
+        "type": "string"
+      },
+      "capturePath": {
+        "type": "string"
+      },
+      "screenshotPath": {
+        "type": "string"
+      },
+      "view": {
+        "type": "object",
+        "properties": {
+          "indexPath": {
+            "type": "string"
+          },
+          "indexUri": {
+            "type": "string"
+          },
+          "windowId": {
+            "type": "string"
+          }
+        }
+      },
+      "error": {
+        "type": "string"
+      }
+    }
+  },
+  "entryPoint": "main.js",
+  "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "open confluence",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "search confluence for {query}",
+      "fixedInputs": {
+        "action": "search"
+      }
+    },
+    {
+      "utterance": "open confluence space {spaceKey}",
+      "fixedInputs": {
+        "action": "open_space"
+      }
+    },
+    {
+      "utterance": "open confluence page {pageId}",
+      "fixedInputs": {
+        "action": "open_page"
+      }
+    }
+  ],
+  "website": "atlassian.net",
+  "dependencyAlias": "aglit-tool-deps:custom_confluence",
+  "dependencies": {}
+}

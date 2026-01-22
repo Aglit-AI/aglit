@@ -24,7 +24,7 @@ describe('Claude Code CLI Integration', () => {
     try {
       const response = await fetch(url, {
         method: 'HEAD',
-        timeout: 5000
+        timeout: 5000,
       });
       return response.ok;
     } catch (error) {
@@ -34,7 +34,12 @@ describe('Claude Code CLI Integration', () => {
   };
 
   // Utility function for agent tool calls with timeout, progress tracking, and better error reporting
-  const callAgentTool = async (toolName: string, parameters: any, timeoutMs: number = 60000): Promise<any> => {
+  const callAgentTool = async (
+    toolName: string,
+    parameters: any,
+    timeoutMs: number = 60000,
+    options?: { reason?: string }
+  ): Promise<any> => {
     console.log(`🔧 Calling tool "${toolName}" with timeout ${timeoutMs}ms`);
     console.log(`📝 Parameters:`, JSON.stringify(parameters, null, 2));
 
@@ -43,7 +48,9 @@ describe('Claude Code CLI Integration', () => {
       console.log('🔍 Verifying test server accessibility...');
       const isAccessible = await verifyServerAccessible('http://localhost:9876/test-page.html');
       if (!isAccessible) {
-        throw new Error('Test server at http://localhost:9876 is not accessible. Claude CLI will fail to connect.');
+        throw new Error(
+          'Test server at http://localhost:9876 is not accessible. Claude CLI will fail to connect.'
+        );
       }
       console.log('✅ Test server verified accessible');
     }
@@ -58,7 +65,7 @@ describe('Claude Code CLI Integration', () => {
             name: toolName,
             arguments: {
               ...parameters,
-              x_aglit_tool_reason: `E2E Test: ${toolName}`,
+              x_aglit_tool_reason: options?.reason || `E2E Test: ${toolName}`,
             },
           },
           _meta: {
@@ -103,12 +110,9 @@ describe('Claude Code CLI Integration', () => {
 
   // Start local server serving the test HTML page
   const startTestServer = (): Promise<void> => {
-    return new Promise(async (resolve, reject) => {
+    return new Promise((resolve, reject) => {
       try {
-        const testPagePath = path.join(
-          __dirname,
-          '../../../../testing/fixtures/test-page.html'
-        );
+        const testPagePath = path.join(__dirname, '../../../../testing/fixtures/test-page.html');
         const testPageContent = fs.readFileSync(testPagePath, 'utf8');
 
         testServer = http.createServer((req, res) => {
@@ -147,7 +151,9 @@ describe('Claude Code CLI Integration', () => {
               setTimeout(() => {
                 testServer.listen(TEST_PAGE_PORT, 'localhost', () => {
                   testPageUrl = `http://localhost:${TEST_PAGE_PORT}/test-page.html`;
-                  console.log(`🌐 Test server started at ${testPageUrl} (fixed port: ${TEST_PAGE_PORT})`);
+                  console.log(
+                    `🌐 Test server started at ${testPageUrl} (fixed port: ${TEST_PAGE_PORT})`
+                  );
                   resolve();
                 });
               }, 1000);
@@ -164,7 +170,7 @@ describe('Claude Code CLI Integration', () => {
 
   // Stop the test server
   const stopTestServer = (): Promise<void> => {
-    return new Promise((resolve) => {
+    return new Promise(resolve => {
       if (testServer) {
         testServer.close(() => {
           console.log('🛑 Test server stopped');
@@ -220,10 +226,14 @@ Please navigate to the page and tell me what error messages are logged and what 
       // - Processing JavaScript execution and DOM updates
       // - Running AI analysis on captured data
       // - Generating comprehensive response
-      claudeCodeResult = await callAgentTool('claude_code', {
-        prompt: prompt,
-        workingDirectory: process.env.HOME || process.env.USERPROFILE || '~' // Run from home directory to avoid project-specific debugging
-      }, 300000);
+      claudeCodeResult = await callAgentTool(
+        'claude_code',
+        {
+          prompt: prompt,
+          workingDirectory: process.env.HOME || process.env.USERPROFILE || '~', // Run from home directory to avoid project-specific debugging
+        },
+        300000
+      );
 
       console.log('📊 Full Claude Code result:', JSON.stringify(claudeCodeResult, null, 2));
 
@@ -238,7 +248,7 @@ Please navigate to the page and tell me what error messages are logged and what 
         /error.*12345|12345.*error/i,
         /immediate.*12345/i,
         /delayed.*12345/i,
-        /final.*12345/i
+        /final.*12345/i,
       ];
 
       const foundError = errorPatterns.some(pattern => pattern.test(responseText));
@@ -246,14 +256,15 @@ Please navigate to the page and tell me what error messages are logged and what 
       console.log('✅ Error "12345" patterns found in Claude Code response');
 
       // Verify the response contains the expected endpoint
-      expect(responseText.toLowerCase()).toMatch(/api.*random-endpoint-xyz789|random-endpoint-xyz789/);
+      expect(responseText.toLowerCase()).toMatch(
+        /api.*random-endpoint-xyz789|random-endpoint-xyz789/
+      );
       console.log('✅ Endpoint "random-endpoint-xyz789" found in Claude Code response');
 
       console.log('🎉 Claude Code CLI browser integration test completed successfully!');
 
       // Clean up server health monitoring
       clearInterval(serverHealthInterval);
-
     } catch (error: any) {
       console.log('💥 Test failed with error:', error.message);
       console.log('🔍 Error details:', error);
@@ -262,7 +273,10 @@ Please navigate to the page and tell me what error messages are logged and what 
       clearInterval(serverHealthInterval);
 
       if (claudeCodeResult) {
-        console.log('📊 Partial Claude Code result before failure:', JSON.stringify(claudeCodeResult, null, 2));
+        console.log(
+          '📊 Partial Claude Code result before failure:',
+          JSON.stringify(claudeCodeResult, null, 2)
+        );
       }
 
       throw error;

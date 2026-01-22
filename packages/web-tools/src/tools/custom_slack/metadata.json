@@ -1,0 +1,140 @@
+{
+  "name": "Slack",
+  "description": "Action-based automation for app.slack.com - open workspaces, channels, and search Slack.",
+  "categories": ["Web", "Business", "Messaging", "Collaboration"],
+  "type": "script",
+  "sessionId": "web-tools",
+  "storagePath": "web-tools/custom_slack",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["open", "open_workspace", "open_channel", "search"],
+        "description": "Action to perform on Slack."
+      },
+      "query": {
+        "type": "string",
+        "description": "Search query for search action."
+      },
+      "workspaceId": {
+        "type": "string",
+        "description": "Slack workspace ID (e.g. T12345) for workspace-specific navigation."
+      },
+      "channelId": {
+        "type": "string",
+        "description": "Slack channel ID (e.g. C12345) for open_channel action."
+      },
+      "windowId": {
+        "type": "string",
+        "description": "Reuse an existing browser window ID."
+      },
+      "browserType": {
+        "type": "string",
+        "enum": ["chrome", "safari", "firefox", "edge"],
+        "description": "Browser type override."
+      },
+      "displayNumber": {
+        "type": "number",
+        "description": "Display number to open the browser on (0 = primary)."
+      },
+      "waitMs": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "Wait time after navigation."
+      },
+      "returnView": {
+        "type": "boolean",
+        "description": "Include desktop view index metadata in output."
+      }
+    },
+    "required": ["action"]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "success": {
+        "type": "boolean"
+      },
+      "action": {
+        "type": "string"
+      },
+      "query": {
+        "type": "string"
+      },
+      "workspaceId": {
+        "type": "string"
+      },
+      "channelId": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "windowId": {
+        "type": "string"
+      },
+      "appId": {
+        "type": "string"
+      },
+      "capturePath": {
+        "type": "string"
+      },
+      "screenshotPath": {
+        "type": "string"
+      },
+      "view": {
+        "type": "object",
+        "properties": {
+          "indexPath": {
+            "type": "string"
+          },
+          "indexUri": {
+            "type": "string"
+          },
+          "windowId": {
+            "type": "string"
+          }
+        }
+      },
+      "error": {
+        "type": "string"
+      }
+    }
+  },
+  "entryPoint": "main.js",
+  "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "open slack",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open slack workspace {workspaceId}",
+      "fixedInputs": {
+        "action": "open_workspace"
+      }
+    },
+    {
+      "utterance": "open slack channel {channelId}",
+      "fixedInputs": {
+        "action": "open_channel"
+      }
+    },
+    {
+      "utterance": "search slack for {query}",
+      "fixedInputs": {
+        "action": "search"
+      }
+    }
+  ],
+  "website": "app.slack.com",
+  "dependencyAlias": "aglit-tool-deps:custom_slack",
+  "dependencies": {}
+}

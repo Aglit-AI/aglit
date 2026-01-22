@@ -280,10 +280,14 @@ export class CustomTool {
       // Wrap the result with our action metadata
       const contentArray = Array.isArray(result.content) ? result.content : [];
       const resultContent = contentArray[0] as { type: string; text?: string } | undefined;
-      const resultText =
+      let resultText =
         resultContent?.type === 'text' && resultContent.text
           ? resultContent.text
           : JSON.stringify(result);
+
+      // Strip execution ID suffix that may be appended by tool execution system
+      // e.g., "\n\n[Tool Execution ID: xxx]"
+      resultText = resultText.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
 
       let parsedResult: any;
       try {

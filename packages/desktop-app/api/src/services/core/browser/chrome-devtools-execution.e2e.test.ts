@@ -102,7 +102,8 @@ async function ensureTestAgent(): Promise<boolean> {
 async function executeToolAPI(
   toolName: string,
   args: Record<string, any>,
-  sessionId?: string
+  sessionId?: string,
+  options?: { reason?: string }
 ): Promise<ToolResult> {
   const runSessionId = sessionId ?? `test-session-${Date.now()}`;
 
@@ -114,7 +115,7 @@ async function executeToolAPI(
           name: toolName,
           arguments: {
             ...args,
-            x_aglit_tool_reason: args.x_aglit_tool_reason || `E2E Test: ${toolName}`,
+            x_aglit_tool_reason: options?.reason || `E2E Test: ${toolName}`,
           },
         },
         _meta: {
@@ -293,12 +294,16 @@ describe('Chrome DevTools JavaScript Execution', () => {
 
       // Navigate to a test page
       console.log('🌐 Navigating to test page...');
-      const navResult = await executeToolAPI('p1_browser', {
-        action: 'navigate',
-        url: 'https://example.com',
-        browserType: 'chrome',
-        x_aglit_tool_reason: 'Test navigation',
-      });
+      const navResult = await executeToolAPI(
+        'p1_browser',
+        {
+          action: 'navigate',
+          url: 'https://example.com',
+          browserType: 'chrome',
+        },
+        undefined,
+        { reason: 'Test navigation' }
+      );
 
       if (navResult.success) {
         // Extract windowId from _meta or from the structured JSON response
@@ -351,9 +356,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return 1 + 1',
-          x_aglit_tool_reason: 'Test simple math',
         },
-        sessionId
+        sessionId,
+        { reason: 'Test simple math' }
       );
 
       console.log('JS execution result:', JSON.stringify(jsResult, null, 2));
@@ -384,9 +389,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return document.querySelector("h1")?.textContent',
-          x_aglit_tool_reason: 'Test DOM query',
         },
-        sessionId
+        sessionId,
+        { reason: 'Test DOM query' }
       );
 
       console.log('DOM query result:', JSON.stringify(jsResult, null, 2));
@@ -416,9 +421,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'throw new Error("Test error")',
-          x_aglit_tool_reason: 'Test error handling',
         },
-        sessionId
+        sessionId,
+        { reason: 'Test error handling' }
       );
 
       console.log('Error handling result:', JSON.stringify(jsResult, null, 2));
@@ -458,9 +463,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
             const hrefs = links.map(a => a.href);
             return { count: links.length, hrefs: hrefs };
           `,
-          x_aglit_tool_reason: 'Test complex JS',
         },
-        sessionId
+        sessionId,
+        { reason: 'Test complex JS' }
       );
 
       console.log('Complex JS result:', JSON.stringify(jsResult, null, 2));
@@ -495,9 +500,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return "first"',
-          x_aglit_tool_reason: 'First execution',
         },
-        sessionId
+        sessionId,
+        { reason: 'First execution' }
       );
 
       await sleep(1000);
@@ -509,9 +514,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId: browserWindowId,
           code: 'return "second"',
-          x_aglit_tool_reason: 'Second execution',
         },
-        sessionId
+        sessionId,
+        { reason: 'Second execution' }
       );
 
       console.log('Second execution result:', JSON.stringify(secondResult, null, 2));
@@ -543,9 +548,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
             action: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 1',
-            x_aglit_tool_reason: 'Rapid test 1',
           },
-          sessionId
+          sessionId,
+          { reason: 'Rapid test 1' }
         ),
         executeToolAPI(
           'p1_browser_action',
@@ -553,9 +558,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
             action: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 2',
-            x_aglit_tool_reason: 'Rapid test 2',
           },
-          sessionId
+          sessionId,
+          { reason: 'Rapid test 2' }
         ),
         executeToolAPI(
           'p1_browser_action',
@@ -563,9 +568,9 @@ describe('Chrome DevTools JavaScript Execution', () => {
             action: 'execute_javascript',
             windowId: browserWindowId,
             code: 'return 3',
-            x_aglit_tool_reason: 'Rapid test 3',
           },
-          sessionId
+          sessionId,
+          { reason: 'Rapid test 3' }
         ),
       ]);
 

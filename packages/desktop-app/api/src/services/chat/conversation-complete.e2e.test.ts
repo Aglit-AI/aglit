@@ -54,7 +54,7 @@ class ConversationCompleteTest {
   private async createChat(): Promise<void> {
     const response = await this.apiCall('POST', '/chats', {
       title: 'Conversation Complete Test',
-      initialMessage: 'Test conversation'
+      initialMessage: 'Test conversation',
     });
 
     this.chatId = response.chat.id;
@@ -67,7 +67,7 @@ class ConversationCompleteTest {
     await this.apiCall('POST', `/agents/${AGENT_ID}/send`, {
       chatId: this.chatId,
       message: content,
-      userId: USER_ID
+      userId: USER_ID,
     });
   }
 
@@ -85,6 +85,7 @@ class ConversationCompleteTest {
       te => te.status === 'pending' || te.status === 'running'
     );
 
+    const toolReason = 'Test: Execute pending tool';
     for (const tool of pendingTools) {
       console.log(`Executing tool: ${tool.toolName}`);
 
@@ -95,7 +96,7 @@ class ConversationCompleteTest {
             name: tool.toolName,
             arguments: {
               ...(tool.arguments || {}),
-              x_aglit_tool_reason: 'Test: Execute pending tool',
+              x_aglit_tool_reason: toolReason,
             },
           },
           _meta: {
@@ -117,7 +118,7 @@ class ConversationCompleteTest {
     for (const message of chat.messages) {
       if (message.toolExecutions) {
         const hasConversationComplete = message.toolExecutions.some(
-        te => te.toolName === 'p1_system'
+          te => te.toolName === 'p1_system'
         );
         if (hasConversationComplete) {
           console.log('✅ Found p1_system_finalize_message tool');
@@ -125,7 +126,7 @@ class ConversationCompleteTest {
         }
       }
     }
-      console.log('❌ No p1_system_finalize_message tool found');
+    console.log('❌ No p1_system_finalize_message tool found');
     return false;
   }
 
@@ -135,7 +136,9 @@ class ConversationCompleteTest {
     try {
       // Create chat and send message
       await this.createChat();
-      await this.sendMessage('Please complete this conversation using p1_system_finalize_message tool');
+      await this.sendMessage(
+        'Please complete this conversation using p1_system_finalize_message tool'
+      );
 
       // Wait and monitor for tools
       for (let i = 0; i < 10; i++) {
@@ -150,7 +153,6 @@ class ConversationCompleteTest {
       }
 
       return false;
-
     } catch (error) {
       console.error('Test failed:', error);
       return false;
@@ -170,7 +172,8 @@ describe('Conversation Complete Integration', () => {
 // Run test (for standalone execution)
 if (require.main === module) {
   const test = new ConversationCompleteTest();
-  test.run()
+  test
+    .run()
     .then(success => {
       console.log(success ? '✅ SUCCESS' : '❌ FAILED');
       process.exit(success ? 0 : 1);

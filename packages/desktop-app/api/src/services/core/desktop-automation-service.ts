@@ -36,6 +36,64 @@ import { FileStorageManager } from './file-storage-manager';
 import { WindowManagementService } from './window';
 import { SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE } from './screen-capture-kit-worker';
 
+const recordingRegistryKey = '__AGLIT_DESKTOP_RECORDINGS__';
+const sharedRecordingRegistry: Map<string, RecordingState> =
+  (globalThis as any)[recordingRegistryKey] ?? new Map<string, RecordingState>();
+if (!(globalThis as any)[recordingRegistryKey]) {
+  (globalThis as any)[recordingRegistryKey] = sharedRecordingRegistry;
+}
+
+const stopRecordingProcess = async (pid: number): Promise<void> => {
+  try {
+    process.kill(pid, 'SIGINT');
+    verboseLog(`⏹️  [DesktopService] Sent stop signal to recording process ${pid}`);
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    if (err && err.code === 'ESRCH') {
+      console.warn(
+        `⚠️ [DesktopService] Recording process ${pid} already exited before stop signal.`
+      );
+      return;
+    }
+    console.error(`❌ [DesktopService] Failed to stop recording process ${pid}:`, error);
+    throw error;
+  }
+};
+
+export const stopRecordingForSessionFromRegistry = async (sessionId: string): Promise<boolean> => {
+  const recording = sharedRecordingRegistry.get(sessionId);
+  if (!recording) {
+    return false;
+  }
+  await stopRecordingProcess(recording.pid);
+  sharedRecordingRegistry.delete(sessionId);
+  verboseLog(`🗑️  [DesktopService] Removed recording for session ${sessionId}`);
+  return true;
+};
+
+export const stopRecordingForSessionFromRegistrySync = (sessionId: string): boolean => {
+  const recording = sharedRecordingRegistry.get(sessionId);
+  if (!recording) {
+    return false;
+  }
+  try {
+    process.kill(recording.pid, 'SIGINT');
+    verboseLog(`⏹️  [DesktopService] Sent stop signal to recording process ${recording.pid}`);
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    if (!err || err.code !== 'ESRCH') {
+      console.error(
+        `❌ [DesktopService] Failed to stop recording process ${recording.pid}:`,
+        error
+      );
+    }
+  }
+  sharedRecordingRegistry.delete(sessionId);
+  verboseLog(`🗑️  [DesktopService] Removed recording for session ${sessionId}`);
+  return true;
+};
+
 const execAsync = promisify(exec);
 
 type TerminalAppTarget = 'terminal' | 'iterm2';
@@ -200,7 +258,7 @@ const deriveStreamIdentity = async (
  */
 @singleton()
 export class DesktopService {
-  private recordings: Map<string, RecordingState> = new Map();
+  private recordings: Map<string, RecordingState> = sharedRecordingRegistry;
   private readonly activeDesktopStreams = new Set<string>();
   private static readonly STREAM_CAPTURE_INTERVAL_MS = 2500;
   private static readonly RECORDING_CAPTURE_INTERVAL_MS = (() => {
@@ -844,7 +902,6 @@ export class DesktopService {
   async stopDesktopStreamsForSession(agentId: string, sessionId: string): Promise<void> {
     const prefix = `${agentId}:${sessionId}:`;
     const targets = new Set<string>();
-    const recording = this.getRecording(sessionId);
 
     console.log(
       `🛑 [DesktopService] stopAllStreamsForSession called for agent=${agentId}, session=${sessionId}`
@@ -877,17 +934,7 @@ export class DesktopService {
       }
     }
 
-    if (recording) {
-      try {
-        await this.stopRecording(recording.pid);
-        this.removeRecording(sessionId);
-      } catch (error) {
-        console.warn(
-          `⚠️ [DesktopService] Failed to stop recording for session ${sessionId}:`,
-          error
-        );
-      }
-    }
+    await this.stopRecordingForSession(sessionId);
 
     if (targets.size === 0) {
       console.log(`✅ [DesktopService] No active streams found for session ${sessionId}`);
@@ -925,6 +972,22 @@ export class DesktopService {
     }
 
     console.log(`✅ [DesktopService] Finished stopping streams for session ${sessionId}`);
+  }
+
+  /**
+   * Stop an active screen recording for a session if one exists.
+   */
+  async stopRecordingForSession(sessionId: string): Promise<void> {
+    const recording = this.getRecording(sessionId);
+    if (!recording) {
+      return;
+    }
+    try {
+      await this.stopRecording(recording.pid);
+      this.removeRecording(sessionId);
+    } catch (error) {
+      console.warn(`⚠️ [DesktopService] Failed to stop recording for session ${sessionId}:`, error);
+    }
   }
 
   /**
@@ -2266,24 +2329,7 @@ export class DesktopService {
    * Stop a recording by killing its process
    */
   async stopRecording(pid: number): Promise<void> {
-    try {
-      // Send SIGINT to gracefully stop the recording
-      process.kill(pid, 'SIGINT');
-      verboseLog(`⏹️  [DesktopService] Sent stop signal to recording process ${pid}`);
-
-      // Wait a bit for the process to finish
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    } catch (error) {
-      const err = error as NodeJS.ErrnoException;
-      if (err && err.code === 'ESRCH') {
-        console.warn(
-          `⚠️ [DesktopService] Recording process ${pid} already exited before stop signal.`
-        );
-        return;
-      }
-      console.error(`❌ [DesktopService] Failed to stop recording process ${pid}:`, error);
-      throw error;
-    }
+    await stopRecordingProcess(pid);
   }
 
   /**

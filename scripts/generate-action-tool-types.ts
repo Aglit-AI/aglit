@@ -7,12 +7,8 @@
  *
  * Run from monorepo root: node --experimental-strip-types scripts/generate-action-tool-types.ts
  */
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const fs = require('node:fs');
+const path = require('node:path');
 
 const monorepoRoot = path.resolve(__dirname, '..');
 const packagesRoot = path.join(monorepoRoot, 'packages');

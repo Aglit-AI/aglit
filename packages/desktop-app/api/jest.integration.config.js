@@ -44,6 +44,7 @@ module.exports = {
   maxWorkers: runTvE2E ? 3 : process.env.CI ? 1 : '50%',
   forceExit: true,
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
+  modulePathIgnorePatterns: ['<rootDir>/extracted-asar/', '<rootDir>/tmp-home/'],
   // Look for modules in both root and desktop-app node_modules
   modulePaths: ['<rootDir>/node_modules', '<rootDir>/packages/desktop-app/node_modules'],
   moduleNameMapper: {

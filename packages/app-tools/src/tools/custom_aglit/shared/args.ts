@@ -13,12 +13,19 @@ const parseValue = (value: string): unknown => {
   if (trimmed === 'null') return null;
   if (trimmed === 'undefined') return undefined;
 
-  const numeric = Number(trimmed);
-  if (!Number.isNaN(numeric) && trimmed !== '') {
-    return numeric;
+  // Don't parse hex strings (like Ethereum addresses) as numbers
+  // They start with 0x and would be interpreted as hex by Number()
+  if (!trimmed.startsWith('0x') && !trimmed.startsWith('0X')) {
+    const numeric = Number(trimmed);
+    if (!Number.isNaN(numeric) && trimmed !== '') {
+      return numeric;
+    }
   }
 
-  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+  if (
+    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+    (trimmed.startsWith('[') && trimmed.endsWith(']'))
+  ) {
     return parseJson(trimmed);
   }
 
@@ -27,6 +34,25 @@ const parseValue = (value: string): unknown => {
 
 export const parseCliArgs = (argv: string[] = process.argv.slice(2)): Record<string, unknown> => {
   const args: Record<string, unknown> = {};
+
+  // Check for positional JSON argument first (first non-flag argument)
+  for (const arg of argv) {
+    if (arg.startsWith('--')) continue;
+    const trimmed = arg.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object') {
+          Object.assign(args, parsed);
+        }
+      } catch {
+        // Not valid JSON, ignore
+      }
+      break;
+    }
+  }
+
+  // Then parse --key value flags (these override positional JSON)
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (!token.startsWith('--')) continue;

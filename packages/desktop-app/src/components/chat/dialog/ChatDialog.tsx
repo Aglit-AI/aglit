@@ -957,6 +957,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
   // Wake word listening state - avatar shows "looking around" animation when waiting for wake word
   const [isWakeWordListening, setIsWakeWordListening] = useState(false);
+  // Skip intro phrase due to prewarmed session (intro already spoken during prewarm)
+  const [skipIntroFromPrewarm, setSkipIntroFromPrewarm] = useState(false);
   // Counter to trigger greeting animation on focus (incremented on focus gain)
   const [greetingTrigger, setGreetingTrigger] = useState(0);
   const lastUserMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1291,11 +1293,37 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // The approval service will emit events that update the UI
       }
 
-      // Handle session paused (waiting for tool approval)
+      // Handle session paused (waiting for tool approval or user message)
       if (event.type === 'session_paused') {
+        const pausedEvent = event as {
+          reason?: string;
+          data?: SessionPausedAction;
+          message?: string;
+          skipIntro?: boolean;
+        };
+
+        // Handle prewarmed session waiting for user message
+        if (pausedEvent.reason === 'awaiting_user_message') {
+          console.log(
+            '[ChatDialog] Prewarmed session ready - awaiting user message, skipIntro:',
+            pausedEvent.skipIntro
+          );
+          // Disable wake word listening - user can speak immediately
+          setIsWakeWordListening(false);
+          // Skip intro phrase since it was already spoken during prewarm
+          if (pausedEvent.skipIntro) {
+            setSkipIntroFromPrewarm(true);
+          }
+          // Show ready message if provided
+          if (pausedEvent.message) {
+            setVoiceAssistantResponse(pausedEvent.message);
+          }
+          return;
+        }
+
         // Set pending approval from WebSocket data (for voice mode / overlay window)
         // This is needed because the overlay may not receive SSE events
-        const pausedData = (event as { data?: SessionPausedAction }).data;
+        const pausedData = pausedEvent.data;
         if (pausedData && pausedData.id) {
           console.log(
             '[ChatDialog] Voice WS session_paused - setting pendingToolApproval:',
@@ -3674,7 +3702,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     voiceSessionId={voiceSessionId}
                     agentId={agentId}
                     agentConfigOverride={agent}
-                    skipIntroPhrase={skipIntroPhrase}
+                    skipIntroPhrase={skipIntroPhrase || skipIntroFromPrewarm}
                   />
                 </div>
                 {!windowed && !isPublicLayout ? (

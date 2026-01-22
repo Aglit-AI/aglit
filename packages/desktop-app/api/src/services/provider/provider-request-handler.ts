@@ -32,6 +32,7 @@ import type { PausedToolService } from '../agent/paused-tool-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
 import { appendSessionContext } from '../chat/chat-history-service';
+import { updateSessionPrewarmState } from '../chat/chat-history-service';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
@@ -49,7 +50,10 @@ import type { BrowserService } from '../core/browser/browser-automation-service'
 import type { DesktopService } from '../core/desktop-automation-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import type { TerminalService } from '../core/terminal/terminal-automation-service';
-import type { WindowRecordingService } from '../core/window/window-recording-service';
+import {
+  formatFrontmostWindowSummary,
+  type WindowRecordingService,
+} from '../core/window/window-recording-service';
 import type { BrowserProfileService } from '../profile/browser-profile-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
@@ -303,160 +307,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     return userInfoFetchPromise;
   };
 
-  const AGLIT_APP_ID = 'ai.aglit.desktop';
-  const DEV_APP_ID = (process.env.AGLIT_DEV_BUNDLE_ID || '').toLowerCase();
-  const ELECTRON_DEV_APP_ID = 'com.github.electron';
-
-  // System UI apps that should be excluded from frontmost detection
-  const SYSTEM_UI_APPS = new Set([
-    'control center',
-    'controlcenter',
-    'notification center',
-    'notificationcenter',
-    'system preferences',
-    'systempreferences',
-    'system settings',
-    'systemsettings',
-    'spotlight',
-    'siri',
-    'dock',
-    'window server',
-    'windowserver',
-    'loginwindow',
-    'screencaptureui',
-    'universalcontrol',
-  ]);
-
-  /**
-   * Check if a window should be excluded from frontmost detection.
-   * This includes:
-   * - Aglit app windows (overlay, main window)
-   * - System UI elements (Control Center, Notification Center, etc.)
-   */
-  const shouldExcludeFromFrontmost = (win: DesktopWindow): boolean => {
-    const appIdLower = win.appId?.toLowerCase() ?? '';
-    const ownerLower = win.ownerName?.toLowerCase() ?? '';
-    const titleLower = win.title?.toLowerCase() ?? '';
-
-    // Exclude system UI apps
-    if (SYSTEM_UI_APPS.has(ownerLower) || SYSTEM_UI_APPS.has(ownerLower.replace(/\s+/g, ''))) {
-      return true;
-    }
-
-    // Check bundle ID (prod: ai.aglit.desktop, dev: com.github.electron)
-    if (appIdLower === AGLIT_APP_ID) return true;
-    if (DEV_APP_ID && appIdLower === DEV_APP_ID) return true;
-
-    // In dev mode, Electron uses the generic com.github.electron bundle ID.
-    // Filter ALL Electron dev windows - it's unlikely users are using Aglit
-    // to interact with another Electron app in development.
-    // Production Electron apps have unique bundle IDs and won't be affected.
-    if (appIdLower === ELECTRON_DEV_APP_ID) return true;
-
-    // Also filter by owner name in case bundle ID detection fails
-    if (ownerLower === 'electron') return true;
-
-    return false;
-  };
-
-  // Alias for backwards compatibility
-  const isAglitWindow = shouldExcludeFromFrontmost;
-
-  interface FrontmostAppInfo {
-    label: string;
-    title: string | null;
-  }
-
-  const formatWindowLabel = (win: DesktopWindow): string | null => {
-    const title = typeof win.title === 'string' && win.title.trim() ? win.title.trim() : null;
-    const windowId = typeof win.id === 'number' ? win.id : win.numericId;
-
-    if (title && windowId) {
-      return `"${title}" (Window Id ${windowId})`;
-    }
-    if (title) {
-      return `"${title}"`;
-    }
-    if (windowId) {
-      return `Window Id ${windowId}`;
-    }
-    return null;
-  };
-
-  const resolveFrontmostApp = async (): Promise<FrontmostAppInfo | null> => {
+  const resolveFrontmostApp = async (): Promise<
+    ReturnType<typeof formatFrontmostWindowSummary>
+  > => {
     if (!desktopService) {
       return null;
     }
 
     try {
       const windows = await desktopService.getWindows();
-      if (!windows || windows.length === 0) {
-        return null;
-      }
-
-      const candidateWindows = windows.filter(win => win.appId && !isAglitWindow(win));
-      if (candidateWindows.length === 0) {
-        return null;
-      }
-
-      const ordered = [...candidateWindows].sort((a, b) => {
-        const aOrder = a.zOrderIndex ?? 999;
-        const bOrder = b.zOrderIndex ?? 999;
-        return aOrder - bOrder;
-      });
-
-      const appEntries: Array<{
-        key: string;
-        name: string;
-        windows: DesktopWindow[];
-      }> = [];
-      const appIndex = new Map<string, number>();
-
-      for (const win of ordered) {
-        const appName = win.ownerName || win.appId;
-        if (!appName) {
-          continue;
-        }
-        const key = appName.toLowerCase();
-        let index = appIndex.get(key);
-        if (index === undefined) {
-          if (appEntries.length >= 3) {
-            continue;
-          }
-          appEntries.push({ key, name: appName, windows: [] });
-          index = appEntries.length - 1;
-          appIndex.set(key, index);
-        }
-        if (index < 3) {
-          appEntries[index].windows.push(win);
-        }
-      }
-
-      if (appEntries.length === 0) {
-        return null;
-      }
-
-      const labels: string[] = [];
-      appEntries.forEach((entry, appIdx) => {
-        labels.push(`${appIdx + 1}. ${entry.name}`);
-        const windowLabels = entry.windows
-          .map(formatWindowLabel)
-          .filter((label): label is string => Boolean(label));
-        windowLabels.forEach(label => {
-          labels.push(`   - ${label}`);
-        });
-      });
-
-      const primary = ordered[0];
-      const primaryTitle =
-        typeof primary?.title === 'string' && primary.title.trim().length > 0
-          ? primary.title.trim()
-          : null;
-
-      return {
-        label: labels.join('\n'),
-        title: primaryTitle,
-      };
+      return formatFrontmostWindowSummary(windows);
     } catch (error) {
       console.warn('⚠️ [ProviderRequestHandler] Failed to resolve frontmost app:', error);
       return null;
@@ -905,7 +765,45 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         autoApproveTools, // Test mode: bypass tool approvals for this session
         provider: requestBodyProvider, // Provider override from request body (e.g., for priming)
         model: requestBodyModel, // Model override from request body
+        prewarm, // Prewarm mode: use minimal prompt and tools for faster greeting generation
       } = req.body ?? {};
+
+      const consumePrewarmMessage = async (
+        targetSessionId: string,
+        userQuery: string
+      ): Promise<boolean> => {
+        if (!pendingUserMessageService) {
+          return false;
+        }
+        const sessionPath = storageManager.getFullFilePath(
+          ['agents', agentId, 'sessions', targetSessionId],
+          { ensureParent: false }
+        );
+        const configPath = path.join(sessionPath, 'session-config.json');
+        let awaitingUserMessage = false;
+        try {
+          if (fs.existsSync(configPath)) {
+            const rawConfig = fs.readFileSync(configPath, 'utf-8');
+            const parsedConfig = JSON.parse(rawConfig) as { awaitingUserMessage?: boolean };
+            awaitingUserMessage = parsedConfig.awaitingUserMessage === true;
+          }
+        } catch {
+          awaitingUserMessage = false;
+        }
+
+        if (!awaitingUserMessage) {
+          return false;
+        }
+
+        pendingUserMessageService.queue(targetSessionId, userQuery);
+
+        await updateSessionPrewarmState(sessionPath, {
+          hiddenUntilUserMessage: false,
+          awaitingUserMessage: false,
+          context: null,
+        });
+        return true;
+      };
 
       const queuedMessageId =
         typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
@@ -950,6 +848,87 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return;
       }
 
+      if (sessionId && query) {
+        try {
+          // Check if there's an active prewarm session waiting for this message.
+          // We must verify the session is BOTH awaiting a message AND actively running.
+          const wasConsumedByPrewarm = await consumePrewarmMessage(sessionId, query);
+          if (wasConsumedByPrewarm) {
+            // Message was queued to a prewarmed session. Check if the session is active.
+            // Wait briefly and retry to give the prewarm session time to register.
+            const MAX_ACTIVE_CHECK_RETRIES = 5;
+            const ACTIVE_CHECK_DELAY_MS = 100;
+            let foundActiveSession = false;
+
+            for (let attempt = 0; attempt < MAX_ACTIVE_CHECK_RETRIES; attempt++) {
+              const activeInvocations = getActiveProviderInvocations();
+              const existingSession = activeInvocations.find(
+                inv => inv.sessionId === sessionId && inv.status === 'active'
+              );
+              if (existingSession) {
+                foundActiveSession = true;
+                break;
+              }
+              if (attempt < MAX_ACTIVE_CHECK_RETRIES - 1) {
+                await new Promise(resolve => setTimeout(resolve, ACTIVE_CHECK_DELAY_MS));
+              }
+            }
+
+            if (foundActiveSession) {
+              // Session is active - log user message and redirect to reconnection.
+              if (!suppressUserMessageLog) {
+                const prewarmSessionPath = storageManager.getFullFilePath([
+                  'agents',
+                  agentId,
+                  'sessions',
+                  sessionId,
+                ]);
+                const conversationLogPath = path.join(prewarmSessionPath, 'conversation.jsonl');
+                const userLogEntry = {
+                  role: 'user',
+                  content: query,
+                  timestamp: new Date().toISOString(),
+                  metadata: {
+                    mode: 'prewarm-resume',
+                  },
+                };
+                try {
+                  fs.appendFileSync(
+                    conversationLogPath,
+                    JSON.stringify(userLogEntry) + '\n',
+                    'utf-8'
+                  );
+                  verboseLog(
+                    '📝 [ProviderInvocationRouter] Logged user message for prewarmed session'
+                  );
+                } catch (logError) {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to log user message for prewarm:',
+                    logError
+                  );
+                }
+              }
+
+              verboseLog(
+                `✅ [ProviderInvocationRouter] Prewarmed session ${sessionId} is active, redirecting to reconnect`
+              );
+              if (await handleReconnection({ req, res, sessionId, agentId })) {
+                return;
+              }
+            }
+
+            // Session is not active (prewarm may have failed or server restarted).
+            // Clear the pending message and continue with a new invocation.
+            pendingUserMessageService.clear(sessionId);
+            verboseLog(
+              `⚠️ [ProviderInvocationRouter] Prewarmed session ${sessionId} not active, continuing with new invocation`
+            );
+          }
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to consume prewarm message:', error);
+        }
+      }
+
       // Log streamId if provided (used for process tracking and cancellation)
       if (streamId) {
         verboseLog('📡 [ProviderInvocationRouter] Stream ID for process tracking:', streamId);
@@ -970,6 +949,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           i => i.sessionId === sessionId && i.status === 'active'
         );
         if (existing) {
+          if (query) {
+            try {
+              await consumePrewarmMessage(sessionId, query);
+            } catch (error) {
+              console.warn('⚠️ [ProviderInvocationRouter] Failed to queue prewarm message:', error);
+            }
+          }
           console.warn(
             `⚠️ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`
           );
@@ -1234,37 +1220,57 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveVisionModel = effectiveModelForAgent;
       }
 
-      // PERF: Run all independent context-building operations in parallel
-      // This reduces latency from ~2-3 seconds to <500ms
-      const endParallelContext = timeStart(
-        'buildToolCatalog + memories + todos + openApps + userInfo (parallel)'
-      );
-      const [toolCatalogSection, memoryText, todoItems, openApps, userInfo] = await Promise.all([
-        // Tool catalog
-        chatContextBuilder.buildToolCatalogSection(agentConfig),
-        // Agent memories
-        agentConfig?.memoryEnabled !== false
-          ? readAgentMemories(agentId).catch(error => {
-              console.warn(
-                `⚠️ [ProviderRequestHandler] Failed to load memories for ${agentId}:`,
-                error
-              );
-              return null;
-            })
-          : Promise.resolve(null),
-        // Session todos
-        sessionTodoService.list(agentId, actualSessionId).catch(error => {
-          verboseLog('⚠️ [ProviderRequestHandler] Failed to fetch current todos:', error);
-          return [];
-        }),
-        // Open applications (pass agentConfig to avoid duplicate fetch)
-        getFilteredOpenApps(agentId, agentConfig),
-        // User info
-        getUserInfo(),
-      ]);
-      // Filter to only include todo-type items (not queued messages)
-      const currentTodos = todoItems.filter(item => item.type === 'todo');
-      endParallelContext();
+      // PREWARM MODE: Use minimal context for fast greeting generation
+      // This reduces UPL from ~60s to ~5s by skipping expensive operations
+      let toolCatalogSection: string | null = null;
+      let memoryText: string | null = null;
+      let currentTodos: any[] = [];
+      let openApps: OpenAppInfo[] = [];
+      let userInfo: UserInfo | null = null;
+
+      if (prewarm === true) {
+        // Prewarm mode: skip all context building for minimal latency
+        verboseLog('🚀 [ProviderInvocationRouter] PREWARM mode: using minimal context');
+        // Only fetch user info for personalization (name substitution)
+        userInfo = await getUserInfo();
+      } else {
+        // PERF: Run all independent context-building operations in parallel
+        // This reduces latency from ~2-3 seconds to <500ms
+        const endParallelContext = timeStart(
+          'buildToolCatalog + memories + todos + openApps + userInfo (parallel)'
+        );
+        const [_toolCatalogSection, _memoryText, todoItems, _openApps, _userInfo] =
+          await Promise.all([
+            // Tool catalog
+            chatContextBuilder.buildToolCatalogSection(agentConfig),
+            // Agent memories
+            agentConfig?.memoryEnabled !== false
+              ? readAgentMemories(agentId).catch(error => {
+                  console.warn(
+                    `⚠️ [ProviderRequestHandler] Failed to load memories for ${agentId}:`,
+                    error
+                  );
+                  return null;
+                })
+              : Promise.resolve(null),
+            // Session todos
+            sessionTodoService.list(agentId, actualSessionId).catch(error => {
+              verboseLog('⚠️ [ProviderRequestHandler] Failed to fetch current todos:', error);
+              return [];
+            }),
+            // Open applications (pass agentConfig to avoid duplicate fetch)
+            getFilteredOpenApps(agentId, agentConfig),
+            // User info
+            getUserInfo(),
+          ]);
+        toolCatalogSection = _toolCatalogSection;
+        memoryText = _memoryText;
+        // Filter to only include todo-type items (not queued messages)
+        currentTodos = todoItems.filter(item => item.type === 'todo');
+        openApps = _openApps;
+        userInfo = _userInfo;
+        endParallelContext();
+      }
 
       // Get voice personality from agent settings for voice mode
       const voicePersonality = (effectiveAgentProviderSettings as any)?.voicePersonality as
@@ -1323,38 +1329,52 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      // Search for custom tools that match the user's query
-      const searchToolsStart = performance.now();
-      const recommendedCustomTools =
-        typeof toolsProviderService?.getRecommendedCustomTools === 'function'
-          ? await toolsProviderService.getRecommendedCustomTools(query, 5)
-          : [];
-      const searchToolsElapsed = performance.now() - searchToolsStart;
-      if (searchToolsElapsed > 50) {
-        perfLog(`⚠️ [PERF] getRecommendedCustomTools took ${searchToolsElapsed.toFixed(1)}ms`);
-      }
-      if (recommendedCustomTools.length > 0) {
-        verboseLog(
-          `🔧 [ProviderInvocationRouter] Found ${recommendedCustomTools.length} recommended custom tools: ${recommendedCustomTools
-            .map((tool: { id?: string }) => tool.id ?? 'unknown')
-            .join(', ')}`
-        );
+      // Search for custom tools that match the user's query (skip in prewarm mode)
+      let recommendedCustomTools: any[] = [];
+      if (prewarm !== true) {
+        const searchToolsStart = performance.now();
+        recommendedCustomTools =
+          typeof toolsProviderService?.getRecommendedCustomTools === 'function'
+            ? await toolsProviderService.getRecommendedCustomTools(query, 5)
+            : [];
+        const searchToolsElapsed = performance.now() - searchToolsStart;
+        if (searchToolsElapsed > 50) {
+          perfLog(`⚠️ [PERF] getRecommendedCustomTools took ${searchToolsElapsed.toFixed(1)}ms`);
+        }
+        if (recommendedCustomTools.length > 0) {
+          verboseLog(
+            `🔧 [ProviderInvocationRouter] Found ${recommendedCustomTools.length} recommended custom tools: ${recommendedCustomTools
+              .map((tool: { id?: string }) => tool.id ?? 'unknown')
+              .join(', ')}`
+          );
+        }
       }
 
       const endBuildSystemPrompt = timeStart('buildSystemPromptWithAssets');
-      systemPromptForSession = agentConfig
-        ? buildSystemPromptWithAssets(agentConfig, {
-            memories: memoryText,
-            currentTodos,
-            openApps: openApps.length > 0 ? openApps : null,
-            voiceMode: voiceMode === true,
-            voicePersonality: voicePersonality ?? 'casual',
-            userInfo,
-            autoApproveTools: sessionAutoApproveTools === true,
-            recommendedCustomTools:
-              recommendedCustomTools.length > 0 ? recommendedCustomTools : null,
-          })
-        : undefined;
+      if (prewarm === true) {
+        // PREWARM: Use minimal system prompt for fast greeting
+        const userName = userInfo?.firstName || 'there';
+        systemPromptForSession = `You are ${agentConfig?.name || 'Lucas'}, an AI assistant.
+Your task is simple: speak the exact greeting provided using p1_avatar speak action, then finalize the session.
+Use \${knowledge:firstName || '${userName}'} for the user's name in the greeting.
+After speaking, call p1_system finalize with the greeting as finalMessage and any provided followUpSuggestions.
+IMPORTANT: Only use p1_avatar (speak action) and p1_system (finalize action). No other tools.`;
+        verboseLog('🚀 [ProviderInvocationRouter] PREWARM: using minimal system prompt');
+      } else {
+        systemPromptForSession = agentConfig
+          ? buildSystemPromptWithAssets(agentConfig, {
+              memories: memoryText,
+              currentTodos,
+              openApps: openApps.length > 0 ? openApps : null,
+              voiceMode: voiceMode === true,
+              voicePersonality: voicePersonality ?? 'casual',
+              userInfo,
+              autoApproveTools: sessionAutoApproveTools === true,
+              recommendedCustomTools:
+                recommendedCustomTools.length > 0 ? recommendedCustomTools : null,
+            })
+          : undefined;
+      }
       endBuildSystemPrompt();
 
       // Write or update session-config.json with the resolved provider settings
@@ -1375,15 +1395,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             }
           }
 
+          // PREWARM: Use only essential tools for greeting
+          const PREWARM_TOOL_IDS = ['p1_avatar', 'p1_system'];
           const snapshotToolIds =
-            Array.isArray(existingConfig.toolIds) && existingConfig.toolIds.length > 0
-              ? existingConfig.toolIds
-              : [
-                  ...new Set([
-                    ...(Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : []),
-                    ...ALWAYS_ENABLED_TOOL_IDS,
-                  ]),
-                ];
+            prewarm === true
+              ? PREWARM_TOOL_IDS
+              : Array.isArray(existingConfig.toolIds) && existingConfig.toolIds.length > 0
+                ? existingConfig.toolIds
+                : [
+                    ...new Set([
+                      ...(Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : []),
+                      ...ALWAYS_ENABLED_TOOL_IDS,
+                    ]),
+                  ];
           const snapshotProfiles =
             existingConfig.profiles && typeof existingConfig.profiles === 'object'
               ? existingConfig.profiles
@@ -1526,7 +1550,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 entry.hiddenFromConversation === true ||
                 entryMetadata.hiddenFromConversation === true ||
                 entryMetadata.excludeFromLLM === true;
-              if (hiddenFromConversation) {
+              const allowHiddenInLlm = entryMetadata.includeInLlm === true;
+              if (hiddenFromConversation && !allowHiddenInLlm) {
                 continue;
               }
               const roleLabel =
@@ -1596,6 +1621,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         verboseLog(
           `📜 [ProviderInvocationRouter] Conversation prefill built (${conversationPrefill.length} chars)`
         );
+      }
+
+      if (sessionId && query) {
+        try {
+          await consumePrewarmMessage(sessionId, query);
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to finalize prewarm state:', error);
+        }
       }
 
       const userMessageTimestamp = Date.now();

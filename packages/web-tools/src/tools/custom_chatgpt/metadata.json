@@ -1,7 +1,7 @@
 {
   "name": "ChatGPT",
   "description": "Action-based automation for chatgpt.com using Aglit browser + desktop tools.",
-  "categories": ["Web", "AI", "ChatGPT", "GPT", "OpenAI"],
+  "categories": ["Web", "AI"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_chatgpt",
@@ -10,7 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["open", "ask", "search_conversations"],
+        "enum": ["open", "ask", "search_conversations", "new_chat", "open_settings"],
         "description": "Action to perform on ChatGPT."
       },
       "prompt": {
@@ -111,61 +111,5 @@
   "language": "javascript",
   "website": "chatgpt.com",
   "dependencyAlias": "aglit-tool-deps:custom_chatgpt",
-  "dependencies": {},
-  "sampleUtterances": [
-    {
-      "utterance": "open chatgpt",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "ask chatgpt {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "ask chatgpt to {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "use chatgpt to {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "send a message to chatgpt",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "chat with chatgpt",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "ask gpt {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "use gpt to {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "search chatgpt conversations",
-      "fixedInputs": {
-        "action": "search_conversations"
-      }
-    }
-  ]
+  "dependencies": {}
 }

@@ -1,0 +1,597 @@
+/**
+ * E2E tests for Terminal Tool (p1_terminal) - all actions
+ *
+ * Tests the p1_terminal tool actions:
+ * - open: Open a new terminal session
+ * - type: Send keystrokes to terminal
+ * - list: List terminal sessions / get content
+ * - close: Close a terminal
+ * - change_directory: Change working directory
+ * - query: Execute read-only shell commands
+ *
+ * Prerequisites:
+ *   - Dev server running locally (pnpm run dev)
+ *
+ * Run with:
+ *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/terminal-actions.e2e.test.ts --runInBand
+ */
+
+import { TestHarness } from '@aglit-ai/testing';
+
+const TEST_TIMEOUT_MS = 60000;
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+describe('Terminal Tool (p1_terminal) Actions E2E', () => {
+  let harness: TestHarness;
+  let serverAvailable = false;
+  let testAgentId: string;
+
+  beforeAll(async () => {
+    jest.setTimeout(TEST_TIMEOUT_MS);
+    harness = new TestHarness();
+    serverAvailable = await harness.ensureServerAvailable();
+
+    if (!serverAvailable) {
+      console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
+      return;
+    }
+
+    try {
+      const agent = await harness.createTestAgent({
+        id: 'terminal-actions-test-agent',
+        name: 'Terminal Actions Test Agent',
+        shortDescription: 'Test agent for terminal tool actions',
+        provider: 'claude',
+        toolIds: ['p1_terminal'],
+        systemPrompt: 'You are a test agent for terminal tools.',
+      });
+      testAgentId = agent.id;
+      console.log(`   Created test agent: ${testAgentId}`);
+    } catch (error: any) {
+      console.log(`⚠️ Failed to create test agent: ${error?.message ?? error}`);
+    }
+  }, 30000);
+
+  afterAll(async () => {
+    if (harness) {
+      await harness.cleanup();
+    }
+  });
+
+  // =============================================================================
+  // Query Action Tests (read-only shell commands)
+  // =============================================================================
+  describe('query action', () => {
+    it(
+      'should execute a simple read-only command (pwd)',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const result = await harness.executeTool(
+          'p1_terminal',
+          { action: 'query', command: 'pwd' },
+          testAgentId
+        );
+
+        expect(result.success).toBe(true);
+        // pwd should return a path starting with /
+        expect(result.response).toMatch(/^\//);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should execute ls command',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const result = await harness.executeTool(
+          'p1_terminal',
+          { action: 'query', command: 'ls -la' },
+          testAgentId
+        );
+
+        expect(result.success).toBe(true);
+        // ls should return some output (total, drwx, etc.)
+        expect(result.response.length).toBeGreaterThan(0);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should execute echo command',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const marker = `TEST_MARKER_${Date.now()}`;
+        const result = await harness.executeTool(
+          'p1_terminal',
+          { action: 'query', command: `echo "${marker}"` },
+          testAgentId
+        );
+
+        expect(result.success).toBe(true);
+        expect(result.response).toContain(marker);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should execute piped commands',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const result = await harness.executeTool(
+          'p1_terminal',
+          { action: 'query', command: 'echo "hello world" | wc -w' },
+          testAgentId
+        );
+
+        expect(result.success).toBe(true);
+        // Word count should be 2
+        expect(result.response.trim()).toBe('2');
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should execute git status in a git repo',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const result = await harness.executeTool(
+          'p1_terminal',
+          { action: 'query', command: 'git status --short 2>/dev/null || echo "not a git repo"' },
+          testAgentId
+        );
+
+        expect(result.success).toBe(true);
+        // Should return git status or "not a git repo"
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should handle command not found gracefully',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const result = await harness.executeTool(
+          'p1_terminal',
+          { action: 'query', command: 'nonexistent_command_xyz_12345 2>&1 || true' },
+          testAgentId
+        );
+
+        // The command should execute but may return an error in output
+        expect(result.response !== undefined).toBe(true);
+      },
+      TEST_TIMEOUT_MS
+    );
+  });
+
+  // =============================================================================
+  // Open Action Tests
+  // =============================================================================
+  describe('open action', () => {
+    it(
+      'should open a new terminal session',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-open-${Date.now().toString(36)}`;
+
+        const result = await harness.executeTool('p1_terminal', { action: 'open' }, testAgentId, {
+          sessionId,
+        });
+
+        expect(result.success).toBe(true);
+
+        const windowId = result.rawResult?._meta?.windowId;
+        expect(windowId).toBeTruthy();
+
+        // Clean up: close the terminal
+        await harness.executeTool('p1_terminal', { action: 'close', windowId }, testAgentId, {
+          sessionId,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should return terminal info after open',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-open-info-${Date.now().toString(36)}`;
+
+        const result = await harness.executeTool('p1_terminal', { action: 'open' }, testAgentId, {
+          sessionId,
+        });
+
+        expect(result.success).toBe(true);
+
+        const windowId = result.rawResult?._meta?.windowId;
+        const data = result.rawResult?._meta?.result ?? result.rawResult;
+
+        // Should return shell info
+        expect(data?.shell || result.response).toBeTruthy();
+
+        // Clean up
+        await harness.executeTool('p1_terminal', { action: 'close', windowId }, testAgentId, {
+          sessionId,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+  });
+
+  // =============================================================================
+  // List Action Tests
+  // =============================================================================
+  describe('list action', () => {
+    it(
+      'should list terminal content after command execution',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-list-${Date.now().toString(36)}`;
+        const marker = `MARKER_${Date.now().toString(36)}`;
+
+        // Open terminal
+        const openResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'open' },
+          testAgentId,
+          { sessionId }
+        );
+        expect(openResult.success).toBe(true);
+        const windowId = openResult.rawResult?._meta?.windowId;
+
+        // Type a command
+        await harness.executeTool(
+          'p1_terminal',
+          { action: 'type', windowId, text: `echo "${marker}"`, submit_command: true },
+          testAgentId,
+          { sessionId }
+        );
+
+        await sleep(2000);
+
+        // List should show the marker
+        const listResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'list', windowId },
+          testAgentId,
+          { sessionId }
+        );
+
+        expect(listResult.success).toBe(true);
+        expect(listResult.response).toContain(marker);
+
+        // Clean up
+        await harness.executeTool('p1_terminal', { action: 'close', windowId }, testAgentId, {
+          sessionId,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+  });
+
+  // =============================================================================
+  // Change Directory Action Tests
+  // =============================================================================
+  describe('change_directory action', () => {
+    it(
+      'should change to a valid directory',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-cd-${Date.now().toString(36)}`;
+
+        // Open terminal
+        const openResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'open' },
+          testAgentId,
+          { sessionId }
+        );
+        expect(openResult.success).toBe(true);
+        const windowId = openResult.rawResult?._meta?.windowId;
+
+        // Change to /tmp
+        const cdResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'change_directory', path: '/tmp', windowId },
+          testAgentId,
+          { sessionId }
+        );
+
+        expect(cdResult.success).toBe(true);
+
+        // Verify by running pwd
+        await harness.executeTool(
+          'p1_terminal',
+          { action: 'type', windowId, text: 'pwd', submit_command: true },
+          testAgentId,
+          { sessionId }
+        );
+
+        await sleep(1000);
+
+        const listResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'list', windowId },
+          testAgentId,
+          { sessionId }
+        );
+
+        // Should contain /tmp or /private/tmp (macOS)
+        expect(listResult.response).toMatch(/\/tmp/);
+
+        // Clean up
+        await harness.executeTool('p1_terminal', { action: 'close', windowId }, testAgentId, {
+          sessionId,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should handle invalid directory path',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-cd-invalid-${Date.now().toString(36)}`;
+
+        // Open terminal
+        const openResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'open' },
+          testAgentId,
+          { sessionId }
+        );
+        expect(openResult.success).toBe(true);
+        const windowId = openResult.rawResult?._meta?.windowId;
+
+        // Try to change to non-existent directory
+        const cdResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'change_directory', path: '/nonexistent_dir_xyz_12345', windowId },
+          testAgentId,
+          { sessionId }
+        );
+
+        // Should handle gracefully (may return success=false or error message)
+        expect(cdResult !== undefined).toBe(true);
+
+        // Clean up
+        await harness.executeTool('p1_terminal', { action: 'close', windowId }, testAgentId, {
+          sessionId,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+  });
+
+  // =============================================================================
+  // Type Action Tests
+  // =============================================================================
+  describe('type action', () => {
+    it(
+      'should type and execute a command',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-type-${Date.now().toString(36)}`;
+        const marker = `TYPE_TEST_${Date.now().toString(36)}`;
+
+        // Open terminal
+        const openResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'open' },
+          testAgentId,
+          { sessionId }
+        );
+        expect(openResult.success).toBe(true);
+        const windowId = openResult.rawResult?._meta?.windowId;
+
+        // Type a command with submit_command: true
+        const typeResult = await harness.executeTool(
+          'p1_terminal',
+          {
+            action: 'type',
+            windowId,
+            text: `echo "${marker}"`,
+            submit_command: true,
+          },
+          testAgentId,
+          { sessionId }
+        );
+
+        expect(typeResult.success).toBe(true);
+
+        await sleep(2000);
+
+        // Verify the command was executed
+        const listResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'list', windowId },
+          testAgentId,
+          { sessionId }
+        );
+
+        expect(listResult.response).toContain(marker);
+
+        // Clean up
+        await harness.executeTool('p1_terminal', { action: 'close', windowId }, testAgentId, {
+          sessionId,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should type without submitting command',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-type-nosubmit-${Date.now().toString(36)}`;
+
+        // Open terminal
+        const openResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'open' },
+          testAgentId,
+          { sessionId }
+        );
+        expect(openResult.success).toBe(true);
+        const windowId = openResult.rawResult?._meta?.windowId;
+
+        // Type without submitting
+        const typeResult = await harness.executeTool(
+          'p1_terminal',
+          {
+            action: 'type',
+            windowId,
+            text: 'echo "not submitted"',
+            submit_command: false,
+          },
+          testAgentId,
+          { sessionId }
+        );
+
+        expect(typeResult.success).toBe(true);
+
+        // Clean up
+        await harness.executeTool('p1_terminal', { action: 'close', windowId }, testAgentId, {
+          sessionId,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+  });
+
+  // =============================================================================
+  // Close Action Tests
+  // =============================================================================
+  describe('close action', () => {
+    it(
+      'should close a terminal session',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-close-${Date.now().toString(36)}`;
+
+        // Open terminal
+        const openResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'open' },
+          testAgentId,
+          { sessionId }
+        );
+        expect(openResult.success).toBe(true);
+        const windowId = openResult.rawResult?._meta?.windowId;
+
+        // Close the terminal
+        const closeResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'close', windowId },
+          testAgentId,
+          { sessionId }
+        );
+
+        expect(closeResult.success).toBe(true);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should close all terminals for a session',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-close-all-${Date.now().toString(36)}`;
+
+        // Open first terminal
+        const open1 = await harness.executeTool('p1_terminal', { action: 'open' }, testAgentId, {
+          sessionId,
+        });
+        expect(open1.success).toBe(true);
+
+        // Open second terminal
+        const open2 = await harness.executeTool('p1_terminal', { action: 'open' }, testAgentId, {
+          sessionId,
+        });
+        expect(open2.success).toBe(true);
+
+        // Close all terminals for the session
+        const closeResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'close', close_all_for_session: true },
+          testAgentId,
+          { sessionId }
+        );
+
+        expect(closeResult.success).toBe(true);
+      },
+      TEST_TIMEOUT_MS
+    );
+  });
+
+  // =============================================================================
+  // Error Handling Tests
+  // =============================================================================
+  describe('Error Handling', () => {
+    it(
+      'should handle missing action parameter',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const result = await harness.executeTool('p1_terminal', {} as any, testAgentId);
+
+        // Should return an error about missing action
+        expect(result.success).toBe(false);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should handle invalid action',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const result = await harness.executeTool(
+          'p1_terminal',
+          { action: 'invalid_action' } as any,
+          testAgentId
+        );
+
+        // Should return an error
+        expect(result.success).toBe(false);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should handle type action with non-existent windowId',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const result = await harness.executeTool(
+          'p1_terminal',
+          {
+            action: 'type',
+            windowId: 'non-existent-window-id-xyz',
+            text: 'echo test',
+            submit_command: true,
+          },
+          testAgentId
+        );
+
+        // Should handle gracefully
+        expect(result !== undefined).toBe(true);
+      },
+      TEST_TIMEOUT_MS
+    );
+  });
+});

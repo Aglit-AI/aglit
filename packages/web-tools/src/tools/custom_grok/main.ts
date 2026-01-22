@@ -48,7 +48,13 @@ type NormalizedInput = GrokToolInput & {
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as GrokAction;
-  const allowed: GrokAction[] = ['open', 'ask', 'search_conversations'];
+  const allowed: GrokAction[] = [
+    'open',
+    'ask',
+    'search_conversations',
+    'new_chat',
+    'open_settings',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -191,18 +197,41 @@ const searchConversations = async (windowId: string, query: string, openFirst: b
   return runBrowserScript(windowId, script, 'Search Grok conversations');
 };
 
+const openNewChat = async (windowId: string) => {
+  const script = `(() => {
+  const candidates = [
+    'a[href=\"/\"]',
+    'button[aria-label*=\"New chat\" i]',
+    'button[aria-label*=\"New\" i]'
+  ];
+  for (const selector of candidates) {
+    const el = document.querySelector(selector);
+    if (el) {
+      el.click();
+      return { clicked: true, selector };
+    }
+  }
+  return { clicked: false };
+})()`;
+
+  return runBrowserScript(windowId, script, 'Open Grok new chat');
+};
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  const nav = await navigateTo(BASE_URL, input, 'Open Grok');
+  const targetUrl = input.action === 'open_settings' ? `${BASE_URL}/settings` : BASE_URL;
+  const nav = await navigateTo(targetUrl, input, 'Open Grok');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
 
   let data: GrokToolOutput['data'] | undefined;
-  if (input.action === 'ask') {
+  if (input.action === 'new_chat') {
+    data = await openNewChat(nav.windowId);
+  } else if (input.action === 'ask') {
     if (!input.prompt) {
       throw new Error('prompt is required for ask action.');
     }

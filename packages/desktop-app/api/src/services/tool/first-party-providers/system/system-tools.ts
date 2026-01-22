@@ -18,7 +18,7 @@ import {
   getToolSchema,
   sanitizeBugReports,
 } from '@aglit-ai/types';
-import { delay, inject, singleton } from 'tsyringe';
+import { container, delay, inject, singleton } from 'tsyringe';
 
 // Extract preview variant from unified agent input (legacy alias)
 type P1SystemPreviewAgentInput = Extract<P1AgentInput, { action: 'preview' }>;
@@ -39,15 +39,20 @@ import { ApiKeyService } from '../../../auth/api-key-service';
 import { ChatHistoryService } from '../../../chat/chat-history-service';
 import {
   ChatOrchestratorService,
+  clearFinalizedFlag,
   emitEventToSession,
   killProcessBySessionId,
   sendDesktopSessionCompletedNotification,
   setSessionPendingApproval,
   wasSessionFinalized,
 } from '../../../chat/chat-orchestrator-service';
+import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
-import { DesktopService } from '../../../core/desktop-automation-service';
+import {
+  DesktopService,
+  stopRecordingForSessionFromRegistry,
+} from '../../../core/desktop-automation-service';
 import { SessionManager } from '../../../core/session-manager';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
@@ -1314,7 +1319,90 @@ export class SystemToolsProvider {
         }
       }
 
-      // Return empty response - the finalMessage is already emitted via session_finalized event
+      // Wait for next user message to make session continuous
+      // Sessions never end - they wait for follow-up messages indefinitely
+      if (context?.sessionId) {
+        const CONTINUOUS_SESSION_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
+
+        const pendingService = container.resolve(PendingUserMessageService);
+        console.log(
+          `🔄 [SystemTools] Session ${context.sessionId} finalized, waiting for follow-up message...`
+        );
+
+        const nextMessage = await pendingService.waitForMessage(
+          context.sessionId,
+          CONTINUOUS_SESSION_TIMEOUT_MS
+        );
+
+        // Empty string means session was cancelled/stopped - return cleanly
+        if (nextMessage === '') {
+          console.log(
+            `🛑 [SystemTools] Session ${context.sessionId} was cancelled, ending cleanly`
+          );
+          return {
+            content: [],
+            isError: false,
+            _meta: {
+              toolName: 'finalize_message',
+              finalMessage: finalMessage.trim(),
+              suggestedPhrasesUpdated,
+              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+              bugs,
+              sessionCancelled: true,
+            },
+          };
+        }
+
+        if (nextMessage) {
+          // Clear finalized flag so agent can finalize again on next turn
+          clearFinalizedFlag(context.sessionId);
+
+          // Get recommended tools based on the new message
+          let recommendedTools: { id: string; name: string; description: string }[] = [];
+          if (this.toolsProviderService?.getRecommendedCustomTools) {
+            try {
+              recommendedTools = await this.toolsProviderService.getRecommendedCustomTools(
+                nextMessage,
+                5
+              );
+            } catch {
+              // Ignore errors getting recommendations
+            }
+          }
+
+          console.log(
+            `✅ [SystemTools] Follow-up message received for session ${context.sessionId}: "${nextMessage.substring(0, 50)}..."`
+          );
+
+          // Return with next message so agent can continue
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  action: 'finalize',
+                  success: true,
+                  sessionContinues: true,
+                  nextUserMessage: nextMessage,
+                  recommendedCustomTools:
+                    recommendedTools.length > 0 ? recommendedTools : undefined,
+                }),
+              },
+            ],
+            isError: false,
+            _meta: {
+              toolName: 'finalize_message',
+              finalMessage: finalMessage.trim(),
+              suggestedPhrasesUpdated,
+              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+              bugs,
+              sessionContinues: true,
+            },
+          };
+        }
+      }
+
+      // Fallback: return empty response if no sessionId or timeout
       return {
         content: [],
         isError: false,
@@ -2048,6 +2136,14 @@ export class SystemToolsProvider {
 
     try {
       killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: true });
+      try {
+        const agentId = context?.agentId ?? 'root-agent';
+        await stopRecordingForSessionFromRegistry(sessionId);
+        await this.desktopService.stopRecordingForSession(sessionId);
+        await this.desktopService.stopDesktopStreamsForSession(agentId, sessionId);
+      } catch {
+        // Desktop service may not be available
+      }
 
       return {
         content: [{ type: 'text', text: JSON.stringify({ success: true, sessionId }) }],
@@ -2274,6 +2370,12 @@ export class SystemToolsProvider {
       type: 'paused_action_created',
       data: pausedAction,
     });
+    try {
+      await stopRecordingForSessionFromRegistry(sessionId);
+      await this.desktopService.stopRecordingForSession(sessionId);
+    } catch {
+      // Desktop service may not be available
+    }
 
     const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
       manualEntry.id,

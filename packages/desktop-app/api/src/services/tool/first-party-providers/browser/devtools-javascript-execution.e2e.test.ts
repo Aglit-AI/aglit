@@ -176,7 +176,8 @@ async function executeToolAPI(
   agentId: string,
   toolName: string,
   args: Record<string, any>,
-  sessionId?: string
+  sessionId?: string,
+  options?: { reason?: string }
 ): Promise<ToolResult> {
   const runSessionId = sessionId ?? `test-session-${Date.now()}`;
 
@@ -188,7 +189,7 @@ async function executeToolAPI(
           name: toolName,
           arguments: {
             ...args,
-            x_aglit_tool_reason: args.x_aglit_tool_reason || `E2E Test: ${toolName}`,
+            x_aglit_tool_reason: options?.reason || `E2E Test: ${toolName}`,
           },
         },
         _meta: {
@@ -370,12 +371,17 @@ describe('DevTools JavaScript Execution', () => {
 
       // Navigate to test page
       console.log(`Navigating ${browser} to test page...`);
-      const navResult = await executeToolAPI(config.testAgentId, 'p1_browser', {
-        action: 'navigate',
-        url: 'https://example.com',
-        browserType: browser,
-        x_aglit_tool_reason: `Test navigation for ${browser}`,
-      });
+      const navResult = await executeToolAPI(
+        config.testAgentId,
+        'p1_browser',
+        {
+          action: 'navigate',
+          url: 'https://example.com',
+          browserType: browser,
+        },
+        undefined,
+        { reason: `Test navigation for ${browser}` }
+      );
 
       if (navResult.success) {
         windowId = navResult.windowId;
@@ -417,9 +423,9 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return 1 + 1',
-          x_aglit_tool_reason: `Test simple math in ${browser}`,
         },
-        sessionId
+        sessionId,
+        { reason: `Test simple math in ${browser}` }
       );
 
       console.log(`${browser} JS result:`, jsResult.success, jsResult.response.slice(0, 100));
@@ -452,9 +458,9 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return document.querySelector("h1")?.textContent',
-          x_aglit_tool_reason: `Test DOM query in ${browser}`,
         },
-        sessionId
+        sessionId,
+        { reason: `Test DOM query in ${browser}` }
       );
 
       console.log(`${browser} DOM result:`, jsResult.success, jsResult.response.slice(0, 100));
@@ -487,9 +493,9 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'throw new Error("Test error from ' + browser + '")',
-          x_aglit_tool_reason: `Test error handling in ${browser}`,
         },
-        sessionId
+        sessionId,
+        { reason: `Test error handling in ${browser}` }
       );
 
       console.log(`${browser} error result:`, jsResult.success, jsResult.response.slice(0, 100));
@@ -528,9 +534,9 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return "first"',
-          x_aglit_tool_reason: `First execution in ${browser}`,
         },
-        sessionId
+        sessionId,
+        { reason: `First execution in ${browser}` }
       );
 
       await sleep(1000);
@@ -543,9 +549,9 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return "second"',
-          x_aglit_tool_reason: `Second execution in ${browser}`,
         },
-        sessionId
+        sessionId,
+        { reason: `Second execution in ${browser}` }
       );
 
       console.log(`${browser} second execution:`, secondResult.success);
@@ -585,9 +591,9 @@ describe('DevTools JavaScript Execution', () => {
               hrefs: links.map(a => a.href).slice(0, 3)
             };
           `,
-          x_aglit_tool_reason: `Test complex return in ${browser}`,
         },
-        sessionId
+        sessionId,
+        { reason: `Test complex return in ${browser}` }
       );
 
       console.log(`${browser} complex result:`, jsResult.success, jsResult.response.slice(0, 200));
@@ -620,9 +626,9 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return undefined',
-          x_aglit_tool_reason: `Test undefined in ${browser}`,
         },
-        sessionId
+        sessionId,
+        { reason: `Test undefined in ${browser}` }
       );
 
       expect(undefinedResult.success).toBe(true);
@@ -635,9 +641,9 @@ describe('DevTools JavaScript Execution', () => {
           action: 'execute_javascript',
           windowId,
           code: 'return null',
-          x_aglit_tool_reason: `Test null in ${browser}`,
         },
-        sessionId
+        sessionId,
+        { reason: `Test null in ${browser}` }
       );
 
       expect(nullResult.success).toBe(true);

@@ -47,7 +47,16 @@ type NormalizedInput = GoogleToolInput & {
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as GoogleAction;
-  const allowed: GoogleAction[] = ['open', 'search'];
+  const allowed: GoogleAction[] = [
+    'open',
+    'search',
+    'search_images',
+    'search_news',
+    'search_maps',
+    'open_gmail',
+    'open_calendar',
+    'switch_account',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -121,16 +130,54 @@ const buildSearchUrl = (query: string): string => {
   return url.toString();
 };
 
+const buildImageSearchUrl = (query: string): string => {
+  const url = new URL(`${BASE_URL}/search`);
+  url.searchParams.set('q', query);
+  url.searchParams.set('tbm', 'isch');
+  return url.toString();
+};
+
+const buildNewsSearchUrl = (query: string): string => {
+  const url = new URL(`${BASE_URL}/search`);
+  url.searchParams.set('q', query);
+  url.searchParams.set('tbm', 'nws');
+  return url.toString();
+};
+
+const buildMapsSearchUrl = (query: string): string =>
+  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
   let targetUrl = BASE_URL;
-  if (input.action === 'search') {
+  if (
+    input.action === 'search' ||
+    input.action === 'search_images' ||
+    input.action === 'search_news'
+  ) {
     if (!input.query) {
       throw new Error('query is required for search action.');
     }
-    targetUrl = buildSearchUrl(input.query);
+    if (input.action === 'search_images') {
+      targetUrl = buildImageSearchUrl(input.query);
+    } else if (input.action === 'search_news') {
+      targetUrl = buildNewsSearchUrl(input.query);
+    } else {
+      targetUrl = buildSearchUrl(input.query);
+    }
+  } else if (input.action === 'search_maps') {
+    if (!input.query) {
+      throw new Error('query is required for search_maps action.');
+    }
+    targetUrl = buildMapsSearchUrl(input.query);
+  } else if (input.action === 'open_gmail') {
+    targetUrl = 'https://mail.google.com';
+  } else if (input.action === 'open_calendar') {
+    targetUrl = 'https://calendar.google.com';
+  } else if (input.action === 'switch_account') {
+    targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(BASE_URL)}`;
   }
 
   const nav = await navigateTo(targetUrl, input, 'Open Google');

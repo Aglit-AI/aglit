@@ -1,10 +1,7 @@
 {
   "name": "Meridian AI",
   "description": "Action-based automation for meridian.ai - login, navigate, and download flows.",
-  "categories": [
-    "Web",
-    "AI"
-  ],
+  "categories": ["Web", "AI"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_meridian",
@@ -13,11 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": [
-          "open",
-          "login",
-          "download"
-        ],
+        "enum": ["open", "login", "download"],
         "description": "Action to perform on Meridian AI."
       },
       "email": {
@@ -34,12 +27,7 @@
       },
       "browserType": {
         "type": "string",
-        "enum": [
-          "chrome",
-          "safari",
-          "firefox",
-          "edge"
-        ],
+        "enum": ["chrome", "safari", "firefox", "edge"],
         "description": "Browser type override."
       },
       "displayNumber": {
@@ -57,9 +45,7 @@
         "description": "Include desktop view index metadata in output."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",
@@ -138,26 +124,6 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
-  "sampleUtterances": [
-    {
-      "utterance": "open meridian.ai",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "log in to meridian.ai",
-      "fixedInputs": {
-        "action": "login"
-      }
-    },
-    {
-      "utterance": "download from meridian.ai",
-      "fixedInputs": {
-        "action": "download"
-      }
-    }
-  ],
   "website": "meridian.ai",
   "dependencyAlias": "aglit-tool-deps:custom_meridian",
   "dependencies": {}

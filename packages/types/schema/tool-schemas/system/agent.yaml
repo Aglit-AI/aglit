@@ -209,6 +209,12 @@ p1_agent:
             items:
               $ref: '#/$defs/AgentScenario'
             description: Scenarios.
+          hidden:
+            type: boolean
+            description: Hidden from agent list.
+          memoryEnabled:
+            type: boolean
+            description: Enable agent memory.
         additionalProperties: false
 
       UpdateInput:
@@ -284,6 +290,12 @@ p1_agent:
             items:
               $ref: '#/$defs/AgentScenario'
             description: Scenarios.
+          hidden:
+            type: boolean
+            description: Hidden from agent list.
+          memoryEnabled:
+            type: boolean
+            description: Enable agent memory.
         additionalProperties: false
 
       UpdateScenarioInput:
@@ -1543,6 +1555,9 @@ p1_agent:
           disabled:
             type: boolean
             description: Disabled.
+          prewarmOnStartup:
+            type: boolean
+            description: Prewarm a hidden session on startup.
           isDefault:
             type: boolean
             description: Is default.

@@ -17,7 +17,7 @@ import * as os from 'os';
 
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { DesktopService } from '../../../../core/desktop-automation-service';
-import type { DesktopWindow } from '../../desktop/types';
+import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 
 /**
@@ -116,98 +116,10 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
   return vars;
 }
 
-const AGLIT_APP_ID = 'ai.aglit.desktop';
-const OVERLAY_MAX_WIDTH = 520;
-const OVERLAY_MAX_HEIGHT = 520;
-
-const isLikelyWindowedOverlay = (win: DesktopWindow): boolean => {
-  if (!win.appId || win.appId.toLowerCase() !== AGLIT_APP_ID) {
-    return false;
-  }
-
-  const title = typeof win.title === 'string' ? win.title.trim() : '';
-  if (title.length === 0) {
-    return true;
-  }
-
-  const { width, height } = win.bounds ?? { width: 0, height: 0 };
-  return width <= OVERLAY_MAX_WIDTH || height <= OVERLAY_MAX_HEIGHT;
-};
-
-const formatWindowLabel = (win: DesktopWindow): string | null => {
-  const title = typeof win.title === 'string' && win.title.trim() ? win.title.trim() : null;
-  const windowId = typeof win.id === 'number' ? win.id : win.numericId;
-
-  if (title && windowId) {
-    return `"${title}" (Window Id ${windowId})`;
-  }
-  if (title) {
-    return `"${title}"`;
-  }
-  if (windowId) {
-    return `Window Id ${windowId}`;
-  }
-  return null;
-};
-
 const resolveFrontmostApp = async (desktopService: DesktopService): Promise<string | null> => {
   const windows = await desktopService.getWindows();
-  if (!windows || windows.length === 0) {
-    return null;
-  }
-
-  const ordered = [...windows].sort((a, b) => {
-    const aOrder = a.zOrderIndex ?? 999;
-    const bOrder = b.zOrderIndex ?? 999;
-    return aOrder - bOrder;
-  });
-  const filtered = ordered.filter(
-    win => win.appId && !isLikelyWindowedOverlay(win) && win.appId.toLowerCase() !== AGLIT_APP_ID
-  );
-
-  const appEntries: Array<{
-    key: string;
-    name: string;
-    windows: DesktopWindow[];
-  }> = [];
-  const appIndex = new Map<string, number>();
-
-  for (const win of filtered) {
-    const appName = win.ownerName || win.appId;
-    if (!appName) {
-      continue;
-    }
-    const key = appName.toLowerCase();
-    let index = appIndex.get(key);
-    if (index === undefined) {
-      if (appEntries.length >= 3) {
-        continue;
-      }
-      appEntries.push({ key, name: appName, windows: [] });
-      index = appEntries.length - 1;
-      appIndex.set(key, index);
-    }
-    if (index < 3) {
-      appEntries[index].windows.push(win);
-    }
-  }
-
-  if (appEntries.length === 0) {
-    return null;
-  }
-
-  const labels: string[] = [];
-  appEntries.forEach((entry, appIdx) => {
-    labels.push(`${appIdx + 1}. ${entry.name}`);
-    const windowLabels = entry.windows
-      .map(formatWindowLabel)
-      .filter((label): label is string => Boolean(label));
-    windowLabels.forEach(label => {
-      labels.push(`   - ${label}`);
-    });
-  });
-
-  return labels.join('\n');
+  const summary = formatFrontmostWindowSummary(windows);
+  return summary?.label ?? null;
 };
 
 /**

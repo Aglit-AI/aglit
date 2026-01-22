@@ -72,6 +72,20 @@ export class PendingUserMessageService {
   }
 
   /**
+   * Cancel all pending waiters for a session.
+   * Called when a session is stopped/closed.
+   */
+  cancelWaiters(sessionId: string): void {
+    const waiters = this.pendingWaiters.get(sessionId);
+    if (waiters && waiters.size > 0) {
+      this.pendingWaiters.delete(sessionId);
+      // Resolve all waiters with empty string to signal cancellation
+      waiters.forEach(resolve => resolve(''));
+    }
+    this.pendingMessages.delete(sessionId);
+  }
+
+  /**
    * Wait for the next pending message (or return immediately if already queued).
    */
   async waitForMessage(sessionId: string, timeoutMs: number): Promise<string | null> {

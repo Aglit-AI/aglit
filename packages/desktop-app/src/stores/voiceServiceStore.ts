@@ -367,20 +367,20 @@ function computePcmEnergy(pcmData: Int16Array): number {
 
 function getWebSocketUrl(): string {
   const context = chatAPI.getContext();
-  const streamUrl = chatAPI.getActiveSessionsStreamUrl();
 
-  const baseUrl = streamUrl.startsWith('http')
-    ? new URL(streamUrl)
-    : new URL(streamUrl, window.location.origin);
-
-  const protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-
+  // Build the WebSocket path based on context
   let wsPath = '/voice/ws';
   if (context === 'user-remote') {
     wsPath = '/remote-access/user/api/voice/ws';
   } else if (context === 'public-remote') {
     wsPath = '/remote-access/public/api/voice/ws';
   }
+
+  // Use chatAPI.getStreamUrl() which handles all contexts properly
+  // (including public-remote where getActiveSessionsStreamUrl() would throw)
+  const httpUrl = chatAPI.getStreamUrl(wsPath);
+  const baseUrl = new URL(httpUrl);
+  const protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
 
   const queryParams = new URLSearchParams();
   if (context === 'user-remote' || context === 'public-remote') {
@@ -395,7 +395,8 @@ function getWebSocketUrl(): string {
   }
 
   const queryString = queryParams.toString();
-  return `${protocol}//${baseUrl.host}${wsPath}${queryString ? '?' + queryString : ''}`;
+  // Use baseUrl.pathname to preserve the path from getStreamUrl
+  return `${protocol}//${baseUrl.host}${baseUrl.pathname}${queryString ? '?' + queryString : ''}`;
 }
 
 function normalizeWakeWord(value: string): string {

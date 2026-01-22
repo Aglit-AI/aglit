@@ -99,7 +99,8 @@ class ResumeApiTest {
 
     const response = await this.apiCall<{ chat: Chat }>('POST', '/chats', {
       title: 'Resume Analysis Test',
-      initialMessage: 'Find all resumes and make a table of name, school, year graduated, email, and current company. Rank them by who you think would be the best as a frontend engineer'
+      initialMessage:
+        'Find all resumes and make a table of name, school, year graduated, email, and current company. Rank them by who you think would be the best as a frontend engineer',
     });
 
     if (!response.chat) {
@@ -117,7 +118,7 @@ class ResumeApiTest {
     const response = await this.apiCall('POST', `/agents/${AGENT_ID}/send`, {
       chatId: this.chatId,
       message: content,
-      userId: USER_ID
+      userId: USER_ID,
     });
 
     if (response.messageId) {
@@ -151,8 +152,11 @@ class ResumeApiTest {
     );
 
     for (const execution of pendingExecutions) {
-      this.log(`🔧 Executing tool: ${execution.toolName} with args: ${JSON.stringify(execution.arguments).substring(0, 100)}...`);
+      this.log(
+        `🔧 Executing tool: ${execution.toolName} with args: ${JSON.stringify(execution.arguments).substring(0, 100)}...`
+      );
 
+      const toolReason = 'Test: Execute pending tool';
       try {
         const { data: toolResponse } = await executeTool({
           agentId: AGENT_ID,
@@ -161,7 +165,7 @@ class ResumeApiTest {
               name: execution.toolName,
               arguments: {
                 ...execution.arguments,
-                x_aglit_tool_reason: 'Test: Execute pending tool',
+                x_aglit_tool_reason: toolReason,
               },
             },
             _meta: {
@@ -184,7 +188,6 @@ class ResumeApiTest {
           this.delegatedChats.push((toolResponse as any).data.delegatedChatId);
           this.log(`🎯 Delegation created: ${(toolResponse as any).data.delegatedChatId}`);
         }
-
       } catch (error) {
         this.log(`❌ Tool execution failed: ${error}`);
       }
@@ -200,10 +203,15 @@ class ResumeApiTest {
 
     for (const delegatedChatId of this.delegatedChats) {
       try {
-        const delegatedChat = await this.apiCall<{ chat: Chat }>('GET', `/chats/${delegatedChatId}`);
+        const delegatedChat = await this.apiCall<{ chat: Chat }>(
+          'GET',
+          `/chats/${delegatedChatId}`
+        );
 
         if (delegatedChat.chat) {
-          this.log(`📊 Delegated chat ${delegatedChatId}: ${delegatedChat.chat.messages.length} messages`);
+          this.log(
+            `📊 Delegated chat ${delegatedChatId}: ${delegatedChat.chat.messages.length} messages`
+          );
 
           // Check if delegation is complete (has finalize_message tool execution)
           const lastMessage = delegatedChat.chat.messages[delegatedChat.chat.messages.length - 1];
@@ -227,7 +235,7 @@ class ResumeApiTest {
   private async waitForProcessing(maxDuration: number = 300000): Promise<Chat> {
     const startTime = Date.now();
 
-    this.log(`⏳ Waiting for processing (max ${maxDuration/1000}s)...`);
+    this.log(`⏳ Waiting for processing (max ${maxDuration / 1000}s)...`);
 
     while (Date.now() - startTime < maxDuration) {
       await new Promise(resolve => setTimeout(resolve, 5000)); // Check every 5 seconds
@@ -257,7 +265,6 @@ class ResumeApiTest {
           this.log(`✅ Processing appears complete (no pending tools)`);
           return chat;
         }
-
       } catch (error) {
         this.log(`⚠️ Error during monitoring: ${error}`);
       }
@@ -273,12 +280,11 @@ class ResumeApiTest {
       const content = message.content.toLowerCase();
 
       // Look for table indicators
-      const hasTableStructure = (
-        content.includes('name') && content.includes('school') && content.includes('frontend') ||
-        content.includes('|') && content.includes('name') ||
-        content.includes('table') && content.includes('resume') ||
-        content.includes('rank') && content.includes('engineer')
-      );
+      const hasTableStructure =
+        (content.includes('name') && content.includes('school') && content.includes('frontend')) ||
+        (content.includes('|') && content.includes('name')) ||
+        (content.includes('table') && content.includes('resume')) ||
+        (content.includes('rank') && content.includes('engineer'));
 
       if (hasTableStructure) {
         this.log(`📊 Table structure found in message ${message.index}`);
@@ -314,14 +320,21 @@ class ResumeApiTest {
 
     // Check for specific content
     this.log('\n🎯 CONTENT ANALYSIS:');
-    const fullContent = chat.messages.map(m => m.content).join(' ').toLowerCase();
+    const fullContent = chat.messages
+      .map(m => m.content)
+      .join(' ')
+      .toLowerCase();
 
     const contentChecks = {
       'google drive files': fullContent.includes('google drive') || fullContent.includes('drive'),
       'delegation workflow': this.delegatedChats.length > 0,
       'file processing': fullContent.includes('file') || fullContent.includes('resume'),
-      'ranking/evaluation': fullContent.includes('rank') || fullContent.includes('best') || fullContent.includes('frontend engineer'),
-      'table structure': fullContent.includes('table') || fullContent.includes('|') || fullContent.includes('name'),
+      'ranking/evaluation':
+        fullContent.includes('rank') ||
+        fullContent.includes('best') ||
+        fullContent.includes('frontend engineer'),
+      'table structure':
+        fullContent.includes('table') || fullContent.includes('|') || fullContent.includes('name'),
     };
 
     Object.entries(contentChecks).forEach(([check, result]) => {
@@ -369,7 +382,6 @@ class ResumeApiTest {
 
       // Step 4: Analyze results
       this.analyzeResults(finalChat);
-
     } catch (error) {
       this.log(`💥 Test failed with error: ${error}`);
       throw error;
@@ -392,12 +404,13 @@ export { ResumeApiTest };
 // Run the test if this file is executed directly
 if (require.main === module) {
   const test = new ResumeApiTest();
-  test.run()
+  test
+    .run()
     .then(() => {
       console.log('\n✅ API Test completed successfully!');
       process.exit(0);
     })
-    .catch((error) => {
+    .catch(error => {
       console.error('\n❌ API Test failed:', error);
       process.exit(1);
     });

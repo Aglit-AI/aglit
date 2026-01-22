@@ -1,11 +1,8 @@
+/// <reference types="jest" />
 /**
- * mcp-sse-router.e2e.test.ts
+ * MCP SSE Router E2E Tests
  *
- * E2E tests for the MCP SSE router.
  * Tests SSE connection, tools/list, and tool execution.
- *
- * Usage:
- *   npx tsx api/src/routers/mcp-sse-router.e2e.test.ts
  */
 
 import * as http from 'http';
@@ -35,7 +32,10 @@ function makeSSEConnection(agentId: string): Promise<SSEConnection> {
     const events = new EventEmitter();
     let sessionId: string | null = null;
     let messageEndpoint: string | null = null;
-    let pendingRequests: Map<number, { resolve: (r: MCPResponse) => void; reject: (e: Error) => void }> = new Map();
+    const pendingRequests: Map<
+      number,
+      { resolve: (r: MCPResponse) => void; reject: (e: Error) => void }
+    > = new Map();
 
     const req = http.request(
       {
@@ -54,9 +54,8 @@ function makeSSEConnection(agentId: string): Promise<SSEConnection> {
         res.on('data', chunk => {
           buffer += chunk.toString();
 
-          // Parse SSE events (events are separated by double newlines)
           const parts = buffer.split('\n\n');
-          buffer = parts.pop() || ''; // Keep incomplete part
+          buffer = parts.pop() || '';
 
           for (const part of parts) {
             if (!part.trim()) continue;
@@ -97,7 +96,6 @@ function makeSSEConnection(agentId: string): Promise<SSEConnection> {
                         },
                       },
                       postRes => {
-                        // SSE transport returns 202 Accepted, response comes via SSE
                         if (postRes.statusCode !== 202 && postRes.statusCode !== 200) {
                           let errData = '';
                           postRes.on('data', c => (errData += c));
@@ -129,12 +127,10 @@ function makeSSEConnection(agentId: string): Promise<SSEConnection> {
                 });
               }
             } else if (event === 'message' && data) {
-              // Handle JSON-RPC responses
               try {
                 const parsed = JSON.parse(data);
                 events.emit('message', parsed);
 
-                // Resolve pending request
                 if (parsed.id !== undefined) {
                   const pending = pendingRequests.get(parsed.id);
                   if (pending) {
@@ -159,34 +155,33 @@ function makeSSEConnection(agentId: string): Promise<SSEConnection> {
   });
 }
 
-async function main() {
-  console.log('🔬 MCP SSE Router E2E Test\n');
-  console.log(`Server: http://${SERVER_HOST}:${SERVER_PORT}`);
-  console.log(`Agent: ${AGENT_ID}\n`);
-
-  // Test 1: Health check
-  console.log('📋 Test 1: Health check...');
-  const healthRes = await fetch(`http://${SERVER_HOST}:${SERVER_PORT}/mcp/health`);
-  const health = await healthRes.json();
-  if (health.status !== 'ok') {
-    console.error('❌ Health check failed:', health);
-    process.exit(1);
-  }
-  console.log('✅ Health check passed\n');
-
-  // Test 2: Connect to SSE endpoint
-  console.log('📋 Test 2: SSE connection...');
+describe('MCP SSE Router E2E Tests', () => {
   let connection: SSEConnection | null = null;
 
-  try {
-    connection = await makeSSEConnection(AGENT_ID);
-    console.log(`✅ SSE connected, session: ${connection.sessionId}\n`);
+  afterEach(() => {
+    if (connection) {
+      connection.close();
+      connection = null;
+    }
+  });
 
-    // Give the server a moment
+  it('should pass health check', async () => {
+    const healthRes = await fetch(`http://${SERVER_HOST}:${SERVER_PORT}/mcp/health`);
+    const health = await healthRes.json();
+    expect(health.status).toBe('ok');
+  });
+
+  it('should connect to SSE endpoint', async () => {
+    connection = await makeSSEConnection(AGENT_ID);
+    expect(connection.sessionId).toBeTruthy();
+    console.log(`✅ SSE connected, session: ${connection.sessionId}`);
+  });
+
+  it('should list tools via MCP protocol', async () => {
+    connection = await makeSSEConnection(AGENT_ID);
+
     await new Promise(r => setTimeout(r, 200));
 
-    // Test 3: List tools via MCP protocol
-    console.log('📋 Test 3: List tools...');
     const startTime = Date.now();
 
     const listResult = await Promise.race([
@@ -203,40 +198,27 @@ async function main() {
 
     const listDuration = Date.now() - startTime;
 
-    if (listResult.error) {
-      console.error('❌ List tools error:', listResult.error);
-      process.exit(1);
-    }
+    expect(listResult.error).toBeUndefined();
 
     const toolCount = listResult.result?.tools?.length || 0;
-    console.log(`✅ Listed ${toolCount} tools (${listDuration}ms)\n`);
+    console.log(`✅ Listed ${toolCount} tools (${listDuration}ms)`);
 
     if (toolCount === 0) {
       console.warn('⚠️  No tools returned - this may indicate a configuration issue');
     } else {
       const sampleTools = listResult.result.tools.slice(0, 5).map((t: any) => t.name);
-      console.log('   Sample tools:', sampleTools.join(', '), '\n');
+      console.log('   Sample tools:', sampleTools.join(', '));
     }
 
-    // Check sessions endpoint
+    expect(toolCount).toBeGreaterThan(0);
+  });
+
+  it('should show active sessions', async () => {
+    connection = await makeSSEConnection(AGENT_ID);
+
     const sessionsRes = await fetch(`http://${SERVER_HOST}:${SERVER_PORT}/mcp/sessions`);
     const sessions = await sessionsRes.json();
-    console.log(`📊 Active sessions: ${sessions.count}\n`);
-
-    console.log('✅ All tests passed!\n');
-    console.log('💡 To use with Gemini CLI:');
-    console.log(
-      `   gemini mcp add aglit http://${SERVER_HOST}:${SERVER_PORT}/mcp/sse --transport sse --trust`
-    );
-  } finally {
-    if (connection) {
-      connection.close();
-      console.log('\n🧹 Cleaned up SSE connection');
-    }
-  }
-}
-
-main().catch(err => {
-  console.error('❌ Test failed:', err);
-  process.exit(1);
+    console.log(`📊 Active sessions: ${sessions.count}`);
+    expect(sessions.count).toBeGreaterThanOrEqual(1);
+  });
 });

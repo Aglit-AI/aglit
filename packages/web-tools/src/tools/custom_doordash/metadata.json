@@ -1,10 +1,7 @@
 {
   "name": "DoorDash",
   "description": "Action-based automation for doordash.com using Aglit browser + desktop tools.",
-  "categories": [
-    "Web",
-    "Delivery"
-  ],
+  "categories": ["Web", "Delivery"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_doordash",
@@ -13,10 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": [
-          "open",
-          "find_food"
-        ],
+        "enum": ["open", "find_food"],
         "description": "Action to perform on DoorDash."
       },
       "query": {
@@ -34,12 +28,7 @@
       },
       "browserType": {
         "type": "string",
-        "enum": [
-          "chrome",
-          "safari",
-          "firefox",
-          "edge"
-        ],
+        "enum": ["chrome", "safari", "firefox", "edge"],
         "description": "Browser type override."
       },
       "displayNumber": {
@@ -51,9 +40,7 @@
         "description": "Include desktop view index metadata in output."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",
@@ -137,32 +124,6 @@
   },
   "entryPoint": "main.js",
   "language": "javascript",
-  "sampleUtterances": [
-    {
-      "utterance": "open DoorDash",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "find {query} on DoorDash",
-      "fixedInputs": {
-        "action": "find_food"
-      }
-    },
-    {
-      "utterance": "DoorDash search for {query}",
-      "fixedInputs": {
-        "action": "find_food"
-      }
-    },
-    {
-      "utterance": "show DoorDash restaurants for {query}",
-      "fixedInputs": {
-        "action": "find_food"
-      }
-    }
-  ],
   "website": "doordash.com",
   "dependencyAlias": "aglit-tool-deps:custom_doordash",
   "dependencies": {}

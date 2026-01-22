@@ -780,22 +780,20 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
   // Get WebSocket URL based on context
   const getWebSocketUrl = useCallback((): string => {
     const context = chatAPI.getContext();
-    const streamUrl = chatAPI.getActiveSessionsStreamUrl();
 
-    // Handle relative URLs by using window.location as base
-    const baseUrl = streamUrl.startsWith('http')
-      ? new URL(streamUrl)
-      : new URL(streamUrl, window.location.origin);
-
-    // Construct WebSocket URL through worker/tunnel
-    const protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-
+    // Build the WebSocket path based on context
     let wsPath = '/voice/ws';
     if (context === 'user-remote') {
       wsPath = '/remote-access/user/api/voice/ws';
     } else if (context === 'public-remote') {
       wsPath = '/remote-access/public/api/voice/ws';
     }
+
+    // Use chatAPI.getStreamUrl() which handles all contexts properly
+    // (including public-remote where getActiveSessionsStreamUrl() would throw)
+    const httpUrl = chatAPI.getStreamUrl(wsPath);
+    const baseUrl = new URL(httpUrl);
+    const protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
 
     // Build query params for remote contexts
     // WebSocket API doesn't support custom headers, so we pass auth via query params
@@ -825,9 +823,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
     }
 
     const queryString = queryParams.toString();
-    const wsHost = baseUrl.host;
-
-    const wsUrl = `${protocol}//${wsHost}${wsPath}${queryString ? '?' + queryString : ''}`;
+    // Use baseUrl.pathname to preserve the path from getStreamUrl
+    const wsUrl = `${protocol}//${baseUrl.host}${baseUrl.pathname}${queryString ? '?' + queryString : ''}`;
     return wsUrl;
   }, [agentId]);
 

@@ -1146,16 +1146,15 @@ const isDev = (() => {
 const runtimeMode = isDev ? 'development' : 'bundled';
 setRuntimeMode(runtimeMode);
 
-const resolveSdkXpcServiceName = (): string => {
-  if (process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim()) {
-    return process.env.AGLIT_SDK_XPC_SERVICE_NAME.trim();
-  }
-  return runtimeMode === 'development' ? 'ai.aglit.sdk.broker.dev' : 'ai.aglit.sdk.broker';
-};
+const getElectronAppId = (): string =>
+  process.env.ELECTRON_APP_ID?.trim() ||
+  (runtimeMode === 'development' ? 'ai.aglit.desktop.dev' : 'ai.aglit.desktop');
 
-const resolveSdkXpcLaunchAgentLabel = (): string => {
-  return runtimeMode === 'development' ? 'ai.aglit.sdk.broker.dev' : 'ai.aglit.sdk.broker';
-};
+const resolveSdkXpcServiceName = (): string =>
+  process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim() || `${getElectronAppId()}.sdk.broker`;
+
+const resolveSdkXpcLaunchAgentLabel = (): string =>
+  process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim() || `${getElectronAppId()}.sdk.broker`;
 
 const resolveSdkXpcLaunchAgentPath = (): string => {
   return path.join(
@@ -1179,6 +1178,7 @@ const buildSdkXpcLaunchAgentPlist = (options: {
   serviceName: string;
   logPath: string;
   allowedParentPaths?: string;
+  allowUnsignedClient?: boolean;
 }): string => {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1216,6 +1216,13 @@ const buildSdkXpcLaunchAgentPlist = (options: {
     <key>AGLIT_SDK_XPC_SERVICE_NAME</key>
     <string>${options.serviceName}</string>
     ${
+      options.allowUnsignedClient
+        ? `
+    <key>AGLIT_SDK_ALLOW_UNSIGNED_CLIENT</key>
+    <string>1</string>`
+        : ''
+    }
+    ${
       options.allowedParentPaths
         ? `
     <key>AGLIT_SDK_ALLOWED_PARENT_PATHS</key>
@@ -1247,8 +1254,35 @@ const ensureSdkXpcLaunchAgent = (): void => {
   const serviceName = resolveSdkXpcServiceName();
   const label = resolveSdkXpcLaunchAgentLabel();
   const logPath = resolveSdkXpcBrokerLogPath();
-  const allowedParentPaths = [process.execPath, PathManager.getNodeExecutablePath()]
-    .filter(Boolean)
+  const allowUnsignedClient =
+    process.env.AGLIT_SDK_ALLOW_UNSIGNED_CLIENT?.trim() === '1' ||
+    (runtimeMode === 'development' && process.env.AGLIT_SDK_ALLOW_UNSIGNED_CLIENT?.trim() !== '0');
+  // Include both the actual execPath and the node_modules Electron path
+  // In dev mode, Electron may be copied to .cache/dev-electron-dist/
+  // Try to find the monorepo root by looking for node_modules/electron relative to execPath
+  let nodeModulesElectron: string | undefined;
+  if (process.execPath.includes('.cache/dev-electron-dist')) {
+    // Dev mode with cached Electron - find the monorepo root
+    const cacheIndex = process.execPath.indexOf('.cache/dev-electron-dist');
+    const desktopAppDir = process.execPath.substring(0, cacheIndex);
+    const monorepoRoot = path.resolve(desktopAppDir, '..', '..');
+    nodeModulesElectron = path.join(
+      monorepoRoot,
+      'node_modules',
+      'electron',
+      'dist',
+      'Electron.app',
+      'Contents',
+      'MacOS',
+      'Electron'
+    );
+  }
+  const allowedParentPaths = [
+    process.execPath,
+    nodeModulesElectron,
+    PathManager.getNodeExecutablePath(),
+  ]
+    .filter((value): value is string => Boolean(value))
     .map(value => value.trim())
     .filter(Boolean)
     .join(',');
@@ -1262,6 +1296,7 @@ const ensureSdkXpcLaunchAgent = (): void => {
     serviceName,
     logPath,
     allowedParentPaths: allowedParentPaths.length > 0 ? allowedParentPaths : undefined,
+    allowUnsignedClient,
   });
 
   try {
@@ -4279,6 +4314,48 @@ async function initializeServices() {
           if (isSeparateAPI) {
             process.env.AGLIT_DISABLE_LOCAL_SDK_IPC = '1';
             console.log('🔐 [LocalSDK] Skipping local SDK IPC server in separate API mode');
+            // In separate API mode, the HMR dev server runs the SDK socket server
+            // But we still need to set up the XPC broker for secure SDK access
+            // Wait for the SDK config to be created by the dev server
+            const ipcDir =
+              process.env.AGLIT_SDK_IPC_DIR?.trim() ||
+              path.join(PathManager.getUserDataPath(), 'ipc');
+            const configPath = path.join(ipcDir, 'sdk-ipc.json');
+            const setupXpcBroker = () => {
+              try {
+                if (!fs.existsSync(configPath)) {
+                  console.log('🔐 [LocalSDK] Waiting for SDK config from dev server...');
+                  return false;
+                }
+                const configData = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+                if (!configData.endpoint || !configData.token) {
+                  console.log('🔐 [LocalSDK] SDK config incomplete, waiting...');
+                  return false;
+                }
+                localSdkServerConfig = configData;
+                console.log('🔐 [LocalSDK] Loaded SDK config from dev server');
+                startSdkConsentServer();
+                startSdkXpcBroker();
+                return true;
+              } catch (e) {
+                console.warn('⚠️ [LocalSDK] Error reading SDK config:', e);
+                return false;
+              }
+            };
+            // Try immediately, then retry every 2s for up to 30s
+            if (!setupXpcBroker()) {
+              let attempts = 0;
+              const maxAttempts = 15;
+              const retryInterval = setInterval(() => {
+                attempts++;
+                if (setupXpcBroker() || attempts >= maxAttempts) {
+                  clearInterval(retryInterval);
+                  if (attempts >= maxAttempts && !localSdkServerConfig) {
+                    console.warn('⚠️ [LocalSDK] Gave up waiting for SDK config after 30s');
+                  }
+                }
+              }, 2000);
+            }
           } else {
             const sdkHandle = startLocalSdkServer();
             localSdkServer = sdkHandle?.server ?? null;

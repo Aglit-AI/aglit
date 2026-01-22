@@ -1,10 +1,7 @@
 {
   "name": "Google",
   "description": "Action-based automation for google.com using Aglit browser + desktop tools.",
-  "categories": [
-    "Web",
-    "Search"
-  ],
+  "categories": ["Web", "Search"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_google",
@@ -15,7 +12,13 @@
         "type": "string",
         "enum": [
           "open",
-          "search"
+          "search",
+          "search_images",
+          "search_news",
+          "search_maps",
+          "open_gmail",
+          "open_calendar",
+          "switch_account"
         ],
         "description": "Action to perform on Google."
       },
@@ -29,12 +32,7 @@
       },
       "browserType": {
         "type": "string",
-        "enum": [
-          "chrome",
-          "safari",
-          "firefox",
-          "edge"
-        ],
+        "enum": ["chrome", "safari", "firefox", "edge"],
         "description": "Browser type override."
       },
       "displayNumber": {
@@ -52,9 +50,7 @@
         "description": "Include desktop view index metadata in output."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",
@@ -121,9 +117,45 @@
       }
     },
     {
+      "utterance": "search google images for {query}",
+      "fixedInputs": {
+        "action": "search_images"
+      }
+    },
+    {
+      "utterance": "search google news for {query}",
+      "fixedInputs": {
+        "action": "search_news"
+      }
+    },
+    {
+      "utterance": "search google maps for {query}",
+      "fixedInputs": {
+        "action": "search_maps"
+      }
+    },
+    {
       "utterance": "open google",
       "fixedInputs": {
         "action": "open"
+      }
+    },
+    {
+      "utterance": "open gmail",
+      "fixedInputs": {
+        "action": "open_gmail"
+      }
+    },
+    {
+      "utterance": "open google calendar",
+      "fixedInputs": {
+        "action": "open_calendar"
+      }
+    },
+    {
+      "utterance": "switch google account",
+      "fixedInputs": {
+        "action": "switch_account"
       }
     },
     {

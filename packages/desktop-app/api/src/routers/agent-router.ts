@@ -1,11 +1,13 @@
 import * as crypto from 'crypto';
 import { promises as fs } from 'fs';
+import * as fsSync from 'fs';
 import * as path from 'path';
 import { container } from 'tsyringe';
 
-import type { AgentFact, AgentShortcut, Provider, SampleUtteranceConfig } from '@aglit-ai/types';
+import type { AgentFact, AgentShortcut, SampleUtteranceConfig } from '@aglit-ai/types';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { initializeAgentSession } from '../services/chat/session-init-service';
 import {
   readAgentMemoriesWithMetadata,
   writeAgentMemories,
@@ -49,17 +51,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const systemSettingsService = container.resolve(SystemSettingsService);
   const toolsProviderService = container.resolve(ToolsProviderService);
 
-  const normalizeProvider = (provider: string | undefined): Provider | undefined => {
-    if (!provider) return undefined;
-    const normalized = provider.toLowerCase();
-    if (normalized === 'anthropic') return 'claude';
-    if (normalized === 'openai') return 'codex';
-    if (normalized === 'google') return 'gemini';
-    if (normalized === 'claude' || normalized === 'codex' || normalized === 'gemini')
-      return normalized as Provider;
-    return undefined;
-  };
-
   // MCP-compliant tools execution endpoint with optional streaming
   const executeToolHandler = (req: any, res: any) => {
     verboseLog(
@@ -84,134 +75,13 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // Execute one-shot command handler with streaming
   const initializeSessionHandler = createTypedHandler<'/agents/{agentId}/sessions/init', 'post'>(
     async (req, res) => {
-      try {
-        const { agentId } = req.params;
-        const { provider, model, context } = req.body ?? {};
-
-        let sessionContext: string | null = null;
-        if (context !== undefined && context !== null) {
-          if (typeof context !== 'string') {
-            return res.status(400).json({ error: 'context must be a string' });
-          }
-          const trimmed = context.trim();
-          sessionContext = trimmed.length > 0 ? trimmed : null;
-        }
-
-        // Load agent config and system settings in parallel to reduce latency
-        const [agentConfig, systemSettings] = await Promise.all([
-          agentManagementService.getAgent(agentId).catch((err: any) => {
-            console.warn(`⚠️ [AgentRouter] Failed to resolve agent for ${agentId}:`, err);
-            return null;
-          }),
-          systemSettingsService.getSettings().catch(() => null),
-        ]);
-        let agentVersion: number | null = agentConfig?.version ?? null;
-
-        // Determine provider: request > agent config > system settings > error
-        let normalizedProvider: Provider;
-        let providerSource: 'session' | 'agent' | 'system';
-        if (provider) {
-          normalizedProvider = normalizeProvider(provider) as Provider;
-          providerSource = 'session';
-        } else if (agentConfig?.providerSettings?.chatProvider) {
-          normalizedProvider = normalizeProvider(
-            agentConfig.providerSettings.chatProvider
-          ) as Provider;
-          providerSource = 'agent';
-        } else if (systemSettings?.providerSettings?.chatProvider) {
-          normalizedProvider = normalizeProvider(
-            systemSettings.providerSettings.chatProvider
-          ) as Provider;
-          providerSource = 'system';
-        } else {
-          return res.status(400).json({
-            error:
-              'No provider configured. Please configure a provider in agent settings or system settings.',
-          });
-        }
-
-        // Determine model: request > agent config > system settings > null
-        let normalizedModel: string | null = null;
-        if (model && model.trim()) {
-          normalizedModel = model.trim();
-        } else if (agentConfig?.providerSettings?.chatModel) {
-          normalizedModel = agentConfig.providerSettings.chatModel;
-        } else {
-          normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
-        }
-
-        let warmRecord: any = null;
-        try {
-          warmRecord = await warmSessionManager.reserveWarmSession(
-            agentId,
-            normalizedProvider,
-            normalizedModel,
-            providerSource,
-            agentVersion,
-            sessionContext
-          );
-        } catch {
-          // Warm session reservation failed, will fall back to cold start
-        }
-
-        if (warmRecord) {
-          if (warmRecord.agentVersion !== undefined) {
-            agentVersion = warmRecord.agentVersion ?? null;
-          }
-          res.json({
-            success: true,
-            sessionId: warmRecord.sessionId,
-            provider: warmRecord.lastProvider ?? normalizedProvider,
-            model: warmRecord.lastModel ?? normalizedModel,
-            agentVersion,
-          });
-          return;
-        }
-
-        const sessionId = crypto.randomUUID();
-        const sessionPath = storageManager.getFullFilePath([
-          'agents',
-          agentId,
-          'sessions',
-          sessionId,
-        ]);
-        await fs.mkdir(sessionPath, { recursive: true });
-
-        // Create empty conversation.jsonl so the session is recognized as valid
-        const conversationPath = path.join(sessionPath, 'conversation.jsonl');
-        await fs.writeFile(conversationPath, '', 'utf-8');
-
-        const sessionConfigPath = path.join(sessionPath, 'session-config.json');
-        const now = new Date().toISOString();
-        const sessionConfig = {
-          providerSettings: {
-            chatProvider: normalizedProvider,
-            chatModel: normalizedModel,
-            visionProvider: normalizedProvider,
-            visionModel: normalizedModel,
-          },
-          providerSource,
-          visionProviderSource: providerSource,
-          createdAt: now,
-          updatedAt: now,
-          context: sessionContext,
-        };
-
-        await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
-
-        res.json({
-          success: true,
-          sessionId,
-          provider: normalizedProvider,
-          model: normalizedModel,
-        });
-      } catch (error) {
-        console.error('❌ [AgentRouter] Failed to initialize session:', error);
-        res.status(500).json({
-          success: false,
-          error: error instanceof Error ? error.message : 'Failed to initialize session',
-        });
-      }
+      const { agentId } = req.params;
+      const { provider, model, context } = req.body ?? {};
+      const result = await initializeAgentSession(
+        { agentId, provider, model, context },
+        { agentManagementService, systemSettingsService, storageManager, warmSessionManager }
+      );
+      res.status(result.status).json(result.body as any);
     }
   );
 
@@ -566,8 +436,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   // NOTE: All agent management is now via p1_system_agent tool.
   // Tool approval is now via p1_system tool (approve/reject actions).
   // Only tool execution and session init routes remain here.
-  const routes: RouteDefinition[] = [
-    // Tool execution endpoints
+  const toolExecutionRoutes: RouteDefinition[] = [
+    // Tool execution endpoints - IPC only for security
     { path: '/:agentId/tools/execute', method: 'POST', handler: executeToolHandler },
     {
       path: '/:agentId/v:version/tools/execute',
@@ -575,7 +445,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       handler: executeVersionedToolHandler,
     },
     { path: '/:agentId/latest/tools/execute', method: 'POST', handler: executeLatestToolHandler },
-    // Session initialization
+  ];
+
+  // Session routes - available via both IPC and REST (needed for remote access proxy)
+  const sessionRoutes: RouteDefinition[] = [
     { path: '/:agentId/sessions/init', method: 'POST', handler: initializeSessionHandler },
   ];
 
@@ -611,13 +484,14 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     },
   ];
 
-  ipcRouter.registerRoutes(routes);
+  ipcRouter.registerRoutes(toolExecutionRoutes);
+  ipcRouter.registerRoutes(sessionRoutes);
   ipcRouter.registerRoutes(memoryRoutes);
+  // NOTE: Tool execution routes are IPC-only for security.
+  // Remote access uses agentManagementService directly, not localhost HTTP.
+  // Session routes are available via REST for remote access proxy.
+  restRouter.registerRoutes(sessionRoutes);
   restRouter.registerRoutes(memoryRoutes);
-
-  // NOTE: Tool execution and session initialization are IPC-only.
-  // If you see "404 not found" errors for these endpoints, update the code to use IPC via
-  // window.electronAPI.invoke('api', { method: 'POST', path, body })
 
   return restRouter.getRouter();
 }

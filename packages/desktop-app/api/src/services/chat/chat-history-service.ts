@@ -639,6 +639,11 @@ export class ChatHistoryService {
       return null;
     }
 
+    const hasUserMessages = allMessages.some(message => message.role === 'user');
+    if (extractedInfo.hiddenUntilUserMessage && !hasUserMessages) {
+      return null;
+    }
+
     // Filter out sessions that only have UI-initiated tool calls (e.g., p1_todo view on chat open)
     // These are blank sessions created by the UI, not actual user conversations
     if (
@@ -1492,6 +1497,8 @@ ${toolsList}
     const sceneState = sessionConfig?.sceneState as SessionSceneState | undefined;
     const lastDialogContent =
       typeof sessionConfig?.lastDialogContent === 'string' ? sessionConfig.lastDialogContent : null;
+    const hiddenUntilUserMessage = sessionConfig?.hiddenUntilUserMessage === true;
+    const awaitingUserMessage = sessionConfig?.awaitingUserMessage === true;
 
     const sessionChatProvider = sessionConfig?.providerSettings?.chatProvider;
 
@@ -1525,6 +1532,8 @@ ${toolsList}
           ...(voiceMode !== undefined ? { voiceMode } : {}),
           ...(sceneState ? { sceneState } : {}),
           ...(lastDialogContent ? { lastDialogContent } : {}),
+          ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
+          ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
         };
       }
     }
@@ -1585,6 +1594,8 @@ ${toolsList}
                 ...(voiceMode !== undefined ? { voiceMode } : {}),
                 ...(sceneState ? { sceneState } : {}),
                 ...(lastDialogContent ? { lastDialogContent } : {}),
+                ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
+                ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
               };
             }
           } catch (error) {
@@ -1610,6 +1621,8 @@ ${toolsList}
             ...(voiceMode !== undefined ? { voiceMode } : {}),
             ...(sceneState ? { sceneState } : {}),
             ...(lastDialogContent ? { lastDialogContent } : {}),
+            ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
+            ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
           };
         }
       } catch (error) {
@@ -1632,6 +1645,8 @@ ${toolsList}
       ...(voiceMode !== undefined ? { voiceMode } : {}),
       ...(sceneState ? { sceneState } : {}),
       ...(lastDialogContent ? { lastDialogContent } : {}),
+      ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
+      ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
     };
   }
 
@@ -2212,6 +2227,73 @@ export async function updateSessionAgentMode(
   }
 }
 
+export interface SessionPrewarmStatePayload {
+  hiddenUntilUserMessage?: boolean;
+  awaitingUserMessage?: boolean;
+  context?: string | null;
+}
+
+export async function updateSessionPrewarmState(
+  sessionPath: string,
+  updates: SessionPrewarmStatePayload
+): Promise<void> {
+  if (!sessionPath) {
+    return;
+  }
+
+  const { hiddenUntilUserMessage, awaitingUserMessage, context } = updates;
+  if (
+    hiddenUntilUserMessage === undefined &&
+    awaitingUserMessage === undefined &&
+    context === undefined
+  ) {
+    return;
+  }
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch (error) {
+      config = {};
+      const timestamp = new Date().toISOString();
+      config.createdAt = timestamp;
+    }
+
+    let changed = false;
+    if (hiddenUntilUserMessage !== undefined) {
+      config.hiddenUntilUserMessage = hiddenUntilUserMessage;
+      changed = true;
+    }
+    if (awaitingUserMessage !== undefined) {
+      config.awaitingUserMessage = awaitingUserMessage;
+      changed = true;
+    }
+    if (context !== undefined) {
+      config.context = context;
+      changed = true;
+    }
+
+    if (!changed) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    config.updatedAt = now;
+    if (!config.createdAt) {
+      config.createdAt = now;
+    }
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to update session prewarm state:', error);
+  }
+}
+
 export async function updateSessionVoiceMode(
   sessionPath: string,
   voiceMode: boolean
@@ -2457,6 +2539,12 @@ export async function updateSessionDialogContent(
     } catch {
       config = {};
       config.createdAt = new Date().toISOString();
+    }
+
+    if (config.awaitingUserMessage || config.hiddenUntilUserMessage) {
+      config.awaitingUserMessage = false;
+      config.hiddenUntilUserMessage = false;
+      config.context = null;
     }
 
     config.lastDialogContent = content;

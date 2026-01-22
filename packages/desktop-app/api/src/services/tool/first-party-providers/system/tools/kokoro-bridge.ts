@@ -1167,6 +1167,8 @@ let backgroundWarmupScheduled = false;
 let environmentVerified = false; // Cache: environment already verified as ready
 const INSTALL_LOCK_MAX_WAIT_MS = 2 * 60 * 1000;
 let mlxUnavailableLogged = false;
+const ALLOW_KOKORO_ONNX =
+  process.env.AGLIT_ALLOW_KOKORO_ONNX === '1' || process.platform !== 'darwin';
 
 interface PythonCommand {
   executable: string;
@@ -1794,6 +1796,10 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
       );
     }
 
+    if (!ALLOW_KOKORO_ONNX) {
+      return { outputPath, error: 'Swift MLX TTS unavailable; Kokoro ONNX is disabled.' };
+    }
+
     // Fall back to Python/ONNX persistent server
     if (USE_PERSISTENT_TTS_SERVER) {
       try {
@@ -2358,6 +2364,11 @@ export function warmupKokoroEnvironment(): void {
             (availability.details ? ` ${JSON.stringify(availability.details)}` : '') +
             '; using Python/ONNX'
         );
+      }
+
+      if (!ALLOW_KOKORO_ONNX) {
+        console.warn('⚠️ [KokoroBridge] Swift MLX unavailable; Kokoro ONNX disabled.');
+        return;
       }
 
       // Fall back to Python/ONNX

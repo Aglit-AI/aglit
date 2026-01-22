@@ -16,13 +16,9 @@
  *
  * Run from monorepo root: node --experimental-strip-types scripts/sync-action-tools.ts
  */
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
 
 // Root of the monorepo
 const monorepoRoot = path.resolve(__dirname, '..');

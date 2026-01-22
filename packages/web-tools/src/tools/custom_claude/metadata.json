@@ -1,7 +1,7 @@
 {
   "name": "Claude",
   "description": "Action-based automation for claude.ai using Aglit browser + desktop tools.",
-  "categories": ["Web", "AI", "Claude", "Anthropic"],
+  "categories": ["Web", "AI"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_claude",
@@ -10,7 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["open", "ask", "search_conversations"],
+        "enum": ["open", "ask", "search_conversations", "new_chat", "open_settings"],
         "description": "Action to perform on Claude."
       },
       "prompt": {
@@ -111,49 +111,5 @@
   "language": "javascript",
   "website": "claude.ai",
   "dependencyAlias": "aglit-tool-deps:custom_claude",
-  "dependencies": {},
-  "sampleUtterances": [
-    {
-      "utterance": "open claude",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "ask claude {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "ask claude to {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "use claude to {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "send a message to claude",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "chat with claude",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "search claude conversations",
-      "fixedInputs": {
-        "action": "search_conversations"
-      }
-    }
-  ]
+  "dependencies": {}
 }

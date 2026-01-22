@@ -65,6 +65,7 @@ import {
 import { AgentManagementService } from '../agent/agent-management-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { PathManager } from '../../utils/path-manager';
+import type { FileStorageManager } from '../core/file-storage-manager';
 // ─── Modular Services ─────────────────────────────────────────────────────────
 import { voiceTTSService, SpeechQueueItem, prewarmTTSCache } from './voice-tts-service';
 import {
@@ -367,6 +368,8 @@ interface VoiceSession {
   bargeInChecking?: boolean;
   /** Flag to prevent repeating the approval prompt */
   approvalPromptSpoken?: boolean;
+  /** Flag indicating this is a prewarmed session (intro already spoken) */
+  isPrewarmedSession?: boolean;
   // NOTE: Speech queue management has been moved to voice-tts-service.ts
   // The voiceTTSService singleton manages queue state per chat session ID
 }
@@ -1343,6 +1346,12 @@ class VoiceWebSocketService {
         voiceLog(`📡 [VoiceWS] Subscribed to global session events for ${chatSessionId}`);
 
         this.sendJson(session.ws, { type: 'config_ack', config: session.config });
+
+        // Check if this is a prewarmed session awaiting user message
+        // If so, notify the frontend to show the pause state (play button)
+        if (session.config.sessionId && session.config.agentId) {
+          void this.checkPrewarmedSessionState(session);
+        }
 
         break;
       }
@@ -3617,6 +3626,63 @@ class VoiceWebSocketService {
       console.error(`❌ [BargeIn] Error:`, err);
     } finally {
       session.bargeInChecking = false;
+    }
+  }
+
+  /**
+   * Check if this is a prewarmed session awaiting user message.
+   * If so, notify the frontend with session_paused so it shows the play button.
+   */
+  private async checkPrewarmedSessionState(session: VoiceSession): Promise<void> {
+    const { sessionId, agentId } = session.config;
+    if (!sessionId || !agentId) {
+      return;
+    }
+
+    try {
+      const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+      const sessionPath = storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId],
+        { ensureParent: false }
+      );
+      const configPath = path.join(sessionPath, 'session-config.json');
+
+      if (!fs.existsSync(configPath)) {
+        return;
+      }
+
+      const rawConfig = fs.readFileSync(configPath, 'utf-8');
+      const parsed = JSON.parse(rawConfig) as {
+        awaitingUserMessage?: boolean;
+        hiddenUntilUserMessage?: boolean;
+      };
+
+      if (parsed.awaitingUserMessage === true) {
+        voiceLog(`⏸️ [VoiceWS] Prewarmed session detected - awaiting user message: ${sessionId}`);
+
+        // Mark session as prewarmed so we don't repeat intro
+        session.isPrewarmedSession = true;
+
+        // Notify frontend that session is paused waiting for user input
+        // Include skipIntro flag so frontend doesn't speak intro again
+        this.sendJson(session.ws, {
+          type: 'session_paused',
+          reason: 'awaiting_user_message',
+          message: 'Session is ready and waiting for your message.',
+          skipIntro: true, // Intro was already spoken during prewarm
+          timestamp: Date.now(),
+        });
+
+        // Disable wake word requirement so user can speak immediately
+        // The session is ready and just waiting for user input
+        session.awaitingWakeWord = false;
+
+        // Clear any TTS state that might be stale from prewarm
+        session.ttsBuffer = '';
+        session.ttsQueue = [];
+      }
+    } catch (error) {
+      voiceLog(`⚠️ [VoiceWS] Failed to check prewarmed session state: ${error}`);
     }
   }
 

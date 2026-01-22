@@ -54,8 +54,17 @@ process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = apiIpcConfigPath;
 process.env.AGLIT_SDK_IPC_DIR = apiIpcDir;
 process.env.AGLIT_SDK_IPC_CONFIG_PATH = apiIpcConfigPath;
 process.env.AGLIT_STT_OWNER = '1';
-if (process.platform === 'darwin' && process.env.AGLIT_API_SDK_USE_XPC !== '1') {
-  process.env.AGLIT_SDK_XPC_ONLY = '0';
+// Set dev app ID for XPC service name
+if (process.platform === 'darwin') {
+  process.env.ELECTRON_APP_ID = 'ai.aglit.desktop.dev';
+  // Enable XPC by default for secure SDK access
+  // Electron will set up the XPC broker launch agent
+  // Set AGLIT_API_SDK_USE_XPC=0 to disable XPC and use Unix sockets directly
+  if (process.env.AGLIT_API_SDK_USE_XPC === '0') {
+    process.env.AGLIT_SDK_XPC_ONLY = '0';
+  } else {
+    process.env.AGLIT_SDK_XPC_ONLY = '1';
+  }
 }
 
 let httpServer: http.Server;
@@ -135,6 +144,15 @@ wrapperApp.use((req, res, next) => {
   }
 });
 
+const HMR_PERSISTENT_MODULE_MATCHES = [
+  '/api/src/services/stt-bridge',
+  '/api/src/services/tool/first-party-providers/system/tools/kokoro-bridge',
+  '/api/src/services/tool/first-party-providers/system/tools/kokoro-mlx-bridge',
+];
+
+const shouldPersistModule = (modulePath: string): boolean =>
+  HMR_PERSISTENT_MODULE_MATCHES.some(match => modulePath.includes(match));
+
 /**
  * Clear require cache for all API source files.
  * This forces Node to re-evaluate modules on next require.
@@ -144,11 +162,11 @@ function clearApiCache() {
 
   for (const key of Object.keys(require.cache)) {
     // Clear API source files
-    if (key.includes('/api/src/') && !key.includes('node_modules')) {
+    if (key.includes('/api/src/') && !key.includes('node_modules') && !shouldPersistModule(key)) {
       toDelete.push(key);
     }
     // Also clear router files specifically
-    if (key.includes('/routers/')) {
+    if (key.includes('/routers/') && !shouldPersistModule(key)) {
       toDelete.push(key);
     }
   }
@@ -173,7 +191,7 @@ function clearApiCacheForPaths(paths: string[]): number {
       continue;
     }
 
-    if (normalized.some(entry => key.includes(entry))) {
+    if (normalized.some(entry => key.includes(entry)) && !shouldPersistModule(key)) {
       toDelete.push(key);
     }
   }
@@ -304,6 +322,20 @@ async function loadApp(isInitial: boolean = false) {
     // Initialize voice WebSocket
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
+
+    if (isInitial) {
+      try {
+        const { prewarmAgentSessions } = require('./src/services/chat/prewarm-session-service');
+        prewarmAgentSessions({
+          agentManagementService: cachedServices.agentManagementService,
+          storageManager: cachedServices.storageManager,
+        }).catch((error: any) => {
+          console.warn('[HMR] Prewarm sessions failed:', error);
+        });
+      } catch (error) {
+        console.warn('[HMR] Failed to start prewarm sessions:', error);
+      }
+    }
 
     if (isInitial && process.env.AGLIT_API_HMR_SKIP_STT_WARMUP !== 'true') {
       try {
@@ -561,6 +593,9 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
 
+    // Don't run prewarm on HMR - reuse existing prewarmed sessions
+    // Prewarm only runs on initial server startup
+
     const duration = Date.now() - startTime;
     console.log(`[HMR] ✅ Services reloaded in ${duration}ms`);
     return true;
@@ -622,6 +657,8 @@ async function reloadPublishedAgents(changedFiles: string[]): Promise<boolean> {
 
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
+
+    // Don't run prewarm on HMR - reuse existing prewarmed sessions
 
     const duration = Date.now() - startTime;
     console.log(`[HMR] ✅ Published agents reloaded in ${duration}ms`);

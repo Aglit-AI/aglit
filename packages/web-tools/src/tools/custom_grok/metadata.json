@@ -1,7 +1,7 @@
 {
   "name": "Grok",
   "description": "Action-based automation for grok.com using Aglit browser + desktop tools.",
-  "categories": ["Web", "AI", "Grok", "xAI"],
+  "categories": ["Web", "AI"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_grok",
@@ -10,7 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["open", "ask", "search_conversations"],
+        "enum": ["open", "ask", "search_conversations", "new_chat", "open_settings"],
         "description": "Action to perform on Grok."
       },
       "prompt": {
@@ -111,49 +111,5 @@
   "language": "javascript",
   "website": "grok.com",
   "dependencyAlias": "aglit-tool-deps:custom_grok",
-  "dependencies": {},
-  "sampleUtterances": [
-    {
-      "utterance": "open grok",
-      "fixedInputs": {
-        "action": "open"
-      }
-    },
-    {
-      "utterance": "ask grok {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "ask grok to {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "use grok to {prompt}",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "send a message to grok",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "chat with grok",
-      "fixedInputs": {
-        "action": "ask"
-      }
-    },
-    {
-      "utterance": "search grok conversations",
-      "fixedInputs": {
-        "action": "search_conversations"
-      }
-    }
-  ]
+  "dependencies": {}
 }
