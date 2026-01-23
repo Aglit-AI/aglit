@@ -1240,13 +1240,22 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
       mediaStreamRef.current = stream;
 
-      // Log which audio device is being used
+      // Log which audio device is being used and verify echo cancellation
       const audioTrack = stream.getAudioTracks()[0];
       if (audioTrack) {
         const settings = audioTrack.getSettings();
         log(
           `Got microphone access - Device: "${audioTrack.label}", ID: ${settings.deviceId?.substring(0, 8)}..., Sample Rate: ${settings.sampleRate}Hz`
         );
+        // Log echo cancellation status - critical for voice mode
+        log(
+          `Audio processing: echoCancellation=${settings.echoCancellation ?? 'unknown'}, noiseSuppression=${settings.noiseSuppression ?? 'unknown'}, autoGainControl=${settings.autoGainControl ?? 'unknown'}`
+        );
+        if (settings.echoCancellation === false) {
+          console.warn(
+            '⚠️ [AudioRecorder] Echo cancellation NOT active - TTS audio may be picked up by mic'
+          );
+        }
       } else {
         log('Got microphone access - No audio track info available');
       }

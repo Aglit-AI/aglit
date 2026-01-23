@@ -1399,13 +1399,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       // Handle reasoning text for thought bubble display
+      // Accumulate streaming text to show agent's thinking process
       if (event.type === 'reasoning_text') {
         if (voiceSessionId && event.text) {
-          setReasoningText(voiceSessionId, event.text);
-          // Clear reasoning after 5 seconds (like other transient UI elements)
-          setTimeout(() => {
-            setReasoningText(voiceSessionId, null);
-          }, 5000);
+          // Append to existing reasoning text for streaming accumulation
+          const currentReasoning =
+            useVoiceSessionStore.getState().sessions[voiceSessionId]?.reasoningText || '';
+          const newText = currentReasoning ? `${currentReasoning}${event.text}` : event.text;
+          // Truncate to last 500 chars to keep thought bubble manageable
+          const truncated = newText.length > 500 ? newText.slice(-500) : newText;
+          setReasoningText(voiceSessionId, truncated);
+        }
+      }
+
+      // Clear thought bubble when new LLM turn starts
+      if (event.type === 'llm_start') {
+        if (voiceSessionId) {
+          setReasoningText(voiceSessionId, null);
         }
       }
     },

@@ -24,6 +24,10 @@ export interface PendingApprovalEntry {
   status: 'pending' | 'approved' | 'rejected';
   resolvedAt?: string;
   message?: string;
+  /** LLM-generated natural approval request (e.g., "I'd like to open Chrome. Is that okay?") */
+  approvalRequest?: string;
+  /** LLM-generated message to speak after tool is approved (e.g., "Thanks! Opening Chrome now.") */
+  postApprovalMessage?: string;
   streamId?: string;
   appId?: string;
   appName?: string;

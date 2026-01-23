@@ -14,10 +14,11 @@ const extractTextContent = (result: unknown): string | null => {
 export const parseToolResultPayload = (result: unknown): unknown => {
   const text = extractTextContent(result);
   if (!text) return result;
+  const sanitized = text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
   try {
-    return JSON.parse(text);
+    return JSON.parse(sanitized);
   } catch {
-    return text;
+    return sanitized;
   }
 };
 

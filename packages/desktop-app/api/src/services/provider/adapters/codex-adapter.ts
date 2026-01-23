@@ -762,7 +762,16 @@ class CodexInvocationRuntime {
 
       if (isReasoning && item.text) {
         verboseLog('💭 [Codex] Reasoning:', item.text);
-        // Skip emitting reasoning so it never appears in chat or voice output.
+        // Emit reasoning for thought bubble display in avatar mode (not spoken, not in chat history)
+        safeWrite({
+          type: 'message_added',
+          message: {
+            role: 'assistant',
+            content: item.text,
+            isReasoning: true,
+            timestamp: new Date(),
+          },
+        });
         return { handled: true };
       }
 

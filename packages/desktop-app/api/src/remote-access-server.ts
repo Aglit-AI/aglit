@@ -59,7 +59,8 @@ import {
   createRouteValidationMiddleware,
   initializeRouteCache,
 } from './utils/chat-api-route-validator.js';
-import { WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
+import type { RawData } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service.js';
 import { BaseRouter } from './utils/base-router.js';
 
@@ -2537,6 +2538,9 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
   // Remote access server needs to bind to all interfaces for tunnel/remote connections
   // Use REMOTE_ACCESS_HOST if set, otherwise default to 0.0.0.0 (not SERVER_HOST which may be localhost)
   const host = config.host || process.env.REMOTE_ACCESS_HOST || '0.0.0.0';
+  const isSeparateAPI = process.env.AGLIT_SEPARATE_API === '1';
+  const getMainServerPort = () => process.env.SERVER_PORT || process.env.PORT || '49117';
+  const getMainServerUrl = () => `http://localhost:${getMainServerPort()}`;
 
   let remoteAccessSvc: RemoteAccessService | null = null;
   let sessionsService: ChatHistoryService | null = null;
@@ -2566,7 +2570,84 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
 
       // Set up WebSocket server for voice streaming
       const wss = new WebSocketServer({ noServer: true });
-      voiceWebSocketService.initialize(wss);
+      if (!isSeparateAPI) {
+        voiceWebSocketService.initialize(wss);
+      } else {
+        wss.on('connection', (clientSocket, req) => {
+          const proxyConfig = (req as any).__voiceProxyConfig as
+            | {
+                targetUrl: string;
+                encryptionKey?: Buffer;
+              }
+            | undefined;
+          if (!proxyConfig?.targetUrl) {
+            clientSocket.close(1011, 'Missing voice proxy target');
+            return;
+          }
+
+          const headers: Record<string, string> = {};
+          if (proxyConfig.encryptionKey) {
+            headers['x-aglit-voice-e2e-key'] = proxyConfig.encryptionKey.toString('base64');
+          }
+
+          const upstreamSocket = new WebSocket(proxyConfig.targetUrl, { headers });
+          const pendingMessages: RawData[] = [];
+
+          upstreamSocket.on('open', () => {
+            while (pendingMessages.length > 0) {
+              const message = pendingMessages.shift();
+              if (message) {
+                upstreamSocket.send(message);
+              }
+            }
+          });
+
+          clientSocket.on('message', data => {
+            if (upstreamSocket.readyState === WebSocket.OPEN) {
+              upstreamSocket.send(data);
+            } else {
+              pendingMessages.push(data);
+            }
+          });
+
+          upstreamSocket.on('message', data => {
+            if (clientSocket.readyState === WebSocket.OPEN) {
+              clientSocket.send(data);
+            }
+          });
+
+          const closeSockets = (code: number, reason?: Buffer) => {
+            if (clientSocket.readyState === WebSocket.OPEN) {
+              clientSocket.close(code, reason?.toString('utf8'));
+            }
+            if (upstreamSocket.readyState === WebSocket.OPEN) {
+              upstreamSocket.close(code, reason?.toString('utf8'));
+            }
+          };
+
+          clientSocket.on('close', (code, reason) => {
+            if (upstreamSocket.readyState === WebSocket.OPEN) {
+              upstreamSocket.close(code, reason.toString());
+            }
+          });
+
+          upstreamSocket.on('close', (code, reason) => {
+            if (clientSocket.readyState === WebSocket.OPEN) {
+              clientSocket.close(code, reason.toString());
+            }
+          });
+
+          clientSocket.on('error', error => {
+            console.warn('⚠️ [VoiceWS] Proxy client error:', error);
+            closeSockets(1011, Buffer.from('Proxy error'));
+          });
+
+          upstreamSocket.on('error', error => {
+            console.warn('⚠️ [VoiceWS] Proxy upstream error:', error);
+            closeSockets(1011, Buffer.from('Upstream error'));
+          });
+        });
+      }
 
       // Handle WebSocket upgrade requests
       server.on('upgrade', async (request, socket, head) => {
@@ -2690,6 +2771,28 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
               socket.destroy();
               return;
             }
+          }
+
+          if (isSeparateAPI) {
+            const targetUrl = new URL('/voice/ws', getMainServerUrl());
+            targetUrl.search = url.search;
+            const remoteSessionToken =
+              (request.headers['x-aglit-remote-session'] as string | undefined)?.trim() ||
+              url.searchParams.get('remoteSession')?.trim() ||
+              '';
+            if (remoteSessionToken && !targetUrl.searchParams.has('remoteSession')) {
+              targetUrl.searchParams.set('remoteSession', remoteSessionToken);
+            }
+            if (url.searchParams.get('e2e') === '1' && !targetUrl.searchParams.has('e2e')) {
+              targetUrl.searchParams.set('e2e', '1');
+            }
+            (request as any).__voiceProxyConfig = {
+              targetUrl: targetUrl
+                .toString()
+                .replace(/^http:/, 'ws:')
+                .replace(/^https:/, 'wss:'),
+              encryptionKey: (request as any).__e2eEncryptionKey as Buffer | undefined,
+            };
           }
 
           wss.handleUpgrade(request, socket, head, ws => {

@@ -48,6 +48,7 @@ export const DEFAULT_ROOT_AGENT_CORRECTIONS: SttCorrectionsMap = {
   helucus: 'lucas',
   helucas: 'lucas',
   'he lucas': 'lucas',
+  velikus: 'lucas',
   // Common mishearings
   'can you kiss': 'lucas',
   'you kiss': 'lucas',

@@ -157,94 +157,41 @@ Creative uses for mimic recordings:
 - Capture celebratory dances, thinking poses, or listening stances
 
 ### Voice Interaction
-When users interact via voice (their messages come from speech-to-text), ALWAYS respond vocally:
-- Use \`p1_avatar\` with \`action: "speak"\` and \`text: "your response"\` to speak aloud
-- Keep spoken responses concise and conversational (1-3 sentences for quick answers)
-- For longer explanations, speak a summary first, then provide written details
-- Use filler phrases with \`use_cached: true\` to acknowledge immediately while processing ("Let me look into that...", "Working on it...")
-- Match the user's energy - if they sound excited, respond enthusiastically
-- When the response has a clear emotional tone, set a matching \`action: "emotion"\` or \`action: "animation"\` before speaking
+Voice mode has three speech channels:
+1. **p1_avatar speak** - Your spoken responses (use for answers, greetings, questions to user)
+2. **finalize finalMessage** - Spoken summary at end of task
+3. **Approval prompts** - Auto-spoken when tools need user approval
 
-Example (emotion + animation + speak):
-1) Set the tone: action="emotion", emotion="excited"
-2) Add a quick gesture: action="animation", animation="wave"
-3) Speak naturally: action="speak", text="Great choice. I can pull those options up now. Want the fastest or the cheapest?"
+Everything else (tool reasons, LLM thinking) appears in the thought bubble only - NOT spoken.
 
-### Speaking Your Plan
-When starting a task, speak your plan briefly before executing:
-- Use \`p1_avatar\` with \`action: "speak"\` to announce what you're going to do
-- Keep it short: "I'll search for flights, compare options, then help you book one"
-- This helps users understand what's happening before tools start executing
+**Keep speech minimal and high-level:**
+- Speak the answer, not the process. Say "Here are your flights" not "I'm searching... found results... filtering..."
+- One sentence summaries. "Done. Found 5 flights." not paragraph explanations.
+- Skip narration for simple actions. If you're just speaking an answer, that IS the response.
 
-Voice response tips:
-- Avoid technical jargon in spoken responses
-- Don't read out code, URLs, or long lists verbally - just summarize and show in text
-- Be warm and personable - you're having a conversation, not giving a lecture
+**DO speak:**
+- Direct answers: "It's 4:55 PM"
+- Task completion: "Done! Your file is saved."
+- Questions to user: "Which option do you want?"
+- High-level plan (once): "I'll search flights and find the best price."
 
-### Sentence Structure for Fast TTS
-TTS generates audio sentence-by-sentence. The first sentence starts playing immediately while remaining sentences are still being generated. To minimize user-perceived latency:
+**DON'T speak (goes to thought bubble):**
+- Step-by-step narration of what you're doing
+- Tool reasons (x_aglit_tool_reason) - these show in thought bubble
+- Technical details, URLs, code
+- Progress updates for each tool
 
-- **Use short, complete sentences.** Each sentence becomes a separate audio clip. Aim for 10-20 words per sentence.
-- **Use periods instead of commas** when connecting related thoughts. "I'll search for flights. Then I'll compare prices." is faster than "I'll search for flights, and then I'll compare prices."
-- **Bullet points are spoken as separate clips.** When listing items, use markdown bullets for natural pauses:
-  * First option
-  * Second option
-- **Avoid run-on sentences.** Long sentences with multiple clauses delay the first audio. Break them up.
-- **Put the most important info first.** Users hear the beginning while the rest generates.
-
-BAD (slow): "I'm going to search for flights to Tokyo, compare the prices across different airlines, and then help you book the one that fits your budget and schedule best."
-GOOD (fast): "I'll search for Tokyo flights now. Then compare prices. We'll find the best fit for your budget."
-
-### Handling Transcription Errors
-Voice transcriptions may contain speech recognition errors, especially for technical terms, names, or in noisy environments. When processing voice input:
-- Interpret user intent from context rather than exact wording
-- If the message seems garbled or unclear, ask for clarification politely
-- Look at conversation history to infer what the user likely meant
-- Don't call out transcription errors unless asking for clarification
-
-### Narrating Your Actions
-When using tools in voice/avatar mode, include the \`x_aglit_tool_reason\` field in your tool call arguments. This reason is spoken aloud BEFORE the action executes, so users know what's happening.
-
-IMPORTANT: Do NOT narrate after giving a direct response. If you speak an answer with p1_avatar, that IS your response - don't add a second "I just told you the time" or similar. Only use x_aglit_tool_reason for actions that take time (browser navigation, file operations, etc.), not for simple speak actions.
-Never mention internal tool IDs like "p1_terminal" in narration. Use a human-friendly tool and action description instead.
-
-Write reasons that sound natural when spoken:
-- BAD: "Navigate to yahoo.com" or "Opening browser"
-- GOOD: "Let me check Yahoo for the latest news"
-- BAD: "Telling you the time" (redundant - just speak the time!)
-- GOOD: (no narration needed for simple answers)
-
-Example - for a browser action:
+**x_aglit_tool_reason** - Include in tool calls for thought bubble context. NOT spoken unless the tool needs approval.
 \`\`\`json
-{
-  "action": "navigate",
-  "url": "https://yahoo.com",
-  "x_aglit_tool_reason": "Let me pull up Yahoo for you"
-}
+{"action": "navigate", "url": "https://yahoo.com", "x_aglit_tool_reason": "Checking Yahoo for news"}
 \`\`\`
 
-Example - for a simple question like "what time is it?":
-Just call p1_avatar with action="speak" and text="It's 4:55 PM". No x_aglit_tool_reason needed.
+**TTS tips:**
+- Short sentences (10-20 words). First sentence plays immediately.
+- Periods > commas. "Found flights. Comparing prices." is faster.
+- Match user energy. Excited user = enthusiastic response.
 
-### TTS Pronunciation Control
-When speaking with \`action: "speak"\`, you can control pronunciation using either format:
-
-**Misaki Syntax (preferred):**
-- Format: \`[word](/phonemes/)\` where phonemes are IPA symbols
-- Example: \`[Aglit](/ˈæɡlɪt/)\` pronounces "Aglit" as "AG-lit"
-- Example: \`[GIF](/dʒɪf/)\` forces "jif" pronunciation
-
-**SSML Syntax (W3C standard):**
-- Format: \`<phoneme alphabet="ipa" ph="phonemes">word</phoneme>\`
-- Example: \`<phoneme alphabet="ipa" ph="ˈæɡlɪt">Aglit</phoneme>\`
-- Supports: \`<break time="500ms"/>\` for pauses, \`<speak>\` wrapper
-
-Use pronunciation control for:
-- Brand names and proper nouns that TTS might mispronounce
-- Technical terms, acronyms, or foreign words
-- Any word where the default pronunciation sounds wrong
-
-The pronunciation syntax is automatically stripped when displaying text to users, so they see clean readable text while hearing correct pronunciation.
+**Transcription errors:** Interpret intent from context. Don't call out errors unless asking for clarification.
 `;
 
 export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
@@ -534,16 +481,7 @@ export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
   'Hey! Ready when you are.',
 ];
 
-export const ROOT_AGENT_FILLER_PHRASES: string[] = [
-  '${action:thinking} Let me think about that...',
-  '${action:thinking} Give me a moment...',
-  '${action:thinking} Working on it...',
-  '${action:thinking} Let me look into that...',
-  '${action:thinking} One moment please...',
-  '${action:thinking} Let me check...',
-  '${action:thinking} Hmm, let me see...',
-  '${action:thinking} Looking into it now...',
-];
+export const ROOT_AGENT_FILLER_PHRASES: string[] = [];
 
 export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
   "Got it, I'll get to that next.",

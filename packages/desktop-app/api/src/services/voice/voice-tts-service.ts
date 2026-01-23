@@ -659,6 +659,7 @@ class VoiceTTSService {
 
   /**
    * Get filler phrases for an agent.
+   * Returns empty array if agent has no filler phrases configured.
    */
   async getFillerPhrases(agentId: string): Promise<string[]> {
     try {
@@ -666,20 +667,23 @@ class VoiceTTSService {
         getAgent: (id: string) => Promise<{ fillerPhrases?: string[] } | null>;
       };
       const agent = await AgentManagementService.getAgent(agentId);
-      if (agent?.fillerPhrases && agent.fillerPhrases.length > 0) {
-        return agent.fillerPhrases;
-      }
+      return agent?.fillerPhrases ?? [];
     } catch (error) {
       ttsLog(`⚠️ [TTS] Failed to get agent filler phrases: ${error}`);
     }
-    return ROOT_AGENT_FILLER_PHRASES;
+    return [];
   }
 
   /**
    * Speak a random filler phrase.
+   * Does nothing if agent has no filler phrases configured.
    */
   async speakFiller(chatSessionId: string, agentId: string, config: TTSConfig): Promise<void> {
     const phrases = await this.getFillerPhrases(agentId);
+    if (phrases.length === 0) {
+      ttsLog(`🗣️ [TTS] No filler phrases configured, skipping`);
+      return;
+    }
     const filler = phrases[Math.floor(Math.random() * phrases.length)];
     ttsLog(`🗣️ [TTS] Speaking filler: "${filler}"`);
     return this.queueSpeech(chatSessionId, filler, config);

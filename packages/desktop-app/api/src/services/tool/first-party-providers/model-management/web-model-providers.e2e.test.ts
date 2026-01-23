@@ -102,6 +102,7 @@ const startMcpServer = async (
 const startToolProxyMcpServer = async (params: {
   harness: TestHarness;
   agentId: string;
+  toolCalls?: string[];
 }): Promise<{ server: HttpServer; url: string }> => {
   const app = express();
   app.use(express.json());
@@ -128,11 +129,31 @@ const startToolProxyMcpServer = async (params: {
               required: ['action', 'x_aglit_tool_reason'],
             },
           },
+          {
+            name: 'p1_browser',
+            description: 'Browser automation (internal for web model provider).',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                action: { type: 'string' },
+                windowId: { type: 'string' },
+                code: { type: 'string' },
+                browserType: { type: 'string' },
+                url: { type: 'string' },
+                browserProfileId: { type: 'string' },
+                x_aglit_tool_reason: { type: 'string' },
+              },
+              required: ['action', 'x_aglit_tool_reason'],
+            },
+          },
         ],
       }));
 
       mcpServerInstance.setRequestHandler(CallToolRequestSchema, async request => {
         const toolName = request.params?.name ?? 'unknown';
+        if (params.toolCalls) {
+          params.toolCalls.push(toolName);
+        }
         const args = (request.params?.arguments ?? {}) as Record<string, unknown>;
 
         if (toolName === 'p1_system') {
@@ -161,6 +182,28 @@ const startToolProxyMcpServer = async (params: {
           const result = await params.harness.executeCustomTool('p1_custom', args, params.agentId, {
             timeout: 120000,
           });
+          const text =
+            typeof result.response === 'string' && result.response.length > 0
+              ? result.response
+              : JSON.stringify(result.rawResult ?? result);
+          return {
+            content: [
+              {
+                type: 'text',
+                text,
+              },
+            ],
+            isError: !result.success,
+          };
+        }
+
+        if (toolName === 'p1_browser') {
+          const result = await params.harness.executeTool(
+            'p1_browser',
+            args as any,
+            params.agentId,
+            { timeout: 120000 }
+          );
           const text =
             typeof result.response === 'string' && result.response.length > 0
               ? result.response
@@ -307,6 +350,12 @@ describe('Web Model Providers SPI', () => {
   const providerId = `web-model-provider-${Date.now()}`;
   const modelId = `web-model-model-${Date.now()}`;
   const expectedFinalText = 'Web model SPI test complete.';
+
+  const resetProxyServer = async () => {
+    if (!mcpProxyServer) return;
+    await new Promise<void>(resolve => mcpProxyServer?.close(() => resolve()));
+    mcpProxyServer = null;
+  };
 
   beforeAll(async () => {
     jest.setTimeout(TEST_TIMEOUT_MS);
@@ -523,6 +572,7 @@ describe('Web Model Providers SPI', () => {
       let mcpUrl = process.env.WEB_MODEL_MCP_URL;
       let mcpTransport = process.env.WEB_MODEL_MCP_TRANSPORT || 'sse';
       if (!mcpUrl) {
+        await resetProxyServer();
         const proxy = await startToolProxyMcpServer({ harness, agentId: testAgentId });
         mcpProxyServer = proxy.server;
         mcpUrl = proxy.url;
@@ -566,6 +616,94 @@ describe('Web Model Providers SPI', () => {
       });
 
       expect(result.thoughts.some(text => text.includes(expectedFinalText))).toBe(true);
+    },
+    REAL_TIMEOUT_MS
+  );
+
+  itReal(
+    'invokes Grok web model for top news of today',
+    async () => {
+      if (!serverAvailable || !tsxAvailable || !testAgentId) return;
+
+      const projectRoot = process.cwd();
+      const tsxCommand = getTsxCommand(projectRoot);
+      if (!fs.existsSync(tsxCommand)) {
+        console.log(`⚠️ tsx not found at ${tsxCommand} - skipping`);
+        return;
+      }
+      const providerScript = path.join(
+        projectRoot,
+        'packages',
+        'web-model-providers',
+        'src',
+        'stdio.ts'
+      );
+
+      const serverPort = process.env.SERVER_PORT || process.env.PORT || '49217';
+      const toolCalls: string[] = [];
+      let mcpUrl = process.env.WEB_MODEL_MCP_URL;
+      let mcpTransport = process.env.WEB_MODEL_MCP_TRANSPORT || 'sse';
+      if (!mcpUrl) {
+        await resetProxyServer();
+        const proxy = await startToolProxyMcpServer({
+          harness,
+          agentId: testAgentId,
+          toolCalls,
+        });
+        mcpProxyServer = proxy.server;
+        mcpUrl = proxy.url;
+        mcpTransport = 'streamable_http';
+      }
+
+      const headlineScript =
+        '(() => {' +
+        'const anchors = Array.from(document.querySelectorAll(\"article h3 a, h3 a\"));' +
+        'const titles = anchors.map(a => (a.textContent || \"\").trim()).filter(Boolean);' +
+        'return titles.slice(0, 3);' +
+        '})()';
+
+      const prompt =
+        process.env.WEB_MODEL_PROMPT_TOP_NEWS ||
+        [
+          'Respond only with JSON.',
+          'You MUST call the p1_browser tool to open news.google.com and read headlines.',
+          'Use one tool_calls array with two entries:',
+          '1) p1_browser navigate to https://news.google.com',
+          `2) p1_browser execute_javascript with code: ${headlineScript}`,
+          'Include x_aglit_tool_reason in each tool call.',
+          'Then respond with {"final":"Top news of today: <3 bullet points>"} using the tool result.',
+        ].join(' ');
+      const expectedFinalText = 'Top news of today:';
+      const browserProfileId = process.env.WEB_MODEL_BROWSER_PROFILE_ID;
+
+      const request = {
+        agentId: testAgentId,
+        sessionId: `web-model-live-news-${Date.now()}`,
+        providerId,
+        modelId,
+        prompt,
+        ...(browserProfileId ? { browserProfileId } : {}),
+        mcp: {
+          transport: mcpTransport,
+          url: mcpUrl,
+        },
+      };
+
+      const result = await invokeProviderStdio({
+        command: tsxCommand,
+        args: [providerScript, '--provider', REAL_PROVIDER],
+        env: {
+          WEB_MODEL_MAX_TURNS: '3',
+          WEB_MODEL_RESPONSE_TIMEOUT_MS: '120000',
+          ...(browserProfileId ? { WEB_MODEL_BROWSER_PROFILE_ID: browserProfileId } : {}),
+        },
+        request,
+        expectedFinalText,
+        timeoutMs: REAL_TIMEOUT_MS,
+      });
+
+      expect(result.thoughts.some(text => text.includes(expectedFinalText))).toBe(true);
+      expect(toolCalls).toContain('p1_browser');
     },
     REAL_TIMEOUT_MS
   );

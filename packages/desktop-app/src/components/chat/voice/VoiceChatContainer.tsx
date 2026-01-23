@@ -480,6 +480,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const compact = storeState.isCompact;
   const triggerGreeting = storeState.greetingTrigger;
 
+  // Reasoning text for thought bubble (from Codex/Claude reasoning tokens)
+  const reasoningText = storeState.reasoningText;
+
   // Translation hook - unused now but keeping import for future i18n
   void useTypedTranslation;
   // Unique mount ID for this component instance - used to track intro across lazy session upgrades
@@ -1529,9 +1532,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           onAnimationComplete={wrappedOnAnimationComplete}
         />
 
-        {/* Thought bubble - shows during tool execution as visual indicator */}
-        {isAnyToolActive && (
-          <ThoughtBubble text="..." position="top-left" isVisible={isAnyToolActive} />
+        {/* Thought bubble - shows reasoning text from LLM or "..." during tool execution */}
+        {(reasoningText || isAnyToolActive) && (
+          <ThoughtBubble
+            text={reasoningText || '...'}
+            position="top-left"
+            isVisible={Boolean(reasoningText || isAnyToolActive)}
+          />
         )}
 
         {/* Live streams moved to ChatDialog for consistent overlay across voice/text modes */}

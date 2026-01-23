@@ -593,19 +593,8 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
 
-    // Re-seed prewarm pool after service reloads (service singletons reset)
-    try {
-      const { prewarmAgentSessions } = require('./src/services/chat/prewarm-session-service');
-      prewarmAgentSessions({
-        agentManagementService: cachedServices.agentManagementService,
-        storageManager: cachedServices.storageManager,
-      }).catch((error: any) => {
-        console.warn('[HMR] Prewarm sessions failed:', error);
-      });
-    } catch (error) {
-      console.warn('[HMR] Failed to start prewarm sessions:', error);
-    }
-    // Prewarm only runs on initial server startup
+    // Skip prewarm on HMR reloads - only run on initial server startup
+    // (prewarm creates new Gemini sessions which burns API quota)
 
     const duration = Date.now() - startTime;
     console.log(`[HMR] ✅ Services reloaded in ${duration}ms`);
@@ -669,18 +658,8 @@ async function reloadPublishedAgents(changedFiles: string[]): Promise<boolean> {
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
 
-    // Re-seed prewarm pool after published-agent reloads (service singletons reset)
-    try {
-      const { prewarmAgentSessions } = require('./src/services/chat/prewarm-session-service');
-      prewarmAgentSessions({
-        agentManagementService: cachedServices.agentManagementService,
-        storageManager: cachedServices.storageManager,
-      }).catch((error: any) => {
-        console.warn('[HMR] Prewarm sessions failed:', error);
-      });
-    } catch (error) {
-      console.warn('[HMR] Failed to start prewarm sessions:', error);
-    }
+    // Skip prewarm on HMR reloads - only run on initial server startup
+    // (prewarm creates new Gemini sessions which burns API quota)
 
     const duration = Date.now() - startTime;
     console.log(`[HMR] ✅ Published agents reloaded in ${duration}ms`);

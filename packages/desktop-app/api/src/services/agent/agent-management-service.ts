@@ -2771,6 +2771,14 @@ export class AgentManagementService {
           requestedAt: new Date().toISOString(),
           status: 'pending',
           message: normalizedToolReason ?? undefined,
+          approvalRequest:
+            typeof args.x_aglit_ai_approval_request === 'string'
+              ? args.x_aglit_ai_approval_request.trim() || undefined
+              : undefined,
+          postApprovalMessage:
+            typeof args.x_aglit_ai_post_approval_message === 'string'
+              ? args.x_aglit_ai_post_approval_message.trim() || undefined
+              : undefined,
           ...streamIdentityHints,
         };
 
@@ -3246,10 +3254,11 @@ export class AgentManagementService {
         resultWithExecutionId,
         normalizedToolReason
       );
+      const resultWithAutopilot = this.addAutopilotToResult(resultWithReason, sessionAutoApprove);
       const response: JSONRPCResponse = {
         jsonrpc: '2.0',
         id: req.body.id || null,
-        result: resultWithReason,
+        result: resultWithAutopilot,
       };
 
       res.json(response);
@@ -3834,6 +3843,19 @@ export class AgentManagementService {
       return { ...result, _meta: metaRecord };
     }
     metaRecord['toolReason'] = normalizedReason;
+    return { ...result, _meta: metaRecord };
+  }
+
+  /**
+   * Add x_aglit_ai_autopilot flag to tool result metadata.
+   * This informs the LLM that autopilot mode is active, so it can skip approval messages.
+   */
+  private addAutopilotToResult(result: CallToolResult, isAutopilot: boolean): CallToolResult {
+    const metaRecord =
+      result._meta && typeof result._meta === 'object'
+        ? ({ ...(result._meta as Record<string, unknown>) } as Record<string, unknown>)
+        : ({} as Record<string, unknown>);
+    metaRecord['x_aglit_ai_autopilot'] = isAutopilot;
     return { ...result, _meta: metaRecord };
   }
 

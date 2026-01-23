@@ -507,6 +507,10 @@ export function WakeWordSummonListener() {
 
     // Subscribe this component as a "summon listener" - not a full agent session
     // Wake words are aggregated from all agents
+    console.log('[WakeWordSummon] Creating subscription with wake words:', {
+      count: wakeWords.length,
+      sample: wakeWords.slice(0, 5),
+    });
     const unsubscribe = subscribeRef.current({
       agentId: 'wake-word-summon-listener',
       sessionId: 'wake-word-summon-listener',
@@ -514,6 +518,10 @@ export function WakeWordSummonListener() {
       serverLoop: false, // Don't process - just detect and summon
       onEvent: (event: VoiceEvent) => {
         if (event.type === 'wake_word_detected') {
+          console.log('[WakeWordSummon] Received wake_word_detected event:', {
+            wakeWord: event.wakeWord,
+            text: event.text?.slice(0, 50),
+          });
           void handleWakeWordDetected(event.wakeWord, event.text);
         } else if (event.type === 'wake_word_listening' && debugEnabled) {
           console.log('[WakeWordSummon] Listening for wake words:', event.wakeWords);

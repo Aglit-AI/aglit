@@ -273,10 +273,41 @@ const normalizeAgentForRemoteChat = (agent: ApiAgent | null | undefined): ApiAge
 export function RemoteChatPage() {
   const { t } = useTypedTranslation();
 
-  // Set chat mode based on the scope from the proxy (falls back to 'public' for local dev)
-  if (typeof window !== 'undefined' && !(window as any).__CHAT_MODE__) {
-    (window as any).__CHAT_MODE__ = 'public';
-  }
+  const resolveChatMode = (): 'user' | 'public' => {
+    if (typeof window === 'undefined') {
+      return 'public';
+    }
+
+    const explicitMode = (window as any).__CHAT_MODE__;
+    if (explicitMode === 'user' || explicitMode === 'public' || explicitMode === 'two-factor') {
+      return explicitMode === 'two-factor' ? 'user' : explicitMode;
+    }
+
+    const scope = (window as any).__REMOTE_CHAT_SCOPE__;
+    if (scope === 'user' || scope === 'public') {
+      return scope;
+    }
+
+    const apiBasePath = (window as any).__REMOTE_CHAT_API_BASE_PATH__ as string | undefined;
+    if (typeof apiBasePath === 'string') {
+      if (apiBasePath.includes('/remote-access/user')) {
+        return 'user';
+      }
+      if (apiBasePath.includes('/remote-access/public')) {
+        return 'public';
+      }
+    }
+
+    const path = window.location?.pathname ?? '';
+    if (path.includes('/remote-access/user')) {
+      return 'user';
+    }
+    if (path.includes('/remote-access/public')) {
+      return 'public';
+    }
+
+    return 'public';
+  };
   const [agent, setAgent] = useState<ApiAgent | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -443,8 +474,11 @@ export function RemoteChatPage() {
     }
     // Remote chat should always bypass agent list loading and other desktop-only behaviors
     // Only set if not already set by the proxy (which sets the correct scope)
+    const resolvedMode = resolveChatMode();
     if (!(window as any).__CHAT_MODE__) {
-      (window as any).__CHAT_MODE__ = 'public';
+      (window as any).__CHAT_MODE__ = resolvedMode;
+    } else if ((window as any).__CHAT_MODE__ === 'public' && resolvedMode === 'user') {
+      (window as any).__CHAT_MODE__ = 'user';
     }
     return () => {
       delete (window as any).__CHAT_MODE__;

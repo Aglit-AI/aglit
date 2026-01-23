@@ -368,6 +368,11 @@ export class VoiceIntentHandler {
   ): Promise<VoiceIntentResult> {
     const action = result.intent as 'approve' | 'reject' | 'approve_all';
 
+    // Get pending entry for LLM-generated messages (before approval changes it)
+    const pendingEntries = this.getPendingApprovals(chatSessionId);
+    const pendingEntry =
+      pendingEntries.length > 0 ? pendingEntries[pendingEntries.length - 1] : undefined;
+
     // Build input based on action type (discriminated union requires specific typing)
     type ApprovalsInput =
       | { action: 'approve'; sessionId?: string; reason?: string }
@@ -403,14 +408,16 @@ export class VoiceIntentHandler {
       handled: true,
       result: toolResult,
       spokenResponse: success
-        ? this.getApprovalSpokenResponse(action, responseText)
+        ? this.getApprovalSpokenResponse(action, responseText, pendingEntry)
         : responseText || `Failed to ${action}.`,
     };
   }
 
-  private getApprovalSpokenResponse(action: string, _responseText: string): string {
-    const responseText = _responseText?.trim();
-    const condensedResponse = responseText ? responseText.replace(/\s+/g, ' ').trim() : '';
+  private getApprovalSpokenResponse(
+    action: string,
+    _responseText: string,
+    pendingEntry?: PendingApprovalEntry
+  ): string {
     const actionPrefix =
       action === 'approve' || action === 'approve_all'
         ? '${action:head_nod_yes}'
@@ -418,55 +425,21 @@ export class VoiceIntentHandler {
           ? '${action:shake_head_no}'
           : '';
     const withPrefix = (message: string) => (actionPrefix ? `${actionPrefix} ${message}` : message);
-    const allowToolResponse =
-      condensedResponse.length > 0 &&
-      condensedResponse.length <= 120 &&
-      action !== 'approve' &&
-      action !== 'approve_all';
-    if (allowToolResponse) {
-      return withPrefix(condensedResponse);
-    }
 
     switch (action) {
       case 'approve':
-        return withPrefix(
-          this.pickRandom([
-            "Thanks for approving. I'll continue.",
-            "Got it, approved. I'll keep going.",
-            'Approved. Thanks. Continuing now.',
-            "All set. I'll proceed.",
-            'Thanks, approved. Carrying on.',
-            'All right, approved. Continuing.',
-            "Approved on my end. I'll proceed.",
-            'Great, approved. Moving ahead.',
-          ])
-        );
+        // Use LLM-generated post-approval message if available
+        if (pendingEntry?.postApprovalMessage) {
+          return withPrefix(pendingEntry.postApprovalMessage);
+        }
+        return withPrefix('Thanks! Proceeding now.');
+
       case 'reject':
-        return withPrefix(
-          this.pickRandom([
-            "Got it. I won't do that.",
-            "Understood. I'll skip that.",
-            "Okay, I'll hold off on that.",
-            "No problem. I won't proceed with that tool.",
-            'Thanks. I will not run that.',
-            'Understood. I will stop that.',
-            'Okay, I will not do that.',
-            "Got it. I'll leave that as is.",
-          ])
-        );
+        return withPrefix("Got it. I won't do that.");
+
       case 'approve_all':
-        return withPrefix(
-          this.pickRandom([
-            "Approved all. I'll auto-approve the rest this session.",
-            'All approved. Autopilot is on for this session.',
-            "Approved everything. I'll keep going without asking again this session.",
-            "Approved all pending tools. I'll auto-approve the remainder this session.",
-            'Approved all. I will auto-approve the rest in this session.',
-            'All approved. I will not ask again this session.',
-            'Approved everything. Auto-approvals are on for this session.',
-            "Approved all. I'll keep going without more approvals this session.",
-          ])
-        );
+        return withPrefix('Approved all. Auto-approving the rest this session.');
+
       default:
         return withPrefix('Done.');
     }

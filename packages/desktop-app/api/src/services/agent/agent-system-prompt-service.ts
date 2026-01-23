@@ -93,6 +93,44 @@ function generateFinalizeSchemaGuidance(): string {
   return lines.join('\n');
 }
 
+/**
+ * Format tools requiring approval for system prompt macro
+ * Iterates TOOL_SCHEMAS and lists tools/actions that need manual approval
+ */
+function formatToolsRequiringApprovalForSystemPrompt(): string {
+  const lines: string[] = ['Tools/actions requiring approval:'];
+
+  for (const [toolId, schema] of Object.entries(TOOL_SCHEMAS)) {
+    const autoExecute = schema.isReadOnly;
+
+    // If autoExecute is true, all actions auto-execute - skip this tool
+    if (autoExecute === true) continue;
+
+    // Get all possible actions from the action enum in inputSchema
+    const allActions = schema.inputSchema?.properties?.action?.enum as string[] | undefined;
+
+    // If autoExecute is an array with items, filter to find actions needing approval
+    if (Array.isArray(autoExecute) && autoExecute.length > 0) {
+      if (allActions) {
+        const needsApproval = allActions.filter(a => !autoExecute.includes(a));
+        if (needsApproval.length > 0) {
+          lines.push(`- ${toolId}: ${needsApproval.join(', ')}`);
+        }
+      }
+      continue;
+    }
+
+    // autoExecute is false, undefined, or empty array - all actions require approval
+    if (allActions && allActions.length > 0) {
+      lines.push(`- ${toolId}: all actions (${allActions.join(', ')})`);
+    } else {
+      lines.push(`- ${toolId}: all actions`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
 const ASSET_TYPE_LABELS: Record<AgentAsset['type'], string> = {
   file: 'File',
   url: 'URL',
@@ -532,6 +570,15 @@ export function buildSystemPromptWithAssets(
     basePrompt = basePrompt.replace(/\$\{knowledge:aglitDevHint\}/g, aglitDevHintContent);
   }
 
+  // Substitute ${knowledge:readOnlyToolsAndActions} macro - lists tools requiring approval
+  if (basePrompt && basePrompt.includes('${knowledge:readOnlyToolsAndActions}')) {
+    const readOnlyToolsContent = formatToolsRequiringApprovalForSystemPrompt();
+    basePrompt = basePrompt.replace(
+      /\$\{knowledge:readOnlyToolsAndActions\}/g,
+      readOnlyToolsContent
+    );
+  }
+
   // Finalize tool is always available for all agents
   const hasEvaluationEnabled = true;
 
@@ -542,8 +589,13 @@ export function buildSystemPromptWithAssets(
   const mcpOnlyInstruction = isRootAgent
     ? 'Use only Aglit MCP tools; be concise; ask only when blocked.'
     : 'Use ONLY Aglit MCP tools (never built-in tools). Be concise. Ask only when blocked.';
-  const toolReasonGuidance =
-    'CRITICAL: Populate x_aglit_tool_reason for each tool use. Use short, natural phrases (e.g., "Opening browser").';
+  const toolReasonGuidance = isRootAgent
+    ? 'For tools requiring approval: x_aglit_tool_reason (short phrase), x_aglit_ai_approval_request (natural ask), x_aglit_ai_post_approval_message (spoken after approval). Skip approval messages when autopilot active.'
+    : `CRITICAL: For tools requiring approval, include:
+- x_aglit_tool_reason: Short phrase (e.g., "Opening browser")
+- x_aglit_ai_approval_request: Natural request (e.g., "I'd like to open Chrome. Is that okay?")
+- x_aglit_ai_post_approval_message: Message spoken after approval (e.g., "Thanks! Opening Chrome now.")
+Vary phrasing naturally. Skip approval messages when x_aglit_ai_autopilot is true in tool response.`;
   const appToolDiscoveryGuidance = isRootAgent
     ? 'App tools appear only when the app is installed.'
     : 'App tools appear only when installed.';

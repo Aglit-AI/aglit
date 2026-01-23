@@ -3728,9 +3728,10 @@ export function useChatDialogController({
           typeof finalMessage === 'string' &&
           finalMessage.trim().length > 0
         ) {
+          const trimmedFinal = finalMessage.trim();
           const finalAssistantMessage: SessionMessage = {
             role: 'assistant',
-            content: finalMessage.trim(),
+            content: trimmedFinal,
             timestamp: new Date(),
             id: crypto.randomUUID(),
             messageType: 'message', // Final answer from finalize tool (not a 'thought')
@@ -3738,6 +3739,30 @@ export function useChatDialogController({
 
           setCurrentSession(prev => {
             if (!prev) return prev;
+
+            // Check for duplicate - skip if same content already exists as recent assistant message
+            const recentMessages = prev.messages.slice(-5);
+            const isDuplicate = recentMessages.some(
+              msg =>
+                msg.role === 'assistant' &&
+                typeof msg.content === 'string' &&
+                msg.content.trim() === trimmedFinal
+            );
+            if (isDuplicate) {
+              // Still update follow-up suggestions even if message is duplicate
+              if (Array.isArray(followUpSuggestions) && followUpSuggestions.length > 0) {
+                return {
+                  ...prev,
+                  lastActivity: new Date(),
+                  followUpSuggestions: followUpSuggestions.filter(
+                    (s): s is string => typeof s === 'string' && s.trim().length > 0
+                  ),
+                  ...(bugReports !== undefined ? { bugs: bugReports } : {}),
+                };
+              }
+              return prev;
+            }
+
             const nextSession: SessionConversation = {
               ...prev,
               messages: [...prev.messages, finalAssistantMessage],

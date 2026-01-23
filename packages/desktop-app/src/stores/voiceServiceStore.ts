@@ -56,19 +56,52 @@ let _isOverlayWindowCached: boolean | null = null;
 /**
  * Lazy detection of overlay window context.
  * Must be called at runtime (e.g., in connect()) not at module initialization.
+ *
+ * Detection order (more reliable first):
+ * 1. __AGLIT_WINDOW_ROLE__ - set synchronously in entry files before React renders
+ * 2. avatarOverlayAPI - set by preload script, may have race condition
  */
 function isInOverlayWindow(): boolean {
   if (_isOverlayWindowCached !== null) {
     return _isOverlayWindowCached;
   }
-  _isOverlayWindowCached =
-    typeof window !== 'undefined' &&
-    Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
 
-  if (_isOverlayWindowCached) {
-    console.log('🎤 [VoiceService] Detected overlay window - will use IPC bridge mode');
+  if (typeof window === 'undefined') {
+    return false;
   }
-  return _isOverlayWindowCached;
+
+  // First check __AGLIT_WINDOW_ROLE__ - this is set synchronously in entry files
+  // (e.g., session-overlay-entry.tsx line 27) BEFORE any React code runs,
+  // making it more reliable than avatarOverlayAPI which depends on preload timing.
+  const role = (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__;
+  if (role === 'session-overlay') {
+    _isOverlayWindowCached = true;
+    console.log(
+      '🎤 [VoiceService] Detected overlay window via WINDOW_ROLE - will use IPC bridge mode'
+    );
+    return true;
+  }
+
+  // Fallback to avatarOverlayAPI check (for backwards compatibility)
+  const hasOverlayAPI = Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI);
+  if (hasOverlayAPI) {
+    _isOverlayWindowCached = true;
+    console.log(
+      '🎤 [VoiceService] Detected overlay window via avatarOverlayAPI - will use IPC bridge mode'
+    );
+    return true;
+  }
+
+  // Only cache false if we're definitely in the main window
+  // (main.tsx sets __AGLIT_WINDOW_ROLE__ = 'main')
+  if (role === 'main') {
+    _isOverlayWindowCached = false;
+    return false;
+  }
+
+  // Unknown role - don't cache, keep checking
+  // This handles the edge case where detection happens before entry file sets the role
+  return false;
 }
 
 function getAvatarOverlayAPI(): AvatarOverlayAPI | null {
@@ -1624,6 +1657,19 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const activeMatches = Boolean(activeSub && matchesWakeWord(activeSub));
           const summonSub = state.subscriptions.get('wake-word-summon-listener');
           const summonMatches = Boolean(summonSub && matchesWakeWord(summonSub));
+
+          // Debug wake word routing
+          console.log('🎤 [VoiceService] Wake word routing debug:', {
+            wakeWord,
+            textSnippet: text?.slice(0, 30),
+            subscriptionCount: state.subscriptions.size,
+            subscriptionIds: Array.from(state.subscriptions.keys()),
+            activeAgentId: state.activeAgentId,
+            hasSummonSub: Boolean(summonSub),
+            summonWakeWords: summonSub?.wakeWords?.slice(0, 5),
+            summonMatches,
+            activeMatches,
+          });
 
           // Route wake word to the frontmost (active) chat if it matches.
           if (activeSub && activeMatches) {

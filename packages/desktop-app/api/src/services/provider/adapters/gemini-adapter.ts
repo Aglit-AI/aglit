@@ -1679,6 +1679,7 @@ export class GeminiAdapter implements ProviderAdapter {
       'rate limit',
       'too many requests',
       'exceeded your current quota',
+      'exhausted your capacity',
       'resource has been exhausted',
       'billing has not been enabled',
     ];
