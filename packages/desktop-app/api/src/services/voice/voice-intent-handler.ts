@@ -213,7 +213,7 @@ export class VoiceIntentHandler {
       );
     const isApprove =
       !isApproveAll &&
-      (/\b(approved?|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(lower) ||
+      (/\b(approved?|approval|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(lower) ||
         // Common STT errors: "prove", "the prove", "a prove"
         /\b(a?h?,? ?proved?|the prove|a prove)\b/.test(lower));
     const isReject = /\b(no|nah|nope|stop|cancel|reject|don['']t do (it|that)|avoid)\b/.test(lower);
@@ -854,7 +854,7 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
 
     let remainder = match[1].trim();
     remainder = remainder.replace(/^(do\s+(it|that)|don['’]t\s+do\s+(it|that))\b[\s,.;:-]*/i, '');
-    remainder = remainder.trim();
+    remainder = remainder.replace(/[\s,.;:!?]+$/g, '').trim();
 
     if (!remainder) {
       return undefined;
@@ -883,8 +883,9 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
   private hasExplicitApproveKeyword(transcription: string): boolean {
     const lower = transcription.trim().toLowerCase();
     return (
-      /\b(approve|approved|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(lower) ||
-      /\b(a?h?,? ?proved?|the prove|a prove)\b/.test(lower)
+      /\b(approve|approved|approval|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(
+        lower
+      ) || /\b(a?h?,? ?proved?|the prove|a prove)\b/.test(lower)
     );
   }
 

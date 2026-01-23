@@ -43,6 +43,23 @@ describe('Execute App JS Tool E2E Tests', () => {
       });
       testAgentId = agent.id;
       console.log(`   Created test agent: ${testAgentId}`);
+
+      const probe = await harness.executeTool(
+        'p1_system',
+        { action: 'execute_app_js', code: 'return true;' },
+        testAgentId
+      );
+      const probeMeta = probe.rawResult?._meta ?? {};
+      const probeError = (probeMeta.error || probe.error || probe.response || '').toString();
+      if (
+        probeMeta.agentToolError ||
+        probeError.toLowerCase().includes('electron bridge') ||
+        probeError.toLowerCase().includes('could not connect')
+      ) {
+        console.log('⚠️ Electron bridge unavailable - skipping execute_app_js tests');
+        serverAvailable = false;
+        return;
+      }
     } catch (error: any) {
       console.log(`⚠️ Failed to create test agent: ${error?.message ?? error}`);
     }
@@ -683,7 +700,8 @@ describe('Execute App JS Tool E2E Tests', () => {
           'p1_chat',
           {
             action: 'delete',
-            session_id: createdSessionId,
+            sessionId: createdSessionId,
+            agentId: testAgentId,
           },
           testAgentId
         );

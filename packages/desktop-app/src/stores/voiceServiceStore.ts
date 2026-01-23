@@ -76,6 +76,15 @@ function getAvatarOverlayAPI(): AvatarOverlayAPI | null {
   return (window as { avatarOverlayAPI?: AvatarOverlayAPI }).avatarOverlayAPI ?? null;
 }
 
+function isSecondaryElectronWindow(): boolean {
+  if (typeof window === 'undefined') return false;
+  const role = (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__;
+  if (role && role !== 'main') {
+    return true;
+  }
+  return isInOverlayWindow();
+}
+
 // Main window's electronAPI for forwarding events to overlay
 interface ElectronAvatarModeAPI {
   forwardSessionEvent: (
@@ -370,7 +379,7 @@ function computePcmEnergy(pcmData: Int16Array): number {
   return Math.sqrt(sumSquares / pcmData.length);
 }
 
-async function getWebSocketUrl(): Promise<string> {
+async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<string> {
   const context = chatAPI.getContext();
 
   // Build the WebSocket path based on context
@@ -389,6 +398,9 @@ async function getWebSocketUrl(): Promise<string> {
     const accessToken = getAccessTokenFromCookie();
     if (accessToken) {
       baseUrl.searchParams.set('token', accessToken);
+    }
+    if (options?.e2eEnabled) {
+      baseUrl.searchParams.set('e2e', '1');
     }
     if (context === 'user-remote') {
       const clientInstanceId = getRemoteSessionClientId();
@@ -539,6 +551,11 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         return;
       }
 
+      if (isSecondaryElectronWindow()) {
+        console.log('🎤 [VoiceService] Skipping WebSocket connect - not in main window context');
+        return;
+      }
+
       // ─── WebSocket Mode (Main Window) ───────────────────────────────────────
       if (state._ws?.readyState === WebSocket.OPEN) {
         console.log('🎤 [VoiceService] Already connected');
@@ -578,12 +595,32 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       try {
         // Check E2E encryption
         const context = chatAPI.getContext();
+        const isRemoteContext = context === 'user-remote' || context === 'public-remote';
         let e2eEnabled = false;
-        if (context === 'user-remote' || context === 'public-remote') {
+        if (isRemoteContext) {
           e2eEnabled = await isE2EEncryptionReady();
         }
 
-        const wsUrl = await getWebSocketUrl();
+        if (isRemoteContext && !e2eEnabled) {
+          console.warn(
+            '🎤 [VoiceService] Remote voice requires E2E encryption. Device keys not ready.'
+          );
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('remoteSessionAuthRequired', {
+                detail: { source: 'voice-service', reason: 'no_encryption_key' },
+              })
+            );
+          }
+          set({
+            error: 'Voice encryption not ready. Approve the device to enable voice.',
+            connectionState: 'error',
+            _connectionInProgress: false,
+          });
+          return;
+        }
+
+        const wsUrl = await getWebSocketUrl({ e2eEnabled });
         console.log('🎤 [VoiceService] Connecting to:', wsUrl);
 
         const ws = new WebSocket(wsUrl);
@@ -899,6 +936,30 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         await get().connect();
       }
 
+      if (get().connectionState !== 'connected') {
+        const waitStart = Date.now();
+        while (true) {
+          const latestState = get();
+          if (
+            latestState.connectionState === 'connected' &&
+            latestState._ws?.readyState === WebSocket.OPEN
+          ) {
+            break;
+          }
+          if (latestState.connectionState === 'error') {
+            console.error('🎤 [VoiceService] Connection error before capture');
+            set({ _captureInProgress: false });
+            return;
+          }
+          if (Date.now() - waitStart > 5000) {
+            console.error('🎤 [VoiceService] Timed out waiting for WebSocket to open');
+            set({ _captureInProgress: false });
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+      }
+
       const ws = get()._ws;
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         console.error('🎤 [VoiceService] WebSocket not connected');
@@ -1197,9 +1258,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       // If a server-loop subscription comes in before setActiveAgent, make it active
       const currentState = get();
-      const activeSub = currentState.activeAgentId
-        ? newSubs.get(currentState.activeAgentId)
-        : null;
+      const activeSub = currentState.activeAgentId ? newSubs.get(currentState.activeAgentId) : null;
       if (subscription.serverLoop && (!activeSub || !activeSub.serverLoop)) {
         set({ activeAgentId: subscription.agentId, activeSessionId: subscription.sessionId });
       }
@@ -1584,8 +1643,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const fallbackSub =
             Array.from(state.subscriptions.values()).find(
               sub => sub.serverLoop && matchesWakeWord(sub)
-            ) ??
-            Array.from(state.subscriptions.values()).find(sub => matchesWakeWord(sub));
+            ) ?? Array.from(state.subscriptions.values()).find(sub => matchesWakeWord(sub));
 
           if (fallbackSub) {
             console.log('🎤 [VoiceService] Routing wake word to fallback subscription:', {

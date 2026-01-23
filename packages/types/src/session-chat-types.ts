@@ -472,7 +472,7 @@ export type ToolExecutionStatus = 'pending' | 'executing' | 'completed' | 'error
  * Context for tool execution state tracking
  */
 export interface ToolExecutionContext {
-  /** Canonical tool identifier (e.g., p1_browser_session) */
+  /** Canonical tool identifier (e.g., p1_browser) */
   resolvedToolId?: string;
   /** Current execution status */
   status: ToolExecutionStatus;

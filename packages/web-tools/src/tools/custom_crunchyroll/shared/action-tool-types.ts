@@ -637,6 +637,8 @@ export interface GrokToolInput {
   openFirst?: boolean;
   /** Reuse an existing browser window ID. */
   windowId?: string;
+  /** Managed browser profile ID to use for the session. */
+  browserProfileId?: string;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */

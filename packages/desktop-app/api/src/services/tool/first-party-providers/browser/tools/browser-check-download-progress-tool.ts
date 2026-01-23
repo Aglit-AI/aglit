@@ -58,7 +58,7 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `❌ Download with stream ID "${streamId}" not found. Make sure you're using the stream ID returned by p1_browser_action with operation "download_file".`,
+              text: `❌ Download with stream ID "${streamId}" not found. Make sure you're using the stream ID returned by p1_browser with action "download_file".`,
             },
           ],
           isError: true,

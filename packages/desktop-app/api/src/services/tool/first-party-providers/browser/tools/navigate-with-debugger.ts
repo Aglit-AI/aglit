@@ -231,8 +231,8 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
         `Pause on exceptions: ${pauseOnExceptions}`,
         '',
         'Available commands:',
-        '• p1_browser_action (operation: view_logs) - View console output',
-        '• p1_browser_action (operation: execute_javascript) - Evaluate expression',
+        '• p1_browser (action: view_logs) - View console output',
+        '• p1_browser (action: execute_javascript) - Evaluate expression',
         '',
         '⚠️ Note: This is a sandboxed profile without your cookies/logins.',
       ];

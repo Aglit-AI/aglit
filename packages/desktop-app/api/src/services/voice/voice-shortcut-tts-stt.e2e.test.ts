@@ -259,7 +259,15 @@ async function main() {
   process.exit(results.some(r => !r.passed) ? 1 : 0);
 }
 
-main().catch(async error => {
-  console.error('Fatal error:', error);
-  process.exit(1);
-});
+const IS_JEST = process.env.JEST_WORKER_ID !== undefined;
+
+if (IS_JEST) {
+  describe('Voice shortcut E2E (manual)', () => {
+    it.skip('skipped under Jest', () => {});
+  });
+} else {
+  main().catch(async error => {
+    console.error('Fatal error:', error);
+    process.exit(1);
+  });
+}

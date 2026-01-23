@@ -14,7 +14,7 @@ import {
   BrowserProviderPageInfo,
   BrowserProviderScreenshotOptions,
   BrowserProviderScreenshotResult,
-  selectBrowserProvider
+  selectBrowserProvider,
 } from './browser-provider-interface';
 import { DesktopAutomationBrowserProvider } from './desktop-automation-browser-provider';
 import {
@@ -24,7 +24,7 @@ import {
   BrowserSessionPathDetails,
   BrowserToolMetadata,
   ConsoleLogEntry,
-  PlaywrightBrowserProvider
+  PlaywrightBrowserProvider,
 } from './playwright-browser-provider';
 import { ensureFinalExpressionReturns } from './javascript-expression-utils';
 
@@ -32,6 +32,7 @@ interface DesktopSessionRecord {
   agentId: string;
   sessionId: string;
   windowId: string;
+  browserProfileId?: string;
 }
 
 type BrowserRuntimeVariant = 'playwright' | 'desktop';
@@ -106,7 +107,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return this.findDesktopSession(sessionId, agentId, windowId) !== null;
   }
 
-  private trackDesktopSession(sessionId: string, agentId: string, windowId: string): void {
+  private trackDesktopSession(
+    sessionId: string,
+    agentId: string,
+    windowId: string,
+    browserProfileId?: string
+  ): void {
     if (!agentId) {
       throw new Error('Agent ID is required for desktop automation sessions');
     }
@@ -120,6 +126,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       agentId,
       sessionId,
       windowId: canonicalWindowId,
+      browserProfileId,
     });
     this.desktopSessionsByWindowId.set(canonicalWindowId, sessionId);
   }
@@ -140,9 +147,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     );
   }
 
-  private async resolveDesktopPreferenceFromProfile(
-    profileId?: string
-  ): Promise<boolean | null> {
+  private async resolveDesktopPreferenceFromProfile(profileId?: string): Promise<boolean | null> {
     if (!profileId) {
       return null;
     }
@@ -153,8 +158,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         return null;
       }
       const allowedOrigins = profile.settings?.securitySettings?.allowedOrigins;
-      const hasSandboxRestrictions =
-        Array.isArray(allowedOrigins) && allowedOrigins.length > 0;
+      const hasSandboxRestrictions = Array.isArray(allowedOrigins) && allowedOrigins.length > 0;
       return hasSandboxRestrictions ? false : true;
     } catch {
       return null;
@@ -174,13 +178,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const allowedOrigins = options?.allowedOrigins;
-    const hasSandboxRestrictions =
-      Array.isArray(allowedOrigins) && allowedOrigins.length > 0;
-    return selectBrowserProvider({
-      profileId: options?.browserProfileId,
-      isSandboxed: hasSandboxRestrictions,
-      platform: process.platform,
-    }) === 'osa';
+    const hasSandboxRestrictions = Array.isArray(allowedOrigins) && allowedOrigins.length > 0;
+    return (
+      selectBrowserProvider({
+        profileId: options?.browserProfileId,
+        isSandboxed: hasSandboxRestrictions,
+        platform: process.platform,
+      }) === 'osa'
+    );
   }
 
   async navigateToUrl(
@@ -227,7 +232,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return result;
     }
 
-    this.trackDesktopSession(sessionId, agentId, rawWindowId);
+    this.trackDesktopSession(sessionId, agentId, rawWindowId, browserProfileId);
     const sessionPath = this.ensureDesktopSessionPath(sessionId, agentId, rawWindowId);
 
     // Register desktop session with browser profile history (same as Playwright sessions)
@@ -592,7 +597,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     // First check Playwright sessions
     const playwrightSession = this.getSessionByWindowIdentifier(windowId);
     if (playwrightSession) {
-      await this.closeSession(playwrightSession.sessionId, playwrightSession.agentId, playwrightSession.windowId);
+      await this.closeSession(
+        playwrightSession.sessionId,
+        playwrightSession.agentId,
+        playwrightSession.windowId
+      );
       return true;
     }
 
@@ -604,27 +613,60 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return true;
     }
 
+    const fallbackClosed = await this.desktopProvider.closeWindowById(windowId);
+    if (fallbackClosed) {
+      return true;
+    }
+
     return false;
   }
 
   /**
    * Get all active browser windows for a security profile (for close all)
    */
-  getActiveWindowsForSecurityProfile(browserProfileId: string): Array<{ sessionId: string; agentId: string; windowId: string }> {
+  getActiveWindowsForSecurityProfile(
+    browserProfileId: string
+  ): Array<{ sessionId: string; agentId: string; windowId: string }> {
     const sessions = this.listSessions();
-    return sessions
+    const windows = sessions
       .filter(s => s.browserProfileId === browserProfileId)
       .map(s => ({ sessionId: s.sessionId, agentId: s.agentId, windowId: s.windowId }));
+
+    for (const record of this.desktopSessions.values()) {
+      if (record.browserProfileId === browserProfileId) {
+        windows.push({
+          sessionId: record.sessionId,
+          agentId: record.agentId,
+          windowId: record.windowId,
+        });
+      }
+    }
+
+    return windows;
   }
 
   /**
    * Get all active browser windows for a chat session (for close resources)
    */
-  getActiveWindowsForChatSession(chatSessionId: string): Array<{ sessionId: string; agentId: string; windowId: string }> {
+  getActiveWindowsForChatSession(
+    chatSessionId: string
+  ): Array<{ sessionId: string; agentId: string; windowId: string }> {
     const sessions = this.listSessions();
-    return sessions
+    const windows = sessions
       .filter(s => s.sessionId === chatSessionId)
       .map(s => ({ sessionId: s.sessionId, agentId: s.agentId, windowId: s.windowId }));
+
+    for (const record of this.desktopSessions.values()) {
+      if (record.sessionId === chatSessionId) {
+        windows.push({
+          sessionId: record.sessionId,
+          agentId: record.agentId,
+          windowId: record.windowId,
+        });
+      }
+    }
+
+    return windows;
   }
 
   hasSession(sessionId: string): boolean {
@@ -1014,7 +1056,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 }
 
 export type {
-  BrowserConsoleLogSnapshot, BrowserSecurityOptions,
-  BrowserToolMetadata, ElectronLogEntry
+  BrowserConsoleLogSnapshot,
+  BrowserSecurityOptions,
+  BrowserToolMetadata,
+  ElectronLogEntry,
 } from './playwright-browser-provider';
 export { BrowserAutomationService as BrowserService };

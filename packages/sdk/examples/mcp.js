@@ -52,9 +52,9 @@ async function runMcpExample() {
   try {
     const list = await client.listTools();
     const tools = list?.tools ?? [];
-    const todoTool = tools.find(tool => tool.name === 'p1_system_todo');
+    const todoTool = tools.find(tool => tool.name === 'p1_todo');
     if (!todoTool) {
-      return { skipped: true, reason: 'p1_system_todo not available via MCP' };
+      return { skipped: true, reason: 'p1_todo not available via MCP' };
     }
 
     const result = await client.callTool({

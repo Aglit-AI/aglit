@@ -1,16 +1,16 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import {
-    augmentResultWithTerminalHistory,
-    resolveTerminalIdSelection,
+  augmentResultWithTerminalHistory,
+  resolveTerminalIdSelection,
 } from '../terminal-history-service';
 import {
-    annotateTerminalToolResult,
-    applyTerminalReasonMetadata,
-    buildWorkingDirectoryMetadata,
-    extractReasonFromArgs,
-    formatWorkingDirectoryForDisplay,
-    TERMINAL_SESSION_TOOL_ID,
+  annotateTerminalToolResult,
+  applyTerminalReasonMetadata,
+  buildWorkingDirectoryMetadata,
+  extractReasonFromArgs,
+  formatWorkingDirectoryForDisplay,
+  TERMINAL_SESSION_TOOL_ID,
 } from './terminal-tool-utils';
 
 export class CloseTerminalTool {
@@ -116,7 +116,7 @@ export class CloseTerminalTool {
           content: [
             {
               type: 'text',
-              text: 'No active terminal found. Call `p1_terminal_session` with `{"action":"open"}` first or pass the terminal id explicitly.',
+              text: 'No active terminal found. Call `p1_terminal` with `{"action":"open"}` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
@@ -157,16 +157,16 @@ No action needed - the session is already unavailable.`,
             },
           ],
           isError: false,
-        _meta: {
-          sessionId,
-          windowId: resolvedTerminalId,
-          alreadyClosed: true,
-          action: 'close',
-          reason,
-          toolReason: reason,
-          toolId: TERMINAL_SESSION_TOOL_ID,
-        },
-      };
+          _meta: {
+            sessionId,
+            windowId: resolvedTerminalId,
+            alreadyClosed: true,
+            action: 'close',
+            reason,
+            toolReason: reason,
+            toolId: TERMINAL_SESSION_TOOL_ID,
+          },
+        };
         applyTerminalReasonMetadata(alreadyClosedResult, reason, 'close', {
           toolId: TERMINAL_SESSION_TOOL_ID,
         });
@@ -205,7 +205,7 @@ No action needed - the session is already unavailable.`,
 
 The terminal session has been successfully closed and all resources have been cleaned up. Session data has been preserved for future analysis.
 
-To start a new terminal session, use \`p1_terminal_session\` with \`{"action":"open"}\`.`,
+To start a new terminal session, use \`p1_terminal\` with \`{"action":"open"}\`.`,
           },
         ],
         isError: false,
@@ -265,7 +265,7 @@ ${error.message}
 
 **What to do:**
 - Wait for the running commands to complete
-- Use \`p1_terminal_session\` with \`{"action":"list"}\` to check the status
+- Use \`p1_terminal\` with \`{"action":"list"}\` to check the status
 - Try closing again after operations finish
 
 Attempting to close while operations are running could cause data loss or incomplete command execution.`

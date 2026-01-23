@@ -1302,10 +1302,7 @@ exit(1)
         `🍎 [DesktopAutomationBrowserProvider] Set unique bounds for window ${windowId}: ${JSON.stringify(bounds)}`
       );
     } catch (error) {
-      console.warn(
-        `[DesktopAutomationBrowserProvider] Failed to set window bounds:`,
-        error
-      );
+      console.warn(`[DesktopAutomationBrowserProvider] Failed to set window bounds:`, error);
       // Non-fatal - continue with window creation
     }
   }
@@ -1965,7 +1962,10 @@ for _ in 1...${clickCount} {
       // If we don't have a known AppleScript id for this window yet, try to resolve it from
       // a CGWindowNumber/unified window identifier (windowId) by enumerating browser windows.
       if (!osaWindowId && targetNumericId !== null) {
-        const resolved = await this.resolveOsaWindowIdFromCgWindowNumber(targetNumericId, browserType);
+        const resolved = await this.resolveOsaWindowIdFromCgWindowNumber(
+          targetNumericId,
+          browserType
+        );
         if (resolved) {
           osaWindowId = resolved;
         }
@@ -2039,7 +2039,9 @@ for _ in 1...${clickCount} {
   private async listAppleScriptWindowIds(browserType: OSABrowserType): Promise<number[]> {
     const bundleId = this.getBrowserBundleId(browserType);
     const appName = this.getAppNameFromBundleId(bundleId);
-    const raw = await this.runAppleScript(`tell application "${appName}" to get id of every window`);
+    const raw = await this.runAppleScript(
+      `tell application "${appName}" to get id of every window`
+    );
     if (!raw || raw === 'missing value') {
       return [];
     }
@@ -2411,6 +2413,26 @@ for _ in 1...${clickCount} {
 
     this.sessions.delete(sessionId);
     console.log(`🍎 [DesktopAutomationBrowserProvider] Closed session ${sessionId}`);
+  }
+
+  async closeWindowById(windowId: string | number): Promise<boolean> {
+    const numericId = typeof windowId === 'number' ? windowId : Number(windowId);
+    if (!Number.isFinite(numericId)) {
+      return false;
+    }
+
+    const candidates: SupportedBrowserType[] = ['chrome', 'safari', 'edge'];
+    for (const browserType of candidates) {
+      try {
+        const commands = BROWSER_COMMANDS[browserType];
+        await this.runAppleScript(commands.closeWindow(numericId));
+        return true;
+      } catch {
+        // Try the next browser type.
+      }
+    }
+
+    return false;
   }
 
   async closeAllSessions(): Promise<void> {

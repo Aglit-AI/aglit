@@ -309,7 +309,15 @@ async function main() {
   console.log('\n✅ Profiling complete');
 }
 
-main().catch(error => {
-  console.error('❌ Profiling failed:', error);
-  process.exit(1);
-});
+const IS_JEST = process.env.JEST_WORKER_ID !== undefined;
+
+if (IS_JEST) {
+  describe('Codex latency profiling (manual)', () => {
+    it.skip('skipped under Jest', () => {});
+  });
+} else {
+  main().catch(error => {
+    console.error('❌ Profiling failed:', error);
+    process.exit(1);
+  });
+}

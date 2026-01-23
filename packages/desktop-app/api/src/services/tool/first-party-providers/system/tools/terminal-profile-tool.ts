@@ -1,5 +1,6 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { container } from 'tsyringe';
+import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -32,6 +33,7 @@ interface TerminalProfileService {
   markProfileAsUsed(id: string): Promise<void>;
   getActiveResources(profileId: string): any[];
   getResourcesForSession(sessionId: string): any[];
+  refreshActiveResources(): void;
   unregisterResource(profileId: string, resourceId: string): void;
 }
 
@@ -42,6 +44,7 @@ interface TerminalProfileService {
  */
 export class TerminalProfileTool extends BaseAgentBuilderTool {
   private profileService?: TerminalProfileService;
+  private terminalService?: TerminalService;
 
   get id(): string {
     return 'internal_profile_terminal';
@@ -360,12 +363,12 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
   private async getResources(profileId: string, sessionId?: string): Promise<CallToolResult> {
     const service = this.ensureService();
+    service.refreshActiveResources();
 
-    let resources;
-    if (sessionId) {
-      resources = service.getResourcesForSession(sessionId);
-    } else {
-      resources = service.getActiveResources(profileId);
+    const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    let resources = service.getActiveResources(profileId);
+    if (normalizedSessionId) {
+      resources = resources.filter(resource => resource.sessionId === normalizedSessionId);
     }
 
     return this.createSuccessResult({
@@ -378,12 +381,13 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
   private async closeResources(profileId: string, sessionId?: string): Promise<CallToolResult> {
     const service = this.ensureService();
+    const terminalService = this.ensureTerminalService();
+    service.refreshActiveResources();
 
-    let resources;
-    if (sessionId) {
-      resources = service.getResourcesForSession(sessionId);
-    } else {
-      resources = service.getActiveResources(profileId);
+    const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    let resources = service.getActiveResources(profileId);
+    if (normalizedSessionId) {
+      resources = resources.filter(resource => resource.sessionId === normalizedSessionId);
     }
 
     const closedResources: string[] = [];
@@ -391,6 +395,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
     for (const resource of resources) {
       try {
+        await terminalService.closeTerminal(resource.resourceId);
         service.unregisterResource(profileId, resource.resourceId);
         closedResources.push(resource.resourceId);
       } catch (error) {
@@ -412,13 +417,19 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
   private async closeSession(sessionId: string): Promise<CallToolResult> {
     const service = this.ensureService();
+    const terminalService = this.ensureTerminalService();
+    service.refreshActiveResources();
 
     // Find and unregister all resources for this session
     const profiles = await service.listProfiles();
     let found = false;
 
+    await terminalService.closeSession(sessionId);
+
     for (const profile of profiles) {
-      const resources = service.getResourcesForSession(sessionId);
+      const resources = service
+        .getActiveResources(profile.id)
+        .filter(resource => resource.sessionId === sessionId);
       for (const resource of resources) {
         try {
           service.unregisterResource(profile.id, resource.resourceId);
@@ -453,6 +464,17 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
       }
     }
     return this.profileService;
+  }
+
+  private ensureTerminalService(): TerminalService {
+    if (!this.terminalService) {
+      try {
+        this.terminalService = container.resolve<TerminalService>('TerminalService');
+      } catch {
+        this.terminalService = container.resolve<TerminalService>(TerminalService);
+      }
+    }
+    return this.terminalService;
   }
 
   private serializeProfile(profile: any): any {

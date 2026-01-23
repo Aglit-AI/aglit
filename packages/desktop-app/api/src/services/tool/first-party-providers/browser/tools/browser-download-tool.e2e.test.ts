@@ -1,5 +1,5 @@
 /**
- * Integration test for p1_browser_action download_file + check_download_progress.
+ * Integration test for p1_browser download_file + check_download_progress.
  *
  * Prerequisites:
  *   - Desktop dev server running locally (pnpm run dev)

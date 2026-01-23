@@ -1,94 +1,113 @@
 #!/usr/bin/env -S node --experimental-strip-types
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
 import { resolveToolInput } from './shared/args.js';
 import { runTool, unwrapToolResult } from './shared/runtime.js';
+
+// ESM-compatible __dirname
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const DEFAULT_TIMEOUT_MS = 25000;
 const DEFAULT_MQTT_READY_MS = 1500;
-const parseString = (value) => {
-    if (typeof value !== 'string')
-        return undefined;
-    const trimmed = value.trim();
-    return trimmed ? trimmed : undefined;
+const parseString = value => {
+  // Handle numbers by converting to string (CLI args parser converts numeric strings to numbers)
+  if (typeof value === 'number') {
+    return String(value);
+  }
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
 };
-const parseBoolean = (value) => {
-    if (typeof value !== 'boolean')
-        return undefined;
-    return value;
+const parseBoolean = value => {
+  if (typeof value !== 'boolean') return undefined;
+  return value;
 };
-const parseRecord = (value) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value))
-        return undefined;
-    const result = {};
-    for (const [key, entry] of Object.entries(value)) {
-        if (typeof entry === 'string') {
-            result[key] = entry;
-        }
+const parseRecord = value => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const result = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'string') {
+      result[key] = entry;
     }
-    return Object.keys(result).length ? result : undefined;
+  }
+  return Object.keys(result).length ? result : undefined;
 };
-const parsePrinters = (value) => {
-    if (!Array.isArray(value))
-        return undefined;
-    const printers = [];
-    for (const entry of value) {
-        if (entry && typeof entry === 'object') {
-            printers.push(entry);
-        }
+const parsePrinters = value => {
+  if (!Array.isArray(value)) return undefined;
+  const printers = [];
+  for (const entry of value) {
+    if (entry && typeof entry === 'object') {
+      printers.push(entry);
     }
-    return printers.length ? printers : undefined;
+  }
+  return printers.length ? printers : undefined;
 };
-const getEnv = (key) => {
-    const value = process.env[key];
-    if (!value)
-        return undefined;
-    const trimmed = value.trim();
-    return trimmed ? trimmed : undefined;
+const getEnv = key => {
+  const value = process.env[key];
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
 };
 const parseEnvPrinters = () => {
-    const raw = getEnv('BAMBU_PRINTERS_JSON') || getEnv('BAMBU_PRINTERS');
-    if (!raw)
-        return [];
-    try {
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? parsed : [];
-    }
-    catch {
-        return [];
-    }
+  const raw = getEnv('BAMBU_PRINTERS_JSON') || getEnv('BAMBU_PRINTERS');
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 };
 const buildHeaders = (inputHeaders, accessToken) => {
-    const headers = { ...(inputHeaders || {}) };
-    if (accessToken) {
-        if (!headers.Authorization) {
-            headers.Authorization = `Bearer ${accessToken}`;
-        }
-        if (!headers['X-Access-Token']) {
-            headers['X-Access-Token'] = accessToken;
-        }
+  const headers = { ...(inputHeaders || {}) };
+  if (accessToken) {
+    if (!headers.Authorization) {
+      headers.Authorization = `Bearer ${accessToken}`;
     }
-    return headers;
+    if (!headers['X-Access-Token']) {
+      headers['X-Access-Token'] = accessToken;
+    }
+  }
+  return headers;
 };
-const resolveAccessCode = (input) => parseString(input.accessCode) ||
-    parseString(input.accessToken) ||
-    getEnv('BAMBU_ACCESS_CODE') ||
-    getEnv('BAMBU_ACCESS_TOKEN');
-const resolvePrinterHost = (input) => parseString(input.printerHost) || getEnv('BAMBU_PRINTER_HOST');
-const resolveSerial = (input) => parseString(input.serial) || getEnv('BAMBU_PRINTER_SERIAL');
+const resolveAccessCode = input =>
+  parseString(input.accessCode) ||
+  parseString(input.accessToken) ||
+  getEnv('BAMBU_ACCESS_CODE') ||
+  getEnv('BAMBU_ACCESS_TOKEN');
+const resolvePrinterHost = input => parseString(input.printerHost) || getEnv('BAMBU_PRINTER_HOST');
+const resolveSerial = input => parseString(input.serial) || getEnv('BAMBU_PRINTER_SERIAL');
 const resolvePythonBinary = () => {
-    const envPython = getEnv('BAMBU_PYTHON');
-    if (envPython)
-        return envPython;
-    const repoPython = path.join(process.cwd(), '.venv-bambu', 'bin', 'python');
-    if (fs.existsSync(repoPython))
-        return repoPython;
-    return 'python3';
+  const envPython = getEnv('BAMBU_PYTHON');
+  if (envPython) return envPython;
+  // Try multiple locations for the venv
+  // Tool is at: packages/device-tools/src/tools/custom_bambu
+  // Venv is at: .venv-bambu (5 levels up from tool directory)
+  const candidates = [
+    // Relative to current working directory (monorepo root when running dev)
+    path.join(process.cwd(), '.venv-bambu', 'bin', 'python'),
+    // Relative to tool directory - 5 levels up to monorepo root
+    path.resolve(__dirname, '..', '..', '..', '..', '..', '.venv-bambu', 'bin', 'python'),
+    // Also try from cwd if it's the tool directory itself
+    path.resolve(process.cwd(), '..', '..', '..', '..', '..', '.venv-bambu', 'bin', 'python'),
+    // Common user locations
+    path.join(os.homedir(), '.venv-bambu', 'bin', 'python'),
+    path.join(os.homedir(), 'Projects', 'aglit-ai', '.venv-bambu', 'bin', 'python'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return 'python3';
 };
 const runBambuPython = async (payload, timeoutMs) => {
-    const pythonBin = resolvePythonBinary();
-    const script = `
+  const pythonBin = resolvePythonBinary();
+  const script = `
 import json
 import sys
 import time
@@ -151,68 +170,64 @@ finally:
 
 print(json.dumps(result))
 `;
-    return await new Promise((resolve, reject) => {
-        const child = spawn(pythonBin, ['-c', script], { stdio: ['pipe', 'pipe', 'pipe'] });
-        const timer = setTimeout(() => {
-            child.kill('SIGKILL');
-            reject(new Error('Bambu LAN command timed out.'));
-        }, timeoutMs);
-        let stdout = '';
-        let stderr = '';
-        child.stdout.on('data', chunk => {
-            stdout += chunk.toString();
-        });
-        child.stderr.on('data', chunk => {
-            stderr += chunk.toString();
-        });
-        child.on('close', () => {
-            clearTimeout(timer);
-            try {
-                const parsed = JSON.parse(stdout.trim() || '{}');
-                if (!parsed.success && stderr) {
-                    parsed.error = `${parsed.error || 'Unknown error'}\n${stderr}`;
-                }
-                resolve(parsed);
-            }
-            catch (error) {
-                reject(new Error(`Failed to parse bambu LAN output: ${stdout || stderr}`));
-            }
-        });
-        child.on('error', error => {
-            clearTimeout(timer);
-            reject(error);
-        });
-        child.stdin.write(JSON.stringify(payload));
-        child.stdin.end();
+  return await new Promise((resolve, reject) => {
+    const child = spawn(pythonBin, ['-c', script], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error('Bambu LAN command timed out.'));
+    }, timeoutMs);
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => {
+      stdout += chunk.toString();
     });
+    child.stderr.on('data', chunk => {
+      stderr += chunk.toString();
+    });
+    child.on('close', () => {
+      clearTimeout(timer);
+      try {
+        const parsed = JSON.parse(stdout.trim() || '{}');
+        if (!parsed.success && stderr) {
+          parsed.error = `${parsed.error || 'Unknown error'}\n${stderr}`;
+        }
+        resolve(parsed);
+      } catch (error) {
+        reject(new Error(`Failed to parse bambu LAN output: ${stdout || stderr}`));
+      }
+    });
+    child.on('error', error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.stdin.write(JSON.stringify(payload));
+    child.stdin.end();
+  });
 };
 const fetchWithTimeout = async (url, options, timeoutMs) => {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-        return await fetch(url, { ...options, signal: controller.signal });
-    }
-    finally {
-        clearTimeout(timeout);
-    }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+  }
 };
 const fetchJsonOrText = async (url, options, timeoutMs) => {
-    const response = await fetchWithTimeout(url, options, timeoutMs);
-    const contentType = response.headers.get('content-type') || '';
-    let data;
-    if (contentType.includes('application/json')) {
-        data = (await response.json());
-    }
-    else {
-        data = await response.text();
-    }
-    return { status: response.status, data };
+  const response = await fetchWithTimeout(url, options, timeoutMs);
+  const contentType = response.headers.get('content-type') || '';
+  let data;
+  if (contentType.includes('application/json')) {
+    data = await response.json();
+  } else {
+    data = await response.text();
+  }
+  return { status: response.status, data };
 };
-const getCameraUrl = (input) => {
-    const explicit = parseString(input.cameraUrl) || getEnv('BAMBU_CAMERA_URL');
-    if (explicit)
-        return explicit;
-    return undefined;
+const getCameraUrl = input => {
+  const explicit = parseString(input.cameraUrl) || getEnv('BAMBU_CAMERA_URL');
+  if (explicit) return explicit;
+  return undefined;
 };
 /**
  * Gets a JPEG frame from A1/P1 printer camera using the bambu-lab-cloud-api library.
@@ -220,8 +235,8 @@ const getCameraUrl = (input) => {
  * not RTSP like X1 series.
  */
 const getJpegFrameViaPython = async (host, accessCode, timeoutMs) => {
-    const pythonBin = resolvePythonBinary();
-    const script = `
+  const pythonBin = resolvePythonBinary();
+  const script = `
 import json
 import sys
 
@@ -255,321 +270,340 @@ try:
 except Exception as e:
     print(json.dumps({"success": False, "error": str(e)}))
 `;
-    return await new Promise((resolve, reject) => {
-        const child = spawn(pythonBin, ['-c', script], { stdio: ['pipe', 'pipe', 'pipe'] });
-        const timer = setTimeout(() => {
-            child.kill('SIGKILL');
-            reject(new Error('Camera frame capture timed out.'));
-        }, timeoutMs);
-        let stdout = '';
-        let stderr = '';
-        child.stdout.on('data', chunk => {
-            stdout += chunk.toString();
-        });
-        child.stderr.on('data', chunk => {
-            stderr += chunk.toString();
-        });
-        child.on('close', () => {
-            clearTimeout(timer);
-            try {
-                const result = JSON.parse(stdout.trim() || '{}');
-                if (!result.success) {
-                    reject(new Error(result.error || stderr || 'Unknown camera error'));
-                    return;
-                }
-                const frameBuffer = Buffer.from(result.frame, 'base64');
-                resolve(frameBuffer);
-            }
-            catch (error) {
-                reject(new Error(`Failed to parse camera output: ${stdout || stderr}`));
-            }
-        });
-        child.on('error', error => {
-            clearTimeout(timer);
-            reject(error);
-        });
-        child.stdin.write(JSON.stringify({ host, accessCode: accessCode }));
-        child.stdin.end();
+  return await new Promise((resolve, reject) => {
+    const child = spawn(pythonBin, ['-c', script], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error('Camera frame capture timed out.'));
+    }, timeoutMs);
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => {
+      stdout += chunk.toString();
     });
+    child.stderr.on('data', chunk => {
+      stderr += chunk.toString();
+    });
+    child.on('close', () => {
+      clearTimeout(timer);
+      try {
+        const result = JSON.parse(stdout.trim() || '{}');
+        if (!result.success) {
+          reject(new Error(result.error || stderr || 'Unknown camera error'));
+          return;
+        }
+        const frameBuffer = Buffer.from(result.frame, 'base64');
+        resolve(frameBuffer);
+      } catch (error) {
+        reject(new Error(`Failed to parse camera output: ${stdout || stderr}`));
+      }
+    });
+    child.on('error', error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.stdin.write(JSON.stringify({ host, accessCode: accessCode }));
+    child.stdin.end();
+  });
 };
-const listPrinters = async (input) => {
-    const printers = [];
-    const useSystem = input.useSystemPrinters ?? true;
-    const listUrl = parseString(input.listUrl) || getEnv('BAMBU_LIST_URL');
-    if (listUrl) {
-        const accessToken = parseString(input.accessToken) || getEnv('BAMBU_ACCESS_TOKEN');
-        const headers = buildHeaders(parseRecord(input.headers), accessToken);
-        const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-        const response = await fetchJsonOrText(listUrl, { method: 'GET', headers }, timeoutMs);
-        const items = Array.isArray(response.data)
-            ? response.data
-            : Array.isArray(response.data?.printers)
-                ? response.data.printers
-                : [];
-        for (const entry of items) {
-            if (entry && typeof entry === 'object') {
-                printers.push({
-                    ...entry,
-                    source: entry.source || 'bambu',
-                });
-            }
-        }
-    }
-    if (useSystem) {
-        try {
-            const response = await runTool({
-                toolName: 'p1_printers',
-                args: { action: 'list_printers', includeOffline: input.includeOffline ?? false },
-                reason: 'List system printers for Bambu tool',
-            });
-            const result = unwrapToolResult(response) || {};
-            const systemPrinters = Array.isArray(result.printers) ? result.printers : [];
-            for (const printer of systemPrinters) {
-                printers.push({
-                    id: printer.id,
-                    name: printer.name,
-                    model: printer.driver,
-                    source: 'system',
-                    status: printer.status,
-                    online: printer.online,
-                    data: printer,
-                });
-            }
-        }
-        catch (error) {
-            // p1_printers may not be available in all contexts (e.g., CLI, MCP)
-            // Continue with other printer sources
-            console.error('[custom_bambu] p1_printers not available:', error instanceof Error ? error.message : String(error));
-        }
-    }
-    const configured = input.configuredPrinters || parseEnvPrinters();
-    if (configured.length) {
-        for (const entry of configured) {
-            printers.push({
-                ...entry,
-                source: entry.source || 'bambu',
-            });
-        }
-    }
-    const printerHost = resolvePrinterHost(input);
-    if (printerHost && !printers.some(printer => printer.host === printerHost)) {
+const listPrinters = async input => {
+  const printers = [];
+  const useSystem = input.useSystemPrinters ?? true;
+  const listUrl = parseString(input.listUrl) || getEnv('BAMBU_LIST_URL');
+  if (listUrl) {
+    const accessToken = parseString(input.accessToken) || getEnv('BAMBU_ACCESS_TOKEN');
+    const headers = buildHeaders(parseRecord(input.headers), accessToken);
+    const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const response = await fetchJsonOrText(listUrl, { method: 'GET', headers }, timeoutMs);
+    const items = Array.isArray(response.data)
+      ? response.data
+      : Array.isArray(response.data?.printers)
+        ? response.data.printers
+        : [];
+    for (const entry of items) {
+      if (entry && typeof entry === 'object') {
         printers.push({
-            id: input.printerId,
-            name: 'Bambu A1',
-            host: printerHost,
-            serial: resolveSerial(input),
-            source: 'bambu',
+          ...entry,
+          source: entry.source || 'bambu',
         });
+      }
     }
-    return printers;
+  }
+  if (useSystem) {
+    try {
+      const response = await runTool({
+        toolName: 'p1_printers',
+        args: { action: 'list_printers', includeOffline: input.includeOffline ?? false },
+        reason: 'List system printers for Bambu tool',
+      });
+      const result = unwrapToolResult(response) || {};
+      const systemPrinters = Array.isArray(result.printers) ? result.printers : [];
+      for (const printer of systemPrinters) {
+        printers.push({
+          id: printer.id,
+          name: printer.name,
+          model: printer.driver,
+          source: 'system',
+          status: printer.status,
+          online: printer.online,
+          data: printer,
+        });
+      }
+    } catch (error) {
+      // p1_printers may not be available in all contexts (e.g., CLI, MCP)
+      // Continue with other printer sources
+      console.error(
+        '[custom_bambu] p1_printers not available:',
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  }
+  const configured = input.configuredPrinters || parseEnvPrinters();
+  if (configured.length) {
+    for (const entry of configured) {
+      printers.push({
+        ...entry,
+        source: entry.source || 'bambu',
+      });
+    }
+  }
+  const printerHost = resolvePrinterHost(input);
+  if (printerHost && !printers.some(printer => printer.host === printerHost)) {
+    printers.push({
+      id: input.printerId,
+      name: 'Bambu A1',
+      host: printerHost,
+      serial: resolveSerial(input),
+      source: 'bambu',
+    });
+  }
+  return printers;
 };
-const getStatus = async (input) => {
-    const host = resolvePrinterHost(input);
-    const serial = resolveSerial(input);
-    const accessCode = resolveAccessCode(input);
-    if (host && serial && accessCode) {
-        const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-        const result = await runBambuPython({ action: 'get_status', host, serial, accessCode }, timeoutMs);
-        return {
-            status: result,
-            request: { url: host, method: 'MQTT' },
-        };
-    }
-    const statusUrl = parseString(input.statusUrl) || getEnv('BAMBU_STATUS_URL');
-    if (!statusUrl) {
-        throw new Error('statusUrl is required for get_status. Provide statusUrl or BAMBU_STATUS_URL.');
-    }
-    const accessToken = parseString(input.accessToken) || getEnv('BAMBU_ACCESS_TOKEN');
-    const headers = buildHeaders(parseRecord(input.statusHeaders) || parseRecord(input.headers), accessToken);
-    const body = input.statusBody ? JSON.stringify(input.statusBody) : undefined;
-    const method = body ? 'POST' : 'GET';
-    if (body) {
-        headers['Content-Type'] = 'application/json';
-    }
+const getStatus = async input => {
+  const host = resolvePrinterHost(input);
+  const serial = resolveSerial(input);
+  const accessCode = resolveAccessCode(input);
+  if (host && serial && accessCode) {
     const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const response = await fetchJsonOrText(statusUrl, { method, headers, body }, timeoutMs);
+    const result = await runBambuPython(
+      { action: 'get_status', host, serial, accessCode },
+      timeoutMs
+    );
     return {
-        status: response.data,
-        request: { url: statusUrl, method, status: response.status },
+      status: result,
+      request: { url: host, method: 'MQTT' },
     };
+  }
+  const statusUrl = parseString(input.statusUrl) || getEnv('BAMBU_STATUS_URL');
+  if (!statusUrl) {
+    throw new Error('statusUrl is required for get_status. Provide statusUrl or BAMBU_STATUS_URL.');
+  }
+  const accessToken = parseString(input.accessToken) || getEnv('BAMBU_ACCESS_TOKEN');
+  const headers = buildHeaders(
+    parseRecord(input.statusHeaders) || parseRecord(input.headers),
+    accessToken
+  );
+  const body = input.statusBody ? JSON.stringify(input.statusBody) : undefined;
+  const method = body ? 'POST' : 'GET';
+  if (body) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const response = await fetchJsonOrText(statusUrl, { method, headers, body }, timeoutMs);
+  return {
+    status: response.data,
+    request: { url: statusUrl, method, status: response.status },
+  };
 };
-const inferImageFormat = (contentType) => {
-    if (contentType && contentType.includes('png')) {
-        return 'png';
-    }
-    return 'jpeg';
+const inferImageFormat = contentType => {
+  if (contentType && contentType.includes('png')) {
+    return 'png';
+  }
+  return 'jpeg';
 };
-const getCameraSnapshotData = async (input) => {
-    // First, try JPEG frame streaming for A1/P1 printers (port 6000 protocol)
-    const host = resolvePrinterHost(input);
-    const accessCode = resolveAccessCode(input);
-    const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    if (host && accessCode) {
-        try {
-            const buffer = await getJpegFrameViaPython(host, accessCode, timeoutMs);
-            return {
-                buffer,
-                format: 'jpeg',
-                request: { url: `${host}:6000`, method: 'JPEGFrameStream' },
-            };
-        }
-        catch (jpegError) {
-            // Log and fall through to HTTP snapshot method
-            console.error('[custom_bambu] JPEG frame streaming failed, trying HTTP snapshot:', jpegError instanceof Error ? jpegError.message : String(jpegError));
-        }
-    }
-    // Fall back to HTTP snapshot URL method
-    const snapshotUrl = parseString(input.cameraSnapshotUrl) || getEnv('BAMBU_CAMERA_SNAPSHOT_URL');
-    if (!snapshotUrl) {
-        throw new Error('Camera snapshot failed. For A1/P1 printers, ensure: (1) LAN Mode Liveview is enabled in printer settings, ' +
-            '(2) bambu-lab-cloud-api Python package is installed (pip install bambu-lab-cloud-api), ' +
-            '(3) printerHost and accessCode are provided. ' +
-            'Alternatively, provide cameraSnapshotUrl for HTTP-based snapshots.');
-    }
-    const accessToken = parseString(input.accessToken) || getEnv('BAMBU_ACCESS_TOKEN');
-    const headers = buildHeaders(parseRecord(input.cameraHeaders) || parseRecord(input.headers), accessToken);
-    const response = await fetchWithTimeout(snapshotUrl, { method: 'GET', headers }, timeoutMs);
-    const buffer = Buffer.from(await response.arrayBuffer());
-    const format = inferImageFormat(response.headers.get('content-type'));
-    return {
+const getCameraSnapshotData = async input => {
+  // First, try JPEG frame streaming for A1/P1 printers (port 6000 protocol)
+  const host = resolvePrinterHost(input);
+  const accessCode = resolveAccessCode(input);
+  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  if (host && accessCode) {
+    try {
+      const buffer = await getJpegFrameViaPython(host, accessCode, timeoutMs);
+      return {
         buffer,
-        format,
-        request: { url: snapshotUrl, method: 'GET', status: response.status },
-    };
+        format: 'jpeg',
+        request: { url: `${host}:6000`, method: 'JPEGFrameStream' },
+      };
+    } catch (jpegError) {
+      // Log and fall through to HTTP snapshot method
+      console.error(
+        '[custom_bambu] JPEG frame streaming failed, trying HTTP snapshot:',
+        jpegError instanceof Error ? jpegError.message : String(jpegError)
+      );
+    }
+  }
+  // Fall back to HTTP snapshot URL method
+  const snapshotUrl = parseString(input.cameraSnapshotUrl) || getEnv('BAMBU_CAMERA_SNAPSHOT_URL');
+  if (!snapshotUrl) {
+    throw new Error(
+      'Camera snapshot failed. For A1/P1 printers, ensure: (1) LAN Mode Liveview is enabled in printer settings, ' +
+        '(2) bambu-lab-cloud-api Python package is installed (pip install bambu-lab-cloud-api), ' +
+        '(3) printerHost and accessCode are provided. ' +
+        'Alternatively, provide cameraSnapshotUrl for HTTP-based snapshots.'
+    );
+  }
+  const accessToken = parseString(input.accessToken) || getEnv('BAMBU_ACCESS_TOKEN');
+  const headers = buildHeaders(
+    parseRecord(input.cameraHeaders) || parseRecord(input.headers),
+    accessToken
+  );
+  const response = await fetchWithTimeout(snapshotUrl, { method: 'GET', headers }, timeoutMs);
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const format = inferImageFormat(response.headers.get('content-type'));
+  return {
+    buffer,
+    format,
+    request: { url: snapshotUrl, method: 'GET', status: response.status },
+  };
 };
-const getCameraSnapshot = async (input) => {
-    const snapshot = await getCameraSnapshotData(input);
-    const extension = snapshot.format === 'png' ? 'png' : 'jpg';
-    const targetPath = path.join(os.tmpdir(), `bambu-camera-${Date.now().toString(36)}.${extension}`);
-    fs.writeFileSync(targetPath, snapshot.buffer);
+const getCameraSnapshot = async input => {
+  const snapshot = await getCameraSnapshotData(input);
+  const extension = snapshot.format === 'png' ? 'png' : 'jpg';
+  const targetPath = path.join(os.tmpdir(), `bambu-camera-${Date.now().toString(36)}.${extension}`);
+  fs.writeFileSync(targetPath, snapshot.buffer);
+  return {
+    path: targetPath,
+    request: snapshot.request,
+  };
+};
+const openCamera = async input => {
+  const cameraUrl = getCameraUrl(input);
+  if (!cameraUrl) {
+    throw new Error('cameraUrl is required for open_camera.');
+  }
+  if (input.openInBrowser === false) {
+    return { url: cameraUrl, data: { note: 'openInBrowser disabled.' } };
+  }
+  if (!cameraUrl.startsWith('http://') && !cameraUrl.startsWith('https://')) {
     return {
-        path: targetPath,
-        request: snapshot.request,
+      url: cameraUrl,
+      data: { note: 'Camera URL is not HTTP; open it with your preferred viewer.' },
     };
+  }
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: { action: 'navigate', url: cameraUrl },
+    reason: 'Open Bambu camera feed in browser',
+  });
+  const result = unwrapToolResult(response) || {};
+  return { url: cameraUrl, data: result };
 };
-const openCamera = async (input) => {
-    const cameraUrl = getCameraUrl(input);
-    if (!cameraUrl) {
-        throw new Error('cameraUrl is required for open_camera.');
-    }
-    if (input.openInBrowser === false) {
-        return { url: cameraUrl, data: { note: 'openInBrowser disabled.' } };
-    }
-    if (!cameraUrl.startsWith('http://') && !cameraUrl.startsWith('https://')) {
-        return {
-            url: cameraUrl,
-            data: { note: 'Camera URL is not HTTP; open it with your preferred viewer.' },
-        };
-    }
-    const response = await runTool({
-        toolName: 'p1_browser',
-        args: { action: 'navigate', url: cameraUrl },
-        reason: 'Open Bambu camera feed in browser',
-    });
-    const result = unwrapToolResult(response) || {};
-    return { url: cameraUrl, data: result };
-};
-const emitLiveStream = async (input) => {
-    const snapshot = await getCameraSnapshotData(input);
-    const appId = parseString(input.appId) || 'custom_bambu';
-    const appName = parseString(input.appName) || 'Bambu Printer';
-    const windowId = parseString(input.windowId) ||
-        `bambu-${resolveSerial(input) || 'a1'}-${Date.now().toString(36)}-${Math.random()
-            .toString(16)
-            .slice(2, 8)}`;
-    const windowName = parseString(input.windowName) || `${appName} Camera`;
-    const streamId = parseString(input.streamId);
-    const streamType = parseString(input.streamType);
-    const status = parseString(input.streamStatus);
-    const agentId = parseString(input.agentId);
-    const sessionId = parseString(input.sessionId);
-    const response = await runTool({
-        toolName: 'p1_system_emit_live_stream',
-        args: {
-            appId,
-            appName,
-            windowId,
-            windowName,
-            streamId,
-            streamType,
-            status,
-            frameBase64: snapshot.buffer.toString('base64'),
-            frameFormat: snapshot.format,
-        },
-        reason: 'Emit Bambu live stream frame',
-        agentId,
-        sessionId,
-    });
-    const result = unwrapToolResult(response) || {};
-    return { stream: result, request: snapshot.request };
+const emitLiveStream = async input => {
+  const snapshot = await getCameraSnapshotData(input);
+  const appId = parseString(input.appId) || 'custom_bambu';
+  const appName = parseString(input.appName) || 'Bambu Printer';
+  const windowId =
+    parseString(input.windowId) ||
+    `bambu-${resolveSerial(input) || 'a1'}-${Date.now().toString(36)}-${Math.random()
+      .toString(16)
+      .slice(2, 8)}`;
+  const windowName = parseString(input.windowName) || `${appName} Camera`;
+  const streamId = parseString(input.streamId);
+  const streamType = parseString(input.streamType);
+  const status = parseString(input.streamStatus);
+  const agentId = parseString(input.agentId);
+  const sessionId = parseString(input.sessionId);
+  const response = await runTool({
+    toolName: 'p1_system_emit_live_stream',
+    args: {
+      appId,
+      appName,
+      windowId,
+      windowName,
+      streamId,
+      streamType,
+      status,
+      frameBase64: snapshot.buffer.toString('base64'),
+      frameFormat: snapshot.format,
+    },
+    reason: 'Emit Bambu live stream frame',
+    agentId,
+    sessionId,
+  });
+  const result = unwrapToolResult(response) || {};
+  return { stream: result, request: snapshot.request };
 };
 const BAMBU_STUDIO_APP_ID = 'com.bambulab.bambu-studio';
 const MIN_TEXT_DIAMETER_MM = 50;
-const imageToStamp = async (input) => {
-    const imagePath = parseString(input.imagePath);
-    if (!imagePath) {
-        throw new Error('imagePath is required for image_to_stamp.');
-    }
-    if (!fs.existsSync(imagePath)) {
-        throw new Error(`Image file not found: ${imagePath}`);
-    }
-    const stampDiameter = input.stampDiameter ?? 50;
-    const reliefHeight = input.reliefHeight ?? 2.5;
-    const bodyHeight = input.bodyHeight ?? 15;
-    const openInApp = input.openInApp ?? true;
-    const cropHint = parseString(input.cropHint);
-    // Determine output path
-    let outputPath = parseString(input.outputPath);
-    if (!outputPath) {
-        const baseName = path.basename(imagePath, path.extname(imagePath));
-        outputPath = path.join(os.tmpdir(), `${baseName}_stamp_${stampDiameter}mm.stl`);
-    }
-    const designPreviewPath = outputPath.replace(/\.stl$/i, '_design.png');
-    const warnings = [];
-    // Warn about text legibility if diameter is small
-    if (stampDiameter < MIN_TEXT_DIAMETER_MM) {
-        warnings.push(`Stamp diameter (${stampDiameter}mm) is below ${MIN_TEXT_DIAMETER_MM}mm. Text may not be legible. Consider using a larger diameter.`);
-    }
-    // Use vision analysis to detect the design region if cropHint provided
-    let cropParams = '';
-    if (cropHint) {
+const imageToStamp = async input => {
+  const imagePath = parseString(input.imagePath);
+  if (!imagePath) {
+    throw new Error('imagePath is required for image_to_stamp.');
+  }
+  if (!fs.existsSync(imagePath)) {
+    throw new Error(`Image file not found: ${imagePath}`);
+  }
+  const stampDiameter = input.stampDiameter ?? 50;
+  const reliefHeight = input.reliefHeight ?? 2.5;
+  const bodyHeight = input.bodyHeight ?? 15;
+  const openInApp = input.openInApp ?? true;
+  const cropHint = parseString(input.cropHint);
+  // Determine output path
+  let outputPath = parseString(input.outputPath);
+  if (!outputPath) {
+    const baseName = path.basename(imagePath, path.extname(imagePath));
+    outputPath = path.join(os.tmpdir(), `${baseName}_stamp_${stampDiameter}mm.stl`);
+  }
+  const designPreviewPath = outputPath.replace(/\.stl$/i, '_design.png');
+  const warnings = [];
+  // Warn about text legibility if diameter is small
+  if (stampDiameter < MIN_TEXT_DIAMETER_MM) {
+    warnings.push(
+      `Stamp diameter (${stampDiameter}mm) is below ${MIN_TEXT_DIAMETER_MM}mm. Text may not be legible. Consider using a larger diameter.`
+    );
+  }
+  // Use vision analysis to detect the design region if cropHint provided
+  let cropParams = '';
+  if (cropHint) {
+    try {
+      const visionResponse = await runTool({
+        toolName: 'p1_desktop',
+        args: {
+          action: 'analyze_image',
+          imagePath,
+          prompt: `Find the region containing "${cropHint}". Return the bounding box as JSON with keys: left, top, right, bottom (as percentages 0-1 of image dimensions). Only return the JSON, nothing else.`,
+        },
+        reason: 'Analyze image to find stamp design region',
+      });
+      const visionResult = unwrapToolResult(visionResponse);
+      if (visionResult?.text) {
         try {
-            const visionResponse = await runTool({
-                toolName: 'p1_desktop',
-                args: {
-                    action: 'analyze_image',
-                    imagePath,
-                    prompt: `Find the region containing "${cropHint}". Return the bounding box as JSON with keys: left, top, right, bottom (as percentages 0-1 of image dimensions). Only return the JSON, nothing else.`,
-                },
-                reason: 'Analyze image to find stamp design region',
-            });
-            const visionResult = unwrapToolResult(visionResponse);
-            if (visionResult?.text) {
-                try {
-                    const match = visionResult.text.match(/\{[^}]+\}/);
-                    if (match) {
-                        const bbox = JSON.parse(match[0]);
-                        if (bbox.left !== undefined &&
-                            bbox.top !== undefined &&
-                            bbox.right !== undefined &&
-                            bbox.bottom !== undefined) {
-                            cropParams = `--crop-left ${bbox.left} --crop-top ${bbox.top} --crop-right ${bbox.right} --crop-bottom ${bbox.bottom}`;
-                        }
-                    }
-                }
-                catch {
-                    warnings.push('Vision analysis returned invalid bounding box, using full image.');
-                }
+          const match = visionResult.text.match(/\{[^}]+\}/);
+          if (match) {
+            const bbox = JSON.parse(match[0]);
+            if (
+              bbox.left !== undefined &&
+              bbox.top !== undefined &&
+              bbox.right !== undefined &&
+              bbox.bottom !== undefined
+            ) {
+              cropParams = `--crop-left ${bbox.left} --crop-top ${bbox.top} --crop-right ${bbox.right} --crop-bottom ${bbox.bottom}`;
             }
+          }
+        } catch {
+          warnings.push('Vision analysis returned invalid bounding box, using full image.');
         }
-        catch (err) {
-            warnings.push(`Vision analysis failed: ${err instanceof Error ? err.message : String(err)}. Using full image.`);
-        }
+      }
+    } catch (err) {
+      warnings.push(
+        `Vision analysis failed: ${err instanceof Error ? err.message : String(err)}. Using full image.`
+      );
     }
-    // Python script for stamp generation
-    // Uses polar coordinates for guaranteed watertight mesh
-    // Flips model so flat side is on bed for proper adhesion
-    const pythonScript = `
+  }
+  // Python script for stamp generation
+  // Uses polar coordinates for guaranteed watertight mesh
+  // Flips model so flat side is on bed for proper adhesion
+  const pythonScript = `
 import numpy as np
 from PIL import Image, ImageOps, ImageEnhance, ImageFilter, ImageDraw
 import trimesh
@@ -745,297 +779,303 @@ if __name__ == '__main__':
     )
     print(json.dumps(result))
 `;
-    // Write Python script to temp file
-    const scriptPath = path.join(os.tmpdir(), `stamp_gen_${Date.now()}.py`);
-    fs.writeFileSync(scriptPath, pythonScript, 'utf-8');
-    const pythonBin = resolvePythonBinary();
-    const args = [
-        scriptPath,
-        '--image',
-        imagePath,
-        '--output',
-        outputPath,
-        '--diameter',
-        String(stampDiameter),
-        '--body-height',
-        String(bodyHeight),
-        '--relief-height',
-        String(reliefHeight),
-    ];
-    // Add crop params if we got them from vision
-    if (cropParams) {
-        args.push(...cropParams.split(' '));
-    }
-    const timeoutMs = input.timeoutMs ?? 60000;
-    const result = await new Promise((resolve, reject) => {
-        const child = spawn(pythonBin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
-        const timer = setTimeout(() => {
-            child.kill('SIGKILL');
-            reject(new Error('Stamp generation timed out.'));
-        }, timeoutMs);
-        let stdout = '';
-        let stderr = '';
-        child.stdout.on('data', chunk => {
-            stdout += chunk.toString();
-        });
-        child.stderr.on('data', chunk => {
-            stderr += chunk.toString();
-        });
-        child.on('close', code => {
-            clearTimeout(timer);
-            if (code !== 0) {
-                reject(new Error(`Stamp generation failed: ${stderr || stdout}`));
-                return;
-            }
-            try {
-                const parsed = JSON.parse(stdout.trim());
-                resolve(parsed);
-            }
-            catch {
-                reject(new Error(`Failed to parse stamp output: ${stdout || stderr}`));
-            }
-        });
-        child.on('error', err => {
-            clearTimeout(timer);
-            reject(err);
-        });
+  // Write Python script to temp file
+  const scriptPath = path.join(os.tmpdir(), `stamp_gen_${Date.now()}.py`);
+  fs.writeFileSync(scriptPath, pythonScript, 'utf-8');
+  const pythonBin = resolvePythonBinary();
+  const args = [
+    scriptPath,
+    '--image',
+    imagePath,
+    '--output',
+    outputPath,
+    '--diameter',
+    String(stampDiameter),
+    '--body-height',
+    String(bodyHeight),
+    '--relief-height',
+    String(reliefHeight),
+  ];
+  // Add crop params if we got them from vision
+  if (cropParams) {
+    args.push(...cropParams.split(' '));
+  }
+  const timeoutMs = input.timeoutMs ?? 60000;
+  const result = await new Promise((resolve, reject) => {
+    const child = spawn(pythonBin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error('Stamp generation timed out.'));
+    }, timeoutMs);
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => {
+      stdout += chunk.toString();
     });
-    // Clean up script
+    child.stderr.on('data', chunk => {
+      stderr += chunk.toString();
+    });
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        reject(new Error(`Stamp generation failed: ${stderr || stdout}`));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(stdout.trim());
+        resolve(parsed);
+      } catch {
+        reject(new Error(`Failed to parse stamp output: ${stdout || stderr}`));
+      }
+    });
+    child.on('error', err => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+  // Clean up script
+  try {
+    fs.unlinkSync(scriptPath);
+  } catch {
+    // Ignore cleanup errors
+  }
+  if (!result.watertight) {
+    warnings.push('Generated mesh is not watertight. May have printing issues.');
+  }
+  // Open in Bambu Studio if requested
+  if (openInApp) {
     try {
-        fs.unlinkSync(scriptPath);
+      const { execFile } = await import('node:child_process');
+      const { promisify } = await import('node:util');
+      const execFileAsync = promisify(execFile);
+      await execFileAsync('open', ['-a', 'Bambu Studio', outputPath]);
+    } catch (err) {
+      warnings.push(
+        `Failed to open in Bambu Studio: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
-    catch {
-        // Ignore cleanup errors
-    }
-    if (!result.watertight) {
-        warnings.push('Generated mesh is not watertight. May have printing issues.');
-    }
-    // Open in Bambu Studio if requested
-    if (openInApp) {
-        try {
-            const { execFile } = await import('node:child_process');
-            const { promisify } = await import('node:util');
-            const execFileAsync = promisify(execFile);
-            await execFileAsync('open', ['-a', 'Bambu Studio', outputPath]);
-        }
-        catch (err) {
-            warnings.push(`Failed to open in Bambu Studio: ${err instanceof Error ? err.message : String(err)}`);
-        }
-    }
-    return {
-        outputPath,
-        designPreviewPath,
-        stampDiameter,
-        warnings,
-    };
+  }
+  return {
+    outputPath,
+    designPreviewPath,
+    stampDiameter,
+    warnings,
+  };
 };
-const sendPrint = async (input) => {
-    const filePath = parseString(input.filePath);
-    if (!filePath) {
-        throw new Error('filePath is required for send_print.');
-    }
-    const host = resolvePrinterHost(input);
-    const serial = resolveSerial(input);
-    const accessCode = resolveAccessCode(input);
-    if (host && serial && accessCode) {
-        const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-        const result = await runBambuPython({
-            action: 'send_print',
-            host,
-            serial,
-            accessCode,
-            args: {
-                filePath,
-                fileName: input.fileName,
-                plateNumber: input.plateNumber,
-            },
-        }, timeoutMs);
-        return {
-            job: result,
-            request: { url: host, method: 'MQTT' },
-        };
-    }
-    const submitUrl = parseString(input.submitUrl) || getEnv('BAMBU_SUBMIT_URL');
-    if (submitUrl) {
-        const accessToken = parseString(input.accessToken) || getEnv('BAMBU_ACCESS_TOKEN');
-        const headers = buildHeaders(parseRecord(input.submitHeaders) || parseRecord(input.headers), accessToken);
-        const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-        const submitMode = input.submitMode || 'multipart';
-        const method = 'POST';
-        let body;
-        if (submitMode === 'json') {
-            headers['Content-Type'] = 'application/json';
-            body = JSON.stringify({
-                filePath,
-                ...(input.submitBody || {}),
-            });
-        }
-        else if (submitMode === 'raw') {
-            const buffer = fs.readFileSync(filePath);
-            body = buffer;
-        }
-        else {
-            const form = new FormData();
-            const buffer = fs.readFileSync(filePath);
-            const filename = input.fileName || path.basename(filePath);
-            const blob = new Blob([buffer]);
-            form.append(input.fileField || 'file', blob, filename);
-            if (input.submitBody) {
-                form.append('payload', JSON.stringify(input.submitBody));
-            }
-            body = form;
-        }
-        const response = await fetchJsonOrText(submitUrl, { method, headers, body }, timeoutMs);
-        return {
-            job: response.data,
-            request: { url: submitUrl, method, status: response.status },
-        };
-    }
-    const printerId = parseString(input.printerId);
-    const result = await runTool({
-        toolName: 'p1_printers',
+const sendPrint = async input => {
+  const filePath = parseString(input.filePath);
+  if (!filePath) {
+    throw new Error('filePath is required for send_print.');
+  }
+  const host = resolvePrinterHost(input);
+  const serial = resolveSerial(input);
+  const accessCode = resolveAccessCode(input);
+  if (host && serial && accessCode) {
+    const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const result = await runBambuPython(
+      {
+        action: 'send_print',
+        host,
+        serial,
+        accessCode,
         args: {
-            action: 'print',
-            printerId,
-            filePath,
+          filePath,
+          fileName: input.fileName,
+          plateNumber: input.plateNumber,
         },
-        reason: 'Send print job via system printer services',
-    });
-    return { job: unwrapToolResult(result) || {} };
+      },
+      timeoutMs
+    );
+    return {
+      job: result,
+      request: { url: host, method: 'MQTT' },
+    };
+  }
+  const submitUrl = parseString(input.submitUrl) || getEnv('BAMBU_SUBMIT_URL');
+  if (submitUrl) {
+    const accessToken = parseString(input.accessToken) || getEnv('BAMBU_ACCESS_TOKEN');
+    const headers = buildHeaders(
+      parseRecord(input.submitHeaders) || parseRecord(input.headers),
+      accessToken
+    );
+    const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const submitMode = input.submitMode || 'multipart';
+    const method = 'POST';
+    let body;
+    if (submitMode === 'json') {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify({
+        filePath,
+        ...(input.submitBody || {}),
+      });
+    } else if (submitMode === 'raw') {
+      const buffer = fs.readFileSync(filePath);
+      body = buffer;
+    } else {
+      const form = new FormData();
+      const buffer = fs.readFileSync(filePath);
+      const filename = input.fileName || path.basename(filePath);
+      const blob = new Blob([buffer]);
+      form.append(input.fileField || 'file', blob, filename);
+      if (input.submitBody) {
+        form.append('payload', JSON.stringify(input.submitBody));
+      }
+      body = form;
+    }
+    const response = await fetchJsonOrText(submitUrl, { method, headers, body }, timeoutMs);
+    return {
+      job: response.data,
+      request: { url: submitUrl, method, status: response.status },
+    };
+  }
+  const printerId = parseString(input.printerId);
+  const result = await runTool({
+    toolName: 'p1_printers',
+    args: {
+      action: 'print',
+      printerId,
+      filePath,
+    },
+    reason: 'Send print job via system printer services',
+  });
+  return { job: unwrapToolResult(result) || {} };
 };
 const run = async () => {
-    const rawInput = resolveToolInput();
-    const input = {
-        action: rawInput.action,
-        printerId: parseString(rawInput.printerId),
-        printerHost: parseString(rawInput.printerHost),
-        serial: parseString(rawInput.serial),
-        accessToken: parseString(rawInput.accessToken),
-        accessCode: parseString(rawInput.accessCode),
-        cameraUrl: parseString(rawInput.cameraUrl),
-        cameraSnapshotUrl: parseString(rawInput.cameraSnapshotUrl),
-        statusUrl: parseString(rawInput.statusUrl),
-        submitUrl: parseString(rawInput.submitUrl),
-        listUrl: parseString(rawInput.listUrl),
-        headers: parseRecord(rawInput.headers),
-        statusHeaders: parseRecord(rawInput.statusHeaders),
-        submitHeaders: parseRecord(rawInput.submitHeaders),
-        cameraHeaders: parseRecord(rawInput.cameraHeaders),
-        statusBody: rawInput.statusBody,
-        submitBody: rawInput.submitBody,
-        submitMode: rawInput.submitMode,
-        filePath: parseString(rawInput.filePath),
-        fileField: parseString(rawInput.fileField),
-        fileName: parseString(rawInput.fileName),
-        plateNumber: typeof rawInput.plateNumber === 'number' ? rawInput.plateNumber : undefined,
-        useSystemPrinters: parseBoolean(rawInput.useSystemPrinters) ?? true,
-        includeOffline: parseBoolean(rawInput.includeOffline) ?? false,
-        openInBrowser: parseBoolean(rawInput.openInBrowser) ?? true,
-        timeoutMs: typeof rawInput.timeoutMs === 'number' ? rawInput.timeoutMs : DEFAULT_TIMEOUT_MS,
-        configuredPrinters: parsePrinters(rawInput.configuredPrinters),
-        // image_to_stamp parameters
-        imagePath: parseString(rawInput.imagePath),
-        outputPath: parseString(rawInput.outputPath),
-        stampDiameter: typeof rawInput.stampDiameter === 'number' ? rawInput.stampDiameter : undefined,
-        reliefHeight: typeof rawInput.reliefHeight === 'number' ? rawInput.reliefHeight : undefined,
-        bodyHeight: typeof rawInput.bodyHeight === 'number' ? rawInput.bodyHeight : undefined,
-        openInApp: parseBoolean(rawInput.openInApp) ?? true,
-        cropHint: parseString(rawInput.cropHint),
+  const rawInput = resolveToolInput();
+  const input = {
+    action: rawInput.action,
+    printerId: parseString(rawInput.printerId),
+    printerHost: parseString(rawInput.printerHost),
+    serial: parseString(rawInput.serial),
+    accessToken: parseString(rawInput.accessToken),
+    accessCode: parseString(rawInput.accessCode),
+    cameraUrl: parseString(rawInput.cameraUrl),
+    cameraSnapshotUrl: parseString(rawInput.cameraSnapshotUrl),
+    statusUrl: parseString(rawInput.statusUrl),
+    submitUrl: parseString(rawInput.submitUrl),
+    listUrl: parseString(rawInput.listUrl),
+    headers: parseRecord(rawInput.headers),
+    statusHeaders: parseRecord(rawInput.statusHeaders),
+    submitHeaders: parseRecord(rawInput.submitHeaders),
+    cameraHeaders: parseRecord(rawInput.cameraHeaders),
+    statusBody: rawInput.statusBody,
+    submitBody: rawInput.submitBody,
+    submitMode: rawInput.submitMode,
+    filePath: parseString(rawInput.filePath),
+    fileField: parseString(rawInput.fileField),
+    fileName: parseString(rawInput.fileName),
+    plateNumber: typeof rawInput.plateNumber === 'number' ? rawInput.plateNumber : undefined,
+    useSystemPrinters: parseBoolean(rawInput.useSystemPrinters) ?? true,
+    includeOffline: parseBoolean(rawInput.includeOffline) ?? false,
+    openInBrowser: parseBoolean(rawInput.openInBrowser) ?? true,
+    timeoutMs: typeof rawInput.timeoutMs === 'number' ? rawInput.timeoutMs : DEFAULT_TIMEOUT_MS,
+    configuredPrinters: parsePrinters(rawInput.configuredPrinters),
+    // image_to_stamp parameters
+    imagePath: parseString(rawInput.imagePath),
+    outputPath: parseString(rawInput.outputPath),
+    stampDiameter: typeof rawInput.stampDiameter === 'number' ? rawInput.stampDiameter : undefined,
+    reliefHeight: typeof rawInput.reliefHeight === 'number' ? rawInput.reliefHeight : undefined,
+    bodyHeight: typeof rawInput.bodyHeight === 'number' ? rawInput.bodyHeight : undefined,
+    openInApp: parseBoolean(rawInput.openInApp) ?? true,
+    cropHint: parseString(rawInput.cropHint),
+  };
+  const action = input.action || 'list_printers';
+  try {
+    if (action === 'list_printers') {
+      const printers = await listPrinters(input);
+      return { success: true, action, printers };
+    }
+    if (action === 'get_status') {
+      const status = await getStatus(input);
+      return { success: true, action, status: status.status, request: status.request };
+    }
+    if (
+      action === 'light_on' ||
+      action === 'light_off' ||
+      action === 'pause_print' ||
+      action === 'resume_print' ||
+      action === 'stop_print'
+    ) {
+      const host = resolvePrinterHost(input);
+      const serial = resolveSerial(input);
+      const accessCode = resolveAccessCode(input);
+      if (!host || !serial || !accessCode) {
+        throw new Error('printerHost, serial, and accessCode are required for LAN control.');
+      }
+      const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+      const result = await runBambuPython({ action, host, serial, accessCode }, timeoutMs);
+      return { success: Boolean(result.success), action, data: result };
+    }
+    if (action === 'get_camera_url') {
+      const cameraUrl = getCameraUrl(input);
+      if (!cameraUrl) {
+        throw new Error('cameraUrl is required for get_camera_url.');
+      }
+      return { success: true, action, cameraUrl };
+    }
+    if (action === 'open_camera') {
+      const camera = await openCamera(input);
+      return { success: true, action, cameraUrl: camera.url, data: camera.data };
+    }
+    if (action === 'get_camera_snapshot') {
+      const snapshot = await getCameraSnapshot(input);
+      return {
+        success: true,
+        action,
+        cameraSnapshotPath: snapshot.path,
+        request: snapshot.request,
+      };
+    }
+    if (action === 'emit_live_stream') {
+      const emitted = await emitLiveStream(input);
+      return {
+        success: true,
+        action,
+        stream: emitted.stream,
+        request: emitted.request,
+      };
+    }
+    if (action === 'send_print') {
+      const job = await sendPrint(input);
+      return { success: true, action, job: job.job, request: job.request };
+    }
+    if (action === 'image_to_stamp') {
+      const stamp = await imageToStamp(input);
+      return {
+        success: true,
+        action,
+        outputPath: stamp.outputPath,
+        designPreviewPath: stamp.designPreviewPath,
+        stampDiameter: stamp.stampDiameter,
+        warnings: stamp.warnings.length > 0 ? stamp.warnings : undefined,
+      };
+    }
+    return {
+      success: false,
+      action,
+      error: `Unsupported action: ${action}`,
     };
-    const action = input.action || 'list_printers';
-    try {
-        if (action === 'list_printers') {
-            const printers = await listPrinters(input);
-            return { success: true, action, printers };
-        }
-        if (action === 'get_status') {
-            const status = await getStatus(input);
-            return { success: true, action, status: status.status, request: status.request };
-        }
-        if (action === 'light_on' ||
-            action === 'light_off' ||
-            action === 'pause_print' ||
-            action === 'resume_print' ||
-            action === 'stop_print') {
-            const host = resolvePrinterHost(input);
-            const serial = resolveSerial(input);
-            const accessCode = resolveAccessCode(input);
-            if (!host || !serial || !accessCode) {
-                throw new Error('printerHost, serial, and accessCode are required for LAN control.');
-            }
-            const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-            const result = await runBambuPython({ action, host, serial, accessCode }, timeoutMs);
-            return { success: Boolean(result.success), action, data: result };
-        }
-        if (action === 'get_camera_url') {
-            const cameraUrl = getCameraUrl(input);
-            if (!cameraUrl) {
-                throw new Error('cameraUrl is required for get_camera_url.');
-            }
-            return { success: true, action, cameraUrl };
-        }
-        if (action === 'open_camera') {
-            const camera = await openCamera(input);
-            return { success: true, action, cameraUrl: camera.url, data: camera.data };
-        }
-        if (action === 'get_camera_snapshot') {
-            const snapshot = await getCameraSnapshot(input);
-            return {
-                success: true,
-                action,
-                cameraSnapshotPath: snapshot.path,
-                request: snapshot.request,
-            };
-        }
-        if (action === 'emit_live_stream') {
-            const emitted = await emitLiveStream(input);
-            return {
-                success: true,
-                action,
-                stream: emitted.stream,
-                request: emitted.request,
-            };
-        }
-        if (action === 'send_print') {
-            const job = await sendPrint(input);
-            return { success: true, action, job: job.job, request: job.request };
-        }
-        if (action === 'image_to_stamp') {
-            const stamp = await imageToStamp(input);
-            return {
-                success: true,
-                action,
-                outputPath: stamp.outputPath,
-                designPreviewPath: stamp.designPreviewPath,
-                stampDiameter: stamp.stampDiameter,
-                warnings: stamp.warnings.length > 0 ? stamp.warnings : undefined,
-            };
-        }
-        return {
-            success: false,
-            action,
-            error: `Unsupported action: ${action}`,
-        };
-    }
-    catch (error) {
-        return {
-            success: false,
-            action,
-            error: error instanceof Error ? error.message : String(error),
-        };
-    }
+  } catch (error) {
+    return {
+      success: false,
+      action,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 };
 run()
-    .then(result => {
+  .then(result => {
     console.log(JSON.stringify(result, null, 2));
     process.exit(result.success ? 0 : 1);
-})
-    .catch(error => {
+  })
+  .catch(error => {
     console.error(error);
-    console.log(JSON.stringify({
+    console.log(
+      JSON.stringify({
         success: false,
         action: 'list_printers',
         error: error instanceof Error ? error.message : String(error),
-    }));
+      })
+    );
     process.exit(1);
-});
+  });

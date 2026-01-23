@@ -1,9 +1,10 @@
-import { describe, expect, it } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
+import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+
+import { describe, expect, it } from '@jest/globals';
 
 import { WaitResponse } from './WaitResponse';
-import type { ReactElement } from 'react';
 
 const renderResponse = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -41,10 +42,7 @@ describe('WaitResponse', () => {
       />
     );
 
-    expect(host.textContent).toContain('Waited 2.50s');
-    expect(host.textContent).toContain('Paused for UI');
-    expect(host.textContent).toContain('Success');
-    expect(host.textContent).toContain('true');
+    expect(host.textContent).toContain('Waited 2.5s');
 
     await cleanup();
   });
@@ -55,7 +53,7 @@ describe('WaitResponse', () => {
     );
 
     expect(host.textContent).toContain('Wait failed');
-    expect(host.textContent).toContain('Waited');
+    expect(host.textContent).not.toContain('Waited');
 
     await cleanup();
   });

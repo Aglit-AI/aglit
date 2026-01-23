@@ -311,6 +311,7 @@ export function RemoteChatPage() {
   const clientInstanceIdRef = useRef<string>(getRemoteSessionClientId());
   const deviceLabelRef = useRef(twoFactorDeviceLabel);
   const requiresTwoFactorRef = useRef(requiresTwoFactor);
+  const missingChallengeRetryRef = useRef(false);
   const retryTimerRef = useRef<number | null>(null);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
@@ -855,7 +856,13 @@ export function RemoteChatPage() {
           reason === 'revoked' ||
           reason === 'expired' ||
           reason === 'no_encryption_key' ||
-          reason === 'signature_required';
+          reason === 'signature_required' ||
+          reason === 'invalid_signature' ||
+          reason === 'signature_expired' ||
+          reason === 'invalid_timestamp' ||
+          reason === 'nonce_reused' ||
+          reason === 'no_signing_key' ||
+          reason === 'signing_key_missing';
 
         if (
           reason === 'no_encryption_key' &&
@@ -889,6 +896,18 @@ export function RemoteChatPage() {
           setTwoFactorCode('');
           setTwoFactorError(null);
           setVerifyingTwoFactor(false);
+
+          if (!payload?.challenge) {
+            console.warn('[RemoteChatPage] 2FA required but no challenge payload', {
+              status: response.status,
+              reason,
+              forceReset: options?.forceChallengeReset === true,
+              hasRemoteSessionToken: Boolean(existingToken),
+              hasAuthHeader: Boolean(headers.Authorization || headers['X-Aglit-Authorization']),
+              hasUserEmailHeader: Boolean(headers['X-Aglit-User-Email']),
+              hasSignature: Boolean(headers['x-aglit-request-signature']),
+            });
+          }
 
           if (payload?.challenge) {
             const challengePayload = payload.challenge as TwoFactorChallengePayload;
@@ -1015,6 +1034,31 @@ export function RemoteChatPage() {
     },
     [remoteChatAuthPath, isPublicChat]
   );
+
+  // Auto-request 2FA challenge if we're on 2FA screen but don't have a challenge yet
+  useEffect(() => {
+    if (!requiresTwoFactor || twoFactorChallenge || requestingNewCode || verifyingTwoFactor) {
+      missingChallengeRetryRef.current = false;
+      return;
+    }
+
+    if (missingChallengeRetryRef.current) {
+      return;
+    }
+
+    missingChallengeRetryRef.current = true;
+    console.warn('[RemoteChatPage] No 2FA challenge yet. Requesting a new code.');
+    setRequestingNewCode(true);
+    void runSessionValidation({ silent: true, forceChallengeReset: true }).finally(() => {
+      setRequestingNewCode(false);
+    });
+  }, [
+    requiresTwoFactor,
+    twoFactorChallenge,
+    requestingNewCode,
+    verifyingTwoFactor,
+    runSessionValidation,
+  ]);
 
   useEffect(() => {
     // Wait for signing key restoration from React Native before validating session

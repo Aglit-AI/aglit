@@ -3,11 +3,11 @@
  *
  * The test spins up a Gemini-only agent and asks it to open Blender's most
  * recent file using a specific desktop-tool sequence:
- *   1. p1_desktop_app (action=open, launch Blender)
- *   2. p1_desktop_window (action=view, locate File ▸ Open Recent)
- *   3. p1_desktop_input (action=click, activate Open Recent)
- *   4. p1_desktop_window (action=view, inspect the recents menu)
- *   5. p1_desktop_input (action=click, pick any recent file entry)
+ *   1. p1_desktop (action=open, launch Blender)
+ *   2. p1_desktop (action=view, locate File ▸ Open Recent)
+ *   3. p1_desktop (action=click, activate Open Recent)
+ *   4. p1_desktop (action=view, inspect the recents menu)
+ *   5. p1_desktop (action=click, pick any recent file entry)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
@@ -21,6 +21,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { executeTool } from '@aglit-ai/sdk';
+import type { TypedToolId, ToolInput } from '@aglit-ai/types';
 
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
@@ -63,13 +64,13 @@ const DESKTOP_TOOLS = [
 ] as const;
 
 const OPEN_RECENT_INSTRUCTIONS = [
-  'Open the most recent Blender file using ONLY desktop tools. Follow this exact order and rely on the vision metadata bundled with each p1_desktop_window response—do NOT call p1_file_image_analyze.',
-  '1. Call p1_desktop_app (action=open, bundle org.blenderfoundation.blender, appName Blender) and wait for launch.',
-  '2. Use p1_desktop_window (action=view) to capture the File menu. Read the first entry in `result.windows`, inspect `vision.indexPath` / `vision.indexUri` (the JSON index) via a terminal tool to find File ▸ Open Recent. Compute window-relative coordinates and convert them to screen coordinates using the provided bounds.',
-  '3. Use p1_desktop_input (action=click) with those coordinates and the exact `windowId` from the p1_desktop_window response.',
-  '4. Run p1_desktop_window (action=view) again to capture the recents menu and pick the top entry using the JSON pointed to by `vision.indexPath`. Never call p1_file_image_analyze.',
-  '5. Use p1_desktop_input (action=click) on that recent file entry (again referencing the correct windowId).',
-  '6. Finish by calling p1_system_finalize_message summarizing which recent file was opened and whether the workflow succeeded.',
+  'Open the most recent Blender file using ONLY desktop tools. Follow this exact order and rely on the vision metadata bundled with each p1_desktop view response—do NOT call p1_file with action image_analyze.',
+  '1. Call p1_desktop (action=open, bundle org.blenderfoundation.blender, appName Blender) and wait for launch.',
+  '2. Use p1_desktop (action=view) to capture the File menu. Read the first entry in `result.windows`, inspect `vision.indexPath` / `vision.indexUri` (the JSON index) via a terminal tool to find File ▸ Open Recent. Compute window-relative coordinates and convert them to screen coordinates using the provided bounds.',
+  '3. Use p1_desktop (action=click) with those coordinates and the exact `windowId` from the p1_desktop view response.',
+  '4. Run p1_desktop (action=view) again to capture the recents menu and pick the top entry using the JSON pointed to by `vision.indexPath`. Never call p1_file with action image_analyze.',
+  '5. Use p1_desktop (action=click) on that recent file entry (again referencing the correct windowId).',
+  '6. Finish by calling p1_system with action finalize summarizing which recent file was opened and whether the workflow succeeded.',
   'Narrate each action briefly, continue even if a tool fails, but never introduce extra provider/tool calls.',
 ].join('\n');
 
@@ -137,9 +138,9 @@ async function ensureTestAgent(): Promise<boolean> {
       'You are a deterministic QA assistant that must exercise specific desktop tools in the requested order.',
       'Even if a tool fails (e.g., Blender is closed or permissions are missing) you must continue to the next step,',
       'describe what happened, and never skip or reorder the requested tooling sequence.',
-      'When a user asks to open Blender, you MUST use p1_desktop_app (action=open), p1_desktop_window (action=view),',
-      'p1_desktop_input (action=click), p1_desktop_window (action=view), p1_desktop_input (action=click), and finally p1_system_finalize_message—exactly in that order.',
-      'Each p1_desktop_window response includes `windows` with a pointer to the JSON index file. Use that JSON data (read it with terminal tools) to find menu entries, compute coordinates yourself, and always include the corresponding `windowId` in every p1_desktop_input call. Do not call p1_file_image_analyze.',
+      'When a user asks to open Blender, you MUST use p1_desktop (action=open), p1_desktop (action=view),',
+      'p1_desktop (action=click), p1_desktop (action=view), p1_desktop (action=click), and finally p1_system (action=finalize)—exactly in that order.',
+      'Each p1_desktop view response includes `windows` with a pointer to the JSON index file. Use that JSON data (read it with terminal tools) to find menu entries, compute coordinates yourself, and always include the corresponding `windowId` in every p1_desktop click call. Do not call p1_file with action image_analyze.',
     ].join(' '),
     hidden: true,
     toolIds: DESKTOP_TOOLS,
@@ -167,13 +168,13 @@ async function ensureTestAgent(): Promise<boolean> {
   }
 }
 
-async function executeToolAPI(
-  toolName: string,
-  args: Record<string, any>,
-  sessionId?: string,
+async function executeToolAPI<T extends TypedToolId>(
+  toolName: T,
+  args: ToolInput<T>,
+  sessionId?: string | null,
   options?: { reason?: string }
 ): Promise<ExecuteToolResult> {
-  const runSessionId = sessionId ?? `test-session-${Date.now()}`;
+  const runSessionId = sessionId ?? null;
 
   try {
     const { data: payload, response } = await executeTool({
@@ -186,9 +187,7 @@ async function executeToolAPI(
             x_aglit_tool_reason: options?.reason || `E2E Test: ${toolName}`,
           },
         },
-        _meta: {
-          sessionId: runSessionId,
-        },
+        ...(runSessionId ? { _meta: { sessionId: runSessionId } } : {}),
       },
     });
 
@@ -425,11 +424,13 @@ describeGemini('Gemini Blender Recent File Workflow', () => {
       return;
     }
 
-    console.log('🧠 Starting Gemini session via p1_system_create_chat...');
+    console.log('🧠 Starting Gemini session via p1_chat send_message...');
     const createResult = await executeToolAPI('p1_chat', {
-      initial_text: OPEN_RECENT_INSTRUCTIONS,
+      action: 'send_message',
+      agent_id: TEST_AGENT_ID,
+      message: OPEN_RECENT_INSTRUCTIONS,
+      await_response: true,
       enable_agent_mode: true,
-      __userInitiated: true,
     });
 
     if (!createResult.success) {

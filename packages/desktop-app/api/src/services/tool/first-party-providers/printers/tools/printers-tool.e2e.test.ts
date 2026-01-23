@@ -1,5 +1,5 @@
 /**
- * E2E tests for printer tool (p1_printers).
+ * E2E tests for printer tool via p1_device (device=printers).
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
@@ -49,7 +49,7 @@ const extractPayload = (result: {
   return parsePayloadFromText(rawText);
 };
 
-describePrinters('Printers tool (p1_printers) E2E', () => {
+describePrinters('Printers tool (p1_device printers) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -67,9 +67,9 @@ describePrinters('Printers tool (p1_printers) E2E', () => {
       const agent = await harness.createTestAgent({
         id: TEST_AGENT_ID,
         name: 'Printers Tool Test Agent',
-        shortDescription: 'Test agent for p1_printers',
+        shortDescription: 'Test agent for p1_device printers',
         provider: 'claude',
-        toolIds: ['p1_printers'],
+        toolIds: ['p1_device'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -90,8 +90,8 @@ describePrinters('Printers tool (p1_printers) E2E', () => {
       if (!serverAvailable || !agentId) return;
 
       const listResult = await harness.executeTool(
-        'p1_printers',
-        { action: 'list_printers', includeOffline: true },
+        'p1_device',
+        { device: 'printers', action: 'list_printers', args: { includeOffline: true } },
         agentId,
         { sessionId: `printers-list-${Date.now().toString(36)}` }
       );

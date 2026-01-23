@@ -58,6 +58,8 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
     sendAction: 'ask',
     supportsInlineResponse: false,
     responseSelectors: [
+      '.response-content-markdown',
+      '.message-bubble',
       '[data-message-author-role="assistant"]',
       'div.message-content',
       'article [data-message-author-role="assistant"]',

@@ -95,6 +95,7 @@ interface TranscriptLine {
 let activeRecording: RecordingSession | null = null;
 let audioCaptureProcess: ChildProcessWithoutNullStreams | null = null;
 let rl: readline.Interface | null = null;
+let audioCaptureLogStream: fs.WriteStream | null = null;
 const pendingRequests = new Map<
   string,
   {
@@ -103,6 +104,29 @@ const pendingRequests = new Map<
     timer: NodeJS.Timeout;
   }
 >();
+
+const ensureAudioCaptureLogStream = (): fs.WriteStream | null => {
+  if (audioCaptureLogStream) {
+    return audioCaptureLogStream;
+  }
+  try {
+    const logDir = PathManager.getHelperLogDirectory();
+    fs.mkdirSync(logDir, { recursive: true });
+    audioCaptureLogStream = fs.createWriteStream(path.join(logDir, 'audio-capture-helper.log'), {
+      flags: 'a',
+    });
+    return audioCaptureLogStream;
+  } catch {
+    return null;
+  }
+};
+
+const closeAudioCaptureLogStream = (): void => {
+  if (audioCaptureLogStream) {
+    audioCaptureLogStream.end();
+    audioCaptureLogStream = null;
+  }
+};
 
 function getWhisperVenvDir(diarize: boolean): string {
   const envName = diarize ? 'whisper-diarize-local' : 'whisper';
@@ -674,6 +698,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
 
     return new Promise((resolve, reject) => {
       try {
+        ensureAudioCaptureLogStream();
         const child = spawn(helperPath, [], {
           stdio: ['pipe', 'pipe', 'pipe'],
         });
@@ -688,6 +713,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
         });
 
         child.stderr?.on('data', chunk => {
+          audioCaptureLogStream?.write(chunk);
           const text = chunk?.toString?.();
           if (text && text.trim().length > 0) {
             console.log('[Transcribe:AudioCapture] stderr:', text.trim());
@@ -706,6 +732,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
           audioCaptureProcess = null;
           rl?.close();
           rl = null;
+          closeAudioCaptureLogStream();
         });
       } catch (error) {
         reject(error);
@@ -753,6 +780,7 @@ Speaker diarization identifies different speakers as SPEAKER_00, SPEAKER_01, etc
       }
       audioCaptureProcess = null;
     }
+    closeAudioCaptureLogStream();
   }
 
   // ========== File Transcription Mode ==========

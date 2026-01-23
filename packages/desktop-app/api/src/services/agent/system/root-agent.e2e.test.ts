@@ -5,14 +5,16 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/agent/system/tests/root-agent.test.ts --runInBand
  */
 
-import { ROOT_AGENT_EXAMPLE_PHRASES, ROOT_AGENT_ID } from '../root-agent';
+import { ROOT_AGENT_EXAMPLE_PHRASES, ROOT_AGENT_ID } from './root-agent';
 import { executeTool } from '@aglit-ai/sdk';
+import type { ToolInput, TypedToolId } from '@aglit-ai/types';
 
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 
 interface ExecuteToolOptions {
   sessionId?: string;
+  reason?: string;
 }
 
 interface ToolExecutionResult {
@@ -57,13 +59,15 @@ describe('Root Agent hero example phrases', () => {
       const result = await executeToolAPI(
         'p1_chat',
         {
-          initial_text: heroPhrase.phrase,
+          action: 'send_message',
+          message: heroPhrase.phrase,
+          agent_id: ROOT_AGENT_ID,
           enable_agent_mode: true,
+          await_response: true,
           context: `Hero example phrase ${index + 1} (${title})`,
-          x_aglit_tool_reason: `Hero flow: ${title}`,
-          __userInitiated: true,
         },
-        ROOT_AGENT_ID
+        ROOT_AGENT_ID,
+        { reason: `Hero flow: ${title}` }
       );
 
       if (!result.success) {
@@ -79,28 +83,29 @@ describe('Root Agent hero example phrases', () => {
   });
 });
 
-async function executeToolAPI(
-  toolName: string,
-  args: Record<string, any>,
+async function executeToolAPI<T extends TypedToolId>(
+  toolName: T,
+  args: ToolInput<T>,
   agentId: string,
   options?: ExecuteToolOptions
 ): Promise<ToolExecutionResult> {
-  const sessionId = options?.sessionId ?? `hero-session-${Date.now()}`;
+  const sessionId = options?.sessionId;
 
   try {
+    const argsWithReason = {
+      ...(args as Record<string, unknown>),
+      x_aglit_tool_reason: options?.reason ?? `E2E Test: ${toolName}`,
+    };
     const { data: payload, response } = await executeTool({
       agentId,
       request: {
         params: {
           name: toolName,
           arguments: {
-            ...args,
-            x_aglit_tool_reason: args.x_aglit_tool_reason || `E2E Test: ${toolName}`,
+            ...argsWithReason,
           },
         },
-        _meta: {
-          sessionId,
-        },
+        ...(sessionId ? { _meta: { sessionId } } : {}),
       },
     });
 

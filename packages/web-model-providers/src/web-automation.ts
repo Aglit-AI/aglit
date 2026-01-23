@@ -23,9 +23,10 @@ export const sendPrompt = async (params: {
   prompt: string;
   windowId?: string;
   newChat?: boolean;
+  browserProfileId?: string;
   responseTimeoutMs?: number;
 }): Promise<SendPromptResult> => {
-  const { client, provider, prompt, newChat, responseTimeoutMs } = params;
+  const { client, provider, prompt, newChat, responseTimeoutMs, browserProfileId } = params;
   let windowId = params.windowId;
 
   if (newChat) {
@@ -35,6 +36,7 @@ export const sendPrompt = async (params: {
       {
         action: 'new_chat',
         ...(windowId ? { windowId } : {}),
+        ...(browserProfileId ? { browserProfileId } : {}),
       },
       `Open ${provider.label} new chat`
     );
@@ -48,6 +50,7 @@ export const sendPrompt = async (params: {
     action: provider.sendAction,
     prompt,
     ...(windowId ? { windowId } : {}),
+    ...(browserProfileId ? { browserProfileId } : {}),
   };
 
   if (provider.supportsInlineResponse) {
@@ -75,13 +78,15 @@ export const sendPrompt = async (params: {
   return { windowId, responseText };
 };
 
-const buildResponseScript = (provider: ProviderConfig): string => {
+const buildResponseScript = (provider: ProviderConfig, ignoreText?: string): string => {
   const selectors = JSON.stringify(provider.responseSelectors);
   const loadingSelectors = JSON.stringify(provider.loadingSelectors);
+  const ignore = ignoreText ? JSON.stringify(ignoreText) : 'null';
 
   return `(() => {
   const responseSelectors = ${selectors};
   const loadingSelectors = ${loadingSelectors};
+  const ignoreText = ${ignore};
 
   const matches = [];
   for (const selector of responseSelectors) {
@@ -95,8 +100,14 @@ const buildResponseScript = (provider: ProviderConfig): string => {
     }
   }
 
-  const last = matches.length ? matches[matches.length - 1] : null;
-  const text = last ? (last.innerText || last.textContent || '').trim() : '';
+  const normalize = value => String(value || '').trim().replace(/\\s+/g, ' ');
+  const ignoreNormalized = ignoreText ? normalize(ignoreText) : null;
+  const texts = matches
+    .map(node => (node.innerText || node.textContent || '').trim())
+    .filter(text => text.length > 0)
+    .filter(text => !ignoreNormalized || normalize(text) !== ignoreNormalized);
+
+  const text = texts.length ? texts[texts.length - 1] : '';
   const isLoading = loadingSelectors.some(selector => {
     try {
       return Boolean(document.querySelector(selector));
@@ -114,13 +125,14 @@ export const waitForResponse = async (params: {
   provider: ProviderConfig;
   windowId: string;
   timeoutMs?: number;
+  ignoreText?: string;
 }): Promise<{ text?: string; error?: string }> => {
   const { client, provider, windowId } = params;
   const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const start = Date.now();
 
   while (Date.now() - start < timeoutMs) {
-    const script = buildResponseScript(provider);
+    const script = buildResponseScript(provider, params.ignoreText);
     const result = await executeBrowserScript(
       client,
       windowId,

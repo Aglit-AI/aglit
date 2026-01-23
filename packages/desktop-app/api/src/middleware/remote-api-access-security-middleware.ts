@@ -63,8 +63,6 @@ const REMOTE_USER_TOKEN_COOKIES = ['aglit_access_token'];
 const BEARER_PREFIX = 'bearer ';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
-const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
-
 type SignatureSource = 'header' | 'query' | null;
 interface SignatureInfo {
   nonce: string | null;
@@ -91,23 +89,6 @@ function extractRemoteUserEmail(req: SubdomainRequest): string | null {
       return raw.toLowerCase();
     }
   }
-  return null;
-}
-
-function extractClientInstanceId(req: SubdomainRequest): string | null {
-  const headerValue = normalizeHeaderValue(req.headers?.[HEADER_CLIENT_INSTANCE]);
-  if (headerValue) {
-    return headerValue;
-  }
-
-  const queryValue = req.query?.clientInstanceId;
-  if (Array.isArray(queryValue)) {
-    return queryValue[0] ? String(queryValue[0]).trim() : null;
-  }
-  if (typeof queryValue === 'string') {
-    return queryValue.trim() || null;
-  }
-
   return null;
 }
 
@@ -539,72 +520,76 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
         if (!authenticatedViaOAuth && !remoteSessionToken) {
           const remoteSessionService = container.resolve(RemoteSessionService);
-          const clientInstanceId = extractClientInstanceId(req);
           const userAgent = normalizeHeaderValue(req.headers?.['user-agent']) ?? undefined;
           const ipAddress = req.ip;
+          const sigInfo = getSignatureInfo(req);
 
-          const deviceResult = await remoteSessionService.findActiveSessionForDevice({
-            userEmail: remoteUserEmail,
-            userAgent,
-            clientInstanceId,
-            ipAddress,
-          });
+          if (!sigInfo.signature || !sigInfo.nonce || !sigInfo.source) {
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Device session requires signed request (agent: ${agentId})`
+            );
+            return res.status(401).json({
+              error: 'Unauthorized',
+              message: 'Signed request required for device session',
+              code: 'REMOTE_USER_SIGNATURE_REQUIRED',
+            });
+          }
 
-          if (deviceResult.session) {
-            const sigInfo = getSignatureInfo(req);
-            if (!sigInfo.signature || !sigInfo.nonce || !sigInfo.source) {
-              console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Device session requires signed request (agent: ${agentId})`
-              );
+          let signatureMatch;
+          if (sigInfo.source === 'header') {
+            signatureMatch = await remoteSessionService.findSessionBySignature({
+              userEmail: remoteUserEmail,
+              nonce: sigInfo.nonce,
+              signature: sigInfo.signature,
+              source: 'header',
+              body: req.body ?? {},
+              userAgent,
+              ipAddress,
+            });
+          } else {
+            if (!sigInfo.timestamp) {
               return res.status(401).json({
                 error: 'Unauthorized',
-                message: 'Signed request required for device session',
-                code: 'REMOTE_USER_SIGNATURE_REQUIRED',
-              });
-            }
-
-            let verification;
-            if (sigInfo.source === 'header') {
-              const signingBody = req.body ?? {};
-              verification = await remoteSessionService.verifyRequestSignature(
-                deviceResult.session.sessionId,
-                signingBody,
-                sigInfo.nonce,
-                sigInfo.signature
-              );
-            } else {
-              if (!sigInfo.timestamp) {
-                return res.status(401).json({
-                  error: 'Unauthorized',
-                  message: 'Signed request missing timestamp',
-                  code: 'REMOTE_USER_SIGNATURE_INVALID',
-                });
-              }
-              const originalPath = req.originalUrl.split('?')[0];
-              verification = await remoteSessionService.verifyUrlSignature(
-                deviceResult.session.sessionId,
-                originalPath,
-                sigInfo.nonce,
-                sigInfo.timestamp,
-                sigInfo.signature
-              );
-            }
-
-            if (!verification.valid) {
-              console.warn(
-                `🚫 [RemoteAccessSec] [${requestId}] Invalid device signature (agent: ${agentId}, reason=${verification.reason})`
-              );
-              return res.status(401).json({
-                error: 'Unauthorized',
-                message: 'Invalid request signature for device session',
+                message: 'Signed request missing timestamp',
                 code: 'REMOTE_USER_SIGNATURE_INVALID',
               });
             }
-
-            authenticatedViaDevice = true;
-            req.remoteUser = { email: remoteUserEmail };
-            req.remoteSession = deviceResult.session;
+            const originalPath = req.originalUrl.split('?')[0];
+            signatureMatch = await remoteSessionService.findSessionBySignature({
+              userEmail: remoteUserEmail,
+              nonce: sigInfo.nonce,
+              signature: sigInfo.signature,
+              source: 'query',
+              path: originalPath,
+              timestamp: sigInfo.timestamp,
+              userAgent,
+              ipAddress,
+            });
           }
+
+          console.log(`🔐 [RemoteAccessSec] [${requestId}] Device signature auth`, {
+            agentId,
+            userEmail: remoteUserEmail,
+            source: sigInfo.source,
+            path: sigInfo.source === 'query' ? req.originalUrl.split('?')[0] : req.path,
+            matched: Boolean(signatureMatch.session),
+            reason: signatureMatch.reason ?? null,
+          });
+
+          if (!signatureMatch.session) {
+            console.warn(
+              `🚫 [RemoteAccessSec] [${requestId}] Invalid device signature (agent: ${agentId}, reason=${signatureMatch.reason})`
+            );
+            return res.status(401).json({
+              error: 'Unauthorized',
+              message: 'Invalid request signature for device session',
+              code: 'REMOTE_USER_SIGNATURE_INVALID',
+            });
+          }
+
+          authenticatedViaDevice = true;
+          req.remoteUser = { email: remoteUserEmail };
+          req.remoteSession = signatureMatch.session;
         }
 
         if (!authenticatedViaOAuth && remoteSessionToken) {

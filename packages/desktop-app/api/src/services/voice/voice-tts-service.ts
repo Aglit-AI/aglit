@@ -27,7 +27,9 @@ import { PathManager } from '../../utils/path-manager';
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
 const VOICE_DEBUG_ENABLED = process.env.AGLIT_VOICE_DEBUG !== '0';
+const TTS_DEBUG_ENABLED = process.env.AGLIT_SAVE_TTS_DEBUG === '1';
 const VOICE_LOG_PATH = path.join(PathManager.getUserDataPath(), 'logs', 'voice-tts.log');
+const TTS_DEBUG_DIR = path.join(PathManager.getUserDataPath(), 'logs', 'voice-tts-debug');
 
 function ttsLog(...args: unknown[]): void {
   if (!VOICE_DEBUG_ENABLED) return;
@@ -183,6 +185,7 @@ export function extractSpeakableChunk(text: string): { chunk?: string; rest: str
 export interface SpeechQueueItem {
   id: string;
   text: string;
+  queuedAt: number;
   resolve: () => void;
   reject: (error: Error) => void;
 }
@@ -353,6 +356,7 @@ class VoiceTTSService {
       const item: SpeechQueueItem = {
         id: `speech_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         text: textWithAnimation.trim(),
+        queuedAt: Date.now(),
         resolve,
         reject,
       };
@@ -397,6 +401,18 @@ class VoiceTTSService {
       }
 
       try {
+        const dequeuedAt = Date.now();
+        const queuedAt = item.queuedAt || dequeuedAt;
+        const queueWaitMs = dequeuedAt - queuedAt;
+        let firstChunkSentAt: number | null = null;
+        const markFirstChunk = () => {
+          if (firstChunkSentAt) return;
+          firstChunkSentAt = Date.now();
+          ttsLog(
+            `⏱️ [TTS] First audio chunk after ${firstChunkSentAt - queuedAt}ms (queueWait=${queueWaitMs}ms, processing=${firstChunkSentAt - dequeuedAt}ms)`
+          );
+        };
+
         let processedText = item.text;
         try {
           processedText = await substituteVariables(item.text);
@@ -422,6 +438,9 @@ class VoiceTTSService {
           continue;
         }
 
+        ttsLog(
+          `⏱️ [TTS] Dequeued: queueWait=${queueWaitMs}ms text="${cleanedText.slice(0, 50)}..."`
+        );
         ttsLog(`🔊 [TTS] Processing: ${chunks.length} chunk(s)`);
 
         // Send the text being spoken to sync UI (1:1 text/speech)
@@ -449,6 +468,7 @@ class VoiceTTSService {
           lang: string;
         }> | null = null;
         let anyChunkSent = false;
+        const debugChunks: Buffer[] | null = TTS_DEBUG_ENABLED ? [] : null;
 
         for (let i = 0; i < chunks.length; i++) {
           const chunk = chunks[i];
@@ -550,20 +570,26 @@ class VoiceTTSService {
           // Now stream the audio - send complete WAV file (frontend needs complete file for decodeAudioData)
           if (audioToStream) {
             ttsLog(`📤 [TTS] Sending ${audioToStream.length} bytes`);
+            markFirstChunk();
             callbacks.sendChunk(audioToStream);
+            debugChunks?.push(audioToStream);
             anyChunkSent = true;
           } else if (streamingNow) {
             ttsLog(`🎤 [TTS] Generating: voice=${voice}, speed=${speed}, lang=${lang}`);
             // Generate complete WAV file and send it (frontend needs complete WAV for decodeAudioData)
+            const synthStart = Date.now();
             const result = await synthesizeToFile(chunk, cachePath, {
               voice,
               speed,
               lang: lang as KokoroLangCode,
             });
+            ttsLog(`⏱️ [TTS] synthesizeToFile ${Date.now() - synthStart}ms (voice=${voice})`);
             if (result.success && fs.existsSync(cachePath)) {
               const audioData = fs.readFileSync(cachePath);
               ttsLog(`📤 [TTS] Sending generated ${audioData.length} bytes`);
+              markFirstChunk();
               callbacks.sendChunk(audioData);
+              debugChunks?.push(audioData);
               anyChunkSent = true;
               if (!TTS_CACHE_ENABLED) {
                 cleanupTempTtsPath(cachePath);
@@ -577,6 +603,17 @@ class VoiceTTSService {
         // End TTS stream ONCE after all chunks are sent
         if (anyChunkSent) {
           callbacks.endStream('wav');
+        }
+
+        if (TTS_DEBUG_ENABLED && debugChunks && debugChunks.length > 0) {
+          try {
+            fs.mkdirSync(TTS_DEBUG_DIR, { recursive: true });
+            const debugPath = path.join(TTS_DEBUG_DIR, `tts-${chatSessionId}-${item.id}.wav`);
+            await concatenateWavBuffers(debugChunks, debugPath);
+            ttsLog(`🎧 [TTS] Saved debug audio: ${debugPath}`);
+          } catch (error) {
+            ttsLog(`⚠️ [TTS] Failed to save debug audio: ${error}`);
+          }
         }
 
         // Clean up any remaining pre-gen promise

@@ -732,6 +732,8 @@ export class GeminiAdapter implements ProviderAdapter {
       GEMINI_THINKING: 'false',
       GEMINI_THINKING_ENABLED: 'false',
       GEMINI_DISABLE_REASONING: 'true',
+      // Bypass XPC and use socket instead - XPC can cause tool errors on macOS
+      AGLIT_SDK_BYPASS_XPC: '1',
     };
 
     if (process.env.PATH) {
@@ -1050,6 +1052,23 @@ export class GeminiAdapter implements ProviderAdapter {
         'run_shell_command',
         'web_search',
         'search',
+        // Additional native tools that conflict with MCP tools
+        'list_files',
+        'ls_r',
+        'ls',
+        'read_file',
+        'list_directory_contents',
+        'execute_bash',
+        'execute_command',
+        'web_fetch',
+        'write_file',
+        'edit_file',
+        'create_file',
+        'delete_file',
+        'list_dir',
+        'file_search',
+        'grep',
+        'grep_search',
       ];
       const requiresCoreRestriction = !Array.isArray(coreTools) || coreTools.length > 0;
       if (requiresCoreRestriction) {
@@ -1206,6 +1225,8 @@ export class GeminiAdapter implements ProviderAdapter {
       // This prevents the doubled path issue when HOME is set to .gemini-home
       AGLIT_SESSION_PATH: context.sessionPath,
       AGLIT_USER_DATA_PATH: realUserDataPath,
+      // Bypass XPC and use socket instead - XPC can cause tool errors on macOS
+      AGLIT_SDK_BYPASS_XPC: '1',
       // Force the `open` npm package to use the system browser on macOS.
       // Without this, OAuth flows may spawn new Electron windows instead of
       // opening in the default system browser.
@@ -1653,6 +1674,8 @@ export class GeminiAdapter implements ProviderAdapter {
     const lower = text.toLowerCase();
     const indicators = [
       'quota exceeded',
+      'terminalquotaerror',
+      'terminal quota',
       'rate limit',
       'too many requests',
       'exceeded your current quota',

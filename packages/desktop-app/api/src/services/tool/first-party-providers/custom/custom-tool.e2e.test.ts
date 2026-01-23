@@ -150,7 +150,15 @@ function extractToolIds(raw: string): string[] {
     .filter((id): id is string => Boolean(id));
 }
 
-main().catch(error => {
-  console.error('Fatal error:', error);
-  process.exit(1);
-});
+const IS_JEST = process.env.JEST_WORKER_ID !== undefined;
+
+if (IS_JEST) {
+  describe('Custom tool describe E2E (manual)', () => {
+    it.skip('skipped under Jest', () => {});
+  });
+} else {
+  main().catch(error => {
+    console.error('Fatal error:', error);
+    process.exit(1);
+  });
+}

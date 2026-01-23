@@ -83,7 +83,7 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
         this.browserService.resolveSessionIdForAgent(agentId, context?.sessionId, windowId);
       if (!resolvedSessionId) {
         throw new Error(
-          `No active browser session is available for console inspection (windowId "${windowId}"). Start a session with \`p1_browser_session\` and \`operation: "navigate"\` first.`
+          `No active browser session is available for console inspection (windowId "${windowId}"). Start a session with \`p1_browser\` and \`action: "navigate"\` first.`
         );
       }
     } catch (error) {

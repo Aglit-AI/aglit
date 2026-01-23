@@ -319,6 +319,26 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
   // Handle incoming avatar action events from the tool
   const handleAvatarEvent = useCallback(
     (event: AvatarActionEvent) => {
+      const payload =
+        event.payload ??
+        (event as unknown as {
+          action?: AvatarActionEvent['payload']['action'];
+          emotion?: AvatarEmotion;
+          animation?: AvatarAnimation;
+          text?: string;
+          target?: { x: number; y: number; z: number };
+          blend_shapes?: Record<string, number>;
+          duration?: number;
+          background?: BackgroundConfig;
+          lighting?: LightingConfig;
+          object?: SpawnedObject;
+          material?: MaterialModification;
+        });
+      if (!payload?.action) {
+        console.warn('[useAvatarController] Ignoring avatar_action without payload', event);
+        return;
+      }
+
       const {
         action,
         emotion,
@@ -331,7 +351,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
         lighting,
         object,
         material,
-      } = event.payload;
+      } = payload;
 
       switch (action) {
         case 'emotion':

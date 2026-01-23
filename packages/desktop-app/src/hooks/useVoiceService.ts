@@ -245,8 +245,11 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
                   new CustomEvent(`aglit-session-event-${opts.sessionId}`, {
                     detail: {
                       type: 'avatar_action',
-                      action: 'speak_text',
-                      text: event.text,
+                      payload: {
+                        action: 'speak_text',
+                        text: event.text,
+                      },
+                      timestamp: event.timestamp ?? Date.now(),
                     },
                   })
                 );

@@ -1,14 +1,14 @@
 import { memo, useState } from 'react';
 
 import {
-    Bot,
-    ChevronDown,
-    ChevronLeft,
-    ChevronRight,
-    Globe,
-    Settings,
-    Terminal,
-    Wrench,
+  Bot,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Globe,
+  Settings,
+  Terminal,
+  Wrench,
 } from 'lucide-react';
 
 export interface ToolSummaryItem {
@@ -84,6 +84,7 @@ export const ToolCard = memo(function ToolCard({ item, onClick }: ToolCardProps)
   const [isExpanded, setIsExpanded] = useState(false);
   const specialSystemIcon = getSpecialSystemIcon(item.name);
   const hasOperations = item.operations && item.operations.length > 0;
+  const isInteractive = hasOperations || Boolean(onClick);
 
   // Calculate total count from operations if available, otherwise use item.count
   const totalCount =
@@ -106,20 +107,24 @@ export const ToolCard = memo(function ToolCard({ item, onClick }: ToolCardProps)
     <div className="rounded-lg border border-slate-700/60 bg-slate-800/40 overflow-hidden">
       {/* Card Header - Always visible */}
       <div
-        role={hasOperations ? 'button' : undefined}
-        tabIndex={hasOperations ? 0 : undefined}
-        onClick={hasOperations ? handleToggle : handleCardClick}
+        role={isInteractive ? 'button' : undefined}
+        tabIndex={isInteractive ? 0 : undefined}
+        onClick={hasOperations ? handleToggle : isInteractive ? handleCardClick : undefined}
         onKeyDown={
-          hasOperations
+          isInteractive
             ? e => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  setIsExpanded(!isExpanded);
+                  if (hasOperations) {
+                    setIsExpanded(!isExpanded);
+                  } else {
+                    onClick?.();
+                  }
                 }
               }
             : undefined
         }
-        className={`flex items-center justify-between px-3 py-2.5 ${hasOperations ? 'cursor-pointer hover:bg-slate-700/30' : onClick ? 'cursor-pointer hover:bg-slate-700/30' : ''} transition-colors`}
+        className={`flex items-center justify-between px-3 py-2.5 ${isInteractive ? 'cursor-pointer hover:bg-slate-700/30' : ''} transition-colors`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
           {specialSystemIcon ? (

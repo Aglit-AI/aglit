@@ -11,6 +11,16 @@ swift build -c release
 
 The resulting binary is emitted to `.build/release/screen-capture-helper`. The desktop app resolves that path automatically in dev builds; packaged builds should bundle the binary under `dist-electron/desktop-app/bin/`.
 
+## Logging
+
+The helper writes protocol messages to stdout and logs to stderr (and to a log file when configured).
+
+- Enable verbose logging with `AGLIT_SCK_HELPER_VERBOSE=1`.
+- Override the log file with `AGLIT_SCK_LOG_PATH=/path/to/log`.
+- Default log file locations:
+  - Dev: `~/Library/Application Support/Aglit AI (Dev)/logs/screen-capture-helper.log`
+  - Prod: `~/Library/Logs/Aglit AI/screen-capture-helper.log`
+
 ## Protocol (draft)
 
 - Input: newline-delimited JSON commands from stdin.

@@ -2,7 +2,7 @@
 /**
  * slides-tool.e2e.test.ts
  *
- * E2E test for the p1_slides tool - creates a finance waterfall chart.
+ * E2E test for the slides tool via p1_office (tool=slides) - creates a finance waterfall chart.
  *
  * Run with:
  *   # Direct bridge test (no server needed):
@@ -224,7 +224,7 @@ async function runDirectTest() {
 }
 
 // ============================================================================
-// Server Mode (uses TestHarness to execute p1_slides tool via API)
+// Server Mode (uses TestHarness to execute p1_office tool via API)
 // ============================================================================
 
 async function runServerTest() {
@@ -244,12 +244,12 @@ async function runServerTest() {
   // Helper to execute slides tool
   async function executeSlides(action: string, args: Record<string, any>) {
     const result = await harness.executeTool(
-      'p1_slides' as any,
-      { action, ...args } as any,
+      'p1_office',
+      { tool: 'slides', action, args },
       'root-agent'
     );
     if (!result.success) {
-      throw new Error(`p1_slides ${action} failed: ${result.error}`);
+      throw new Error(`p1_office (slides) ${action} failed: ${result.error}`);
     }
     return result.rawResult?._meta?.result || JSON.parse(result.response || '{}');
   }
@@ -422,4 +422,12 @@ async function main() {
   }
 }
 
-main();
+const IS_JEST = process.env.JEST_WORKER_ID !== undefined;
+
+if (IS_JEST) {
+  describe('Slides tool E2E (manual)', () => {
+    it.skip('skipped under Jest', () => {});
+  });
+} else {
+  main();
+}

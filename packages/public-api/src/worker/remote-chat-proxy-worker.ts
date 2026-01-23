@@ -2517,6 +2517,27 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
+  const method = c.req.raw.method.toUpperCase();
+  const hasBody = !SAFE_HTTP_METHODS.has(method);
+  let bodyBuffer: ArrayBuffer | null = null;
+  if (hasBody) {
+    try {
+      bodyBuffer = await c.req.raw.arrayBuffer();
+    } catch (error) {
+      console.error('[RemoteChatProxy] Failed to buffer request body:', error);
+      return respondWithError(
+        c,
+        {
+          status: 502,
+          code: 'proxy_error',
+          title: 'Request proxy error',
+          message: 'Unable to buffer the request body for proxying.',
+        },
+        nonce
+      );
+    }
+  }
+
   while (true) {
     const allowTunnelRefreshRetry = !tunnelRefreshAttempted;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
@@ -2540,10 +2561,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     try {
       // Buffer body for retry support - ReadableStream can only be consumed once
-      const method = c.req.raw.method.toUpperCase();
-      const hasBody = !SAFE_HTTP_METHODS.has(method);
-      const bodyBuffer = hasBody ? await c.req.raw.arrayBuffer() : null;
-
       const buildRequest = () =>
         createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId, bodyBuffer);
 

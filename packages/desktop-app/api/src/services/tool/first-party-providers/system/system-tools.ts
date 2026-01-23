@@ -1260,27 +1260,65 @@ export class SystemToolsProvider {
             context.agentId,
             context.sessionId
           );
-          const finalizedLogEntry = {
-            role: 'assistant',
-            content: finalMessage.trim(),
-            timestamp: new Date().toISOString(),
-            ...(hideFinalMessageInConversation ? { hidden: true } : {}),
-            ...(hideFinalMessageInConversation ? { hiddenFromConversation: true } : {}),
-            metadata: {
-              messageType: 'message', // Final answer from finalize tool (not a 'thought')
-              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-              bugs,
-            },
-          };
+
+          // Check if the finalMessage is already in recent conversation (dedupe against thoughts)
+          // This prevents duplicate TTS when Gemini outputs text and then calls finalize with same content
+          let skipLogging = false;
           try {
-            fs.appendFileSync(
-              conversationLogPath,
-              JSON.stringify(finalizedLogEntry) + '\n',
-              'utf-8'
-            );
-            console.log(`📝 [SystemTools] Persisted finalized message to conversation log`);
-          } catch (error) {
-            console.warn('⚠️ [SystemTools] Failed to persist finalized message:', error);
+            const normalizedFinal = finalMessage.trim().toLowerCase().replace(/\s+/g, ' ');
+            const conversationContent = fs.readFileSync(conversationLogPath, 'utf-8');
+            const lines = conversationContent.trim().split('\n').slice(-10); // Last 10 entries
+            for (const line of lines) {
+              try {
+                const entry = JSON.parse(line);
+                if (entry.role === 'assistant' && typeof entry.content === 'string') {
+                  const normalizedEntry = entry.content.trim().toLowerCase().replace(/\s+/g, ' ');
+                  // Check if content is substantially similar (>80% match at start)
+                  const minLen = Math.min(normalizedFinal.length, normalizedEntry.length);
+                  if (minLen > 50) {
+                    const finalStart = normalizedFinal.slice(0, minLen);
+                    const entryStart = normalizedEntry.slice(0, minLen);
+                    if (finalStart === entryStart) {
+                      skipLogging = true;
+                      console.log(
+                        `🔄 [SystemTools] Skipping duplicate finalMessage (already in conversation as thought)`
+                      );
+                      break;
+                    }
+                  }
+                }
+              } catch {
+                // Ignore parse errors for individual lines
+              }
+            }
+          } catch {
+            // Ignore read errors, proceed with logging
+          }
+
+          if (!skipLogging) {
+            const finalizedLogEntry = {
+              role: 'assistant',
+              content: finalMessage.trim(),
+              timestamp: new Date().toISOString(),
+              ...(hideFinalMessageInConversation ? { hidden: true } : {}),
+              ...(hideFinalMessageInConversation ? { hiddenFromConversation: true } : {}),
+              metadata: {
+                messageType: 'message', // Final answer from finalize tool (not a 'thought')
+                followUpSuggestions:
+                  followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+                bugs,
+              },
+            };
+            try {
+              fs.appendFileSync(
+                conversationLogPath,
+                JSON.stringify(finalizedLogEntry) + '\n',
+                'utf-8'
+              );
+              console.log(`📝 [SystemTools] Persisted finalized message to conversation log`);
+            } catch (error) {
+              console.warn('⚠️ [SystemTools] Failed to persist finalized message:', error);
+            }
           }
         }
       }

@@ -2,7 +2,7 @@ import fetch from 'node-fetch';
 import { executeTool } from '@aglit-ai/sdk';
 
 /**
- * Simple API test to check if conversation ends with p1_system_finalize_message tool
+ * Simple API test to check if conversation ends with p1_system finalize action
  */
 
 const BASE_URL = 'http://localhost:8081';
@@ -118,27 +118,25 @@ class ConversationCompleteTest {
     for (const message of chat.messages) {
       if (message.toolExecutions) {
         const hasConversationComplete = message.toolExecutions.some(
-          te => te.toolName === 'p1_system'
+          te => te.toolName === 'p1_system' && te.arguments?.action === 'finalize'
         );
         if (hasConversationComplete) {
-          console.log('✅ Found p1_system_finalize_message tool');
+          console.log('✅ Found p1_system finalize action');
           return true;
         }
       }
     }
-    console.log('❌ No p1_system_finalize_message tool found');
+    console.log('❌ No p1_system finalize action found');
     return false;
   }
 
   async run(): Promise<boolean> {
-    console.log('🚀 Testing p1_system_finalize_message');
+    console.log('🚀 Testing p1_system finalize action');
 
     try {
       // Create chat and send message
       await this.createChat();
-      await this.sendMessage(
-        'Please complete this conversation using p1_system_finalize_message tool'
-      );
+      await this.sendMessage('Please complete this conversation using p1_system action "finalize"');
 
       // Wait and monitor for tools
       for (let i = 0; i < 10; i++) {

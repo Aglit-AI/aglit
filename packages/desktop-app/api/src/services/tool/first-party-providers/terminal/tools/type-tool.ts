@@ -181,7 +181,7 @@ export class TypeTool {
           outputSection = `\n\n**Command Output**\n\`\`\`\n${normalizedOutput}\n\`\`\``;
         } else {
           outputSection =
-            '\n\n_No output captured yet—check the terminal live stream or run `p1_terminal_session` with `{"action":"list"}` for the latest buffer._';
+            '\n\n_No output captured yet—check the terminal live stream or run `p1_terminal` with `{"action":"list"}` for the latest buffer._';
         }
       }
 
@@ -195,7 +195,7 @@ export class TypeTool {
 **What to do:**
 1. Wait for the current command to finish, OR
 2. Send \`Ctrl+C\` to stop the running command first, THEN re-send your command
-3. Use \`p1_terminal_session {"action":"view"}\` to see the terminal state`;
+3. Use \`p1_terminal {"action":"view"}\` to see the terminal state`;
       } else if (isProcessRunning && waitForOutput) {
         processStatusSection = `\n\n⚠️ **Process Status: RUNNING** - A command is still executing (e.g., dev server, watcher, long-running task). Do NOT send additional commands to this terminal until the process completes or you intentionally stop it with Ctrl+C.`;
       }
@@ -208,7 +208,7 @@ Input: \`${rawText}\`
 Reason: ${reason}
 Duration: ${sendResult.duration}ms${outputSection}${processStatusSection}
 
-Live output continues in the terminal stream. Use \`p1_terminal_session\` with \`{"action":"list"}\` if you need the latest buffer.`;
+Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"action":"list"}\` if you need the latest buffer.`;
 
       const response: CallToolResult = {
         content: [
@@ -317,7 +317,7 @@ Failed to send input to the terminal.
 
 **Error:** ${error?.message ?? error}
 
-Confirm the session is active with \`p1_terminal_session\` \`{"action":"list"}\`.`,
+Confirm the session is active with \`p1_terminal\` \`{"action":"list"}\`.`,
           },
         ],
         isError: true,
@@ -372,7 +372,7 @@ Confirm the session is active with \`p1_terminal_session\` \`{"action":"list"}\`
 
 Terminal \`${terminalIdOrSessionId}\` is not an active OSA terminal session.
 
-Use \`p1_terminal_session\` \`{"action":"list"}\` to find available terminals, then attach with the appropriate tool.${availableText}`,
+Use \`p1_terminal\` \`{"action":"list"}\` to find available terminals, then attach with the appropriate tool.${availableText}`,
           },
         ],
         isError: true,
@@ -435,7 +435,7 @@ Failed to send keystrokes to ${sessionInfo.terminalApp || 'terminal'} window.
 **Input:** \`${rawText}\`
 **Reason:** ${reason}
 
-Keystrokes have been sent via AppleScript. Use \`p1_terminal_session\` \`{"action":"list"}\` to see the terminal output.`;
+Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"list"}\` to see the terminal output.`;
 
     const result: CallToolResult = {
       content: [

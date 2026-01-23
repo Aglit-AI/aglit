@@ -153,6 +153,14 @@ export abstract class BaseProfileService<T extends ProfileResource> {
   }
 
   /**
+   * Reload active resources from disk, replacing the in-memory cache.
+   */
+  public refreshActiveResources(): void {
+    this.activeResources.clear();
+    this.loadActiveResources();
+  }
+
+  /**
    * Save active resources to disk.
    * Called after any resource change.
    */

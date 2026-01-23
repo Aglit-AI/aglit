@@ -1,3 +1,4 @@
+/// <reference types="jest" />
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Hono } from 'hono';
 import { REMOTE_ACCESS_PREFIXES } from '@aglit-ai/types';
@@ -257,7 +258,7 @@ describe('Remote chat proxy session sync security', () => {
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? null : (input as Request);
-      const url = typeof input === 'string' ? input : request?.url ?? '';
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
       if (url.endsWith('/remote-access/user/api/agents')) {
         return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
           status: 200,
@@ -334,7 +335,7 @@ describe('Remote chat proxy session sync security', () => {
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? null : (input as Request);
-      const url = typeof input === 'string' ? input : request?.url ?? '';
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
       if (url.endsWith('/remote-access/user/api/agents')) {
         return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
           status: 200,
@@ -399,7 +400,7 @@ describe('Remote chat proxy session sync security', () => {
 
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const request = typeof input === 'string' ? null : (input as Request);
-      const url = typeof input === 'string' ? input : request?.url ?? '';
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
       if (url.endsWith('/remote-access/user/api/agents')) {
         return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
           status: 200,
@@ -439,6 +440,91 @@ describe('Remote chat proxy session sync security', () => {
     const allCookies = setCookies.join(' ');
     expect(allCookies).toContain('aglit_remote_session=abc123');
     expect(allCookies).not.toContain('Domain=tunnel.example.com');
+    fetchSpy.mockRestore();
+  });
+
+  it('retries proxied requests with buffered bodies after tunnel refresh', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:google_123',
+      JSON.stringify({
+        id: 'google_123',
+        userId: 'public-user-123',
+        email: 'user@example.com',
+        firstName: 'Test',
+        lastName: 'User',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'google_123');
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        tunnelUrl: 'https://tunnel.example.com',
+        enabled: true,
+      })
+    );
+
+    const requestBody = { preferredUIMode: 'voice' };
+    let attemptCount = 0;
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+
+      if (url.endsWith('/remote-access/user/api/agents')) {
+        return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (url.includes('/remote-access/user/api/system/user-settings')) {
+        attemptCount += 1;
+        const bodyText = request ? await request.text() : '';
+        expect(bodyText).toBe(JSON.stringify(requestBody));
+
+        if (attemptCount === 1) {
+          return new Response('Cannot GET /remote-access', {
+            status: 404,
+            headers: { 'Content-Type': 'text/plain' },
+          });
+        }
+
+        return new Response(JSON.stringify({ success: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/system/user-settings?agentId=agent-1',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer access-token',
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(requestBody),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(attemptCount).toBe(2);
     fetchSpy.mockRestore();
   });
 });

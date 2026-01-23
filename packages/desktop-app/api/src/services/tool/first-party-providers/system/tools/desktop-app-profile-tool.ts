@@ -1,5 +1,6 @@
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { container } from 'tsyringe';
+import { DesktopService } from '../../../../core/desktop-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
@@ -24,11 +25,19 @@ function assertNever(x: never): never {
 interface DesktopAppProfileService {
   listProfiles(): Promise<any[]>;
   getProfile(id: string): Promise<any>;
-  createProfile(config: { name: string; description?: string; allowedAppIds: string[] }): Promise<any>;
-  updateProfile(id: string, updates: { name?: string; description?: string; allowedAppIds?: string[] }): Promise<any>;
+  createProfile(config: {
+    name: string;
+    description?: string;
+    allowedAppIds: string[];
+  }): Promise<any>;
+  updateProfile(
+    id: string,
+    updates: { name?: string; description?: string; allowedAppIds?: string[] }
+  ): Promise<any>;
   deleteProfile(id: string): Promise<void>;
   getActiveResources(profileId: string): any[];
   getResourcesForSession(sessionId: string): any[];
+  refreshActiveResources(): void;
   unregisterResource(profileId: string, resourceId: string): void;
 }
 
@@ -38,6 +47,7 @@ interface DesktopAppProfileService {
  */
 export class DesktopAppProfileTool extends BaseAgentBuilderTool {
   private profileService?: DesktopAppProfileService;
+  private desktopService?: DesktopService;
 
   get id(): string {
     return 'internal_profile_desktop';
@@ -135,7 +145,7 @@ export class DesktopAppProfileTool extends BaseAgentBuilderTool {
           if (!profileId) {
             return this.createErrorResult('profileId is required for close_resources action');
           }
-          return await this.closeResources(profileId, resourceIds);
+          return await this.closeResources(profileId, resourceIds, sessionId);
 
         case 'list_sessions':
           return await this.listSessions(profileId, appIds);
@@ -245,12 +255,12 @@ export class DesktopAppProfileTool extends BaseAgentBuilderTool {
 
   private async getResources(profileId: string, sessionId?: string): Promise<CallToolResult> {
     const service = this.ensureService();
+    service.refreshActiveResources();
 
-    let resources;
-    if (sessionId) {
-      resources = service.getResourcesForSession(sessionId);
-    } else {
-      resources = service.getActiveResources(profileId);
+    const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    let resources = service.getActiveResources(profileId);
+    if (normalizedSessionId) {
+      resources = resources.filter(resource => resource.sessionId === normalizedSessionId);
     }
 
     return this.createSuccessResult({
@@ -263,10 +273,18 @@ export class DesktopAppProfileTool extends BaseAgentBuilderTool {
 
   private async closeResources(
     profileId: string,
-    resourceIds?: string[]
+    resourceIds?: string[],
+    sessionId?: string
   ): Promise<CallToolResult> {
     const service = this.ensureService();
-    const resources = service.getActiveResources(profileId);
+    const desktopService = this.ensureDesktopService();
+    service.refreshActiveResources();
+    const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    let resources = service.getActiveResources(profileId);
+
+    if (normalizedSessionId) {
+      resources = resources.filter(resource => resource.sessionId === normalizedSessionId);
+    }
 
     const toClose = resourceIds
       ? resources.filter(r => resourceIds.includes(r.resourceId))
@@ -277,6 +295,11 @@ export class DesktopAppProfileTool extends BaseAgentBuilderTool {
 
     for (const resource of toClose) {
       try {
+        if (resource.appId && resource.windowId !== undefined) {
+          await desktopService.closeWindow(resource.appId, resource.windowId);
+        } else if (resource.appId) {
+          await desktopService.closeApplication(resource.appId);
+        }
         service.unregisterResource(profileId, resource.resourceId);
         closedResources.push(resource.resourceId);
       } catch (error) {
@@ -296,10 +319,7 @@ export class DesktopAppProfileTool extends BaseAgentBuilderTool {
     });
   }
 
-  private async listSessions(
-    profileId?: string,
-    _appIds?: string[]
-  ): Promise<CallToolResult> {
+  private async listSessions(profileId?: string, _appIds?: string[]): Promise<CallToolResult> {
     // Desktop sessions are managed differently than browser sessions.
     // For now, return resources as a proxy for sessions.
     const service = this.ensureService();
@@ -335,15 +355,26 @@ export class DesktopAppProfileTool extends BaseAgentBuilderTool {
 
   private async closeSession(sessionId: string): Promise<CallToolResult> {
     const service = this.ensureService();
+    const desktopService = this.ensureDesktopService();
+    service.refreshActiveResources();
 
     // Find and unregister all resources for this session
     const profiles = await service.listProfiles();
     let found = false;
 
+    const normalizedSessionId = sessionId.trim();
+
     for (const profile of profiles) {
-      const resources = service.getResourcesForSession(sessionId);
+      const resources = service
+        .getActiveResources(profile.id)
+        .filter(resource => resource.sessionId === normalizedSessionId);
       for (const resource of resources) {
         try {
+          if (resource.appId && resource.windowId !== undefined) {
+            await desktopService.closeWindow(resource.appId, resource.windowId);
+          } else if (resource.appId) {
+            await desktopService.closeApplication(resource.appId);
+          }
           service.unregisterResource(profile.id, resource.resourceId);
           found = true;
         } catch {
@@ -378,6 +409,17 @@ export class DesktopAppProfileTool extends BaseAgentBuilderTool {
       }
     }
     return this.profileService;
+  }
+
+  private ensureDesktopService(): DesktopService {
+    if (!this.desktopService) {
+      try {
+        this.desktopService = container.resolve<DesktopService>('DesktopService');
+      } catch {
+        this.desktopService = container.resolve<DesktopService>(DesktopService);
+      }
+    }
+    return this.desktopService;
   }
 
   private serializeProfile(profile: any): any {

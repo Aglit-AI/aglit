@@ -1,13 +1,14 @@
-import { describe, expect, it, jest } from '@jest/globals';
 import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
+import { describe, expect, it, jest } from '@jest/globals';
+
 import {
-    filterToolSummary,
-    shouldShowToolInSummary,
-    ToolSummaryList,
-    ToolSummaryRow,
+  ToolSummaryList,
+  ToolSummaryRow,
+  filterToolSummary,
+  shouldShowToolInSummary,
 } from './ToolSummaryRow';
 
 const renderSummary = async (element: ReactElement) => {
@@ -71,9 +72,16 @@ describe('ToolSummaryRow', () => {
     );
 
     expect(host.textContent).toContain('Tool Builder');
+    expect(host.textContent).toContain('3 uses');
+
+    const header = host.querySelector('[role="button"]');
+    await act(async () => {
+      header?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
     expect(host.textContent).toContain('Create');
     expect(host.textContent).toContain('Approval required');
-    expect(host.textContent).toContain('3 runs');
+    expect(host.textContent).toMatch(new RegExp('3\\s*\\u00d7'));
 
     await cleanup();
   });
@@ -88,7 +96,7 @@ describe('ToolSummaryRow', () => {
       />
     );
 
-    const button = host.querySelector('button');
+    const button = host.querySelector('[role="button"]');
     await act(async () => {
       button?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
@@ -109,9 +117,7 @@ describe('ToolSummaryList', () => {
       count: 1,
     }));
 
-    const { host, cleanup } = await renderSummary(
-      <ToolSummaryList tools={tools} pageSize={5} />
-    );
+    const { host, cleanup } = await renderSummary(<ToolSummaryList tools={tools} pageSize={5} />);
 
     expect(host.textContent).toContain('1–5 of 6 tools');
     expect(host.textContent).toContain('Tool 1');

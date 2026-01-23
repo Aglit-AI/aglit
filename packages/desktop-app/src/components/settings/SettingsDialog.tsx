@@ -610,24 +610,32 @@ export const SettingsDialog = memo(function SettingsDialog({
                 </div>
               )}
             </div>
-            <div className="flex-1 min-w-0">
+            <div className="min-w-0">
               {user ? (
-                <>
-                  <p className="text-sm font-medium text-slate-100 truncate">
-                    {user.firstName && user.lastName
-                      ? `${user.firstName} ${user.lastName}`
-                      : user.email}
-                  </p>
-                  {user.firstName && user.lastName && (
-                    <p className="text-xs text-slate-400 truncate">{user.email}</p>
-                  )}
-                </>
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-100 truncate">
+                      {user.firstName && user.lastName
+                        ? `${user.firstName} ${user.lastName}`
+                        : user.email}
+                    </p>
+                    {user.firstName && user.lastName && (
+                      <p className="text-xs text-slate-400 truncate">{user.email}</p>
+                    )}
+                  </div>
+                  <button
+                    onClick={handleSignOut}
+                    className="px-3 py-1.5 text-xs font-medium text-blue-100 bg-slate-700/50 hover:bg-slate-600/70 border border-slate-500/50 rounded-lg transition-colors shrink-0"
+                  >
+                    {t('common.auth.signOut')}
+                  </button>
+                </div>
               ) : (
                 <p className="text-sm text-slate-400">Not signed in</p>
               )}
             </div>
-            {!isSignedIn ? (
-              <div className="flex items-center gap-2">
+            {!isSignedIn && (
+              <div className="flex items-center gap-2 ml-auto">
                 <button
                   onClick={handleGoogleSignIn}
                   disabled={isSigningIn}
@@ -681,13 +689,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                   )}
                 </button>
               </div>
-            ) : (
-              <button
-                onClick={handleSignOut}
-                className="px-3 py-2 text-xs font-medium text-blue-100 bg-slate-800/50 hover:bg-slate-800/70 border border-blue-400/30 rounded-lg transition-colors"
-              >
-                {t('common.auth.signOut')}
-              </button>
             )}
           </div>
 

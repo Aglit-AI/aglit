@@ -469,12 +469,13 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     '',
     'Sound natural. Say "Done", "Got it", "All set"—not "successfully completed".',
     'Never speak technical details, JSON, or internal reasoning.',
+    'Assume anything you output could be spoken aloud; avoid tool narration (e.g., "I need to call...").',
     'Include 1-3 follow-up suggestions in speak calls.',
   ].join('\n');
 }
 
 function buildVoiceModePromptCompact(personality: VoicePersonality = 'casual'): string {
-  return `VOICE: Speak first via p1_avatar, then act. Personality: ${personality}.`;
+  return `VOICE: Speak first via p1_avatar, then act. No internal reasoning or tool narration. Personality: ${personality}.`;
 }
 
 export function buildSystemPromptWithAssets(

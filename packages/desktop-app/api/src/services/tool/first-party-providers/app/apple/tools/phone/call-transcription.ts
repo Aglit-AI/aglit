@@ -7,6 +7,7 @@ import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { BaseAppleTool } from '../../base-apple-tool';
 import { transcribeAudio } from '../../../../../../stt-bridge';
+import { PathManager } from '../../../../../../../utils/path-manager';
 
 interface AudioCaptureResponse {
   type: 'success' | 'error';
@@ -31,6 +32,7 @@ interface CallSession {
 let activeSession: CallSession | null = null;
 let audioCaptureProcess: ChildProcessWithoutNullStreams | null = null;
 let rl: readline.Interface | null = null;
+let audioCaptureLogStream: fs.WriteStream | null = null;
 const pendingRequests = new Map<
   string,
   {
@@ -39,6 +41,29 @@ const pendingRequests = new Map<
     timer: NodeJS.Timeout;
   }
 >();
+
+const ensureAudioCaptureLogStream = (): fs.WriteStream | null => {
+  if (audioCaptureLogStream) {
+    return audioCaptureLogStream;
+  }
+  try {
+    const logDir = PathManager.getHelperLogDirectory();
+    fs.mkdirSync(logDir, { recursive: true });
+    audioCaptureLogStream = fs.createWriteStream(path.join(logDir, 'audio-capture-helper.log'), {
+      flags: 'a',
+    });
+    return audioCaptureLogStream;
+  } catch {
+    return null;
+  }
+};
+
+const closeAudioCaptureLogStream = (): void => {
+  if (audioCaptureLogStream) {
+    audioCaptureLogStream.end();
+    audioCaptureLogStream = null;
+  }
+};
 
 /**
  * Unified Call Tool with operations: start, view, end
@@ -101,9 +126,7 @@ export class CallTool extends BaseAppleTool {
       }
     } catch (error: any) {
       console.error('❌ [CallTranscription] Execution failed:', error);
-      return this.formatErrorResult(
-        error.message || 'An unexpected error occurred'
-      );
+      return this.formatErrorResult(error.message || 'An unexpected error occurred');
     }
   }
 
@@ -121,10 +144,7 @@ export class CallTool extends BaseAppleTool {
     console.log(`📞 [Call] Starting call to ${phoneNumber}`);
 
     // Create audio path for this session
-    const audioPath = path.join(
-      os.tmpdir(),
-      `call-recording-${Date.now()}.wav`
-    );
+    const audioPath = path.join(os.tmpdir(), `call-recording-${Date.now()}.wav`);
 
     // Store session immediately (fire and forget)
     activeSession = {
@@ -135,7 +155,7 @@ export class CallTool extends BaseAppleTool {
     };
 
     // Fire and forget: initiate call and start audio capture in background
-    this.initiateCallAndCapture(phoneNumber, audioPath).catch((error) => {
+    this.initiateCallAndCapture(phoneNumber, audioPath).catch(error => {
       console.error('❌ [Call] Background call/capture failed:', error);
     });
 
@@ -305,9 +325,7 @@ export class CallTool extends BaseAppleTool {
     );
   }
 
-  private async initiateCall(
-    phoneNumber: string
-  ): Promise<{ success: boolean; error?: string }> {
+  private async initiateCall(phoneNumber: string): Promise<{ success: boolean; error?: string }> {
     // Format phone number for URL
     const cleanNumber = phoneNumber.replace(/[^+\d]/g, '');
     const urlScheme = `facetime-audio://${cleanNumber}`;
@@ -433,6 +451,7 @@ end tell
 
     return new Promise((resolve, reject) => {
       try {
+        ensureAudioCaptureLogStream();
         const child = spawn(helperPath, [], {
           stdio: ['pipe', 'pipe', 'pipe'],
         });
@@ -442,18 +461,19 @@ end tell
         const rlInterface = readline.createInterface({ input: child.stdout });
         rl = rlInterface;
 
-        rlInterface.on('line', (line) => {
+        rlInterface.on('line', line => {
           this.handleHelperLine(line);
         });
 
-        child.stderr?.on('data', (chunk) => {
+        child.stderr?.on('data', chunk => {
+          audioCaptureLogStream?.write(chunk);
           const text = chunk?.toString?.();
           if (text && text.trim().length > 0) {
             console.log('[AudioCapture] stderr:', text.trim());
           }
         });
 
-        child.once('error', (error) => {
+        child.once('error', error => {
           reject(error);
         });
 
@@ -465,6 +485,7 @@ end tell
           audioCaptureProcess = null;
           rl?.close();
           rl = null;
+          closeAudioCaptureLogStream();
         });
       } catch (error) {
         reject(error);
@@ -542,9 +563,10 @@ end tell
       }
       audioCaptureProcess = null;
     }
+    closeAudioCaptureLogStream();
   }
 
   private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return new Promise(resolve => setTimeout(resolve, ms));
   }
 }

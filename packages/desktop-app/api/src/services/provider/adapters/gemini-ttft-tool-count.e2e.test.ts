@@ -88,7 +88,13 @@ async function measureTTFT(
   agentId: string,
   prompt: string,
   timeoutMs: number = 60000
-): Promise<{ ttftMs: number | null; totalMs: number; textDeltaCount: number; success: boolean; error?: string }> {
+): Promise<{
+  ttftMs: number | null;
+  totalMs: number;
+  textDeltaCount: number;
+  success: boolean;
+  error?: string;
+}> {
   const startTime = Date.now();
   let firstDeltaTime: number | null = null;
   let textDeltaCount = 0;
@@ -223,7 +229,9 @@ function calculateStats(values: number[]): { avg: number; min: number; max: numb
 async function main() {
   console.log(`🔬 Gemini 3 Flash (${GEMINI_MODEL}) TTFT vs Tool Count Benchmark\n`);
   console.log('='.repeat(70));
-  console.log(`Testing ${TOOL_COUNTS.length} tool count configurations with ${RUNS_PER_CONFIG} runs each.`);
+  console.log(
+    `Testing ${TOOL_COUNTS.length} tool count configurations with ${RUNS_PER_CONFIG} runs each.`
+  );
   console.log('Tools are randomly selected for each configuration.\n');
 
   const available = await harness.ensureServerAvailable();
@@ -306,9 +314,7 @@ async function main() {
   // Print summary table
   console.log('\n' + '='.repeat(70));
   console.log('📈 RESULTS SUMMARY\n');
-  console.log(
-    'Tools | Avg TTFT | Min TTFT | Max TTFT | P50 TTFT | Avg Total | Success'
-  );
+  console.log('Tools | Avg TTFT | Min TTFT | Max TTFT | P50 TTFT | Avg Total | Success');
   console.log('-'.repeat(70));
 
   for (const result of aggregatedResults) {
@@ -340,7 +346,9 @@ async function main() {
 
       console.log(`Base TTFT (0 tools): ${first.avgTtftMs}ms`);
       console.log(`Max TTFT (${last.toolCount} tools): ${last.avgTtftMs}ms`);
-      console.log(`TTFT increase: ${ttftDiff}ms (+${((ttftDiff / first.avgTtftMs) * 100).toFixed(1)}%)`);
+      console.log(
+        `TTFT increase: ${ttftDiff}ms (+${((ttftDiff / first.avgTtftMs) * 100).toFixed(1)}%)`
+      );
       console.log(`Latency per tool: ~${msPerTool}ms/tool`);
     }
   }
@@ -365,7 +373,15 @@ async function main() {
   console.log('\n✅ Benchmark complete');
 }
 
-main().catch(error => {
-  console.error('❌ Benchmark failed:', error);
-  process.exit(1);
-});
+const IS_JEST = process.env.JEST_WORKER_ID !== undefined;
+
+if (IS_JEST) {
+  describe('Gemini TTFT tool count (manual)', () => {
+    it.skip('skipped under Jest', () => {});
+  });
+} else {
+  main().catch(error => {
+    console.error('❌ Benchmark failed:', error);
+    process.exit(1);
+  });
+}

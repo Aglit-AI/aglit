@@ -528,6 +528,7 @@ function looksLikeProviderIssue(messages: ChatMessage[]): boolean {
 }
 
 const TEST_TIMEOUT_MS = 240000;
+const SERVER_CHECK_TIMEOUT_MS = 15000;
 
 describe('FileAnnotateTool E2E Tests', () => {
   let harness: TestHarness;
@@ -540,7 +541,22 @@ describe('FileAnnotateTool E2E Tests', () => {
     harness = new TestHarness();
     harnessInstance = harness;
     console.log(`🔍 Checking server at ${harness.baseUrl}...`);
-    serverAvailable = await harness.ensureServerAvailable();
+    try {
+      serverAvailable = await Promise.race([
+        harness.ensureServerAvailable(),
+        new Promise<boolean>((_, reject) =>
+          setTimeout(
+            () => reject(new Error(`Server check timed out after ${SERVER_CHECK_TIMEOUT_MS}ms`)),
+            SERVER_CHECK_TIMEOUT_MS
+          )
+        ),
+      ]);
+    } catch (error: any) {
+      serverAvailable = false;
+      console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
+      console.log(`   ${error?.message || error}`);
+      return;
+    }
     if (!serverAvailable) {
       console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
       return;
@@ -550,9 +566,8 @@ describe('FileAnnotateTool E2E Tests', () => {
   }, 60000);
 
   afterAll(async () => {
-    if (harness) {
-      await harness.cleanup();
-    }
+    if (!harness || !serverAvailable) return;
+    await harness.cleanup();
   });
 
   for (const provider of TARGET_PROVIDERS) {
@@ -592,7 +607,7 @@ describe('FileAnnotateTool E2E Tests', () => {
         );
 
         const instructions = buildAnnotationInstructions(imageAssetPath, textAssetPath);
-        const chatAttachments: Array<{ path: string; label?: string; mimeType?: string }> = [
+        const chatAttachments: Array<{ path: string; label?: string }> = [
           {
             path: textRelativeSegments.join('/'),
             label: 'Annotation keywords',
@@ -602,7 +617,6 @@ describe('FileAnnotateTool E2E Tests', () => {
           chatAttachments.unshift({
             path: imageRelativeSegments.join('/'),
             label: 'Radiograph reference',
-            mimeType: 'image/jpeg',
           });
         } else {
           console.warn(
@@ -611,7 +625,16 @@ describe('FileAnnotateTool E2E Tests', () => {
         }
 
         console.log(`\n🧪 Testing ${provider.toUpperCase()} file annotations via ${agentId}...`);
-        await createChatSession(agentId, sessionId, instructions, chatAttachments);
+        try {
+          await createChatSession(agentId, sessionId, instructions, chatAttachments);
+        } catch (error: any) {
+          const message = String(error?.message || error);
+          if (message.includes('Agent not found') || message.includes('Server not available')) {
+            console.log(`⏭️ Skipping ${provider} - ${message}`);
+            return;
+          }
+          throw error;
+        }
 
         const { messages, toolExecutions } = await waitForChatCompletion(
           agentId,
@@ -724,7 +747,6 @@ describe('FileAnnotateTool E2E Tests', () => {
 type ChatAttachment = {
   path: string;
   label?: string;
-  mimeType?: string;
 };
 
 async function createChatSession(
@@ -736,19 +758,25 @@ async function createChatSession(
   if (!harnessInstance) {
     throw new Error('Test harness unavailable');
   }
-  const payload: Record<string, any> = {
-    initial_text: initialText,
+  const payload = {
+    action: 'send_message',
+    message: initialText,
+    agent_id: agentId,
     enable_agent_mode: true,
     hidden: true,
     session_id: sessionId,
-    __userInitiated: true,
+    await_response: false,
   };
 
   if (attachments && attachments.length > 0) {
-    payload.attachments = attachments;
+    payload.attachments = attachments.map(attachment =>
+      attachment.label
+        ? { path: attachment.path, label: attachment.label }
+        : { path: attachment.path }
+    );
   }
 
-  const result = await harnessInstance.executeCustomTool('p1_chat', { ...payload }, agentId, {
+  const result = await harnessInstance.executeTool('p1_chat', payload, agentId, {
     sessionId,
   });
 

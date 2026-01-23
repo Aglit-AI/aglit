@@ -19,6 +19,7 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { executeTool } from '@aglit-ai/sdk';
+import type { TypedToolId, ToolInput } from '@aglit-ai/types';
 
 const execAsync = promisify(exec);
 
@@ -26,7 +27,7 @@ const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const TEST_AGENT_ID = 'test-chrome-devtools';
 
-const BROWSER_TOOLS = ['p1_browser', 'p1_browser_action', 'p1_desktop', 'p1_system'] as const;
+const BROWSER_TOOLS = ['p1_browser', 'p1_desktop', 'p1_system'] as const;
 
 interface ToolResult {
   success: boolean;
@@ -99,9 +100,9 @@ async function ensureTestAgent(): Promise<boolean> {
   }
 }
 
-async function executeToolAPI(
-  toolName: string,
-  args: Record<string, any>,
+async function executeToolAPI<T extends TypedToolId>(
+  toolName: T,
+  args: ToolInput<T>,
   sessionId?: string,
   options?: { reason?: string }
 ): Promise<ToolResult> {
@@ -351,7 +352,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       }
 
       const jsResult = await executeToolAPI(
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId: browserWindowId,
@@ -384,7 +385,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       }
 
       const jsResult = await executeToolAPI(
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId: browserWindowId,
@@ -416,7 +417,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       }
 
       const jsResult = await executeToolAPI(
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId: browserWindowId,
@@ -454,7 +455,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       }
 
       const jsResult = await executeToolAPI(
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId: browserWindowId,
@@ -495,7 +496,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
 
       // Execute JS - this should open DevTools if needed
       await executeToolAPI(
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId: browserWindowId,
@@ -509,7 +510,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
 
       // Execute JS again - this should NOT close DevTools
       const secondResult = await executeToolAPI(
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId: browserWindowId,
@@ -543,7 +544,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
       // Execute multiple JS commands in quick succession
       const results = await Promise.all([
         executeToolAPI(
-          'p1_browser_action',
+          'p1_browser',
           {
             action: 'execute_javascript',
             windowId: browserWindowId,
@@ -553,7 +554,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           { reason: 'Rapid test 1' }
         ),
         executeToolAPI(
-          'p1_browser_action',
+          'p1_browser',
           {
             action: 'execute_javascript',
             windowId: browserWindowId,
@@ -563,7 +564,7 @@ describe('Chrome DevTools JavaScript Execution', () => {
           { reason: 'Rapid test 2' }
         ),
         executeToolAPI(
-          'p1_browser_action',
+          'p1_browser',
           {
             action: 'execute_javascript',
             windowId: browserWindowId,

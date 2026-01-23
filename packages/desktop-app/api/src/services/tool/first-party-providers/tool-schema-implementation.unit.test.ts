@@ -51,9 +51,7 @@ describe('First-party tool schema coverage', () => {
     const implementationIds = collectFirstPartyToolIds();
     const implementationSet = new Set(implementationIds);
 
-    const missingImplementations = schemaIds
-      .filter(id => !implementationSet.has(id))
-      .sort();
+    const missingImplementations = schemaIds.filter(id => !implementationSet.has(id)).sort();
 
     expect(missingImplementations).toEqual([]);
   });
@@ -79,7 +77,7 @@ describe('First-party tool schema coverage', () => {
     // Check no missing tools in EXPECTED list (that are in schema)
     const missingInList = schemaIds
       .filter(id => id.startsWith('p1_'))
-      .filter(id => !EXPECTED_TOOL_IDS.includes(id as typeof EXPECTED_TOOL_IDS[number]));
+      .filter(id => !EXPECTED_TOOL_IDS.includes(id as (typeof EXPECTED_TOOL_IDS)[number]));
     expect(missingInList).toEqual([]);
   });
 
@@ -209,12 +207,12 @@ describe('First-party tool schema coverage', () => {
       'p1_system_task_webhook',
       'p1_system_update_chat_config',
       'p1_system_update_system',
+      'p1_system_wait_for_message',
 
       // Legacy debug tools - replaced by p1_system actions
       'p1_system_execute_app_js',
       'p1_system_view_app_logs',
       'p1_system_emulate_voice_input',
-
     ]);
 
     const unexpectedNonSchemaTools = implementationIds

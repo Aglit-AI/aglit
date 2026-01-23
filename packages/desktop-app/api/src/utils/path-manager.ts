@@ -311,6 +311,17 @@ export class PathManager {
     return path.join(this.getUserDataPath(), 'logs');
   }
 
+  static getHelperLogDirectory(): string {
+    const override = process.env.AGLIT_DESKTOP_LOG_DIR;
+    if (override && override.trim().length > 0) {
+      return path.resolve(override);
+    }
+    if (this.isDevMode()) {
+      return path.join(this.getUserDataPath(), 'logs');
+    }
+    return this.getDesktopLogDirectory();
+  }
+
   static normalizeSelfAutomationAppId(value?: string | null): string {
     const raw = (value ?? '').trim().toLowerCase();
     if (!raw) {

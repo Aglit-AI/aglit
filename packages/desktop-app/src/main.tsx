@@ -12,6 +12,10 @@ import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { useThemeStore } from './stores/themeStore';
 
+if (typeof window !== 'undefined') {
+  (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'main';
+}
+
 // Check if we're in remote chat mode early (before splash timing)
 const chatMode = (window as any).__CHAT_MODE__;
 const isTwoFactorMode = chatMode === 'two-factor';

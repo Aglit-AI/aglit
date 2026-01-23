@@ -7,7 +7,7 @@
  * 3. The tool receives the correct combined arguments
  *
  * Run with:
- *   npx tsx packages/desktop-app/api/src/services/provider/provider-request-handler.shortcut.e2e.test.ts
+ *   npx tsx packages/desktop-app/api/src/services/provider/provider-request-handler.shortcut.standalone.ts
  */
 
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';

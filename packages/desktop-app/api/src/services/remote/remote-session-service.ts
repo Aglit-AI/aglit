@@ -93,6 +93,18 @@ interface DeviceSessionContext {
   ipAddress?: string | null;
 }
 
+interface SignatureSessionContext {
+  userEmail: string;
+  nonce: string;
+  signature: string;
+  source: 'header' | 'query';
+  body?: unknown;
+  path?: string | null;
+  timestamp?: string | null;
+  userAgent?: string | null;
+  ipAddress?: string | null;
+}
+
 interface ChallengeVerificationContext {
   challengeId: string;
   code: string;
@@ -403,6 +415,134 @@ export class RemoteSessionService {
     this.emitSummaryUpdate();
 
     return { session: this.toClientSession(matched) };
+  }
+
+  /**
+   * Locate an active session by validating a signed request.
+   * Does NOT consume the nonce so downstream middleware can enforce replay protection.
+   */
+  async findSessionBySignature(
+    context: SignatureSessionContext
+  ): Promise<{ session: RemoteClientSession | null; reason?: RemoteSessionFailureReason }> {
+    await this.ensureInitialized();
+    await this.cleanupExpiredEntries();
+
+    const normalizedEmail = this.normalizeEmail(context.userEmail);
+    const nowIso = this.now();
+    const signature = context.signature.trim();
+    const nonce = context.nonce.trim();
+    const logPrefix = '[RemoteSessionService] Signature lookup';
+    const logContext = {
+      userEmail: normalizedEmail,
+      source: context.source,
+      hasBody: context.source === 'header' ? context.body !== undefined : null,
+      hasPath: context.source === 'query' ? Boolean(context.path) : null,
+      hasTimestamp: context.source === 'query' ? Boolean(context.timestamp) : null,
+      noncePrefix: nonce ? nonce.slice(0, 8) : null,
+      signaturePrefix: signature ? signature.slice(0, 12) : null,
+    };
+    console.log(logPrefix, logContext);
+
+    if (!signature || !nonce) {
+      return { session: null, reason: 'signature_required' };
+    }
+
+    if (this.usedNonces.has(nonce)) {
+      return { session: null, reason: 'nonce_reused' };
+    }
+
+    let timestampValue: number | null = null;
+    if (context.source === 'query') {
+      const rawTimestamp = context.timestamp?.trim() ?? '';
+      const parsed = parseInt(rawTimestamp, 10);
+      if (!rawTimestamp || Number.isNaN(parsed)) {
+        return { session: null, reason: 'invalid_timestamp' };
+      }
+      const maxAge = 5 * 60 * 1000; // 5 minutes
+      if (Date.now() - parsed > maxAge) {
+        return { session: null, reason: 'signature_expired' };
+      }
+      timestampValue = parsed;
+    }
+
+    let hasSigningKey = false;
+    let lastReason: RemoteSessionFailureReason | undefined;
+
+    for (const session of this.sessions.values()) {
+      if (session.userEmail !== normalizedEmail) {
+        continue;
+      }
+      if (session.status !== 'active') {
+        continue;
+      }
+      if (!session.signingPublicKey) {
+        continue;
+      }
+
+      hasSigningKey = true;
+      const algorithm = session.signingKeyAlgorithm ?? 'Ed25519';
+      let dataToVerify: string;
+
+      if (context.source === 'header') {
+        const bodyToSign = context.body === undefined ? {} : context.body;
+        dataToVerify = JSON.stringify(bodyToSign) + nonce;
+      } else {
+        const path = context.path?.trim();
+        if (!path || timestampValue === null) {
+          lastReason = 'invalid_signature';
+          continue;
+        }
+        dataToVerify = `${path}:${nonce}:${timestampValue}`;
+      }
+
+      try {
+        const isValid = this.verifySignature(
+          dataToVerify,
+          signature,
+          session.signingPublicKey,
+          algorithm
+        );
+        if (!isValid) {
+          lastReason = 'invalid_signature';
+          continue;
+        }
+      } catch (error) {
+        lastReason = 'invalid_signature';
+        continue;
+      }
+
+      console.log('[RemoteSessionService] Signature matched session', {
+        userEmail: normalizedEmail,
+        sessionId: session.sessionId.slice(0, 8),
+        source: context.source,
+      });
+
+      session.lastAccessedAt = nowIso;
+      this.applyIpMetadata(session, context.ipAddress);
+      const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? null;
+      session.userAgent = sanitizedUA ?? session.userAgent ?? null;
+      session.userAgentSummary =
+        this.inferUserAgentSummary(session.userAgent) ?? session.userAgentSummary ?? null;
+      session.expiresAt = this.calculateSessionExpiry();
+
+      this.markDirty();
+      await this.persistState();
+      this.emitSummaryUpdate();
+
+      return { session: this.toClientSession(session) };
+    }
+
+    if (!hasSigningKey) {
+      console.warn('[RemoteSessionService] Signature lookup failed: no signing key', logContext);
+      return { session: null, reason: 'no_signing_key' };
+    }
+
+    console.warn('[RemoteSessionService] Signature lookup failed', {
+      ...logContext,
+      reason: lastReason ?? 'invalid_signature',
+    });
+
+    return { session: null, reason: lastReason ?? 'invalid_signature' };
   }
 
   /**

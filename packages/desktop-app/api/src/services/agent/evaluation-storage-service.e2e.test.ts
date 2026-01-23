@@ -18,8 +18,8 @@ async function createTestEvaluationData() {
       body: JSON.stringify({
         title: 'Evaluation Test Chat',
         initialMessage: "Please confirm OpenAI's policy on how I can use generated images.",
-        agentId: 'source-verifier-agent'
-      })
+        agentId: 'source-verifier-agent',
+      }),
     });
 
     if (!createChatResponse.ok) {
@@ -39,8 +39,8 @@ async function createTestEvaluationData() {
         type: 'assistant',
         content:
           "I'll inspect OpenAI's published policy on generated images and summarise the allowed and prohibited uses with citations.",
-        timestamp: new Date().toISOString()
-      })
+        timestamp: new Date().toISOString(),
+      }),
     });
 
     // Step 3: Add a user follow-up
@@ -52,8 +52,8 @@ async function createTestEvaluationData() {
         type: 'user',
         content:
           'Thanks. Please highlight key clauses about commercial usage and watermark requirements.',
-        timestamp: new Date().toISOString()
-      })
+        timestamp: new Date().toISOString(),
+      }),
     });
 
     // Step 4: Add tool execution message with evaluation data
@@ -71,7 +71,8 @@ async function createTestEvaluationData() {
             toolsUsed: ['browse_website', 'download_file', 'extract_page_content'],
             confidenceScore: 0.87,
             normalizedScore: 0.87,
-            feedback: 'Excellent analysis! The agent successfully identified key UX issues including poor navigation structure, lack of mobile responsiveness, and unclear call-to-action buttons. The recommendations were specific and actionable.',
+            feedback:
+              'Excellent analysis! The agent successfully identified key UX issues including poor navigation structure, lack of mobile responsiveness, and unclear call-to-action buttons. The recommendations were specific and actionable.',
             conversationHistory: [
               {
                 role: 'user',
@@ -95,18 +96,18 @@ async function createTestEvaluationData() {
               thoroughness: 0.9,
               accuracy: 0.85,
               relevance: 0.88,
-              actionability: 0.92
-            }
-          }
-        }
+              actionability: 0.92,
+            },
+          },
+        },
       }),
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     };
 
     await fetch(`${API_BASE}/chats/${chatId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(toolExecutionMessage)
+      body: JSON.stringify(toolExecutionMessage),
     });
 
     // Step 5: Create another evaluation entry with different data
@@ -117,8 +118,8 @@ async function createTestEvaluationData() {
       body: JSON.stringify({
         title: 'Stock Analysis Task',
         initialMessage: 'Find me the top performing tech stocks today.',
-        agentId: 'source-verifier-agent'
-      })
+        agentId: 'source-verifier-agent',
+      }),
     });
 
     const chat2Data = await createChat2Response.json();
@@ -133,8 +134,8 @@ async function createTestEvaluationData() {
         type: 'assistant',
         content:
           "I'll download the Monteggia fracture radiograph, annotate the fracture, and return a marked-up image.",
-        timestamp: new Date().toISOString()
-      })
+        timestamp: new Date().toISOString(),
+      }),
     });
 
     const toolExecution2Message = {
@@ -170,19 +171,19 @@ async function createTestEvaluationData() {
             qualityMetrics: {
               thoroughness: 0.95,
               accuracy: 0.93,
-              relevance: 0.90,
-              actionability: 0.89
-            }
-          }
-        }
+              relevance: 0.9,
+              actionability: 0.89,
+            },
+          },
+        },
       }),
-      timestamp: new Date(Date.now() - 1000 * 60 * 30).toISOString()
+      timestamp: new Date(Date.now() - 1000 * 60 * 30).toISOString(),
     };
 
     await fetch(`${API_BASE}/chats/${chat2Id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(toolExecution2Message)
+      body: JSON.stringify(toolExecution2Message),
     });
 
     // Step 6: Create a third evaluation with lower score
@@ -193,8 +194,8 @@ async function createTestEvaluationData() {
       body: JSON.stringify({
         title: 'Simple Math Question',
         initialMessage: 'What is 15 + 27?',
-        agentId: 'executive-assistant'
-      })
+        agentId: 'executive-assistant',
+      }),
     });
 
     const chat3Data = await createChat3Response.json();
@@ -207,8 +208,8 @@ async function createTestEvaluationData() {
       body: JSON.stringify({
         type: 'assistant',
         content: '15 + 27 = 42',
-        timestamp: new Date().toISOString()
-      })
+        timestamp: new Date().toISOString(),
+      }),
     });
 
     const toolExecution3Message = {
@@ -223,10 +224,11 @@ async function createTestEvaluationData() {
             toolsUsed: [],
             confidenceScore: 0.65,
             normalizedScore: 0.65,
-            feedback: 'Task completed correctly but response was very brief. Could have provided more context about the calculation or offered to help with more complex math problems.',
+            feedback:
+              'Task completed correctly but response was very brief. Could have provided more context about the calculation or offered to help with more complex math problems.',
             conversationHistory: [
               { role: 'user', content: 'What is 15 + 27?' },
-              { role: 'assistant', content: '15 + 27 = 42' }
+              { role: 'assistant', content: '15 + 27 = 42' },
             ],
             completedAt: new Date(Date.now() - 1000 * 60 * 60).toISOString(), // 1 hour ago
             taskComplexity: 'low',
@@ -235,18 +237,18 @@ async function createTestEvaluationData() {
               thoroughness: 0.5,
               accuracy: 1.0,
               relevance: 0.8,
-              actionability: 0.3
-            }
-          }
-        }
+              actionability: 0.3,
+            },
+          },
+        },
       }),
-      timestamp: new Date(Date.now() - 1000 * 60 * 60).toISOString()
+      timestamp: new Date(Date.now() - 1000 * 60 * 60).toISOString(),
     };
 
     await fetch(`${API_BASE}/chats/${chat3Id}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(toolExecution3Message)
+      body: JSON.stringify(toolExecution3Message),
     });
 
     console.log('✅ Test evaluation data created successfully!');
@@ -254,17 +256,18 @@ async function createTestEvaluationData() {
     console.log('1. UX Analysis Task - Score: 87% (Browser Explorer)');
     console.log('2. Stock Analysis Task - Score: 92% (Browser Explorer)');
     console.log('3. Math Calculation - Score: 65% (Executive Assistant)');
-    console.log('\n🔗 Now navigate to http://localhost:5173/agents and click on an agent to see the Evaluation tab!');
+    console.log(
+      '\n🔗 Now navigate to http://localhost:5173/agents and click on an agent to see the Evaluation tab!'
+    );
 
     return {
       success: true,
       chats: [
         { id: chatId, title: 'Evaluation Test Chat', score: 87 },
         { id: chat2Id, title: 'Stock Analysis Task', score: 92 },
-        { id: chat3Id, title: 'Simple Math Question', score: 65 }
-      ]
+        { id: chat3Id, title: 'Simple Math Question', score: 65 },
+      ],
     };
-
   } catch (error) {
     console.error('❌ Error creating test evaluation data:', error);
     throw error;
@@ -285,3 +288,9 @@ if (require.main === module) {
 }
 
 export { createTestEvaluationData };
+
+if (process.env.JEST_WORKER_ID) {
+  describe('Evaluation storage seed (manual)', () => {
+    it.skip('skipped under Jest', () => {});
+  });
+}

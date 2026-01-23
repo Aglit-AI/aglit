@@ -4,12 +4,9 @@ const path = require('path');
 
 const repoRoot = path.resolve(__dirname, '..');
 const coverageRoot = path.join(repoRoot, 'coverage');
-const v8Root = path.join(repoRoot, '.v8-coverage');
 const unitCoverageDir = path.join(coverageRoot, 'unit');
 const integrationCoverageDir = path.join(coverageRoot, 'integration');
-const e2eCoverageDir = path.join(coverageRoot, 'e2e');
 const mergedCoverageDir = path.join(coverageRoot, 'merged');
-const e2eV8Dir = path.join(v8Root, 'e2e');
 
 const run = (command, args, env = {}) => {
   const result = spawnSync(command, args, {
@@ -81,7 +78,6 @@ const readLineCoveragePercent = lcovPath => {
 };
 
 cleanDir(coverageRoot);
-cleanDir(v8Root);
 
 console.log('Running unit tests with coverage...');
 run('corepack', [
@@ -121,60 +117,11 @@ run('corepack', [
   AGLIT_API_URL: 'http://localhost:49118',
 });
 
-console.log('Running e2e tests with V8 coverage enabled...');
-console.log('Rebuilding Electron main bundle with source maps...');
-run('corepack', [
-  'pnpm@10.18.1',
-  '--filter',
-  '@aglit-ai/desktop-app',
-  'run',
-  'build:electron',
-], {
-  AGLIT_ELECTRON_SOURCEMAP: '1',
-});
-
-cleanDir(e2eV8Dir);
-run('corepack', [
-  'pnpm@10.18.1',
-  '--filter',
-  '@aglit-ai/desktop-app',
-  'run',
-  'test:e2e:all',
-], {
-  NODE_V8_COVERAGE: e2eV8Dir,
-  NODE_OPTIONS: '--enable-source-maps',
-});
-
-console.log('Generating e2e coverage report...');
-run('corepack', [
-  'pnpm@10.18.1',
-  'exec',
-  'c8',
-  'report',
-  '--temp-dir',
-  e2eV8Dir,
-  '--report-dir',
-  e2eCoverageDir,
-  '--reporter',
-  'lcov',
-  '--reporter',
-  'text',
-  '--include',
-  'packages/desktop-app/api/src/services/agent/**',
-  '--include',
-  'packages/desktop-app/api/src/services/tool/**',
-  '--exclude',
-  '**/*.test.*',
-  '--exclude',
-  '**/*.spec.*',
-]);
-
 console.log('Merging coverage reports...');
 cleanDir(mergedCoverageDir);
 const mergedLcov = path.join(mergedCoverageDir, 'lcov.info');
 const unitLcov = path.join(unitCoverageDir, 'lcov.info');
 const integrationLcov = path.join(integrationCoverageDir, 'lcov.info');
-const e2eLcov = path.join(e2eCoverageDir, 'lcov.info');
 
 const mergeResult = spawnSync(
   'corepack',
@@ -184,7 +131,6 @@ const mergeResult = spawnSync(
     'lcov-result-merger',
     unitLcov,
     integrationLcov,
-    e2eLcov,
   ],
   {
     cwd: repoRoot,

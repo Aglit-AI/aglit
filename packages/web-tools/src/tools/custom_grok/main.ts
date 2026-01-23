@@ -44,6 +44,7 @@ type NormalizedInput = GrokToolInput & {
   waitMs: number;
   returnView: boolean;
   openFirst: boolean;
+  browserProfileId?: string;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -66,6 +67,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     prompt: parseString(raw.prompt),
     query: parseString(raw.query),
     windowId: parseString(raw.windowId),
+    browserProfileId: parseString(raw.browserProfileId),
     browserType: parseString(raw.browserType) as GrokToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
     waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
@@ -85,6 +87,7 @@ const navigateTo = async (
       action: 'navigate',
       url,
       ...(input.windowId ? { windowId: input.windowId } : {}),
+      ...(input.browserProfileId ? { browserProfileId: input.browserProfileId } : {}),
       ...(input.browserType ? { browserType: input.browserType } : {}),
       ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
     },
@@ -107,6 +110,34 @@ const navigateTo = async (
   };
 };
 
+const extractScriptResult = (result: unknown) => {
+  if (!result || typeof result !== 'object') return result;
+  const record = result as Record<string, unknown>;
+  if (record.returnValue !== undefined) return record.returnValue;
+  const structured = record.structuredResponse as Record<string, unknown> | undefined;
+  if (structured && structured.result !== undefined) return structured.result;
+  if (record.result !== undefined) return record.result;
+
+  if (Array.isArray((record as { content?: unknown[] }).content)) {
+    const textEntry = (record as { content: Array<{ type?: string; text?: string }> }).content.find(
+      entry => entry.type === 'text' && typeof entry.text === 'string'
+    );
+    if (textEntry?.text) {
+      try {
+        const parsed = JSON.parse(textEntry.text);
+        if (parsed && typeof parsed === 'object' && 'result' in parsed) {
+          return (parsed as { result: unknown }).result;
+        }
+        return parsed;
+      } catch {
+        return textEntry.text;
+      }
+    }
+  }
+
+  return result;
+};
+
 const runBrowserScript = async (windowId: string, code: string, reason: string) => {
   const response = await runTool({
     toolName: 'p1_browser',
@@ -114,7 +145,22 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
     reason,
   });
   const result = unwrapToolResult(response);
-  return result?.result ?? result;
+  return extractScriptResult(result);
+};
+
+const ensureActiveConversation = async (windowId: string) => {
+  const script = `(() => {
+  const links = Array.from(document.querySelectorAll('a[href^="/c/"]'));
+  if (!links.length) return { opened: false, reason: 'no_links' };
+  const pick = links.find(link => {
+    const text = (link.textContent || '').toLowerCase();
+    return text && !text.includes('ended');
+  }) || links[0];
+  pick.click();
+  return { opened: true, href: pick.getAttribute('href') };
+})()`;
+
+  return runBrowserScript(windowId, script, 'Ensure Grok conversation');
 };
 
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
@@ -134,31 +180,116 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   };
 };
 
-const sendPrompt = async (windowId: string, prompt: string) => {
+const sendPromptViaDesktop = async (params: {
+  windowId: string;
+  appId?: string;
+  prompt: string;
+}) => {
+  if (params.appId) {
+    await runTool({
+      toolName: 'p1_desktop',
+      args: { action: 'focus', appId: params.appId },
+      reason: 'Focus Grok window',
+    });
+  }
+
+  await runBrowserScript(
+    params.windowId,
+    `(() => {
+  const input = document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
+  if (!input) return { focused: false };
+  input.scrollIntoView({ block: 'center', inline: 'center' });
+  input.focus();
+  if (document.execCommand) {
+    document.execCommand('selectAll', false, null);
+    document.execCommand('delete', false, null);
+  } else {
+    input.textContent = '';
+  }
+  return { focused: true };
+})()`,
+    'Focus Grok input'
+  );
+
+  await runTool({
+    toolName: 'p1_desktop',
+    args: { action: 'type', text: params.prompt, submit_command: true },
+    reason: 'Type Grok prompt',
+  });
+
+  return { sent: true, method: 'desktop' };
+};
+
+const sendPrompt = async (windowId: string, prompt: string, appId?: string) => {
   const script = `(() => {
   const input = document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
   if (!input) {
     return { sent: false };
   }
+  const text = ${JSON.stringify(prompt)};
+
   if (input instanceof HTMLTextAreaElement) {
     input.focus();
-    input.value = ${JSON.stringify(prompt)};
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.value = text;
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
   } else {
     input.focus();
-    input.textContent = ${JSON.stringify(prompt)};
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+      const range = document.createRange();
+      range.selectNodeContents(input);
+      range.collapse(false);
+      selection.addRange(range);
+    }
+    if (document.execCommand) {
+      document.execCommand('selectAll', false, null);
+      document.execCommand('insertText', false, text);
+    } else {
+      input.textContent = text;
+    }
+    input.dispatchEvent(
+      new InputEvent('beforeinput', { bubbles: true, cancelable: true, data: text, inputType: 'insertText' })
+    );
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
   }
-  const button = document.querySelector('button[aria-label*="Send"], button[data-testid="send-button"], button[type="submit"]');
+
+  const button = document.querySelector(
+    'button[aria-label="Submit"], button[aria-label*="Send" i], button[data-testid="send-button"], button[type="submit"]'
+  );
+  const disabled = button instanceof HTMLButtonElement
+    ? (button.disabled || button.getAttribute('aria-disabled') === 'true')
+    : null;
   if (button instanceof HTMLButtonElement) {
     button.click();
-    return { sent: true, method: 'button' };
+    return { sent: true, method: 'button', disabled };
   }
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-  return { sent: true, method: 'enter' };
+  return { sent: true, method: 'enter', disabled };
 })()`;
 
-  return runBrowserScript(windowId, script, 'Send Grok prompt');
+  const attempt = async () => runBrowserScript(windowId, script, 'Send Grok prompt');
+  let result = await attempt();
+
+  if (result && typeof result === 'object' && 'disabled' in result) {
+    const disabled = Boolean((result as { disabled?: boolean | null }).disabled);
+    if (disabled) {
+      await ensureActiveConversation(windowId);
+      await sleep(DEFAULT_WAIT_MS);
+      result = await attempt();
+      const stillDisabled =
+        result && typeof result === 'object' && 'disabled' in result
+          ? Boolean((result as { disabled?: boolean | null }).disabled)
+          : false;
+      if (stillDisabled) {
+        return sendPromptViaDesktop({ windowId, appId, prompt });
+      }
+    }
+  }
+
+  return result;
 };
 
 const searchConversations = async (windowId: string, query: string, openFirst: boolean) => {
@@ -235,7 +366,9 @@ const run = async () => {
     if (!input.prompt) {
       throw new Error('prompt is required for ask action.');
     }
-    data = await sendPrompt(nav.windowId, input.prompt);
+    await ensureActiveConversation(nav.windowId);
+    await sleep(DEFAULT_WAIT_MS);
+    data = await sendPrompt(nav.windowId, input.prompt, nav.appId);
   } else if (input.action === 'search_conversations') {
     if (!input.query) {
       throw new Error('query is required for search_conversations action.');

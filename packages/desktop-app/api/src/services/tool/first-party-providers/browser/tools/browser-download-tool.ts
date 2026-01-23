@@ -106,23 +106,47 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       let savedFile: { filePath: string; fileName: string; size: number } | null = null;
 
       if (page) {
-        savedFile = await this.processPlaywrightDownload(page, args.url, streamId, expectedFileName);
+        savedFile = await this.processPlaywrightDownload(
+          page,
+          args.url,
+          streamId,
+          expectedFileName
+        );
       } else {
         // Try browser fetch first (preserves cookies/auth), fall back for CORS-blocked resources
         try {
-          savedFile = await this.downloadViaBrowserFetch(windowId, streamId, args.url, expectedFileName);
+          savedFile = await this.downloadViaBrowserFetch(
+            windowId,
+            streamId,
+            args.url,
+            expectedFileName
+          );
         } catch (browserError) {
-          const errorMsg = browserError instanceof Error ? browserError.message : String(browserError);
+          const errorMsg =
+            browserError instanceof Error ? browserError.message : String(browserError);
           // CORS errors manifest as "Failed to load" or "Failed to execute 'send'"
-          if (errorMsg.includes('Failed to load') || errorMsg.includes("Failed to execute 'send'")) {
-            console.log(`[BrowserDownload] Browser fetch blocked by CORS, trying Node.js: ${args.url}`);
+          if (
+            errorMsg.includes('Failed to load') ||
+            errorMsg.includes("Failed to execute 'send'")
+          ) {
+            console.log(
+              `[BrowserDownload] Browser fetch blocked by CORS, trying Node.js: ${args.url}`
+            );
             try {
               savedFile = await this.downloadViaNodeFetch(streamId, args.url, expectedFileName);
             } catch (nodeError) {
               // Node.js failed (likely needs auth cookies), try native download as last resort
-              const nodeErrorMsg = nodeError instanceof Error ? nodeError.message : String(nodeError);
-              console.log(`[BrowserDownload] Node.js fetch failed (${nodeErrorMsg}), trying native download link`);
-              savedFile = await this.downloadViaNativeLink(windowId, streamId, args.url, expectedFileName);
+              const nodeErrorMsg =
+                nodeError instanceof Error ? nodeError.message : String(nodeError);
+              console.log(
+                `[BrowserDownload] Node.js fetch failed (${nodeErrorMsg}), trying native download link`
+              );
+              savedFile = await this.downloadViaNativeLink(
+                windowId,
+                streamId,
+                args.url,
+                expectedFileName
+              );
             }
           } else {
             throw browserError;
@@ -148,7 +172,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
           content: [
             {
               type: 'text',
-              text: `✅ Download started. Saved as ${savedFile.fileName}\n\nStream ID: ${streamId}\n\nThe file will be saved to this session's downloads folder. Use p1_browser_action with operation "check_download_progress" and this stream ID to check progress.`,
+              text: `✅ Download started. Saved as ${savedFile.fileName}\n\nStream ID: ${streamId}\n\nThe file will be saved to this session's downloads folder. Use p1_browser with action "check_download_progress" and this stream ID to check progress.`,
             },
           ],
           isError: false,
@@ -514,13 +538,19 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       await new Promise(r => setTimeout(r, pollIntervalMs));
 
       const filesAfter = await fs.promises.readdir(downloadsDir).catch(() => []);
-      const newFiles = filesAfter.filter(f => !filesBefore.has(f) && !f.endsWith('.crdownload') && !f.endsWith('.download'));
+      const newFiles = filesAfter.filter(
+        f => !filesBefore.has(f) && !f.endsWith('.crdownload') && !f.endsWith('.download')
+      );
 
       // Look for a file matching our expected name or the URL's filename
       const urlFileName = new URL(url).pathname.split('/').filter(Boolean).pop() || '';
       for (const f of newFiles) {
-        if (f === expectedFileName || f.startsWith(expectedFileName.split('.')[0]) ||
-            f === urlFileName || f.startsWith(urlFileName.split('.')[0])) {
+        if (
+          f === expectedFileName ||
+          f.startsWith(expectedFileName.split('.')[0]) ||
+          f === urlFileName ||
+          f.startsWith(urlFileName.split('.')[0])
+        ) {
           newFile = f;
           break;
         }
@@ -582,7 +612,12 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         },
         res => {
           // Handle redirects
-          if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          if (
+            res.statusCode &&
+            res.statusCode >= 300 &&
+            res.statusCode < 400 &&
+            res.headers.location
+          ) {
             this.downloadViaNodeFetch(streamId, res.headers.location, expectedFileName)
               .then(resolve)
               .catch(reject);
@@ -612,7 +647,10 @@ export class BrowserDownloadTool extends BaseBrowserTool {
                 expectedFileName
               );
 
-              const sessionPath = this.downloadManager.prepareSessionFilePath(streamId, resolvedFileName);
+              const sessionPath = this.downloadManager.prepareSessionFilePath(
+                streamId,
+                resolvedFileName
+              );
               await fs.promises.mkdir(path.dirname(sessionPath), { recursive: true });
               await fs.promises.writeFile(sessionPath, buffer);
 

@@ -363,5 +363,13 @@ async function runAllTests() {
   console.log('========================================\n');
 }
 
-// Run tests
-runAllTests().catch(console.error);
+const IS_JEST = process.env.JEST_WORKER_ID !== undefined;
+
+if (IS_JEST) {
+  describe('File editor UI service E2E (manual)', () => {
+    it.skip('skipped under Jest', () => {});
+  });
+} else {
+  // Run tests
+  runAllTests().catch(console.error);
+}

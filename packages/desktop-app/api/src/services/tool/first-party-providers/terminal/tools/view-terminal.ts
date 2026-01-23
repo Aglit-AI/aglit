@@ -44,9 +44,7 @@ const formatMaxOutputLabel = (maxChars: number): string => {
   if (maxChars === Infinity) {
     return 'unlimited';
   }
-  return maxChars >= 1024
-    ? `${Math.round(maxChars / 1024)}KB`
-    : `${maxChars} chars`;
+  return maxChars >= 1024 ? `${Math.round(maxChars / 1024)}KB` : `${maxChars} chars`;
 };
 
 const formatTerminalEvent = (event: TerminalEvent): string | null => {
@@ -147,7 +145,7 @@ export class ViewTerminalTool {
           content: [
             {
               type: 'text',
-          text: 'windowId is required. Call `p1_terminal_session` with `{"action":"open"}` first or pass the terminal id explicitly.',
+              text: 'windowId is required. Call `p1_terminal` with `{"action":"open"}` first or pass the terminal id explicitly.',
             },
           ],
           isError: true,
@@ -210,7 +208,7 @@ export class ViewTerminalTool {
 Terminal ID \`${windowId}\` does not exist or has been closed.
 
 **Available terminals:**
-Use \`p1_terminal_session\` with \`{"action":"list"}\` to list active terminals.`,
+Use \`p1_terminal\` with \`{"action":"list"}\` to list active terminals.`,
             },
           ],
           isError: true,
@@ -294,8 +292,8 @@ Use \`{"listSessions": true}\` to list available terminals.`,
 No terminal sessions are currently running.
 
 **To create a session:**
-1. Use \`p1_terminal_session\` with \`{"action":"open"}\` to start a headless terminal stream
-2. Use \`p1_terminal_session\` with \`{"action":"type"}\` to send commands (include \\n for Enter). For file edits, call \`p1_file_write\` or \`p1_file_update\`.
+1. Use \`p1_terminal\` with \`{"action":"open"}\` to start a headless terminal stream
+2. Use \`p1_terminal\` with \`{"action":"type"}\` to send commands (include \\n for Enter). For file edits, call \`p1_file_write\` or \`p1_file_update\`.
 3. Check back here to view terminal output`,
           },
         ],
@@ -349,7 +347,7 @@ No terminal sessions are currently running.
 ${sessionList}
 
 **To view terminal output:**
-Use \`p1_terminal_session\` with \`{"action":"list","windowId":"<terminal-id>"}\` to pull the latest headless stream snapshot.
+Use \`p1_terminal\` with \`{"action":"list","windowId":"<terminal-id>"}\` to pull the latest headless stream snapshot.
 
 **Note:**
 - Inactive sessions show their last state before closing.
@@ -561,7 +559,7 @@ _Source: persisted backlog_
 
 Session ID \`${sessionId}\` | Terminal ID \`${windowId}\` is active but no commands have been executed yet.
 
-Use \`p1_terminal_session\` with \`{"action":"type"}\` to send input (include \\n for Enter), or call \`p1_file_write\`/\`p1_file_update\` for file edits. Then re-run \`p1_terminal_session\` with \`{"action":"list"}\`.`,
+Use \`p1_terminal\` with \`{"action":"type"}\` to send input (include \\n for Enter), or call \`p1_file_write\`/\`p1_file_update\` for file edits. Then re-run \`p1_terminal\` with \`{"action":"list"}\`.`,
           },
         ],
         isError: false,
@@ -602,7 +600,7 @@ Session ID \`${sessionId}\` | Terminal ID \`${windowId}\`
 
 No new terminal output has been produced since the last view (${lastView}).
 
-Run another command or wait for more output before calling \`p1_terminal_session\` with \`{"action":"list"}\` again.`,
+Run another command or wait for more output before calling \`p1_terminal\` with \`{"action":"list"}\` again.`,
           },
         ],
         isError: false,
@@ -790,7 +788,7 @@ Run another command or wait for more output before calling \`p1_terminal_session
 
 Terminal \`${terminalIdOrSessionId}\` is not an active OSA terminal session.
 
-Use \`p1_terminal_session\` with \`{"action":"list"}\` to find available terminals, then attach with the appropriate tool.${availableText}`,
+Use \`p1_terminal\` with \`{"action":"list"}\` to find available terminals, then attach with the appropriate tool.${availableText}`,
           },
         ],
         isError: true,
@@ -873,7 +871,7 @@ Failed to read content from ${sessionInfo.terminalApp || 'terminal'} window.
 ${displayContent || '(terminal is empty)'}
 \`\`\`
 
-**Note:** This is a live external terminal. Use \`p1_terminal_session\` with \`{"action":"type"}\` to send keystrokes.`,
+**Note:** This is a live external terminal. Use \`p1_terminal\` with \`{"action":"type"}\` to send keystrokes.`,
         },
       ],
       isError: false,

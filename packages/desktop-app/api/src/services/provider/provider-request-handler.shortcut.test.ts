@@ -103,7 +103,11 @@ import type { AgentConfig } from '@aglit-ai/types';
 
 import { BaseRouter } from '../../utils/base-router';
 import { createProviderRequestHandler } from './provider-request-handler';
-import type { ProviderDescriptor, ProviderTool, ToolProviderAdapter } from '../tool/tool-provider-types';
+import type {
+  ProviderDescriptor,
+  ProviderTool,
+  ToolProviderAdapter,
+} from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { ToolMatchingService } from '../tool/tool-matching-service';
 
@@ -129,33 +133,24 @@ class StubAdapter implements ToolProviderAdapter {
 }
 
 const createToolsProviderService = (tools: ProviderTool[]) => {
-  const firstPartyAdapter = new StubAdapter(
-    [],
-    {
-      id: 'p1',
-      displayName: 'First Party',
-      originalId: 'p1',
-      type: 'first-party',
-    }
-  );
-  const localAdapter = new StubAdapter(
-    tools,
-    {
-      id: 'custom',
-      displayName: 'Custom',
-      originalId: 'custom',
-      type: 'local',
-    }
-  );
-  const thirdPartyAdapter = new StubAdapter(
-    [],
-    {
-      id: 'mcp',
-      displayName: 'Third Party',
-      originalId: 'mcp',
-      type: 'third-party',
-    }
-  );
+  const firstPartyAdapter = new StubAdapter([], {
+    id: 'p1',
+    displayName: 'First Party',
+    originalId: 'p1',
+    type: 'first-party',
+  });
+  const localAdapter = new StubAdapter(tools, {
+    id: 'custom',
+    displayName: 'Custom',
+    originalId: 'custom',
+    type: 'local',
+  });
+  const thirdPartyAdapter = new StubAdapter([], {
+    id: 'mcp',
+    displayName: 'Third Party',
+    originalId: 'mcp',
+    type: 'third-party',
+  });
 
   const streamingInterceptor = {
     onBeforeToolExecution: jest.fn().mockResolvedValue(undefined),
@@ -179,7 +174,11 @@ const createToolsProviderService = (tools: ProviderTool[]) => {
   );
 };
 
-const createTestAgentConfig = (toolId: string, sampleUtterances: string[], spokenOverview: string) =>
+const createTestAgentConfig = (
+  toolId: string,
+  sampleUtterances: string[],
+  spokenOverview: string
+) =>
   ({
     id: 'agent-test',
     name: 'Shortcut Test Agent',
@@ -258,6 +257,11 @@ const createHandler = (agentConfig: AgentConfig, toolsProviderService: ToolsProv
       markCompleted: jest.fn(),
       markPending: jest.fn(),
     },
+    pendingUserMessageService: {
+      consumePending: jest.fn().mockReturnValue(null),
+      tryDeliverToWaiter: jest.fn().mockReturnValue(false),
+      queue: jest.fn(),
+    },
     systemSettingsService: {
       getSettings: jest.fn().mockResolvedValue({
         providerSettings: {
@@ -319,7 +323,9 @@ describe('ProviderRequestHandler shortcut matching', () => {
     expect(speakCall[0].body.params.name).toBe('p1_avatar');
     expect(speakCall[0].body.params.arguments.text).toBe(spokenOverview);
     expect(toolCall[0].body.params.name).toBe(toolId);
-    expect(toolCall[0].body.params.arguments.x_aglit_tool_reason).toContain('Using Start Local Dev');
+    expect(toolCall[0].body.params.arguments.x_aglit_tool_reason).toContain(
+      'Using Start Local Dev'
+    );
 
     fs.rmSync(storageRoot, { recursive: true, force: true });
   });
@@ -361,7 +367,9 @@ describe('ProviderRequestHandler shortcut matching', () => {
     expect(apiSpy).toHaveBeenCalledTimes(2);
     const [, toolCall] = apiSpy.mock.calls;
     expect(toolCall[0].body.params.name).toBe(toolId);
-    expect(toolCall[0].body.params.arguments.x_aglit_tool_reason).toContain('Using Start Local Dev');
+    expect(toolCall[0].body.params.arguments.x_aglit_tool_reason).toContain(
+      'Using Start Local Dev'
+    );
 
     fs.rmSync(storageRoot, { recursive: true, force: true });
   });
@@ -414,7 +422,9 @@ describe('ProviderRequestHandler shortcut matching', () => {
 
     expect(apiSpy).toHaveBeenCalledTimes(1);
     expect(sessionOrchestratorService.startInvocation).not.toHaveBeenCalled();
-    expect(writes.some(line => line.includes('"session_stop"') && line.includes('sample_utterance'))).toBe(true);
+    expect(
+      writes.some(line => line.includes('"session_stop"') && line.includes('sample_utterance'))
+    ).toBe(true);
 
     fs.rmSync(storageRoot, { recursive: true, force: true });
   });

@@ -81,8 +81,8 @@ Reply with ONLY: PROCESS: <reason> or IGNORE: <reason>`;
       {
         action: 'send_message',
         message: prompt,
-        agentId: classifierAgentId,
-        sessionId: `classify-${Date.now()}`,
+        agent_id: classifierAgentId,
+        session_id: `classify-${Date.now()}`,
       },
       classifierAgentId,
       { timeout: 10000 }

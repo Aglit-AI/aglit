@@ -18,8 +18,8 @@ async function main() {
   }
 
   const result = await harness.executeTool(
-    'p1_smart_home',
-    { action: 'list_providers' },
+    'p1_device',
+    { device: 'smart_home', action: 'list_providers' },
     'root-agent'
   );
 
@@ -62,7 +62,15 @@ async function main() {
   console.log(`✅ list_providers returned ${providers.length} provider(s).`);
 }
 
-main().catch(error => {
-  console.error('❌ smart-home-tool.e2e.test.ts failed:', error);
-  process.exit(1);
-});
+const IS_JEST = process.env.JEST_WORKER_ID !== undefined;
+
+if (IS_JEST) {
+  describe('Smart home tool E2E (manual)', () => {
+    it.skip('skipped under Jest', () => {});
+  });
+} else {
+  main().catch(error => {
+    console.error('❌ smart-home-tool.e2e.test.ts failed:', error);
+    process.exit(1);
+  });
+}

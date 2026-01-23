@@ -24,8 +24,29 @@ const DEFAULT_PREWARM_POOL_SIZE = Math.max(
   1,
   Number.parseInt(process.env.AGLIT_PREWARM_POOL_SIZE ?? '1', 10) || 1
 );
-const PREWARM_WARMING_MAX_AGE_MS = 2 * 60 * 1000;
 const PREWARM_INFLIGHT = new Set<string>();
+const PREWARM_BACKOFF_MS = Math.max(
+  30_000,
+  Number.parseInt(process.env.AGLIT_PREWARM_BACKOFF_MS ?? '300000', 10) || 300_000
+);
+const PREWARM_BACKOFF = new Map<string, { until: number; reason: string }>();
+
+const getPrewarmBackoff = (agentId: string): { until: number; reason: string } | null => {
+  const entry = PREWARM_BACKOFF.get(agentId);
+  if (!entry) {
+    return null;
+  }
+  if (entry.until > Date.now()) {
+    return entry;
+  }
+  PREWARM_BACKOFF.delete(agentId);
+  return null;
+};
+
+const setPrewarmBackoff = (agentId: string, reason: string, ms = PREWARM_BACKOFF_MS): void => {
+  PREWARM_BACKOFF.set(agentId, { until: Date.now() + ms, reason });
+  console.warn(`⚠️ [Prewarm] Backing off ${agentId} for ${ms}ms (${reason})`);
+};
 
 const buildPrewarmQuery = (phrases: PrewarmPhrases): string => {
   const parts: string[] = [];
@@ -99,6 +120,30 @@ const getPrewarmPhrases = async (agent: AgentConfig): Promise<PrewarmPhrases> =>
 const resolvePrewarmAgents = (agents: AgentConfig[]): AgentConfig[] =>
   agents.filter(agent => agent.prewarmOnStartup === true && agent.disabled !== true);
 
+// Grace period before deleting stale sessions (ms) - allows invocation to register
+const STALE_SESSION_GRACE_PERIOD_MS = 30_000;
+
+const deleteStaleSession = async (sessionsRoot: string, sessionId: string): Promise<void> => {
+  try {
+    const sessionPath = path.join(sessionsRoot, sessionId);
+    await fs.rm(sessionPath, { recursive: true, force: true });
+    console.log(`🗑️ [Prewarm] Deleted stale prewarm session ${sessionId}`);
+  } catch (error) {
+    console.warn(`⚠️ [Prewarm] Failed to delete stale session ${sessionId}:`, error);
+  }
+};
+
+const isSessionTooNewToDelete = (createdAt: string | undefined): boolean => {
+  if (!createdAt) return false;
+  try {
+    const createdTime = new Date(createdAt).getTime();
+    const now = Date.now();
+    return now - createdTime < STALE_SESSION_GRACE_PERIOD_MS;
+  } catch {
+    return false;
+  }
+};
+
 const countAwaitingPrewarmSessions = async (
   agentId: string,
   storageManager: FileStorageManager
@@ -126,29 +171,39 @@ const countAwaitingPrewarmSessions = async (
           createdAt?: string;
         };
         if (parsed.hiddenUntilUserMessage === true) {
+          // Don't delete sessions that are too new - invocation may not have registered yet
+          const tooNew = isSessionTooNewToDelete(parsed.createdAt);
+
           if (pendingUserMessageService.hasWaiter(entry.name)) {
             if (activeSessionIds.has(entry.name)) {
               count += 1;
+            } else if (!tooNew) {
+              // Stale: has waiter but no active invocation - delete it
+              void deleteStaleSession(sessionsRoot, entry.name);
             } else {
-              console.warn(
-                `⚠️ [Prewarm] Skipping stale prewarm session ${entry.name} (no active invocation)`
-              );
-            }
-          } else if (parsed.awaitingUserMessage === true) {
-            console.warn(
-              `⚠️ [Prewarm] Skipping stale prewarm session ${entry.name} (no active waiter)`
-            );
-          } else {
-            const updatedAt = parsed.updatedAt ? Date.parse(parsed.updatedAt) : NaN;
-            const createdAt = parsed.createdAt ? Date.parse(parsed.createdAt) : NaN;
-            const timestamp = Number.isFinite(updatedAt)
-              ? updatedAt
-              : Number.isFinite(createdAt)
-                ? createdAt
-                : 0;
-            if (timestamp > 0 && Date.now() - timestamp <= PREWARM_WARMING_MAX_AGE_MS) {
+              // Too new to determine if stale, count it as in-flight
               count += 1;
             }
+            continue;
+          }
+
+          if (parsed.awaitingUserMessage === true) {
+            if (!tooNew) {
+              // Stale: awaiting user message but no waiter - delete it
+              void deleteStaleSession(sessionsRoot, entry.name);
+            }
+            continue;
+          }
+
+          if (activeSessionIds.has(entry.name)) {
+            // Prewarm invocation in flight (not finalized yet).
+            count += 1;
+          } else if (!tooNew) {
+            // Stale: hidden but no active invocation - delete it
+            void deleteStaleSession(sessionsRoot, entry.name);
+          } else {
+            // Too new to determine if stale, count it as in-flight
+            count += 1;
           }
         }
       } catch {
@@ -310,17 +365,10 @@ const startPrewarmInvocation = async (agent: AgentConfig, sessionId: string): Pr
             return;
           }
           if (parsed.awaitingUserMessage !== true) {
+            // Don't retry - just log. Retrying can cause runaway loops on rate limits.
             console.warn(
-              `⚠️ [Prewarm] Session ${sessionId} did not finalize; re-prewarming ${agent.id}`
+              `⚠️ [Prewarm] Session ${sessionId} did not finalize for ${agent.id} (not retrying)`
             );
-            const agentManagementService =
-              container.resolve<AgentManagementService>('AgentManagementService');
-            await createPrewarmSession({
-              agentManagementService,
-              storageManager,
-              agentId: agent.id,
-              minCount: DEFAULT_PREWARM_POOL_SIZE,
-            });
           }
         } catch (error) {
           console.warn(`⚠️ [Prewarm] Failed to verify prewarm finalize for ${agent.id}:`, error);

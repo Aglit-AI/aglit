@@ -29,6 +29,13 @@ const parseFakeResponses = (): string[] | null => {
   return [raw];
 };
 
+const resolveBrowserProfileId = (request: CreateChatRequest): string | undefined => {
+  const candidate = request.browserProfileId || process.env.WEB_MODEL_BROWSER_PROFILE_ID;
+  if (!candidate) return undefined;
+  const trimmed = candidate.trim();
+  return trimmed ? trimmed : undefined;
+};
+
 const withImageHint = (request: CreateChatRequest): string => {
   if (!request.imageAttachment) return request.prompt;
   const attachment = request.imageAttachment;
@@ -45,6 +52,7 @@ const resolveResponseText = async (params: {
   windowId?: string;
   newChat: boolean;
   responseTimeoutMs: number;
+  browserProfileId?: string;
 }): Promise<{ text?: string; windowId?: string; error?: string }> => {
   const provider = resolveProviderConfig(params.providerId);
   const sendResult = await sendPrompt({
@@ -54,6 +62,7 @@ const resolveResponseText = async (params: {
     windowId: params.windowId,
     newChat: params.newChat,
     responseTimeoutMs: params.responseTimeoutMs,
+    browserProfileId: params.browserProfileId,
   });
 
   const windowId = sendResult.windowId;
@@ -70,6 +79,7 @@ const resolveResponseText = async (params: {
     provider,
     windowId,
     timeoutMs: params.responseTimeoutMs,
+    ignoreText: params.prompt,
   });
 
   return { text: response.text, error: response.error, windowId };
@@ -100,6 +110,7 @@ export async function* createChat(
     DEFAULT_RESPONSE_TIMEOUT_MS;
   const fakeResponses = parseFakeResponses();
   const useFakeResponses = Array.isArray(fakeResponses) && fakeResponses.length > 0;
+  const browserProfileId = resolveBrowserProfileId(request);
 
   const handle = await connectMcp(request);
   if (!handle) {
@@ -134,6 +145,7 @@ export async function* createChat(
             windowId,
             newChat: turn === 0,
             responseTimeoutMs,
+            browserProfileId,
           });
 
       windowId = response.windowId;

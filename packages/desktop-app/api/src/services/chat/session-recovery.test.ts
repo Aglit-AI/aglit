@@ -197,7 +197,7 @@ describe('Session Recovery Mechanism', () => {
         { persist: false }
       );
 
-      // Mark as finalized (session called p1_system_finalize_message)
+      // Mark as finalized (session called p1_system finalize action)
       markSessionAsFinalized(testSessionId);
 
       // Simulate exit

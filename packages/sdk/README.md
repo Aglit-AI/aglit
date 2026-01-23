@@ -38,7 +38,7 @@ const response = await executeTool({
     jsonrpc: '2.0',
     id: 'sdk-run-terminal',
     params: {
-      name: 'p1_terminal_session',
+      name: 'p1_terminal',
       arguments: {
         action: 'open',
         x_aglit_tool_reason: 'SDK example: open terminal via IPC',
@@ -65,7 +65,7 @@ const { executeTool } = require('@aglit-ai/sdk');
       jsonrpc: '2.0',
       id: 'sdk-ipc-example',
       params: {
-        name: 'p1_system_todo',
+        name: 'p1_todo',
         arguments: {
           action: 'list',
           x_aglit_tool_reason: 'SDK IPC example: list todos',
@@ -108,7 +108,7 @@ await executeTool({
     jsonrpc: '2.0',
     id: 'open-terminal',
     params: {
-      name: 'p1_terminal_session',
+      name: 'p1_terminal',
       arguments: {
         action: 'open',
         x_aglit_tool_reason: 'SDK example: open terminal',
@@ -124,7 +124,7 @@ await executeTool({
     jsonrpc: '2.0',
     id: 'type-ls',
     params: {
-      name: 'p1_terminal_session',
+      name: 'p1_terminal',
       arguments: {
         action: 'type',
         windowId: '<window-id-from-open>',
@@ -148,9 +148,9 @@ const nav = await executeTool({
     jsonrpc: '2.0',
     id: 'browser-nav',
     params: {
-      name: 'p1_browser_session',
+      name: 'p1_browser',
       arguments: {
-        operation: 'navigate',
+        action: 'navigate',
         url: 'https://example.com',
         x_aglit_tool_reason: 'SDK example: warm up page',
       },
@@ -168,9 +168,9 @@ await executeTool({
     jsonrpc: '2.0',
     id: 'browser-js',
     params: {
-      name: 'p1_browser_action',
+      name: 'p1_browser',
       arguments: {
-        operation: 'execute_javascript',
+        action: 'execute_javascript',
         windowId,
         code: 'document.title',
         x_aglit_tool_reason: 'SDK example: read page title',

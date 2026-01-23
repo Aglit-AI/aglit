@@ -35,7 +35,7 @@ const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9]*$/;
  * Full tool ID patterns for each prefix type
  */
 const TOOL_ID_PATTERNS = {
-  // p1_<provider>_<name> - e.g., p1_browser_session
+  // p1_<provider>_<name> - e.g., p1_browser
   p1: /^p1_[a-z][a-z0-9]*_[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/,
   // custom_<name> - e.g., custom_my_tool
   custom: /^custom_[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/,

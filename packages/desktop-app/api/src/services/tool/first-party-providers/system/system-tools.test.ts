@@ -32,6 +32,7 @@ function createProviderWithStubs(): SystemToolsProvider {
     {} as any, // CameraCaptureService
     {} as any, // RemoteCameraService
     {} as any, // DesktopService
+    {} as any, // DesktopAppProfileService
     { stopAllStreamsForSession: noop } as any, // WindowRecordingService
     pausedToolService as any
   );

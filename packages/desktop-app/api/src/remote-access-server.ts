@@ -2587,6 +2587,11 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
               (request.headers['x-aglit-remote-session'] as string | undefined)?.trim() ||
               url.searchParams.get('remoteSession')?.trim() ||
               '';
+            const signature = url.searchParams.get('_sig')?.trim();
+            const nonce = url.searchParams.get('_nonce')?.trim();
+            const timestamp = url.searchParams.get('_ts')?.trim();
+            const hasSignature = Boolean(signature && nonce && timestamp);
+            const e2eEnabled = url.searchParams.get('e2e') === '1';
 
             // Validate the session token (or fall back to device fingerprint + URL signature)
             try {
@@ -2615,11 +2620,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
               }
 
               if (!session) {
-                const signature = url.searchParams.get('_sig')?.trim();
-                const nonce = url.searchParams.get('_nonce')?.trim();
-                const timestamp = url.searchParams.get('_ts')?.trim();
-
-                if (signature && nonce && timestamp) {
+                if (hasSignature && signature && nonce && timestamp) {
                   const deviceResult = await remoteSessionService.findActiveSessionForDevice({
                     userEmail,
                     userAgent,
@@ -2656,8 +2657,16 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 return;
               }
 
+              console.log(`🎤 [VoiceWS] Remote session auth`, {
+                userEmail,
+                hasToken: Boolean(remoteSessionToken),
+                hasSignature,
+                clientInstanceId: clientInstanceId ? clientInstanceId.slice(0, 8) : null,
+                sessionId: session.sessionId.slice(0, 8),
+                e2eEnabled,
+              });
+
               // Check if E2E encryption is requested
-              const e2eEnabled = url.searchParams.get('e2e') === '1';
               if (e2eEnabled && session.sessionId) {
                 try {
                   const { key } = await remoteSessionService.getEncryptionContext(
@@ -2665,8 +2674,14 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                   );
                   // Attach the encryption key to the request for the voice service to use
                   (request as any).__e2eEncryptionKey = key;
+                  console.log(
+                    `🔐 [VoiceWS] Attached encryption key for session ${session.sessionId.slice(0, 8)}`
+                  );
                 } catch {
                   // Continue without E2E - the voice service will handle missing key
+                  console.warn(
+                    `⚠️ [VoiceWS] Failed to derive encryption key for session ${session.sessionId.slice(0, 8)}`
+                  );
                 }
               }
             } catch (error) {

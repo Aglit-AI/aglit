@@ -2,9 +2,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { resolveToolInput } from './shared/args';
 import { runTool, unwrapToolResult } from './shared/runtime';
+
+// ESM-compatible __dirname
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 type BambuAction =
   | 'list_printers'
@@ -107,6 +112,10 @@ const DEFAULT_TIMEOUT_MS = 25000;
 const DEFAULT_MQTT_READY_MS = 1500;
 
 const parseString = (value: unknown): string | undefined => {
+  // Handle numbers by converting to string (CLI args parser converts numeric strings to numbers)
+  if (typeof value === 'number') {
+    return String(value);
+  }
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
@@ -189,8 +198,26 @@ const resolvePythonBinary = (): string => {
   const envPython = getEnv('BAMBU_PYTHON');
   if (envPython) return envPython;
 
-  const repoPython = path.join(process.cwd(), '.venv-bambu', 'bin', 'python');
-  if (fs.existsSync(repoPython)) return repoPython;
+  // Try multiple locations for the venv
+  // Tool is at: packages/device-tools/src/tools/custom_bambu
+  // Venv is at: .venv-bambu (5 levels up from tool directory)
+  const candidates = [
+    // Relative to current working directory (monorepo root when running dev)
+    path.join(process.cwd(), '.venv-bambu', 'bin', 'python'),
+    // Relative to tool directory - 5 levels up to monorepo root
+    path.resolve(__dirname, '..', '..', '..', '..', '..', '.venv-bambu', 'bin', 'python'),
+    // Also try from cwd if it's the tool directory itself
+    path.resolve(process.cwd(), '..', '..', '..', '..', '..', '.venv-bambu', 'bin', 'python'),
+    // Common user locations
+    path.join(os.homedir(), '.venv-bambu', 'bin', 'python'),
+    path.join(os.homedir(), 'Projects', 'aglit-ai', '.venv-bambu', 'bin', 'python'),
+  ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
 
   return 'python3';
 };
@@ -586,9 +613,9 @@ const getCameraSnapshotData = async (
   if (!snapshotUrl) {
     throw new Error(
       'Camera snapshot failed. For A1/P1 printers, ensure: (1) LAN Mode Liveview is enabled in printer settings, ' +
-      '(2) bambu-lab-cloud-api Python package is installed (pip install bambu-lab-cloud-api), ' +
-      '(3) printerHost and accessCode are provided. ' +
-      'Alternatively, provide cameraSnapshotUrl for HTTP-based snapshots.'
+        '(2) bambu-lab-cloud-api Python package is installed (pip install bambu-lab-cloud-api), ' +
+        '(3) printerHost and accessCode are provided. ' +
+        'Alternatively, provide cameraSnapshotUrl for HTTP-based snapshots.'
     );
   }
 

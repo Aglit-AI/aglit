@@ -53,7 +53,7 @@ describe('Tool Template Tests', () => {
 
     testAgent = await harness.createTestAgent({
       name: 'tool-template-test-agent',
-      toolIds: ['p1_tool', 'p1_terminal_session'],
+      toolIds: ['p1_tool', 'p1_terminal'],
     });
   }, 30000);
 
@@ -159,7 +159,7 @@ describe('Tool Template Tests', () => {
     const indexJs = fs.readFileSync(path.join(toolPath, 'dist', 'index.js'), 'utf-8');
     expect(indexJs).toContain('"use strict"');
     expect(indexJs).toContain('invokeTool');
-    expect(indexJs).toContain('p1_terminal_session');
+    expect(indexJs).toContain('p1_terminal');
     expect(indexJs).toContain('echo "hello world"');
     console.log('   ✅ Pre-compiled JS is valid');
 
@@ -346,7 +346,7 @@ describe('Tool Template Tests', () => {
 
     console.log(`   ✅ Tool created: ${toolId}`);
 
-    // Now test the tool - this will invoke p1_terminal_session to echo "hello world"
+    // Now test the tool - this will invoke p1_terminal to echo "hello world"
     console.log('   🧪 Testing tool execution...');
 
     const testResult = await harness.executeTool(

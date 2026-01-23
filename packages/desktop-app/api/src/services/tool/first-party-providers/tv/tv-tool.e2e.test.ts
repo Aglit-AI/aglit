@@ -1,5 +1,5 @@
 /**
- * E2E tests for Android TV control tool (p1_tv).
+ * E2E tests for Android TV control tool via p1_device (device=tv).
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
@@ -55,7 +55,7 @@ const extractPayload = (result: {
   return parsePayloadFromText(rawText);
 };
 
-describeTv('TV tool (p1_tv) E2E', () => {
+describeTv('TV tool (p1_device tv) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -73,9 +73,9 @@ describeTv('TV tool (p1_tv) E2E', () => {
       const agent = await harness.createTestAgent({
         id: TEST_AGENT_ID,
         name: 'TV Tool Test Agent',
-        shortDescription: 'Test agent for p1_tv',
+        shortDescription: 'Test agent for p1_device tv',
         provider: 'claude',
-        toolIds: ['p1_tv'],
+        toolIds: ['p1_device'],
         systemPrompt: 'You are a test agent.',
       });
       agentId = agent.id;
@@ -96,8 +96,12 @@ describeTv('TV tool (p1_tv) E2E', () => {
       if (!serverAvailable || !agentId) return;
 
       const tvsResult = await harness.executeTool(
-        'p1_tv',
-        { action: 'list_tvs', includeOffline: true, includePackages: false },
+        'p1_device',
+        {
+          device: 'tv',
+          action: 'list_tvs',
+          args: { includeOffline: true, includePackages: false },
+        },
         agentId,
         { sessionId: `tv-list-${Date.now().toString(36)}` }
       );
@@ -111,9 +115,14 @@ describeTv('TV tool (p1_tv) E2E', () => {
         );
       }
 
-      const listResult = await harness.executeTool('p1_tv', { action: 'list_devices' }, agentId, {
-        sessionId: `tv-list-${Date.now().toString(36)}`,
-      });
+      const listResult = await harness.executeTool(
+        'p1_device',
+        { device: 'tv', action: 'list_devices' },
+        agentId,
+        {
+          sessionId: `tv-list-${Date.now().toString(36)}`,
+        }
+      );
 
       if (!listResult.success) {
         console.log('⚠️ list_devices failed:', listResult.response);
@@ -140,8 +149,8 @@ describeTv('TV tool (p1_tv) E2E', () => {
       }
 
       const shellResult = await harness.executeTool(
-        'p1_tv',
-        { action: 'shell', deviceId, command: 'getprop ro.product.model' },
+        'p1_device',
+        { device: 'tv', action: 'shell', args: { deviceId, command: 'getprop ro.product.model' } },
         agentId,
         { sessionId: `tv-shell-${Date.now().toString(36)}` }
       );
@@ -161,8 +170,12 @@ describeTv('TV tool (p1_tv) E2E', () => {
       const testPackage = process.env.AGLIT_TV_TEST_PACKAGE;
       if (testPackage) {
         const launchResult = await harness.executeTool(
-          'p1_tv',
-          { action: 'launch_app', deviceId, packageName: testPackage },
+          'p1_device',
+          {
+            device: 'tv',
+            action: 'launch_app',
+            args: { deviceId, packageName: testPackage },
+          },
           agentId,
           { sessionId: `tv-launch-${Date.now().toString(36)}` }
         );
@@ -180,8 +193,12 @@ describeTv('TV tool (p1_tv) E2E', () => {
       if (process.platform !== 'darwin') return;
 
       const listResult = await harness.executeTool(
-        'p1_tv',
-        { action: 'list_tvs', includeOffline: true, includePackages: false },
+        'p1_device',
+        {
+          device: 'tv',
+          action: 'list_tvs',
+          args: { includeOffline: true, includePackages: false },
+        },
         agentId,
         { sessionId: `tv-airplay-list-${Date.now().toString(36)}` }
       );
@@ -205,8 +222,8 @@ describeTv('TV tool (p1_tv) E2E', () => {
       }
 
       const airplayResult = await harness.executeTool(
-        'p1_tv',
-        { action: 'airplay_mirror', targetName },
+        'p1_device',
+        { device: 'tv', action: 'airplay_mirror', args: { targetName } },
         agentId,
         { sessionId: `tv-airplay-${Date.now().toString(36)}` }
       );
@@ -222,8 +239,8 @@ describeTv('TV tool (p1_tv) E2E', () => {
 
       const mediaUrl = process.env.AGLIT_TV_AIRPLAY_MEDIA_URL || defaultAirplayMediaUrl;
       const mediaResult = await harness.executeTool(
-        'p1_tv',
-        { action: 'airplay_media', targetName, url: mediaUrl },
+        'p1_device',
+        { device: 'tv', action: 'airplay_media', args: { targetName, url: mediaUrl } },
         agentId,
         { sessionId: `tv-airplay-media-${Date.now().toString(36)}` }
       );
@@ -242,9 +259,12 @@ describeTv('TV tool (p1_tv) E2E', () => {
       if (!serverAvailable || !agentId) return;
       if (process.platform !== 'darwin') return;
 
-      const mdnsResult = await harness.executeTool('p1_tv', { action: 'debug_mdns' }, agentId, {
-        sessionId: `tv-mdns-${Date.now().toString(36)}`,
-      });
+      const mdnsResult = await harness.executeTool(
+        'p1_device',
+        { device: 'tv', action: 'debug_mdns' },
+        agentId,
+        { sessionId: `tv-mdns-${Date.now().toString(36)}` }
+      );
 
       if (!mdnsResult.success) {
         console.log('⚠️ debug_mdns failed:', mdnsResult.response);

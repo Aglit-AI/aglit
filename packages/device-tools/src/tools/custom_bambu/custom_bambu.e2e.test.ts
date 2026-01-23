@@ -292,9 +292,9 @@ const run = async (): Promise<void> => {
 
       let foundStream = false;
       for (let attempt = 0; attempt < 8; attempt += 1) {
-        const viewResult = await harness.executeCustomTool(
-          'p1_system_view_live_streams',
-          {},
+        const viewResult = await harness.executeTool(
+          'p1_system',
+          { action: 'view_live_streams' },
           agentId,
           { sessionId, timeout: 20000 }
         );
@@ -312,7 +312,7 @@ const run = async (): Promise<void> => {
         }
 
         if (foundStream) {
-          console.log('live stream verified via p1_system_view_live_streams');
+          console.log('live stream verified via p1_system view_live_streams');
           break;
         }
 

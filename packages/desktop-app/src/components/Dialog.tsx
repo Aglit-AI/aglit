@@ -78,11 +78,27 @@ export const Dialog = memo(function Dialog({
 
   if (!isOpen) return null;
 
+  const closeButton = showCloseButton ? (
+    <button
+      type="button"
+      onClick={onClose}
+      className="p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50 pointer-events-auto"
+      aria-label={t('dialogs.closeDialog')}
+    >
+      <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
+    </button>
+  ) : null;
+
   const renderHeader =
     headerContent !== undefined ? (
-      headerContent
+      headerContent ? (
+        <div className="relative">
+          {headerContent}
+          {closeButton ? <div className="absolute top-3 right-3 z-10">{closeButton}</div> : null}
+        </div>
+      ) : null
     ) : title ? (
-      <div className="flex items-center px-4 sm:px-8 py-3 sm:py-5 bg-slate-950/95 backdrop-blur-xl border-b border-slate-800/70 flex-shrink-0">
+      <div className="flex items-center justify-between px-4 sm:px-8 py-3 sm:py-5 bg-slate-950/95 backdrop-blur-xl border-b border-slate-800/70 flex-shrink-0">
         <div className="flex items-center gap-3">
           {showHeaderIcon ? (
             <span className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-slate-900/90 ring-1 ring-slate-700/70 text-cyan-200">
@@ -98,6 +114,7 @@ export const Dialog = memo(function Dialog({
             ) : null}
           </div>
         </div>
+        {closeButton}
       </div>
     ) : null;
 
@@ -127,19 +144,6 @@ export const Dialog = memo(function Dialog({
         className={`absolute inset-0 flex items-center justify-center ${overlayPadding}`}
         style={{ top: topOffset ?? 0 }}
       >
-        {/* Close button floating on backdrop (top right of viewport) */}
-        {showCloseButton && (
-          <button
-            type="button"
-            onClick={onClose}
-            className="fixed top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))] p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50 pointer-events-auto"
-            style={{ zIndex: zIndex + 1 }}
-            aria-label={t('dialogs.closeDialog')}
-          >
-            <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
-          </button>
-        )}
-
         <div
           className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${maxWidthClass} ${className || ''} pointer-events-auto`.trim()}
           style={{
@@ -149,6 +153,9 @@ export const Dialog = memo(function Dialog({
         >
           {/* Header */}
           {renderHeader}
+          {!renderHeader && closeButton ? (
+            <div className="absolute top-3 right-3 z-10">{closeButton}</div>
+          ) : null}
 
           {/* Content */}
           <div

@@ -138,7 +138,10 @@ export function useSessionActions({
               {
                 profile: 'desktop',
                 action: 'close_resources',
-                args: { profileId: sessionProfileIds.desktopAppProfileId },
+                args: {
+                  profileId: sessionProfileIds.desktopAppProfileId,
+                  sessionId: targetSessionId,
+                },
               },
               'Closing desktop app resources for session'
             )

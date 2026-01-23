@@ -23,6 +23,10 @@ import { useSessionStreamingStore } from './stores/sessionStreamingStore';
 // Ensure theme is applied on startup (cross-window sync will keep it in sync)
 import { useThemeStore } from './stores/themeStore';
 
+if (typeof window !== 'undefined') {
+  (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'session-overlay';
+}
+
 // Initialize theme from store (triggers applyTheme via subscription)
 useThemeStore.getState();
 

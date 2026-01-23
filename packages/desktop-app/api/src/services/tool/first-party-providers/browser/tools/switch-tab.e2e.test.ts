@@ -12,6 +12,8 @@ import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-browser-switch-tab';
+const SERVER_CHECK_TIMEOUT_MS = 15000;
+const CREATE_AGENT_TIMEOUT_MS = 12000;
 
 describe('Browser Switch Tab Tool (p1_browser switch_tab) E2E', () => {
   let harness: TestHarness;
@@ -21,21 +23,41 @@ describe('Browser Switch Tab Tool (p1_browser switch_tab) E2E', () => {
   beforeAll(async () => {
     jest.setTimeout(TEST_TIMEOUT_MS);
     harness = new TestHarness();
-    serverAvailable = await harness.ensureServerAvailable();
+    try {
+      serverAvailable = await Promise.race([
+        harness.ensureServerAvailable(),
+        new Promise<boolean>((_, reject) =>
+          setTimeout(
+            () => reject(new Error(`Server check timed out after ${SERVER_CHECK_TIMEOUT_MS}ms`)),
+            SERVER_CHECK_TIMEOUT_MS
+          )
+        ),
+      ]);
+    } catch (error: any) {
+      serverAvailable = false;
+      console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
+      console.log(`   ${error?.message || error}`);
+      return;
+    }
     if (!serverAvailable) {
       console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
       return;
     }
 
     try {
-      const agent = await harness.createTestAgent({
-        id: TEST_AGENT_ID,
-        name: 'Browser Switch Tab Test Agent',
-        shortDescription: 'Test agent for browser switch tab tool',
-        provider: 'claude',
-        toolIds: ['p1_browser', 'p1_browser'],
-        systemPrompt: 'You are a test agent.',
-      });
+      const agent = await Promise.race([
+        harness.createTestAgent({
+          id: TEST_AGENT_ID,
+          name: 'Browser Switch Tab Test Agent',
+          shortDescription: 'Test agent for browser switch tab tool',
+          provider: 'claude',
+          toolIds: ['p1_browser', 'p1_browser'],
+          systemPrompt: 'You are a test agent.',
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Timed out creating agent')), CREATE_AGENT_TIMEOUT_MS)
+        ),
+      ]);
       agentId = agent.id;
     } catch (error: any) {
       console.log(`⚠️ Failed to create test agent: ${error?.message ?? error}`);
@@ -43,9 +65,8 @@ describe('Browser Switch Tab Tool (p1_browser switch_tab) E2E', () => {
   }, 30000);
 
   afterAll(async () => {
-    if (harness) {
-      await harness.cleanup();
-    }
+    if (!harness || !serverAvailable) return;
+    await harness.cleanup();
   });
 
   it(

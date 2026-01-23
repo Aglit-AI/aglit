@@ -39,6 +39,8 @@ module.exports = {
     '/packages/desktop-app/api/src/services/remote/remote-access-subdomain.e2e.test.ts',
     '/packages/desktop-app/api/src/services/profile/browser-profile-service.e2e.test.ts',
     '/packages/desktop-app/api/src/services/voice/voice-intent-classifier.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/remote/remote-chat-session-continuation.e2e.test.ts',
+    '/packages/desktop-app/api/src/services/remote/remote-chat-terminal-stream.e2e.test.ts',
   ],
   testTimeout: 120000,
   maxWorkers: runTvE2E ? 3 : process.env.CI ? 1 : '50%',

@@ -14,6 +14,7 @@ export type CreateChatRequest = {
   providerId: string;
   modelId: string;
   prompt: string;
+  browserProfileId?: string;
   mode?: 'chat' | 'vision' | 'auto';
   imageAttachment?: {
     path?: string;

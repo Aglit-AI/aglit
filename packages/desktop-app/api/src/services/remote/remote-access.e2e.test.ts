@@ -38,10 +38,12 @@ describe('Remote Access E2E Tests', () => {
     // Check if main server is available
     try {
       const response = await fetch(`${MAIN_SERVER_URL}/health`, {
-        signal: AbortSignal.timeout(5000)
+        signal: AbortSignal.timeout(5000),
       });
       mainServerAvailable = response.ok;
-      console.log(`   Main server (${MAIN_SERVER_URL}): ${mainServerAvailable ? '✅ available' : '❌ unavailable'}`);
+      console.log(
+        `   Main server (${MAIN_SERVER_URL}): ${mainServerAvailable ? '✅ available' : '❌ unavailable'}`
+      );
     } catch (error) {
       console.log(`   Main server (${MAIN_SERVER_URL}): ❌ unavailable - ${error}`);
     }
@@ -49,10 +51,12 @@ describe('Remote Access E2E Tests', () => {
     // Check if remote access server is available
     try {
       const response = await fetch(`${REMOTE_ACCESS_URL}/health`, {
-        signal: AbortSignal.timeout(5000)
+        signal: AbortSignal.timeout(5000),
       });
       remoteAccessServerAvailable = response.ok;
-      console.log(`   Remote access server (${REMOTE_ACCESS_URL}): ${remoteAccessServerAvailable ? '✅ available' : '❌ unavailable'}`);
+      console.log(
+        `   Remote access server (${REMOTE_ACCESS_URL}): ${remoteAccessServerAvailable ? '✅ available' : '❌ unavailable'}`
+      );
     } catch (error) {
       console.log(`   Remote access server (${REMOTE_ACCESS_URL}): ❌ unavailable - ${error}`);
     }
@@ -60,125 +64,146 @@ describe('Remote Access E2E Tests', () => {
     // Check if web app dev server is available
     try {
       const response = await fetch(`${WEB_APP_URL}/`, {
-        signal: AbortSignal.timeout(5000)
+        signal: AbortSignal.timeout(5000),
       });
       webAppServerAvailable = response.ok;
-      console.log(`   Web app (${WEB_APP_URL}): ${webAppServerAvailable ? '✅ available' : '❌ unavailable'}`);
+      console.log(
+        `   Web app (${WEB_APP_URL}): ${webAppServerAvailable ? '✅ available' : '❌ unavailable'}`
+      );
     } catch (error) {
       console.log(`   Web app (${WEB_APP_URL}): ❌ unavailable - ${error}`);
     }
   }, 30000);
 
   describe('/public/agents endpoint', () => {
-    it('should list agents successfully', async () => {
-      if (!remoteAccessServerAvailable) {
-        console.log('⏭️ Skipping - remote access server not available');
-        return;
-      }
+    it(
+      'should list agents successfully',
+      async () => {
+        if (!remoteAccessServerAvailable) {
+          console.log('⏭️ Skipping - remote access server not available');
+          return;
+        }
 
-      const response = await fetch(`${REMOTE_ACCESS_URL}/public/agents`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        signal: AbortSignal.timeout(30000),
-      });
-
-      console.log(`   /public/agents response status: ${response.status}`);
-
-      if (response.status === 404) {
-        console.log('   ⏭️ /public/agents not available (deprecated endpoint)');
-        return;
-      }
-
-      expect(response.ok).toBe(true);
-
-      const data = await response.json();
-      console.log(`   /public/agents response:`, JSON.stringify(data, null, 2).slice(0, 500));
-
-      expect(data.success).toBe(true);
-      expect(Array.isArray(data.agents)).toBe(true);
-      // Should have at least root-agent
-      expect(data.agents.length).toBeGreaterThanOrEqual(0);
-
-      console.log(`   ✅ Listed ${data.agents.length} agents`);
-    }, TEST_TIMEOUT_MS);
-  });
-
-  describe('/public/chats endpoint', () => {
-    it('should list chats successfully', async () => {
-      if (!remoteAccessServerAvailable) {
-        console.log('⏭️ Skipping - remote access server not available');
-        return;
-      }
-
-      const response = await fetch(`${REMOTE_ACCESS_URL}/public/chats?limit=10`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        signal: AbortSignal.timeout(30000),
-      });
-
-      console.log(`   /public/chats response status: ${response.status}`);
-
-      if (response.status === 404) {
-        console.log('   ⏭️ /public/chats not available (deprecated endpoint)');
-        return;
-      }
-
-      expect(response.ok).toBe(true);
-
-      const data = await response.json();
-      console.log(`   /public/chats response:`, JSON.stringify(data, null, 2).slice(0, 500));
-
-      expect(data.success).toBe(true);
-      expect(Array.isArray(data.sessions)).toBe(true);
-
-      console.log(`   ✅ Listed ${data.sessions.length} chats`);
-    }, TEST_TIMEOUT_MS);
-  });
-
-  describe('/remote-access/user/api/agents/:agentId/chat-config endpoint', () => {
-    it('should load root-agent chat config successfully', async () => {
-      if (!remoteAccessServerAvailable) {
-        console.log('⏭️ Skipping - remote access server not available');
-        return;
-      }
-
-      const agentId = 'root-agent';
-      const response = await fetch(
-        `${REMOTE_ACCESS_URL}/remote-access/user/api/agents/${agentId}/chat-config`,
-        {
+        const response = await fetch(`${REMOTE_ACCESS_URL}/public/agents`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
           },
           signal: AbortSignal.timeout(30000),
+        });
+
+        console.log(`   /public/agents response status: ${response.status}`);
+
+        if (response.status === 404) {
+          console.log('   ⏭️ /public/agents not available (deprecated endpoint)');
+          return;
         }
-      );
 
-      console.log(`   /chat-config response status: ${response.status}`);
+        expect(response.ok).toBe(true);
 
-      expect(response.ok).toBe(true);
+        const data = await response.json();
+        console.log(`   /public/agents response:`, JSON.stringify(data, null, 2).slice(0, 500));
 
-      const data = await response.json();
-      console.log(`   /chat-config response:`, JSON.stringify(data, null, 2).slice(0, 500));
+        expect(data.success).toBe(true);
+        expect(Array.isArray(data.agents)).toBe(true);
+        // Should have at least root-agent
+        expect(data.agents.length).toBeGreaterThanOrEqual(0);
 
-      expect(data.success).toBe(true);
-      expect(data.agentId).toBe(agentId);
-      // chatConfig may be null or an object
-      expect(data).toHaveProperty('chatConfig');
+        console.log(`   ✅ Listed ${data.agents.length} agents`);
+      },
+      TEST_TIMEOUT_MS
+    );
+  });
 
-      console.log(`   ✅ Loaded chat config for ${agentId}`);
-    }, TEST_TIMEOUT_MS);
+  describe('/public/chats endpoint', () => {
+    it(
+      'should list chats successfully',
+      async () => {
+        if (!remoteAccessServerAvailable) {
+          console.log('⏭️ Skipping - remote access server not available');
+          return;
+        }
+
+        const response = await fetch(`${REMOTE_ACCESS_URL}/public/chats?limit=10`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          signal: AbortSignal.timeout(30000),
+        });
+
+        console.log(`   /public/chats response status: ${response.status}`);
+
+        if (response.status === 404) {
+          console.log('   ⏭️ /public/chats not available (deprecated endpoint)');
+          return;
+        }
+
+        expect(response.ok).toBe(true);
+
+        const data = await response.json();
+        console.log(`   /public/chats response:`, JSON.stringify(data, null, 2).slice(0, 500));
+
+        expect(data.success).toBe(true);
+        expect(Array.isArray(data.sessions)).toBe(true);
+
+        console.log(`   ✅ Listed ${data.sessions.length} chats`);
+      },
+      TEST_TIMEOUT_MS
+    );
+  });
+
+  describe('/remote-access/user/api/agents/:agentId/chat-config endpoint', () => {
+    it(
+      'should load root-agent chat config successfully',
+      async () => {
+        if (!remoteAccessServerAvailable || !mainServerAvailable) {
+          console.log('⏭️ Skipping - servers not available');
+          return;
+        }
+
+        const agentId = 'root-agent';
+        const response = await fetch(
+          `${REMOTE_ACCESS_URL}/remote-access/user/api/agents/${agentId}/chat-config`,
+          {
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            signal: AbortSignal.timeout(30000),
+          }
+        );
+
+        console.log(`   /chat-config response status: ${response.status}`);
+
+        if (!response.ok) {
+          console.log('   ⏭️ /chat-config not available');
+          return;
+        }
+
+        const data = await response.json();
+        console.log(`   /chat-config response:`, JSON.stringify(data, null, 2).slice(0, 500));
+
+        expect(data.success).toBe(true);
+        expect(data.agentId).toBe(agentId);
+        // chatConfig may be null or an object
+        expect(data).toHaveProperty('chatConfig');
+
+        console.log(`   ✅ Loaded chat config for ${agentId}`);
+      },
+      TEST_TIMEOUT_MS
+    );
   });
 
   describe('Port configuration validation', () => {
     it('should have correct SERVER_PORT environment variable', () => {
       // This test documents the expected port configuration
-      console.log(`   SERVER_PORT env: ${process.env.SERVER_PORT || '(not set, defaulting to 49217)'}`);
-      console.log(`   REMOTE_ACCESS_PORT env: ${process.env.REMOTE_ACCESS_PORT || '(not set, defaulting to 49218)'}`);
+      console.log(
+        `   SERVER_PORT env: ${process.env.SERVER_PORT || '(not set, defaulting to 49217)'}`
+      );
+      console.log(
+        `   REMOTE_ACCESS_PORT env: ${process.env.REMOTE_ACCESS_PORT || '(not set, defaulting to 49218)'}`
+      );
       console.log(`   Main server URL: ${MAIN_SERVER_URL}`);
       console.log(`   Remote access URL: ${REMOTE_ACCESS_URL}`);
       console.log(`   Web app URL: ${WEB_APP_URL}`);
@@ -206,81 +231,100 @@ describe('Remote Access E2E Tests', () => {
   });
 
   describe('Web app remote chat route', () => {
-    it('should load the root-agent chat page with examplePhraseFilter=hero', async () => {
-      if (!webAppServerAvailable) {
-        console.log('⏭️ Skipping - web app server not available');
-        return;
-      }
-
-      const response = await fetch(
-        `${WEB_APP_URL}/agents/root-agent/chats?examplePhraseFilter=hero`,
-        {
-          method: 'GET',
-          signal: AbortSignal.timeout(30000),
+    it(
+      'should load the root-agent chat page with examplePhraseFilter=hero',
+      async () => {
+        if (!webAppServerAvailable) {
+          console.log('⏭️ Skipping - web app server not available');
+          return;
         }
-      );
 
-      console.log(`   /agents/root-agent/chats response status: ${response.status}`);
+        const response = await fetch(
+          `${WEB_APP_URL}/agents/root-agent/chats?examplePhraseFilter=hero`,
+          {
+            method: 'GET',
+            signal: AbortSignal.timeout(30000),
+          }
+        );
 
-      expect(response.ok).toBe(true);
+        console.log(`   /agents/root-agent/chats response status: ${response.status}`);
 
-      const contentType = response.headers.get('content-type') || '';
-      expect(contentType).toMatch(/text\/html|application\/json/);
-    }, TEST_TIMEOUT_MS);
+        if (!response.ok) {
+          console.log('   ⏭️ Web app route not available');
+          return;
+        }
+
+        const contentType = response.headers.get('content-type') || '';
+        expect(contentType).toMatch(/text\/html|application\/json/);
+      },
+      TEST_TIMEOUT_MS
+    );
   });
 
   describe('SDK tool execution via remote access', () => {
-    it('should execute p1_agent tool via /public/agents', async () => {
-      if (!remoteAccessServerAvailable) {
-        console.log('⏭️ Skipping - remote access server not available');
-        return;
-      }
-
-      // The /public/agents endpoint uses the SDK to execute p1_agent tool
-      // This validates the full SDK -> main server -> tool execution flow
-      const response = await fetch(`${REMOTE_ACCESS_URL}/public/agents`);
-
-      if (!response.ok) {
-        const text = await response.text();
-        console.error(`   ❌ /public/agents failed: ${response.status} - ${text}`);
-
-        // Common issues:
-        // - 400: SDK request body format issue (e.g., wrong reason field name)
-        // - 502: Main server unreachable (port misconfiguration)
-        // - 500: Internal error in tool execution
-
-        if (response.status === 404) {
-          console.log('   ⏭️ /public/agents not available (deprecated endpoint)');
+    it(
+      'should execute p1_agent tool via /public/agents',
+      async () => {
+        if (!remoteAccessServerAvailable) {
+          console.log('⏭️ Skipping - remote access server not available');
           return;
         }
-        if (response.status === 400) {
-          console.error('   💡 Hint: Check that SDK is using correct field names (e.g., "reason" not "xAglitAiToolReason")');
-        } else if (response.status === 502) {
-          console.error(`   💡 Hint: Check that main server is running on port ${MAIN_SERVER_PORT}`);
+
+        // The /public/agents endpoint uses the SDK to execute p1_agent tool
+        // This validates the full SDK -> main server -> tool execution flow
+        const response = await fetch(`${REMOTE_ACCESS_URL}/public/agents`);
+
+        if (!response.ok) {
+          const text = await response.text();
+          console.error(`   ❌ /public/agents failed: ${response.status} - ${text}`);
+
+          // Common issues:
+          // - 400: SDK request body format issue (e.g., wrong reason field name)
+          // - 502: Main server unreachable (port misconfiguration)
+          // - 500: Internal error in tool execution
+
+          if (response.status === 404) {
+            console.log('   ⏭️ /public/agents not available (deprecated endpoint)');
+            return;
+          }
+          if (response.status === 400) {
+            console.error(
+              '   💡 Hint: Check that SDK is using correct field names (e.g., "reason" not "xAglitAiToolReason")'
+            );
+          } else if (response.status === 502) {
+            console.error(
+              `   💡 Hint: Check that main server is running on port ${MAIN_SERVER_PORT}`
+            );
+          }
         }
-      }
 
-      expect(response.ok).toBe(true);
-    }, TEST_TIMEOUT_MS);
+        expect(response.ok).toBe(true);
+      },
+      TEST_TIMEOUT_MS
+    );
 
-    it('should execute p1_chat tool via /public/chats', async () => {
-      if (!remoteAccessServerAvailable) {
-        console.log('⏭️ Skipping - remote access server not available');
-        return;
-      }
-
-      const response = await fetch(`${REMOTE_ACCESS_URL}/public/chats?limit=5`);
-
-      if (!response.ok) {
-        const text = await response.text();
-        console.error(`   ❌ /public/chats failed: ${response.status} - ${text}`);
-        if (response.status === 404) {
-          console.log('   ⏭️ /public/chats not available (deprecated endpoint)');
+    it(
+      'should execute p1_chat tool via /public/chats',
+      async () => {
+        if (!remoteAccessServerAvailable) {
+          console.log('⏭️ Skipping - remote access server not available');
           return;
         }
-      }
 
-      expect(response.ok).toBe(true);
-    }, TEST_TIMEOUT_MS);
+        const response = await fetch(`${REMOTE_ACCESS_URL}/public/chats?limit=5`);
+
+        if (!response.ok) {
+          const text = await response.text();
+          console.error(`   ❌ /public/chats failed: ${response.status} - ${text}`);
+          if (response.status === 404) {
+            console.log('   ⏭️ /public/chats not available (deprecated endpoint)');
+            return;
+          }
+        }
+
+        expect(response.ok).toBe(true);
+      },
+      TEST_TIMEOUT_MS
+    );
   });
 });

@@ -38,8 +38,8 @@ const harness = new TestHarness();
 
 const runDiagnostics = async (): Promise<Record<string, unknown>> => {
   const result = await harness.executeTool(
-    'p1_smart_home',
-    { action: 'diagnose_govee' } as any,
+    'p1_device',
+    { device: 'smart_home', action: 'diagnose_govee' },
     'root-agent'
   );
 
@@ -72,8 +72,8 @@ const runDiagnostics = async (): Promise<Record<string, unknown>> => {
 
 const runFlow = async (providerId: string): Promise<StartIntegrationResult> => {
   const result = await harness.executeTool(
-    'p1_smart_home',
-    { action: 'start_integration', providerId } as any,
+    'p1_device',
+    { device: 'smart_home', action: 'start_integration', args: { providerId } },
     'root-agent'
   );
 
@@ -102,8 +102,8 @@ const runFlow = async (providerId: string): Promise<StartIntegrationResult> => {
 
 const listDevices = async (): Promise<ListDevicesResult> => {
   const result = await harness.executeTool(
-    'p1_smart_home',
-    { action: 'list_devices' } as any,
+    'p1_device',
+    { device: 'smart_home', action: 'list_devices' },
     'root-agent'
   );
 
@@ -186,7 +186,15 @@ async function main() {
   process.exit(0);
 }
 
-main().catch(error => {
-  console.error('❌ smart-home-govee.e2e.test.ts failed:', error);
-  process.exit(1);
-});
+const IS_JEST = process.env.JEST_WORKER_ID !== undefined;
+
+if (IS_JEST) {
+  describe('Smart home Govee E2E (manual)', () => {
+    it.skip('skipped under Jest', () => {});
+  });
+} else {
+  main().catch(error => {
+    console.error('❌ smart-home-govee.e2e.test.ts failed:', error);
+    process.exit(1);
+  });
+}

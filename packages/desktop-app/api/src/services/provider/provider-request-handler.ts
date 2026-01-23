@@ -792,13 +792,45 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           return true;
         }
 
+        // If the prewarm invocation is still active but the waiter isn't registered yet,
+        // queue the message so finalize can consume it when it reaches wait_for_message.
+        const activeInvocation = getActiveProviderInvocations(true).find(
+          entry => entry.sessionId === targetSessionId && entry.status === 'active'
+        );
+        const sessionPath = storageManager.getFullFilePath(
+          ['agents', agentId, 'sessions', targetSessionId],
+          { ensureParent: false }
+        );
+        const configPath = path.join(sessionPath, 'session-config.json');
+        let awaitingOnDisk = false;
+        try {
+          if (fs.existsSync(configPath)) {
+            const rawConfig = fs.readFileSync(configPath, 'utf-8');
+            const parsedConfig = JSON.parse(rawConfig) as {
+              awaitingUserMessage?: boolean;
+              hiddenUntilUserMessage?: boolean;
+            };
+            awaitingOnDisk =
+              parsedConfig.awaitingUserMessage === true ||
+              parsedConfig.hiddenUntilUserMessage === true;
+          }
+        } catch {
+          awaitingOnDisk = false;
+        }
+
+        if (activeInvocation && awaitingOnDisk) {
+          pendingUserMessageService.queue(targetSessionId, userQuery);
+          await updateSessionPrewarmState(sessionPath, {
+            hiddenUntilUserMessage: false,
+            awaitingUserMessage: false,
+            context: null,
+          });
+          setSessionHiddenUntilUserMessage(targetSessionId, false);
+          return true;
+        }
+
         // No active waiter - clear any stale disk state for observability.
         try {
-          const sessionPath = storageManager.getFullFilePath(
-            ['agents', agentId, 'sessions', targetSessionId],
-            { ensureParent: false }
-          );
-          const configPath = path.join(sessionPath, 'session-config.json');
           if (fs.existsSync(configPath)) {
             const rawConfig = fs.readFileSync(configPath, 'utf-8');
             const parsedConfig = JSON.parse(rawConfig) as { awaitingUserMessage?: boolean };

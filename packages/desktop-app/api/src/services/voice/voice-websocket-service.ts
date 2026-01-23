@@ -242,6 +242,7 @@ const WAKE_WORD_ROLLING_MAX_BYTES = Math.floor(
 interface VoiceSession {
   id: string;
   ws: WebSocket;
+  connectionKey?: string;
   config: VoiceWebSocketConfig;
   interactiveLearningEnabled: boolean;
   audioBuffer: Buffer[];
@@ -290,6 +291,8 @@ interface VoiceSession {
   micMuted?: boolean;
   /** TTS is playing - suppress interrupt detection */
   ttsPlaying?: boolean;
+  /** Timestamp when TTS was last queued (ms since epoch) */
+  lastTtsQueuedAt?: number;
   /** Last user audio buffer (PCM 16-bit mono) for replay */
   lastUserAudio?: Buffer;
   /** Sample rate for last user audio */
@@ -386,6 +389,7 @@ interface VoiceSession {
 class VoiceWebSocketService {
   private sessions = new Map<string, VoiceSession>();
   private chatSessionIndex = new Map<string, string>();
+  private connectionKeyIndex = new Map<string, string>();
   private activeTtsStreams = new Set<string>();
   private wss: WebSocketServer | null = null;
   private warmupsStarted = false;
@@ -748,6 +752,9 @@ class VoiceWebSocketService {
 
     // Check for E2E encryption flag in query params (passed by client)
     const url = new URL(req.url || '', `http://${req.headers.host}`);
+    const remoteSessionKey = url.searchParams.get('remoteSession');
+    const clientInstanceKey = url.searchParams.get('clientInstanceId');
+    const connectionKey = remoteSessionKey || clientInstanceKey || 'local';
     const e2eEnabled = url.searchParams.get('e2e') === '1';
 
     // Detect if this is a remote session (requires E2E encryption)
@@ -773,9 +780,24 @@ class VoiceWebSocketService {
       return;
     }
 
+    const existingConnection = this.connectionKeyIndex.get(connectionKey);
+    if (existingConnection && existingConnection !== sessionId) {
+      const existingSession = this.sessions.get(existingConnection);
+      if (existingSession?.ws.readyState === WebSocket.OPEN) {
+        voiceConsoleLog(
+          `🎤 [VoiceWS] Replacing active connection for "${connectionKey}" (${existingConnection} -> ${sessionId})`
+        );
+        existingSession.ws.close(4000, 'Replaced by new voice connection');
+      } else if (existingSession) {
+        this.sessions.delete(existingConnection);
+      }
+    }
+    this.connectionKeyIndex.set(connectionKey, sessionId);
+
     const session: VoiceSession = {
       id: sessionId,
       ws,
+      connectionKey,
       config: {
         sessionId: '',
         agentId: '',
@@ -925,10 +947,13 @@ class VoiceWebSocketService {
           const existingSession = this.sessions.get(existingVoiceSessionId);
           if (existingSession && existingSession.ws.readyState === 1 /* OPEN */) {
             voiceConsoleLog(
-              `🎤 [VoiceWS] Session ${newSessionId} already active on ${existingVoiceSessionId} - ignoring duplicate config`
+              `🎤 [VoiceWS] Session ${newSessionId} already active on ${existingVoiceSessionId} - closing duplicate`
             );
-            // Send config_ack but don't change anything - let existing session continue
-            this.sendJson(session.ws, { type: 'config_ack', timestamp: Date.now() });
+            this.sendJson(session.ws, {
+              type: 'error',
+              message: 'Voice session already active in another window.',
+            });
+            session.ws.close(4000, 'Duplicate voice session');
             return;
           }
           // Existing session is not open, clean it up and let this one take over
@@ -941,6 +966,17 @@ class VoiceWebSocketService {
           }
           this.chatSessionIndex.delete(newSessionId);
         }
+
+        // Clean up old session mapping if changing sessionId
+        if (session.config.sessionId && session.config.sessionId !== newSessionId) {
+          const mapped = this.chatSessionIndex.get(session.config.sessionId);
+          if (mapped === session.id) {
+            this.chatSessionIndex.delete(session.config.sessionId);
+          }
+        }
+
+        // Reserve the session ID immediately to avoid race conditions with parallel config messages.
+        this.chatSessionIndex.set(newSessionId, session.id);
 
         // PRIORITY DEDUPLICATION: When a serverLoop=true session connects,
         // close the wake-word-listener session to prevent audio capture conflicts.
@@ -964,13 +1000,6 @@ class VoiceWebSocketService {
           }
         }
 
-        // Clean up old session mapping if changing sessionId
-        if (session.config.sessionId && session.config.sessionId !== newSessionId) {
-          const mapped = this.chatSessionIndex.get(session.config.sessionId);
-          if (mapped === session.id) {
-            this.chatSessionIndex.delete(session.config.sessionId);
-          }
-        }
         // Get agent's TTS settings if not provided in config
         // Skip for wake-word-summon-listener since it's not a real agent
         let ttsVoice = msg.ttsVoice;
@@ -1098,8 +1127,6 @@ class VoiceWebSocketService {
           }
         }
 
-        this.chatSessionIndex.set(session.config.sessionId, session.id);
-
         // Initialize TTS service session with callbacks and voice config for WebSocket streaming
         if (session.config.sessionId) {
           voiceTTSService.initSession(
@@ -1130,6 +1157,24 @@ class VoiceWebSocketService {
         }
         const chatSessionId = session.config.sessionId;
         let globalLlmStarted = false;
+        const toolEventDedupes = new Map<string, number>();
+        const TOOL_EVENT_DEDUPE_WINDOW_MS = 10_000;
+        const isDuplicateToolEvent = (executionId?: string): boolean => {
+          if (!executionId) return false;
+          const now = Date.now();
+          const lastSeen = toolEventDedupes.get(executionId);
+          if (lastSeen && now - lastSeen < TOOL_EVENT_DEDUPE_WINDOW_MS) {
+            return true;
+          }
+          toolEventDedupes.set(executionId, now);
+          // Best-effort cleanup to avoid unbounded growth.
+          for (const [id, seenAt] of toolEventDedupes.entries()) {
+            if (now - seenAt > TOOL_EVENT_DEDUPE_WINDOW_MS) {
+              toolEventDedupes.delete(id);
+            }
+          }
+          return false;
+        };
         session.globalSessionSubscriber = (
           eventSessionId: string,
           _agentId: string | undefined,
@@ -1137,6 +1182,7 @@ class VoiceWebSocketService {
         ) => {
           if (eventSessionId !== chatSessionId) return;
           const type = event.type as string;
+          const streamActive = Boolean(session.activeStreamId && session.streamSubscriber);
 
           // Handle paused_action_created from global events
           if (type === 'paused_action_created') {
@@ -1214,6 +1260,9 @@ class VoiceWebSocketService {
 
           // Handle text_delta - send as llm_chunk for dialog updates
           if (type === 'text_delta') {
+            if (streamActive) {
+              return;
+            }
             const delta = (event as { delta?: string }).delta;
             if (typeof delta === 'string' && delta.length > 0) {
               if (!globalLlmStarted) {
@@ -1234,6 +1283,11 @@ class VoiceWebSocketService {
             const toolReason = this.sanitizeToolReasonForVoice(
               args?.x_aglit_tool_reason as string | undefined
             );
+
+            if (isDuplicateToolEvent(typeof executionId === 'string' ? executionId : undefined)) {
+              voiceLog(`🗣️ [VoiceWS] Duplicate tool event skipped: ${executionId ?? toolName}`);
+              return;
+            }
 
             // Check if this is a speech tool - these have their own content, don't speak tool_reason
             const isAvatarSpeak = (() => {
@@ -1273,15 +1327,29 @@ class VoiceWebSocketService {
             const skipToolReason =
               isAvatarSpeak || isFinalizeMessage || isRequestUserInput || wasPendingApproval;
 
+            // Also skip tool reason if the LLM just output text explaining what it's doing
+            // This prevents redundant speech like "I'll check the markets" + "Opening a web page"
+            const recentTtsThreshold = 3000; // 3 seconds
+            const lastTtsTime = session.lastTtsQueuedAt ?? 0;
+            const timeSinceLastTts = Date.now() - lastTtsTime;
+            const skipDueToRecentTts = timeSinceLastTts < recentTtsThreshold;
+
             // Queue tool reason for tools that don't have their own speech content
             // Prefix with typing animation so avatar types while speaking the reason
-            if (toolReason && !skipToolReason && chatSessionId) {
+            if (toolReason && !skipToolReason && !skipDueToRecentTts && chatSessionId) {
               const toolReasonWithAnimation = `\${action:typing} ${toolReason}`;
               voiceLog(`🗣️ [VoiceWS] Queueing tool reason: "${toolReason}"`);
               void this.queueSpeech(chatSessionId, toolReasonWithAnimation);
+            } else if (toolReason && skipDueToRecentTts) {
+              voiceLog(
+                `🗣️ [VoiceWS] Skipping tool reason (LLM spoke ${timeSinceLastTts}ms ago): "${toolReason}"`
+              );
             }
 
             if (isAvatarSpeak) {
+              if (streamActive) {
+                return;
+              }
               const speakText = args?.text as string;
               voiceLog(
                 `🗣️ [VoiceWS] Global: Avatar speak detected: "${speakText.slice(0, 50)}..."`
@@ -1358,6 +1426,9 @@ class VoiceWebSocketService {
 
           // Handle message_start - signal LLM is starting to respond
           if (type === 'message_start') {
+            if (streamActive) {
+              return;
+            }
             if (!globalLlmStarted) {
               globalLlmStarted = true;
               this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
@@ -1367,6 +1438,9 @@ class VoiceWebSocketService {
 
           // Handle message_added - signal LLM response complete or reasoning text
           if (type === 'message_added') {
+            if (streamActive) {
+              return;
+            }
             const message = (event as { message?: { content?: string; isReasoning?: boolean } })
               .message;
             if (message?.content) {
@@ -2752,6 +2826,12 @@ class VoiceWebSocketService {
     session.ttsBuffer = '';
 
     this.sessions.delete(session.id);
+    if (session.connectionKey) {
+      const mapped = this.connectionKeyIndex.get(session.connectionKey);
+      if (mapped === session.id) {
+        this.connectionKeyIndex.delete(session.connectionKey);
+      }
+    }
     if (session.config.sessionId) {
       const mapped = this.chatSessionIndex.get(session.config.sessionId);
       if (mapped === session.id) {
@@ -2863,6 +2943,9 @@ class VoiceWebSocketService {
     }
 
     this.ensureTtsRouting(session, chatSessionId);
+
+    // Track when TTS was queued (used to skip redundant tool reasons)
+    session.lastTtsQueuedAt = Date.now();
 
     // Delegate to voiceTTSService - config is stored per session
     voiceLog(`🗣️ [VoiceWS] Queued speech: "${text.slice(0, 50)}..."`);
@@ -3210,6 +3293,8 @@ class VoiceWebSocketService {
       const streamId = `voice-${chatSessionId}-${Date.now()}`;
       const ws = session.ws;
       let llmStarted = false;
+      let llmCompleted = false;
+      let providerErrorHandled = false;
       // Track tool executions that have already had TTS queued to prevent duplicates
       const ttsQueuedForExecution = new Set<string>();
 
@@ -3331,6 +3416,7 @@ class VoiceWebSocketService {
               return;
             }
             this.sendJson(ws, { type: 'llm_end', text: message.content, timestamp: Date.now() });
+            llmCompleted = true;
             if (!session.ttsDisabled) {
               // NOTE: Only flush the remaining ttsBuffer (text after last sentence boundary).
               // Do NOT include message.content - that was already queued via text_delta chunks!
@@ -3348,13 +3434,57 @@ class VoiceWebSocketService {
           }
           return;
         }
-        if (type === 'provider_error') {
-          const payload = event as { message?: string; details?: { isUnexpectedCrash?: boolean } };
-          const isUnexpectedCrash = payload.details?.isUnexpectedCrash === true;
-          if (isUnexpectedCrash && payload.message && !session.ttsDisabled) {
-            voiceLog(`🛑 [VoiceWS] Provider crash; speaking fallback message`);
-            void this.queueSpeech(chatSessionId, payload.message);
+        if (
+          type === 'provider_error' ||
+          type === 'provider_quota_exceeded' ||
+          type === 'providerError'
+        ) {
+          if (providerErrorHandled) {
+            return;
           }
+          providerErrorHandled = true;
+          const payload = event as {
+            message?: string;
+            provider?: string;
+            details?: { isUnexpectedCrash?: boolean };
+          };
+          const isUnexpectedCrash = payload.details?.isUnexpectedCrash === true;
+          const providerLabel =
+            typeof payload.provider === 'string' && payload.provider.trim().length > 0
+              ? payload.provider.trim()
+              : 'Provider';
+          const fallbackText =
+            type === 'provider_quota_exceeded'
+              ? `${providerLabel} hit its usage limits. Try again later or switch providers.`
+              : `${providerLabel} encountered an error and stopped responding.`;
+          const displayMessage =
+            typeof payload.message === 'string' && payload.message.trim().length > 0
+              ? payload.message.trim()
+              : fallbackText;
+          const spokenMessage =
+            type === 'provider_quota_exceeded'
+              ? `${providerLabel} hit its usage limits. Try again or switch providers.`
+              : `${providerLabel} encountered an error. Please try again.`;
+
+          if (!llmStarted) {
+            llmStarted = true;
+            this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
+          }
+          if (!llmCompleted) {
+            this.sendJson(ws, { type: 'llm_end', text: displayMessage, timestamp: Date.now() });
+            llmCompleted = true;
+          }
+
+          session.ttsBuffer = '';
+          if (!session.ttsDisabled) {
+            if (isUnexpectedCrash) {
+              voiceLog(`🛑 [VoiceWS] Provider crash; speaking fallback message`);
+            } else {
+              voiceLog(`⚠️ [VoiceWS] Provider error; speaking fallback message`);
+            }
+            void this.queueSpeech(chatSessionId, spokenMessage);
+          }
+
           this.startConversationGracePeriod(session);
           return;
         }
@@ -4633,9 +4763,7 @@ class VoiceWebSocketService {
         }
         // Not an approval command - notify user there's a pending approval
         // Only speak the prompt if we haven't already done so
-        if (
-          this.shouldSpeakApprovalPrompt(session, session.lastPendingApprovalId || undefined)
-        ) {
+        if (this.shouldSpeakApprovalPrompt(session, session.lastPendingApprovalId || undefined)) {
           voiceConsoleLog(
             `ℹ️ [VoiceWS] Not an approval command, notifying user of pending approval`
           );

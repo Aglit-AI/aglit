@@ -76,7 +76,7 @@ Guidelines:
 - CRITICAL: For music generation, use Suno https://suno.com/ as it's currently the SOTA.
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
-- CRITICAL: Read agents.md, claude.md, gemini.md, qwen.md if the files exist for a directory and follow those (case insensitive)
+- CRITICAL: For coding tasks for projects, read agents.md, claude.md, gemini.md, qwen.md if the files exist for a directory and follow those (case insensitive)
 - CRITICAL: For browser interactions (clicking, typing, form filling), prefer p1_browser execute_javascript over p1_desktop click/type. JavaScript is faster and more reliable. Only use p1_desktop for non-browser apps.
 
 ## Screen Context & Viewing
@@ -344,7 +344,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Use @aglit-ai/sdk to call p1_terminal_session with action: "run" and reason, then wrap it as a reusable tool template.',
+      'Use @aglit-ai/sdk to call p1_terminal with action: "run" and reason, then wrap it as a reusable tool template.',
     tags: ['create', 'tool_builder', 'tool_builder_shell', 'help'],
   },
   {
@@ -374,7 +374,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Generate browser automation code using @aglit-ai/sdk examples: p1_browser_session with operation "navigate", then p1_browser_action with operation "execute_javascript" and a reason.',
+      'Generate browser automation code using @aglit-ai/sdk examples: p1_browser with action "navigate", then p1_browser with action "execute_javascript" and a reason.',
     tags: ['create', 'tool_builder', 'tool_builder_browser', 'help'],
   },
   {
@@ -401,7 +401,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Show how to drive macOS automations with @aglit-ai/sdk using p1_terminal_session with action: "run" for osascript commands and a clear reason.',
+      'Show how to drive macOS automations with @aglit-ai/sdk using p1_terminal with action: "run" for osascript commands and a clear reason.',
     tags: ['create', 'tool_builder', 'tool_builder_app', 'help'],
   },
   {

@@ -19,8 +19,12 @@ const isSkippableDirectory = (dirName: string): boolean =>
   dirName === 'mocks' ||
   dirName === 'fixtures';
 
+const isTestFile = (fileName: string): boolean =>
+  /(?:\.(?:e2e|unit|integration|standalone))?\.test\.ts$/.test(fileName) ||
+  fileName.endsWith('.spec.ts');
+
 const isToolSourceFile = (fileName: string): boolean =>
-  fileName.endsWith('.ts') && !fileName.endsWith('.d.ts');
+  fileName.endsWith('.ts') && !fileName.endsWith('.d.ts') && !isTestFile(fileName);
 
 const extractToolIdsFromSource = (sourceText: string): string[] => {
   const sourceFile = ts.createSourceFile(

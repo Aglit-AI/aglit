@@ -706,8 +706,11 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
                 new CustomEvent(`aglit-session-event-${sessionId}`, {
                   detail: {
                     type: 'avatar_action',
-                    action: 'speak_text',
-                    text: msg.text,
+                    payload: {
+                      action: 'speak_text',
+                      text: msg.text,
+                    },
+                    timestamp: msg.timestamp ?? Date.now(),
                   },
                 })
               );

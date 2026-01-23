@@ -263,6 +263,17 @@ export class CustomTool {
       return this.errorResult('x_aglit_tool_name is required for invoke action');
     }
 
+    // Get the tool's display name for better UI presentation
+    let toolDisplayName = toolName;
+    try {
+      const toolRecord = await this.localToolsProviderService.getCustomTool(toolName);
+      if (toolRecord?.tool?.name) {
+        toolDisplayName = toolRecord.tool.name;
+      }
+    } catch {
+      // Ignore errors, fall back to toolName
+    }
+
     try {
       console.log('[CustomTool] Calling localToolsProviderService.executeTool...');
       // Execute the custom tool through LocalToolsProviderService
@@ -314,7 +325,11 @@ export class CustomTool {
           },
         ],
         isError: result.isError,
-        _meta: result._meta,
+        _meta: {
+          ...result._meta,
+          displayName: toolDisplayName,
+          resolvedToolId: toolName,
+        },
       };
     } catch (error: any) {
       return {
@@ -334,6 +349,10 @@ export class CustomTool {
           },
         ],
         isError: true,
+        _meta: {
+          displayName: toolDisplayName,
+          resolvedToolId: toolName,
+        },
       };
     }
   }

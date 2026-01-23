@@ -1,11 +1,11 @@
 import {
-    CallToolResult,
-    getToolSchema,
-    ManualSetupConfig,
-    SetupContext,
-    SetupResult,
-    SetupStatus,
-    ToolExecutionOptions,
+  CallToolResult,
+  getToolSchema,
+  ManualSetupConfig,
+  SetupContext,
+  SetupResult,
+  SetupStatus,
+  ToolExecutionOptions,
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { AgentManagementService } from '../../../agent/agent-management-service';
@@ -15,9 +15,9 @@ import { BrowserService } from '../../../core/browser/browser-automation-service
 import { SessionManager } from '../../../core/session-manager';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import {
-    deriveProviderMetadata,
-    ProviderTool,
-    ToolExecutionContext,
+  deriveProviderMetadata,
+  ProviderTool,
+  ToolExecutionContext,
 } from '../../tool-provider-types';
 import { GlobalToolLock } from '../desktop/utils/app-focus-lock';
 import { BrowserActionTool } from './tools/browser-action';
@@ -225,16 +225,19 @@ export class BrowserProvider {
               })
               .catch(() => false)
           : false;
+      const isBrowserSessionTool = toolName === 'p1_browser' || toolName === 'p1_browser_session';
       const sessionOperation =
-        toolName === 'p1_browser_session' && typeof toolArgs.operation === 'string'
-          ? toolArgs.operation
-          : undefined;
+        isBrowserSessionTool && typeof toolArgs.action === 'string'
+          ? toolArgs.action
+          : isBrowserSessionTool && typeof toolArgs.operation === 'string'
+            ? toolArgs.operation
+            : undefined;
       const isSessionNavigationOperation =
         sessionOperation === 'navigate' ||
         sessionOperation === 'navigate_with_debugger' ||
         sessionOperation === 'navigate_with_network_logs';
       const desktopToolAllowsImplicitBrowserId =
-        toolName === 'p1_browser_session' && isSessionNavigationOperation;
+        isBrowserSessionTool && isSessionNavigationOperation;
 
       const trimmedInput =
         typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0
@@ -383,7 +386,7 @@ export class BrowserProvider {
         }
 
         // Register browser resource with profile service for tools that create/navigate browsers
-        const isNavigationTool = toolName === 'p1_browser_session' && isSessionNavigationOperation;
+        const isNavigationTool = isBrowserSessionTool && isSessionNavigationOperation;
         if (isNavigationTool && browserProfileId && resolvedSessionId) {
           const finalBrowserId =
             (result._meta as any)?.windowId ?? executionContext.windowId ?? resolvedBrowserId;

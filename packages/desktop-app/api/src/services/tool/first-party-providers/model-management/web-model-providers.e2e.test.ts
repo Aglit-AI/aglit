@@ -8,6 +8,7 @@
 
 import { spawn } from 'child_process';
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import type { Server as HttpServer } from 'http';
 import type { AddressInfo } from 'net';
@@ -43,15 +44,16 @@ const startMcpServer = async (
       mcpServerInstance.setRequestHandler(ListToolsRequestSchema, async () => ({
         tools: [
           {
-            name: 'p1_system_time',
-            description: 'Return the current time',
+            name: 'p1_system',
+            description: 'System wait action',
             inputSchema: {
               type: 'object',
               properties: {
                 action: { type: 'string' },
+                seconds: { type: 'number' },
                 x_aglit_tool_reason: { type: 'string' },
               },
-              required: ['x_aglit_tool_reason'],
+              required: ['action', 'x_aglit_tool_reason'],
             },
           },
         ],
@@ -67,6 +69,121 @@ const startMcpServer = async (
               text: JSON.stringify({ ok: true, tool: toolName }),
             },
           ],
+        };
+      });
+
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      await mcpServerInstance.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+      res.on('close', () => {
+        transport.close();
+        mcpServerInstance.close();
+      });
+    } catch (error) {
+      if (!res.headersSent) {
+        res.status(500).json({
+          jsonrpc: '2.0',
+          error: { code: -32603, message: String(error) },
+          id: null,
+        });
+      }
+    }
+  });
+
+  const server = await new Promise<HttpServer>((resolve, reject) => {
+    const httpServer = app.listen(0, () => resolve(httpServer));
+    httpServer.on('error', reject);
+  });
+
+  const port = (server.address() as AddressInfo).port;
+  return { server, url: `http://localhost:${port}/mcp` };
+};
+
+const startToolProxyMcpServer = async (params: {
+  harness: TestHarness;
+  agentId: string;
+}): Promise<{ server: HttpServer; url: string }> => {
+  const app = express();
+  app.use(express.json());
+
+  app.post('/mcp', async (req, res) => {
+    try {
+      const mcpServerInstance = new Server(
+        { name: 'web-model-spi-mcp-proxy', version: '1.0.0' },
+        { capabilities: { tools: {} } }
+      );
+
+      mcpServerInstance.setRequestHandler(ListToolsRequestSchema, async () => ({
+        tools: [
+          {
+            name: 'p1_system',
+            description: 'Run system actions (wait, finalize, etc).',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                action: { type: 'string' },
+                seconds: { type: 'number' },
+                x_aglit_tool_reason: { type: 'string' },
+              },
+              required: ['action', 'x_aglit_tool_reason'],
+            },
+          },
+        ],
+      }));
+
+      mcpServerInstance.setRequestHandler(CallToolRequestSchema, async request => {
+        const toolName = request.params?.name ?? 'unknown';
+        const args = (request.params?.arguments ?? {}) as Record<string, unknown>;
+
+        if (toolName === 'p1_system') {
+          const result = await params.harness.executeTool(
+            'p1_system',
+            args as any,
+            params.agentId,
+            { timeout: 120000 }
+          );
+          const text =
+            typeof result.response === 'string' && result.response.length > 0
+              ? result.response
+              : JSON.stringify(result.rawResult ?? result);
+          return {
+            content: [
+              {
+                type: 'text',
+                text,
+              },
+            ],
+            isError: !result.success,
+          };
+        }
+
+        if (toolName === 'p1_custom') {
+          const result = await params.harness.executeCustomTool('p1_custom', args, params.agentId, {
+            timeout: 120000,
+          });
+          const text =
+            typeof result.response === 'string' && result.response.length > 0
+              ? result.response
+              : JSON.stringify(result.rawResult ?? result);
+          return {
+            content: [
+              {
+                type: 'text',
+                text,
+              },
+            ],
+            isError: !result.success,
+          };
+        }
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ ok: false, error: `Unsupported tool ${toolName}` }),
+            },
+          ],
+          isError: true,
         };
       });
 
@@ -181,7 +298,9 @@ describe('Web Model Providers SPI', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let testAgentId = '';
+  let tsxAvailable = false;
   let mcpServer: HttpServer | null = null;
+  let mcpProxyServer: HttpServer | null = null;
   let mcpUrl = '';
   const toolCalls: string[] = [];
 
@@ -199,15 +318,20 @@ describe('Web Model Providers SPI', () => {
       return;
     }
 
-    const agent = await harness.createTestAgent({
-      id: 'web-model-provider-test-agent',
-      name: 'Web Model Provider Test Agent',
-      shortDescription: 'Test agent for web model provider SPI',
-      provider: 'claude',
-      toolIds: ['p1_model'],
-      systemPrompt: 'You are a test agent for model management tools.',
-    });
-    testAgentId = agent.id;
+    try {
+      const agent = await harness.createTestAgent({
+        id: 'web-model-provider-test-agent',
+        name: 'Web Model Provider Test Agent',
+        shortDescription: 'Test agent for web model provider SPI',
+        provider: 'claude',
+        toolIds: ['p1_model', 'p1_custom', 'custom_grok', 'p1_system', 'p1_browser', 'p1_desktop'],
+        systemPrompt: 'You are a test agent for model management tools.',
+      });
+      testAgentId = agent.id;
+    } catch (error: any) {
+      console.log(`⚠️ Failed to create test agent: ${error?.message ?? error}`);
+      return;
+    }
 
     const mcp = await startMcpServer(toolCalls);
     mcpServer = mcp.server;
@@ -215,6 +339,11 @@ describe('Web Model Providers SPI', () => {
 
     const projectRoot = process.cwd();
     const tsxCommand = getTsxCommand(projectRoot);
+    if (!fs.existsSync(tsxCommand)) {
+      console.log(`⚠️ tsx not found at ${tsxCommand} - skipping`);
+      return;
+    }
+    tsxAvailable = true;
     const providerScript = path.join(
       projectRoot,
       'packages',
@@ -227,8 +356,12 @@ describe('Web Model Providers SPI', () => {
       JSON.stringify({
         tool_calls: [
           {
-            name: 'p1_system_time',
-            arguments: { x_aglit_tool_reason: 'Web SPI test tool call' },
+            name: 'p1_system',
+            arguments: {
+              action: 'wait',
+              seconds: 1,
+              x_aglit_tool_reason: 'Web SPI test tool call',
+            },
           },
         ],
       }),
@@ -292,6 +425,10 @@ describe('Web Model Providers SPI', () => {
       await new Promise<void>(resolve => mcpServer?.close(() => resolve()));
     }
 
+    if (mcpProxyServer) {
+      await new Promise<void>(resolve => mcpProxyServer?.close(() => resolve()));
+    }
+
     if (harness) {
       await harness.cleanup();
     }
@@ -300,10 +437,14 @@ describe('Web Model Providers SPI', () => {
   it(
     'invokes provider and executes MCP tool calls',
     async () => {
-      if (!serverAvailable || !testAgentId) return;
+      if (!serverAvailable || !tsxAvailable || !testAgentId) return;
 
       const projectRoot = process.cwd();
       const tsxCommand = getTsxCommand(projectRoot);
+      if (!fs.existsSync(tsxCommand)) {
+        console.log(`⚠️ tsx not found at ${tsxCommand} - skipping`);
+        return;
+      }
       const providerScript = path.join(
         projectRoot,
         'packages',
@@ -316,8 +457,12 @@ describe('Web Model Providers SPI', () => {
         JSON.stringify({
           tool_calls: [
             {
-              name: 'p1_system_time',
-              arguments: { x_aglit_tool_reason: 'Web SPI test tool call' },
+              name: 'p1_system',
+              arguments: {
+                action: 'wait',
+                seconds: 1,
+                x_aglit_tool_reason: 'Web SPI test tool call',
+              },
             },
           ],
         }),
@@ -348,7 +493,7 @@ describe('Web Model Providers SPI', () => {
       });
 
       expect(result.thoughts.some(text => text.includes(expectedFinalText))).toBe(true);
-      expect(toolCalls).toContain('p1_system_time');
+      expect(toolCalls).toContain('p1_system');
     },
     TEST_TIMEOUT_MS
   );
@@ -358,10 +503,14 @@ describe('Web Model Providers SPI', () => {
   itReal(
     'invokes a live web model and executes real MCP tools',
     async () => {
-      if (!serverAvailable || !testAgentId) return;
+      if (!serverAvailable || !tsxAvailable || !testAgentId) return;
 
       const projectRoot = process.cwd();
       const tsxCommand = getTsxCommand(projectRoot);
+      if (!fs.existsSync(tsxCommand)) {
+        console.log(`⚠️ tsx not found at ${tsxCommand} - skipping`);
+        return;
+      }
       const providerScript = path.join(
         projectRoot,
         'packages',
@@ -371,18 +520,24 @@ describe('Web Model Providers SPI', () => {
       );
 
       const serverPort = process.env.SERVER_PORT || process.env.PORT || '49217';
-      const mcpUrl =
-        process.env.WEB_MODEL_MCP_URL ||
-        `http://localhost:${serverPort}/mcp/sse?agentId=${encodeURIComponent(testAgentId)}`;
+      let mcpUrl = process.env.WEB_MODEL_MCP_URL;
+      let mcpTransport = process.env.WEB_MODEL_MCP_TRANSPORT || 'sse';
+      if (!mcpUrl) {
+        const proxy = await startToolProxyMcpServer({ harness, agentId: testAgentId });
+        mcpProxyServer = proxy.server;
+        mcpUrl = proxy.url;
+        mcpTransport = 'streamable_http';
+      }
 
       const prompt =
         process.env.WEB_MODEL_PROMPT ||
         [
           'Respond only with JSON.',
-          'First call tool p1_system with action "time".',
+          'First call tool p1_system with action "wait" and seconds:1.',
           'Include x_aglit_tool_reason with a short phrase.',
           'Then respond with {"final":"Web model SPI test complete."}.',
         ].join(' ');
+      const browserProfileId = process.env.WEB_MODEL_BROWSER_PROFILE_ID;
 
       const request = {
         agentId: testAgentId,
@@ -390,8 +545,9 @@ describe('Web Model Providers SPI', () => {
         providerId,
         modelId,
         prompt,
+        ...(browserProfileId ? { browserProfileId } : {}),
         mcp: {
-          transport: 'sse',
+          transport: mcpTransport,
           url: mcpUrl,
         },
       };
@@ -402,6 +558,7 @@ describe('Web Model Providers SPI', () => {
         env: {
           WEB_MODEL_MAX_TURNS: '3',
           WEB_MODEL_RESPONSE_TIMEOUT_MS: '120000',
+          ...(browserProfileId ? { WEB_MODEL_BROWSER_PROFILE_ID: browserProfileId } : {}),
         },
         request,
         expectedFinalText,

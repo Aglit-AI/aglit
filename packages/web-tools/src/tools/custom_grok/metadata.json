@@ -1,10 +1,7 @@
 {
   "name": "Grok",
   "description": "Action-based automation for grok.com using Aglit browser + desktop tools.",
-  "categories": [
-    "Web",
-    "AI"
-  ],
+  "categories": ["Web", "AI"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_grok",
@@ -13,13 +10,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": [
-          "open",
-          "ask",
-          "search_conversations",
-          "new_chat",
-          "open_settings"
-        ],
+        "enum": ["open", "ask", "search_conversations", "new_chat", "open_settings"],
         "description": "Action to perform on Grok."
       },
       "prompt": {
@@ -38,14 +29,13 @@
         "type": "string",
         "description": "Reuse an existing browser window ID."
       },
+      "browserProfileId": {
+        "type": "string",
+        "description": "Managed browser profile ID to use for the session."
+      },
       "browserType": {
         "type": "string",
-        "enum": [
-          "chrome",
-          "safari",
-          "firefox",
-          "edge"
-        ],
+        "enum": ["chrome", "safari", "firefox", "edge"],
         "description": "Browser type override."
       },
       "displayNumber": {
@@ -63,9 +53,7 @@
         "description": "Include desktop view index metadata in output."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",

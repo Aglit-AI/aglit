@@ -13,6 +13,10 @@ import './overlay.css';
 // Ensure theme is applied on startup
 import { useThemeStore } from './stores/themeStore';
 
+if (typeof window !== 'undefined') {
+  (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'dialog-overlay';
+}
+
 // Initialize theme from store
 useThemeStore.getState();
 

@@ -30,7 +30,7 @@ describe('System test tools (p1_system_test_agent, p1_system_test_tool)', () => 
 
     const executorAgent = await harness.createTestAgent({
       name: 'System Test Tool Executor',
-      toolIds: ['p1_agent', 'p1_tool', 'p1_system_view_chat'],
+      toolIds: ['p1_agent', 'p1_tool', 'p1_chat'],
       systemPrompt: 'Executor agent for system test tools.',
     });
     executorAgentId = executorAgent.id;

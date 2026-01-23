@@ -268,6 +268,10 @@ const getSessionTokenDetails = (
 ): { token: string | null; source: 'header' | 'cookie' | null } => {
   const headerToken = getHeaderValue(req, HEADER_REMOTE_SESSION);
   if (headerToken) {
+    console.log(`🍪 [GetCookie] Using ${HEADER_REMOTE_SESSION} header`, {
+      path: req.path,
+      tokenPrefix: headerToken.slice(0, 8),
+    });
     return { token: headerToken, source: 'header' };
   }
 
@@ -426,6 +430,67 @@ const validateSessionForRequest = async (
       token: null,
       source: 'device',
     };
+  }
+
+  const signatureInfo = getSignatureInfo(req);
+  if (signatureInfo.signature && signatureInfo.nonce && signatureInfo.source) {
+    let signatureResult;
+    if (signatureInfo.source === 'header') {
+      signatureResult = await remoteSessionService.findSessionBySignature({
+        userEmail: remoteUserEmail,
+        nonce: signatureInfo.nonce,
+        signature: signatureInfo.signature,
+        source: 'header',
+        body: req.body ?? {},
+        userAgent,
+        ipAddress: clientIp,
+      });
+    } else {
+      if (!signatureInfo.timestamp) {
+        return {
+          session: null,
+          reason: 'invalid_timestamp',
+          token: null,
+          source: null,
+        };
+      }
+      const originalPath = req.originalUrl.split('?')[0];
+      signatureResult = await remoteSessionService.findSessionBySignature({
+        userEmail: remoteUserEmail,
+        nonce: signatureInfo.nonce,
+        signature: signatureInfo.signature,
+        source: 'query',
+        path: originalPath,
+        timestamp: signatureInfo.timestamp,
+        userAgent,
+        ipAddress: clientIp,
+      });
+    }
+
+    console.log(`🔐 [2FA] validateSessionForRequest: signature lookup`, {
+      hasSession: Boolean(signatureResult.session),
+      reason: signatureResult.reason ?? null,
+      source: signatureInfo.source,
+      path: signatureInfo.source === 'query' ? req.originalUrl.split('?')[0] : req.path,
+    });
+
+    if (signatureResult.session) {
+      return {
+        session: signatureResult.session,
+        reason: signatureResult.reason,
+        token: null,
+        source: 'device',
+      };
+    }
+
+    if (signatureResult.reason) {
+      return {
+        session: null,
+        reason: signatureResult.reason,
+        token: null,
+        source: null,
+      };
+    }
   }
 
   if (!token) {

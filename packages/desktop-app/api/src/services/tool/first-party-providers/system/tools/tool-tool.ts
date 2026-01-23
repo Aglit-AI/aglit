@@ -1219,8 +1219,8 @@ interface ToolResult<T = unknown> {
  * Invoke another Aglit tool using the SDK
  *
  * @example
- * const result = await invokeTool('p1_browser_session', {
- *   operation: 'navigate',
+ * const result = await invokeTool('p1_browser', {
+ *   action: 'navigate',
  *   url: 'https://example.com'
  * }, 'Opening page');
  */
@@ -1317,9 +1317,11 @@ async function execute(input: ToolInput): Promise<ToolOutput> {
   // =========================================================================
 
   // Example: Run a terminal command that echoes "hello world"
-  const result = await invokeTool<{ output?: string }>('p1_terminal_session', {
-    command: 'echo "hello world"',
-  }, 'Running hello world example');
+  const result = await invokeTool<{ output?: string }>(
+    'p1_terminal',
+    { action: 'query', command: 'echo "hello world"' },
+    'Running hello world example'
+  );
 
   if (!result.success) {
     return { success: false, error: result.error };
@@ -1559,9 +1561,11 @@ async function execute(input) {
   // =========================================================================
 
   // Example: Run a terminal command that echoes "hello world"
-  const result = await invokeTool('p1_terminal_session', {
-    command: 'echo "hello world"',
-  }, 'Running hello world example');
+  const result = await invokeTool(
+    'p1_terminal',
+    { action: 'query', command: 'echo "hello world"' },
+    'Running hello world example'
+  );
 
   if (!result.success) {
     return { success: false, error: result.error };

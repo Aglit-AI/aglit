@@ -3,7 +3,7 @@
  *
  * Run with dev server active:
  *   pnpm run dev  # In one terminal
- *   npx tsx packages/desktop-app/api/src/services/tool/first-party-providers/system/tools/execute-app-js-tool.standalone.test.ts
+ *   npx tsx packages/desktop-app/api/src/services/tool/first-party-providers/system/tools/execute-app-js-tool.standalone.ts
  */
 
 import { TestHarness } from '@aglit-ai/testing';

@@ -56,7 +56,7 @@ export class ListBrowsersTool extends BaseBrowserTool {
 
 Agent: ${agentId}
 
-No browser sessions are currently open. Use \`p1_browser_session\` with \`operation: "navigate"\` to create a new browser session.`,
+No browser sessions are currently open. Use \`p1_browser\` with \`action: "navigate"\` to create a new browser session.`,
             },
           ],
           isError: false,
@@ -104,7 +104,7 @@ ${browsersList}
 
 **Next Steps**:
 - Use any browser tool with the \`windowId\` parameter to target a specific browser
-- Example: \`p1_browser_session\` with \`operation: "navigate"\` and \`windowId: "${browsers[0].windowId}"\``,
+- Example: \`p1_browser\` with \`action: "navigate"\` and \`windowId: "${browsers[0].windowId}"\``,
           },
         ],
         isError: false,

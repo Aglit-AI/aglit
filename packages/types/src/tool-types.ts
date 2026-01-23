@@ -59,7 +59,7 @@ export interface ToolResultMeta {
   executionId?: string;
   /** Human-readable display name for the tool */
   displayName?: string;
-  /** Tool identifier (e.g., p1_browser_session) */
+  /** Tool identifier (e.g., p1_browser) */
   toolId?: string;
   /** Tool name (legacy, prefer toolId) */
   toolName?: string;
@@ -325,7 +325,7 @@ export const TOOL_CATEGORY_ICONS: Record<string, string> = {
  * Derive a tool category icon from the tool name/ID.
  * Returns null if no matching category is found.
  *
- * @param toolName - The tool name or ID (e.g., "p1_browser_session", "mcp__server__tool")
+ * @param toolName - The tool name or ID (e.g., "p1_browser", "mcp__server__tool")
  * @returns Base64 data URI for the icon, or null if no match
  */
 export function deriveToolIcon(toolName?: string | null): string | null {
@@ -380,11 +380,7 @@ export function deriveToolIcon(toolName?: string | null): string | null {
   }
 
   // System tools (including p1_todo, p1_wait)
-  if (
-    normalized.startsWith('p1_system_') ||
-    normalized === 'p1_todo' ||
-    normalized === 'p1_wait'
-  ) {
+  if (normalized.startsWith('p1_system_') || normalized === 'p1_todo' || normalized === 'p1_wait') {
     return TOOL_ICON_SYSTEM;
   }
 
@@ -474,7 +470,7 @@ export interface ToolEventExecutionContext {
   id: string;
   /** Current execution status */
   status: ToolEventExecutionStatus;
-  /** Canonical tool identifier (e.g., p1_browser_session) */
+  /** Canonical tool identifier (e.g., p1_browser) */
   resolvedToolId?: string;
   /** Tool source (mcp, first-party, etc.) */
   source?: string;

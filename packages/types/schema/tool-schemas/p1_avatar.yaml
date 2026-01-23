@@ -77,6 +77,24 @@ p1_avatar:
       text:
         type: string
         description: "Text for avatar to speak via."
+      language:
+        type: string
+        description: "Language code for TTS (defaults to en)."
+      voice:
+        type: string
+        description: "Optional voice ID override."
+      speed:
+        type: number
+        description: "Optional speech speed multiplier."
+      use_cached:
+        type: boolean
+        description: "Reuse cached audio if available."
+      force_file:
+        type: boolean
+        description: "Force file-based TTS output."
+      output_path:
+        type: string
+        description: "Optional output path for generated audio."
       suggestions:
         type: array
         maxItems: 3

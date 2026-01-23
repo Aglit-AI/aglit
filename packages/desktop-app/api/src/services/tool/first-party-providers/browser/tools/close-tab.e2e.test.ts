@@ -18,6 +18,7 @@ const TEST_TOOL_IDS = ['p1_browser', 'p1_browser'] as const;
 
 const TEST_AGENT_ID = 'test-browser-close';
 const TEST_TIMEOUT_MS = 60000;
+const TOOL_TIMEOUT_MS = 20000;
 
 function generateSessionId(): string {
   return `close-browser-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -27,6 +28,24 @@ describe('Browser Close Tab Tool (p1_browser close_tab) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
+
+  const executeBrowserTool = async (
+    sessionId: string,
+    args: { action: string; [key: string]: any }
+  ) => {
+    if (!agentId) {
+      return null;
+    }
+    const result = await harness.executeTool('p1_browser', args, agentId, {
+      sessionId,
+      timeout: TOOL_TIMEOUT_MS,
+    });
+    if (!result.success) {
+      console.log(`   ⚠️ Browser tool failed (${args.action}): ${result.error || result.response}`);
+      return null;
+    }
+    return result;
+  };
 
   beforeAll(async () => {
     jest.setTimeout(TEST_TIMEOUT_MS);
@@ -66,17 +85,12 @@ describe('Browser Close Tab Tool (p1_browser close_tab) E2E', () => {
 
       // Navigate to create browser session
       console.log('   Navigating to example.com...');
-      const navigateResult = await harness.executeTool(
-        'p1_browser',
-        {
-          action: 'navigate',
-          url: 'https://example.com',
-        },
-        agentId,
-        { sessionId }
-      );
+      const navigateResult = await executeBrowserTool(sessionId, {
+        action: 'navigate',
+        url: 'https://example.com',
+      });
 
-      if (!navigateResult.success) {
+      if (!navigateResult) {
         console.log('   ⚠️ Navigation failed, skipping');
         return;
       }
@@ -88,18 +102,17 @@ describe('Browser Close Tab Tool (p1_browser close_tab) E2E', () => {
 
       // Close tab
       console.log('   Closing tab 0...');
-      const closeResult = await harness.executeTool(
-        'p1_browser',
-        {
-          action: 'close_tab',
-          windowId,
-          tabIndex: 0,
-        },
-        agentId,
-        { sessionId }
-      );
+      const closeResult = await executeBrowserTool(sessionId, {
+        action: 'close_tab',
+        windowId,
+        tabIndex: 0,
+      });
 
-      console.log(`   Close result: ${closeResult.success ? 'success' : closeResult.error}`);
+      if (!closeResult) {
+        console.log('   ⚠️ Close tab failed, skipping');
+        return;
+      }
+
       console.log('   ✅ Browser close tab executed');
     },
     TEST_TIMEOUT_MS
@@ -114,38 +127,44 @@ describe('Browser Close Tab Tool (p1_browser close_tab) E2E', () => {
 
       // Navigate first page
       console.log('   Opening first tab...');
-      const nav1 = await harness.executeTool(
-        'p1_browser',
-        { action: 'navigate', url: 'https://example.com' },
-        agentId,
-        { sessionId }
-      );
+      const nav1 = await executeBrowserTool(sessionId, {
+        action: 'navigate',
+        url: 'https://example.com',
+      });
 
-      if (!nav1.success) return;
+      if (!nav1) {
+        console.log('   ⚠️ First tab navigation failed, skipping');
+        return;
+      }
       const windowId = harness.extractWindowId(nav1);
+      if (!windowId) {
+        console.log('   ⚠️ Missing windowId, skipping');
+        return;
+      }
 
       // Open second tab
       console.log('   Opening second tab...');
-      await harness.executeTool(
-        'p1_browser',
-        {
-          action: 'open_tab',
-          windowId,
-          url: 'https://example.org',
-        },
-        agentId,
-        { sessionId }
-      );
+      const openResult = await executeBrowserTool(sessionId, {
+        action: 'open_tab',
+        windowId,
+        url: 'https://example.org',
+      });
+      if (!openResult) {
+        console.log('   ⚠️ Second tab failed to open, skipping');
+        return;
+      }
 
       await sleep(1000);
 
       // List tabs
-      const listResult = await harness.executeTool(
-        'p1_browser',
-        { action: 'list_tabs', windowId },
-        agentId,
-        { sessionId }
-      );
+      const listResult = await executeBrowserTool(sessionId, {
+        action: 'list_tabs',
+        windowId,
+      });
+      if (!listResult) {
+        console.log('   ⚠️ Failed to list tabs, skipping');
+        return;
+      }
 
       const tabs = listResult.rawResult?._meta?.tabs ?? [];
       console.log(`   Found ${tabs.length} tabs`);
@@ -153,33 +172,26 @@ describe('Browser Close Tab Tool (p1_browser close_tab) E2E', () => {
       // Close second tab (index 1)
       if (tabs.length >= 2) {
         console.log('   Closing second tab...');
-        const closeResult = await harness.executeTool(
-          'p1_browser',
-          {
-            action: 'close_tab',
-            windowId,
-            tabIndex: 1,
-          },
-          agentId,
-          { sessionId }
-        );
-
+        const closeResult = await executeBrowserTool(sessionId, {
+          action: 'close_tab',
+          windowId,
+          tabIndex: 1,
+        });
+        if (!closeResult) {
+          console.log('   ⚠️ Close tab failed, skipping');
+          return;
+        }
         expect(closeResult.success).toBe(true);
         console.log('   ✅ Second tab closed');
       }
 
       // Close first tab
       console.log('   Closing remaining tab...');
-      await harness.executeTool(
-        'p1_browser',
-        {
-          action: 'close_tab',
-          windowId,
-          tabIndex: 0,
-        },
-        agentId,
-        { sessionId }
-      );
+      await executeBrowserTool(sessionId, {
+        action: 'close_tab',
+        windowId,
+        tabIndex: 0,
+      });
     },
     TEST_TIMEOUT_MS
   );
@@ -192,17 +204,15 @@ describe('Browser Close Tab Tool (p1_browser close_tab) E2E', () => {
       const sessionId = generateSessionId();
 
       // Create browser session
-      const navResult = await harness.executeTool(
-        'p1_browser',
-        {
-          action: 'navigate',
-          url: 'https://example.com',
-        },
-        agentId,
-        { sessionId }
-      );
+      const navResult = await executeBrowserTool(sessionId, {
+        action: 'navigate',
+        url: 'https://example.com',
+      });
 
-      if (!navResult.success) return;
+      if (!navResult) {
+        console.log('   ⚠️ Navigation failed, skipping');
+        return;
+      }
 
       await sleep(1000);
 

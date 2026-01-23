@@ -135,7 +135,7 @@ import {
 } from '@aglit-ai/types';
 
 // Example
-const schema = getToolSchema('p1_terminal_session');
+const schema = getToolSchema('p1_terminal');
 console.log(schema.displayName);  // "Open Terminal"
 console.log(schema.inputSchema);  // { type: 'object', properties: {...} }
 console.log(schema.outputSchema); // { type: 'object', properties: {...} }

@@ -46,14 +46,6 @@ node simple-mcp-server.js
   pnpm run test --workspace=@aglit-ai/desktop-app -- --runTestsByPath tests/ipc/tools-provider.test.ts tests/ipc/agent-management.test.ts
   ```
 
-- **Electron Playwright scenario (debuggable)**  
-  ```
-  npx playwright test tests/e2e/software-engineer-yahoo.spec.ts \
-    --config=packages/desktop-app/playwright.config.ts \
-    --project=electron
-  ```
-  Set `PWDEBUG=1` to pause with the Playwright Inspector while driving the Yahoo flow.
-
 - **Automation toolchain**
   Use the first-party browser and desktop tools to steer the packaged desktop app:
   1. `p1_desktop_app` – launch and focus desktop applications.

@@ -94,6 +94,14 @@ const resolveEndpoint = (ipcDir: string): { transport: IpcTransport; endpoint: s
   return { transport: 'unix', endpoint: path.join(ipcDir, 'sdk.sock') };
 };
 
+const shouldRotateTokenOnStart = (): boolean => {
+  const raw = process.env.AGLIT_SDK_ROTATE_TOKEN_ON_START?.trim().toLowerCase();
+  if (!raw) {
+    return process.env.NODE_ENV !== 'production';
+  }
+  return raw === '1' || raw === 'true' || raw === 'yes';
+};
+
 const loadConfig = (configPath: string): LocalSdkIpcConfig | null => {
   try {
     if (!fs.existsSync(configPath)) {
@@ -188,7 +196,7 @@ const buildClientConfig = (
   updatedAt: base.updatedAt,
 });
 
-const loadOrCreateConfig = (): LocalSdkIpcConfig => {
+const loadOrCreateConfig = (options: { forceNewToken?: boolean } = {}): LocalSdkIpcConfig => {
   const ipcDir = resolveIpcDir();
   ensureIpcDir(ipcDir);
   const configPath = resolveConfigPath();
@@ -197,6 +205,7 @@ const loadOrCreateConfig = (): LocalSdkIpcConfig => {
   const xpcServiceName = resolveXpcServiceName();
   const existing = loadConfig(configPath);
   const now = new Date().toISOString();
+  const forceNewToken = options.forceNewToken === true;
   let helperPath: string | undefined;
   try {
     helperPath = PathManager.getSdkIpcHelperPath();
@@ -204,14 +213,16 @@ const loadOrCreateConfig = (): LocalSdkIpcConfig => {
     console.warn('⚠️ [LocalSDK] Failed to resolve SDK IPC helper path:', error);
   }
 
-  if (existing && !isXpcOnly()) {
+  if (existing && !isXpcOnly() && !forceNewToken) {
     if (existing.transport === 'xpc') {
       const { transport, endpoint } = resolveEndpoint(ipcDir);
+      const token = crypto.randomBytes(32).toString('hex');
+      writeToken(tokenPath, token);
       const updated: LocalSdkIpcConfig = {
         version: IPC_VERSION,
         transport,
         endpoint,
-        token: crypto.randomBytes(32).toString('hex'),
+        token,
         helperPath,
         createdAt: existing.createdAt || now,
         updatedAt: now,
@@ -232,7 +243,7 @@ const loadOrCreateConfig = (): LocalSdkIpcConfig => {
   }
 
   const { transport, endpoint } = resolveEndpoint(ipcDir);
-  const existingToken = loadToken(tokenPath);
+  const existingToken = forceNewToken ? null : loadToken(tokenPath);
   const token = existingToken || crypto.randomBytes(32).toString('hex');
   if (!existingToken) {
     writeToken(tokenPath, token);
@@ -244,7 +255,7 @@ const loadOrCreateConfig = (): LocalSdkIpcConfig => {
     token,
     helperPath,
     xpcEndpointPath: isXpcOnly() ? xpcEndpointPath : undefined,
-    createdAt: now,
+    createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
 
@@ -282,7 +293,7 @@ export function startLocalSdkServer(): LocalSdkServerHandle | null {
     return null;
   }
 
-  const config = loadOrCreateConfig();
+  const config = loadOrCreateConfig({ forceNewToken: shouldRotateTokenOnStart() });
   ensureConfigOnDisk(config);
   if (!config.endpoint || !config.token) {
     throw new Error('Local SDK IPC config missing endpoint or token.');

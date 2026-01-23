@@ -25,6 +25,11 @@ import path from 'path';
 import type { ToolResultWithMeta } from '@aglit-ai/sdk';
 import type { TypedToolId, ToolInput } from '@aglit-ai/types';
 
+const DEFAULT_HEALTH_CHECK_TIMEOUT_MS = 2000;
+const DEFAULT_SERVER_ATTEMPTS = 3;
+const DEFAULT_SERVER_DELAY_MS = 1000;
+const STRICT_SERVER_ENV = 'AGLIT_E2E_STRICT_SERVER';
+
 const nodeRequire =
   typeof (globalThis as { require?: NodeRequire }).require === 'function'
     ? (globalThis as { require: NodeRequire }).require
@@ -85,14 +90,19 @@ export interface ExecuteToolOptions {
   /**
    * Session ID for the tool execution.
    * Defaults to 'hidden' which prevents the session from appearing in recent conversations.
+   * Pass null to omit the session ID and let tools create a new session.
    */
-  sessionId?: string;
+  sessionId?: string | null;
   timeout?: number;
   /**
    * Custom reason for the tool execution (for auditing/debugging).
    * Defaults to 'Test: ${toolName}'.
    */
   reason?: string;
+  /**
+   * Track the session ID for cleanup. Defaults to true.
+   */
+  trackSession?: boolean;
 }
 
 export interface SynthesizeSpeechOptions {
@@ -103,6 +113,8 @@ export interface SynthesizeSpeechOptions {
   outputPath?: string;
   agentId?: string;
   sessionId?: string;
+  /** When true, force file-based TTS output (avoids streaming). Defaults to true. */
+  forceFile?: boolean;
 }
 
 export interface SynthesizeSpeechResult {
@@ -159,28 +171,120 @@ export interface DeleteChatResponse {
 }
 
 export class TestHarness {
+  private static activeHarnesses: Set<TestHarness> = new Set();
+  private static autoCleanupRegistered = false;
+  private static exitHookRegistered = false;
+  private static exitInProgress = false;
+  private static originalProcessExit: typeof process.exit | null = null;
   private serverUrl: string;
   private createdAgents: string[] = [];
   private createdCustomTools: Array<{ toolId: string; version?: number }> = [];
+  private trackedSessionIds: Set<string> = new Set();
+  private cleanupStarted = false;
 
   constructor(options: { port?: number | string } = {}) {
     const port = options.port || process.env.SERVER_PORT || process.env.PORT || '49217';
     this.serverUrl = `http://localhost:${port}`;
+
+    TestHarness.activeHarnesses.add(this);
+    TestHarness.registerExitHooks();
+    if (!TestHarness.autoCleanupRegistered) {
+      TestHarness.autoCleanupRegistered = true;
+      process.once('beforeExit', () => {
+        void TestHarness.runAutoCleanup();
+      });
+    }
   }
 
   get baseUrl(): string {
     return this.serverUrl;
   }
 
+  private static registerExitHooks(): void {
+    if (TestHarness.exitHookRegistered) {
+      return;
+    }
+    TestHarness.exitHookRegistered = true;
+
+    const originalExit = process.exit.bind(process);
+    TestHarness.originalProcessExit = originalExit;
+
+    const scheduleCleanupAndExit = (exitCode: number): void => {
+      if (TestHarness.exitInProgress) {
+        originalExit(exitCode);
+        return;
+      }
+      TestHarness.exitInProgress = true;
+
+      const timeoutMs = TestHarness.getExitCleanupTimeoutMs();
+      const timeout = setTimeout(() => originalExit(exitCode), timeoutMs);
+
+      void TestHarness.runAutoCleanup().finally(() => {
+        clearTimeout(timeout);
+        originalExit(exitCode);
+      });
+    };
+
+    // Ensure cleanup runs even when tests call process.exit directly.
+    process.exit = ((code?: number) => {
+      const normalizedCode =
+        typeof code === 'number'
+          ? code
+          : typeof process.exitCode === 'number'
+            ? process.exitCode
+            : 0;
+      scheduleCleanupAndExit(normalizedCode);
+      return undefined as never;
+    }) as typeof process.exit;
+
+    const handleSignal = (signal: NodeJS.Signals): void => {
+      const exitCode = signal === 'SIGINT' ? 130 : 1;
+      scheduleCleanupAndExit(exitCode);
+    };
+
+    process.once('SIGINT', handleSignal);
+    process.once('SIGTERM', handleSignal);
+  }
+
+  private static getExitCleanupTimeoutMs(): number {
+    const raw = process.env.AGLIT_TEST_CLEANUP_TIMEOUT_MS;
+    if (!raw) {
+      return 5000;
+    }
+    const parsed = Number(raw);
+    if (!Number.isNaN(parsed) && Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+    return 5000;
+  }
+
+  private static async runAutoCleanup(): Promise<void> {
+    const harnesses = Array.from(TestHarness.activeHarnesses);
+    if (harnesses.length === 0) {
+      return;
+    }
+    await Promise.allSettled(harnesses.map(harness => harness.cleanup()));
+  }
+
   /**
-   * Check if the server is available and throw if not.
+   * Check if the server is available and optionally throw if not.
    */
-  async ensureServerAvailable(): Promise<boolean> {
+  async ensureServerAvailable(
+    options: {
+      throwOnFailure?: boolean;
+      timeoutMs?: number;
+      attempts?: number;
+      delayMs?: number;
+    } = {}
+  ): Promise<boolean> {
+    const throwOnFailure = options.throwOnFailure ?? process.env[STRICT_SERVER_ENV] === 'true';
+    const timeoutMs = options.timeoutMs ?? DEFAULT_HEALTH_CHECK_TIMEOUT_MS;
+    const maxAttempts = options.attempts ?? DEFAULT_SERVER_ATTEMPTS;
+    const delayMs = options.delayMs ?? DEFAULT_SERVER_DELAY_MS;
+
     console.log(`Checking server at ${this.serverUrl}...`);
-    const maxAttempts = 5;
-    const delayMs = 1000;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      const available = await this.checkServerHealth();
+      const available = await this.checkServerHealth(timeoutMs);
       if (available) {
         return true;
       }
@@ -188,20 +292,35 @@ export class TestHarness {
         await new Promise(resolve => setTimeout(resolve, delayMs));
       }
     }
-    throw new Error(`Server not available at ${this.serverUrl}. Start with: pnpm run dev`);
+    if (throwOnFailure) {
+      throw new Error(`Server not available at ${this.serverUrl}. Start with: pnpm run dev`);
+    }
+    return false;
   }
 
   /**
    * Check server health without throwing.
    */
-  async checkServerHealth(): Promise<boolean> {
+  async checkServerHealth(timeoutMs = DEFAULT_HEALTH_CHECK_TIMEOUT_MS): Promise<boolean> {
+    const fetchWithTimeout = async (url: string): Promise<Response | null> => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { method: 'GET', signal: controller.signal });
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    };
+
     try {
-      const response = await fetch(`${this.serverUrl}/system/health`, { method: 'GET' });
-      if (response.ok) {
+      const response = await fetchWithTimeout(`${this.serverUrl}/system/health`);
+      if (response?.ok) {
         return true;
       }
-      const legacy = await fetch(`${this.serverUrl}/health`, { method: 'GET' });
-      return legacy.ok;
+      const legacy = await fetchWithTimeout(`${this.serverUrl}/health`);
+      return legacy?.ok ?? false;
     } catch {
       return false;
     }
@@ -303,6 +422,32 @@ export class TestHarness {
    * Clean up all agents created during the test.
    */
   async cleanup(): Promise<void> {
+    if (this.cleanupStarted) {
+      return;
+    }
+    this.cleanupStarted = true;
+
+    const sessionIds = Array.from(this.trackedSessionIds);
+    this.trackedSessionIds.clear();
+
+    const serverHealthy = await this.checkServerHealth().catch(() => false);
+    if (!serverHealthy) {
+      this.createdAgents = [];
+      this.createdCustomTools = [];
+      TestHarness.activeHarnesses.delete(this);
+      return;
+    }
+
+    for (const sessionId of sessionIds) {
+      try {
+        await this.deleteBrowserSessionResources(sessionId);
+        await this.deleteDesktopSessionResources(sessionId);
+        await this.deleteTerminalSessionResources(sessionId);
+      } catch {
+        // Swallow cleanup errors to avoid masking test failures.
+      }
+    }
+
     for (const agentId of this.createdAgents) {
       await this.deleteAgent(agentId);
     }
@@ -312,6 +457,8 @@ export class TestHarness {
       await this.deleteCustomTool(tool.toolId, tool.version);
     }
     this.createdCustomTools = [];
+
+    TestHarness.activeHarnesses.delete(this);
   }
 
   /**
@@ -365,42 +512,114 @@ export class TestHarness {
   }
 
   async deleteBrowserSessionResources(sessionId: string): Promise<any> {
-    return await this.deleteSessionResources(
-      `/browser-profiles/sessions/${encodeURIComponent(sessionId)}/resources`
-    );
+    return await this.closeProfileResources('browser', sessionId);
   }
 
   async deleteDesktopSessionResources(sessionId: string): Promise<any> {
-    return await this.deleteSessionResources(
-      `/desktop-app-profiles/sessions/${encodeURIComponent(sessionId)}/resources`
-    );
+    return await this.closeProfileResources('desktop', sessionId);
   }
 
   async deleteTerminalSessionResources(sessionId: string): Promise<any> {
-    return await this.deleteSessionResources(
-      `/terminal-profiles/sessions/${encodeURIComponent(sessionId)}/resources`
-    );
+    return await this.closeProfileResources('terminal', sessionId);
   }
 
-  private async deleteSessionResources(pathname: string): Promise<any> {
-    try {
-      const response = await fetch(`${this.serverUrl}${pathname}`, { method: 'DELETE' });
-      if (!response.ok) {
-        // 404 is acceptable for cleanup - resource may not exist
-        if (response.status === 404) {
-          return { success: true, message: 'Resource not found (already cleaned up)' };
-        }
-        const text = await response.text();
-        throw new Error(`Failed to delete session resources: HTTP ${response.status}: ${text}`);
+  private async closeProfileResources(
+    profile: 'browser' | 'terminal' | 'desktop',
+    sessionId: string
+  ): Promise<any> {
+    const listResult = await this.executeTool(
+      'p1_profile',
+      { profile, action: 'list' },
+      'root-agent',
+      {
+        timeout: 30000,
+        reason: `Test: List ${profile} profiles for cleanup`,
+        trackSession: false,
       }
-      return await response.json();
-    } catch (error: any) {
-      // Swallow errors during cleanup - resource may not exist
-      if (error.message?.includes('404') || error.message?.includes('not found')) {
-        return { success: true, message: 'Resource not found (already cleaned up)' };
-      }
-      throw error;
+    );
+
+    if (!listResult.success) {
+      return {
+        success: false,
+        action: 'close_resources',
+        closedCount: 0,
+        closedResources: [],
+        failedResources: [
+          {
+            resourceId: 'list',
+            error: listResult.error || listResult.response || 'Failed to list profiles',
+          },
+        ],
+      };
     }
+
+    const listData = this.getToolResultData(listResult);
+    const profiles = Array.isArray(listData?.profiles) ? listData.profiles : [];
+
+    if (profiles.length === 0) {
+      return {
+        success: true,
+        action: 'close_resources',
+        closedCount: 0,
+        closedResources: [],
+        failedResources: [],
+      };
+    }
+
+    const closedResources: string[] = [];
+    const failedResources: Array<{ resourceId: string; error: string; profileId?: string }> = [];
+
+    for (const profileEntry of profiles) {
+      const profileId = profileEntry?.id;
+      if (!profileId) {
+        continue;
+      }
+
+      const closeResult = await this.executeTool(
+        'p1_profile',
+        {
+          profile,
+          action: 'close_resources',
+          args: { profileId, sessionId },
+        },
+        'root-agent',
+        {
+          timeout: 30000,
+          reason: `Test: Close ${profile} resources for ${sessionId}`,
+          trackSession: false,
+        }
+      );
+
+      if (!closeResult.success) {
+        failedResources.push({
+          resourceId: profileId,
+          profileId,
+          error: closeResult.error || closeResult.response || 'Failed to close resources',
+        });
+        continue;
+      }
+
+      const closeData = this.getToolResultData(closeResult);
+      const closed = Array.isArray(closeData?.closedResources) ? closeData.closedResources : [];
+      const failed = Array.isArray(closeData?.failedResources) ? closeData.failedResources : [];
+
+      closedResources.push(...closed.map((id: any) => String(id)));
+      failedResources.push(
+        ...failed.map((entry: any) => ({
+          resourceId: String(entry?.resourceId ?? profileId),
+          error: String(entry?.error ?? 'Unknown error'),
+          profileId,
+        }))
+      );
+    }
+
+    return {
+      success: failedResources.length === 0,
+      action: 'close_resources',
+      closedCount: closedResources.length,
+      closedResources,
+      failedResources,
+    };
   }
 
   /**
@@ -561,8 +780,15 @@ export class TestHarness {
     // Use 'hidden' session ID by default to prevent test tool calls from cluttering
     // the recent conversations list. Tests that need persistent sessions should
     // explicitly provide a sessionId.
-    const sessionId = options?.sessionId ?? 'hidden';
+    const sessionIdOption = options?.sessionId;
+    const sessionId = sessionIdOption === undefined ? 'hidden' : (sessionIdOption ?? undefined);
+    const shouldIncludeSessionId = sessionIdOption !== null;
     const timeout = options?.timeout ?? 60000;
+    const shouldTrackSession = options?.trackSession !== false;
+
+    if (shouldTrackSession && sessionId) {
+      this.trackSessionId(sessionId);
+    }
 
     let timeoutId: NodeJS.Timeout | undefined;
 
@@ -586,7 +812,7 @@ export class TestHarness {
             name: toolName,
             arguments: argsWithReason,
           },
-          _meta: { sessionId },
+          ...(shouldIncludeSessionId && sessionId ? { _meta: { sessionId } } : {}),
         },
       });
 
@@ -626,7 +852,12 @@ export class TestHarness {
 
       const isError = toolResult?.isError === true;
       const returnedSessionId: string | undefined =
-        (toolResult?._meta?.sessionId as string | undefined) ?? sessionId;
+        (toolResult?._meta?.sessionId as string | undefined) ??
+        (shouldIncludeSessionId ? sessionId : undefined);
+
+      if (shouldTrackSession && returnedSessionId) {
+        this.trackSessionId(returnedSessionId);
+      }
 
       return {
         success: !isError,
@@ -654,12 +885,15 @@ export class TestHarness {
         os.tmpdir(),
         `voice-shortcut-${Date.now()}-${Math.random().toString(16).slice(2)}.wav`
       );
+    const forceFile = options.forceFile !== false;
 
     const result = await this.executeTool(
       'p1_avatar',
       {
         action: 'speak',
         text: options.text,
+        output_path: outputPath,
+        force_file: forceFile,
         ...(options.voice ? { voice: options.voice } : {}),
         ...(options.speed !== undefined ? { speed: options.speed } : {}),
         ...(options.language ? { language: options.language } : {}),
@@ -685,6 +919,19 @@ export class TestHarness {
    * For first-party tools, use executeTool() to get compile-time validation.
    */
   async executeCustomTool(
+    toolName: string,
+    args: Record<string, unknown>,
+    agentId: string,
+    options?: ExecuteToolOptions
+  ): Promise<ToolExecutionResult> {
+    return this.executeToolUntyped(toolName, args, agentId, options);
+  }
+
+  /**
+   * Execute a tool without type checking.
+   * Useful for negative tests or tools without schemas.
+   */
+  async executeToolUntyped(
     toolName: string,
     args: Record<string, unknown>,
     agentId: string,
@@ -750,5 +997,28 @@ export class TestHarness {
     } catch {
       return null;
     }
+  }
+
+  private trackSessionId(sessionId?: string): void {
+    if (!sessionId || typeof sessionId !== 'string') {
+      return;
+    }
+    const trimmed = sessionId.trim();
+    if (!trimmed) {
+      return;
+    }
+    this.trackedSessionIds.add(trimmed);
+  }
+
+  private getToolResultData(result: ToolExecutionResult): any {
+    const metaResult = result.rawResult?._meta?.result;
+    if (metaResult !== undefined) {
+      return metaResult;
+    }
+    const parsed = this.parseStructuredResponse(result.response);
+    if (parsed !== null) {
+      return parsed;
+    }
+    return result.rawResult ?? null;
   }
 }

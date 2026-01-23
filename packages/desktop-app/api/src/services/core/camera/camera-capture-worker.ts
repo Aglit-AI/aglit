@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
+import * as path from 'path';
 import * as readline from 'readline';
 
 import { PathManager } from '../../../utils/path-manager';
@@ -66,9 +67,20 @@ export class CameraCaptureWorker {
   private pending = new Map<string, PendingRequest>();
   private startPromise: Promise<void> | null = null;
   private frameHandler: ((event: CameraFrameEvent) => void) | null = null;
+  private helperLogStream: fs.WriteStream | null = null;
 
   setFrameHandler(handler: ((event: CameraFrameEvent) => void) | null): void {
     this.frameHandler = handler;
+  }
+
+  private createHelperLogStream(): fs.WriteStream | null {
+    try {
+      const logDir = PathManager.getHelperLogDirectory();
+      fs.mkdirSync(logDir, { recursive: true });
+      return fs.createWriteStream(path.join(logDir, 'camera-capture-helper.log'), { flags: 'a' });
+    } catch {
+      return null;
+    }
   }
 
   async listDevices(): Promise<CameraDevice[]> {
@@ -134,6 +146,7 @@ export class CameraCaptureWorker {
       }
 
       const helperPath = this.resolveHelperPath();
+      this.helperLogStream = this.createHelperLogStream();
       const child = spawn(helperPath, [], { stdio: 'pipe' });
       this.child = child;
 
@@ -147,6 +160,7 @@ export class CameraCaptureWorker {
 
       if (child.stderr) {
         child.stderr.on('data', data => {
+          this.helperLogStream?.write(data);
           const text = data.toString().trim();
           if (text.length > 0) {
             console.warn('[CameraCaptureWorker] helper stderr:', text);
@@ -188,6 +202,10 @@ export class CameraCaptureWorker {
 
     this.child = null;
     this.startPromise = null;
+    if (this.helperLogStream) {
+      this.helperLogStream.end();
+      this.helperLogStream = null;
+    }
 
     for (const [requestId, pending] of this.pending.entries()) {
       clearTimeout(pending.timer);

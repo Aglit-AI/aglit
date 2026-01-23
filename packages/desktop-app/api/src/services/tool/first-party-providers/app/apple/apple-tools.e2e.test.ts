@@ -25,12 +25,20 @@ describe('Apple macOS Tools E2E Tests', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let testAgentId: string;
+  let toolsAvailable = true;
   const testTimestamp = Date.now();
 
   beforeAll(async () => {
     jest.setTimeout(TEST_TIMEOUT_MS);
     harness = new TestHarness();
-    serverAvailable = await harness.ensureServerAvailable();
+    try {
+      serverAvailable = await harness.ensureServerAvailable({ timeoutMs: 15000, attempts: 2 });
+    } catch (error: any) {
+      serverAvailable = false;
+      console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
+      console.log(`   ${error?.message || error}`);
+      return;
+    }
 
     if (!serverAvailable) {
       console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
@@ -43,30 +51,49 @@ describe('Apple macOS Tools E2E Tests', () => {
     }
 
     try {
-      const agent = await harness.createTestAgent({
-        id: 'apple-tools-test-agent',
-        name: 'Apple Tools Test Agent',
-        shortDescription: 'Test agent for Apple macOS tools',
-        provider: 'claude',
-        toolIds: [
-          'office_app_contacts',
-          'office_app_notes',
-          'office_app_reminders',
-          'office_app_calendar',
-        ],
-        systemPrompt: 'You are a test agent for Apple macOS tools.',
-      });
+      const agent = await Promise.race([
+        harness.createTestAgent({
+          id: 'apple-tools-test-agent',
+          name: 'Apple Tools Test Agent',
+          shortDescription: 'Test agent for Apple macOS tools',
+          provider: 'claude',
+          toolIds: [
+            'office_app_contacts',
+            'office_app_notes',
+            'office_app_reminders',
+            'office_app_calendar',
+          ],
+          systemPrompt: 'You are a test agent for Apple macOS tools.',
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Timed out creating agent')), 12000)
+        ),
+      ]);
       testAgentId = agent.id;
       console.log(`   Created test agent: ${testAgentId}`);
     } catch (error: any) {
       console.log(`⚠️ Failed to create test agent: ${error?.message ?? error}`);
     }
+
+    if (testAgentId) {
+      const availabilityCheck = await harness.executeTool(
+        'office_app_contacts',
+        { action: 'list_all' } as any,
+        testAgentId
+      );
+      const message = (availabilityCheck.error || availabilityCheck.response || '').toLowerCase();
+      if (!availabilityCheck.success || message.includes('tool not found')) {
+        toolsAvailable = false;
+        console.log(
+          `⚠️ Apple office tools not available - skipping tests (${availabilityCheck.error || availabilityCheck.response || 'unknown error'})`
+        );
+      }
+    }
   }, 30000);
 
   afterAll(async () => {
-    if (harness) {
-      await harness.cleanup();
-    }
+    if (!harness || !serverAvailable) return;
+    await harness.cleanup();
   });
 
   // Helper to skip tests on non-macOS platforms
@@ -74,7 +101,7 @@ describe('Apple macOS Tools E2E Tests', () => {
     it(
       name,
       async () => {
-        if (!IS_MACOS || !serverAvailable || !testAgentId) {
+        if (!IS_MACOS || !serverAvailable || !testAgentId || !toolsAvailable) {
           console.log(`   ⏭️ Skipping: ${name} (not macOS or server unavailable)`);
           return;
         }

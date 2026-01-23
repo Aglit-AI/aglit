@@ -442,12 +442,14 @@ export class ScreenCaptureKitWorker {
         if (resolveElapsed > 50) {
           console.warn(`⏱️ [ScreenCaptureKitWorker] resolveHelperPath took ${resolveElapsed}ms`);
         }
-        const logDir = PathManager.getDesktopLogDirectory();
+        const isDev = PathManager.isDevMode();
+        const logDir = PathManager.getHelperLogDirectory();
         try {
           fs.mkdirSync(logDir, { recursive: true });
         } catch {
           // Ignore log directory failures; stderr still flows to node.
         }
+        const helperVerbose = process.env.AGLIT_SCK_HELPER_VERBOSE ?? (isDev ? '1' : '');
         const spawnStartMs = Date.now();
         debugLog('Spawning helper', helperPath);
         const child = spawn(helperPath, [], {
@@ -456,7 +458,7 @@ export class ScreenCaptureKitWorker {
             ...process.env,
             AGLIT_SUPPRESS_STDIO_LOGS: '1',
             AGLIT_SCK_LOG_PATH: path.join(logDir, 'screen-capture-helper.log'),
-            AGLIT_SCK_HELPER_VERBOSE: process.env.AGLIT_SCK_HELPER_VERBOSE ?? '',
+            AGLIT_SCK_HELPER_VERBOSE: helperVerbose,
           },
         });
 

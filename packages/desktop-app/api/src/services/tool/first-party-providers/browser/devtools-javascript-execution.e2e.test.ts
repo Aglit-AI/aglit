@@ -27,6 +27,7 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { executeTool } from '@aglit-ai/sdk';
+import type { TypedToolId, ToolInput } from '@aglit-ai/types';
 
 const execAsync = promisify(exec);
 
@@ -87,7 +88,7 @@ const BROWSER_CONFIGS: Record<SupportedBrowser, BrowserConfig> = {
   },
 };
 
-const BROWSER_TOOLS = ['p1_browser', 'p1_browser_action', 'p1_desktop', 'p1_system'] as const;
+const BROWSER_TOOLS = ['p1_browser', 'p1_desktop', 'p1_system'] as const;
 
 interface ToolResult {
   success: boolean;
@@ -172,10 +173,10 @@ async function ensureTestAgent(agentId: string): Promise<boolean> {
   }
 }
 
-async function executeToolAPI(
+async function executeToolAPI<T extends TypedToolId>(
   agentId: string,
-  toolName: string,
-  args: Record<string, any>,
+  toolName: T,
+  args: ToolInput<T>,
   sessionId?: string,
   options?: { reason?: string }
 ): Promise<ToolResult> {
@@ -418,7 +419,7 @@ describe('DevTools JavaScript Execution', () => {
 
       const jsResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId,
@@ -453,7 +454,7 @@ describe('DevTools JavaScript Execution', () => {
 
       const jsResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId,
@@ -488,7 +489,7 @@ describe('DevTools JavaScript Execution', () => {
 
       const jsResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId,
@@ -529,7 +530,7 @@ describe('DevTools JavaScript Execution', () => {
       // First execution - may open DevTools
       await executeToolAPI(
         config.testAgentId,
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId,
@@ -544,7 +545,7 @@ describe('DevTools JavaScript Execution', () => {
       // Second execution - should NOT close DevTools
       const secondResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId,
@@ -579,7 +580,7 @@ describe('DevTools JavaScript Execution', () => {
 
       const jsResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId,
@@ -621,7 +622,7 @@ describe('DevTools JavaScript Execution', () => {
       // Test undefined
       const undefinedResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId,
@@ -636,7 +637,7 @@ describe('DevTools JavaScript Execution', () => {
       // Test null
       const nullResult = await executeToolAPI(
         config.testAgentId,
-        'p1_browser_action',
+        'p1_browser',
         {
           action: 'execute_javascript',
           windowId,
