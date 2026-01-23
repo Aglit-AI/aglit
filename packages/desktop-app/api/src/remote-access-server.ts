@@ -34,7 +34,11 @@ import {
 import { RemoteAccessChatPageService } from './routers/remote-access-chat-page-service.js';
 import { createRemoteAccessMcpRouter } from './routers/remote-access-mcp-router.js';
 import { createRemoteAccessWebhookRouter } from './routers/remote-access-webhook-router.js';
-import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
+import type {
+  ConversationSummary,
+  RemoteClientSession,
+  SessionConversation,
+} from '@aglit-ai/types';
 import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   REMOTE_ACCESS_PREFIXES,
@@ -2584,16 +2588,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
               url.searchParams.get('remoteSession')?.trim() ||
               '';
 
-            if (!remoteSessionToken) {
-              console.warn(
-                `🚫 [VoiceWS] Rejecting WebSocket: missing remote session token for ${pathname}`
-              );
-              socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-              socket.destroy();
-              return;
-            }
-
-            // Validate the session token
+            // Validate the session token (or fall back to device fingerprint + URL signature)
             try {
               const remoteSessionService = container.resolve(RemoteSessionService);
               // Get user email from headers (forwarded by worker) or query param (local dev WebSocket)
@@ -2601,12 +2596,58 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 (request.headers['x-aglit-user-email'] as string | undefined)?.trim() ||
                 url.searchParams.get('userEmail')?.trim() ||
                 'websocket-session@aglit.ai';
-              const { session, reason } = await remoteSessionService.validateSessionToken({
-                sessionToken: remoteSessionToken,
-                userEmail,
-              });
+              const clientInstanceId =
+                (request.headers['x-aglit-client-instance'] as string | undefined)?.trim() ||
+                url.searchParams.get('clientInstanceId')?.trim() ||
+                undefined;
+              const userAgent = (request.headers['user-agent'] as string | undefined)?.trim();
+
+              let session: RemoteClientSession | null = null;
+              let tokenReason: string | undefined;
+
+              if (remoteSessionToken) {
+                const tokenResult = await remoteSessionService.validateSessionToken({
+                  sessionToken: remoteSessionToken,
+                  userEmail,
+                });
+                session = tokenResult.session;
+                tokenReason = tokenResult.reason;
+              }
 
               if (!session) {
+                const signature = url.searchParams.get('_sig')?.trim();
+                const nonce = url.searchParams.get('_nonce')?.trim();
+                const timestamp = url.searchParams.get('_ts')?.trim();
+
+                if (signature && nonce && timestamp) {
+                  const deviceResult = await remoteSessionService.findActiveSessionForDevice({
+                    userEmail,
+                    userAgent,
+                    clientInstanceId,
+                    ipAddress: request.socket?.remoteAddress,
+                  });
+
+                  if (deviceResult.session) {
+                    const verification = await remoteSessionService.verifyUrlSignature(
+                      deviceResult.session.sessionId,
+                      pathname,
+                      nonce,
+                      timestamp,
+                      signature
+                    );
+                    if (verification.valid) {
+                      session = deviceResult.session;
+                    } else {
+                      console.warn(
+                        `🚫 [VoiceWS] Invalid device signature for ${pathname} (${verification.reason})`
+                      );
+                    }
+                  }
+                }
+              }
+
+              if (!session) {
+                const reason = tokenReason ?? 'missing_session';
                 console.warn(
                   `🚫 [VoiceWS] Rejecting WebSocket: invalid remote session (${reason}) for ${pathname}`
                 );

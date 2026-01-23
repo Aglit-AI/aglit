@@ -97,10 +97,22 @@ const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boo
  * Builds timeline items from session data.
  * Currently only message items are rendered; tool executions show as pills within messages.
  */
-export function buildTimelineItems(session: SessionConversation | null): TextChatTimelineItem[] {
+export function buildTimelineItems(
+  session: SessionConversation | null,
+  options?: { includeHiddenMessages?: boolean }
+): TextChatTimelineItem[] {
   if (!session) return [];
 
   const items: TextChatTimelineItem[] = [];
+  const includeHiddenMessages = options?.includeHiddenMessages === true;
+  const sourceMessages = includeHiddenMessages
+    ? (session.messages ?? [])
+    : (session.messages ?? []).filter(message => message.hidden !== true);
+  const hasVisibleUserMessage = sourceMessages.some(message => message.role === 'user');
+  const hidePrewarmAssistant =
+    !includeHiddenMessages &&
+    session.sessionContext?.hiddenUntilUserMessage === true &&
+    !hasVisibleUserMessage;
   const resolveToolTimestamp = (tool: ToolExecutionRecord): number => {
     const value = tool?.timestamp;
     if (value instanceof Date) {
@@ -162,9 +174,10 @@ export function buildTimelineItems(session: SessionConversation | null): TextCha
   };
 
   // Process messages
-  if (session.messages) {
-    session.messages.forEach(message => {
+  if (sourceMessages.length > 0) {
+    sourceMessages.forEach(message => {
       if (message.role === 'system') return;
+      if (hidePrewarmAssistant && message.role !== 'user') return;
 
       let displayMessage = message;
       if (typeof message.content === 'string') {
@@ -200,13 +213,13 @@ export function buildTimelineItems(session: SessionConversation | null): TextCha
   const hasAssistantMessage = items.some(
     item => item.type === 'message' && item.data?.role === 'assistant'
   );
-  if (!hasAssistantMessage && session.toolExecutions?.length) {
-    const visibleTools = session.toolExecutions.filter(tool => !tool.hiddenFromConversation);
-    const fallbackThought = resolveFallbackToolThought(
-      visibleTools.length > 0 ? visibleTools : session.toolExecutions
-    );
+  if (!hasAssistantMessage && session.toolExecutions?.length && !hidePrewarmAssistant) {
+    const visibleTools = includeHiddenMessages
+      ? session.toolExecutions
+      : session.toolExecutions.filter(tool => !tool.hiddenFromConversation);
+    const fallbackThought = resolveFallbackToolThought(visibleTools);
     if (fallbackThought) {
-      const primaryTool = (visibleTools.length > 0 ? visibleTools : session.toolExecutions)[0];
+      const primaryTool = visibleTools[0];
       const toolTimestamp = primaryTool ? resolveToolTimestamp(primaryTool) : 0;
       const messageTimestamp = toolTimestamp
         ? new Date(toolTimestamp)
@@ -803,7 +816,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
 
   // Build timeline items internally from session
-  const items = useMemo(() => buildTimelineItems(session), [session]);
+  const items = useMemo(
+    () =>
+      buildTimelineItems(session, {
+        includeHiddenMessages: showHiddenMessages,
+      }),
+    [session, showHiddenMessages]
+  );
 
   // Derive latest assistant message from timeline items
   const latestAssistantMessage = useMemo(() => {

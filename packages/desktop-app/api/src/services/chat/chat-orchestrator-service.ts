@@ -136,6 +136,8 @@ interface ProviderInvocationRegistryEntry {
   autoApproveTools?: boolean;
   /** Count of tools executed during this session */
   toolsUsedCount?: number;
+  /** Hide from active session listings until a user message is received */
+  hiddenUntilUserMessage?: boolean;
 }
 
 // ============================================================================
@@ -921,6 +923,9 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
       if (isHiddenAgentId(entry.agentId) || isHiddenSessionId(entry.sessionId)) {
         continue;
       }
+      if (entry.hiddenUntilUserMessage === true) {
+        continue;
+      }
     }
     result.push({
       streamId,
@@ -937,6 +942,32 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
   }
 
   return result;
+}
+
+export function setSessionHiddenUntilUserMessage(sessionId: string, hidden: boolean): boolean {
+  if (!sessionId) {
+    return false;
+  }
+
+  let updated = false;
+  let changed = false;
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId !== sessionId) {
+      continue;
+    }
+    updated = true;
+    if (entry.hiddenUntilUserMessage === hidden) {
+      continue;
+    }
+    entry.hiddenUntilUserMessage = hidden;
+    changed = true;
+  }
+
+  if (changed) {
+    notifyActiveSessionsChanged('session-refresh');
+  }
+
+  return updated;
 }
 
 export function getProviderInvocationEntry(

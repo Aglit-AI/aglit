@@ -5,9 +5,11 @@ jest.mock('../config/api', () => ({
   getPublicChatApiKey: () => null,
   getPublicChatAuthSessionId: () => null,
   getPublicChatSessionOwnerToken: () => null,
+  getRemoteSessionClientId: () => 'test-client-id',
   getRemoteSessionId: () => null,
   getRemoteSessionToken: () => null,
   getRemoteUserAuthHeaders: () => ({}),
+  isRemoteUserChat: () => false,
   setPublicChatAuthSessionId: jest.fn(),
   setPublicChatSessionOwnerToken: jest.fn(),
 }));

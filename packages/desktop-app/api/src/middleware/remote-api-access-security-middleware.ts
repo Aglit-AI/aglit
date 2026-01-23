@@ -5,6 +5,7 @@ import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
+import { RemoteSessionService } from '../services/remote/remote-session-service.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 
 /**
@@ -60,6 +61,17 @@ const REMOTE_USER_TOKEN_HEADERS = ['x-aglit-user-token', 'x-aglit-authorization'
 const REMOTE_USER_TOKEN_COOKIES = ['aglit_access_token'];
 
 const BEARER_PREFIX = 'bearer ';
+const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
+const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
+const HEADER_CLIENT_INSTANCE = 'x-aglit-client-instance';
+
+type SignatureSource = 'header' | 'query' | null;
+interface SignatureInfo {
+  nonce: string | null;
+  signature: string | null;
+  timestamp: string | null;
+  source: SignatureSource;
+}
 
 function normalizeHeaderValue(value?: string | string[]): string | null {
   if (!value) {
@@ -80,6 +92,64 @@ function extractRemoteUserEmail(req: SubdomainRequest): string | null {
     }
   }
   return null;
+}
+
+function extractClientInstanceId(req: SubdomainRequest): string | null {
+  const headerValue = normalizeHeaderValue(req.headers?.[HEADER_CLIENT_INSTANCE]);
+  if (headerValue) {
+    return headerValue;
+  }
+
+  const queryValue = req.query?.clientInstanceId;
+  if (Array.isArray(queryValue)) {
+    return queryValue[0] ? String(queryValue[0]).trim() : null;
+  }
+  if (typeof queryValue === 'string') {
+    return queryValue.trim() || null;
+  }
+
+  return null;
+}
+
+function getSignatureInfo(req: SubdomainRequest): SignatureInfo {
+  const headerNonce = normalizeHeaderValue(req.headers?.[HEADER_REQUEST_NONCE]);
+  const headerSig = normalizeHeaderValue(req.headers?.[HEADER_REQUEST_SIGNATURE]);
+
+  if (headerNonce && headerSig) {
+    return {
+      nonce: headerNonce,
+      signature: headerSig,
+      timestamp: null,
+      source: 'header',
+    };
+  }
+
+  const rawNonce = req.query?._nonce;
+  const rawSig = req.query?._sig;
+  const rawTs = req.query?._ts;
+  const queryNonce = Array.isArray(rawNonce) ? rawNonce[0] : rawNonce;
+  const querySig = Array.isArray(rawSig) ? rawSig[0] : rawSig;
+  const queryTs = Array.isArray(rawTs) ? rawTs[0] : rawTs;
+
+  if (
+    typeof queryNonce === 'string' &&
+    typeof querySig === 'string' &&
+    typeof queryTs === 'string'
+  ) {
+    return {
+      nonce: queryNonce,
+      signature: querySig,
+      timestamp: queryTs,
+      source: 'query',
+    };
+  }
+
+  return {
+    nonce: null,
+    signature: null,
+    timestamp: null,
+    source: null,
+  };
 }
 
 function extractBearerToken(value: string | null): string | null {
@@ -281,10 +351,14 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const paramAgentId = req.params?.agentId;
         if (typeof queryAgentId === 'string' && queryAgentId.trim()) {
           agentId = queryAgentId.trim();
-          console.log(`✅ [RemoteAccessSec] [${requestId}] Using agentId from query param: ${agentId}`);
+          console.log(
+            `✅ [RemoteAccessSec] [${requestId}] Using agentId from query param: ${agentId}`
+          );
         } else if (typeof paramAgentId === 'string' && paramAgentId.trim()) {
           agentId = paramAgentId.trim();
-          console.log(`✅ [RemoteAccessSec] [${requestId}] Using agentId from route param: ${agentId}`);
+          console.log(
+            `✅ [RemoteAccessSec] [${requestId}] Using agentId from route param: ${agentId}`
+          );
         } else {
           // Fall back to subdomain resolution
           try {
@@ -418,6 +492,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           ((req as any)?.cookies?.['aglit_remote_session'] as string | undefined)?.trim();
 
         let authenticatedViaOAuth = false;
+        let authenticatedViaDevice = false;
 
         if (token) {
           const verifiedUser = await verifyGoogleAccessToken(token);
@@ -462,10 +537,80 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           }
         }
 
+        if (!authenticatedViaOAuth && !remoteSessionToken) {
+          const remoteSessionService = container.resolve(RemoteSessionService);
+          const clientInstanceId = extractClientInstanceId(req);
+          const userAgent = normalizeHeaderValue(req.headers?.['user-agent']) ?? undefined;
+          const ipAddress = req.ip;
+
+          const deviceResult = await remoteSessionService.findActiveSessionForDevice({
+            userEmail: remoteUserEmail,
+            userAgent,
+            clientInstanceId,
+            ipAddress,
+          });
+
+          if (deviceResult.session) {
+            const sigInfo = getSignatureInfo(req);
+            if (!sigInfo.signature || !sigInfo.nonce || !sigInfo.source) {
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Device session requires signed request (agent: ${agentId})`
+              );
+              return res.status(401).json({
+                error: 'Unauthorized',
+                message: 'Signed request required for device session',
+                code: 'REMOTE_USER_SIGNATURE_REQUIRED',
+              });
+            }
+
+            let verification;
+            if (sigInfo.source === 'header') {
+              const signingBody = req.body ?? {};
+              verification = await remoteSessionService.verifyRequestSignature(
+                deviceResult.session.sessionId,
+                signingBody,
+                sigInfo.nonce,
+                sigInfo.signature
+              );
+            } else {
+              if (!sigInfo.timestamp) {
+                return res.status(401).json({
+                  error: 'Unauthorized',
+                  message: 'Signed request missing timestamp',
+                  code: 'REMOTE_USER_SIGNATURE_INVALID',
+                });
+              }
+              const originalPath = req.originalUrl.split('?')[0];
+              verification = await remoteSessionService.verifyUrlSignature(
+                deviceResult.session.sessionId,
+                originalPath,
+                sigInfo.nonce,
+                sigInfo.timestamp,
+                sigInfo.signature
+              );
+            }
+
+            if (!verification.valid) {
+              console.warn(
+                `🚫 [RemoteAccessSec] [${requestId}] Invalid device signature (agent: ${agentId}, reason=${verification.reason})`
+              );
+              return res.status(401).json({
+                error: 'Unauthorized',
+                message: 'Invalid request signature for device session',
+                code: 'REMOTE_USER_SIGNATURE_INVALID',
+              });
+            }
+
+            authenticatedViaDevice = true;
+            req.remoteUser = { email: remoteUserEmail };
+            req.remoteSession = deviceResult.session;
+          }
+        }
+
         if (!authenticatedViaOAuth && remoteSessionToken) {
           // Allow established remote session (issued by desktop) without Google verification
           req.remoteUser = { email: remoteUserEmail };
-        } else if (!authenticatedViaOAuth && !remoteSessionToken) {
+        } else if (!authenticatedViaOAuth && !remoteSessionToken && !authenticatedViaDevice) {
           console.warn(
             `🚫 [RemoteAccessSec] [${requestId}] Missing remote session or OAuth token for remote user request on agent: ${agentId}`
           );

@@ -20,7 +20,10 @@ interface PrewarmPhrases {
   examplePhrases: string[];
 }
 
-const DEFAULT_PREWARM_POOL_SIZE = 2;
+const DEFAULT_PREWARM_POOL_SIZE = Math.max(
+  1,
+  Number.parseInt(process.env.AGLIT_PREWARM_POOL_SIZE ?? '1', 10) || 1
+);
 const PREWARM_WARMING_MAX_AGE_MS = 2 * 60 * 1000;
 const PREWARM_INFLIGHT = new Set<string>();
 
@@ -289,7 +292,13 @@ const startPrewarmInvocation = async (agent: AgentConfig, sessionId: string): Pr
           );
           const sessionConfigPath = path.join(sessionPath, 'session-config.json');
           const rawConfig = await fs.readFile(sessionConfigPath, 'utf-8');
-          const parsed = JSON.parse(rawConfig) as { awaitingUserMessage?: boolean };
+          const parsed = JSON.parse(rawConfig) as {
+            awaitingUserMessage?: boolean;
+            hiddenUntilUserMessage?: boolean;
+          };
+          if (parsed.hiddenUntilUserMessage === false) {
+            return;
+          }
           if (parsed.awaitingUserMessage !== true) {
             console.warn(
               `⚠️ [Prewarm] Session ${sessionId} did not finalize; re-prewarming ${agent.id}`

@@ -2,7 +2,6 @@ import {
   getApiUrl,
   getPublicChatApiKey,
   getRemoteSessionClientId,
-  getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
   isRemoteUserChat,
@@ -295,8 +294,8 @@ class ApiClient {
 
       // Add request signing headers for ALL requests in remote session mode (2FA)
       // This protects both read (GET) and write (POST/PUT/DELETE) operations
-      const remoteSessionId = isUserRemoteChat ? getRemoteSessionId() : null;
       const shouldSignRemoteRequests = isUserRemoteChat && !request.isFormData;
+      const shouldEncryptRemoteRequests = isUserRemoteChat && !request.isFormData;
 
       // For requests in remote session mode, we need to ensure body consistency:
       // - Sign {} for empty bodies on mutating requests
@@ -312,7 +311,7 @@ class ApiClient {
       const canonicalBody: unknown = shouldDefaultEmptyBody ? {} : request.body;
       let payloadToSend: unknown = canonicalBody;
 
-      if (remoteSessionId && !request.isFormData && payloadToSend !== undefined) {
+      if (shouldEncryptRemoteRequests && payloadToSend !== undefined) {
         try {
           payloadToSend = await encryptPayload(payloadToSend);
         } catch (encryptionError) {

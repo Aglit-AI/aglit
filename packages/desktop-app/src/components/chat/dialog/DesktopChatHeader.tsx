@@ -327,7 +327,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 <Brain className="h-3.5 w-3.5" />
               </button>
             ) : null}
-
             {showDocsButton ? <DocsButton onClick={onDocsClick} variant="header" /> : null}
             {showPublishButton ? (
               <GradientButton

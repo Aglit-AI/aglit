@@ -255,9 +255,6 @@ async function fetchWithSignedHeaders(
         url,
         contentType,
       });
-      if (!sessionId) {
-        throw new Error('Session encryption key missing for secure media response');
-      }
       const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
       if (!isEncryptedEnvelope(envelope)) {
         throw new Error('Encrypted media payload malformed');
@@ -269,7 +266,7 @@ async function fetchWithSignedHeaders(
       try {
         const clone = finalResponse.clone();
         const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
-        if (sessionId && isEncryptedEnvelope(envelope)) {
+        if (isEncryptedEnvelope(envelope)) {
           console.debug('[SecureMedia] Decrypting media based on JSON payload:', { url });
           return await decryptBinaryEnvelope(envelope, lastUrlUsed);
         }

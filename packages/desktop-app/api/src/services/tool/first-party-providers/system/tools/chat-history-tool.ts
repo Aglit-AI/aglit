@@ -91,19 +91,21 @@ const normalizeSummary = (
     conversation.title ||
     `Session ${conversation.id.split('-').pop()}`;
 
-  // Extract messageCount from messages array
-  const messageCount = conversation.messages?.length ?? 0;
+  const visibleMessages = conversation.messages?.filter(message => message?.hidden !== true) ?? [];
+  const visibleToolExecutions =
+    conversation.toolExecutions?.filter(tool => tool?.hiddenFromConversation !== true) ?? [];
 
-  // Extract toolExecutionCount from toolExecutions array
-  const toolExecutionCount = conversation.toolExecutions?.length ?? 0;
+  // Extract messageCount from visible messages array
+  const messageCount = visibleMessages.length;
 
-  // Check if any tool execution has an error
-  const hasErrors = (conversation.toolExecutions ?? []).some((te: any) => te.isError === true);
+  // Extract toolExecutionCount from visible tool executions array
+  const toolExecutionCount = visibleToolExecutions.length;
 
-  // Extract preview from first user message
-  const preview = conversation.messages
-    ?.find((m: any) => m.role === 'user')
-    ?.content?.substring(0, 200);
+  // Check if any visible tool execution has an error
+  const hasErrors = visibleToolExecutions.some((te: any) => te.isError === true);
+
+  // Extract preview from first visible user message
+  const preview = visibleMessages.find((m: any) => m.role === 'user')?.content?.substring(0, 200);
 
   return {
     id: conversation.id,

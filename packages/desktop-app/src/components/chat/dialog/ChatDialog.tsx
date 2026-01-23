@@ -21,6 +21,7 @@ import {
 } from '@aglit-ai/types';
 import { Brain, GripVertical, Settings, X } from 'lucide-react';
 
+import { chatAPI } from '../../../api/chat-api';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
 import { useToast } from '../../../hooks/useToast';
@@ -1726,6 +1727,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Initialize to false so first render with isVoiceMode=true is detected as "entering"
   // This ensures startRecording() is called when overlay opens with mode='voice'
   const prevIsAvatarModeRef = useRef(false);
+  const isRemoteChat = chatAPI.isRemote();
   useEffect(() => {
     const wasAvatarMode = prevIsAvatarModeRef.current;
     prevIsAvatarModeRef.current = isVoiceMode;
@@ -1756,6 +1758,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
         ).avatarOverlayAPI;
         overlayAPI?.updateMode?.('voice');
+      } else if (isRemoteChat && recordingState === 'idle') {
+        // Remote chat needs to start mic capture (no overlay wake-word listener).
+        startRecording().catch(() => {
+          setIsVoiceMode(false);
+        });
       } else if (!isWebSocketConnected) {
         // Main window or recording already active: just connect WS
         void connectWebSocket();
@@ -1794,6 +1801,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     connectWebSocket,
     disconnectWebSocket,
     reconnectSession,
+    isRemoteChat,
   ]);
 
   // Focus-based voice pause/resume for overlay windows
@@ -1885,8 +1893,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [currentSession, conversationFromStore]);
 
   const timelineItems = useMemo(
-    () => buildTimelineItems(sessionForReasoningItems),
-    [sessionForReasoningItems]
+    () =>
+      buildTimelineItems(sessionForReasoningItems, {
+        includeHiddenMessages: showHiddenMessages,
+      }),
+    [sessionForReasoningItems, showHiddenMessages]
   );
 
   const collapsedReasoningItems = useMemo(
@@ -2287,7 +2298,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     if (!latest) {
-      return null;
+      const fallbackSuggestions = sanitizeSuggestionList(sessionForTimeline?.followUpSuggestions);
+      if (fallbackSuggestions.length === 0) {
+        return null;
+      }
+      return {
+        suggestions: fallbackSuggestions,
+        timestamp: toTimestamp(sessionForTimeline?.startTime) ?? 0,
+      };
     }
 
     const latestTimestamp = latest.timestamp;

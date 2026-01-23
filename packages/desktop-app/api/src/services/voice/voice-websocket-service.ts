@@ -4216,16 +4216,6 @@ class VoiceWebSocketService {
 
       this.ensureTtsRouting(session, target.sessionId);
 
-      if (displayText.length > 0) {
-        try {
-          const pendingService = container.resolve(PendingUserMessageService);
-          pendingService.queue(target.sessionId, displayText);
-          voiceLog(`🧩 [WakeWord] Queued wake-word message for next tool response`);
-        } catch (error) {
-          voiceLog('⚠️ [WakeWord] Failed to queue wake-word message:', error);
-        }
-      }
-
       // Send transcription to client for UI display (includes wake word for user visibility)
       // Only send if there's actual content
       if (normalizedText.length > 0) {
@@ -4267,6 +4257,15 @@ class VoiceWebSocketService {
             );
             // Don't speak a generic filler phrase - let the LLM respond to the queued message
             // via x_aglit_user_msg in the next tool response
+            if (displayText.length > 0) {
+              try {
+                const pendingService = container.resolve(PendingUserMessageService);
+                pendingService.queue(chatSessionId, displayText);
+                voiceLog(`🧩 [WakeWord] Queued wake-word message for next tool response`);
+              } catch (error) {
+                voiceLog('⚠️ [WakeWord] Failed to queue wake-word message:', error);
+              }
+            }
 
             // Send queued_message event to client for UI display (without speaking)
             this.sendJson(session.ws, {

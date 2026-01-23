@@ -1,5 +1,5 @@
 import { chatAPI } from '../api/chat-api';
-import { getPublicChatAuthSessionId, getRemoteSessionId } from '../config/api';
+import { getPublicChatAuthSessionId, isRemoteUserChat } from '../config/api';
 import {
   decryptPayload,
   encryptPayload,
@@ -80,17 +80,11 @@ export async function streamProviderInvocation(
     const listener = (payload: any) => {
       try {
         const event = typeof payload === 'string' ? JSON.parse(payload) : payload;
-        if (
-          typeof window !== 'undefined' &&
-          (window as any).avatarOverlayAPI &&
-          loggedCount < 5
-        ) {
+        if (typeof window !== 'undefined' && (window as any).avatarOverlayAPI && loggedCount < 5) {
           loggedCount += 1;
           console.log('[ProviderInvocationStream] Overlay event', {
             type:
-              event && typeof event === 'object'
-                ? (event as { type?: string }).type
-                : undefined,
+              event && typeof event === 'object' ? (event as { type?: string }).type : undefined,
           });
         }
         onEvent(event);
@@ -161,7 +155,7 @@ export async function streamProviderInvocation(
     // - Public chat API key
     // - Request signing for mutations
     let requestBody: any = { ...body, streamId };
-    const remoteSessionId = getRemoteSessionId();
+    const isUserRemote = isRemoteUserChat();
     const publicAuthSessionId = getPublicChatAuthSessionId();
 
     // Encrypt request body for remote sessions (required by server middleware)
@@ -169,9 +163,12 @@ export async function streamProviderInvocation(
       try {
         requestBody = await encryptSymmetricBody(publicAuthSessionId, requestBody);
       } catch (encryptError) {
-        console.warn('⚠️ [ProviderInvocationStream] Failed to encrypt public request:', encryptError);
+        console.warn(
+          '⚠️ [ProviderInvocationStream] Failed to encrypt public request:',
+          encryptError
+        );
       }
-    } else if (remoteSessionId) {
+    } else if (isUserRemote) {
       try {
         requestBody = await encryptPayload(requestBody);
       } catch (encryptError) {
@@ -233,11 +230,14 @@ export async function streamProviderInvocation(
 
         try {
           let event = JSON.parse(payload);
-          if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
+          if (isEncryptedStream && isUserRemote && isEncryptedEnvelope(event)) {
             try {
               event = await decryptPayload(event as EncryptedPayloadEnvelope);
             } catch (decryptError) {
-              console.warn('⚠️ [ProviderInvocationStream] Decryption failed, triggering re-auth:', decryptError);
+              console.warn(
+                '⚠️ [ProviderInvocationStream] Decryption failed, triggering re-auth:',
+                decryptError
+              );
               if (typeof window !== 'undefined') {
                 window.dispatchEvent(
                   new CustomEvent('remoteSessionAuthRequired', {
@@ -268,11 +268,14 @@ export async function streamProviderInvocation(
       if (payload) {
         try {
           let event = JSON.parse(payload);
-          if (isEncryptedStream && remoteSessionId && isEncryptedEnvelope(event)) {
+          if (isEncryptedStream && isUserRemote && isEncryptedEnvelope(event)) {
             try {
               event = await decryptPayload(event as EncryptedPayloadEnvelope);
             } catch (decryptError) {
-              console.warn('⚠️ [ProviderInvocationStream] Decryption failed, triggering re-auth:', decryptError);
+              console.warn(
+                '⚠️ [ProviderInvocationStream] Decryption failed, triggering re-auth:',
+                decryptError
+              );
               if (typeof window !== 'undefined') {
                 window.dispatchEvent(
                   new CustomEvent('remoteSessionAuthRequired', {

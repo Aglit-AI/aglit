@@ -39,6 +39,7 @@ export const DEFAULT_ROOT_AGENT_CORRECTIONS: SttCorrectionsMap = {
   lookas: 'lucas',
   lukas: 'lucas',
   luca: 'lucas',
+  lupus: 'lucas',
   luke: 'lucas',
   ducas: 'lucas',
   dukka: 'lucas',

@@ -92,7 +92,6 @@ import {
   getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
   getRemoteSessionClientId,
-  getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
   setDesktopDirectUrl,
@@ -458,8 +457,8 @@ const makeRequest = async <T>(
     }
   }
 
-  const remoteSessionId = context === 'public-remote' ? null : getRemoteSessionId();
   const publicAuthSessionId = context === 'public-remote' ? getPublicChatAuthSessionId() : null;
+  const shouldEncryptRemote = context === 'user-remote';
 
   let payload: any = body;
   if (payload === null || payload === undefined) {
@@ -474,7 +473,7 @@ const makeRequest = async <T>(
     } catch (encryptError) {
       console.warn('[ChatAPI] Failed to encrypt public chat payload:', encryptError);
     }
-  } else if (remoteSessionId && payload !== undefined) {
+  } else if (shouldEncryptRemote && payload !== undefined) {
     try {
       payload = await encryptPayload(payload);
     } catch (encryptError) {

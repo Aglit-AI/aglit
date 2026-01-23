@@ -4,11 +4,11 @@ import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } f
 
 import type { ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
-  normalizeChatModeParam,
   Provider,
   REMOTE_ACCESS_ERRORS,
   REMOTE_ACCESS_PREFIXES,
   SessionConversation,
+  normalizeChatModeParam,
 } from '@aglit-ai/types';
 import { Loader2, ShieldCheck } from 'lucide-react';
 
@@ -617,8 +617,7 @@ export function RemoteChatPage() {
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
-        const remoteSessionId = getRemoteSessionId();
-        if (remoteSessionId) {
+        if (!isPublicChat) {
           try {
             const signingHeaders = await getSigningHeaders({});
             if (signingHeaders) {

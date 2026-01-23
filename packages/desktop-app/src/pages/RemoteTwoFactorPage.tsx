@@ -2,17 +2,17 @@ import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
 
 import {
   getRemoteSessionClientId,
-  getRemoteSessionId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  isRemoteUserChat,
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../config/api';
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import {
   generateEncryptionKeyPair,
   setServerEncryptionPublicKey,
@@ -183,8 +183,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
-        const remoteSessionId = getRemoteSessionId();
-        if (remoteSessionId) {
+        if (isRemoteUserChat()) {
           try {
             const signingHeaders = await getSigningHeaders({});
             if (signingHeaders) {

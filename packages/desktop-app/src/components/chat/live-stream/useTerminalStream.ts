@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   getApiUrl,
-  getRemoteSessionId,
+  getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
+  isRemoteUserChat,
 } from '../../../config/api';
 import { p1_terminalTools } from '../../../generated/tool-client';
 import {
@@ -140,7 +141,6 @@ export function useTerminalStream({
   agentId,
   hideUserActionsFromAgent = false,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
-
   // Resolve terminal ID from various sources
   const metadataRecord = useMemo(() => {
     if (metadata && typeof metadata === 'object') {
@@ -254,8 +254,12 @@ export function useTerminalStream({
           if (remoteSessionToken) {
             headers['X-Aglit-Remote-Session'] = remoteSessionToken;
           }
-          const remoteSessionId = getRemoteSessionId();
-          if (remoteSessionId) {
+          const shouldSign = isRemoteUserChat();
+          const clientInstanceId = getRemoteSessionClientId();
+          if (clientInstanceId) {
+            headers['X-Aglit-Client-Instance'] = clientInstanceId;
+          }
+          if (shouldSign) {
             try {
               const signingHeaders = await getSigningHeaders({});
               if (signingHeaders) {
@@ -304,13 +308,8 @@ export function useTerminalStream({
             }
 
             try {
-              const sessionEncryptionId = getRemoteSessionId();
               let parsed: any = JSON.parse(raw);
               if (encryptedStream) {
-                if (!sessionEncryptionId) {
-                  console.warn('[useTerminalStream] Missing session key for encrypted SSE payload');
-                  return;
-                }
                 if (!isEncryptedEnvelope(parsed)) {
                   console.warn('[useTerminalStream] Expected encrypted SSE payload');
                   return;
@@ -318,7 +317,10 @@ export function useTerminalStream({
                 try {
                   parsed = await decryptPayload(parsed as EncryptedPayloadEnvelope);
                 } catch (decryptError) {
-                  console.warn('[useTerminalStream] Decryption failed, triggering re-auth:', decryptError);
+                  console.warn(
+                    '[useTerminalStream] Decryption failed, triggering re-auth:',
+                    decryptError
+                  );
                   if (typeof window !== 'undefined') {
                     window.dispatchEvent(
                       new CustomEvent('remoteSessionAuthRequired', {
@@ -328,11 +330,14 @@ export function useTerminalStream({
                   }
                   return;
                 }
-              } else if (sessionEncryptionId && isEncryptedEnvelope(parsed)) {
+              } else if (isEncryptedEnvelope(parsed)) {
                 try {
                   parsed = await decryptPayload(parsed as EncryptedPayloadEnvelope);
                 } catch (decryptError) {
-                  console.warn('[useTerminalStream] Decryption failed, triggering re-auth:', decryptError);
+                  console.warn(
+                    '[useTerminalStream] Decryption failed, triggering re-auth:',
+                    decryptError
+                  );
                   if (typeof window !== 'undefined') {
                     window.dispatchEvent(
                       new CustomEvent('remoteSessionAuthRequired', {
@@ -505,12 +510,7 @@ export function useTerminalStream({
           console.warn('[TerminalStream] Failed to send terminal input:', error);
         });
     },
-    [
-      resolvedAgentId,
-      resolvedTerminalSessionId,
-      sessionId,
-      hideUserActionsFromAgent,
-    ]
+    [resolvedAgentId, resolvedTerminalSessionId, sessionId, hideUserActionsFromAgent]
   );
 
   const resize = useCallback((_dimensions: { cols: number; rows: number }) => {

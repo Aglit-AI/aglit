@@ -148,8 +148,15 @@ const getHeaderValue = (req: RemoteAccessRequest, name: string): string | null =
   return sanitizeHeaderValue(raw);
 };
 
-const getClientInstanceId = (req: RemoteAccessRequest): string | null =>
-  getHeaderValue(req, HEADER_CLIENT_INSTANCE);
+const getClientInstanceId = (req: RemoteAccessRequest): string | null => {
+  const header = getHeaderValue(req, HEADER_CLIENT_INSTANCE);
+  if (header) {
+    return header;
+  }
+  const queryValue =
+    typeof req.query?.clientInstanceId === 'string' ? req.query.clientInstanceId.trim() : '';
+  return queryValue.length > 0 ? queryValue : null;
+};
 
 const getDeviceLabel = (req: RemoteAccessRequest): string | null =>
   getHeaderValue(req, HEADER_DEVICE_LABEL);
@@ -323,7 +330,7 @@ interface RemoteSessionValidationResult {
   session: RemoteClientSession | null;
   reason?: string;
   token?: string | null;
-  source: 'header' | 'cookie' | null;
+  source: 'header' | 'cookie' | 'device' | null;
 }
 
 interface RemoteSessionAuthChallenge {
@@ -357,40 +364,94 @@ const validateSessionForRequest = async (
   const remoteUserEmail = req.remoteUser?.email;
   const { token, source } = getSessionTokenDetails(req);
   const clientIp = getClientIpAddress(req as Request);
+  const userAgent = req.get('user-agent') ?? undefined;
+  const clientInstanceId = getClientInstanceId(req);
 
-  if (!remoteUserEmail || !token) {
-    console.log(`🔐 [2FA] validateSessionForRequest: missing credentials`, {
-      hasEmail: !!remoteUserEmail,
+  if (!remoteUserEmail) {
+    console.log(`🔐 [2FA] validateSessionForRequest: missing remote user email`, {
+      hasEmail: false,
       hasToken: !!token,
       tokenSource: source,
     });
     return {
       session: null,
-      reason: token ? 'invalid_session' : 'missing_session',
+      reason: 'missing_session',
       token: null,
       source,
     };
   }
 
-  const { session, reason } = await remoteSessionService.validateSessionToken({
+  let tokenResult: {
+    session: RemoteClientSession | null;
+    reason?: RemoteSessionFailureReason;
+  } | null = null;
+
+  if (token) {
+    tokenResult = await remoteSessionService.validateSessionToken({
+      userEmail: remoteUserEmail,
+      sessionToken: token,
+      userAgent,
+      ipAddress: clientIp,
+    });
+
+    if (tokenResult.session) {
+      return {
+        session: tokenResult.session,
+        reason: tokenResult.reason,
+        token,
+        source,
+      };
+    }
+  }
+
+  const deviceResult = await remoteSessionService.findActiveSessionForDevice({
     userEmail: remoteUserEmail,
-    sessionToken: token,
-    userAgent: req.get('user-agent') ?? undefined,
+    userAgent,
+    clientInstanceId,
     ipAddress: clientIp,
   });
 
-  if (!session) {
-    console.log(`🔐 [2FA] validateSessionForRequest: session validation failed`, {
-      reason,
-      tokenSource: source,
-      tokenPrefix: token.slice(0, 8),
-    });
+  if (deviceResult.session) {
+    if (tokenResult?.reason) {
+      console.log(`🔐 [2FA] validateSessionForRequest: fallback to device session`, {
+        reason: tokenResult.reason,
+        tokenSource: source,
+        tokenPrefix: token ? token.slice(0, 8) : null,
+      });
+    }
+
+    return {
+      session: deviceResult.session,
+      reason: tokenResult?.reason ?? deviceResult.reason,
+      token: null,
+      source: 'device',
+    };
   }
 
+  if (!token) {
+    console.log(`🔐 [2FA] validateSessionForRequest: missing credentials`, {
+      hasEmail: !!remoteUserEmail,
+      hasToken: false,
+      tokenSource: source,
+    });
+    return {
+      session: null,
+      reason: 'missing_session',
+      token: null,
+      source,
+    };
+  }
+
+  console.log(`🔐 [2FA] validateSessionForRequest: session validation failed`, {
+    reason: tokenResult?.reason,
+    tokenSource: source,
+    tokenPrefix: token.slice(0, 8),
+  });
+
   return {
-    session,
-    reason,
-    token: session ? token : null,
+    session: null,
+    reason: tokenResult?.reason ?? 'invalid_session',
+    token: null,
     source,
   };
 };

@@ -20,7 +20,7 @@
  * signature query parameters instead of headers.
  */
 
-import { isRemoteUserChat } from '../config/api';
+import { getRemoteSessionClientId, isRemoteUserChat } from '../config/api';
 
 const DB_NAME = 'aglit-request-signing';
 const STORE_NAME = 'signing-keys';
@@ -544,6 +544,11 @@ export async function signUrl(url: string): Promise<string> {
     } catch {
       // Invalid URL, return as-is
       return url;
+    }
+
+    const clientInstanceId = getRemoteSessionClientId();
+    if (clientInstanceId && !parsedUrl.searchParams.has('clientInstanceId')) {
+      parsedUrl.searchParams.set('clientInstanceId', clientInstanceId);
     }
 
     const nonce = crypto.randomUUID();

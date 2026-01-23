@@ -1659,6 +1659,7 @@ export function useChatDialogController({
   const appliedSnapshotVersionRef = useRef<number | null>(null);
   const pendingClientMessagesRef = useRef<Record<string, SessionMessage[]>>({});
   const awaitingUserMessageRef = useRef<Record<string, boolean>>({});
+  const hiddenUntilUserMessageRef = useRef<Record<string, boolean>>({});
   const queuedMessageStartRef = useRef<Record<string, number>>({});
   const followUpReceivedAtRef = useRef<Record<string, number>>({});
 
@@ -2283,6 +2284,10 @@ export function useChatDialogController({
         ) {
           setLoading(false);
         }
+      }
+      if (typeof normalized.sessionContext?.hiddenUntilUserMessage === 'boolean') {
+        hiddenUntilUserMessageRef.current[normalized.id] =
+          normalized.sessionContext.hiddenUntilUserMessage;
       }
       const events = conversationToEvents(normalized);
       sessionEventsRef.current[normalized.id] = events;
@@ -4462,6 +4467,14 @@ export function useChatDialogController({
       // This is separate from raw 'output' events which contain CLI debug output
       // Uses throttling to reduce UI flashing - buffers updates and flushes every 80ms
       if (event.type === 'text_delta') {
+        if (
+          hiddenUntilUserMessageRef.current[trackedSessionId] &&
+          !(sessionEventsRef.current[trackedSessionId] ?? []).some(
+            item => item.kind === 'message' && item.message.role === 'user'
+          )
+        ) {
+          return;
+        }
         const delta =
           typeof event.delta === 'string'
             ? event.delta.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -4589,6 +4602,14 @@ export function useChatDialogController({
           // Let appendPendingMessages consume pending messages during hydration instead.
         }
         if (normalizedRole === 'assistant') {
+          if (
+            hiddenUntilUserMessageRef.current[trackedSessionId] &&
+            !(sessionEventsRef.current[trackedSessionId] ?? []).some(
+              item => item.kind === 'message' && item.message.role === 'user'
+            )
+          ) {
+            return;
+          }
           updateStreamingOutput(() => '');
         }
 
@@ -4762,6 +4783,7 @@ export function useChatDialogController({
       if (!awaitingUserMessageRef.current[activeSessionId]) {
         return false;
       }
+      hiddenUntilUserMessageRef.current[activeSessionId] = false;
 
       const storeState = useSessionStreamingStore.getState();
       const isSessionActive = storeState.isActive(activeSessionId);

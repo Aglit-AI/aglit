@@ -28,7 +28,10 @@ import { PathManager } from '../../../../utils/path-manager';
 import { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { readAgentMemories } from '../../../agent/agent-memory-storage';
-import { buildSystemPromptWithAssets } from '../../../agent/agent-system-prompt-service';
+import {
+  buildSystemPromptWithAssets,
+  type OpenAppInfo,
+} from '../../../agent/agent-system-prompt-service';
 import {
   ManualActionChoice,
   PausedToolService,
@@ -58,6 +61,7 @@ import { WindowRecordingService } from '../../../core/window/window-recording-se
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
+import type { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
 import * as appMemoryService from '../../../memory/app-memory-service';
 import * as websiteMemoryService from '../../../memory/website-memory-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
@@ -70,6 +74,7 @@ import {
   deriveProviderMetadata,
 } from '../../tool-provider-types';
 import type { ToolsProviderService } from '../../tools-provider-service';
+import type { DesktopWindow } from '../desktop/types';
 import { BaseTool } from '../base-tool';
 // Consolidated tools
 // NOTE: AgentTool, McpTool, and ToolTool are registered by AgentBuilderProvider (not here)
@@ -164,6 +169,10 @@ export class SystemToolsProvider {
 
   // ToolsProviderService for list_tools
   private toolsProviderService?: ToolsProviderService;
+  private readonly OPEN_APPS_CACHE_TTL_MS = 10000;
+  private cachedWindows: DesktopWindow[] | null = null;
+  private cachedWindowsAt = 0;
+  private windowsRefreshPromise: Promise<DesktopWindow[]> | null = null;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
@@ -185,6 +194,8 @@ export class SystemToolsProvider {
     @inject(CameraCaptureService) private readonly cameraCaptureService: CameraCaptureService,
     @inject(RemoteCameraService) private readonly remoteCameraService: RemoteCameraService,
     @inject(DesktopService) private readonly desktopService: DesktopService,
+    @inject('DesktopAppProfileService')
+    private readonly desktopAppProfileService: DesktopAppProfileService,
     @inject(WindowRecordingService)
     private readonly windowRecordingService: WindowRecordingService,
     @inject(PausedToolService) private readonly toolApprovalService: PausedToolService,
@@ -1002,6 +1013,113 @@ export class SystemToolsProvider {
     }
   }
 
+  private async fetchWindows(): Promise<DesktopWindow[]> {
+    if (!this.desktopService) {
+      return [];
+    }
+
+    if (this.windowsRefreshPromise) {
+      return this.windowsRefreshPromise;
+    }
+
+    this.windowsRefreshPromise = this.desktopService
+      .getWindows()
+      .catch(error => {
+        console.warn('⚠️ [SystemTools] Failed to get windows:', error);
+        return [];
+      })
+      .then(windows => {
+        this.cachedWindows = windows;
+        this.cachedWindowsAt = Date.now();
+        return windows;
+      })
+      .finally(() => {
+        this.windowsRefreshPromise = null;
+      });
+
+    return this.windowsRefreshPromise;
+  }
+
+  private async getFilteredOpenApps(agentId: string): Promise<OpenAppInfo[]> {
+    if (!agentId || !this.desktopService || !this.desktopAppProfileService) {
+      return [];
+    }
+
+    try {
+      const agent = await this.agentService.getAgent(agentId).catch(() => null);
+      const profileId = agent?.securityConfig?.desktopAppProfileId;
+      const allowedAppIds = await this.desktopAppProfileService.getAllowedAppIds(profileId);
+
+      if (!allowedAppIds || allowedAppIds.length === 0) {
+        return [];
+      }
+
+      const hasWildcard = allowedAppIds.some(id => id === '*');
+      const now = Date.now();
+      let windows: DesktopWindow[] = [];
+
+      if (this.cachedWindows && now - this.cachedWindowsAt < this.OPEN_APPS_CACHE_TTL_MS) {
+        windows = this.cachedWindows;
+      } else if (this.cachedWindows) {
+        windows = this.cachedWindows;
+        void this.fetchWindows();
+      } else {
+        windows = await this.fetchWindows();
+      }
+
+      if (!windows || windows.length === 0) {
+        return [];
+      }
+
+      const filteredApps: OpenAppInfo[] = [];
+      for (const win of windows) {
+        const appId = win.appId;
+        if (!appId) {
+          continue;
+        }
+
+        const normalizedAppId = appId.toLowerCase();
+        const isAllowed =
+          hasWildcard || allowedAppIds.some(allowed => allowed.toLowerCase() === normalizedAppId);
+        if (!isAllowed) {
+          continue;
+        }
+
+        filteredApps.push({
+          appId,
+          appName: win.ownerName || appId,
+          windowId: win.id,
+          windowTitle: win.title,
+        });
+      }
+
+      return filteredApps;
+    } catch (error) {
+      console.warn('⚠️ [SystemTools] Failed to get filtered open apps:', error);
+      return [];
+    }
+  }
+
+  private async getOpenAppsSnapshot(agentId: string, timeoutMs: number): Promise<OpenAppInfo[]> {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      return this.getFilteredOpenApps(agentId);
+    }
+
+    let timedOut = false;
+    const timeoutPromise = new Promise<OpenAppInfo[]>(resolve => {
+      setTimeout(() => {
+        timedOut = true;
+        resolve([]);
+      }, timeoutMs);
+    });
+
+    const apps = await Promise.race([this.getFilteredOpenApps(agentId), timeoutPromise]);
+    if (timedOut) {
+      console.log(`⏱️ [SystemTools] Open apps timed out after ${timeoutMs}ms for ${agentId}`);
+    }
+    return apps;
+  }
+
   private async finalizeTask(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -1430,6 +1548,11 @@ export class SystemToolsProvider {
             timestamp: new Date().toISOString(),
           });
 
+          const openAppsPromise =
+            targetAgentId !== 'unknown'
+              ? this.getOpenAppsSnapshot(targetAgentId, 200)
+              : Promise.resolve<OpenAppInfo[]>([]);
+
           // Get recommended tools based on the new message (timeboxed to keep warm follow-ups fast)
           let recommendedTools: { id: string; name: string; description: string }[] = [];
           if (this.toolsProviderService?.getRecommendedCustomTools) {
@@ -1451,23 +1574,31 @@ export class SystemToolsProvider {
             }
           }
 
+          let openApps: OpenAppInfo[] = [];
+          try {
+            openApps = await openAppsPromise;
+          } catch (error) {
+            console.warn('⚠️ [SystemTools] Failed to load open apps for follow-up:', error);
+          }
+
           console.log(
             `✅ [SystemTools] Follow-up message received for session ${context.sessionId}: "${nextMessage.substring(0, 50)}..."`
           );
 
           // Return with next message so agent can continue
+          const followUpPayload: Record<string, any> = {
+            action: 'finalize',
+            success: true,
+            sessionContinues: true,
+            nextUserMessage: nextMessage,
+            recommendedCustomTools: recommendedTools.length > 0 ? recommendedTools : undefined,
+            openApps: openApps.length > 0 ? openApps : undefined,
+          };
           return {
             content: [
               {
                 type: 'text',
-                text: JSON.stringify({
-                  action: 'finalize',
-                  success: true,
-                  sessionContinues: true,
-                  nextUserMessage: nextMessage,
-                  recommendedCustomTools:
-                    recommendedTools.length > 0 ? recommendedTools : undefined,
-                }),
+                text: JSON.stringify(followUpPayload),
               },
             ],
             isError: false,

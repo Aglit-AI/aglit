@@ -12,15 +12,23 @@ import {
   Pencil,
   Pin,
   Plus,
+  Sparkles,
   Trash2,
   X,
   Zap,
 } from 'lucide-react';
 
 import { getApiUrl } from '../../../config/api';
+import { executeTool } from '../../../hooks/useToolsAPI';
 import { Dialog } from '../../Dialog';
 
 const ITEMS_PER_PAGE = 5;
+const formatTimestamp = (value?: string) => {
+  if (!value) return 'Unknown time';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+};
 
 // Pagination component - compact
 function Pagination({
@@ -120,7 +128,7 @@ async function apiCall<T>(
   }
 }
 
-export type AgentMemoryTab = 'learnings' | 'facts' | 'shortcuts' | 'mishearings';
+export type AgentMemoryTab = 'learnings' | 'facts' | 'shortcuts' | 'mishearings' | 'proposals';
 
 interface EntityMemory {
   id: string;
@@ -135,6 +143,46 @@ interface ToolShortcut {
   utterance: string;
   fixedInputs?: Record<string, unknown>;
   spokenOverview?: string;
+}
+
+interface AgentLearningProposal {
+  id?: string;
+  agentId?: string;
+  agentName?: string;
+  sessionId?: string;
+  createdAt?: string;
+  summary?: string;
+  memory?: string;
+  examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
+  introductionPhrases?: string[];
+  shortcuts?: Array<{
+    toolId: string;
+    utterances: string[];
+    spokenOverview?: string;
+  }>;
+  scenarios?: Array<{ id: string; name: string; description?: string }>;
+}
+
+interface ToolLearningProposal {
+  id?: string;
+  agentId?: string;
+  agentName?: string;
+  sessionId?: string;
+  createdAt?: string;
+  name?: string;
+  description?: string;
+  categories?: string[];
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  sampleUtterances?: string[];
+  appId?: string;
+  website?: string;
+}
+
+interface LearningProposalsFile {
+  agents: AgentLearningProposal[];
+  tools: ToolLearningProposal[];
+  updatedAt?: string;
 }
 
 interface AgentMemoriesData {
@@ -170,6 +218,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [learningProposals, setLearningProposals] = useState<LearningProposalsFile | null>(null);
+  const [loadingProposals, setLoadingProposals] = useState(false);
+  const [proposalsError, setProposalsError] = useState<string | null>(null);
 
   // For editing facts
   const [editingFactId, setEditingFactId] = useState<string | null>(null);
@@ -275,6 +326,42 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     void fetchSttCorrections();
   }, [isOpen, agentId]);
 
+  const fetchLearningProposals = useCallback(async () => {
+    setLoadingProposals(true);
+    setProposalsError(null);
+    try {
+      const result = await executeTool({
+        toolName: 'p1_memory',
+        args: { action: 'get_learning_proposals' },
+        x_aglit_tool_reason: 'UI: Fetch learning proposals',
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to load learning proposals');
+      }
+      const payload = result.data as { proposals?: LearningProposalsFile };
+      const incoming = payload?.proposals;
+      setLearningProposals(
+        incoming
+          ? {
+              agents: Array.isArray(incoming.agents) ? incoming.agents : [],
+              tools: Array.isArray(incoming.tools) ? incoming.tools : [],
+              updatedAt: incoming.updatedAt,
+            }
+          : { agents: [], tools: [], updatedAt: undefined }
+      );
+    } catch (err) {
+      setProposalsError(err instanceof Error ? err.message : 'Failed to load learning proposals');
+    } finally {
+      setLoadingProposals(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'proposals') return;
+    if (learningProposals) return;
+    void fetchLearningProposals();
+  }, [isOpen, activeTab, learningProposals, fetchLearningProposals]);
+
   // Sync editing corrections when tab switches to mishearings
   useEffect(() => {
     if (activeTab === 'mishearings') {
@@ -285,6 +372,16 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setEditingSttCorrections(correctionList);
     }
   }, [activeTab, sttCorrections]);
+
+  const agentLearningProposals = useMemo(() => {
+    const entries = learningProposals?.agents ?? [];
+    return agentId ? entries.filter(entry => entry.agentId === agentId) : entries;
+  }, [agentId, learningProposals?.agents]);
+
+  const toolLearningProposals = useMemo(() => {
+    const entries = learningProposals?.tools ?? [];
+    return agentId ? entries.filter(entry => entry.agentId === agentId) : entries;
+  }, [agentId, learningProposals?.tools]);
 
   // Save facts
   const handleSaveFacts = useCallback(
@@ -724,6 +821,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
   const tabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
     { id: 'learnings', label: 'Learnings', icon: <Lightbulb className="h-3.5 w-3.5" /> },
+    { id: 'proposals', label: 'Proposals', icon: <Sparkles className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
     { id: 'shortcuts', label: 'Shortcuts', icon: <Zap className="h-3.5 w-3.5" /> },
     {
@@ -1026,6 +1124,189 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                 </div>
               ))}
             </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderProposalsTab = () => {
+    const updatedAtLabel = learningProposals?.updatedAt
+      ? formatTimestamp(learningProposals.updatedAt)
+      : null;
+    const hasAny = agentLearningProposals.length > 0 || toolLearningProposals.length > 0;
+
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between text-[11px] text-slate-400">
+          <span>{updatedAtLabel ? `Updated ${updatedAtLabel}` : 'No proposals yet.'}</span>
+          <button
+            type="button"
+            onClick={fetchLearningProposals}
+            disabled={loadingProposals}
+            className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-0.5 text-[10px] text-slate-200 transition hover:border-sky-400/40 hover:text-white disabled:opacity-60"
+          >
+            {loadingProposals ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </div>
+
+        {loadingProposals && !learningProposals && (
+          <div className="text-center py-6 text-slate-400 text-xs">Loading proposals...</div>
+        )}
+
+        {proposalsError && (
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            {proposalsError}
+          </div>
+        )}
+
+        {!loadingProposals && !proposalsError && !hasAny && (
+          <div className="text-center py-6 text-slate-400 text-xs">
+            No learning proposals yet. The agent will surface suggestions after sessions.
+          </div>
+        )}
+
+        {agentLearningProposals.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+              Suggested learnings
+            </div>
+            {agentLearningProposals.map((proposal, index) => (
+              <div
+                key={proposal.id ?? `${proposal.sessionId ?? 'session'}-${index}`}
+                className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3 text-xs text-slate-200"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <span>{proposal.sessionId ? `Session ${proposal.sessionId}` : 'Session'}</span>
+                  <span>{formatTimestamp(proposal.createdAt)}</span>
+                </div>
+                {proposal.summary ? (
+                  <p className="mt-2 text-xs text-slate-100">{proposal.summary}</p>
+                ) : null}
+                {proposal.memory ? (
+                  <div className="mt-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Learning
+                    </p>
+                    <p className="mt-1 text-xs text-slate-200">{proposal.memory}</p>
+                  </div>
+                ) : null}
+                {proposal.examplePhrases?.length ? (
+                  <div className="mt-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Example phrases
+                    </p>
+                    <ul className="mt-1 space-y-1 text-xs text-slate-200">
+                      {proposal.examplePhrases.map((phrase, phraseIndex) => (
+                        <li key={`${phrase.phrase}-${phraseIndex}`}>"{phrase.phrase}"</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {proposal.introductionPhrases?.length ? (
+                  <div className="mt-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Introduction phrases
+                    </p>
+                    <ul className="mt-1 space-y-1 text-xs text-slate-200">
+                      {proposal.introductionPhrases.map((phrase, phraseIndex) => (
+                        <li key={`${phrase}-${phraseIndex}`}>{phrase}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {proposal.shortcuts?.length ? (
+                  <div className="mt-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Shortcuts
+                    </p>
+                    <ul className="mt-1 space-y-2 text-xs text-slate-200">
+                      {proposal.shortcuts.map((shortcut, shortcutIndex) => (
+                        <li key={`${shortcut.toolId}-${shortcutIndex}`}>
+                          <span className="font-semibold text-slate-100">{shortcut.toolId}</span>
+                          <div className="mt-1 text-[11px] text-slate-300">
+                            {shortcut.utterances.join(' · ')}
+                          </div>
+                          {shortcut.spokenOverview ? (
+                            <div className="mt-1 text-[11px] text-slate-400">
+                              {shortcut.spokenOverview}
+                            </div>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {proposal.scenarios?.length ? (
+                  <div className="mt-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Scenarios
+                    </p>
+                    <ul className="mt-1 space-y-1 text-xs text-slate-200">
+                      {proposal.scenarios.map(scenario => (
+                        <li key={scenario.id}>
+                          <span className="font-semibold text-slate-100">{scenario.name}</span>
+                          {scenario.description ? (
+                            <span className="text-slate-400"> · {scenario.description}</span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {toolLearningProposals.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+              Tool proposals
+            </div>
+            {toolLearningProposals.map((proposal, index) => (
+              <div
+                key={proposal.id ?? `${proposal.name ?? 'tool'}-${index}`}
+                className="rounded-lg border border-slate-800/70 bg-slate-900/70 p-3 text-xs text-slate-200"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <span>{proposal.name || 'Untitled tool'}</span>
+                  <span>{formatTimestamp(proposal.createdAt)}</span>
+                </div>
+                {proposal.description ? (
+                  <p className="mt-2 text-xs text-slate-100">{proposal.description}</p>
+                ) : null}
+                {proposal.categories?.length ? (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {proposal.categories.map(category => (
+                      <span
+                        key={category}
+                        className="rounded-full border border-slate-700/60 bg-slate-800/60 px-2 py-0.5 text-[10px] text-slate-300"
+                      >
+                        {category}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                {proposal.sampleUtterances?.length ? (
+                  <div className="mt-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Sample utterances
+                    </p>
+                    <div className="mt-1 text-[11px] text-slate-300">
+                      {proposal.sampleUtterances.join(' · ')}
+                    </div>
+                  </div>
+                ) : null}
+                {proposal.appId || proposal.website ? (
+                  <div className="mt-2 text-[11px] text-slate-400">
+                    {proposal.appId ? `App: ${proposal.appId}` : null}
+                    {proposal.appId && proposal.website ? ' · ' : null}
+                    {proposal.website ? `Site: ${proposal.website}` : null}
+                  </div>
+                ) : null}
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -1587,6 +1868,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         {/* Tab content */}
         <div className="max-h-[320px] overflow-y-auto">
           {activeTab === 'learnings' && renderLearningsTab()}
+          {activeTab === 'proposals' && renderProposalsTab()}
           {activeTab === 'facts' && renderFactsTab()}
           {activeTab === 'shortcuts' && renderShortcutsTab()}
           {activeTab === 'mishearings' && renderMishearingsTab()}

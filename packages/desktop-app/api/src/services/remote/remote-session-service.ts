@@ -86,6 +86,13 @@ interface SessionValidationContext {
   ipAddress?: string | null;
 }
 
+interface DeviceSessionContext {
+  userEmail: string;
+  userAgent?: string | null;
+  clientInstanceId?: string | null;
+  ipAddress?: string | null;
+}
+
 interface ChallengeVerificationContext {
   challengeId: string;
   code: string;
@@ -293,6 +300,71 @@ export class RemoteSessionService {
         continue;
       }
       if (session.userEmail !== normalizedEmail) {
+        continue;
+      }
+      matched = session;
+      break;
+    }
+
+    if (!matched) {
+      return { session: null, reason: 'invalid_session' };
+    }
+
+    if (matched.status === 'revoked') {
+      return { session: null, reason: 'revoked' };
+    }
+
+    if (matched.status === 'expired') {
+      return { session: null, reason: 'expired' };
+    }
+
+    if (matched.expiresAt && Date.parse(matched.expiresAt) <= nowMs) {
+      matched.status = 'expired';
+      matched.revokedAt = nowIso;
+      this.markDirty();
+      await this.persistState();
+      return { session: null, reason: 'expired' };
+    }
+
+    matched.lastAccessedAt = nowIso;
+    this.applyIpMetadata(matched, context.ipAddress);
+    matched.userAgent = this.sanitizeUserAgent(context.userAgent) ?? matched.userAgent ?? null;
+    matched.userAgentSummary =
+      this.inferUserAgentSummary(matched.userAgent) ?? matched.userAgentSummary ?? null;
+    matched.expiresAt = this.calculateSessionExpiry();
+
+    this.markDirty();
+    await this.persistState();
+    this.emitSummaryUpdate();
+
+    return { session: this.toClientSession(matched) };
+  }
+
+  /**
+   * Validate an active session using device fingerprint (no session token required).
+   */
+  async findActiveSessionForDevice(
+    context: DeviceSessionContext
+  ): Promise<{ session: RemoteClientSession | null; reason?: RemoteSessionFailureReason }> {
+    await this.ensureInitialized();
+    await this.cleanupExpiredEntries();
+
+    const normalizedEmail = this.normalizeEmail(context.userEmail);
+    const fingerprint = this.computeDeviceFingerprint(
+      normalizedEmail,
+      context.userAgent,
+      context.clientInstanceId
+    );
+    const nowIso = this.now();
+    const nowMs = Date.now();
+
+    let matched: StoredSession | null = null;
+
+    for (const session of this.sessions.values()) {
+      if (session.userEmail !== normalizedEmail) {
+        continue;
+      }
+      if (session.deviceFingerprint !== fingerprint) {
         continue;
       }
       matched = session;

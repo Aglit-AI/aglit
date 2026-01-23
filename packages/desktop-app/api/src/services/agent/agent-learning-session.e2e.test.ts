@@ -2,7 +2,7 @@
 /**
  * agent-learning-session.e2e.test.ts
  *
- * Verifies session learning updates (shortcuts, scenarios, memories, evaluations)
+ * Verifies session learning updates (proposals, scenarios, memories, evaluations)
  * for the root agent.
  */
 
@@ -73,31 +73,6 @@ async function processAgentLearning(harness: TestHarness): Promise<void> {
   if (!payload?.success) {
     throw new Error(payload?.error || 'Failed to process agent learning');
   }
-}
-
-async function waitForCustomTool(
-  harness: TestHarness,
-  toolName: string,
-  timeoutMs = 20000
-): Promise<any | null> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const toolsResult = await harness.executeTool('p1_tool', { action: 'list' }, 'root-agent', {
-      timeout: 20000,
-    });
-    if (toolsResult.success) {
-      const toolsPayload = getToolResult(toolsResult);
-      const customTools = Array.isArray(toolsPayload?.customTools) ? toolsPayload.customTools : [];
-      const learnedTool = customTools.find(
-        (entry: any) => normalize(entry?.tool?.name || '') === normalize(toolName)
-      );
-      if (learnedTool) {
-        return learnedTool;
-      }
-    }
-    await delay(500);
-  }
-  return null;
 }
 
 async function waitForEvaluationEntry(
@@ -256,10 +231,36 @@ describe('AgentLearningService session learning (e2e)', () => {
 
       await processAgentLearning(harness);
 
-      const learnedTool = await waitForCustomTool(harness, newToolName, 30000);
-      expect(learnedTool).toBeTruthy();
-      const newToolId = learnedTool?.id || learnedTool?.tool?.id;
-      expect(typeof newToolId).toBe('string');
+      const toolsResult = await harness.executeTool('p1_tool', { action: 'list' }, 'root-agent', {
+        timeout: 20000,
+      });
+      expect(toolsResult.success).toBe(true);
+      const toolsPayload = getToolResult(toolsResult);
+      const customTools = Array.isArray(toolsPayload?.customTools) ? toolsPayload.customTools : [];
+      const learnedTool = customTools.find(
+        (entry: any) => normalize(entry?.tool?.name || '') === normalize(newToolName)
+      );
+      expect(learnedTool).toBeUndefined();
+
+      const proposalsResult = await harness.executeTool(
+        'p1_memory',
+        { action: 'get_learning_proposals' },
+        'root-agent',
+        { timeout: 20000 }
+      );
+      expect(proposalsResult.success).toBe(true);
+      const proposalsPayload = getToolResult(proposalsResult);
+      const toolsProposals = Array.isArray(proposalsPayload?.proposals?.tools)
+        ? proposalsPayload.proposals.tools
+        : [];
+      const toolProposal = toolsProposals.find(
+        (entry: any) => normalize(entry?.name || '') === normalize(newToolName)
+      );
+      expect(toolProposal).toBeTruthy();
+      const proposalUtterances = Array.isArray(toolProposal?.sampleUtterances)
+        ? toolProposal.sampleUtterances.map((value: string) => normalize(value))
+        : [];
+      expect(proposalUtterances).toContain(normalize(shortcutPhrase));
 
       const agentResult = await harness.executeTool(
         'p1_agent',
@@ -271,18 +272,6 @@ describe('AgentLearningService session learning (e2e)', () => {
       const agentPayload = getToolResult(agentResult);
       const agentConfig = agentPayload?.agent;
       expect(agentConfig?.id).toBe('root-agent');
-      expect(agentConfig?.toolIds || []).toContain(newToolId);
-
-      const toolContext = agentConfig?.toolIdToAgentSpecificToolContext?.[newToolId];
-      const sampleUtterances = Array.isArray(toolContext?.sampleUtterances)
-        ? toolContext.sampleUtterances.map((value: string) => normalize(value))
-        : [];
-      expect(sampleUtterances).toContain(normalize(shortcutPhrase));
-
-      const newToolRun = await harness.executeCustomTool(newToolId, {}, 'root-agent', {
-        timeout: 30000,
-      });
-      expect(isToolError(newToolRun)).toBe(false);
 
       const examplePhrases = Array.isArray(agentConfig?.examplePhrases)
         ? agentConfig.examplePhrases

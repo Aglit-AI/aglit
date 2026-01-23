@@ -41,6 +41,7 @@ import {
   getActiveProviderInvocations,
   ProviderInvocationHandle,
   registerProviderInvocation,
+  setSessionHiddenUntilUserMessage,
   setSessionAutoApproveTools,
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
@@ -767,6 +768,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         model: requestBodyModel, // Model override from request body
         prewarm, // Prewarm mode: use minimal prompt and tools for faster greeting generation
       } = req.body ?? {};
+      const isPrewarmInvocation = prewarm === true;
 
       const consumePrewarmMessage = async (
         targetSessionId: string,
@@ -786,6 +788,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             awaitingUserMessage: false,
             context: null,
           });
+          setSessionHiddenUntilUserMessage(targetSessionId, false);
           return true;
         }
 
@@ -1332,12 +1335,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // PREWARM: Use minimal system prompt for fast greeting
         const userName = userInfo?.firstName || 'there';
         systemPromptForSession = `You are ${agentConfig?.name || 'Lucas'}, an AI assistant.
-Your task is simple: call p1_system with action: "finalize" in THIS FIRST TURN.
+Your task is simple: in the FIRST TURN ONLY, immediately call p1_system with action: "finalize".
 Set finalMessage to the greeting provided in the prompt (this will be spoken automatically by the client).
 Use \${knowledge:firstName || '${userName}'} for the user's name in the greeting.
 Include any provided followUpSuggestions in the finalize call.
-Do not wait for any user message. Do not do any other work. Do not call any other tools.
-IMPORTANT: Only use p1_system with action "finalize". No other tools.
+Do not do any other work before that finalize call. Do not call other tools before it.
+After the finalize tool returns with nextUserMessage, treat it as the new user message and continue normally using the available tools. If the tool output includes openApps or recommendedCustomTools, treat them as the latest context.
 Example finalize call:
 {"action":"finalize","finalMessage":"<greeting>","followUpSuggestions":["..."]}`;
         verboseLog('🚀 [ProviderInvocationRouter] PREWARM: using minimal system prompt');
@@ -1941,6 +1944,7 @@ Example finalize call:
               : String(query || agentConfig?.name || 'Session'),
             provider: effectiveProviderForAgent,
             autoApproveTools: sessionAutoApproveTools,
+            ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true } : {}),
             // Status left undefined until process details are available
           },
           { persist: false } // Don't persist until we have the full entry with process details
@@ -2026,6 +2030,7 @@ Example finalize call:
                   role: 'assistant',
                   content,
                   timestamp: new Date().toISOString(),
+                  ...(isPrewarmInvocation ? { hidden: true } : {}),
                   metadata,
                 };
                 // Skip file I/O in hidden mode (ephemeral invocations)
@@ -2104,6 +2109,7 @@ Example finalize call:
               provider: effectiveProviderForAgent,
               autoApproveTools: sessionAutoApproveTools,
               status: 'active', // Mark as fully active now that we have process details
+              ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true } : {}),
             });
 
             let jsonLineBuffer = '';

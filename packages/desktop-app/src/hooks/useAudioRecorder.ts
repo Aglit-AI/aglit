@@ -816,12 +816,18 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       if (e2eEnabledRef.current) {
         baseUrl.searchParams.set('e2e', '1');
       }
+
+      if (context === 'user-remote') {
+        const clientInstanceId = getRemoteSessionClientId();
+        if (clientInstanceId) {
+          baseUrl.searchParams.set('clientInstanceId', clientInstanceId);
+        }
+      }
     }
 
-    const queryString = queryParams.toString();
-    // Use baseUrl.pathname to preserve the path from getStreamUrl
-    const wsUrl = `${protocol}//${baseUrl.host}${baseUrl.pathname}${queryString ? '?' + queryString : ''}`;
-    return wsUrl;
+    const unsignedUrl = baseUrl.toString();
+    const signedUrl = context === 'user-remote' ? await signUrl(unsignedUrl) : unsignedUrl;
+    return signedUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
   }, [agentId]);
 
   // Track connection in progress to prevent duplicate connections
@@ -870,7 +876,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
         e2eEnabledRef.current = false;
       }
 
-      const wsUrl = getWebSocketUrl();
+      const wsUrl = await getWebSocketUrl();
       const maxRetries = 3;
       const retryDelays = [1000, 2000, 4000];
 

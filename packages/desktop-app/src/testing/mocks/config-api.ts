@@ -130,6 +130,8 @@ export const getRemoteSessionClientId = (): string => {
   return stored.remoteSessionClientId;
 };
 
+export const isRemoteUserChat = (): boolean => false;
+
 export const setDesktopDirectUrl = (url: string | null | undefined): void => {
   stored.desktopDirectUrl = url?.trim() || null;
 };
@@ -137,4 +139,3 @@ export const setDesktopDirectUrl = (url: string | null | undefined): void => {
 export const getDesktopDirectUrl = (): string | null => stored.desktopDirectUrl;
 
 export const getAccessTokenFromCookie = (): string | null => null;
-

@@ -24,24 +24,39 @@ export class ModelManagementModelTool extends BaseTool {
     return getToolSchema(this.id)?.outputSchema ?? undefined;
   }
 
-  async execute(args: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
-    const action = args.action as string;
+  async execute(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const action = args.action as string | undefined;
+    const normalizedAction =
+      action === 'list_models'
+        ? 'list'
+        : action === 'get_model'
+          ? 'get'
+          : action === 'register_model'
+            ? 'register'
+            : action === 'update_model'
+              ? 'update'
+              : action === 'delete_model'
+                ? 'delete'
+                : action;
     try {
       if (!args.providerId) {
         return this.createErrorResult('providerId is required');
       }
-      if (action === 'list') {
+      if (normalizedAction === 'list') {
         const models = await this.service.listModels(args.providerId);
         return this.createSuccessResult({ success: true, models });
       }
-      if (action === 'get') {
+      if (normalizedAction === 'get') {
         if (!args.modelId) {
           return this.createErrorResult('modelId is required');
         }
         const model = await this.service.getModel(args.providerId, args.modelId);
         return this.createSuccessResult({ success: true, model });
       }
-      if (action === 'register' || action === 'update') {
+      if (normalizedAction === 'register' || normalizedAction === 'update') {
         if (!args.modelId) {
           return this.createErrorResult('modelId is required');
         }
@@ -54,14 +69,14 @@ export class ModelManagementModelTool extends BaseTool {
         });
         return this.createSuccessResult({ success: true, model });
       }
-      if (action === 'delete') {
+      if (normalizedAction === 'delete') {
         if (!args.modelId) {
           return this.createErrorResult('modelId is required');
         }
         await this.service.deleteModel(args.providerId, args.modelId);
         return this.createSuccessResult({ success: true });
       }
-      return this.createErrorResult(`Unsupported action: ${action}`);
+      return this.createErrorResult(`Unsupported action: ${action ?? 'unknown'}`);
     } catch (error) {
       return this.createErrorResult(`Model management failed: ${error}`);
     }
