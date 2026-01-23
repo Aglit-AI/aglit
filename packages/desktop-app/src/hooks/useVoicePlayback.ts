@@ -10,6 +10,8 @@ interface UseVoicePlaybackOptions {
   onPlaybackStart?: () => void;
   /** Called when playback ends */
   onPlaybackEnd?: () => void;
+  /** Optional audio output device ID (set via AudioContext.setSinkId if available) */
+  outputDeviceId?: string;
   /**
    * When true, audio is discarded instead of played.
    * Useful for disabling audio in background windows.
@@ -55,6 +57,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
     debug = false,
     onPlaybackStart,
     onPlaybackEnd,
+    outputDeviceId,
     disabled = false,
   } = options;
 
@@ -82,6 +85,7 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
   const lastAudioLevelTimeRef = useRef<number>(0);
   // Track disabled state for use in callbacks
   const disabledRef = useRef(disabled);
+  const outputDeviceRef = useRef<string | undefined>(outputDeviceId);
 
   // Log helper
   const log = useCallback(
@@ -91,6 +95,28 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       }
     },
     [debug]
+  );
+
+  const applyOutputDevice = useCallback(
+    async (ctx: AudioContext | null, deviceId?: string) => {
+      if (!ctx) return;
+      const sinkId = deviceId ?? 'default';
+      const setSinkId = (ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> })
+        .setSinkId;
+      if (!setSinkId) {
+        if (deviceId && deviceId !== 'default') {
+          log('Audio output device selection not supported in this environment.');
+        }
+        return;
+      }
+      try {
+        await setSinkId.call(ctx, sinkId);
+        log('Audio output device set:', sinkId);
+      } catch (err) {
+        console.error('❌ Failed to set audio output device:', err);
+      }
+    },
+    [log]
   );
 
   // Initialize AudioContext (must be called after user gesture)
@@ -138,13 +164,14 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
         log('AudioContext resumed, state:', ctx.state);
       }
 
+      await applyOutputDevice(ctx, outputDeviceRef.current);
       return ctx;
     } catch (err: any) {
       console.error('❌ Failed to create AudioContext:', err);
       setError(err.message || 'Failed to initialize audio');
       return null;
     }
-  }, [log, volume]);
+  }, [applyOutputDevice, log, volume]);
 
   // Update audio level from analyser (for lip sync)
   // Throttled to prevent excessive re-renders (~80ms minimum between state updates)
@@ -219,6 +246,13 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       gainNodeRef.current.gain.value = volume;
     }
   }, [volume]);
+
+  // Apply output device changes to the existing AudioContext when available
+  useEffect(() => {
+    outputDeviceRef.current = outputDeviceId;
+    if (!audioContextRef.current) return;
+    void applyOutputDevice(audioContextRef.current, outputDeviceId);
+  }, [applyOutputDevice, outputDeviceId]);
 
   // Update disabled ref and stop playback when disabled changes to true
   // Use a grace period to avoid stopping audio on brief focus changes (e.g., during reconnection)

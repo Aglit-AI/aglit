@@ -36,6 +36,7 @@ import {
   addSubscriber,
   removeSubscriber,
   getActiveProviderInvocations,
+  setSessionHiddenUntilUserMessage,
   subscribeToGlobalSessionEvents,
   unsubscribeFromGlobalSessionEvents,
   GlobalSessionEventSubscriber,
@@ -103,6 +104,7 @@ const VOICE_DEBUG_ENABLED = true;
 const VOICE_CONSOLE_ENABLED = true;
 const VOICE_LOG_INTENTS = process.env.AGLIT_VOICE_LOG_INTENTS === '1';
 const VOICE_LOG_PATH = path.join(PathManager.getUserDataPath(), 'logs', 'voice-ws.log');
+const APPROVAL_PROMPT_COOLDOWN_MS = 8000;
 
 function voiceLog(..._args: any[]) {
   if (!VOICE_DEBUG_ENABLED) return;
@@ -369,6 +371,12 @@ interface VoiceSession {
   bargeInChecking?: boolean;
   /** Flag to prevent repeating the approval prompt */
   approvalPromptSpoken?: boolean;
+  /** Last approval ID that triggered a spoken prompt */
+  approvalPromptLastId?: string;
+  /** Timestamp of the last approval prompt */
+  approvalPromptLastAt?: number;
+  /** Most recent pending approval ID for reminder prompts */
+  lastPendingApprovalId?: string;
   /** Flag indicating this is a prewarmed session (intro already spoken) */
   isPrewarmedSession?: boolean;
   // NOTE: Speech queue management has been moved to voice-tts-service.ts
@@ -447,6 +455,37 @@ class VoiceWebSocketService {
       voiceLog('⚠️ [VoiceWS] Voice interrupt handler not available yet:', error);
       return null;
     }
+  }
+
+  private shouldSpeakApprovalPrompt(session: VoiceSession, approvalId?: string | null): boolean {
+    const now = Date.now();
+    const trimmedId = typeof approvalId === 'string' ? approvalId.trim() : '';
+    const lastAt = session.approvalPromptLastAt ?? 0;
+    const lastId = session.approvalPromptLastId ?? '';
+    const isSameId = Boolean(trimmedId && trimmedId === lastId);
+    const withinCooldown = now - lastAt < APPROVAL_PROMPT_COOLDOWN_MS;
+
+    if (isSameId && withinCooldown) {
+      return false;
+    }
+
+    if (!trimmedId && session.approvalPromptSpoken && withinCooldown) {
+      return false;
+    }
+
+    session.approvalPromptLastAt = now;
+    if (trimmedId) {
+      session.approvalPromptLastId = trimmedId;
+    }
+    session.approvalPromptSpoken = true;
+    return true;
+  }
+
+  private resetApprovalPromptState(session: VoiceSession): void {
+    session.approvalPromptSpoken = false;
+    session.approvalPromptLastId = undefined;
+    session.approvalPromptLastAt = undefined;
+    session.lastPendingApprovalId = undefined;
   }
 
   private _voiceIntentClassifier: VoiceIntentClassifier | null = null;
@@ -1120,7 +1159,7 @@ class VoiceWebSocketService {
                     displayName?: string;
                     name?: string;
                     resolvedId?: string;
-                    arguments?: { x_aglit_tool_reason?: string };
+                    arguments?: Record<string, unknown>;
                   };
                   message?: string;
                   id?: string;
@@ -1128,6 +1167,7 @@ class VoiceWebSocketService {
               | undefined;
             if (pausedData?.id) {
               session.pendingApprovalToolIds?.add(pausedData.id);
+              session.lastPendingApprovalId = pausedData.id;
             }
             const toolId = pausedData?.tool?.resolvedId || pausedData?.tool?.name || '';
             const schemaDisplayName =
@@ -1139,26 +1179,36 @@ class VoiceWebSocketService {
               schemaDisplayName ||
               pausedData?.tool?.name ||
               'a tool';
-            const toolReason = pausedData?.tool?.arguments?.x_aglit_tool_reason;
-            const approvalMessage = this.buildApprovalPrompt(toolName, toolReason);
+            const toolArgs = pausedData?.tool?.arguments as Record<string, unknown> | undefined;
+            const toolReason =
+              this.sanitizeToolReasonForVoice(
+                (toolArgs?.x_aglit_tool_reason as string | undefined) ?? pausedData?.message
+              ) ??
+              this.buildApprovalReasonFallback(
+                pausedData?.tool?.resolvedId || pausedData?.tool?.name,
+                toolArgs
+              );
+            const approvalMessage = this.buildApprovalPrompt(toolName, toolReason || undefined);
             // Prepend typing animation for avatar
             const approvalMessageWithAnimation = `\${action:typing} ${approvalMessage}`;
 
-            voiceLog(`🗣️ [VoiceWS] Approval: "${approvalMessage.slice(0, 50)}..."`);
-            // Send as dialog text (without animation prefix)
-            this.sendJson(session.ws, {
-              type: 'llm_chunk',
-              text: approvalMessage,
-              timestamp: Date.now(),
-            });
-            // Speak it via TTS with typing animation (don't set ttsDisabled so this can play)
-            void this.speakFiller(
-              session,
-              approvalMessageWithAnimation,
-              session.config.language || 'en'
-            );
-            // Mark that we've already prompted for approval
-            session.approvalPromptSpoken = true;
+            if (this.shouldSpeakApprovalPrompt(session, pausedData?.id)) {
+              voiceLog(`🗣️ [VoiceWS] Approval: "${approvalMessage.slice(0, 50)}..."`);
+              // Send as dialog text (without animation prefix)
+              this.sendJson(session.ws, {
+                type: 'llm_chunk',
+                text: approvalMessage,
+                timestamp: Date.now(),
+              });
+              // Speak it via TTS with typing animation (don't set ttsDisabled so this can play)
+              void this.speakFiller(
+                session,
+                approvalMessageWithAnimation,
+                session.config.language || 'en'
+              );
+            } else {
+              voiceLog(`🗣️ [VoiceWS] Approval prompt skipped (recently spoken)`);
+            }
             return;
           }
 
@@ -1181,7 +1231,9 @@ class VoiceWebSocketService {
             const toolName = data?.toolName || '';
             const executionId = data?.id;
             const args = data?.arguments as Record<string, unknown> | undefined;
-            const toolReason = args?.x_aglit_tool_reason as string | undefined;
+            const toolReason = this.sanitizeToolReasonForVoice(
+              args?.x_aglit_tool_reason as string | undefined
+            );
 
             // Check if this is a speech tool - these have their own content, don't speak tool_reason
             const isAvatarSpeak = (() => {
@@ -2962,6 +3014,81 @@ class VoiceWebSocketService {
     return `${this.pickRandom(variants)} ${approvalHint}`;
   }
 
+  private sanitizeToolReasonForVoice(reason?: string | null): string | null {
+    if (typeof reason !== 'string') {
+      return null;
+    }
+    const trimmed = reason.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const lower = trimmed.toLowerCase();
+    if (
+      lower.startsWith('ui:') ||
+      lower.startsWith('mcp:') ||
+      lower.startsWith('mcp-sse:') ||
+      lower.startsWith('remote:') ||
+      lower.startsWith('executing ') ||
+      lower.startsWith('execute ') ||
+      lower.startsWith('running ')
+    ) {
+      return null;
+    }
+    if (lower.includes('mcp') && lower.includes('execute')) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  private buildApprovalReasonFallback(
+    toolName: string | undefined,
+    toolArgs?: Record<string, unknown> | null
+  ): string | null {
+    const normalized = (toolName || '').toLowerCase();
+    const action = typeof toolArgs?.action === 'string' ? toolArgs.action.toLowerCase() : '';
+
+    if (normalized === 'p1_browser' || normalized.startsWith('p1_browser')) {
+      const url = typeof toolArgs?.url === 'string' ? toolArgs.url.trim() : '';
+      if (action === 'navigate' && url) {
+        try {
+          const host = new URL(url).host;
+          return host ? `Open ${host}` : 'Open a web page';
+        } catch {
+          return 'Open a web page';
+        }
+      }
+      if (action === 'execute_javascript') {
+        return 'Read the current page';
+      }
+      return action ? `Use the browser (${action.replace(/_/g, ' ')})` : 'Use the browser';
+    }
+
+    if (normalized === 'p1_terminal' || normalized.startsWith('p1_terminal')) {
+      if (action === 'open') return 'Open a terminal';
+      if (action === 'type') return 'Run a terminal command';
+      return 'Use the terminal';
+    }
+
+    if (normalized === 'p1_file' || normalized.startsWith('p1_file')) {
+      if (action === 'view' || action === 'read') return 'Read a file';
+      if (action === 'write' || action === 'update' || action === 'append') return 'Save a file';
+      if (action === 'delete') return 'Delete a file';
+      return 'Work with files';
+    }
+
+    if (normalized === 'p1_desktop' || normalized.startsWith('p1_desktop')) {
+      return 'Work on the desktop';
+    }
+
+    if (normalized === 'p1_system' || normalized.startsWith('p1_system')) {
+      if (action === 'finalize') return 'Wrap up the response';
+      if (action === 'request_user_input') return 'Ask for input';
+      return 'Use system tools';
+    }
+
+    return null;
+  }
+
   private buildApprovalReminder(): string {
     const approvalHint = '(You can say approve, approve all, reject, or details)';
     const variants = [
@@ -3239,9 +3366,11 @@ class VoiceWebSocketService {
         if (type === 'session_pause' || type === 'paused_action_created') {
           const reason = (event as { reason?: string }).reason || 'pending_approval';
           voiceLog(`⏸️ [VoiceWS] Session paused (${type}): ${reason}`);
+          const pausedData = (event as { data?: Record<string, unknown> }).data;
           this.sendJson(ws, {
             type: 'session_paused',
             reason: reason || 'pending_approval',
+            ...(pausedData ? { data: pausedData } : {}),
             timestamp: Date.now(),
           });
           // NOTE: Do NOT disable TTS here - approval prompt should still play
@@ -4157,12 +4286,80 @@ class VoiceWebSocketService {
     console.log('🎤 [VoiceWS:processWakeWordUtterance] Normalized:', normalizedText?.slice(0, 50));
     voiceLog(`👂 [WakeWord] Processing utterance:`, normalizedText);
 
+    // Strip wake word from display text - UI should only show the command, not the wake word
+    const displayText = voiceWakeWordService.stripWakeWordPrefix(
+      normalizedText,
+      session.wakeWords,
+      session.config.agentName
+    );
+
     // Early guard: if invocation is already in flight for this session, skip
     const resolvedRoute = route ?? this.resolveInvocationRoute(session);
     const chatSessionId = resolvedRoute?.sessionId;
     if (chatSessionId && this.invocationInFlight.has(chatSessionId)) {
-      console.log('🎤 [VoiceWS:processWakeWordUtterance] Invocation already in flight, skipping');
-      voiceLog(`👂 [WakeWord] Skipping - invocation already in flight for ${chatSessionId}`);
+      console.log('🎤 [VoiceWS:processWakeWordUtterance] Invocation already in flight, queueing');
+      voiceLog(`👂 [WakeWord] Invocation in flight for ${chatSessionId}; queueing message`);
+
+      if (displayText.length > 0) {
+        let deliveredToWaiter = false;
+        try {
+          const pendingService = container.resolve(PendingUserMessageService);
+          deliveredToWaiter = pendingService.tryDeliverToWaiter(chatSessionId, displayText);
+          if (!deliveredToWaiter) {
+            pendingService.queue(chatSessionId, displayText);
+          }
+          if (deliveredToWaiter) {
+            setSessionHiddenUntilUserMessage(chatSessionId, false);
+          }
+
+          const agentId = resolvedRoute?.agentId || session.config.agentId || 'root-agent';
+          try {
+            const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+            const sessionPath = storageManager.getFullFilePath(
+              ['agents', agentId, 'sessions', chatSessionId],
+              { ensureParent: false }
+            );
+            const configPath = path.join(sessionPath, 'session-config.json');
+            if (fs.existsSync(configPath)) {
+              const rawConfig = fs.readFileSync(configPath, 'utf-8');
+              const parsedConfig = JSON.parse(rawConfig) as {
+                awaitingUserMessage?: boolean;
+                hiddenUntilUserMessage?: boolean;
+              };
+              if (parsedConfig.awaitingUserMessage || parsedConfig.hiddenUntilUserMessage) {
+                await updateSessionPrewarmState(sessionPath, {
+                  hiddenUntilUserMessage: false,
+                  awaitingUserMessage: false,
+                  context: null,
+                });
+                setSessionHiddenUntilUserMessage(chatSessionId, false);
+              }
+            }
+          } catch (error) {
+            voiceLog(`⚠️ [WakeWord] Failed to update prewarm state: ${error}`);
+          }
+        } catch (error) {
+          voiceLog('⚠️ [WakeWord] Failed to queue wake-word message:', error);
+        }
+
+        this.sendJson(session.ws, {
+          type: 'queued_message',
+          text: displayText,
+          timestamp: Date.now(),
+        });
+        if (!deliveredToWaiter) {
+          this.sendJson(session.ws, {
+            type: 'warning',
+            message: 'Session already active; message queued for follow-up.',
+            timestamp: Date.now(),
+          });
+        }
+      }
+      this.sendJson(session.ws, {
+        type: 'wake_word_listening',
+        active: true,
+        wakeWords: session.wakeWords,
+      });
       return;
     }
 
@@ -4192,13 +4389,6 @@ class VoiceWebSocketService {
     // so we don't need to disable wake word gating.
     voiceConsoleLog(
       `👂 [WakeWord] Processing: "${normalizedText.slice(0, 50)}..." serverLoop=${session.config.serverLoop}`
-    );
-
-    // Strip wake word from display text - UI should only show the command, not the wake word
-    const displayText = voiceWakeWordService.stripWakeWordPrefix(
-      normalizedText,
-      session.wakeWords,
-      session.config.agentName
     );
 
     const resetWakeWordLatch = () => {
@@ -4428,7 +4618,7 @@ class VoiceWebSocketService {
 
         voiceConsoleLog(`✅ [VoiceWS] Voice approval handled: ${intentResult.intent}`);
         // Clear the flag so we can prompt again if a new approval comes in later
-        session.approvalPromptSpoken = false;
+        this.resetApprovalPromptState(session);
       } else {
         if (isApprovalIntent) {
           // Surface the intent to the UI even if classifier did not auto-handle, so the flow can advance.
@@ -4443,7 +4633,9 @@ class VoiceWebSocketService {
         }
         // Not an approval command - notify user there's a pending approval
         // Only speak the prompt if we haven't already done so
-        if (!session.approvalPromptSpoken) {
+        if (
+          this.shouldSpeakApprovalPrompt(session, session.lastPendingApprovalId || undefined)
+        ) {
           voiceConsoleLog(
             `ℹ️ [VoiceWS] Not an approval command, notifying user of pending approval`
           );
@@ -4464,8 +4656,6 @@ class VoiceWebSocketService {
             timestamp: Date.now(),
           });
           void this.speakFiller(session, messageWithAnimation, session.config.language || 'en');
-          // Mark that we've now prompted for approval
-          session.approvalPromptSpoken = true;
         } else {
           voiceConsoleLog(
             `ℹ️ [VoiceWS] Not an approval command, but already prompted user - silently ignoring`

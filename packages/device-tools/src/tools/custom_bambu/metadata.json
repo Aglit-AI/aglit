@@ -1,7 +1,10 @@
 {
-  "name": "Bambu A1 Printer",
-  "description": "Control a Bambu A1 printer over LAN/cloud endpoints. Supports listing printers, status checks, camera access, and submitting print jobs.",
-  "categories": ["Hardware", "3D Printing"],
+  "name": "Bambu Printer",
+  "description": "Control a Bambu printer (A1, P1, X1) over LAN/cloud endpoints. Supports listing printers, status checks, camera access (JPEG streaming for A1/P1, RTSP for X1), and submitting print jobs.",
+  "categories": [
+    "Hardware",
+    "3D Printing"
+  ],
   "type": "script",
   "sessionId": "device-tools",
   "storagePath": "device-tools/custom_bambu",
@@ -64,7 +67,11 @@
       },
       "streamStatus": {
         "type": "string",
-        "enum": ["running", "ended", "error"],
+        "enum": [
+          "running",
+          "ended",
+          "error"
+        ],
         "description": "Stream status for emit_live_stream."
       },
       "agentId": {
@@ -143,7 +150,11 @@
       },
       "submitMode": {
         "type": "string",
-        "enum": ["multipart", "json", "raw"],
+        "enum": [
+          "multipart",
+          "json",
+          "raw"
+        ],
         "description": "How to send print job payloads."
       },
       "filePath": {
@@ -212,7 +223,9 @@
         }
       }
     },
-    "required": ["action"]
+    "required": [
+      "action"
+    ]
   },
   "outputSchema": {
     "type": "object",
@@ -260,7 +273,10 @@
         }
       },
       "status": {
-        "type": ["object", "string"],
+        "type": [
+          "object",
+          "string"
+        ],
         "additionalProperties": true
       },
       "cameraUrl": {
@@ -274,7 +290,10 @@
         "additionalProperties": true
       },
       "job": {
-        "type": ["object", "string"],
+        "type": [
+          "object",
+          "string"
+        ],
         "additionalProperties": true
       },
       "request": {
@@ -299,13 +318,19 @@
         "type": "string"
       }
     },
-    "required": ["success", "action"]
+    "required": [
+      "success",
+      "action"
+    ]
   },
   "entryPoint": "main.js",
   "language": "javascript",
   "website": "bambulab.com",
   "dependencyAlias": "aglit-tool-deps:custom_bambu",
   "dependencies": {
-    "pip": ["bambulabs_api"]
+    "pip": [
+      "bambulabs_api",
+      "bambu-lab-cloud-api"
+    ]
   }
 }

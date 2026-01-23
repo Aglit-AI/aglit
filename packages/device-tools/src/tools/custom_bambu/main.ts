@@ -337,6 +337,90 @@ const getCameraUrl = (input: ToolInput): string | undefined => {
   return undefined;
 };
 
+/**
+ * Gets a JPEG frame from A1/P1 printer camera using the bambu-lab-cloud-api library.
+ * This is the proper method for A1/P1 series which use JPEG streaming on port 6000,
+ * not RTSP like X1 series.
+ */
+const getJpegFrameViaPython = async (
+  host: string,
+  accessCode: string,
+  timeoutMs: number
+): Promise<Buffer> => {
+  const pythonBin = resolvePythonBinary();
+  const script = `
+import json
+import sys
+
+try:
+    from bambulab import JPEGFrameStream
+except ImportError:
+    try:
+        from bambu_lab_cloud_api import JPEGFrameStream
+    except ImportError:
+        print(json.dumps({"success": False, "error": "bambu-lab-cloud-api not installed. Run: pip install bambu-lab-cloud-api"}))
+        sys.exit(1)
+
+import base64
+
+data = json.load(sys.stdin)
+host = data.get("host")
+access_code = data.get("accessCode")
+
+if not host or not access_code:
+    print(json.dumps({"success": False, "error": "Missing host or accessCode"}))
+    sys.exit(1)
+
+try:
+    with JPEGFrameStream(host, access_code) as stream:
+        frame = stream.get_frame()
+        if frame:
+            frame_b64 = base64.b64encode(frame).decode('utf-8')
+            print(json.dumps({"success": True, "frame": frame_b64}))
+        else:
+            print(json.dumps({"success": False, "error": "No frame received from camera"}))
+except Exception as e:
+    print(json.dumps({"success": False, "error": str(e)}))
+`;
+
+  return await new Promise((resolve, reject) => {
+    const child = spawn(pythonBin, ['-c', script], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error('Camera frame capture timed out.'));
+    }, timeoutMs);
+
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', chunk => {
+      stderr += chunk.toString();
+    });
+    child.on('close', () => {
+      clearTimeout(timer);
+      try {
+        const result = JSON.parse(stdout.trim() || '{}');
+        if (!result.success) {
+          reject(new Error(result.error || stderr || 'Unknown camera error'));
+          return;
+        }
+        const frameBuffer = Buffer.from(result.frame, 'base64');
+        resolve(frameBuffer);
+      } catch (error) {
+        reject(new Error(`Failed to parse camera output: ${stdout || stderr}`));
+      }
+    });
+    child.on('error', error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.stdin.write(JSON.stringify({ host, accessCode: accessCode }));
+    child.stdin.end();
+  });
+};
+
 const listPrinters = async (input: ToolInput): Promise<PrinterRecord[]> => {
   const printers: PrinterRecord[] = [];
   const useSystem = input.useSystemPrinters ?? true;
@@ -475,9 +559,37 @@ const getCameraSnapshotData = async (
   format: 'jpeg' | 'png';
   request: ToolOutput['request'];
 }> => {
+  // First, try JPEG frame streaming for A1/P1 printers (port 6000 protocol)
+  const host = resolvePrinterHost(input);
+  const accessCode = resolveAccessCode(input);
+  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  if (host && accessCode) {
+    try {
+      const buffer = await getJpegFrameViaPython(host, accessCode, timeoutMs);
+      return {
+        buffer,
+        format: 'jpeg',
+        request: { url: `${host}:6000`, method: 'JPEGFrameStream' },
+      };
+    } catch (jpegError) {
+      // Log and fall through to HTTP snapshot method
+      console.error(
+        '[custom_bambu] JPEG frame streaming failed, trying HTTP snapshot:',
+        jpegError instanceof Error ? jpegError.message : String(jpegError)
+      );
+    }
+  }
+
+  // Fall back to HTTP snapshot URL method
   const snapshotUrl = parseString(input.cameraSnapshotUrl) || getEnv('BAMBU_CAMERA_SNAPSHOT_URL');
   if (!snapshotUrl) {
-    throw new Error('cameraSnapshotUrl is required for camera snapshot requests.');
+    throw new Error(
+      'Camera snapshot failed. For A1/P1 printers, ensure: (1) LAN Mode Liveview is enabled in printer settings, ' +
+      '(2) bambu-lab-cloud-api Python package is installed (pip install bambu-lab-cloud-api), ' +
+      '(3) printerHost and accessCode are provided. ' +
+      'Alternatively, provide cameraSnapshotUrl for HTTP-based snapshots.'
+    );
   }
 
   const accessToken = parseString(input.accessToken) || getEnv('BAMBU_ACCESS_TOKEN');
@@ -485,7 +597,6 @@ const getCameraSnapshotData = async (
     parseRecord(input.cameraHeaders) || parseRecord(input.headers),
     accessToken
   );
-  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const response = await fetchWithTimeout(snapshotUrl, { method: 'GET', headers }, timeoutMs);
   const buffer = Buffer.from(await response.arrayBuffer());
   const format = inferImageFormat(response.headers.get('content-type'));

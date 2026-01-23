@@ -317,6 +317,7 @@ const PUBLIC_CHAT_AUTH_SESSION_KEY = 'aglit.publicChat.authSessionId';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
+const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
 
 export const setPublicChatApiKey = (apiKey: string | null | undefined): void => {
   if (typeof window === 'undefined') {
@@ -526,16 +527,62 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   const token = sanitizeToken(
     (window as any).__AGLIT_REMOTE_USER_TOKEN__ ?? readMetaContent('aglit-remote-user-token')
   );
-  if (!token) {
-    return {};
+  const hasToken = Boolean(token);
+
+  const headers: Record<string, string> = {};
+
+  if (token) {
+    const bearerToken = token.startsWith(BEARER_PREFIX) ? token : `${BEARER_PREFIX}${token}`;
+    headers.Authorization = bearerToken;
+    headers['X-Aglit-Authorization'] = bearerToken;
   }
 
-  const bearerToken = token.startsWith(BEARER_PREFIX) ? token : `${BEARER_PREFIX}${token}`;
+  const resolveRemoteUserEmail = (): string | null => {
+    const explicit = sanitizeToken(
+      (window as any).__AGLIT_REMOTE_USER_EMAIL__ ??
+        readMetaContent('aglit-remote-user-email') ??
+        (() => {
+          try {
+            return window.localStorage.getItem(REMOTE_USER_EMAIL_STORAGE_KEY);
+          } catch {
+            return null;
+          }
+        })()
+    );
 
-  return {
-    Authorization: bearerToken,
-    'X-Aglit-Authorization': bearerToken,
+    if (explicit) {
+      return explicit.toLowerCase();
+    }
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const paramEmail =
+        params.get('userEmail')?.trim() ||
+        params.get('email')?.trim() ||
+        params.get('remoteUserEmail')?.trim();
+      if (paramEmail) {
+        return paramEmail.toLowerCase();
+      }
+    } catch {
+      // Ignore URL parsing errors
+    }
+
+    if (!hasToken) {
+      const host = window.location.hostname;
+      if (host === 'localhost' || host === '127.0.0.1') {
+        return 'local-dev@aglit.ai';
+      }
+    }
+
+    return null;
   };
+
+  const email = resolveRemoteUserEmail();
+  if (email) {
+    headers['X-Aglit-User-Email'] = email;
+  }
+
+  return headers;
 };
 
 export const isRemoteUserChat = (): boolean => {

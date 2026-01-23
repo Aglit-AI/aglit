@@ -1340,7 +1340,8 @@ Set finalMessage to the greeting provided in the prompt (this will be spoken aut
 Use \${knowledge:firstName || '${userName}'} for the user's name in the greeting.
 Include any provided followUpSuggestions in the finalize call.
 Do not do any other work before that finalize call. Do not call other tools before it.
-After the finalize tool returns with nextUserMessage, treat it as the new user message and continue normally using the available tools. If the tool output includes openApps or recommendedCustomTools, treat them as the latest context.
+After the finalize tool returns with nextUserMessage, treat it as the new user message and continue normally using the available tools.
+If the tool output includes openApps or recommendedCustomTools, treat them as the latest context and use them to tailor your response and suggestions (prefer them over any earlier context).
 Example finalize call:
 {"action":"finalize","finalMessage":"<greeting>","followUpSuggestions":["..."]}`;
         verboseLog('🚀 [ProviderInvocationRouter] PREWARM: using minimal system prompt');

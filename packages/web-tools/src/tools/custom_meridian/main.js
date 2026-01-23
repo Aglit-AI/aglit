@@ -1,103 +1,104 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args.js';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
-
 const DEFAULT_WAIT_MS = 1500;
 const MAX_DURATION_MS = 30000;
 const BASE_URL = 'https://meridian.ai';
-const parseString = value => {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed ? trimmed : undefined;
+const parseString = (value) => {
+    if (typeof value !== 'string')
+        return undefined;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : undefined;
 };
-const parseNumber = value => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  return value;
+const parseNumber = (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value))
+        return undefined;
+    return value;
 };
-const normalizeInput = raw => {
-  const action = parseString(raw.action) || 'open';
-  const allowed = ['open', 'login', 'download'];
-  if (!allowed.includes(action)) {
-    throw new Error(`Unsupported action "${action}".`);
-  }
-  const waitMs = parseNumber(raw.waitMs);
-  return {
-    action,
-    email: parseString(raw.email),
-    password: parseString(raw.password),
-    windowId: parseString(raw.windowId),
-    browserType: parseString(raw.browserType),
-    displayNumber: parseNumber(raw.displayNumber),
-    waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
-    returnView: typeof raw.returnView === 'boolean' ? raw.returnView : false,
-  };
+const normalizeInput = (raw) => {
+    const action = (parseString(raw.action) || 'open');
+    const allowed = ['open', 'login', 'download'];
+    if (!allowed.includes(action)) {
+        throw new Error(`Unsupported action "${action}".`);
+    }
+    const waitMs = parseNumber(raw.waitMs);
+    return {
+        action,
+        email: parseString(raw.email),
+        password: parseString(raw.password),
+        windowId: parseString(raw.windowId),
+        browserType: parseString(raw.browserType),
+        displayNumber: parseNumber(raw.displayNumber),
+        waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
+        returnView: typeof raw.returnView === 'boolean' ? raw.returnView : false,
+    };
 };
 const navigateTo = async (url, input, reason) => {
-  const navResponse = await runTool({
-    toolName: 'p1_browser',
-    args: {
-      action: 'navigate',
-      url,
-      ...(input.windowId ? { windowId: input.windowId } : {}),
-      ...(input.browserType ? { browserType: input.browserType } : {}),
-      ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-    },
-    reason,
-  });
-  const navResult = unwrapToolResult(navResponse) || {};
-  const windowId = navResult.windowId || input.windowId;
-  if (!windowId) {
-    throw new Error('Browser windowId missing after navigation.');
-  }
-  return {
-    windowId,
-    appId: navResult.appId,
-    url: navResult.url || url,
-    title: navResult.title,
-    capturePath: navResult.capturePath,
-    screenshotPath: navResult.screenshotPath,
-  };
+    const navResponse = await runTool({
+        toolName: 'p1_browser',
+        args: {
+            action: 'navigate',
+            url,
+            ...(input.windowId ? { windowId: input.windowId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+        },
+        reason,
+    });
+    const navResult = unwrapToolResult(navResponse) || {};
+    const windowId = navResult.windowId || input.windowId;
+    if (!windowId) {
+        throw new Error('Browser windowId missing after navigation.');
+    }
+    return {
+        windowId,
+        appId: navResult.appId,
+        url: navResult.url || url,
+        title: navResult.title,
+        capturePath: navResult.capturePath,
+        screenshotPath: navResult.screenshotPath,
+    };
 };
 const runBrowserScript = async (windowId, code, reason) => {
-  const response = await runTool({
-    toolName: 'p1_browser',
-    args: { action: 'execute_javascript', windowId, code },
-    reason,
-  });
-  const result = unwrapToolResult(response);
-  return result?.result ?? result;
+    const response = await runTool({
+        toolName: 'p1_browser',
+        args: { action: 'execute_javascript', windowId, code },
+        reason,
+    });
+    const result = unwrapToolResult(response);
+    return result?.result ?? result;
 };
 const captureView = async (appId, reason) => {
-  if (!appId) {
-    return {};
-  }
-  const response = await runTool({
-    toolName: 'p1_desktop',
-    args: { action: 'view', appId },
-    reason,
-  });
-  const viewResult = unwrapToolResult(response) || {};
-  const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
-  const vision = window?.vision || viewResult.vision || null;
-  return {
-    indexPath: vision?.indexPath,
-    indexUri: vision?.indexUri,
-    windowId: window?.windowId || viewResult.windowId,
-  };
+    if (!appId) {
+        return {};
+    }
+    const response = await runTool({
+        toolName: 'p1_desktop',
+        args: { action: 'view', appId },
+        reason,
+    });
+    const viewResult = unwrapToolResult(response) || {};
+    const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
+    const vision = window?.vision || viewResult.vision || null;
+    return {
+        indexPath: vision?.indexPath,
+        indexUri: vision?.indexUri,
+        windowId: window?.windowId || viewResult.windowId,
+    };
 };
 const performLogin = async (nav, input) => {
-  const trace = {
-    method: 'js',
-    usedVision: false,
-    usedJsFocus: false,
-    usedJsSubmit: false,
-  };
-  if (!input.email || !input.password) {
-    trace.notes = 'Email and password required for login.';
-    return { trace, loggedIn: false };
-  }
-  // Use JavaScript-only approach for login (less invasive than native click/type)
-  const loginScript = `(() => {
+    const trace = {
+        method: 'js',
+        usedVision: false,
+        usedJsFocus: false,
+        usedJsSubmit: false,
+    };
+    if (!input.email || !input.password) {
+        trace.notes = 'Email and password required for login.';
+        return { trace, loggedIn: false };
+    }
+    // Use JavaScript-only approach for login (less invasive than native click/type)
+    const loginScript = `(() => {
     // Multiple selector strategies for finding email input
     const emailSelectors = [
       'input[type="email"]',
@@ -201,25 +202,25 @@ const performLogin = async (nav, input) => {
     passwordInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     return { success: true, method: 'enter-key' };
   })()`;
-  const jsResult = await runBrowserScript(nav.windowId, loginScript, 'Fill login form via JS');
-  if (jsResult?.success) {
-    trace.usedJsSubmit = true;
-    trace.method = `js-${jsResult.method || 'submit'}`;
-    await sleep(input.waitMs);
-    return { trace, loggedIn: true };
-  }
-  trace.notes = jsResult?.error || 'Could not find or fill login form elements.';
-  return { trace, loggedIn: false };
+    const jsResult = await runBrowserScript(nav.windowId, loginScript, 'Fill login form via JS');
+    if (jsResult?.success) {
+        trace.usedJsSubmit = true;
+        trace.method = `js-${jsResult.method || 'submit'}`;
+        await sleep(input.waitMs);
+        return { trace, loggedIn: true };
+    }
+    trace.notes = jsResult?.error || 'Could not find or fill login form elements.';
+    return { trace, loggedIn: false };
 };
 const performDownload = async (nav, input) => {
-  const trace = {
-    method: 'js',
-    usedVision: false,
-    usedJsFocus: false,
-    usedJsSubmit: false,
-  };
-  // Use JavaScript-only approach for download (less invasive than native clicks)
-  const downloadScript = `(() => {
+    const trace = {
+        method: 'js',
+        usedVision: false,
+        usedJsFocus: false,
+        usedJsSubmit: false,
+    };
+    // Use JavaScript-only approach for download (less invasive than native clicks)
+    const downloadScript = `(() => {
     // Multiple selector strategies for finding download button
     const downloadSelectors = [
       'a[download]',
@@ -264,148 +265,137 @@ const performDownload = async (nav, input) => {
 
     return { success: false, error: 'Could not find download button' };
   })()`;
-  const jsResult = await runBrowserScript(
-    nav.windowId,
-    downloadScript,
-    'Click download button via JS'
-  );
-  if (jsResult?.success) {
-    trace.usedJsSubmit = true;
-    trace.method = `js-${jsResult.method || 'click'}`;
-    trace.notes = `Download initiated via ${jsResult.method}`;
-    await sleep(input.waitMs);
-    return { trace, downloadStarted: true };
-  }
-  trace.notes = jsResult?.error || 'Could not find download button.';
-  return { trace, downloadStarted: false };
+    const jsResult = await runBrowserScript(nav.windowId, downloadScript, 'Click download button via JS');
+    if (jsResult?.success) {
+        trace.usedJsSubmit = true;
+        trace.method = `js-${jsResult.method || 'click'}`;
+        trace.notes = `Download initiated via ${jsResult.method}`;
+        await sleep(input.waitMs);
+        return { trace, downloadStarted: true };
+    }
+    trace.notes = jsResult?.error || 'Could not find download button.';
+    return { trace, downloadStarted: false };
 };
-const outputJson = payload => {
-  console.log(JSON.stringify(payload, null, 2));
+const outputJson = (payload) => {
+    console.log(JSON.stringify(payload, null, 2));
 };
 const main = async () => {
-  const input = normalizeInput(resolveToolInput());
-  const action = input.action;
-  const startedAt = Date.now();
-  const isBudgetExceeded = () => Date.now() - startedAt > MAX_DURATION_MS;
-  if (action === 'open') {
-    const nav = await navigateTo(BASE_URL, input, 'Open Meridian AI');
-    const view =
-      input.returnView && !isBudgetExceeded()
-        ? await captureView(nav.appId, 'Capture Meridian AI view')
-        : {};
-    const output = {
-      success: true,
-      action,
-      url: nav.url,
-      title: nav.title,
-      windowId: nav.windowId,
-      appId: nav.appId,
-      capturePath: nav.capturePath,
-      screenshotPath: nav.screenshotPath,
-      view: {
-        indexPath: view.indexPath,
-        indexUri: view.indexUri,
-        windowId: view.windowId,
-      },
-    };
-    outputJson(output);
-    return;
-  }
-  if (action === 'login') {
-    // Navigate to login page
-    const loginUrl = `${BASE_URL}/login`;
-    const nav = await navigateTo(loginUrl, input, 'Open Meridian AI login page');
-    if (isBudgetExceeded()) {
-      const output = {
-        success: false,
-        action,
-        url: nav.url,
-        windowId: nav.windowId,
-        error: 'Time budget exceeded before login.',
-      };
-      outputJson(output);
-      return;
+    const input = normalizeInput(resolveToolInput());
+    const action = input.action;
+    const startedAt = Date.now();
+    const isBudgetExceeded = () => Date.now() - startedAt > MAX_DURATION_MS;
+    if (action === 'open') {
+        const nav = await navigateTo(BASE_URL, input, 'Open Meridian AI');
+        const view = input.returnView && !isBudgetExceeded()
+            ? await captureView(nav.appId, 'Capture Meridian AI view')
+            : {};
+        const output = {
+            success: true,
+            action,
+            url: nav.url,
+            title: nav.title,
+            windowId: nav.windowId,
+            appId: nav.appId,
+            capturePath: nav.capturePath,
+            screenshotPath: nav.screenshotPath,
+            view: {
+                indexPath: view.indexPath,
+                indexUri: view.indexUri,
+                windowId: view.windowId,
+            },
+        };
+        outputJson(output);
+        return;
     }
-    await sleep(input.waitMs);
-    const { trace, loggedIn } = await performLogin(nav, input);
-    const view =
-      input.returnView && !isBudgetExceeded()
-        ? await captureView(nav.appId, 'Capture post-login view')
-        : {};
-    const output = {
-      success: loggedIn,
-      action,
-      url: nav.url,
-      title: nav.title,
-      windowId: nav.windowId,
-      appId: nav.appId,
-      capturePath: nav.capturePath,
-      screenshotPath: nav.screenshotPath,
-      loggedIn,
-      automation: trace,
-      view: view.indexPath
-        ? {
-            indexPath: view.indexPath,
-            indexUri: view.indexUri,
-            windowId: view.windowId,
-          }
-        : undefined,
-      error: loggedIn ? undefined : trace.notes,
-    };
-    outputJson(output);
-    return;
-  }
-  if (action === 'download') {
-    // First navigate to the app (assuming already logged in or public download)
-    const nav = await navigateTo(BASE_URL, input, 'Open Meridian AI for download');
-    if (isBudgetExceeded()) {
-      const output = {
-        success: false,
-        action,
-        url: nav.url,
-        windowId: nav.windowId,
-        error: 'Time budget exceeded before download.',
-      };
-      outputJson(output);
-      return;
+    if (action === 'login') {
+        // Navigate to login page
+        const loginUrl = `${BASE_URL}/login`;
+        const nav = await navigateTo(loginUrl, input, 'Open Meridian AI login page');
+        if (isBudgetExceeded()) {
+            const output = {
+                success: false,
+                action,
+                url: nav.url,
+                windowId: nav.windowId,
+                error: 'Time budget exceeded before login.',
+            };
+            outputJson(output);
+            return;
+        }
+        await sleep(input.waitMs);
+        const { trace, loggedIn } = await performLogin(nav, input);
+        const view = input.returnView && !isBudgetExceeded()
+            ? await captureView(nav.appId, 'Capture post-login view')
+            : {};
+        const output = {
+            success: loggedIn,
+            action,
+            url: nav.url,
+            title: nav.title,
+            windowId: nav.windowId,
+            appId: nav.appId,
+            capturePath: nav.capturePath,
+            screenshotPath: nav.screenshotPath,
+            loggedIn,
+            automation: trace,
+            view: view.indexPath ? {
+                indexPath: view.indexPath,
+                indexUri: view.indexUri,
+                windowId: view.windowId,
+            } : undefined,
+            error: loggedIn ? undefined : trace.notes,
+        };
+        outputJson(output);
+        return;
     }
-    await sleep(input.waitMs);
-    const { trace, downloadStarted } = await performDownload(nav, input);
-    const view =
-      input.returnView && !isBudgetExceeded()
-        ? await captureView(nav.appId, 'Capture post-download view')
-        : {};
-    const output = {
-      success: downloadStarted,
-      action,
-      url: nav.url,
-      title: nav.title,
-      windowId: nav.windowId,
-      appId: nav.appId,
-      capturePath: nav.capturePath,
-      screenshotPath: nav.screenshotPath,
-      downloadStarted,
-      automation: trace,
-      view: view.indexPath
-        ? {
-            indexPath: view.indexPath,
-            indexUri: view.indexUri,
-            windowId: view.windowId,
-          }
-        : undefined,
-      error: downloadStarted ? undefined : trace.notes,
-    };
-    outputJson(output);
-    return;
-  }
-  throw new Error(`Unknown action: ${action}`);
+    if (action === 'download') {
+        // First navigate to the app (assuming already logged in or public download)
+        const nav = await navigateTo(BASE_URL, input, 'Open Meridian AI for download');
+        if (isBudgetExceeded()) {
+            const output = {
+                success: false,
+                action,
+                url: nav.url,
+                windowId: nav.windowId,
+                error: 'Time budget exceeded before download.',
+            };
+            outputJson(output);
+            return;
+        }
+        await sleep(input.waitMs);
+        const { trace, downloadStarted } = await performDownload(nav, input);
+        const view = input.returnView && !isBudgetExceeded()
+            ? await captureView(nav.appId, 'Capture post-download view')
+            : {};
+        const output = {
+            success: downloadStarted,
+            action,
+            url: nav.url,
+            title: nav.title,
+            windowId: nav.windowId,
+            appId: nav.appId,
+            capturePath: nav.capturePath,
+            screenshotPath: nav.screenshotPath,
+            downloadStarted,
+            automation: trace,
+            view: view.indexPath ? {
+                indexPath: view.indexPath,
+                indexUri: view.indexUri,
+                windowId: view.windowId,
+            } : undefined,
+            error: downloadStarted ? undefined : trace.notes,
+        };
+        outputJson(output);
+        return;
+    }
+    throw new Error(`Unknown action: ${action}`);
 };
 main().catch(error => {
-  const output = {
-    success: false,
-    action: resolveToolInput().action || 'unknown',
-    error: error instanceof Error ? error.message : String(error),
-  };
-  outputJson(output);
-  process.exitCode = 1;
+    const output = {
+        success: false,
+        action: resolveToolInput().action || 'unknown',
+        error: error instanceof Error ? error.message : String(error),
+    };
+    outputJson(output);
+    process.exitCode = 1;
 });

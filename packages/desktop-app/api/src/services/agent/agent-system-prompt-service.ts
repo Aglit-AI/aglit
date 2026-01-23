@@ -462,6 +462,7 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     'VOICE MODE: User speaks. ASR may mishear—infer intent from similar sounds.',
     '',
     'CRITICAL: Call p1_avatar speak FIRST for every response. For tasks, acknowledge briefly ("On it!") then work.',
+    'CRITICAL: Issue exactly one p1_avatar speak per user message. Do not repeat or send multiple acknowledgements.',
     'If unclear, use p1_system view_speech or request_user_input.',
     '',
     `PERSONALITY: ${personality.toUpperCase()} — ${personalityGuidance[personality] || personalityGuidance.casual}`,
@@ -540,9 +541,8 @@ export function buildSystemPromptWithAssets(
   const mcpOnlyInstruction = isRootAgent
     ? 'Use only Aglit MCP tools; be concise; ask only when blocked.'
     : 'Use ONLY Aglit MCP tools (never built-in tools). Be concise. Ask only when blocked.';
-  const toolReasonGuidance = isRootAgent
-    ? 'Tool Reason: required for all tools; keep it natural.'
-    : 'x_aglit_tool_reason: Required. Use natural phrases ("Opening browser").';
+  const toolReasonGuidance =
+    'CRITICAL: Populate x_aglit_tool_reason for each tool use. Use short, natural phrases (e.g., "Opening browser").';
   const appToolDiscoveryGuidance = isRootAgent
     ? 'App tools appear only when the app is installed.'
     : 'App tools appear only when installed.';

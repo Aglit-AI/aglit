@@ -82,7 +82,12 @@ import {
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { computeClickOverlay, deriveOverlayFromAnnotations } from '../utils/toolPreview';
 import { VoiceChatContainer, preloadVRM } from '../voice';
-import { getStoredAudioDevice, storeAudioDevice } from '../voice/VoiceWaveButton';
+import {
+  getStoredAudioDevice,
+  getStoredAudioOutputDevice,
+  storeAudioDevice,
+  storeAudioOutputDevice,
+} from '../voice/VoiceWaveButton';
 import { AgentMemoryDialog } from './AgentMemoryDialog';
 import { ChatDeleteDialog } from './ChatDeleteDialog';
 import { ChatRenameDialog } from './ChatRenameDialog';
@@ -991,6 +996,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
   }, []);
 
+  // Selected audio input device for voice recording
+  const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState<string | undefined>(
+    () => getStoredAudioDevice() ?? undefined
+  );
+  const handleAudioDeviceSelect = useCallback((deviceId: string) => {
+    setSelectedAudioDeviceId(deviceId);
+    storeAudioDevice(deviceId);
+  }, []);
+  // Selected audio output device for TTS playback
+  const [selectedAudioOutputDeviceId, setSelectedAudioOutputDeviceId] = useState<
+    string | undefined
+  >(() => getStoredAudioOutputDevice() ?? undefined);
+  const handleAudioOutputDeviceSelect = useCallback((deviceId: string) => {
+    setSelectedAudioOutputDeviceId(deviceId);
+    storeAudioOutputDevice(deviceId);
+  }, []);
+
   // TTS audio playback for voice responses
   const {
     queueAudio: queueTTSAudio,
@@ -1005,6 +1027,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // In overlay window (windowed=true): always play audio
     // In main window: disable when not focused to prevent duplicate audio
     disabled: !windowed && !windowFocused,
+    outputDeviceId: selectedAudioOutputDeviceId,
     // Update audioStartTime when TTS actually starts playing (for accurate lip sync)
     onPlaybackStart: () => {
       if (voiceSessionId) {
@@ -1095,14 +1118,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     syncSessionId(voiceSessionId);
   }, [isVoiceMode, sessionId, syncSessionId, voiceSessionId, fallbackVoiceSessionId]);
 
-  // Selected audio input device for voice recording
-  const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState<string | undefined>(
-    () => getStoredAudioDevice() ?? undefined
-  );
-  const handleAudioDeviceSelect = useCallback((deviceId: string) => {
-    setSelectedAudioDeviceId(deviceId);
-    storeAudioDevice(deviceId);
-  }, []);
   // Resolve wake words: prefer prop (from overlay init) over agent config
   const resolvedWakeWords = wakeWordsProp ?? agent?.wakeWords;
 
@@ -1315,6 +1330,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           if (pausedEvent.skipIntro) {
             setSkipIntroFromPrewarm(true);
           }
+          // Clear any stale approval UI while waiting for user input
+          setPendingToolApproval(null);
+          if (voiceSessionId) {
+            setPendingApproval(voiceSessionId, null);
+            setApprovalLoading(voiceSessionId, false, false);
+          }
           // Show ready message if provided
           if (pausedEvent.message) {
             setVoiceAssistantResponse(pausedEvent.message);
@@ -1331,15 +1352,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             pausedData.id
           );
           setPendingToolApproval(pausedData);
+          if (voiceSessionId) {
+            setPendingApproval(voiceSessionId, pausedData);
+            setApprovalLoading(voiceSessionId, false, false);
+          }
         } else {
-          // Fallback: just show message if no data
-          setVoiceAssistantResponse('Waiting for approval...');
+          // Fallback: show message only when provided
+          if (pausedEvent.message) {
+            setVoiceAssistantResponse(pausedEvent.message);
+          }
         }
       }
 
       if (event.type === 'queued_message') {
         if (event.text) {
+          setLastUserMessage(event.text);
+          if (voiceSessionId) {
+            storeSetLastUserMessage(voiceSessionId, event.text);
+          }
+        }
+      }
+
+      if (event.type === 'speak_text') {
+        if (event.text && isVoiceModeRef.current) {
           setVoiceAssistantResponse(event.text);
+          const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
+          if (activeSessionId && voiceServerLoopEnabled) {
+            updateLastAssistantMessage(activeSessionId, event.text);
+          }
         }
       }
 
@@ -3545,9 +3585,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onToggleMic: handleHeaderMicToggle,
       ttsVolume,
       onTtsVolumeChange: handleTtsVolumeChange,
+      selectedAudioOutputDeviceId,
+      onSelectAudioOutputDevice: handleAudioOutputDeviceSelect,
     }),
     [
       handleAudioDeviceSelect,
+      handleAudioOutputDeviceSelect,
       handleHeaderMicToggle,
       handleTtsVolumeChange,
       isApprovalListening,
@@ -3557,6 +3600,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       micAudioLevel,
       recordingState,
       selectedAudioDeviceId,
+      selectedAudioOutputDeviceId,
       ttsVolume,
     ]
   );

@@ -1,5 +1,5 @@
 import type { AgentConfig, Provider } from '@aglit-ai/types';
-import { normalizeProviderInput } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, normalizeProviderInput } from '@aglit-ai/types';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { container } from 'tsyringe';
@@ -208,6 +208,15 @@ const initSession = async (
     await fs.mkdir(sessionPath, { recursive: true });
     await fs.writeFile(path.join(sessionPath, 'conversation.jsonl'), '', 'utf-8');
 
+    const toolIdsSnapshot = Array.isArray(agent.toolIds)
+      ? Array.from(
+          new Set([
+            ...agent.toolIds.filter(id => typeof id === 'string' && id.trim().length > 0),
+            ...ALWAYS_ENABLED_TOOL_IDS,
+          ])
+        )
+      : [...ALWAYS_ENABLED_TOOL_IDS];
+
     const now = new Date().toISOString();
     const sessionConfig = {
       providerSettings: {
@@ -222,6 +231,7 @@ const initSession = async (
       updatedAt: now,
       context: null,
       hiddenUntilUserMessage: true,
+      toolIds: toolIdsSnapshot,
     };
 
     await fs.writeFile(

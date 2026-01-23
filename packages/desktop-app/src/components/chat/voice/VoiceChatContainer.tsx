@@ -309,6 +309,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // - sessionConversationStore: session data (messages, scene state)
   // ============================================================================
   const storeState = useVoiceSession(voiceSessionId ?? '');
+  const voiceAssistantResponse = storeState.voiceAssistantResponse ?? null;
 
   // Store actions for triggering callbacks (replaces callback props)
   const triggerSuggestion = useVoiceSessionStore(s => s.triggerSuggestion);
@@ -859,7 +860,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Dialog text should only reflect spoken content (current sentence being said).
   // Prefer speakingText (server-loop speak_text), then local dialogText (p1_avatar speech).
-  const rawDialogText = speakingText || dialogText || '';
+  const rawDialogText = speakingText || dialogText || voiceAssistantResponse || '';
   const displayDialogText = stripAllTTSFormatting(rawDialogText, userInfoForSubstitution);
   const [dialogHasOverflow, setDialogHasOverflow] = useState(false);
   const [dialogCanScrollUp, setDialogCanScrollUp] = useState(false);

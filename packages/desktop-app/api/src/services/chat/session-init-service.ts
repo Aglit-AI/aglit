@@ -3,7 +3,7 @@ import { promises as fs } from 'fs';
 import * as fsSync from 'fs';
 import * as path from 'path';
 
-import type { Provider } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, type Provider } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../agent/agent-management-service';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -270,6 +270,15 @@ export async function initializeAgentSession(
     const conversationPath = path.join(sessionPath, 'conversation.jsonl');
     await fs.writeFile(conversationPath, '', 'utf-8');
 
+    const toolIdsSnapshot = Array.isArray(agentConfig?.toolIds)
+      ? Array.from(
+          new Set([
+            ...agentConfig.toolIds.filter(id => typeof id === 'string' && id.trim().length > 0),
+            ...ALWAYS_ENABLED_TOOL_IDS,
+          ])
+        )
+      : [...ALWAYS_ENABLED_TOOL_IDS];
+
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
     const now = new Date().toISOString();
     const sessionConfig = {
@@ -284,6 +293,7 @@ export async function initializeAgentSession(
       createdAt: now,
       updatedAt: now,
       context: sessionContext,
+      toolIds: toolIdsSnapshot,
     };
 
     await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');

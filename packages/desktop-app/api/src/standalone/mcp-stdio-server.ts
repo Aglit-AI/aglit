@@ -767,6 +767,48 @@ function setupMCPHandlers(server: Server) {
         const aliasName = request.params.name;
         const toolId = resolveOriginalToolName(aliasName);
         const args = request.params.arguments || {};
+        const buildFriendlyReason = (toolName: string, toolArgs: Record<string, any>): string => {
+          const action =
+            typeof toolArgs.action === 'string' ? toolArgs.action.toLowerCase() : '';
+          const normalized = toolName.toLowerCase();
+
+          if (normalized.startsWith('p1_browser')) {
+            if (action === 'navigate') return 'Opening a web page';
+            if (action === 'execute_javascript') return 'Reading the page';
+            return action ? `Using the browser (${action.replace(/_/g, ' ')})` : 'Using the browser';
+          }
+          if (normalized.startsWith('p1_desktop')) {
+            return 'Working on the desktop';
+          }
+          if (normalized.startsWith('p1_terminal')) {
+            if (action === 'open') return 'Opening a terminal';
+            if (action === 'type') return 'Running a terminal command';
+            return 'Using the terminal';
+          }
+          if (normalized.startsWith('p1_file')) {
+            if (action === 'view' || action === 'read') return 'Reading a file';
+            if (action === 'write' || action === 'update' || action === 'append') {
+              return 'Saving a file';
+            }
+            if (action === 'delete') return 'Deleting a file';
+            return 'Working with files';
+          }
+          if (normalized.startsWith('p1_avatar')) {
+            if (action === 'speak') return 'Speaking';
+            if (action === 'emotion') return 'Showing an emotion';
+            if (action === 'animation') return 'Animating the avatar';
+            return 'Updating the avatar';
+          }
+          if (normalized.startsWith('p1_system')) {
+            if (action === 'finalize') return 'Wrapping up';
+            if (action === 'request_user_input') return 'Asking for input';
+            return 'Using system tools';
+          }
+          if (normalized.startsWith('mcp_')) {
+            return 'Using an external tool';
+          }
+          return 'Using a tool';
+        };
 
         const aliasSuffix = aliasName && aliasName !== toolId ? ` (alias: ${aliasName})` : '';
         process.stderr.write(
@@ -808,7 +850,8 @@ function setupMCPHandlers(server: Server) {
               name: toolId,
               arguments: {
                 ...args,
-                x_aglit_tool_reason: args.x_aglit_tool_reason || `MCP: Execute ${toolId}`,
+                x_aglit_tool_reason:
+                  args.x_aglit_tool_reason || buildFriendlyReason(toolId, args),
               },
             },
             context: {

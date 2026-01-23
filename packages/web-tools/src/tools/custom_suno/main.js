@@ -1,105 +1,109 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args.js';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
-
 const BASE_URL = 'https://suno.com';
 const DEFAULT_WAIT_MS = 1200;
-const parseString = value => {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed ? trimmed : undefined;
+const parseString = (value) => {
+    if (typeof value !== 'string')
+        return undefined;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : undefined;
 };
-const parseNumber = value => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  return value;
+const parseNumber = (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value))
+        return undefined;
+    return value;
 };
-const parseBoolean = value => {
-  if (typeof value !== 'boolean') return undefined;
-  return value;
+const parseBoolean = (value) => {
+    if (typeof value !== 'boolean')
+        return undefined;
+    return value;
 };
-const normalizeInput = raw => {
-  const action = parseString(raw.action) || 'generate_song';
-  const allowed = ['open', 'generate_song', 'list_songs', 'play_song'];
-  if (!allowed.includes(action)) {
-    throw new Error(`Unsupported action "${action}".`);
-  }
-  const waitMs = parseNumber(raw.waitMs);
-  return {
-    action,
-    prompt: parseString(raw.prompt),
-    lyrics: parseString(raw.lyrics),
-    style: parseString(raw.style),
-    title: parseString(raw.title),
-    instrumental: parseBoolean(raw.instrumental),
-    songUrl: parseString(raw.songUrl),
-    songId: parseString(raw.songId),
-    windowId: parseString(raw.windowId),
-    browserType: parseString(raw.browserType),
-    displayNumber: parseNumber(raw.displayNumber),
-    waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
-    returnView: parseBoolean(raw.returnView) ?? false,
-  };
+const normalizeInput = (raw) => {
+    const action = (parseString(raw.action) || 'generate_song');
+    const allowed = ['open', 'generate_song', 'list_songs', 'play_song'];
+    if (!allowed.includes(action)) {
+        throw new Error(`Unsupported action "${action}".`);
+    }
+    const waitMs = parseNumber(raw.waitMs);
+    return {
+        action,
+        prompt: parseString(raw.prompt),
+        lyrics: parseString(raw.lyrics),
+        style: parseString(raw.style),
+        title: parseString(raw.title),
+        instrumental: parseBoolean(raw.instrumental),
+        songUrl: parseString(raw.songUrl),
+        songId: parseString(raw.songId),
+        windowId: parseString(raw.windowId),
+        browserType: parseString(raw.browserType),
+        displayNumber: parseNumber(raw.displayNumber),
+        waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
+        returnView: parseBoolean(raw.returnView) ?? false,
+    };
 };
 const navigateTo = async (url, input, reason) => {
-  const navResponse = await runTool({
-    toolName: 'p1_browser',
-    args: {
-      action: 'navigate',
-      url,
-      ...(input.windowId ? { windowId: input.windowId } : {}),
-      ...(input.browserType ? { browserType: input.browserType } : {}),
-      ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-    },
-    reason,
-  });
-  const navResult = unwrapToolResult(navResponse) || {};
-  const windowId = navResult.windowId || input.windowId;
-  if (!windowId) {
-    throw new Error('Browser windowId missing after navigation.');
-  }
-  return {
-    windowId,
-    appId: navResult.appId,
-    url: navResult.url || url,
-    title: navResult.title,
-    capturePath: navResult.capturePath,
-    screenshotPath: navResult.screenshotPath,
-  };
+    const navResponse = await runTool({
+        toolName: 'p1_browser',
+        args: {
+            action: 'navigate',
+            url,
+            ...(input.windowId ? { windowId: input.windowId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+        },
+        reason,
+    });
+    const navResult = unwrapToolResult(navResponse) || {};
+    const windowId = navResult.windowId || input.windowId;
+    if (!windowId) {
+        throw new Error('Browser windowId missing after navigation.');
+    }
+    return {
+        windowId,
+        appId: navResult.appId,
+        url: navResult.url || url,
+        title: navResult.title,
+        capturePath: navResult.capturePath,
+        screenshotPath: navResult.screenshotPath,
+    };
 };
 const runBrowserScript = async (windowId, code, reason) => {
-  const response = await runTool({
-    toolName: 'p1_browser',
-    args: { action: 'execute_javascript', windowId, code },
-    reason,
-  });
-  const result = unwrapToolResult(response);
-  return result?.result ?? result;
+    const response = await runTool({
+        toolName: 'p1_browser',
+        args: { action: 'execute_javascript', windowId, code },
+        reason,
+    });
+    const result = unwrapToolResult(response);
+    return result?.result ?? result;
 };
 const captureView = async (appId, reason) => {
-  if (!appId) return {};
-  const response = await runTool({
-    toolName: 'p1_desktop',
-    args: { action: 'view', appId },
-    reason,
-  });
-  const viewResult = unwrapToolResult(response) || {};
-  const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
-  const vision = window?.vision || viewResult.vision || null;
-  return {
-    indexPath: vision?.indexPath,
-    indexUri: vision?.indexUri,
-    windowId: window?.windowId || viewResult.windowId,
-  };
+    if (!appId)
+        return {};
+    const response = await runTool({
+        toolName: 'p1_desktop',
+        args: { action: 'view', appId },
+        reason,
+    });
+    const viewResult = unwrapToolResult(response) || {};
+    const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
+    const vision = window?.vision || viewResult.vision || null;
+    return {
+        indexPath: vision?.indexPath,
+        indexUri: vision?.indexUri,
+        windowId: window?.windowId || viewResult.windowId,
+    };
 };
-const buildSongUrl = input => {
-  if (input.songUrl) return input.songUrl;
-  if (input.songId) {
-    return `${BASE_URL}/song/${input.songId}`;
-  }
-  return null;
+const buildSongUrl = (input) => {
+    if (input.songUrl)
+        return input.songUrl;
+    if (input.songId) {
+        return `${BASE_URL}/song/${input.songId}`;
+    }
+    return null;
 };
 const fillAndSubmitSongForm = async (windowId, input) => {
-  const script = `(() => {
+    const script = `(() => {
   const result = {
     promptSet: false,
     lyricsSet: false,
@@ -159,10 +163,10 @@ const fillAndSubmitSongForm = async (windowId, input) => {
 
   return result;
 })()`;
-  return runBrowserScript(windowId, script, 'Fill Suno song form');
+    return runBrowserScript(windowId, script, 'Fill Suno song form');
 };
-const listSongs = async windowId => {
-  const script = `(() => {
+const listSongs = async (windowId) => {
+    const script = `(() => {
   const entries = Array.from(document.querySelectorAll('a[href*="/song/"], a[href*="/tracks/"]'));
   const songs = [];
   const seen = new Set();
@@ -186,10 +190,10 @@ const listSongs = async windowId => {
 
   return { count: songs.length, songs: songs.slice(0, 25) };
 })()`;
-  return runBrowserScript(windowId, script, 'List Suno songs');
+    return runBrowserScript(windowId, script, 'List Suno songs');
 };
-const playSong = async windowId => {
-  const script = `(() => {
+const playSong = async (windowId) => {
+    const script = `(() => {
   const playButton = Array.from(document.querySelectorAll('button')).find(btn => {
     const label = (btn.getAttribute('aria-label') || '').toLowerCase();
     const text = (btn.textContent || '').toLowerCase();
@@ -201,75 +205,79 @@ const playSong = async windowId => {
   }
   return { played: false };
 })()`;
-  return runBrowserScript(windowId, script, 'Play Suno song');
+    return runBrowserScript(windowId, script, 'Play Suno song');
 };
 const run = async () => {
-  const rawInput = resolveToolInput();
-  const input = normalizeInput(rawInput);
-  let targetUrl = BASE_URL;
-  if (input.action === 'generate_song') {
-    if (!input.prompt && !input.lyrics) {
-      throw new Error('prompt or lyrics is required for generate_song action.');
+    const rawInput = resolveToolInput();
+    const input = normalizeInput(rawInput);
+    let targetUrl = BASE_URL;
+    if (input.action === 'generate_song') {
+        if (!input.prompt && !input.lyrics) {
+            throw new Error('prompt or lyrics is required for generate_song action.');
+        }
+        targetUrl = `${BASE_URL}/create`;
     }
-    targetUrl = `${BASE_URL}/create`;
-  } else if (input.action === 'list_songs') {
-    targetUrl = `${BASE_URL}/library`;
-  } else if (input.action === 'play_song') {
-    const songUrl = buildSongUrl(input);
-    if (!songUrl) {
-      throw new Error('songUrl or songId is required for play_song action.');
+    else if (input.action === 'list_songs') {
+        targetUrl = `${BASE_URL}/library`;
     }
-    targetUrl = songUrl;
-  }
-  const nav = await navigateTo(targetUrl, input, 'Open Suno');
-  if (input.waitMs) {
-    await sleep(input.waitMs);
-  }
-  let data;
-  if (input.action === 'generate_song') {
-    data = await fillAndSubmitSongForm(nav.windowId, input);
-  } else if (input.action === 'list_songs') {
-    data = await listSongs(nav.windowId);
-  } else if (input.action === 'play_song') {
-    data = await playSong(nav.windowId);
-  }
-  const view = input.returnView ? await captureView(nav.appId, 'Capture Suno view') : undefined;
-  const output = {
-    success: true,
-    action: input.action,
-    prompt: input.prompt,
-    songUrl: input.songUrl,
-    songId: input.songId,
-    url: nav.url,
-    title: nav.title,
-    windowId: nav.windowId,
-    appId: nav.appId,
-    capturePath: nav.capturePath,
-    screenshotPath: nav.screenshotPath,
-    view,
-    data,
-  };
-  console.log(JSON.stringify(output, null, 2));
+    else if (input.action === 'play_song') {
+        const songUrl = buildSongUrl(input);
+        if (!songUrl) {
+            throw new Error('songUrl or songId is required for play_song action.');
+        }
+        targetUrl = songUrl;
+    }
+    const nav = await navigateTo(targetUrl, input, 'Open Suno');
+    if (input.waitMs) {
+        await sleep(input.waitMs);
+    }
+    let data;
+    if (input.action === 'generate_song') {
+        data = await fillAndSubmitSongForm(nav.windowId, input);
+    }
+    else if (input.action === 'list_songs') {
+        data = await listSongs(nav.windowId);
+    }
+    else if (input.action === 'play_song') {
+        data = await playSong(nav.windowId);
+    }
+    const view = input.returnView ? await captureView(nav.appId, 'Capture Suno view') : undefined;
+    const output = {
+        success: true,
+        action: input.action,
+        prompt: input.prompt,
+        songUrl: input.songUrl,
+        songId: input.songId,
+        url: nav.url,
+        title: nav.title,
+        windowId: nav.windowId,
+        appId: nav.appId,
+        capturePath: nav.capturePath,
+        screenshotPath: nav.screenshotPath,
+        view,
+        data,
+    };
+    console.log(JSON.stringify(output, null, 2));
 };
 run().catch(error => {
-  console.error('[custom_suno] Failed:', error);
-  const errorMessage = error instanceof Error ? error.message : String(error);
-  const errorStack = error instanceof Error ? error.stack : undefined;
-  const output = {
-    success: false,
-    action: 'generate_song',
-    error: errorMessage,
-    errorDetails: {
-      message: errorMessage,
-      stack: errorStack,
-      hint: errorMessage.includes('IPC config not found')
-        ? 'The desktop app may not be running. Ensure Aglit AI is running before using this tool.'
-        : errorMessage.includes('windowId missing')
-          ? 'Browser navigation failed. The browser may not have opened correctly.'
-          : errorMessage.includes('prompt or lyrics')
-            ? 'You must provide either a prompt or lyrics to generate a song.'
-            : 'An unexpected error occurred. Check the error message for details.',
-    },
-  };
-  console.log(JSON.stringify(output, null, 2));
+    console.error('[custom_suno] Failed:', error);
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    const errorStack = error instanceof Error ? error.stack : undefined;
+    const output = {
+        success: false,
+        action: 'generate_song',
+        error: errorMessage,
+        errorDetails: {
+            message: errorMessage,
+            stack: errorStack,
+            hint: errorMessage.includes('IPC config not found')
+                ? 'The desktop app may not be running. Ensure Aglit AI is running before using this tool.'
+                : errorMessage.includes('windowId missing')
+                    ? 'Browser navigation failed. The browser may not have opened correctly.'
+                    : errorMessage.includes('prompt or lyrics')
+                        ? 'You must provide either a prompt or lyrics to generate a song.'
+                        : 'An unexpected error occurred. Check the error message for details.',
+        },
+    };
+    console.log(JSON.stringify(output, null, 2));
 });

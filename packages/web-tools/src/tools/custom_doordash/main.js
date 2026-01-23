@@ -1,85 +1,88 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args.js';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
-
 const BASE_URL = 'https://www.doordash.com';
 const DEFAULT_WAIT_MS = 1500;
 const PAGE_WAIT_MS = 1400;
-const parseString = value => {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed ? trimmed : undefined;
+const parseString = (value) => {
+    if (typeof value !== 'string')
+        return undefined;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : undefined;
 };
-const parseNumber = value => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  return value;
+const parseNumber = (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value))
+        return undefined;
+    return value;
 };
-const parseBoolean = value => {
-  if (typeof value !== 'boolean') return undefined;
-  return value;
+const parseBoolean = (value) => {
+    if (typeof value !== 'boolean')
+        return undefined;
+    return value;
 };
-const normalizeInput = raw => {
-  const action = parseString(raw.action) || 'open';
-  const allowed = ['open', 'find_food'];
-  if (!allowed.includes(action)) {
-    throw new Error(`Unsupported action "${action}".`);
-  }
-  const page = parseNumber(raw.page);
-  return {
-    action,
-    query: parseString(raw.query),
-    windowId: parseString(raw.windowId),
-    browserType: parseString(raw.browserType),
-    displayNumber: parseNumber(raw.displayNumber),
-    returnView: parseBoolean(raw.returnView) ?? false,
-    page: page && page > 0 ? Math.floor(page) : 1,
-  };
+const normalizeInput = (raw) => {
+    const action = (parseString(raw.action) || 'open');
+    const allowed = ['open', 'find_food'];
+    if (!allowed.includes(action)) {
+        throw new Error(`Unsupported action "${action}".`);
+    }
+    const page = parseNumber(raw.page);
+    return {
+        action,
+        query: parseString(raw.query),
+        windowId: parseString(raw.windowId),
+        browserType: parseString(raw.browserType),
+        displayNumber: parseNumber(raw.displayNumber),
+        returnView: parseBoolean(raw.returnView) ?? false,
+        page: page && page > 0 ? Math.floor(page) : 1,
+    };
 };
 const navigateTo = async (url, input, reason) => {
-  const navResponse = await runTool({
-    toolName: 'p1_browser',
-    args: {
-      action: 'navigate',
-      url,
-      ...(input.windowId ? { windowId: input.windowId } : {}),
-      ...(input.browserType ? { browserType: input.browserType } : {}),
-      ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-    },
-    reason,
-  });
-  const navResult = unwrapToolResult(navResponse) || {};
-  const windowId = navResult.windowId || input.windowId;
-  if (!windowId) {
-    throw new Error('Browser windowId missing after navigation.');
-  }
-  return {
-    windowId,
-    appId: navResult.appId,
-    url: navResult.url || url,
-    title: navResult.title,
-    capturePath: navResult.capturePath,
-    screenshotPath: navResult.screenshotPath,
-  };
+    const navResponse = await runTool({
+        toolName: 'p1_browser',
+        args: {
+            action: 'navigate',
+            url,
+            ...(input.windowId ? { windowId: input.windowId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+        },
+        reason,
+    });
+    const navResult = unwrapToolResult(navResponse) || {};
+    const windowId = navResult.windowId || input.windowId;
+    if (!windowId) {
+        throw new Error('Browser windowId missing after navigation.');
+    }
+    return {
+        windowId,
+        appId: navResult.appId,
+        url: navResult.url || url,
+        title: navResult.title,
+        capturePath: navResult.capturePath,
+        screenshotPath: navResult.screenshotPath,
+    };
 };
 const captureView = async (appId, reason) => {
-  if (!appId) return {};
-  const response = await runTool({
-    toolName: 'p1_desktop',
-    args: { action: 'view', appId },
-    reason,
-  });
-  const viewResult = unwrapToolResult(response) || {};
-  const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
-  const vision = window?.vision || viewResult.vision || null;
-  return {
-    indexPath: vision?.indexPath,
-    indexUri: vision?.indexUri,
-    windowId: window?.windowId || viewResult.windowId,
-  };
+    if (!appId)
+        return {};
+    const response = await runTool({
+        toolName: 'p1_desktop',
+        args: { action: 'view', appId },
+        reason,
+    });
+    const viewResult = unwrapToolResult(response) || {};
+    const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
+    const vision = window?.vision || viewResult.vision || null;
+    return {
+        indexPath: vision?.indexPath,
+        indexUri: vision?.indexUri,
+        windowId: window?.windowId || viewResult.windowId,
+    };
 };
 const clickNextPage = async (windowId, page) => {
-  // Use JavaScript-only approach for pagination (less invasive than native clicks)
-  const jsCode = `(() => {
+    // Use JavaScript-only approach for pagination (less invasive than native clicks)
+    const jsCode = `(() => {
   // Try multiple selectors for next page button
   const selectors = [
     '[aria-label="Next"]',
@@ -114,20 +117,20 @@ const clickNextPage = async (windowId, page) => {
 
   return { success: false };
 })()`;
-  const response = await runTool({
-    toolName: 'p1_browser',
-    args: { action: 'execute_javascript', windowId, code: jsCode },
-    reason: `Navigate to DoorDash page ${page}`,
-  });
-  const result = unwrapToolResult(response);
-  const jsResult = result?.result ?? result;
-  return Boolean(jsResult?.success);
+    const response = await runTool({
+        toolName: 'p1_browser',
+        args: { action: 'execute_javascript', windowId, code: jsCode },
+        reason: `Navigate to DoorDash page ${page}`,
+    });
+    const result = unwrapToolResult(response);
+    const jsResult = result?.result ?? result;
+    return Boolean(jsResult?.success);
 };
-const buildSearchUrl = query => {
-  return `${BASE_URL}/search/store/${encodeURIComponent(query)}`;
+const buildSearchUrl = (query) => {
+    return `${BASE_URL}/search/store/${encodeURIComponent(query)}`;
 };
-const collectRestaurants = async windowId => {
-  const script = `(() => {
+const collectRestaurants = async (windowId) => {
+    const script = `(() => {
   const normalize = value => (value || '').toString().trim().replace(/\\s+/g, ' ');
   const toNumber = value => {
     if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -430,79 +433,79 @@ const collectRestaurants = async windowId => {
 
   return { restaurants: results };
 })()`;
-  const attempts = 3;
-  let lastData = null;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const response = await runTool({
-      toolName: 'p1_browser',
-      args: { action: 'execute_javascript', windowId, code: script },
-      reason: 'Collect DoorDash restaurants',
-    });
-    const scrapeResult = unwrapToolResult(response);
-    const data = (scrapeResult?.result ?? scrapeResult) || {};
-    lastData = data;
-    if (Array.isArray(data.restaurants) && data.restaurants.length > 0) {
-      return data;
+    const attempts = 3;
+    let lastData = null;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+        const response = await runTool({
+            toolName: 'p1_browser',
+            args: { action: 'execute_javascript', windowId, code: script },
+            reason: 'Collect DoorDash restaurants',
+        });
+        const scrapeResult = unwrapToolResult(response);
+        const data = (scrapeResult?.result ?? scrapeResult) || {};
+        lastData = data;
+        if (Array.isArray(data.restaurants) && data.restaurants.length > 0) {
+            return data;
+        }
+        await sleep(800);
     }
-    await sleep(800);
-  }
-  return lastData || { restaurants: [] };
+    return lastData || { restaurants: [] };
 };
 const run = async () => {
-  const rawInput = resolveToolInput();
-  const input = normalizeInput(rawInput);
-  let targetUrl = BASE_URL;
-  if (input.action === 'find_food') {
-    if (!input.query) {
-      throw new Error('query is required for find_food action.');
-    }
-    targetUrl = buildSearchUrl(input.query);
-  }
-  const nav = await navigateTo(targetUrl, input, 'Open DoorDash');
-  await sleep(DEFAULT_WAIT_MS);
-  // Note: data field is defined in OpenAPI spec but generated types may be out of date
-  let data;
-  if (input.action === 'find_food') {
-    if (input.page > 1) {
-      for (let currentPage = 2; currentPage <= input.page; currentPage += 1) {
-        const advanced = await clickNextPage(nav.windowId, currentPage);
-        if (!advanced) {
-          throw new Error(`Unable to move to page ${currentPage}.`);
+    const rawInput = resolveToolInput();
+    const input = normalizeInput(rawInput);
+    let targetUrl = BASE_URL;
+    if (input.action === 'find_food') {
+        if (!input.query) {
+            throw new Error('query is required for find_food action.');
         }
-        await sleep(PAGE_WAIT_MS);
-      }
+        targetUrl = buildSearchUrl(input.query);
     }
-    const scrapeResponse = await collectRestaurants(nav.windowId);
-    const scrapeResult = unwrapToolResult(scrapeResponse);
-    data = {
-      page: input.page,
-      restaurants: (scrapeResult?.result ?? scrapeResult)?.restaurants ?? [],
+    const nav = await navigateTo(targetUrl, input, 'Open DoorDash');
+    await sleep(DEFAULT_WAIT_MS);
+    // Note: data field is defined in OpenAPI spec but generated types may be out of date
+    let data;
+    if (input.action === 'find_food') {
+        if (input.page > 1) {
+            for (let currentPage = 2; currentPage <= input.page; currentPage += 1) {
+                const advanced = await clickNextPage(nav.windowId, currentPage);
+                if (!advanced) {
+                    throw new Error(`Unable to move to page ${currentPage}.`);
+                }
+                await sleep(PAGE_WAIT_MS);
+            }
+        }
+        const scrapeResponse = await collectRestaurants(nav.windowId);
+        const scrapeResult = unwrapToolResult(scrapeResponse);
+        data = {
+            page: input.page,
+            restaurants: (scrapeResult?.result ?? scrapeResult)?.restaurants ?? [],
+        };
+    }
+    const view = input.returnView ? await captureView(nav.appId, 'Capture DoorDash view') : undefined;
+    // Use type assertion since OpenAPI spec includes 'data' but generated types may lag
+    const output = {
+        success: true,
+        action: input.action,
+        query: input.query,
+        url: nav.url,
+        title: nav.title,
+        windowId: nav.windowId,
+        appId: nav.appId,
+        capturePath: nav.capturePath,
+        screenshotPath: nav.screenshotPath,
+        view,
+        data,
     };
-  }
-  const view = input.returnView ? await captureView(nav.appId, 'Capture DoorDash view') : undefined;
-  // Use type assertion since OpenAPI spec includes 'data' but generated types may lag
-  const output = {
-    success: true,
-    action: input.action,
-    query: input.query,
-    url: nav.url,
-    title: nav.title,
-    windowId: nav.windowId,
-    appId: nav.appId,
-    capturePath: nav.capturePath,
-    screenshotPath: nav.screenshotPath,
-    view,
-    data,
-  };
-  console.log(JSON.stringify(output, null, 2));
+    console.log(JSON.stringify(output, null, 2));
 };
 run().catch(error => {
-  console.error('[custom_doordash] Failed:', error);
-  const output = {
-    success: false,
-    action: 'open',
-    error: error instanceof Error ? error.message : String(error),
-  };
-  console.log(JSON.stringify(output, null, 2));
-  process.exitCode = 1;
+    console.error('[custom_doordash] Failed:', error);
+    const output = {
+        success: false,
+        action: 'open',
+        error: error instanceof Error ? error.message : String(error),
+    };
+    console.log(JSON.stringify(output, null, 2));
+    process.exitCode = 1;
 });

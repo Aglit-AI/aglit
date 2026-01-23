@@ -519,10 +519,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               const audioData = bytes.buffer;
 
               const currentState = get();
-              if (currentState.activeAgentId) {
-                const sub = currentState.subscriptions.get(currentState.activeAgentId);
-                sub?.onTTSAudio?.(audioData);
-              }
+              const sub =
+                currentState.subscriptions.get(currentState.activeAgentId || '') ??
+                Array.from(currentState.subscriptions.values()).find(s => s.serverLoop);
+              sub?.onTTSAudio?.(audioData);
             } catch (err) {
               console.error('🎤 [VoiceService] Failed to decode TTS audio:', err);
             }
@@ -1195,6 +1195,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       newSubs.set(subscription.agentId, subscription);
       set({ subscriptions: newSubs });
 
+      // If a server-loop subscription comes in before setActiveAgent, make it active
+      const currentState = get();
+      const activeSub = currentState.activeAgentId
+        ? newSubs.get(currentState.activeAgentId)
+        : null;
+      if (subscription.serverLoop && (!activeSub || !activeSub.serverLoop)) {
+        set({ activeAgentId: subscription.agentId, activeSessionId: subscription.sessionId });
+      }
+
       // Send config with aggregated wake words from all subscriptions
       // This ensures backend has correct wake words for detection
       // Get fresh state AFTER updating subscriptions to include any activeSessionId
@@ -1531,9 +1540,6 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         }
 
         case 'wake_word_detected': {
-          // Broadcast wake_word_detected to ALL subscriptions
-          // Each subscriber can decide if it's relevant based on their wake words
-          // This ensures WakeWordSummonListener always receives the event
           const wakeWord = msg.wakeWord || '';
           const text = msg.text || '';
 
@@ -1550,12 +1556,43 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           }
           set({ _lastWakeWordEvent: { text, timestamp: now } });
 
-          // Broadcast to all subscriptions that have matching wake words
-          for (const sub of state.subscriptions.values()) {
-            if (matchWakeWord(wakeWord, sub.wakeWords) || matchWakeWord(text, sub.wakeWords)) {
-              console.log('🎤 [VoiceService] Routing wake word to subscription:', sub.agentId);
-              sub.onEvent?.(msg);
-            }
+          const matchesWakeWord = (sub: AgentSubscription) =>
+            matchWakeWord(wakeWord, sub.wakeWords) || matchWakeWord(text, sub.wakeWords);
+
+          const activeSub = state.activeAgentId
+            ? state.subscriptions.get(state.activeAgentId)
+            : null;
+          const activeMatches = Boolean(activeSub && matchesWakeWord(activeSub));
+          const summonSub = state.subscriptions.get('wake-word-summon-listener');
+          const summonMatches = Boolean(summonSub && matchesWakeWord(summonSub));
+
+          // Route wake word to the frontmost (active) chat if it matches.
+          if (activeSub && activeMatches) {
+            console.log('🎤 [VoiceService] Routing wake word to active agent:', activeSub.agentId);
+            activeSub.onEvent?.(msg);
+            return;
+          }
+
+          // Fall back to summon listener if no active chat matched.
+          if (summonSub && summonMatches) {
+            console.log('🎤 [VoiceService] Routing wake word to summon listener');
+            summonSub.onEvent?.(msg);
+            return;
+          }
+
+          // Last resort: pick a matching server-loop session (or any matching sub).
+          const fallbackSub =
+            Array.from(state.subscriptions.values()).find(
+              sub => sub.serverLoop && matchesWakeWord(sub)
+            ) ??
+            Array.from(state.subscriptions.values()).find(sub => matchesWakeWord(sub));
+
+          if (fallbackSub) {
+            console.log('🎤 [VoiceService] Routing wake word to fallback subscription:', {
+              agentId: fallbackSub.agentId,
+              sessionId: fallbackSub.sessionId,
+            });
+            fallbackSub.onEvent?.(msg);
           }
           break;
         }
@@ -1571,7 +1608,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
         case 'transcription': {
           // Route to active agent
-          const activeAgent = state.subscriptions.get(state.activeAgentId || '');
+          const activeAgent =
+            state.subscriptions.get(state.activeAgentId || '') ??
+            Array.from(state.subscriptions.values()).find(sub => sub.serverLoop);
           if (activeAgent) {
             activeAgent.onTranscription?.(msg.text || '', msg.speakers);
             activeAgent.onEvent?.(msg);
@@ -1579,10 +1618,58 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           break;
         }
 
+        case 'tts_start': {
+          if (!state.isTTSPlaying) {
+            // Echo tts_start so server can enable barge-in detection while streaming
+            if (!isInOverlayWindow()) {
+              get().setTTSPlaying(true);
+            } else {
+              set({
+                isTTSPlaying: true,
+                _ttsStartTime: Date.now(),
+                _ttsEndTime: 0,
+                _ttsNoiseFloor: 0,
+                _bargeInSent: false,
+                _bargeInSpeechStart: null,
+              });
+            }
+          }
+          const sub =
+            state.subscriptions.get(state.activeAgentId || '') ??
+            Array.from(state.subscriptions.values()).find(s => s.serverLoop);
+          sub?.onEvent?.(msg);
+          break;
+        }
+
+        case 'tts_end': {
+          if (state.isTTSPlaying) {
+            // Echo tts_stop so server can exit barge-in detection after playback
+            if (!isInOverlayWindow()) {
+              get().setTTSPlaying(false);
+            } else {
+              set({
+                isTTSPlaying: false,
+                _ttsEndTime: Date.now(),
+                _ttsStartTime: 0,
+                _ttsNoiseFloor: 0,
+                _bargeInSent: false,
+                _bargeInSpeechStart: null,
+              });
+            }
+          }
+          const sub =
+            state.subscriptions.get(state.activeAgentId || '') ??
+            Array.from(state.subscriptions.values()).find(s => s.serverLoop);
+          sub?.onEvent?.(msg);
+          break;
+        }
+
         default:
           // Route other events to active agent
-          if (state.activeAgentId) {
-            const sub = state.subscriptions.get(state.activeAgentId);
+          if (state.subscriptions.size > 0) {
+            const sub =
+              state.subscriptions.get(state.activeAgentId || '') ??
+              Array.from(state.subscriptions.values()).find(s => s.serverLoop);
             sub?.onEvent?.(msg);
           }
           break;

@@ -1,7 +1,11 @@
 {
   "name": "Meridian AI App",
   "description": "Action-based automation for the Meridian AI desktop app - view, send messages, get AI replies, export data, and interact with the UI.",
-  "categories": ["App", "AI", "Chat"],
+  "categories": [
+    "App",
+    "AI",
+    "Chat"
+  ],
   "type": "script",
   "sessionId": "app-tools",
   "storagePath": "app-tools/custom_meridian_app",
@@ -10,7 +14,15 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["view", "open", "send_message", "click", "type", "export_csv", "get_chat_history"],
+        "enum": [
+          "view",
+          "open",
+          "send_message",
+          "click",
+          "type",
+          "export_csv",
+          "get_chat_history"
+        ],
         "description": "Action to perform on the Meridian AI desktop app."
       },
       "message": {
@@ -67,7 +79,9 @@
         "description": "Wait time after action."
       }
     },
-    "required": ["action"]
+    "required": [
+      "action"
+    ]
   },
   "outputSchema": {
     "type": "object",
@@ -204,7 +218,10 @@
           "properties": {
             "role": {
               "type": "string",
-              "enum": ["user", "assistant"],
+              "enum": [
+                "user",
+                "assistant"
+              ],
               "description": "Who sent this message."
             },
             "content": {
@@ -216,7 +233,10 @@
               "description": "When the message was sent."
             }
           },
-          "required": ["role", "content"]
+          "required": [
+            "role",
+            "content"
+          ]
         },
         "description": "Full chat history from the session."
       },

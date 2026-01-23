@@ -111,6 +111,11 @@ export function stripParentheticals(text: string): string {
     .trim();
 }
 
+function normalizeTtsTextForDedupe(text: string): string {
+  const cleaned = stripParentheticals(stripNamespaceMarkers(text));
+  return cleaned.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 /**
  * Split text into sentence-sized chunks for low-latency TTS streaming.
  * First sentence starts playing while remaining sentences are generated.
@@ -209,6 +214,8 @@ interface SessionQueueState {
   isProcessing: boolean;
   callbacks: TTSStreamCallbacks | null;
   config: TTSConfig; // Store config per session for consistent voice settings
+  lastQueuedText?: string;
+  lastQueuedAt?: number;
 }
 
 // ─── VoiceTTSService ──────────────────────────────────────────────────────────
@@ -316,6 +323,20 @@ class VoiceTTSService {
     // Use provided config or fall back to stored session config
     const effectiveConfig = config || state.config;
     state.config = effectiveConfig;
+
+    const normalized = normalizeTtsTextForDedupe(text);
+    const now = Date.now();
+    if (
+      normalized &&
+      state.lastQueuedText === normalized &&
+      state.lastQueuedAt &&
+      now - state.lastQueuedAt < 1500
+    ) {
+      ttsLog(`Dedupe: skipping duplicate speech within 1.5s: "${text.slice(0, 50)}..."`);
+      return Promise.resolve();
+    }
+    state.lastQueuedText = normalized || state.lastQueuedText;
+    state.lastQueuedAt = now;
 
     console.log(
       `[VoiceTTS] queueSpeech: chatSessionId=${chatSessionId}, text="${text.slice(0, 50)}..."`

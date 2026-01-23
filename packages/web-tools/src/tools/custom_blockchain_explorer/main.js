@@ -1,56 +1,61 @@
 #!/usr/bin/env -S npx ts-node
 import { resolveToolInput } from './shared/args.js';
 import { runTool } from './shared/runtime.js';
-
 const DEFAULT_LIMIT = 10;
 const DEFAULT_CHAIN = 'eth';
-const parseString = value => {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed || undefined;
+const parseString = (value) => {
+    if (typeof value !== 'string')
+        return undefined;
+    const trimmed = value.trim();
+    return trimmed || undefined;
 };
-const parseNumber = value => {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string') {
-    const num = Number(value);
-    if (Number.isFinite(num)) return num;
-  }
-  return undefined;
+const parseNumber = (value) => {
+    if (typeof value === 'number' && Number.isFinite(value))
+        return value;
+    if (typeof value === 'string') {
+        const num = Number(value);
+        if (Number.isFinite(num))
+            return num;
+    }
+    return undefined;
 };
-const parseBool = value => {
-  if (typeof value === 'boolean') return value;
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  return false;
+const parseBool = (value) => {
+    if (typeof value === 'boolean')
+        return value;
+    if (value === 'true')
+        return true;
+    if (value === 'false')
+        return false;
+    return false;
 };
-const normalizeInput = raw => {
-  const action = parseString(raw.action) || 'get_transactions';
-  const address = parseString(raw.address);
-  if (!address) {
-    throw new Error('Address is required.');
-  }
-  const chainRaw = parseString(raw.chain) || DEFAULT_CHAIN;
-  const chain = chainRaw === 'btc' ? 'btc' : 'eth';
-  const limit = parseNumber(raw.limit);
-  return {
-    action,
-    address,
-    chain,
-    limit: limit && limit > 0 ? Math.min(limit, 50) : DEFAULT_LIMIT,
-    windowId: parseString(raw.windowId),
-    keepOpen: parseBool(raw.keepOpen),
-  };
+const normalizeInput = (raw) => {
+    const action = (parseString(raw.action) || 'get_transactions');
+    const address = parseString(raw.address);
+    if (!address) {
+        throw new Error('Address is required.');
+    }
+    const chainRaw = parseString(raw.chain) || DEFAULT_CHAIN;
+    const chain = chainRaw === 'btc' ? 'btc' : 'eth';
+    const limit = parseNumber(raw.limit);
+    return {
+        action,
+        address,
+        chain,
+        limit: limit && limit > 0 ? Math.min(limit, 50) : DEFAULT_LIMIT,
+        windowId: parseString(raw.windowId),
+        keepOpen: parseBool(raw.keepOpen),
+    };
 };
 const getExplorerUrl = (chain, address) => {
-  if (chain === 'btc') {
-    return `https://www.blockchain.com/explorer/addresses/btc/${address}`;
-  }
-  // Etherscan has better scrape-friendly structure for ETH
-  return `https://etherscan.io/address/${address}`;
+    if (chain === 'btc') {
+        return `https://www.blockchain.com/explorer/addresses/btc/${address}`;
+    }
+    // Etherscan has better scrape-friendly structure for ETH
+    return `https://etherscan.io/address/${address}`;
 };
 const buildScrapeScript = (limit, queriedAddress) => {
-  // Script scrapes transaction data from etherscan.io (ETH) or blockchain.com (BTC)
-  return `(() => {
+    // Script scrapes transaction data from etherscan.io (ETH) or blockchain.com (BTC)
+    return `(() => {
     const result = { transactions: [], balance: null, error: null, pageTitle: document.title };
     const queriedAddr = '${queriedAddress.toLowerCase()}';
 
@@ -180,131 +185,136 @@ const buildScrapeScript = (limit, queriedAddress) => {
     return result;
   })();`;
 };
-const extractWindowId = result => {
-  const root = result?.data || result;
-  const resultBlock = root?.result || root?.results || root?.content || root;
-  return resultBlock?.windowId || resultBlock?.browserId || resultBlock?.id;
+const extractWindowId = (result) => {
+    const root = result?.data || result;
+    const resultBlock = root?.result || root?.results || root?.content || root;
+    return resultBlock?.windowId || resultBlock?.browserId || resultBlock?.id;
 };
-const extractJsResult = result => {
-  const root = result?.data || result;
-  const resultBlock = root?.result || root;
-  // Handle nested _meta.returnValue from browser execute_javascript
-  if (resultBlock?._meta?.returnValue) {
-    return resultBlock._meta.returnValue;
-  }
-  if (resultBlock?.structuredResponse?.result) {
-    return resultBlock.structuredResponse.result;
-  }
-  return resultBlock?.result || resultBlock;
+const extractJsResult = (result) => {
+    const root = result?.data || result;
+    const resultBlock = root?.result || root;
+    // Handle nested _meta.returnValue from browser execute_javascript
+    if (resultBlock?._meta?.returnValue) {
+        return resultBlock._meta.returnValue;
+    }
+    if (resultBlock?.structuredResponse?.result) {
+        return resultBlock.structuredResponse.result;
+    }
+    return resultBlock?.result || resultBlock;
 };
 async function getTransactions(input) {
-  const explorerUrl = getExplorerUrl(input.chain, input.address);
-  console.error('Navigating to:', explorerUrl);
-  // Navigate to the address page
-  const navResult = await runTool({
-    toolName: 'p1_browser',
-    args: {
-      action: 'navigate',
-      url: explorerUrl,
-      windowId: input.windowId,
-      browserType: 'chrome',
-    },
-    reason: 'Navigate to blockchain explorer address page',
-  });
-  const windowId = extractWindowId(navResult) || input.windowId;
-  console.error('Navigation result windowId:', windowId);
-  // Execute scraping script (page should be loaded after navigate returns)
-  const scrapeResult = await runTool({
-    toolName: 'p1_browser',
-    args: {
-      action: 'execute_javascript',
-      code: buildScrapeScript(input.limit, input.address),
-      windowId,
-    },
-    reason: 'Scrape transaction data from blockchain explorer',
-  });
-  const scraped = extractJsResult(scrapeResult);
-  console.error('Scraped data:', JSON.stringify(scraped?.transactions?.length ?? 'null'));
-  const transactions = [];
-  if (scraped?.transactions && Array.isArray(scraped.transactions)) {
-    for (const tx of scraped.transactions) {
-      transactions.push({
-        hash: tx.hash || '',
-        from: tx.from || '',
-        to: tx.to || '',
-        value: tx.value || '',
-        status: tx.status || 'confirmed',
-        time: tx.time || '',
-        fee: tx.fee || '',
-        block: tx.block || '',
-      });
+    const explorerUrl = getExplorerUrl(input.chain, input.address);
+    console.error('Navigating to:', explorerUrl);
+    // Navigate to the address page
+    const navResult = await runTool({
+        toolName: 'p1_browser',
+        args: {
+            action: 'navigate',
+            url: explorerUrl,
+            windowId: input.windowId,
+            browserType: 'chrome',
+        },
+        reason: 'Navigate to blockchain explorer address page',
+    });
+    const windowId = extractWindowId(navResult) || input.windowId;
+    console.error('Navigation result windowId:', windowId);
+    // Execute scraping script (page should be loaded after navigate returns)
+    const scrapeResult = await runTool({
+        toolName: 'p1_browser',
+        args: {
+            action: 'execute_javascript',
+            code: buildScrapeScript(input.limit, input.address),
+            windowId,
+        },
+        reason: 'Scrape transaction data from blockchain explorer',
+    });
+    const scraped = extractJsResult(scrapeResult);
+    console.error('Scraped data:', JSON.stringify(scraped?.transactions?.length ?? 'null'));
+    const transactions = [];
+    if (scraped?.transactions && Array.isArray(scraped.transactions)) {
+        for (const tx of scraped.transactions) {
+            transactions.push({
+                hash: tx.hash || '',
+                from: tx.from || '',
+                to: tx.to || '',
+                value: tx.value || '',
+                status: tx.status || 'confirmed',
+                time: tx.time || '',
+                fee: tx.fee || '',
+                block: tx.block || '',
+            });
+        }
     }
-  }
-  // Close browser if not keeping open
-  if (!input.keepOpen && windowId) {
-    try {
-      // Note: There's no close action, but the window will be reused or closed by the user
-    } catch {
-      // Ignore close errors
+    // Close browser if not keeping open
+    if (!input.keepOpen && windowId) {
+        try {
+            // Note: There's no close action, but the window will be reused or closed by the user
+        }
+        catch {
+            // Ignore close errors
+        }
     }
-  }
-  return {
-    success: true,
-    action: input.action,
-    address: input.address,
-    chain: input.chain,
-    balance: scraped?.balance || undefined,
-    transactions,
-    total: transactions.length,
-    windowId,
-    explorerUrl,
-  };
+    return {
+        success: true,
+        action: input.action,
+        address: input.address,
+        chain: input.chain,
+        balance: scraped?.balance || undefined,
+        transactions,
+        total: transactions.length,
+        windowId,
+        explorerUrl,
+    };
 }
 async function getAddressInfo(input) {
-  // Same as get_transactions but focuses on balance
-  const result = await getTransactions({ ...input, limit: 5 });
-  return {
-    ...result,
-    action: 'get_address_info',
-  };
+    // Same as get_transactions but focuses on balance
+    const result = await getTransactions({ ...input, limit: 5 });
+    return {
+        ...result,
+        action: 'get_address_info',
+    };
 }
-const outputJson = payload => {
-  console.log(JSON.stringify(payload, null, 2));
+const outputJson = (payload) => {
+    console.log(JSON.stringify(payload, null, 2));
 };
 const main = async () => {
-  console.error('Main module loaded');
-  let input;
-  try {
-    input = normalizeInput(resolveToolInput());
-    console.error('Input parsed:', JSON.stringify(input));
-  } catch (error) {
-    outputJson({
-      success: false,
-      action: 'unknown',
-      error: error instanceof Error ? error.message : String(error),
-    });
-    process.exitCode = 1;
-    return;
-  }
-  try {
-    let result;
-    if (input.action === 'get_transactions') {
-      result = await getTransactions(input);
-    } else if (input.action === 'get_address_info') {
-      result = await getAddressInfo(input);
-    } else {
-      throw new Error(`Unknown action: ${input.action}`);
+    console.error('Main module loaded');
+    let input;
+    try {
+        input = normalizeInput(resolveToolInput());
+        console.error('Input parsed:', JSON.stringify(input));
     }
-    outputJson(result);
-  } catch (error) {
-    outputJson({
-      success: false,
-      action: input.action,
-      address: input.address,
-      chain: input.chain,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    process.exitCode = 1;
-  }
+    catch (error) {
+        outputJson({
+            success: false,
+            action: 'unknown',
+            error: error instanceof Error ? error.message : String(error),
+        });
+        process.exitCode = 1;
+        return;
+    }
+    try {
+        let result;
+        if (input.action === 'get_transactions') {
+            result = await getTransactions(input);
+        }
+        else if (input.action === 'get_address_info') {
+            result = await getAddressInfo(input);
+        }
+        else {
+            throw new Error(`Unknown action: ${input.action}`);
+        }
+        outputJson(result);
+    }
+    catch (error) {
+        outputJson({
+            success: false,
+            action: input.action,
+            address: input.address,
+            chain: input.chain,
+            error: error instanceof Error ? error.message : String(error),
+        });
+        process.exitCode = 1;
+    }
 };
 main();

@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 
 import { ChevronDown, Mic, MicOff } from 'lucide-react';
 
@@ -32,12 +41,11 @@ export function VoiceMicControl({
   enableDeviceMenu = false,
   className,
 }: VoiceMicControlProps) {
-  if (!isVoiceMode) return null;
-
   const [showAudioDeviceMenu, setShowAudioDeviceMenu] = useState(false);
   const [audioDevices, setAudioDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
   const audioDeviceMenuRef = useRef<HTMLDivElement>(null);
   const headerMicButtonRef = useRef<HTMLButtonElement>(null);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
 
   const loadAudioDevices = useMemo(
     () => async () => {
@@ -76,6 +84,49 @@ export function VoiceMicControl({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showAudioDeviceMenu]);
 
+  const updateMenuPosition = useCallback(() => {
+    const button = headerMicButtonRef.current;
+    const menu = audioDeviceMenuRef.current;
+    if (!button || !menu) return;
+
+    const rect = button.getBoundingClientRect();
+    const menuWidth = menu.offsetWidth || 224;
+    const menuHeight = menu.offsetHeight || 192;
+    const padding = 8;
+
+    let top = rect.bottom + padding;
+    if (top + menuHeight > window.innerHeight - padding) {
+      top = Math.max(padding, rect.top - menuHeight - padding);
+    }
+
+    let left = rect.right - menuWidth;
+    left = Math.min(Math.max(padding, left), window.innerWidth - menuWidth - padding);
+
+    setMenuStyle({
+      position: 'fixed',
+      top,
+      left,
+      width: menuWidth,
+      zIndex: 100200,
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!showAudioDeviceMenu) return;
+    updateMenuPosition();
+  }, [showAudioDeviceMenu, updateMenuPosition]);
+
+  useEffect(() => {
+    if (!showAudioDeviceMenu) return;
+    const handleReposition = () => updateMenuPosition();
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+    return () => {
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
+    };
+  }, [showAudioDeviceMenu, updateMenuPosition]);
+
   useEffect(() => {
     if (!enableDeviceMenu) return;
     void loadAudioDevices();
@@ -86,16 +137,19 @@ export function VoiceMicControl({
     [audioDevices, selectedAudioDeviceId]
   );
 
-  const micStatus = isMicMuted
-    ? 'Unmute microphone'
-    : recordingState === 'recording'
-      ? 'Mute microphone'
-      : recordingState === 'connecting'
-        ? 'Connecting...'
-        : 'Unmute microphone';
+  const micStatus = !isVoiceMode
+    ? 'Voice mode off'
+    : isMicMuted
+      ? 'Unmute microphone'
+      : recordingState === 'recording'
+        ? 'Mute microphone'
+        : recordingState === 'connecting'
+          ? 'Connecting...'
+          : 'Unmute microphone';
   const tooltip = selectedDeviceLabel ? `${micStatus}\n🎤 ${selectedDeviceLabel}` : micStatus;
   const isRecording = recordingState === 'recording' && !isMicMuted;
-  const isActiveListening = isRecording && (!isWakeWordListening || isApprovalListening);
+  const isActiveListening =
+    isVoiceMode && isRecording && (!isWakeWordListening || isApprovalListening);
   const audioIntensity = Math.min(1, micAudioLevel * 3); // Amplify for visibility
   const glowOpacity = isActiveListening ? 0.2 + audioIntensity * 0.4 : 0;
   const iconScale = isActiveListening ? 1 + audioIntensity * 0.2 : 1;
@@ -129,7 +183,9 @@ export function VoiceMicControl({
         title={tooltip}
         aria-label={tooltip}
         onClick={() => {
-          onToggle();
+          if (isVoiceMode) {
+            onToggle();
+          }
           if (enableDeviceMenu) {
             void loadAudioDevices();
           }
@@ -153,47 +209,57 @@ export function VoiceMicControl({
         ) : null}
       </button>
 
-      {enableDeviceMenu && showAudioDeviceMenu ? (
-        <div
-          ref={audioDeviceMenuRef}
-          className="absolute top-full right-0 mt-1 w-56 rounded-lg border border-slate-700/70 bg-slate-800/95 shadow-xl z-50 py-1 max-h-48 overflow-y-auto"
-        >
-          <div className="px-3 py-1.5 text-xs font-medium text-slate-400 border-b border-slate-700">
-            Select Microphone
-          </div>
-          {audioDevices.length === 0 ? (
-            <div className="px-3 py-2 text-sm text-slate-500">No devices found</div>
-          ) : (
-            audioDevices.map(device => {
-              const isSelected = device.deviceId === selectedAudioDeviceId;
-              const isVirtual = /virtual|sync|loopback|blackhole|aggregate/i.test(device.label);
-              return (
-                <button
-                  key={device.deviceId}
-                  type="button"
-                  onClick={() => {
-                    onSelectDevice(device.deviceId);
-                    setShowAudioDeviceMenu(false);
-                  }}
-                  className={`w-full px-3 py-2 text-left text-sm transition-colors flex items-center gap-2 ${
-                    isSelected
-                      ? 'bg-green-500/20 text-green-300'
-                      : 'text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full ${isSelected ? 'bg-green-400' : 'bg-transparent'}`}
-                  />
-                  <span className="truncate flex-1">{device.label}</span>
-                  {isVirtual ? (
-                    <span className="text-xs text-amber-400/70 shrink-0">virtual</span>
-                  ) : null}
-                </button>
-              );
-            })
-          )}
-        </div>
-      ) : null}
+      {enableDeviceMenu && showAudioDeviceMenu
+        ? createPortal(
+            <div
+              ref={audioDeviceMenuRef}
+              className="rounded-lg border border-slate-700/70 bg-slate-800/95 shadow-xl py-1 max-h-48 overflow-y-auto"
+              style={
+                menuStyle
+                  ? { ...menuStyle, visibility: 'visible' }
+                  : { position: 'fixed', top: 0, left: 0, visibility: 'hidden' }
+              }
+            >
+              <div className="px-3 py-1.5 text-xs font-medium text-slate-400 border-b border-slate-700">
+                Select Microphone
+              </div>
+              {audioDevices.length === 0 ? (
+                <div className="px-3 py-2 text-sm text-slate-500">No devices found</div>
+              ) : (
+                audioDevices.map(device => {
+                  const isSelected = device.deviceId === selectedAudioDeviceId;
+                  const isVirtual = /virtual|sync|loopback|blackhole|aggregate/i.test(
+                    device.label
+                  );
+                  return (
+                    <button
+                      key={device.deviceId}
+                      type="button"
+                      onClick={() => {
+                        onSelectDevice(device.deviceId);
+                        setShowAudioDeviceMenu(false);
+                      }}
+                      className={`w-full px-3 py-2 text-left text-sm transition-colors flex items-center gap-2 ${
+                        isSelected
+                          ? 'bg-green-500/20 text-green-300'
+                          : 'text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${isSelected ? 'bg-green-400' : 'bg-transparent'}`}
+                      />
+                      <span className="truncate flex-1">{device.label}</span>
+                      {isVirtual ? (
+                        <span className="text-xs text-amber-400/70 shrink-0">virtual</span>
+                      ) : null}
+                    </button>
+                  );
+                })
+              )}
+            </div>,
+            document.body
+          )
+        : null}
     </div>
   );
 }

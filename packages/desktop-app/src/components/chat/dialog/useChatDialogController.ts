@@ -3780,6 +3780,11 @@ export function useChatDialogController({
             };
           });
         }
+        setLoading(false);
+        sessionEndedRef.current = true;
+        if (trackedSessionId) {
+          markSessionEnded(trackedSessionId);
+        }
         return;
       }
 

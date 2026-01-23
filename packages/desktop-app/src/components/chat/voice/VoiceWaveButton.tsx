@@ -21,15 +21,16 @@ const BASE_MULTIPLIERS = [0.4, 0.7, 1.0, 0.7, 0.4];
 // Phase offsets for each bar (creates wave-like motion)
 const PHASE_OFFSETS = [0, 0.5, 1.0, 1.5, 2.0];
 
-// localStorage key for persisting device selection
-const STORAGE_KEY = 'aglit-preferred-audio-input';
+// localStorage keys for persisting device selection
+const INPUT_STORAGE_KEY = 'aglit-preferred-audio-input';
+const OUTPUT_STORAGE_KEY = 'aglit-preferred-audio-output';
 
 /**
  * Get the stored preferred audio device ID
  */
 export function getStoredAudioDevice(): string | null {
   try {
-    return localStorage.getItem(STORAGE_KEY);
+    return localStorage.getItem(INPUT_STORAGE_KEY);
   } catch {
     return null;
   }
@@ -40,7 +41,29 @@ export function getStoredAudioDevice(): string | null {
  */
 export function storeAudioDevice(deviceId: string): void {
   try {
-    localStorage.setItem(STORAGE_KEY, deviceId);
+    localStorage.setItem(INPUT_STORAGE_KEY, deviceId);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Get the stored preferred audio output device ID
+ */
+export function getStoredAudioOutputDevice(): string | null {
+  try {
+    return localStorage.getItem(OUTPUT_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Store the preferred audio output device ID
+ */
+export function storeAudioOutputDevice(deviceId: string): void {
+  try {
+    localStorage.setItem(OUTPUT_STORAGE_KEY, deviceId);
   } catch {
     // Ignore storage errors
   }

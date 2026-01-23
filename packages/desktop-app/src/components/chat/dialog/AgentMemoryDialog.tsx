@@ -1825,13 +1825,12 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       isOpen={isOpen}
       onClose={onClose}
       headerContent={customHeader}
-      maxWidth="xl"
+      maxWidth="4xl"
       zIndex={100015}
       showCloseButton={false}
       variant="floating-window"
       overlayClassName="pointer-events-none"
       contentClassName="pointer-events-auto px-2 sm:px-3 py-2 sm:py-3"
-      topOffset="80px"
     >
       <div className="space-y-2 text-xs sm:text-sm">
         {/* Tabs */}

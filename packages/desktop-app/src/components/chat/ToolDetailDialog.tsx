@@ -414,14 +414,14 @@ function ToolDetailDialogComponent({
     <Dialog
       isOpen
       onClose={onClose}
-      maxWidth="md"
+      maxWidth="xl"
       showCloseButton={false}
       headerContent={null}
       variant="floating-window"
       contentClassName="p-0"
       zIndex={100015}
     >
-      <div className="flex flex-col max-h-[55vh]">
+      <div className="flex flex-col max-h-[70vh]">
         {/* Tool name header */}
         <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-700/40 bg-slate-800/40">
           <Wrench size={12} className="text-slate-400 flex-shrink-0" />

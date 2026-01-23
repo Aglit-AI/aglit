@@ -89,6 +89,15 @@ export const handleReconnection = async ({
     }
   };
 
+  // Check if request/response is already closed before adding subscriber
+  // This can happen if the connection was already terminated
+  if (req.destroyed || res.writableEnded) {
+    console.log(
+      `⚠️ [ProviderInvocationRouter] Request already closed, cannot reconnect: ${sessionId}`
+    );
+    return true;
+  }
+
   const subscribed = addSubscriber(existingSession.streamId, writeEvent);
   if (!subscribed) {
     console.log(
@@ -114,15 +123,6 @@ export const handleReconnection = async ({
     );
     removeSubscriber(existingSession.streamId, writeEvent);
   };
-
-  // Check if request/response is already closed before adding listeners
-  // This can happen if the connection was already terminated
-  if (req.destroyed || res.writableEnded) {
-    console.log(
-      `⚠️ [ProviderInvocationRouter] Request already closed, cannot reconnect: ${sessionId}`
-    );
-    return true;
-  }
 
   req.on('close', () => handleDisconnect('req.close'));
   req.on('aborted', () => handleDisconnect('req.aborted'));

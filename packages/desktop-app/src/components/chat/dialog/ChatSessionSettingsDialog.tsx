@@ -46,6 +46,8 @@ export interface VoiceControls {
   onToggleMic: () => void;
   ttsVolume: number;
   onTtsVolumeChange: (value: number) => void;
+  selectedAudioOutputDeviceId?: string;
+  onSelectAudioOutputDevice?: (deviceId: string) => void;
 }
 
 interface ChatSessionSettingsDialogProps {
@@ -229,13 +231,12 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
       isOpen={isOpen}
       onClose={handleDialogClose}
       headerContent={customHeader}
-      maxWidth="3xl"
+      maxWidth="5xl"
       zIndex={100015}
       showCloseButton={false}
       variant="floating-window"
       overlayClassName="pointer-events-none"
       contentClassName="pointer-events-auto px-3 sm:px-4 py-3 sm:py-4"
-      topOffset="80px"
     >
       <div className="space-y-3 text-xs sm:text-sm">
         <div className="overflow-x-auto -mx-3 sm:-mx-6 px-3 sm:px-6">
