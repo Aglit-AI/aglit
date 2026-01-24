@@ -3175,16 +3175,24 @@ export class AgentManagementService {
         );
       }
 
+      // Extract displayName from result._meta if available (e.g., p1_custom returns the actual tool name)
+      const resultMeta = result && typeof result === 'object' && (result as any)._meta;
+      const resolvedDisplayName =
+        resultMeta && typeof resultMeta.displayName === 'string' && resultMeta.displayName.trim()
+          ? resultMeta.displayName.trim()
+          : toolDisplayName;
+
       emitToolEvent('tool_complete', {
         id: toolExecutionId,
         toolName,
-        displayName: toolDisplayName,
+        displayName: resolvedDisplayName,
         arguments: args,
         result,
         isError: false,
         timestamp: new Date().toISOString(),
         metadata: {
           ...baseMetadata,
+          displayName: resolvedDisplayName,
           isExecuting: false,
           durationMs: Date.now() - toolStartTimeMs,
         },

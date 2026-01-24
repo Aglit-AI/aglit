@@ -632,6 +632,22 @@ h6 {
   animation: assistant-shimmer 2.5s linear infinite;
 }
 
+/* Marquee animation for scrolling text - pauses at start, scrolls, then resets */
+@keyframes marquee {
+  0%,
+  15% {
+    transform: translateX(0%);
+  }
+  85%,
+  100% {
+    transform: translateX(calc(-100% - 2rem));
+  }
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
 .assistant-text-glow :where(code):not(pre code) {
   background-image:
     linear-gradient(

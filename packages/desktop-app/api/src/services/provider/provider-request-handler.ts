@@ -904,28 +904,56 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 sessionId,
               ]);
               const conversationLogPath = path.join(prewarmSessionPath, 'conversation.jsonl');
-              const userLogEntry = {
-                role: 'user',
-                content: query,
-                timestamp: new Date().toISOString(),
-                metadata: {
-                  mode: 'prewarm-resume',
-                },
-              };
+
+              // Check if this exact message was already logged to prevent duplicates
+              // (can happen if client retries after connection drop)
+              let alreadyLogged = false;
               try {
-                fs.appendFileSync(
-                  conversationLogPath,
-                  JSON.stringify(userLogEntry) + '\n',
-                  'utf-8'
-                );
-                verboseLog(
-                  '📝 [ProviderInvocationRouter] Logged user message for prewarmed session'
-                );
-              } catch (logError) {
-                console.warn(
-                  '⚠️ [ProviderInvocationRouter] Failed to log user message for prewarm:',
-                  logError
-                );
+                const existingLog = fs.readFileSync(conversationLogPath, 'utf-8');
+                const lines = existingLog.trim().split('\n').filter(Boolean);
+                for (const line of lines.slice(-5)) {
+                  // Check last 5 entries
+                  try {
+                    const entry = JSON.parse(line);
+                    if (entry.role === 'user' && entry.content === query) {
+                      alreadyLogged = true;
+                      verboseLog(
+                        '⚠️ [ProviderInvocationRouter] Skipping duplicate user message for prewarm'
+                      );
+                      break;
+                    }
+                  } catch {
+                    continue;
+                  }
+                }
+              } catch {
+                // File doesn't exist or can't be read, proceed with logging
+              }
+
+              if (!alreadyLogged) {
+                const userLogEntry = {
+                  role: 'user',
+                  content: query,
+                  timestamp: new Date().toISOString(),
+                  metadata: {
+                    mode: 'prewarm-resume',
+                  },
+                };
+                try {
+                  fs.appendFileSync(
+                    conversationLogPath,
+                    JSON.stringify(userLogEntry) + '\n',
+                    'utf-8'
+                  );
+                  verboseLog(
+                    '📝 [ProviderInvocationRouter] Logged user message for prewarmed session'
+                  );
+                } catch (logError) {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to log user message for prewarm:',
+                    logError
+                  );
+                }
               }
             }
 
@@ -1952,6 +1980,27 @@ Example finalize call:
 
       if (!effectiveProviderForAgent) {
         throw new Error('No provider configured for agent or request.');
+      }
+
+      // Guard against concurrent invocations for the same session.
+      // If there's already an active invocation for this session, skip starting a new one.
+      const existingInvocations = getActiveProviderInvocations();
+      const existingForSession = existingInvocations.find(
+        inv => inv.sessionId === actualSessionId && inv.status === 'active'
+      );
+      if (existingForSession) {
+        console.warn(
+          `⚠️ [ProviderInvocationRouter] Skipping duplicate invocation for session ${actualSessionId} - already active`
+        );
+        safeWrite({
+          type: 'error',
+          data: {
+            message: 'Session already has an active invocation. Please wait for it to complete.',
+            code: 'DUPLICATE_INVOCATION',
+          },
+        });
+        res.end();
+        return;
       }
 
       await new Promise<void>(resolve => {

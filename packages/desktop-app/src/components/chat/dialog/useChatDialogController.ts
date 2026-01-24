@@ -1768,8 +1768,15 @@ export function useChatDialogController({
   // Require explicit 'active' status - don't default undefined to active.
   // This prevents a flash of the stop button when loading historical sessions
   // where the SSE snapshot might briefly include the session before proper filtering.
+  // Also consider isStreaming or hasPendingApproval as active indicators to prevent
+  // button flickering during tool execution when status may briefly change.
   const storeSessionActiveStatus =
-    Boolean(storeActiveSession && storeActiveSession.status === 'active') && !storeSessionEnded;
+    Boolean(
+      storeActiveSession &&
+      (storeActiveSession.status === 'active' ||
+        storeActiveSession.isStreaming ||
+        storeActiveSession.hasPendingApproval)
+    ) && !storeSessionEnded;
 
   useEffect(() => {
     if (!stopLatchActive) {

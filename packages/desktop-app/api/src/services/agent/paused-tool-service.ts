@@ -1,7 +1,8 @@
 import { SessionPausedAction } from '@aglit-ai/types';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
+import type { WindowRecordingService } from '../core/window/window-recording-service';
 
 export type PausedActionType = 'tool' | 'manual';
 
@@ -204,6 +205,30 @@ export class PausedToolService {
       toolName: entry.toolName,
       totalInMemory: this.pendingApprovals.size,
     });
+
+    // Stop window recording streams when approval is pending to avoid unnecessary captures
+    // Streams will restart when the tool executes after approval
+    if (entry.sessionId) {
+      this.stopStreamsForPendingApproval(entry.agentId, entry.sessionId);
+    }
+  }
+
+  private stopStreamsForPendingApproval(agentId: string, sessionId: string): void {
+    try {
+      const { WindowRecordingService: WRS } = require('../core/window/window-recording-service');
+      const windowRecordingService = container.resolve(WRS) as WindowRecordingService;
+      windowRecordingService.stopCapturesForSession(sessionId).catch((error: Error) => {
+        console.warn(
+          `⚠️ [PausedToolService] Failed to stop streams for pending approval:`,
+          error.message
+        );
+      });
+      console.log(
+        `🛑 [PausedToolService] Stopped window recording for pending approval (session=${sessionId})`
+      );
+    } catch (error) {
+      // Silently ignore if service not available
+    }
   }
 
   registerUserInputRequest(entry: PendingApprovalEntry): void {

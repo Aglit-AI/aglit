@@ -1336,10 +1336,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             setPendingApproval(voiceSessionId, null);
             setApprovalLoading(voiceSessionId, false, false);
           }
-          // Show ready message if provided
-          if (pausedEvent.message) {
-            setVoiceAssistantResponse(pausedEvent.message);
-          }
+          // Don't show the technical status message - the finalize greeting
+          // should already be displayed via session_finalized event
           return;
         }
 
@@ -1969,12 +1967,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (streamingOutput && streamingOutput.length > 0) {
       return false;
     }
-    // In avatar mode, show example chips when idle (no timeline items)
-    if (isVoiceMode) {
-      return timelineItems.length === 0;
+    // Show example chips when no timeline items OR when only prewarm assistant message exists
+    // (no visible user messages yet - user hasn't interacted)
+    if (timelineItems.length === 0) {
+      return true;
     }
-    return timelineItems.length === 0;
-  }, [hydratingSession, isVoiceMode, loading, streamingOutput, timelineItems.length]);
+    // Check if only assistant messages exist (prewarm greeting) with no user messages
+    const hasUserMessage = timelineItems.some(
+      item => item.type === 'message' && (item.data as any)?.role === 'user'
+    );
+    return !hasUserMessage;
+  }, [hydratingSession, loading, streamingOutput, timelineItems]);
 
   // Note: hasActiveToolExecution was used for filler phrase timing, now handled server-side
 
@@ -3409,8 +3412,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Also check store hasPendingApproval for redundancy
   // IMPORTANT: If there's a pending approval, show stop button even if session is "ended"
   // because the session isn't really done until the approval is resolved
+  // EXCEPTION: If the pending tool is finalize, show send button instead (user can send follow-up)
   const hasPendingApproval = Boolean(effectivePendingApproval) || storeHasPendingApproval;
-  const stopAvailable = hasPendingApproval || (!sessionEnded && (isChatActive || loading));
+  const isPendingFinalize = useMemo(() => {
+    if (!effectivePendingApproval?.tool) return false;
+    const toolName = effectivePendingApproval.tool.name?.toLowerCase() ?? '';
+    const toolAction = effectivePendingApproval.tool.arguments?.action;
+    return (
+      toolName === FINALIZE_TOOL_ID ||
+      toolName === 'p1_system_finalize_message' ||
+      (toolName === 'p1_system' && toolAction === 'finalize')
+    );
+  }, [effectivePendingApproval]);
+  const stopAvailable =
+    (hasPendingApproval && !isPendingFinalize) || (!sessionEnded && (isChatActive || loading));
 
   // Log sidebar visibility changes
   useEffect(() => {

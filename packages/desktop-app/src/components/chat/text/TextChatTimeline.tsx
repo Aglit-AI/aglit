@@ -173,6 +173,20 @@ export function buildTimelineItems(
     return formatToolReasonText(`Executing ${label}`) ?? `Executing ${label}`;
   };
 
+  // Helper to check if two assistant messages have substantially overlapping content
+  const hasOverlappingContent = (existingText: string, newText: string): boolean => {
+    if (!existingText || !newText) return false;
+    // Check if one message contains a significant portion of the other
+    const shorterText = existingText.length < newText.length ? existingText : newText;
+    const longerText = existingText.length >= newText.length ? existingText : newText;
+    // If the shorter text (first 100 chars) is contained in the longer, they overlap
+    const prefix = shorterText.slice(0, 100);
+    return prefix.length > 20 && longerText.includes(prefix);
+  };
+
+  // Track assistant message content for deduplication
+  const seenAssistantContent: string[] = [];
+
   // Process messages
   if (sourceMessages.length > 0) {
     sourceMessages.forEach(message => {
@@ -202,6 +216,19 @@ export function buildTimelineItems(
           };
         }
       }
+
+      // Deduplicate assistant messages with overlapping content
+      if (displayMessage.role === 'assistant' && messageText.length > 0) {
+        const isDuplicate = seenAssistantContent.some(existing =>
+          hasOverlappingContent(existing, messageText)
+        );
+        if (isDuplicate) {
+          // Skip this message as it overlaps with an existing one
+          return;
+        }
+        seenAssistantContent.push(messageText);
+      }
+
       items.push({
         type: 'message',
         timestamp: new Date(message.timestamp),
@@ -954,7 +981,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
 
   // Show the thinking banner when session is active but no messages have arrived yet
-  const showStreamingBanner = isSessionActive && !wasSessionManuallyStopped;
+  // Don't show for prewarm sessions waiting for user input - show example phrases instead
+  const isPrewarmAwaitingUser =
+    session.sessionContext?.hiddenUntilUserMessage === true &&
+    session.sessionContext?.awaitingUserMessage === true;
+  const showStreamingBanner =
+    isSessionActive && !wasSessionManuallyStopped && !isPrewarmAwaitingUser;
 
   const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
   const examplePhraseCount = trimmedExamplePhrases.length;
@@ -1464,7 +1496,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       const key = `${keyPrefix}-${session.id}-${index}-${timestampKey}`;
 
       return (
-        <div key={key} className="pb-4 last:pb-0">
+        <div key={key} className="pb-2 last:pb-0">
           {renderTimelineItem(item, index)}
         </div>
       );
@@ -1662,7 +1694,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Show pending approval banner at bottom when there's a pending tool
   // Shows even when approval dialog is open (visible behind the dialog)
   const pendingApprovalBannerElement = pendingToolApproval ? (
-    <div className="pb-4 last:pb-0 flex w-full justify-start px-1 sm:px-3">
+    <div className="pb-2 last:pb-0 flex w-full justify-start px-1 sm:px-3">
       <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div>
           <p className="text-sm font-semibold text-white">
@@ -1689,12 +1721,27 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     </div>
   ) : null;
 
+  // Check if we should hide prewarm assistant content (including streaming text)
+  // This matches the logic in buildTimelineItems for consistency
+  const hasVisibleUserMessage = useMemo(() => {
+    const sourceMessages = showHiddenMessages
+      ? (session.messages ?? [])
+      : (session.messages ?? []).filter(message => message.hidden !== true);
+    return sourceMessages.some(message => message.role === 'user');
+  }, [session.messages, showHiddenMessages]);
+
+  const hidePrewarmStreaming =
+    !showHiddenMessages &&
+    session.sessionContext?.hiddenUntilUserMessage === true &&
+    !hasVisibleUserMessage;
+
   // Check if we have meaningful streaming text to display
   const hasStreamingText = Boolean(
     streamingText &&
     streamingText.trim().length > 0 &&
     !streamingText.trim().startsWith('{') &&
-    !streamingText.trim().startsWith('[')
+    !streamingText.trim().startsWith('[') &&
+    !hidePrewarmStreaming
   );
 
   // Streaming text element - styled to match regular assistant messages
@@ -1705,7 +1752,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     : '';
   const streamingTextElement =
     hasStreamingText && cleanStreamingText ? (
-      <div className="pb-4 last:pb-0">
+      <div className="pb-2 last:pb-0">
         <div className="flex justify-start px-1 sm:px-3">
           <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
             <div className="relative z-10">
@@ -1730,7 +1777,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const showThinkingBanner = showStreamingBanner && !pendingToolApproval;
   const thinkingText = 'thinking…';
   const thinkingBannerElement = showThinkingBanner ? (
-    <div className="pb-4 last:pb-0 flex w-full justify-start px-1 sm:px-3">
+    <div className="pb-2 last:pb-0 flex w-full justify-start px-1 sm:px-3">
       <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
           <Bot size={14} className="text-emerald-400" />

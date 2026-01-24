@@ -1296,12 +1296,13 @@ export class SystemToolsProvider {
           }
 
           if (!skipLogging) {
+            // Note: The finalize message (greeting) is always visible, even for prewarm sessions.
+            // Only the priming user query and assistant reasoning should be hidden.
+            // hideFinalMessageInConversation only affects the SSE event, not the log visibility.
             const finalizedLogEntry = {
               role: 'assistant',
               content: finalMessage.trim(),
               timestamp: new Date().toISOString(),
-              ...(hideFinalMessageInConversation ? { hidden: true } : {}),
-              ...(hideFinalMessageInConversation ? { hiddenFromConversation: true } : {}),
               metadata: {
                 messageType: 'message', // Final answer from finalize tool (not a 'thought')
                 followUpSuggestions:

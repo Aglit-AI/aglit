@@ -4,14 +4,50 @@ import { Box, Info, Play, Search } from 'lucide-react';
 
 import { ToolRequestProps } from '../../shared';
 
+/** Format custom tool name: custom_cnn -> CNN, custom_google_news -> Google News */
+const formatCustomToolName = (toolName: string): string => {
+  // Remove 'custom_' prefix
+  const withoutPrefix = toolName.replace(/^custom_/, '');
+  // Split by underscore and format each word
+  return withoutPrefix
+    .split('_')
+    .map(word => {
+      // Short words (≤3 chars) are likely acronyms - uppercase them
+      if (word.length <= 3) {
+        return word.toUpperCase();
+      }
+      // Otherwise title case
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+};
+
+/** Infer action from payload - query means Search, etc. */
+const inferActionFromPayload = (payload: Record<string, unknown> | undefined): string | null => {
+  if (!payload) return null;
+  const keys = Object.keys(payload).filter(k => !k.startsWith('x_aglit_'));
+  // If there's a query param, it's a search
+  if (keys.includes('query')) return 'Search';
+  // If there's an action param, use it
+  if (typeof payload.action === 'string') {
+    const action = payload.action;
+    return action.charAt(0).toUpperCase() + action.slice(1).replace(/_/g, ' ');
+  }
+  return null;
+};
+
 /** Request preview for p1_custom - shows the action and target tool */
 export const CustomToolRequest = memo(({ args }: ToolRequestProps) => {
   const action = args.action as string | undefined;
   const toolName = args.x_aglit_tool_name as string | undefined;
-  const toolAction = args.action_name as string | undefined;
   const payload = args.payload as Record<string, unknown> | undefined;
   const limit = args.limit as number | undefined;
   const offset = args.offset as number | undefined;
+
+  // Format the tool name nicely (CNN instead of custom_cnn)
+  const formattedToolName = toolName ? formatCustomToolName(toolName) : null;
+  // Infer action from payload (query -> Search, etc.)
+  const inferredAction = inferActionFromPayload(payload);
 
   const getActionIcon = () => {
     switch (action) {
@@ -31,11 +67,15 @@ export const CustomToolRequest = memo(({ args }: ToolRequestProps) => {
       case 'describe':
         return 'List Custom Tools';
       case 'invoke':
-        return toolName ? `Run ${toolName}` : 'Invoke Tool';
+        // Show "CNN: Search" format if we have both tool name and inferred action
+        if (formattedToolName && inferredAction) {
+          return `${formattedToolName}: ${inferredAction}`;
+        }
+        return formattedToolName || 'Custom Tool';
       case 'get_schema':
-        return toolName ? `Schema: ${toolName}` : 'Get Schema';
+        return formattedToolName ? `Schema: ${formattedToolName}` : 'Get Schema';
       default:
-        return action || 'Custom Tool';
+        return formattedToolName || 'Custom Tool';
     }
   };
 
@@ -58,12 +98,6 @@ export const CustomToolRequest = memo(({ args }: ToolRequestProps) => {
         {getActionIcon()}
         <span className="font-medium text-xs">{getActionLabel()}</span>
       </div>
-
-      {action === 'invoke' && toolAction && (
-        <div className="text-[10px] text-slate-400">
-          Action: <span className="text-slate-300 font-mono">{toolAction}</span>
-        </div>
-      )}
 
       {action === 'describe' && (limit !== undefined || offset !== undefined) && (
         <div className="text-[10px] text-slate-400">

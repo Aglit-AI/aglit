@@ -17,10 +17,30 @@ const formatOperationLabel = (operation: string): string => {
 /**
  * Extract the operation/action label from tool execution args.
  * Common parameter names: action, operation, mode, command
+ *
+ * Special handling for p1_custom gateway tool:
+ * - When action is "invoke", look at payload.action for the actual custom tool action
  */
 export const resolveToolOperationLabel = (execution: ToolExecutionRecord): string | null => {
   const args = execution.arguments as Record<string, unknown> | undefined;
   if (!args || typeof args !== 'object') {
+    return null;
+  }
+
+  // Special handling for p1_custom tool with invoke action
+  // The actual operation is in payload.action, not the top-level action
+  if (
+    execution.toolName === 'p1_custom' &&
+    args.action === 'invoke' &&
+    args.payload &&
+    typeof args.payload === 'object'
+  ) {
+    const payload = args.payload as Record<string, unknown>;
+    const payloadAction = payload.action ?? payload.operation ?? payload.mode ?? payload.command;
+    if (typeof payloadAction === 'string' && payloadAction.trim().length > 0) {
+      return formatOperationLabel(payloadAction.trim());
+    }
+    // If no action in payload, don't show "Invoke" as that's not meaningful
     return null;
   }
 
@@ -87,6 +107,7 @@ export const resolveToolDisplayName = (
   execution: ToolExecutionRecord,
   pendingApproval?: SessionPausedAction | null
 ): string | null => {
+  // Check execution.metadata.displayName first
   const metadata = execution.metadata as Record<string, unknown> | undefined;
   const metadataDisplayName =
     typeof metadata?.displayName === 'string' && metadata.displayName.trim().length > 0
@@ -95,6 +116,35 @@ export const resolveToolDisplayName = (
   if (metadataDisplayName) {
     return metadataDisplayName;
   }
+
+  // Check execution._meta.displayName (used by p1_custom to pass the actual tool name)
+  // The _meta is attached directly to the execution record, not nested in result
+  const executionMeta = (execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })
+    ._meta;
+  if (executionMeta && typeof executionMeta === 'object') {
+    if (
+      typeof executionMeta.displayName === 'string' &&
+      executionMeta.displayName.trim().length > 0
+    ) {
+      return executionMeta.displayName.trim();
+    }
+  }
+
+  // Also check result._meta.displayName as fallback (for cases where it's nested in result)
+  const resultMeta =
+    execution.result &&
+    typeof execution.result === 'object' &&
+    (execution.result as Record<string, unknown>)?._meta;
+  if (resultMeta && typeof resultMeta === 'object') {
+    const resultMetaObj = resultMeta as Record<string, unknown>;
+    if (
+      typeof resultMetaObj.displayName === 'string' &&
+      resultMetaObj.displayName.trim().length > 0
+    ) {
+      return resultMetaObj.displayName.trim();
+    }
+  }
+
   const executionDisplayName =
     typeof execution.displayName === 'string' && execution.displayName.trim().length > 0
       ? execution.displayName.trim()

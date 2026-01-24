@@ -102,7 +102,7 @@ function ToolDetailDialogComponent({
   execution,
   pendingApproval,
   onClose,
-  toolReason: _toolReason,
+  toolReason,
   streamPreview,
   onApprove,
   onApproveAll: _onApproveAll,
@@ -274,6 +274,16 @@ function ToolDetailDialogComponent({
     [rawToolName, toolArguments]
   );
 
+  // Build "Tool: Action" label (e.g., "Browser: Navigate")
+  const toolActionLabel = useMemo(() => {
+    const action = (toolArguments as Record<string, unknown>)?.action;
+    const actionStr = typeof action === 'string' ? action : null;
+    const formattedAction = actionStr
+      ? actionStr.charAt(0).toUpperCase() + actionStr.slice(1).replace(/_/g, ' ')
+      : null;
+    return formattedAction ? `${toolDisplayName}: ${formattedAction}` : toolDisplayName;
+  }, [toolDisplayName, toolArguments]);
+
   // Extract result for JSON view
   const toolResult = useMemo(() => {
     if (!execution?.result) return null;
@@ -422,20 +432,19 @@ function ToolDetailDialogComponent({
       zIndex={100015}
     >
       <div className="flex flex-col max-h-[70vh]">
-        {/* Tool name header */}
+        {/* Tool reason header */}
         <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-700/40 bg-slate-800/40">
-          <Wrench size={12} className="text-slate-400 flex-shrink-0" />
-          <span
-            className="text-[11px] font-medium text-slate-200 truncate flex-1"
-            title={rawToolName}
-          >
-            {toolDisplayName}
-          </span>
-          {isApprovalMode && (
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-400 flex-shrink-0">
-              Approval Required
+          <div className="flex-1 overflow-hidden min-w-0 flex items-center">
+            <span
+              className="text-[11px] font-medium text-slate-200 whitespace-nowrap inline-block"
+              title={toolReason || toolDisplayName}
+              style={{
+                animation: (toolReason?.length ?? 0) > 50 ? 'marquee 8s linear infinite' : 'none',
+              }}
+            >
+              {toolReason || toolDisplayName}
             </span>
-          )}
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -451,6 +460,12 @@ function ToolDetailDialogComponent({
 
         {/* Content area */}
         <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2">
+          {/* Tool: Action label */}
+          <div className="flex items-center gap-1.5 mb-2">
+            <Wrench size={10} className="text-slate-500 flex-shrink-0" />
+            <span className="text-[10px] font-medium text-slate-400">{toolActionLabel}</span>
+          </div>
+
           {/* Request Tab */}
           {activeTab === 'request' && (
             <div>
