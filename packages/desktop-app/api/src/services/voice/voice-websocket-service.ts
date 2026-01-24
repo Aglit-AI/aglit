@@ -44,7 +44,7 @@ import {
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { randomUUID, createCipheriv, createDecipheriv, randomBytes } from 'crypto';
+import { randomUUID, createCipheriv, createDecipheriv, randomBytes, createHash } from 'crypto';
 import {
   warmupKokoroEnvironment,
   getVoiceForLanguage,
@@ -898,8 +898,12 @@ class VoiceWebSocketService {
     };
 
     if (e2eEnabled) {
+      // Log key fingerprint (SHA-256 hash of key, first 8 hex chars) for debugging key mismatches
+      const keyFingerprint = encryptionKey
+        ? createHash('sha256').update(encryptionKey).digest('hex').slice(0, 8)
+        : 'none';
       voiceConsoleLog(
-        `🔐 [VoiceWS] E2E encryption enabled for session ${sessionId}, key: ${encryptionKey ? 'present' : 'missing'}`
+        `🔐 [VoiceWS] E2E encryption enabled for session ${sessionId}, key: ${encryptionKey ? 'present' : 'missing'}, fingerprint: ${keyFingerprint}`
       );
     }
 

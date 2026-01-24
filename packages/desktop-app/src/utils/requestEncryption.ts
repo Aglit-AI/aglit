@@ -234,6 +234,11 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
     throw new Error('Encryption key material missing - complete 2FA setup');
   }
 
+  // Log key prefixes for debugging E2E encryption mismatches
+  console.log(
+    `🔐 [E2E] Deriving key with clientPubKey: ${entry.publicKeyBase64.slice(0, 20)}, serverPubKey: ${entry.serverPublicKeyBase64.slice(0, 20)}`
+  );
+
   const serverPublicKey = await crypto.subtle.importKey(
     'spki',
     base64ToArrayBuffer(entry.serverPublicKeyBase64),
@@ -261,6 +266,16 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
     'encrypt',
     'decrypt',
   ]);
+
+  // Log key fingerprint for debugging E2E encryption mismatches
+  // Fingerprint is SHA-256 of the derived key material (first 8 hex chars)
+  const keyBytes = new Uint8Array(hashedSecret);
+  const fingerprintDigest = await crypto.subtle.digest('SHA-256', keyBytes);
+  const fingerprint = Array.from(new Uint8Array(fingerprintDigest))
+    .slice(0, 4)
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+  console.log(`🔐 [E2E] Derived AES key, fingerprint: ${fingerprint}`);
 
   cachedDeviceKey = aesKey;
   return aesKey;

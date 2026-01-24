@@ -1132,6 +1132,15 @@ export class RemoteSessionService {
     }
 
     const derivedKey = this.deriveEncryptionKey(session);
+
+    // Log key fingerprint for debugging E2E encryption mismatches
+    const keyFingerprint = createHash('sha256').update(derivedKey).digest('hex').slice(0, 8);
+    const clientKeyPrefix = session.encryptionPublicKey?.slice(0, 20) ?? 'none';
+    const serverKeyPrefix = session.encryptionServerPublicKey?.slice(0, 20) ?? 'none';
+    console.log(
+      `🔐 [E2E] Derived encryption key for session ${sessionId.slice(0, 8)}, fingerprint: ${keyFingerprint}, clientKeyPrefix: ${clientKeyPrefix}, serverPubKeyPrefix: ${serverKeyPrefix}`
+    );
+
     this.encryptionKeyCache.set(sessionId, {
       key: derivedKey,
       expiresAt: now + ENCRYPTION_KEY_CACHE_TTL_MS,

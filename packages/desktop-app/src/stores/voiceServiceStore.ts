@@ -34,6 +34,7 @@ import {
   clearDerivedKeyCache,
   setServerEncryptionPublicKey,
   getStoredServerPublicKey,
+  getEncryptionKeyInfo,
 } from '../utils/requestEncryption';
 
 // Re-export types for consumers
@@ -523,7 +524,7 @@ async function syncServerEncryptionKey(): Promise<boolean> {
     if (payload?.authenticated && typeof payload.serverEncryptionPublicKey === 'string') {
       const serverKey = payload.serverEncryptionPublicKey.trim();
       if (serverKey.length > 0) {
-        // Check if the key has changed
+        // Check if the server key has changed
         const storedKey = await getStoredServerPublicKey();
         if (storedKey !== serverKey) {
           console.log('🎤 [VoiceService] Updating server encryption key (key changed)', {
@@ -535,6 +536,36 @@ async function syncServerEncryptionKey(): Promise<boolean> {
         } else {
           console.log('🎤 [VoiceService] Server encryption key unchanged');
         }
+
+        // Check if the client's public key matches what the server has stored
+        // If they don't match, the client must have regenerated its keypair (e.g., cleared browser data)
+        // without re-doing 2FA, so the server has a stale client public key
+        const serverStoredClientKey =
+          typeof payload.clientEncryptionPublicKey === 'string'
+            ? payload.clientEncryptionPublicKey.trim()
+            : null;
+        if (serverStoredClientKey) {
+          const clientKeyInfo = await getEncryptionKeyInfo();
+          if (clientKeyInfo && clientKeyInfo.publicKeyBase64 !== serverStoredClientKey) {
+            console.warn(
+              '🎤 [VoiceService] Client public key mismatch - server has stale key, need re-auth',
+              {
+                clientKeyPrefix: clientKeyInfo.publicKeyBase64.slice(0, 20),
+                serverStoredPrefix: serverStoredClientKey.slice(0, 20),
+              }
+            );
+            // Trigger re-authentication event so the UI can prompt for 2FA
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('remoteSessionAuthRequired', {
+                  detail: { source: 'voice-service', reason: 'client_key_mismatch' },
+                })
+              );
+            }
+            return false;
+          }
+        }
+
         return true;
       }
     }
@@ -732,7 +763,18 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           // Sync server encryption key to ensure we have the latest key
           // This fetches the current server public key from the auth endpoint
           // and updates our stored key if it has changed
-          await syncServerEncryptionKey();
+          // Returns false if there's a key mismatch that requires re-authentication
+          const syncSuccess = await syncServerEncryptionKey();
+          if (!syncSuccess) {
+            console.warn('🎤 [VoiceService] Key sync failed - encryption keys may be mismatched');
+            // Key mismatch already dispatched remoteSessionAuthRequired event
+            set({
+              error: 'Voice encryption keys need to be re-verified. Please re-authenticate.',
+              connectionState: 'error',
+              _connectionInProgress: false,
+            });
+            return;
+          }
 
           // Clear cached derived key to ensure we use fresh key material
           // This handles cases where the server's public key may have changed

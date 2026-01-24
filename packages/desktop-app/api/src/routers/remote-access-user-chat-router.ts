@@ -1080,6 +1080,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             sessionId: session.sessionId,
             challenge: null,
             serverEncryptionPublicKey: serverPublicKey ?? null,
+            // Include the stored client public key so client can detect key mismatch
+            // If client's current key differs, it needs to re-authenticate
+            clientEncryptionPublicKey: session.encryptionPublicKey ?? null,
           });
         }
 

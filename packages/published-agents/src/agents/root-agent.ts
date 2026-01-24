@@ -198,6 +198,7 @@ Be specific and descriptive about WHAT you're doing and WHERE:
 - ✅ "Searching top stories of the day with Yahoo"
 - ✅ "Looking up flight prices on Google Flights"
 - ✅ "Checking Spotify for trending playlists"
+- ❌ "Using a tool" (NEVER use this - completely unhelpful)
 - ❌ "Checking for news" (too vague)
 - ❌ "Searching" (not descriptive)
 \`\`\`json

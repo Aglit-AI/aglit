@@ -13,7 +13,33 @@ import AdmZip from 'adm-zip';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
+const monorepoRoot = path.resolve(projectRoot, '..', '..');
 const distRoot = path.join(projectRoot, 'dist');
+
+// Load environment variables from .env files (for Cloudflare credentials)
+function loadEnvFiles() {
+  const envFiles = [
+    path.join(monorepoRoot, '.env.shared'),
+    path.join(monorepoRoot, '.env.development'),
+    path.join(monorepoRoot, '.env.production'),
+  ];
+  for (const envFile of envFiles) {
+    if (fs.existsSync(envFile)) {
+      const content = fs.readFileSync(envFile, 'utf-8');
+      for (const line of content.split('\n')) {
+        const match = line.match(/^([^=:#]+)=(.*)$/);
+        if (match) {
+          const key = match[1].trim();
+          const value = match[2].trim();
+          if (!process.env[key]) {
+            process.env[key] = value;
+          }
+        }
+      }
+    }
+  }
+}
+loadEnvFiles();
 const archivesRoot = path.join(distRoot, 'archives');
 const SYSTEM_OWNER_ID = '00000000-0000-0000-0000-000000000000';
 const AGENT_ARCHIVE_PREFIX = 'agent-archive:';
@@ -21,7 +47,8 @@ const AGENT_INFO_PREFIX = 'agent-info:';
 const AGENT_INDEX_PREFIX = 'agent-index:';
 const AGENT_SCENARIOS_PREFIX = 'agent-scenarios:';
 const AGENT_SCENARIOS_ZIP_PREFIX = 'agent-scenarios-zip:';
-const IS_DEV = (process.env.AGLIT_ENV || process.env.NODE_ENV || '').toLowerCase() === 'development';
+const IS_DEV =
+  (process.env.AGLIT_ENV || process.env.NODE_ENV || '').toLowerCase() === 'development';
 
 async function runCommand(command: string, args: string[], cwd: string): Promise<void> {
   const { spawn } = await import('node:child_process');

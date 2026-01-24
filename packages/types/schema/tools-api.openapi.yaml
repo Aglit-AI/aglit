@@ -974,11 +974,11 @@ components:
               description: |
                 Tool arguments matching the tool's `inputSchema`.
 
-                Include `x_aglit_tool_reason` to annotate why the tool is being called. This field is required for auditability and must clearly state why the tool is being invoked.
+                Include `x_aglit_tool_reason` to annotate why the tool is being called. This field is required for auditability and must clearly state what specific action is being performed. Never use generic phrases like "Using a tool" - always describe the actual purpose.
               properties:
                 x_aglit_tool_reason:
                   type: string
-                  description: Brief explanation of why the tool is being executed
+                  description: A concise, specific description of what this tool call will accomplish. Describe the actual action and purpose, not just "Using a tool". Examples - "Searching for Journal pages in Notion", "Navigating to news.yahoo.com to find today's headlines", "Reading the user's calendar events for today".
               required: [x_aglit_tool_reason]
               additionalProperties: true
           required: [name, arguments]

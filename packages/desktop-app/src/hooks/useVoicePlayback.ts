@@ -310,13 +310,16 @@ export function useVoicePlayback(options: UseVoicePlaybackOptions = {}): UseVoic
       return;
     }
 
+    // Set processing flag BEFORE any async operations to prevent race conditions
+    // where multiple calls to processQueue pass the guard check simultaneously
+    isProcessingRef.current = true;
+
     const ctx = await ensureAudioContext();
     if (!ctx) {
       console.error('❌ [VoicePlayback] Failed to get AudioContext, cannot play audio');
+      isProcessingRef.current = false;
       return;
     }
-
-    isProcessingRef.current = true;
 
     // Use flushSync to force synchronous state update
     // This fixes the race condition where the animation loop starts before

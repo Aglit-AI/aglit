@@ -175,7 +175,7 @@ components:
               properties:
                 x_aglit_tool_reason:
                   type: string
-                  description: Reason for tool execution
+                  description: A concise, specific description of what this tool call will accomplish. Describe the actual action and purpose, not just "Using a tool". Examples - "Searching for Journal pages in Notion", "Navigating to news.yahoo.com to find today's headlines", "Reading the user's calendar events for today".
         _meta:
           type: object
           description: Optional metadata for the request
