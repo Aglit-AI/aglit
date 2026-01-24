@@ -134,6 +134,7 @@ module.exports = [
       'src/components/Sidebar.tsx',
       'src/components/chat/ChatFollowUpPanel.tsx',
       'src/components/chat/ChatTimeline.tsx',
+      'src/components/chat/dialog/AgentMemoryDialog.tsx',
       'src/components/chat/dialog/ChatDialog.tsx',
       'src/components/chat/dialog/useChatDialogController.ts',
       'src/components/chat/FormattedToolRequestAndResponse.tsx',
