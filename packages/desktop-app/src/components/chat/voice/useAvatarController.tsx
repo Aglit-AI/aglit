@@ -98,8 +98,10 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
   // Current tool reason (from tool_start event) - shown in dialog and spoken
   // Persists until next content replaces it (game-style dialog)
   const [currentToolReason, setCurrentToolReason] = useState<string | null>(null);
+  // Ref for accumulating text_delta content
+  const currentToolReasonRef = useRef<string | null>(null);
 
-  // Track if ANY tool is currently executing (for thought bubble display)
+  // Track if ANY tool is currently executing
   // This is separate from toolExecutionState which only tracks computer tools
   const [isAnyToolActive, setIsAnyToolActive] = useState(false);
 
@@ -507,8 +509,10 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           break;
 
         case 'tool_start': {
-          // Mark that a tool is executing (for thought bubble)
+          // Mark that a tool is executing
           setIsAnyToolActive(true);
+          // Reset accumulated text (tool reason will replace it)
+          currentToolReasonRef.current = '';
 
           // Check if this is a computer-related tool
           const toolName = detail.data?.toolName || detail.data?.name || '';
@@ -588,7 +592,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
 
         case 'tool_complete':
         case 'tool_error': {
-          // Mark that tool execution finished (for thought bubble)
+          // Mark that tool execution finished
           setIsAnyToolActive(false);
 
           // End animation if we were in tool execution mode
@@ -597,6 +601,33 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           }
           // Don't clear tool reason - let it persist until next content replaces it
           // (game-style dialog that stays until overridden)
+          break;
+        }
+
+        case 'message_start': {
+          // New message starting - reset accumulated text
+          currentToolReasonRef.current = '';
+          break;
+        }
+
+        case 'text_delta': {
+          // Model is outputting text (reasoning/thinking) - show it in the dialog
+          // This shows what the model is thinking before it calls tools
+          // text_delta events use 'delta' property for the text content
+          const delta = detail.delta;
+          if (delta && typeof delta === 'string' && delta.trim()) {
+            // Accumulate text deltas since they come in chunks
+            const currentText = currentToolReasonRef.current || '';
+            const newText = currentText + delta;
+            currentToolReasonRef.current = newText;
+            console.log(
+              '[useAvatarController] text_delta received:',
+              delta.slice(0, 50),
+              'total:',
+              newText.length
+            );
+            setCurrentToolReason(newText.trim());
+          }
           break;
         }
       }
@@ -671,7 +702,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
     toolExecutionState,
     // Current tool reason
     currentToolReason,
-    // Whether any tool is currently executing (for thought bubble)
+    // Whether any tool is currently executing
     isAnyToolActive,
     // Mimic state
     mimicRequest,

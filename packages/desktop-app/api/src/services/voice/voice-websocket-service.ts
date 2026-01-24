@@ -1267,21 +1267,32 @@ class VoiceWebSocketService {
               toolId && typeof toolId === 'string'
                 ? (getToolSchema(toolId)?.displayName?.trim() ?? null)
                 : null;
-            const toolName =
-              pausedData?.tool?.displayName ||
-              schemaDisplayName ||
-              pausedData?.tool?.name ||
-              'a tool';
             const toolArgs = pausedData?.tool?.arguments as Record<string, unknown> | undefined;
-            const toolReason =
-              this.sanitizeToolReasonForVoice(
-                (toolArgs?.x_aglit_tool_reason as string | undefined) ?? pausedData?.message
-              ) ??
-              this.buildApprovalReasonFallback(
-                pausedData?.tool?.resolvedId || pausedData?.tool?.name,
-                toolArgs
-              );
-            const approvalMessage = this.buildApprovalPrompt(toolName, toolReason || undefined);
+
+            // Prefer LLM-generated approval request over hardcoded templates
+            const llmApprovalRequest = toolArgs?.x_aglit_ai_approval_request as string | undefined;
+            let approvalMessage: string;
+
+            if (llmApprovalRequest && llmApprovalRequest.trim().length > 0) {
+              // Use the natural language approval request from the LLM
+              approvalMessage = llmApprovalRequest.trim();
+            } else {
+              // Fallback: use tool reason directly or build a simple message
+              const toolReason =
+                this.sanitizeToolReasonForVoice(
+                  (toolArgs?.x_aglit_tool_reason as string | undefined) ?? pausedData?.message
+                ) ??
+                this.buildApprovalReasonFallback(
+                  pausedData?.tool?.resolvedId || pausedData?.tool?.name,
+                  toolArgs
+                );
+              // Simple fallback without rigid template structure
+              // Strip trailing punctuation to avoid double periods (e.g., "photos.. Can I proceed?")
+              const cleanedToolReason = toolReason?.replace(/[.!?]+$/, '').trim();
+              approvalMessage = cleanedToolReason
+                ? `${cleanedToolReason}. Can I proceed?`
+                : 'I need your approval to continue.';
+            }
             // Prepend typing animation for avatar
             const approvalMessageWithAnimation = `\${action:typing} ${approvalMessage}`;
 
@@ -3169,38 +3180,6 @@ class VoiceWebSocketService {
     void this.queueSpeech(chatSessionId, text);
   }
 
-  private buildApprovalPrompt(toolName: string, toolReason?: string): string {
-    const approvalHint = '(You can say approve, approve all, reject, or details)';
-    if (toolReason) {
-      const reasonText = toolReason.trim().replace(/[.!?]+$/, '');
-      const toolLabel = toolName.trim();
-      const prefix = toolLabel.length > 0 ? `${toolLabel}: ${reasonText}` : reasonText;
-      const variants = [
-        'I need your approval.',
-        'Can I get your approval to continue?',
-        'Please approve before I continue.',
-        'I need the OK to proceed.',
-        'I need your approval to keep going.',
-        'Please approve so I can continue.',
-        'I need your go-ahead to proceed.',
-        'Can you approve this so I can continue?',
-      ];
-      return `${prefix}. ${this.pickRandom(variants)} ${approvalHint}`;
-    }
-
-    const variants = [
-      `I need your approval to use ${toolName}.`,
-      `Can I use ${toolName}?`,
-      `Please approve ${toolName} before I proceed.`,
-      `I need the OK to run ${toolName}.`,
-      `May I run ${toolName}?`,
-      `Please approve ${toolName} so I can continue.`,
-      `I need your go-ahead to use ${toolName}.`,
-      `Can you approve ${toolName} for this step?`,
-    ];
-    return `${this.pickRandom(variants)} ${approvalHint}`;
-  }
-
   private sanitizeToolReasonForVoice(reason?: string | null): string | null {
     if (typeof reason !== 'string') {
       return null;
@@ -3274,21 +3253,6 @@ class VoiceWebSocketService {
     }
 
     return null;
-  }
-
-  private buildApprovalReminder(): string {
-    const approvalHint = '(You can say approve, approve all, reject, or details)';
-    const variants = [
-      'I need your approval first.',
-      'Please approve or reject before we continue.',
-      'Waiting on your approval.',
-      'I need the OK to continue.',
-      'I am waiting for your approval.',
-      'Please choose approve or reject to continue.',
-      'Still waiting on your approval.',
-      'I need your go-ahead to proceed.',
-    ];
-    return `${this.pickRandom(variants)} ${approvalHint}`;
   }
 
   private pickRandom<T>(options: T[]): T {
@@ -4505,16 +4469,22 @@ class VoiceWebSocketService {
     }
 
     const cleanText = text.trim();
-    const normalizedText = this.normalizeWakeWordText(session, cleanText);
-    console.log('🎤 [VoiceWS:processWakeWordUtterance] Normalized:', normalizedText?.slice(0, 50));
-    voiceLog(`👂 [WakeWord] Processing utterance:`, normalizedText);
 
-    // Strip wake word from display text - UI should only show the command, not the wake word
-    const displayText = voiceWakeWordService.stripWakeWordPrefix(
-      normalizedText,
+    // Strip wake word FIRST before normalization for consistent debounce comparison.
+    // This ensures both calls (with or without wake word) produce the same text.
+    const strippedText = voiceWakeWordService.stripWakeWordPrefix(
+      cleanText,
       session.wakeWords,
       session.config.agentName
     );
+
+    // Use stripped text for normalization - this is what we compare for debounce
+    const normalizedText = this.normalizeWakeWordText(session, strippedText || cleanText);
+    console.log('🎤 [VoiceWS:processWakeWordUtterance] Normalized:', normalizedText?.slice(0, 50));
+    voiceLog(`👂 [WakeWord] Processing utterance:`, normalizedText);
+
+    // displayText is the same as normalizedText since we already stripped the wake word
+    const displayText = normalizedText;
 
     // Early guard: if invocation is already in flight for this session, skip
     const resolvedRoute = route ?? this.resolveInvocationRoute(session);
@@ -4586,23 +4556,10 @@ class VoiceWebSocketService {
       return;
     }
 
-    // Debounce: skip if the same text was processed within last 2 seconds
-    const now = Date.now();
-    const DEBOUNCE_MS = 2000;
-    if (
-      session.lastUserTranscription === normalizedText &&
-      session.lastUserTranscriptionTimestamp &&
-      now - session.lastUserTranscriptionTimestamp < DEBOUNCE_MS
-    ) {
-      console.log(
-        '🎤 [VoiceWS:processWakeWordUtterance] Debounced duplicate:',
-        normalizedText?.slice(0, 30)
-      );
-      voiceLog(`👂 [WakeWord] Skipping duplicate utterance (debounced)`);
-      return;
-    }
-    session.lastUserTranscription = normalizedText;
-    session.lastUserTranscriptionTimestamp = now;
+    // NOTE: No text debounce here - the getActiveProviderInvocations() check later
+    // handles concurrent invocations. Debouncing by text was breaking the flow where
+    // first call (serverLoop=false) sets text, then second call (forceServerLoop=true)
+    // gets incorrectly debounced even though LLM wasn't invoked yet.
 
     // IMPORTANT: Keep awaitingWakeWord = true during processing!
     // Previously we set it to false here, which allowed regular transcription
@@ -4860,8 +4817,23 @@ class VoiceWebSocketService {
           voiceConsoleLog(
             `ℹ️ [VoiceWS] Not an approval command, notifying user of pending approval`
           );
-          // Parenthetical instructions are shown in dialog but stripped from TTS
-          const message = this.buildApprovalReminder();
+
+          // Get the LLM-generated approval request from the pending entry
+          let message = 'I need your approval to continue.';
+          const chatSessionId = session.config.sessionId;
+          if (chatSessionId && session.lastPendingApprovalId) {
+            const { PausedToolService: PTS } = require('../agent/paused-tool-service');
+            const pausedToolService = container.resolve(PTS) as any;
+            const pendingApprovals =
+              pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
+            const pendingEntry = pendingApprovals.find(
+              (p: any) => p.id === session.lastPendingApprovalId
+            );
+            if (pendingEntry?.approvalRequest) {
+              message = pendingEntry.approvalRequest;
+            }
+          }
+
           // Prepend typing animation for avatar (only for TTS, strip for display)
           const messageWithAnimation = `\${action:typing} ${message}`;
           const messageDisplay = stripNamespaceMarkers(messageWithAnimation);

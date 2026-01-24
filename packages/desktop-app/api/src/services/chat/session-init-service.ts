@@ -45,6 +45,37 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   return undefined;
 };
 
+// Wait for in-flight prewarm session to complete (max 5 seconds)
+const PREWARM_WAIT_TIMEOUT_MS = 5000;
+const PREWARM_WAIT_POLL_MS = 250;
+
+async function waitForInflightPrewarm(
+  sessionId: string,
+  configPath: string,
+  pendingUserMessageService: PendingUserMessageService
+): Promise<boolean> {
+  const startTime = Date.now();
+  while (Date.now() - startTime < PREWARM_WAIT_TIMEOUT_MS) {
+    try {
+      const rawConfig = await fs.readFile(configPath, 'utf-8');
+      const parsed = JSON.parse(rawConfig) as {
+        awaitingUserMessage?: boolean;
+        hiddenUntilUserMessage?: boolean;
+      };
+      if (parsed.awaitingUserMessage === true && pendingUserMessageService.hasWaiter(sessionId)) {
+        return true; // Ready to use
+      }
+      if (!parsed.hiddenUntilUserMessage) {
+        return false; // Session was used by something else
+      }
+    } catch {
+      return false; // Config read error
+    }
+    await new Promise(resolve => setTimeout(resolve, PREWARM_WAIT_POLL_MS));
+  }
+  return false; // Timeout
+}
+
 export async function initializeAgentSession(
   params: InitSessionParams,
   deps: InitSessionDeps
@@ -125,6 +156,7 @@ export async function initializeAgentSession(
         });
         const entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
         let bestCandidate: { id: string; updatedAt: number } | null = null;
+        let inflightCandidate: { id: string; configPath: string; createdAt: number } | null = null;
 
         for (const entry of entries) {
           if (!entry.isDirectory()) {
@@ -154,13 +186,25 @@ export async function initializeAgentSession(
             continue;
           }
 
-          if (!pendingUserMessageService.hasWaiter(entry.name)) {
+          // Session must be FULLY prewarmed: finalized and waiting for user message
+          // awaitingUserMessage is set when finalize completes with waitForFollowUp
+          if (!parsed?.awaitingUserMessage) {
+            // Session is still prewarming (finalize hasn't completed yet)
+            // Track it as an in-flight candidate if it has an active invocation
+            if (activeSessionIds.has(entry.name)) {
+              const createdAt = parsed?.createdAt ? Date.parse(parsed.createdAt) : NaN;
+              const timestamp = Number.isFinite(createdAt) ? createdAt : 0;
+              if (!inflightCandidate || timestamp > inflightCandidate.createdAt) {
+                inflightCandidate = { id: entry.name, configPath, createdAt: timestamp };
+              }
+            }
             continue;
           }
 
-          if (!activeSessionIds.has(entry.name)) {
+          // Must have a waiter registered (provider is blocked waiting for user input)
+          if (!pendingUserMessageService.hasWaiter(entry.name)) {
             console.warn(
-              `⚠️ [SessionInit] Skipping prewarmed session ${entry.name} - no active invocation`
+              `⚠️ [SessionInit] Skipping prewarmed session ${entry.name} - no waiter registered`
             );
             continue;
           }
@@ -180,6 +224,36 @@ export async function initializeAgentSession(
         }
 
         prewarmedSessionId = bestCandidate?.id ?? null;
+
+        // If no ready session found but there's an in-flight prewarm, wait for it
+        if (!prewarmedSessionId && inflightCandidate) {
+          console.log(
+            `⏳ [SessionInit] Waiting for in-flight prewarm session ${inflightCandidate.id}...`
+          );
+          const ready = await waitForInflightPrewarm(
+            inflightCandidate.id,
+            inflightCandidate.configPath,
+            pendingUserMessageService
+          );
+          if (ready) {
+            prewarmedSessionId = inflightCandidate.id;
+            // Re-read the config to get the provider settings
+            try {
+              const rawConfig = await fs.readFile(inflightCandidate.configPath, 'utf-8');
+              prewarmedConfig = JSON.parse(rawConfig);
+              console.log(
+                `✅ [SessionInit] In-flight prewarm session ${inflightCandidate.id} is now ready`
+              );
+            } catch {
+              prewarmedSessionId = null;
+              prewarmedConfig = null;
+            }
+          } else {
+            console.log(
+              `⚠️ [SessionInit] In-flight prewarm session ${inflightCandidate.id} did not complete in time`
+            );
+          }
+        }
       } catch (error) {
         console.warn('⚠️ [SessionInit] Failed to find prewarmed session:', error);
         prewarmedSessionId = null;

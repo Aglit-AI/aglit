@@ -451,6 +451,9 @@ export async function createPrewarmSession(options: {
   }
 }
 
+// Track in-flight ensurePrewarmPoolForAgent calls to prevent concurrent pool fills
+const ENSURE_POOL_INFLIGHT = new Set<string>();
+
 export async function ensurePrewarmPoolForAgent(options: {
   agentManagementService: AgentManagementService;
   storageManager: FileStorageManager;
@@ -458,22 +461,34 @@ export async function ensurePrewarmPoolForAgent(options: {
   minCount?: number;
 }): Promise<void> {
   const { agentManagementService, storageManager, agentId } = options;
-  const minCount = Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE);
-  let awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
-  let attempts = 0;
 
-  while (awaitingCount < minCount && attempts < minCount) {
-    attempts += 1;
-    const created = await createPrewarmSession({
-      agentManagementService,
-      storageManager,
-      agentId,
-      minCount,
-    });
-    if (!created) {
-      break;
+  // Prevent concurrent calls for the same agent
+  if (ENSURE_POOL_INFLIGHT.has(agentId)) {
+    console.log(`[Prewarm] Skipping ensurePrewarmPoolForAgent for ${agentId} - already in flight`);
+    return;
+  }
+  ENSURE_POOL_INFLIGHT.add(agentId);
+
+  try {
+    const minCount = Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE);
+    let awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
+    let attempts = 0;
+
+    while (awaitingCount < minCount && attempts < minCount) {
+      attempts += 1;
+      const created = await createPrewarmSession({
+        agentManagementService,
+        storageManager,
+        agentId,
+        minCount,
+      });
+      if (!created) {
+        break;
+      }
+      awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
     }
-    awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
+  } finally {
+    ENSURE_POOL_INFLIGHT.delete(agentId);
   }
 }
 

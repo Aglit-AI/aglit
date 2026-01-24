@@ -1632,6 +1632,9 @@ export class SystemToolsProvider {
             nextUserMessage: nextMessage,
             recommendedCustomTools: recommendedTools.length > 0 ? recommendedTools : undefined,
             openApps: openApps.length > 0 ? openApps : undefined,
+            // Always remind agent to speak first before taking other actions
+            speakFirstHint:
+              'IMPORTANT: Your FIRST action must be p1_avatar with action "speak" to acknowledge the user\'s request before doing anything else. Example: {"action": "speak", "text": "Sure, I\'ll help with that."}',
           };
           return {
             content: [

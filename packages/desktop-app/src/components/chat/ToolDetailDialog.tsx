@@ -45,6 +45,9 @@ interface ToolDetailDialogProps {
   /** Loading states for approval actions */
   isApproving?: boolean;
   isRejecting?: boolean;
+  /** Autopilot toggle */
+  onAutopilot?: () => void;
+  isAutopilotEnabled?: boolean;
   /** Timestamp formatter */
   formatTimestamp?: (date: Date) => string;
   /** Function to resolve asset paths to URLs */
@@ -109,6 +112,8 @@ function ToolDetailDialogComponent({
   onReject,
   isApproving = false,
   isRejecting = false,
+  onAutopilot,
+  isAutopilotEnabled: _isAutopilotEnabled = false,
   resolveAssetUrl,
   liveStreams = EMPTY_STREAMS,
   resolveStreamById,
@@ -576,7 +581,17 @@ function ToolDetailDialogComponent({
         {/* Fixed footer with approval buttons */}
         {isApprovalMode && onApprove && onReject && (
           <div className="flex-shrink-0 px-3 py-2 border-t border-slate-700/50 bg-slate-900/80">
-            <div className="grid gap-1.5 grid-cols-2">
+            <div className="grid gap-1.5 grid-cols-3">
+              {onAutopilot && (
+                <button
+                  type="button"
+                  className="py-1.5 px-2 text-[10px] font-medium rounded border border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25 disabled:opacity-60 transition-colors"
+                  onClick={onAutopilot}
+                  disabled={isApproving || isRejecting}
+                >
+                  Autopilot
+                </button>
+              )}
               <button
                 type="button"
                 className="py-1.5 px-2 text-[10px] font-medium rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-60"

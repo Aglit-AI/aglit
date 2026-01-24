@@ -475,7 +475,29 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         let authenticatedViaOAuth = false;
         let authenticatedViaDevice = false;
 
-        if (token) {
+        // Trust Cloudflare Worker's OAuth validation when headers are present
+        // The worker already validated the OAuth token with Google, so we don't need to re-validate
+        const cloudflareEmail =
+          (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
+          (req.headers['cf-access-authenticated-user-email'] as string | undefined);
+        const authMode = req.headers['x-aglit-auth-mode'] as string | undefined;
+        if (
+          cloudflareEmail &&
+          (authMode === 'oauth' || authMode === 'oauth-token') &&
+          cloudflareEmail === remoteUserEmail
+        ) {
+          // Worker already validated OAuth - trust it
+          req.remoteUser = {
+            email: cloudflareEmail,
+            id:
+              (req.headers['x-aglit-user-id'] as string | undefined) ||
+              `oauth_${cloudflareEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
+          };
+          authenticatedViaOAuth = true;
+          console.log(
+            `✅ [RemoteAccessSec] [${requestId}] Trusting Cloudflare OAuth validation for ${cloudflareEmail}`
+          );
+        } else if (token) {
           const verifiedUser = await verifyGoogleAccessToken(token);
           if (!verifiedUser) {
             // OAuth token is invalid/expired - fall back to remote session token if available

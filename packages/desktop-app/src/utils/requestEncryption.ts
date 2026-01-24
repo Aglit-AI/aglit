@@ -411,6 +411,15 @@ export async function getEncryptionKeyInfo(): Promise<{
 }
 
 /**
+ * Clear the cached derived AES key without deleting the stored keypair.
+ * This forces the key to be re-derived on next encryption/decryption.
+ * Useful when the server's public key may have changed.
+ */
+export function clearDerivedKeyCache(): void {
+  cachedDeviceKey = null;
+}
+
+/**
  * Clear the device encryption key.
  */
 export async function clearEncryptionKey(): Promise<void> {
@@ -423,4 +432,19 @@ export async function clearEncryptionKey(): Promise<void> {
     request.onerror = () => reject(request.error ?? new Error('Failed to delete encryption key'));
     request.onsuccess = () => resolve();
   });
+}
+
+/**
+ * Get the currently stored server public key (base64 encoded).
+ * Returns null if no key is stored.
+ */
+export async function getStoredServerPublicKey(): Promise<string | null> {
+  // Check for injected keys from mobile app WebView
+  const injected = getInjectedEncryptionKeys();
+  if (injected) {
+    return null; // Mobile uses injected AES key directly, no server public key stored
+  }
+
+  const entry = await getDeviceEntry();
+  return entry?.serverPublicKeyBase64 ?? null;
 }

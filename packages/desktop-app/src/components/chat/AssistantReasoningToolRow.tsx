@@ -272,7 +272,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
       </span>
       <div className="ml-6 flex flex-col gap-1.5 text-[11px] sm:text-xs text-slate-300">
         <div className="flex items-start gap-2">
-          <p className="min-w-0 flex-1 text-[11px] sm:text-xs leading-relaxed text-slate-100">
+          <p className="min-w-0 flex-1 text-[11px] sm:text-xs leading-relaxed text-slate-400 italic">
             {row.text}
           </p>
           <span className="shrink-0 text-right text-[8px] text-slate-500 leading-tight">

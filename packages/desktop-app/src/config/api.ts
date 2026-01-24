@@ -519,6 +519,23 @@ export const clearPublicChatSessionOwnerToken = (sessionId: string): void => {
   }
 };
 
+/**
+ * Get the OAuth access token for remote user authentication.
+ * This is the same token used for Authorization headers, but returned as a raw string
+ * for use cases like WebSocket query parameters where headers can't be set.
+ */
+export const getRemoteUserToken = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const token = sanitizeToken(
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ ?? readMetaContent('aglit-remote-user-token')
+  );
+
+  return token || null;
+};
+
 export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   if (typeof window === 'undefined') {
     return {};

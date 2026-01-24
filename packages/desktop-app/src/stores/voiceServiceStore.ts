@@ -22,9 +22,19 @@ import {
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getAccessTokenFromCookie,
+  getRemoteUserToken,
+  getRemoteUserAuthHeaders,
+  getApiUrl,
 } from '../config/api';
 import { signUrl } from '../utils/requestSigning';
-import { encryptBinary, decryptBinary, isE2EEncryptionReady } from '../utils/requestEncryption';
+import {
+  encryptBinary,
+  decryptBinary,
+  isE2EEncryptionReady,
+  clearDerivedKeyCache,
+  setServerEncryptionPublicKey,
+  getStoredServerPublicKey,
+} from '../utils/requestEncryption';
 
 // Re-export types for consumers
 export type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
@@ -428,7 +438,9 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
     if (sessionToken) {
       baseUrl.searchParams.set('remoteSession', sessionToken);
     }
-    const accessToken = getAccessTokenFromCookie();
+    // Try to get access token for WebSocket auth (browsers can't send Authorization headers)
+    // First try cookie (mobile uses this), then fall back to remote user token from meta tag
+    const accessToken = getAccessTokenFromCookie() || getRemoteUserToken();
     if (accessToken) {
       baseUrl.searchParams.set('token', accessToken);
     }
@@ -450,6 +462,92 @@ async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<stri
 
 function normalizeWakeWord(value: string): string {
   return value.trim().toLowerCase();
+}
+
+/**
+ * Sync the server encryption public key by fetching from the auth endpoint.
+ * This ensures we have the latest server key before attempting E2E encrypted connections.
+ * Returns true if sync was successful, false otherwise.
+ */
+async function syncServerEncryptionKey(): Promise<boolean> {
+  try {
+    // Build auth URL similar to RemoteChatPage
+    const context = chatAPI.getContext();
+    if (context !== 'user-remote') {
+      // Only user-remote context needs server key sync
+      return true;
+    }
+
+    // Use getApiUrl which handles the remote access prefix correctly
+    const authUrl = getApiUrl('/chats/auth');
+    console.log('🎤 [VoiceService] Syncing server encryption key from:', authUrl);
+
+    const headers: Record<string, string> = {
+      ...getRemoteUserAuthHeaders(),
+      'X-Requested-With': 'XMLHttpRequest',
+      'Cache-Control': 'no-cache',
+    };
+
+    const sessionToken = getRemoteSessionToken();
+    if (sessionToken) {
+      headers['X-Aglit-Remote-Session'] = sessionToken;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+    let response: Response;
+    try {
+      response = await fetch(authUrl, {
+        method: 'GET',
+        credentials: 'include',
+        headers,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!response.ok) {
+      console.warn('🎤 [VoiceService] Failed to fetch auth for key sync:', response.status);
+      return false;
+    }
+
+    let payload: any = null;
+    try {
+      payload = await response.json();
+    } catch {
+      return false;
+    }
+
+    if (payload?.authenticated && typeof payload.serverEncryptionPublicKey === 'string') {
+      const serverKey = payload.serverEncryptionPublicKey.trim();
+      if (serverKey.length > 0) {
+        // Check if the key has changed
+        const storedKey = await getStoredServerPublicKey();
+        if (storedKey !== serverKey) {
+          console.log('🎤 [VoiceService] Updating server encryption key (key changed)', {
+            storedKeyPrefix: storedKey?.slice(0, 20),
+            newKeyPrefix: serverKey.slice(0, 20),
+          });
+          await setServerEncryptionPublicKey(serverKey);
+          clearDerivedKeyCache();
+        } else {
+          console.log('🎤 [VoiceService] Server encryption key unchanged');
+        }
+        return true;
+      }
+    }
+
+    console.warn('🎤 [VoiceService] Auth response missing serverEncryptionPublicKey', {
+      authenticated: payload?.authenticated,
+      hasServerKey: typeof payload?.serverEncryptionPublicKey === 'string',
+    });
+    return false;
+  } catch (error) {
+    console.warn('🎤 [VoiceService] Failed to sync server encryption key:', error);
+    return false;
+  }
 }
 
 function matchWakeWord(text: string, wakeWords: string[]): string | null {
@@ -631,6 +729,14 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const isRemoteContext = context === 'user-remote' || context === 'public-remote';
         let e2eEnabled = false;
         if (isRemoteContext) {
+          // Sync server encryption key to ensure we have the latest key
+          // This fetches the current server public key from the auth endpoint
+          // and updates our stored key if it has changed
+          await syncServerEncryptionKey();
+
+          // Clear cached derived key to ensure we use fresh key material
+          // This handles cases where the server's public key may have changed
+          clearDerivedKeyCache();
           e2eEnabled = await isE2EEncryptionReady();
         }
 
@@ -716,6 +822,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                   audioData = await decryptBinary(buffer);
                 } catch (err) {
                   console.error('❌ [VoiceService] Failed to decrypt audio:', err);
+                  // Just log and skip - don't trigger re-auth to avoid loops
                   return;
                 }
               }

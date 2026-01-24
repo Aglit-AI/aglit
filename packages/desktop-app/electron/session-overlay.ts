@@ -2166,10 +2166,26 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
 
   // Handle exit request from overlay (close specific window)
   // This is for the X button - just closes the overlay without transferring to main app
+  // Also stops voice session so wake word summon can create a fresh session
   ipcMain.on('session-overlay:exit', (_event, sessionIdOrKey?: string) => {
+    // Get sender window info for voice stopping
+    const sender = findSenderWindowState(_event.sender);
+
+    // Stop voice session so summon listener can take over
+    if (sender?.sessionId && sender?.agentId && !mainWindow.isDestroyed()) {
+      console.log('[SessionOverlay] Stopping voice session on exit:', {
+        sessionId: sender.sessionId,
+        agentId: sender.agentId,
+      });
+      mainWindow.webContents.send('session-overlay:voice-command', {
+        sessionId: sender.sessionId,
+        agentId: sender.agentId,
+        command: 'stop',
+      });
+    }
+
     // Get key from the sender window if not provided
     if (!sessionIdOrKey) {
-      const sender = findSenderWindowState(_event.sender);
       sessionIdOrKey = sender?.windowKey;
     }
     if (sessionIdOrKey) {
@@ -2180,9 +2196,22 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
   });
 
   // Handle minimize request from overlay (hide to dock)
+  // Also stops voice session so wake word summon can create a fresh session
   ipcMain.on('session-overlay:minimize', _event => {
     const sender = findSenderWindowState(_event.sender);
     if (sender && !sender.window.isDestroyed()) {
+      // Stop voice session so summon listener can take over
+      if (sender.sessionId && sender.agentId && !mainWindow.isDestroyed()) {
+        console.log('[SessionOverlay] Stopping voice session on minimize:', {
+          sessionId: sender.sessionId,
+          agentId: sender.agentId,
+        });
+        mainWindow.webContents.send('session-overlay:voice-command', {
+          sessionId: sender.sessionId,
+          agentId: sender.agentId,
+          command: 'stop',
+        });
+      }
       sender.window.minimize();
     }
   });

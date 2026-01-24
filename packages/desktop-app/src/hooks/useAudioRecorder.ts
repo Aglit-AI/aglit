@@ -678,7 +678,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
           case 'processing':
             // Don't change recording state - stay in recording mode for continuous listening
-            // The thought bubble will show when LLM starts processing
             break;
 
           case 'llm_start':
@@ -718,7 +717,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             break;
 
           case 'reasoning_text':
-            // Forward reasoning text through onEvent for thought bubble display
+            // Forward reasoning text through onEvent for display
             onEvent?.({ type: 'reasoning_text', text: msg.text, timestamp: msg.timestamp });
             break;
 

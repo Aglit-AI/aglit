@@ -573,12 +573,14 @@ export function WakeWordSummonListener() {
       return;
     }
 
-    // If there's an overlay or active voice session, they own the audio capture
-    // Don't interfere - just yield control and listen for wake word events via subscription
-    if (overlayVoiceActive || hasActiveVoiceSession) {
+    // If there's an active voice session (real agent, not this listener), yield control
+    // Don't check overlayVoiceActive alone - it can be stale when overlay closes
+    // hasActiveVoiceSession is the source of truth from voiceServiceStore
+    if (hasActiveVoiceSession) {
       console.log('[WakeWordSummon] Yielding to active session:', {
         overlayVoiceActive,
         hasActiveVoiceSession,
+        activeAgentId,
       });
       return;
     }

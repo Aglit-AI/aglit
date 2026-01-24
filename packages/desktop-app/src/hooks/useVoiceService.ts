@@ -59,8 +59,8 @@ interface UseVoiceServiceResult {
   recordingState: RecordingState;
   /** Audio level (0-1) */
   audioLevel: number;
-  /** Start recording */
-  startRecording: () => Promise<void>;
+  /** Start recording. Optional overrideSessionId to use instead of prop value (for race conditions) */
+  startRecording: (overrideSessionId?: string) => Promise<void>;
   /** Stop recording */
   stopRecording: () => Promise<null>;
   /** Cancel recording */
@@ -380,36 +380,43 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
   }, [stopCapture, clearActiveAgent, deactivate, log]);
 
   // Start recording (activates voice mode if needed)
-  const startRecording = useCallback(async () => {
-    if (disabled) return;
+  // overrideSessionId allows passing the session ID directly when the prop hasn't updated yet
+  // (e.g., after ensureSessionForVoice() but before React re-renders)
+  const startRecording = useCallback(
+    async (overrideSessionId?: string) => {
+      if (disabled) return;
 
-    log('Starting recording for agent:', agentId);
+      // Use override if provided, otherwise use prop value
+      const effectiveSessionId = overrideSessionId ?? sessionId;
+      log('Starting recording for agent:', agentId, 'session:', effectiveSessionId);
 
-    // Activate voice mode if not already active
-    activate();
+      // Activate voice mode if not already active
+      activate();
 
-    // Set this agent as active
-    setActiveAgent(agentId, sessionId);
+      // Set this agent as active with the effective session ID
+      setActiveAgent(agentId, effectiveSessionId);
 
-    // Connect if needed
-    if (connectionState === 'disconnected') {
-      await connect();
-    }
+      // Connect if needed
+      if (connectionState === 'disconnected') {
+        await connect();
+      }
 
-    // Start capture with optional device ID
-    await startCapture(deviceId);
-  }, [
-    disabled,
-    agentId,
-    sessionId,
-    activate,
-    setActiveAgent,
-    connectionState,
-    connect,
-    startCapture,
-    deviceId,
-    log,
-  ]);
+      // Start capture with optional device ID
+      await startCapture(deviceId);
+    },
+    [
+      disabled,
+      agentId,
+      sessionId,
+      activate,
+      setActiveAgent,
+      connectionState,
+      connect,
+      startCapture,
+      deviceId,
+      log,
+    ]
+  );
 
   // Stop recording
   const stopRecording = useCallback(async (): Promise<null> => {

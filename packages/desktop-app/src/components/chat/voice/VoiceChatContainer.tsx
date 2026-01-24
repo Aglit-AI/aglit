@@ -29,7 +29,6 @@ import MarkdownRenderer from '../../MarkdownRenderer';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
-import { ThoughtBubble } from './ThoughtBubble';
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
 
 // Debug logging for voice mode state transitions
@@ -480,9 +479,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const compact = storeState.isCompact;
   const triggerGreeting = storeState.greetingTrigger;
 
-  // Reasoning text for thought bubble (from Codex/Claude reasoning tokens)
-  const reasoningText = storeState.reasoningText;
-
   // Translation hook - unused now but keeping import for future i18n
   void useTypedTranslation;
   // Unique mount ID for this component instance - used to track intro across lazy session upgrades
@@ -528,11 +524,17 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const lastFillerKeyRef = useRef<string | null>(null);
   // Current/last spoken text for dialog display - initialize from persisted content if available
   const [dialogText, setDialogText] = useState<string | null>(initialDialogContent ?? null);
+  // Store last non-null message to show when dialogText is cleared
+  const lastMessageRef = useRef<string | null>(initialDialogContent ?? null);
 
   // Helper to update dialog text
   // Note: Dialog content persistence has been removed as part of prop reduction
   const updateDialogText = useCallback((text: string) => {
+    console.log('[VoiceChat] updateDialogText called:', text?.slice(0, 50));
     setDialogText(text);
+    if (text) {
+      lastMessageRef.current = text;
+    }
   }, []);
 
   const {
@@ -542,7 +544,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     isSpeaking,
     sceneState,
     toolExecutionState,
-    isAnyToolActive,
+    currentToolReason,
     setAnimation,
     setEmotion,
     restoreSceneState,
@@ -554,6 +556,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   useEffect(() => {
     if (speakingText) {
       setDialogText(speakingText);
+      lastMessageRef.current = speakingText;
     }
   }, [speakingText]);
 
@@ -754,12 +757,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       wasTTSPlayingRef.current = true;
     } else if (wasTTSPlayingRef.current) {
       // TTS just finished playing
+      console.log('[VoiceChat] TTS finished, clearing dialog', {
+        isPlayingIntro,
+        queueLength: speechQueue.length,
+      });
       if (isPlayingIntro) {
         setIsPlayingIntro(false);
       }
       wasTTSPlayingRef.current = false;
       // Clear dialogText when speech finishes AND queue is empty
+      // lastMessageRef preserves the text for display when dialogText is null
       if (speechQueue.length === 0) {
+        console.log('[VoiceChat] Clearing dialogText (queue empty)');
         setDialogText(null);
       }
     }
@@ -843,6 +852,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const prevApprovalStatusRef = useRef<string | null>(null);
 
   // Clear dialogText and speech queue when approval completes (prevents flash of old content)
+  // lastMessageRef preserves the text for display when dialogText is null
   useEffect(() => {
     const currentStatus = effectivePendingApproval?.status ?? null;
     const prevStatus = prevApprovalStatusRef.current;
@@ -858,18 +868,39 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     prevApprovalStatusRef.current = currentStatus;
   }, [effectivePendingApproval?.status]);
 
-  // Thought bubble just shows "Thinking..." while waiting for LLM
-  // const thoughtBubbleText = null; // Temporarily disabled
-
   // Dialog text should only reflect spoken content (current sentence being said).
   // Prefer speakingText (server-loop speak_text), then local dialogText (p1_avatar speech).
-  const rawDialogText = speakingText || dialogText || voiceAssistantResponse || '';
+  // Show tool reason (italicized) when a tool is executing and there's no spoken text.
+  // Fall back to lastMessageRef to always show the last message when others are null.
+  const rawDialogText =
+    speakingText ||
+    dialogText ||
+    voiceAssistantResponse ||
+    currentToolReason ||
+    lastMessageRef.current ||
+    '';
   const displayDialogText = stripAllTTSFormatting(rawDialogText, userInfoForSubstitution);
+  // Track if we're showing tool reason (for italic styling)
+  const isShowingToolReason =
+    !speakingText && !dialogText && !voiceAssistantResponse && !!currentToolReason;
   const [dialogHasOverflow, setDialogHasOverflow] = useState(false);
   const [dialogCanScrollUp, setDialogCanScrollUp] = useState(false);
   const [dialogCanScrollDown, setDialogCanScrollDown] = useState(false);
 
-  const effectiveDialogText = displayDialogText || '';
+  // Wrap tool reason in italics for visual distinction
+  const effectiveDialogText =
+    isShowingToolReason && displayDialogText ? `*${displayDialogText}*` : displayDialogText || '';
+
+  // Debug: trace dialog text state
+  useEffect(() => {
+    console.log('[VoiceChat] Dialog text state:', {
+      speakingText: speakingText?.slice(0, 50),
+      dialogText: dialogText?.slice(0, 50),
+      voiceAssistantResponse: voiceAssistantResponse?.slice(0, 50),
+      rawDialogText: rawDialogText?.slice(0, 50),
+      effectiveDialogText: effectiveDialogText?.slice(0, 50),
+    });
+  }, [speakingText, dialogText, voiceAssistantResponse, rawDialogText, effectiveDialogText]);
 
   const shouldRenderDialog = Boolean(effectiveDialogText || showApprovalActions);
   // Always allow dialog click to open reasoning; handler is optional but usually provided
@@ -1532,15 +1563,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           onAnimationComplete={wrappedOnAnimationComplete}
         />
 
-        {/* Thought bubble - shows reasoning text from LLM or "..." during tool execution */}
-        {(reasoningText || isAnyToolActive) && (
-          <ThoughtBubble
-            text={reasoningText || '...'}
-            position="top-left"
-            isVisible={Boolean(reasoningText || isAnyToolActive)}
-          />
-        )}
-
         {/* Live streams moved to ChatDialog for consistent overlay across voice/text modes */}
 
         {/* Loading indicator - 0-100% progress bar */}
@@ -1716,7 +1738,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                 >
-                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
+                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-white/95">
                     {effectiveIsApproving ? '...' : approvalPrimaryLabel}
                   </div>
                 </button>
@@ -1727,7 +1749,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                   style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                 >
-                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-blue-200">
+                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-white/95">
                     {effectiveIsRejecting ? '...' : approvalSecondaryLabel}
                   </div>
                 </button>
@@ -1736,9 +1758,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   onClick={() => onViewApprovalDetails?.()}
                   disabled={!onViewApprovalDetails}
                   className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                  style={{ background: 'linear-gradient(135deg, #818cf8, #4338ca)' }}
+                  style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
                 >
-                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-indigo-100">
+                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-white/95">
                     Details
                   </div>
                 </button>

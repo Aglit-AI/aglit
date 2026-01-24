@@ -1396,21 +1396,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         stopTTSPlayback();
       }
 
-      // Handle reasoning text for thought bubble display
-      // Accumulate streaming text to show agent's thinking process
+      // Handle reasoning text - accumulate streaming text showing agent's thinking process
       if (event.type === 'reasoning_text') {
         if (voiceSessionId && event.text) {
           // Append to existing reasoning text for streaming accumulation
           const currentReasoning =
             useVoiceSessionStore.getState().sessions[voiceSessionId]?.reasoningText || '';
           const newText = currentReasoning ? `${currentReasoning}${event.text}` : event.text;
-          // Truncate to last 500 chars to keep thought bubble manageable
+          // Truncate to last 500 chars to keep manageable
           const truncated = newText.length > 500 ? newText.slice(-500) : newText;
           setReasoningText(voiceSessionId, truncated);
         }
       }
 
-      // Clear thought bubble when new LLM turn starts
+      // Clear reasoning text when new LLM turn starts
       if (event.type === 'llm_start') {
         if (voiceSessionId) {
           setReasoningText(voiceSessionId, null);
@@ -1792,8 +1791,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     if (isEnteringAvatarMode) {
       // Entering avatar mode
-      if (windowed && recordingState === 'idle') {
-        // Overlay window: start recording (connects WS + mic)
+      // Note: When mode='voice' is passed, the auto-start effect (line ~3226) will handle
+      // voice startup via startVoiceSession() which properly creates/reuses a session.
+      // We only need to handle the overlay case here when entering voice mode dynamically
+      // (e.g., user clicked mic button while in text mode).
+      if (windowed && recordingState === 'idle' && mode !== 'voice') {
+        // Overlay window entering voice mode dynamically (not opened with mode='voice')
+        // In this case, a session should already exist from text mode usage.
         startRecording().catch(() => {
           setIsVoiceMode(false);
         });
@@ -1806,11 +1810,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
         ).avatarOverlayAPI;
         overlayAPI?.updateMode?.('voice');
+      } else if (windowed && mode === 'voice') {
+        // Overlay opened with mode='voice' - auto-start effect will handle via startVoiceSession()
+        // Just update the mode in Electron state
+        const overlayAPI = (
+          window as {
+            avatarOverlayAPI?: {
+              updateMode?: (mode: 'voice' | 'text') => Promise<{ success: boolean }>;
+            };
+          }
+        ).avatarOverlayAPI;
+        overlayAPI?.updateMode?.('voice');
       } else if (isRemoteChat && recordingState === 'idle') {
-        // Remote chat needs to start mic capture (no overlay wake-word listener).
-        startRecording().catch(() => {
-          setIsVoiceMode(false);
-        });
+        // Remote chat voice startup is handled by startVoiceSession() in the auto-start effect
+        // (line ~3226) which properly calls ensureSessionForVoice() to create/reuse a session
+        // before starting recording. Don't call startRecording() directly here.
+        // Just connect WebSocket for text input in case we need it.
+        if (!isWebSocketConnected) {
+          void connectWebSocket();
+        }
       } else if (!isWebSocketConnected) {
         // Main window or recording already active: just connect WS
         void connectWebSocket();
@@ -2728,8 +2746,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!isAssistantReasoningOpen) {
       return;
     }
+    // Skip refresh when voice reasoning dialog is open - the voice trigger useEffect
+    // below handles that case and sets messages to [] when no target is found.
+    // Calling refresh here would override that with null, preventing the dialog from opening.
+    if (voiceReasoningDialogOpen) {
+      return;
+    }
     const target = refreshAssistantReasoningMessages(assistantReasoningTargetKey);
-    if (!target && !voiceReasoningDialogOpen) {
+    if (!target) {
       setIsAssistantReasoningOpen(false);
     }
   }, [
@@ -3078,7 +3102,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         voiceTranscriptionTimerRef.current = null;
       }
       if (windowed) {
-        await startRecording();
+        // Pass the ensured session ID directly to avoid race condition
+        // where React hasn't re-rendered yet with the new sessionId prop
+        await startRecording(ensuredSessionId);
       }
     } catch (error) {
       console.error('❌ Failed to start live chat:', error);
@@ -3894,7 +3920,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           voiceInputMode={windowed ? 'voice' : 'dictation'}
           isLoadingOverride={loading || hydratingSession}
           suggestions={{
-            suggestedFollowUps: followUpSuggestions,
+            suggestedFollowUps: stopAvailable ? [] : followUpSuggestions,
             onSuggestionClick: handleFollowUpSuggestionClick,
           }}
           todo={{
@@ -4205,6 +4231,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onApproveAll={() => {
           void handleAvatarApproveAllTools();
         }}
+        onAutopilot={() => handleAutoApproveChange(!autoApproveTools)}
+        isAutopilotEnabled={autoApproveTools}
       />
     ) : null;
 
@@ -4234,6 +4262,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onToolClick={setReasoningSelectedTool}
         compact={windowed}
         scrollRef={assistantReasoningScrollRef}
+        pendingToolApproval={pendingToolApproval}
+        approvingToolId={approvingToolId}
       />
     ) : null;
 
