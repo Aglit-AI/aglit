@@ -25,7 +25,7 @@ const { bundlePython } = require('./bundle-python');
 const ROOT = path.resolve(__dirname, '..');
 const VENV_SOURCE = path.join(ROOT, 'python-venvs');
 const BUNDLE_DEST = path.join(ROOT, 'resources', 'python-venvs');
-const CACHE_VERSION = '2'; // Bump this to invalidate all caches
+const CACHE_VERSION = '3'; // Bump this to invalidate all caches (v3: fixed binary signing)
 
 // Venvs to bundle per platform
 // null = all platforms, array = specific platforms only
@@ -59,9 +59,8 @@ function computeVenvHash(venvPath, platform) {
   }
 
   // Include list of installed packages (sorted for consistency)
-  const libDir = platform === 'win32'
-    ? path.join(venvPath, 'Lib', 'site-packages')
-    : path.join(venvPath, 'lib');
+  const libDir =
+    platform === 'win32' ? path.join(venvPath, 'Lib', 'site-packages') : path.join(venvPath, 'lib');
 
   if (fs.existsSync(libDir)) {
     // For Unix, find the python3.x/site-packages directory
@@ -74,7 +73,8 @@ function computeVenvHash(venvPath, platform) {
     }
 
     if (fs.existsSync(sitePackagesDir)) {
-      const packages = fs.readdirSync(sitePackagesDir)
+      const packages = fs
+        .readdirSync(sitePackagesDir)
         .filter(f => f.endsWith('.dist-info') || f.endsWith('.egg-info'))
         .sort();
       hash.update(packages.join('\n'));
@@ -119,9 +119,7 @@ function saveCacheHash(venvPath, archivePath, platform) {
  * This function rewrites the symlinks to use relative paths to the bundled Python.
  */
 function fixVenvPythonSymlinks(venvPath, platform) {
-  const binDir = platform === 'win32'
-    ? path.join(venvPath, 'Scripts')
-    : path.join(venvPath, 'bin');
+  const binDir = platform === 'win32' ? path.join(venvPath, 'Scripts') : path.join(venvPath, 'bin');
 
   if (!fs.existsSync(binDir)) {
     log(`  ⚠️  bin directory not found: ${binDir}`);
@@ -133,13 +131,13 @@ function fixVenvPythonSymlinks(venvPath, platform) {
   // To:   Resources/python-standalone/python/bin/python3.11
   // Need: ../../../python-standalone/python/bin/python3.11
   // (3 levels up: bin -> whisper -> python-venvs -> Resources)
-  const relativePythonPath = platform === 'win32'
-    ? '..\\..\\..\\python-standalone\\python\\python.exe'
-    : '../../../python-standalone/python/bin/python3.11';
+  const relativePythonPath =
+    platform === 'win32'
+      ? '..\\..\\..\\python-standalone\\python\\python.exe'
+      : '../../../python-standalone/python/bin/python3.11';
 
-  const pythonLinks = platform === 'win32'
-    ? ['python.exe', 'python3.exe']
-    : ['python', 'python3', 'python3.11'];
+  const pythonLinks =
+    platform === 'win32' ? ['python.exe', 'python3.exe'] : ['python', 'python3', 'python3.11'];
 
   for (const linkName of pythonLinks) {
     const linkPath = path.join(binDir, linkName);
@@ -192,10 +190,12 @@ function signBinariesInVenv(venvPath) {
 
   const identity = process.env.CSC_NAME || 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)';
 
-  log(`  🔏 Signing native binaries in venv...`);
+  log(`  🔏 Signing native binaries in venv with identity: ${identity}`);
 
-  // Find all potential Mach-O binaries: .so, .dylib, and executables
-  // Use file command to identify actual Mach-O files
+  // Find all potential Mach-O binaries using multiple approaches
+  // 1. Files with .so or .dylib extensions
+  // 2. Executable files (using /111 syntax for modern macOS)
+  // 3. Also check bin/ directories explicitly for executables like ninja
   const findResult = spawnSync(
     'find',
     [
@@ -210,25 +210,45 @@ function signBinariesInVenv(venvPath) {
       '*.dylib',
       '-o',
       '-perm',
-      '+111',
+      '/111', // Modern syntax for "any execute bit set"
       ')',
     ],
     { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 }
   );
 
-  if (findResult.status !== 0 || !findResult.stdout) {
-    log(`  ⚠️  No binaries found to sign`);
+  let candidates = [];
+  if (findResult.status === 0 && findResult.stdout) {
+    candidates = findResult.stdout.trim().split('\n').filter(Boolean);
+  }
+
+  // Also explicitly find files in bin/ directories (executables like ninja)
+  const binFindResult = spawnSync('find', [venvPath, '-path', '*/bin/*', '-type', 'f'], {
+    encoding: 'utf8',
+    maxBuffer: 50 * 1024 * 1024,
+  });
+  if (binFindResult.status === 0 && binFindResult.stdout) {
+    const binFiles = binFindResult.stdout.trim().split('\n').filter(Boolean);
+    candidates = [...new Set([...candidates, ...binFiles])]; // Dedupe
+  }
+
+  if (candidates.length === 0) {
+    log(`  ⚠️  No binary candidates found to sign`);
     return;
   }
 
-  const candidates = findResult.stdout.trim().split('\n').filter(Boolean);
+  log(`  🔍 Found ${candidates.length} candidate files to check`);
+
   let signedCount = 0;
   let skippedCount = 0;
+  let errorCount = 0;
+  const errors = [];
 
   for (const filePath of candidates) {
-    // Check if it's actually a Mach-O binary
+    // Check if it's actually a Mach-O binary using the file command
     const fileResult = spawnSync('file', ['-b', filePath], { encoding: 'utf8' });
-    if (!fileResult.stdout || !fileResult.stdout.includes('Mach-O')) {
+    const fileType = fileResult.stdout?.trim() || '';
+
+    if (!fileType.includes('Mach-O')) {
       skippedCount++;
       continue;
     }
@@ -236,28 +256,45 @@ function signBinariesInVenv(venvPath) {
     // Sign with hardened runtime and timestamp
     const signResult = spawnSync(
       'codesign',
-      ['--force', '--sign', identity, '--options', 'runtime', '--timestamp', filePath],
+      [
+        '--force',
+        '--sign',
+        identity,
+        '--options',
+        'runtime',
+        '--timestamp',
+        '--deep', // Sign nested code
+        filePath,
+      ],
       { encoding: 'utf8' }
     );
 
     if (signResult.status === 0) {
       signedCount++;
     } else {
-      // Log but don't fail - some binaries may already be signed or have issues
       const errMsg = signResult.stderr?.trim() || '';
-      if (errMsg && !errMsg.includes('is already signed')) {
-        // Only log first few errors in detail to avoid spam
-        if (signedCount === 0 && skippedCount < 3) {
-          log(`  ⚠️  Could not sign: ${path.relative(venvPath, filePath)}`);
-          log(`      Error: ${errMsg}`);
+      // Don't count "already signed" as an error
+      if (errMsg.includes('is already signed')) {
+        signedCount++;
+      } else {
+        errorCount++;
+        if (errors.length < 5) {
+          errors.push(`${path.relative(venvPath, filePath)}: ${errMsg}`);
         }
       }
-      // Count as skipped if couldn't sign
-      skippedCount++;
     }
   }
 
-  log(`  ✅ Signed ${signedCount} binaries (skipped ${skippedCount} non-Mach-O files)`);
+  if (errors.length > 0) {
+    log(`  ⚠️  Some signing errors:`);
+    for (const err of errors) {
+      log(`      ${err}`);
+    }
+  }
+
+  log(
+    `  ✅ Signed ${signedCount} Mach-O binaries (${skippedCount} non-Mach-O, ${errorCount} errors)`
+  );
 }
 
 function getPlatform() {
@@ -316,11 +353,11 @@ async function compressVenvAsync(venvName, platform) {
 
   // Use tar with gzip compression - async version for parallelism
   // Compress from the temp directory (which has fixed symlinks)
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     const { spawn } = require('child_process');
     const tarProcess = spawn('tar', ['-czf', archivePath, '-C', tempDir, venvName]);
 
-    tarProcess.on('close', (code) => {
+    tarProcess.on('close', code => {
       // Clean up temp copy
       try {
         fs.rmSync(tempVenvPath, { recursive: true, force: true });
@@ -345,7 +382,7 @@ async function compressVenvAsync(venvName, platform) {
       resolve({ name: venvName, path: archivePath, size: stats.size });
     });
 
-    tarProcess.on('error', (err) => {
+    tarProcess.on('error', err => {
       // Clean up temp copy on error too
       try {
         fs.rmSync(tempVenvPath, { recursive: true, force: true });
