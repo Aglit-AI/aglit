@@ -1,4 +1,5 @@
 [
+  "api/src/middleware/remote-api-access-security-middleware.ts",
   "api/src/remote-access-server.ts",
   "api/src/routers/agent-router.ts",
   "api/src/routers/chats-router.ts",
@@ -62,6 +63,7 @@
   "api/src/services/tool/first-party-providers/system/tools/agent-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/avatar-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/chat-tool.test.ts",
+  "api/src/services/tool/first-party-providers/system/tools/execute-app-js-tool.e2e.test.ts",
   "api/src/services/tool/first-party-providers/system/tools/chat-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/kokoro-bridge.ts",
   "api/src/services/tool/first-party-providers/system/tools/mcp-tool.ts",
