@@ -25,7 +25,7 @@ const { bundlePython } = require('./bundle-python');
 const ROOT = path.resolve(__dirname, '..');
 const VENV_SOURCE = path.join(ROOT, 'python-venvs');
 const BUNDLE_DEST = path.join(ROOT, 'resources', 'python-venvs');
-const CACHE_VERSION = '3'; // Bump this to invalidate all caches (v3: fixed binary signing)
+const CACHE_VERSION = '4'; // Bump this to invalidate all caches (v4: fix BSD find -perm syntax)
 
 // Venvs to bundle per platform
 // null = all platforms, array = specific platforms only
@@ -188,14 +188,20 @@ function signBinariesInVenv(venvPath) {
     return;
   }
 
-  const identity = process.env.CSC_NAME || 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)';
+  // Always use the full Developer ID Application identity for notarization
+  // CSC_NAME may be the short form which is ambiguous with Apple Distribution cert
+  let identity = process.env.CSC_NAME || 'Aglit AI, Inc. (8DVJD3J343)';
+  if (!identity.startsWith('Developer ID Application:')) {
+    identity = `Developer ID Application: ${identity}`;
+  }
 
   log(`  🔏 Signing native binaries in venv with identity: ${identity}`);
 
   // Find all potential Mach-O binaries using multiple approaches
   // 1. Files with .so or .dylib extensions
-  // 2. Executable files (using /111 syntax for modern macOS)
-  // 3. Also check bin/ directories explicitly for executables like ninja
+  // 2. Executable files
+  // Note: Use -perm +111 on macOS (BSD find), not -perm /111 (GNU find)
+  // Also check bin/ directories explicitly for executables like ninja
   const findResult = spawnSync(
     'find',
     [
@@ -210,7 +216,7 @@ function signBinariesInVenv(venvPath) {
       '*.dylib',
       '-o',
       '-perm',
-      '/111', // Modern syntax for "any execute bit set"
+      '+111', // BSD find syntax for "any execute bit set" (macOS)
       ')',
     ],
     { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 }

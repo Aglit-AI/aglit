@@ -59,8 +59,27 @@ interface OverlayStateResponse {
 let currentAgentId: string | null = null;
 let currentSessionId: string | null = null;
 
+// Cache the last init payload so renderers that subscribe late still receive it.
+let lastInitState: SessionOverlayState | null = null;
+
+// Init listeners (renderer-side subscriptions).
+const initListeners: ((state: SessionOverlayState) => void)[] = [];
+
 // Session update listeners
 const sessionUpdateListeners: ((sessionId: string) => void)[] = [];
+
+// Cache init payloads (init can fire before renderer registers onInit).
+ipcRenderer.on('session-overlay:init', (_event, state: SessionOverlayState) => {
+  currentAgentId = state.agentId;
+  currentSessionId = state.sessionId;
+  lastInitState = state;
+  console.log('[SessionOverlay Preload] Init received:', {
+    agentId: state.agentId,
+    sessionId: state.sessionId,
+    mode: state.mode,
+  });
+  initListeners.forEach(listener => listener(state));
+});
 
 // Listen for session updates from main process
 ipcRenderer.on('session-overlay:session-updated', (_event, data: { sessionId: string }) => {
@@ -107,14 +126,15 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
 
   // Listen for initial state
   onInit: (callback: (state: SessionOverlayState) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, state: SessionOverlayState) => {
-      currentAgentId = state.agentId;
-      currentSessionId = state.sessionId;
-      callback(state);
-    };
-    ipcRenderer.on('session-overlay:init', handler);
+    initListeners.push(callback);
+    if (lastInitState) {
+      callback(lastInitState);
+    }
     return () => {
-      ipcRenderer.removeListener('session-overlay:init', handler);
+      const index = initListeners.indexOf(callback);
+      if (index > -1) {
+        initListeners.splice(index, 1);
+      }
     };
   },
 

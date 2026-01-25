@@ -5597,9 +5597,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
 
-  // Register global shortcut to open root agent chat (Cmd+Option+L on macOS, Ctrl+Alt+L on Windows/Linux)
+  // Register global shortcut to open root agent chat (Cmd+Shift+L on macOS, Ctrl+Shift+L on Windows/Linux)
   if (globalShortcut) {
-    const shortcutKey = process.platform === 'darwin' ? 'Command+Option+L' : 'Control+Alt+L';
+    const shortcutKey = process.platform === 'darwin' ? 'Command+Shift+L' : 'Control+Shift+L';
     const registered = globalShortcut.register(shortcutKey, async () => {
       console.log('🎯 [GlobalShortcut] Opening root agent chat via', shortcutKey);
       try {
@@ -5617,13 +5617,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
           undefined, // summonMessage
           false // wakeWordDetected
         );
-        if (result.success && mainWindow && !mainWindow.isDestroyed()) {
-          // Don't minimize the main window for global shortcut - user may want to see both
-          if (mainWindow.isMinimized()) {
-            mainWindow.restore();
-          }
-          mainWindow.show();
-        }
+        // Note: We intentionally do NOT show/focus the main window here.
+        // The overlay window gets focus in enableSessionOverlay().
+        // This allows the user to quickly open the overlay without bringing
+        // the main app into focus.
       } catch (error) {
         console.error('❌ [GlobalShortcut] Failed to open root agent chat:', error);
       }

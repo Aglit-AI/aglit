@@ -7,6 +7,7 @@ import { container } from 'tsyringe';
 import * as crypto from 'crypto';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readSuggestedPhrases } from '../agent/agent-suggested-phrases-storage';
+import { buildWaitForMessageMacroContext } from '../agent/system-macro-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { SystemSettingsService } from '../system-settings-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
@@ -74,13 +75,110 @@ const shouldShowPrewarmTranscript = (): boolean =>
   process.env.AGLIT_SHOW_PREWARM_TRANSCRIPT === '1';
 
 /**
+ * Get the frontmost app's bundle ID (appId).
+ * Returns null if desktop service is unavailable or no frontmost app found.
+ */
+const getFrontmostAppId = async (): Promise<string | null> => {
+  try {
+    if (!container.isRegistered(DesktopService)) {
+      return null;
+    }
+    const desktopService = container.resolve(DesktopService);
+    const apps = await desktopService.listRunningApplications();
+    if (!apps) {
+      return null;
+    }
+    const frontmost = apps.find(app => app.frontmost === true);
+    return frontmost?.appId ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Get sample utterances from tools that match the frontmost app.
+ * Returns up to 3 unique phrases from tools with matching appId.
+ */
+const getContextAwarePhrases = async (frontmostAppId: string | null): Promise<string[]> => {
+  if (!frontmostAppId) {
+    return [];
+  }
+
+  try {
+    if (!container.isRegistered(LocalToolsProviderService)) {
+      return [];
+    }
+    const localToolsProvider = container.resolve(LocalToolsProviderService);
+    const customTools = await localToolsProvider.getCustomTools();
+
+    const phrases: string[] = [];
+    const seen = new Set<string>();
+
+    for (const tool of customTools) {
+      // Check if tool matches the frontmost app
+      if (tool.tool.appId !== frontmostAppId) {
+        continue;
+      }
+
+      // Extract sample utterances
+      const utterances = tool.tool.sampleUtterances;
+      if (!Array.isArray(utterances)) {
+        continue;
+      }
+
+      for (const utterance of utterances) {
+        const phrase =
+          typeof utterance === 'string'
+            ? utterance
+            : typeof utterance === 'object' && utterance !== null && 'phrase' in utterance
+              ? (utterance as { phrase?: string }).phrase
+              : null;
+
+        if (phrase && phrase.trim() && !seen.has(phrase.toLowerCase())) {
+          seen.add(phrase.toLowerCase());
+          // Remove {query} placeholders for cleaner suggestions
+          const cleanPhrase = phrase.replace(/\{[^}]+\}/g, '').trim();
+          if (cleanPhrase.length > 3) {
+            phrases.push(cleanPhrase);
+          }
+        }
+
+        if (phrases.length >= 3) {
+          break;
+        }
+      }
+
+      if (phrases.length >= 3) {
+        break;
+      }
+    }
+
+    return phrases;
+  } catch (error) {
+    console.warn(`⚠️ [Prewarm] Failed to get context-aware phrases:`, error);
+    return [];
+  }
+};
+
+/**
  * Get the best intro phrase and example phrases for an agent:
- * 1. First try suggested phrases (learned from previous sessions)
- * 2. Fall back to agent's configured phrases
+ * 1. First try context-aware phrases based on frontmost app
+ * 2. Then try suggested phrases (learned from previous sessions)
+ * 3. Fall back to agent's configured phrases
  */
 const getPrewarmPhrases = async (agent: AgentConfig): Promise<PrewarmPhrases> => {
   let introPhrase: string | null = null;
   let examplePhrases: string[] = [];
+
+  // Get context-aware phrases based on frontmost app
+  const frontmostAppId = await getFrontmostAppId();
+  const contextPhrases = await getContextAwarePhrases(frontmostAppId);
+
+  if (contextPhrases.length > 0) {
+    console.log(
+      `[Prewarm] Found ${contextPhrases.length} context-aware phrases for frontmost app: ${frontmostAppId}`
+    );
+  }
 
   try {
     // Try suggested phrases first (personalized from previous sessions)
@@ -112,6 +210,36 @@ const getPrewarmPhrases = async (agent: AgentConfig): Promise<PrewarmPhrases> =>
       .map(p => (typeof p === 'string' ? p : p.phrase))
       .filter((p): p is string => !!p?.trim())
       .slice(0, 3);
+  }
+
+  // Merge context-aware phrases with example phrases (context-aware first, up to 3 total)
+  if (contextPhrases.length > 0) {
+    const seen = new Set(examplePhrases.map(p => p.toLowerCase()));
+    const merged: string[] = [];
+
+    // Add context-aware phrases first (prioritized)
+    for (const phrase of contextPhrases) {
+      if (!seen.has(phrase.toLowerCase())) {
+        merged.push(phrase);
+        seen.add(phrase.toLowerCase());
+      }
+      if (merged.length >= 3) break;
+    }
+
+    // Fill remaining slots with existing example phrases
+    for (const phrase of examplePhrases) {
+      if (merged.length >= 3) break;
+      if (!seen.has(phrase.toLowerCase())) {
+        merged.push(phrase);
+        seen.add(phrase.toLowerCase());
+      } else if (!merged.includes(phrase)) {
+        // Add if it wasn't already added from context phrases
+        merged.push(phrase);
+      }
+      if (merged.length >= 3) break;
+    }
+
+    examplePhrases = merged.slice(0, 3);
   }
 
   return { introPhrase, examplePhrases };
@@ -454,6 +582,13 @@ export async function createPrewarmSession(options: {
 // Track in-flight ensurePrewarmPoolForAgent calls to prevent concurrent pool fills
 const ENSURE_POOL_INFLIGHT = new Set<string>();
 
+// Delay in ms before starting prewarm to avoid competing with user sessions
+// This prevents quota exhaustion from concurrent API calls
+const PREWARM_INITIAL_DELAY_MS = 3000;
+// Additional delay per active invocation
+const PREWARM_PER_ACTIVE_DELAY_MS = 5000;
+const PREWARM_WAIT_MAX_RETRIES = 12; // Max 60 seconds wait
+
 export async function ensurePrewarmPoolForAgent(options: {
   agentManagementService: AgentManagementService;
   storageManager: FileStorageManager;
@@ -470,6 +605,27 @@ export async function ensurePrewarmPoolForAgent(options: {
   ENSURE_POOL_INFLIGHT.add(agentId);
 
   try {
+    // Initial delay to let the user invocation get a head start
+    console.log(
+      `[Prewarm] Waiting ${PREWARM_INITIAL_DELAY_MS}ms before checking pool for ${agentId}...`
+    );
+    await new Promise(resolve => setTimeout(resolve, PREWARM_INITIAL_DELAY_MS));
+
+    // Wait for active invocations to complete before starting prewarm
+    // This prevents quota exhaustion from concurrent API calls
+    let waitRetries = 0;
+    while (waitRetries < PREWARM_WAIT_MAX_RETRIES) {
+      const activeInvocations = getActiveProviderInvocations(true);
+      if (activeInvocations.length === 0) {
+        break;
+      }
+      console.log(
+        `[Prewarm] Waiting for ${activeInvocations.length} active invocation(s) to complete before prewarm...`
+      );
+      await new Promise(resolve => setTimeout(resolve, PREWARM_PER_ACTIVE_DELAY_MS));
+      waitRetries++;
+    }
+
     const minCount = Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE);
     let awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
     let attempts = 0;

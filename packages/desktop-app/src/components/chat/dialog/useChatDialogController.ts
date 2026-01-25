@@ -1852,7 +1852,21 @@ export function useChatDialogController({
       return false;
     }
 
+    const streamingLastActivity =
+      storeActiveSession.streamingUpdatedAt ?? storeActiveSession.lastActivity ?? 0;
+    const isStreamingStale =
+      streamingLastActivity > 0 && Date.now() - streamingLastActivity > 15000;
+
     if (storeActiveSession.isStreaming) {
+      // Guard against stuck "streaming" state with no recent activity.
+      if (
+        isStreamingStale &&
+        !streamingOutput &&
+        !streamingBufferRef.current &&
+        !liveStreamsRunning
+      ) {
+        return false;
+      }
       return true;
     }
 
@@ -1872,6 +1886,7 @@ export function useChatDialogController({
     storeActiveSession?.isStreaming,
     storeActiveSession?.streamingOutput,
     liveStreamsRunning,
+    streamingOutput,
   ]);
 
   // Note: hydratingSession is intentionally NOT included here.

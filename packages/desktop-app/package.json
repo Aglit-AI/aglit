@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.474",
+  "version": "0.4.483",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -17,7 +17,9 @@
     "sync:interfaces": "node ../../scripts/sync-agent-interface.js && node ../../scripts/sync-task-interface.js && node ../../scripts/sync-tool-interface.js",
     "quick-bundle": "node scripts/quick-bundle.js",
     "clean": "node scripts/clean-caches.js",
-    "clean:dist": "rm -rf dist dist-dev",
+    "clean:dist": "rm -rf dist",
+    "clean:dist-dev": "rm -rf dist-dev",
+    "clean:all": "rm -rf dist dist-dev",
     "prebuild": "pnpm run clean:dist && rm -rf node_modules/.cache && node scripts/ensure-sharp-deps.js && pnpm run install:electron && concurrently -g \"pnpm run build:deps\" \"pnpm run build:screen-capture-helper\" \"pnpm run build:camera-capture-helper\" \"pnpm run build:home-assistant-helper\" \"pnpm run build:sdk-xpc-client\" \"pnpm run build:sdk-xpc-broker\" \"pnpm run build:kokoro-tts-helper\" \"pnpm run patch:gradient-string\" && concurrently -g \"pnpm run build:api\" \"pnpm run sync:interfaces\" && pnpm run smart-rebuild",
     "smart-rebuild": "node scripts/smart-rebuild.js",
     "build:deps": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build",

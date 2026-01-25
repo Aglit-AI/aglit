@@ -794,6 +794,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return null;
   }, [agent?.name, session.agentName]);
 
+  // Check if we should hide prewarm assistant content (including streaming text)
+  // This matches the logic in buildTimelineItems for consistency
+  const hasVisibleUserMessage = useMemo(() => {
+    const sourceMessages = showHiddenMessages
+      ? (session.messages ?? [])
+      : (session.messages ?? []).filter(message => message.hidden !== true);
+    return sourceMessages.some(message => message.role === 'user');
+  }, [session.messages, showHiddenMessages]);
+
   // Get user info for variable substitution in streaming text
   const { user } = useAuth();
   const userInfoForSubstitution = useMemo(
@@ -1720,15 +1729,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       </div>
     </div>
   ) : null;
-
-  // Check if we should hide prewarm assistant content (including streaming text)
-  // This matches the logic in buildTimelineItems for consistency
-  const hasVisibleUserMessage = useMemo(() => {
-    const sourceMessages = showHiddenMessages
-      ? (session.messages ?? [])
-      : (session.messages ?? []).filter(message => message.hidden !== true);
-    return sourceMessages.some(message => message.role === 'user');
-  }, [session.messages, showHiddenMessages]);
 
   const hidePrewarmStreaming =
     !showHiddenMessages &&

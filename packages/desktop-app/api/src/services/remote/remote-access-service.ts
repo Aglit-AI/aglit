@@ -550,6 +550,9 @@ export class RemoteAccessService extends EventEmitter {
     }
     this.agentHeartbeats.clear();
 
+    // Stop the remote chat server to free its port on app shutdown.
+    this.shutdownRemoteChatServer();
+
     // Shut down all agent tunnels
     await this.shutdownAllAgentTunnels();
 

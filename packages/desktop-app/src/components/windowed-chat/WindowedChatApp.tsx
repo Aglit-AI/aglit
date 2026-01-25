@@ -181,9 +181,10 @@ export function WindowedChatApp() {
 
       if (state.mode) {
         setMode(state.mode);
-        setModeInitialized(true);
-        modeInitializedRef.current = true;
       }
+      // Mark mode initialized even if mode is missing to avoid stuck "Initializing..."
+      setModeInitialized(true);
+      modeInitializedRef.current = true;
 
       // Always reset these states - don't retain from previous window use
       setExamplePhraseTagFilter(state.examplePhraseTagFilter);
@@ -283,6 +284,70 @@ export function WindowedChatApp() {
       unsubSessionUpdate();
     };
   }, []);
+
+  // Retry getState if init was missed or returned empty due to race conditions.
+  useEffect(() => {
+    const api = getWindowedChatAPI();
+    if (!api) {
+      return;
+    }
+
+    let attempts = 0;
+    const maxAttempts = 20;
+    const intervalId = window.setInterval(() => {
+      if (agentId && modeInitialized) {
+        clearInterval(intervalId);
+        return;
+      }
+      attempts += 1;
+      if (attempts > maxAttempts) {
+        clearInterval(intervalId);
+        return;
+      }
+
+      api
+        .getState()
+        .then(state => {
+          if (!agentId && state.agentId) {
+            setAgentId(state.agentId);
+          }
+          if (!sessionId && state.sessionId) {
+            setSessionId(state.sessionId);
+          }
+          if (!modeInitializedRef.current) {
+            if (state.mode) {
+              setMode(state.mode);
+            }
+            setModeInitialized(true);
+            modeInitializedRef.current = true;
+          }
+          if (!examplePhraseTagFilter && state.examplePhraseTagFilter) {
+            setExamplePhraseTagFilter(state.examplePhraseTagFilter);
+          }
+          if (!skipIntroPhrase && state.skipIntroPhrase) {
+            setSkipIntroPhrase(true);
+          }
+          if (!summonMessage && state.summonMessage) {
+            setSummonMessage(state.summonMessage);
+          }
+          if (!agentConfig && state.agentConfig) {
+            setAgentConfig(state.agentConfig);
+            setWakeWords(state.agentConfig?.wakeWords);
+          }
+        })
+        .catch(() => undefined);
+    }, 250);
+
+    return () => clearInterval(intervalId);
+  }, [
+    agentId,
+    modeInitialized,
+    sessionId,
+    examplePhraseTagFilter,
+    skipIntroPhrase,
+    summonMessage,
+    agentConfig,
+  ]);
 
   // Loading state - wait for both agentId AND mode to be initialized from onInit
   // This prevents rendering ChatDialog with wrong mode due to race conditions
