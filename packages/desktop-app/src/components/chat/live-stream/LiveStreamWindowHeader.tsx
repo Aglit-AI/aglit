@@ -1,7 +1,7 @@
 import { type ReactNode, memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { Settings, X } from 'lucide-react';
+import { ExternalLink, Focus, Settings, X } from 'lucide-react';
 
 import { LiveStreamDebugButton } from './LiveStreamDebugger';
 import type { LiveStreamWindowVariant } from './live-stream-props';
@@ -34,6 +34,10 @@ export interface LiveStreamWindowHeaderProps {
   rightContent?: ReactNode;
   /** The stream object for debugging (optional, only used in dev mode) */
   stream?: LiveStream;
+  /** Callback when focus button is clicked (for visual streams - brings window to foreground) */
+  onFocus?: () => void;
+  /** Callback when open button is clicked (for file streams - opens file in editor) */
+  onOpenInEditor?: () => void;
 }
 
 /**
@@ -53,6 +57,8 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   rightContent,
   stream,
   browserProfileId,
+  onFocus,
+  onOpenInEditor,
 }: LiveStreamWindowHeaderProps) {
   const isPreview = variant === 'preview';
   const isRunning = status === 'running';
@@ -90,9 +96,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
             {parsedAppId || parsedWindowTitle}
           </span>
           {parsedAppId && parsedWindowTitle && parsedAppId !== parsedWindowTitle && (
-            <span
-              className={`${isPreview ? 'text-[9px]' : 'text-[10px]'} text-slate-400 truncate`}
-            >
+            <span className={`${isPreview ? 'text-[9px]' : 'text-[10px]'} text-slate-400 truncate`}>
               {parsedWindowTitle}
             </span>
           )}
@@ -115,6 +119,24 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           <span className={`${isPreview ? 'h-1.5 w-1.5' : 'h-2 w-2'} rounded-full bg-red-500`} />
         )}
         {rightContent}
+        {showControls && onFocus && (
+          <button
+            onClick={onFocus}
+            className="p-1 hover:bg-slate-700 text-slate-400 hover:text-white rounded transition-colors"
+            title="Focus window"
+          >
+            <Focus className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
+          </button>
+        )}
+        {showControls && onOpenInEditor && (
+          <button
+            onClick={onOpenInEditor}
+            className="p-1 hover:bg-slate-700 text-slate-400 hover:text-white rounded transition-colors"
+            title="Open in editor"
+          >
+            <ExternalLink className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
+          </button>
+        )}
         {showControls && onSettings && (
           <button
             onClick={onSettings}

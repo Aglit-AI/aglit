@@ -17,9 +17,10 @@ import type {
   ToolAnnotation,
   VisualFrame,
 } from '@aglit-ai/types';
-import { deriveStreamTitle } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
+import { p1_desktopTools } from '../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage, useSignedUrl } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
@@ -1054,6 +1055,40 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     }
   }, [isInteractive]);
 
+  // Handle focus button click - brings the window/app to the foreground
+  const handleFocusWindow = useCallback(async () => {
+    if (!appId || appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+      // Desktop streams don't have a specific app to focus
+      return;
+    }
+
+    try {
+      const numericWindowId = extractNumericId(windowId, { prefix: 'window' });
+      await p1_desktopTools.desktop(
+        {
+          action: 'focus',
+          appId,
+          ...(numericWindowId != null ? { windowId: numericWindowId } : {}),
+        },
+        'UI: Focus window from live stream',
+        {
+          agentId: agentId ?? undefined,
+          sessionId: sessionId ?? undefined,
+          source: 'user',
+          userInitiated: true,
+        }
+      );
+    } catch (error) {
+      console.error('[VisualLiveStreamWindow] Failed to focus window:', error);
+    }
+  }, [appId, windowId, agentId, sessionId]);
+
+  // Determine if focus button should be shown
+  // Only show for app streams (not desktop/display-level streams)
+  const canFocusWindow = Boolean(
+    appId && appId !== WELL_KNOWN_APP_IDS.DESKTOP && sessionId && agentId
+  );
+
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
   // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
@@ -1189,6 +1224,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           showControls={showControls}
           onClose={onClose}
           stream={event}
+          onFocus={canFocusWindow ? handleFocusWindow : undefined}
         />
       )}
 
@@ -1236,7 +1272,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     naturalHeight: target.naturalHeight,
                   });
                   const retryState = retryStateRef.current;
-                  if (desiredFrameSrc && retryState.src === desiredFrameSrc && !retryState.retried) {
+                  if (
+                    desiredFrameSrc &&
+                    retryState.src === desiredFrameSrc &&
+                    !retryState.retried
+                  ) {
                     retryState.retried = true;
                     retryState.timeoutId = window.setTimeout(() => {
                       retryState.timeoutId = null;

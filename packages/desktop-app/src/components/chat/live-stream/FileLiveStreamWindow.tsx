@@ -12,11 +12,11 @@ import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindo
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import type { FileStreamWindowProps, LiveStreamInteractionMode } from './live-stream-props';
 import {
+  PREVIEW_COMPACT_HEIGHT,
   PREVIEW_HEADER_HEIGHT,
   PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
-  PREVIEW_COMPACT_HEIGHT,
   PREVIEW_MAX_WIDTH_COMPACT,
 } from './live-stream-props';
 
@@ -479,9 +479,11 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // When we’re rendering a tiny, borderless preview (collapsed stream tile), shrink the internal
   // height so scaling doesn’t crop content.
   const previewHeight =
-    borderless && isPreview && fitPreviewToContent ? PREVIEW_COMPACT_HEIGHT : borderless
-      ? PREVIEW_HEIGHT_BORDERLESS
-      : basePreviewHeight;
+    borderless && isPreview && fitPreviewToContent
+      ? PREVIEW_COMPACT_HEIGHT
+      : borderless
+        ? PREVIEW_HEIGHT_BORDERLESS
+        : basePreviewHeight;
   const containerHeight =
     borderless && isPreview && fitPreviewToContent ? previewHeight : previewHeight - 10;
   const previewBodyHeight = borderless
@@ -871,6 +873,32 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     hideUserActionsFromAgent,
   ]);
 
+  // Handle opening file in editor
+  const handleOpenInEditor = useCallback(async () => {
+    if (!filePath) return;
+
+    try {
+      await p1_fileTools.file(
+        {
+          action: 'open',
+          file_path: filePath,
+        },
+        'UI: Open file in editor from live stream',
+        {
+          agentId: agentId ?? undefined,
+          sessionId: sessionId ?? undefined,
+          source: 'user',
+          userInitiated: true,
+        }
+      );
+    } catch (error) {
+      console.error('[FileLiveStreamWindow] Failed to open file:', error);
+    }
+  }, [filePath, agentId, sessionId]);
+
+  // Determine if open button should be shown
+  const canOpenInEditor = Boolean(filePath);
+
   // Check if content has been modified
   const hasUnsavedChanges = editedContent !== null && editedContent !== latestContent;
 
@@ -891,9 +919,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     <div
       className={containerClasses}
       style={{
-        ...(isPreview
-          ? { height: `${containerHeight}px`, minHeight: `${containerHeight}px` }
-          : {}),
+        ...(isPreview ? { height: `${containerHeight}px`, minHeight: `${containerHeight}px` } : {}),
         ...previewWidthStyle,
         ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
       }}
@@ -908,6 +934,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           onClose={onClose}
           stream={event}
           appIcon={resolvedAppIcon}
+          onOpenInEditor={canOpenInEditor ? handleOpenInEditor : undefined}
         />
       )}
 
@@ -915,7 +942,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
       <div
         className={`${isPreview ? 'cursor-pointer flex flex-col w-full h-full' : 'min-h-[200px] flex-1'} overflow-hidden`}
         style={{
-          ...(isPreview ? { height: `${previewBodyHeight}px` } : { maxHeight: 'calc(85vh - 200px)' }),
+          ...(isPreview
+            ? { height: `${previewBodyHeight}px` }
+            : { maxHeight: 'calc(85vh - 200px)' }),
           ...(isPreview
             ? {
                 display: 'flex',
