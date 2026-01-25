@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.485",
+  "version": "0.4.489",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -316,7 +316,8 @@
       "!node_modules/**/prebuilds/win32-*/**",
       "!node_modules/**/prebuilds/linux-*/**",
       "!node_modules/**/onnxruntime-node/bin/napi-v3/linux/**",
-      "!node_modules/**/onnxruntime-node/bin/napi-v3/win32/**"
+      "!node_modules/**/onnxruntime-node/bin/napi-v3/win32/**",
+      "!node_modules/**/.wrangler/**"
     ],
     "publish": [
       {
