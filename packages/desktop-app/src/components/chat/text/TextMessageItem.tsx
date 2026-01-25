@@ -6,6 +6,7 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
+import { deriveToolIcon } from '@aglit-ai/types';
 import { Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
 
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
@@ -560,15 +561,52 @@ export const MessageItem = memo(function MessageItem({
                 {/* Synthetic pill for pending tool approval */}
                 {showSyntheticPill && pendingToolApproval?.tool && (
                   <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition">
-                    <span className="font-medium">
-                      {(() => {
-                        const name =
-                          pendingToolApproval.tool.displayName ||
-                          pendingToolApproval.tool.name ||
-                          'Tool';
-                        return name.length > 32 ? `${name.slice(0, 29)}…` : name;
-                      })()}
-                    </span>
+                    {(() => {
+                      // Resolve icon: use appIcon from approval, or derive from tool name
+                      const syntheticIcon =
+                        pendingToolApproval.appIcon ||
+                        deriveToolIcon(pendingToolApproval.tool.name);
+                      // Resolve display name
+                      const displayName =
+                        pendingToolApproval.tool.displayName ||
+                        pendingToolApproval.tool.name ||
+                        'Tool';
+                      // Extract action from arguments
+                      const args = pendingToolApproval.tool.arguments;
+                      const actionValue =
+                        args?.action ?? args?.operation ?? args?.mode ?? args?.command;
+                      const actionLabel =
+                        typeof actionValue === 'string' && actionValue.trim().length > 0
+                          ? actionValue
+                              .trim()
+                              .replace(/_/g, ' ')
+                              .replace(/([a-z])([A-Z])/g, '$1 $2')
+                              .split(' ')
+                              .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+                              .join(' ')
+                          : null;
+                      // Format label as "DisplayName: Action" or just "DisplayName"
+                      const fullLabel = actionLabel
+                        ? `${displayName}: ${actionLabel}`
+                        : displayName;
+                      const truncatedLabel =
+                        fullLabel.length > 32 ? `${fullLabel.slice(0, 29)}…` : fullLabel;
+                      return (
+                        <>
+                          {syntheticIcon && (
+                            <img
+                              src={syntheticIcon}
+                              alt=""
+                              className="w-3.5 h-3.5 shrink-0 rounded-sm object-contain"
+                              onError={e => {
+                                (e.target as HTMLImageElement).style.display = 'none';
+                              }}
+                            />
+                          )}
+                          <span className="font-medium">{truncatedLabel}</span>
+                        </>
+                      );
+                    })()}
                     <Loader2 size={12} className="text-amber-300 animate-spin" aria-hidden="true" />
                   </span>
                 )}
