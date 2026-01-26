@@ -293,6 +293,12 @@ function copyOutputs() {
   copyFile(logoSource, path.join(repoRoot, 'packages', 'desktop-app', 'public', 'logo.png'));
   copyFile(faviconSource, path.join(repoRoot, 'packages', 'desktop-app', 'public', 'favicon.png'));
 
+  // Public API chat-dist (built output checked into repo)
+  const chatDistDir = path.join(repoRoot, 'packages', 'public-api', 'chat-dist');
+  if (fs.existsSync(chatDistDir)) {
+    copyFile(faviconSource, path.join(chatDistDir, 'favicon.png'));
+  }
+
   // Create tray icon (inverted: black frame with transparent A cutout)
   const trayTemp = path.join(generatedDir, 'tray-temp.png');
   // Resize mark to fit in tray size with padding
