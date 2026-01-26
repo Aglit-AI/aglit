@@ -1216,7 +1216,7 @@ function FormattedToolRequestAndResponseComponent({
       return showResponse ? fallbackResponse : fallbackRequest;
     }
 
-    // System Core (unified: wait, speak, update, finalize, etc.)
+    // System Core (unified: wait, speak, update, respond_to_user, etc.)
     case 'p1_system': {
       const systemAction = (args as { action?: string }).action;
       switch (systemAction) {
@@ -1233,6 +1233,7 @@ function FormattedToolRequestAndResponseComponent({
           }
           return <WaitRequest args={args} />;
         case 'finalize':
+        case 'respond_to_user':
           if (showResponse) {
             return (
               <FinalizeMessageResponse

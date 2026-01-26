@@ -311,7 +311,7 @@ export interface SessionConversation {
   /** @deprecated Use sessionContext instead */
   metadata?: SessionContext;
   liveStreamSnapshots?: Record<string, LiveStream>;
-  /** Follow-up suggestions from p1_system_finalize_message */
+  /** Follow-up suggestions from p1_system respond_to_user (alias finalize) */
   followUpSuggestions?: string[];
   /** Agent-reported bugs captured during session finalization */
   bugs?: SessionBugReport[];
@@ -347,7 +347,7 @@ export interface SessionMessage {
   /**
    * Message type for rendering:
    * - 'thought': LLM direct output (shown with gradient effect while streaming)
-   * - 'message': Final answer from p1_system_finalize_message (white text, no animation)
+   * - 'message': Final answer from p1_system respond_to_user (alias finalize) (white text, no animation)
    * If not specified, defaults to 'thought' for assistant messages
    */
   messageType?: 'thought' | 'message';
@@ -606,11 +606,11 @@ export interface ConversationLogEntry {
 }
 
 /**
- * Arguments for the p1_system finalize action.
+ * Arguments for the p1_system respond_to_user/finalize action.
  * Used when extracting results from completed sessions.
  */
 export interface SystemFinalizeArguments {
-  action: 'finalize';
+  action: 'finalize' | 'respond_to_user';
   finalMessage: string;
   summary: string;
   feedback: string;

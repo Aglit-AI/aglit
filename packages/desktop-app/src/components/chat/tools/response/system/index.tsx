@@ -759,7 +759,7 @@ const extractToolScript = (args: Record<string, unknown>): string | null => {
   return typeof firstScript === 'string' ? firstScript : null;
 };
 
-// p1_system_finalize_message
+// p1_system finalize/respond_to_user (legacy: p1_system_finalize_message)
 export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const finalMessage = args.finalMessage as string | undefined;

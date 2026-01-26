@@ -800,7 +800,7 @@ function setupMCPHandlers(server: Server) {
             return 'Updating the avatar';
           }
           if (normalized.startsWith('p1_system')) {
-            if (action === 'finalize') return 'Wrapping up';
+            if (action === 'finalize' || action === 'respond_to_user') return 'Wrapping up';
             if (action === 'request_user_input') return 'Asking for input';
             return 'Using system tools';
           }

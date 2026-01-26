@@ -392,7 +392,10 @@ export class EvaluationRunnerService {
             // Check for p1_system with action: "finalize" in arguments
             if (toolName === 'p1_system') {
               const args = entry.arguments as Partial<SystemFinalizeArguments> | undefined;
-              if (args?.action === 'finalize' && typeof args.overallScore === 'number') {
+              if (
+                (args?.action === 'finalize' || args?.action === 'respond_to_user') &&
+                typeof args.overallScore === 'number'
+              ) {
                 score = args.overallScore;
                 console.log(`[EvaluationRunner] Extracted score ${score} from p1_system finalize`);
                 break;

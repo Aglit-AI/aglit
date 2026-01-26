@@ -356,7 +356,7 @@ export interface AgentConfig extends Omit<
   maxToolResponseSize?: number | null;
 
   /**
-   * Allows this agent to store up to 5KB of cross-session memory via p1_system_finalize_message.
+   * Allows this agent to store up to 5KB of cross-session memory via p1_system respond_to_user (alias finalize).
    * Set to false to disable memory rewrites for this agent.
    */
   memoryEnabled?: boolean;

@@ -535,7 +535,10 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           let reason: string | undefined;
           if (toolName === 'p1_system') {
             const systemArgs = args as Partial<P1SystemInput>;
-            if (systemArgs.action === 'finalize' && 'finalMessage' in systemArgs) {
+            if (
+              (systemArgs.action === 'finalize' || systemArgs.action === 'respond_to_user') &&
+              'finalMessage' in systemArgs
+            ) {
               reason = systemArgs.finalMessage;
             }
           } else if (toolName === 'p1_avatar') {

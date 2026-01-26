@@ -72,7 +72,7 @@ p1_chat:
             description: "Wait for response."
           await_final_message:
             type: boolean
-            description: "Wait for finalize_message."
+            description: "Wait for respond_to_user."
           hidden:
             type: boolean
             description: "Hidden mode."
@@ -119,7 +119,7 @@ p1_chat:
             description: "Wait for response."
           await_final_message:
             type: boolean
-            description: "Wait for finalize_message."
+            description: "Wait for respond_to_user."
       - type: object
         additionalProperties: false
         required: [ action, session_id, message ]

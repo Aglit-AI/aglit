@@ -350,7 +350,10 @@ class SSESubscriptionManager {
    * This creates a persistent override that ignores stale "active" SSE events.
    * The override clears only when backend confirms stop/end via SSE (or page refresh).
    */
-  markSessionStoppedLocally(sessionId: string): void {
+  markSessionStoppedLocally(
+    sessionId: string,
+    options?: { suppressEnded?: boolean }
+  ): void {
     debugLog(`🛑 [SSEManager] Local stop requested for session: ${sessionId}`);
 
     const session = this.sessions.get(sessionId);
@@ -360,8 +363,23 @@ class SSESubscriptionManager {
     }
 
     this.localStoppedSessions.add(sessionId);
-    this.markSessionEnded(sessionId);
+    if (!options?.suppressEnded) {
+      this.markSessionEnded(sessionId);
+    }
     this.notifyListeners(true); // immediate update
+  }
+
+  clearLocalStoppedSession(sessionId: string): void {
+    if (!this.localStoppedSessions.has(sessionId)) {
+      return;
+    }
+    this.localStoppedSessions.delete(sessionId);
+    this.recentlyEndedSessions.delete(sessionId);
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.status = 'active';
+    }
+    this.notifyListeners(true);
   }
 
   /**
@@ -638,13 +656,34 @@ class SSESubscriptionManager {
       // Session finalized but kept alive for follow-ups (prewarm/continuous sessions)
       if (session) {
         session.messageStreamActive = false;
-        session.status = session.status ?? 'active';
+        session.status = 'stopped';
       }
       this.notifyListeners(true);
     } else if (eventType === 'session_paused') {
       if (session) {
         session.messageStreamActive = false;
-        session.status = session.status ?? 'active';
+        const pauseReason =
+          typeof (event as { reason?: string })?.reason === 'string'
+            ? (event as { reason?: string }).reason
+            : null;
+        if (pauseReason === 'awaiting_user_message') {
+          session.status = 'stopped';
+        } else if (!session.status) {
+          session.status = 'active';
+        }
+      }
+      if (!hasSessionSubscription) {
+        sessionEventsManager.injectEvent(sessionId, event);
+      }
+      this.notifyListeners(true);
+    } else if (eventType === 'session_resumed') {
+      this.clearLocalStoppedSession(sessionId);
+      if (session) {
+        session.status = 'active';
+        session.messageStreamActive = false;
+      }
+      if (!hasSessionSubscription && session?.agentId) {
+        void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
       }
       if (!hasSessionSubscription) {
         sessionEventsManager.injectEvent(sessionId, event);

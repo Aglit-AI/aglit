@@ -72,6 +72,7 @@ const AVATAR_OVERLAY_EVENT_TYPES = new Set([
   'thinking',
   'session_stop',
   'session_paused',
+  'session_resumed',
   'turn_complete',
   'live_stream_event',
   'live_stream_snapshot',
@@ -1404,6 +1405,7 @@ type ChatDialogController = {
   wasManuallyStoppedSession: boolean;
   hydratingSession: boolean;
   stopLatchActive: boolean;
+  awaitingUserMessage: boolean;
   /** Ensure a chat session exists for voice mode; returns the sessionId */
   ensureSessionForVoice: () => Promise<string | null>;
   /** Adopt a session ID created by the voice pipeline so chat mode hydrates the same session */
@@ -1610,6 +1612,7 @@ export function useChatDialogController({
   // Track local abort state to immediately suppress active UI when stop is pressed
   // This avoids the flash where store hasn't updated yet but local state has
   const [locallyAborted, setLocallyAborted] = useState(false);
+  const [awaitingUserMessage, setAwaitingUserMessage] = useState(false);
   useEffect(() => {
     if (!pendingToolApproval) {
       return;
@@ -1643,6 +1646,7 @@ export function useChatDialogController({
   const initialMessageRef = useRef(initialMessage || '');
   const autoLaunchTriggeredRef = useRef(false);
   const previousIsOpenRef = useRef(false);
+  const sessionResetOpenRef = useRef(false);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
   const activeStreamIdRef = useRef<string | null>(null);
   const activeStreamControllerRef = useRef<AbortController | null>(null);
@@ -1687,6 +1691,71 @@ export function useChatDialogController({
     currentSession?.sessionContext?.autoApproveTools,
     approvingToolId,
   ]);
+
+  const updateAwaitingUserMessageState = useCallback((targetSessionId: string | null) => {
+    if (!targetSessionId) {
+      setAwaitingUserMessage(false);
+      return;
+    }
+    const next = Boolean(
+      awaitingUserMessageRef.current[targetSessionId] ||
+        hiddenUntilUserMessageRef.current[targetSessionId]
+    );
+    setAwaitingUserMessage(prev => (prev === next ? prev : next));
+  }, []);
+
+  useEffect(() => {
+    const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+    updateAwaitingUserMessageState(activeSessionId);
+  }, [currentSession?.id, sessionId, updateAwaitingUserMessageState]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      sessionResetOpenRef.current = false;
+      return;
+    }
+    if (sessionResetOpenRef.current) {
+      return;
+    }
+    sessionResetOpenRef.current = true;
+
+    if (initialSession?.id || forkSessionId) {
+      return;
+    }
+
+    sessionIdRef.current = null;
+    if (sessionId !== null) {
+      setSessionId(null);
+    }
+    if (currentSession) {
+      setCurrentSession(null);
+    }
+    setStreamingOutput('');
+    streamingBufferRef.current = '';
+    if (streamingThrottleRef.current) {
+      clearTimeout(streamingThrottleRef.current);
+      streamingThrottleRef.current = null;
+    }
+    setPendingToolApproval(null);
+    setApprovingToolId(null);
+    setRejectingToolId(null);
+    setQueuedMessages([]);
+    setQueuedPendingCount(0);
+    setQueueSubmitting(false);
+    setLoading(false);
+    setLocallyAborted(false);
+    setAwaitingUserMessage(false);
+    setErrorBanner(null);
+    setForkedFromSessionId(null);
+    forkHydratedRef.current = false;
+    sessionEndedRef.current = false;
+    endedSessionIdRef.current = null;
+    activeStreamIdRef.current = null;
+    if (activeStreamControllerRef.current) {
+      activeStreamControllerRef.current.abort();
+      activeStreamControllerRef.current = null;
+    }
+  }, [currentSession, forkSessionId, initialSession?.id, isOpen, sessionId]);
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
   const processedEventCountsRef = useRef<Record<string, number>>({});
   const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
@@ -2358,6 +2427,10 @@ export function useChatDialogController({
         hiddenUntilUserMessageRef.current[normalized.id] =
           normalized.sessionContext.hiddenUntilUserMessage;
       }
+      const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+      if (normalized.id === activeSessionId) {
+        updateAwaitingUserMessageState(normalized.id);
+      }
       const events = conversationToEvents(normalized);
       sessionEventsRef.current[normalized.id] = events;
       // Only append and consume pending messages when data comes from server.
@@ -2456,7 +2529,14 @@ export function useChatDialogController({
         }
       );
     },
-    [appendPendingMessages, rebuildConversationFromEvents, applySnapshotsToLiveStreamStore]
+    [
+      appendPendingMessages,
+      rebuildConversationFromEvents,
+      applySnapshotsToLiveStreamStore,
+      currentSession?.id,
+      sessionId,
+      updateAwaitingUserMessageState,
+    ]
   );
 
   const hydrateSessionLiveStreams = useCallback(
@@ -3680,6 +3760,10 @@ export function useChatDialogController({
       ) {
         if (awaitingUserMessageRef.current[trackedSessionId]) {
           awaitingUserMessageRef.current[trackedSessionId] = false;
+          const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+          if (trackedSessionId === activeSessionId) {
+            updateAwaitingUserMessageState(trackedSessionId);
+          }
         }
         const queuedAt = queuedMessageStartRef.current[trackedSessionId];
         if (queuedAt) {
@@ -3699,6 +3783,17 @@ export function useChatDialogController({
           );
           delete followUpReceivedAtRef.current[trackedSessionId];
         }
+      }
+
+      if (event.type === 'session_title_updated') {
+        const newTitle = (event as Record<string, any>)?.title;
+        if (typeof newTitle === 'string' && newTitle.trim().length > 0) {
+          setCurrentSession(prev => {
+            if (!prev || prev.id !== trackedSessionId) return prev;
+            return { ...prev, title: newTitle.trim() };
+          });
+        }
+        return;
       }
 
       if (event.type === 'queued_messages_updated' || event.type === 'todos_updated') {
@@ -3924,7 +4019,7 @@ export function useChatDialogController({
           // Don't set loading=false - we're about to continue
           // Send a continuation message to resume the session
           const continueMessage =
-            '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system_finalize_message when finished.]';
+            '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system with action respond_to_user (alias finalize) when finished.]';
           // Use setTimeout to allow current event processing to complete
           setTimeout(() => {
             handleStream({
@@ -4544,6 +4639,10 @@ export function useChatDialogController({
         const pauseReason = (event as { reason?: string }).reason;
         if (pauseReason === 'awaiting_user_message') {
           awaitingUserMessageRef.current[trackedSessionId] = true;
+          const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+          if (trackedSessionId === activeSessionId) {
+            updateAwaitingUserMessageState(trackedSessionId);
+          }
           setLoading(false);
           return;
         }
@@ -4559,6 +4658,17 @@ export function useChatDialogController({
           ]);
         }
         // Keep session active while awaiting approval responses
+        return;
+      }
+
+      if (event.type === 'session_resumed') {
+        awaitingUserMessageRef.current[trackedSessionId] = false;
+        const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+        if (trackedSessionId === activeSessionId) {
+          updateAwaitingUserMessageState(trackedSessionId);
+        }
+        sessionEndedRef.current = false;
+        setLocallyAborted(false);
         return;
       }
 
@@ -4823,6 +4933,9 @@ export function useChatDialogController({
       pendingToolApproval,
       storeActiveSession?.hasPendingApproval,
       currentSession?.pausedAction?.status,
+      currentSession?.id,
+      sessionId,
+      updateAwaitingUserMessageState,
     ]
   );
 
@@ -4831,6 +4944,13 @@ export function useChatDialogController({
       if (!targetSessionId) {
         return;
       }
+      if (typeof patch.awaitingUserMessage === 'boolean') {
+        awaitingUserMessageRef.current[targetSessionId] = patch.awaitingUserMessage;
+      }
+      if (typeof patch.hiddenUntilUserMessage === 'boolean') {
+        hiddenUntilUserMessageRef.current[targetSessionId] = patch.hiddenUntilUserMessage;
+      }
+      updateAwaitingUserMessageState(targetSessionId);
       const store = useSessionConversationStore.getState();
       const existing = store.getConversation(targetSessionId);
       if (existing) {
@@ -4864,7 +4984,7 @@ export function useChatDialogController({
         }
       }
     },
-    [currentSession]
+    [currentSession, updateAwaitingUserMessageState]
   );
 
   const queueMessageToSession = useCallback(
@@ -4973,6 +5093,7 @@ export function useChatDialogController({
           toolReason: options.toolReason,
         });
         awaitingUserMessageRef.current[activeSessionId] = false;
+        updateAwaitingUserMessageState(activeSessionId);
         useSessionConversationStore.getState().markMessageAsSent(activeSessionId, clientMessageId);
         lastQueuedMessageRef.current[activeSessionId] = {
           message: trimmed,
@@ -5005,7 +5126,7 @@ export function useChatDialogController({
         setQueueSubmitting(false);
       }
     },
-    [currentSession?.id, info, sessionId, setMessage, showError]
+    [currentSession?.id, info, sessionId, setMessage, showError, updateAwaitingUserMessageState]
   );
 
   const appendQueuedMessageLocally = useCallback((text: string, targetSessionId: string | null) => {
@@ -6118,7 +6239,7 @@ export function useChatDialogController({
 
       // CRITICAL: Call store's markSessionStoppedLocally FIRST for persistent SSE override
       // This prevents stale "active" SSE events from reviving the session
-      storeMarkSessionStoppedLocally(targetSessionId);
+      storeMarkSessionStoppedLocally(targetSessionId, { suppressEnded: true });
       setPendingToolApproval(null);
       setApprovingToolId(null);
       setRejectingToolId(null);
@@ -6140,8 +6261,6 @@ export function useChatDialogController({
           }
         });
       }
-      markSessionEnded(targetSessionId);
-
       setCurrentSession(prevState =>
         prevState && prevState.id === targetSessionId
           ? {
@@ -6152,7 +6271,6 @@ export function useChatDialogController({
       );
     },
     [
-      markSessionEnded,
       setApprovingToolId,
       setCurrentSession,
       setRejectingToolId,
@@ -6320,6 +6438,7 @@ export function useChatDialogController({
     wasManuallyStoppedSession: wasManuallyStoppedSession || locallyAborted,
     hydratingSession,
     stopLatchActive,
+    awaitingUserMessage,
     ensureSessionForVoice,
     syncSessionId,
     updateLocalSessionContext,

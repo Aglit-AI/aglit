@@ -246,9 +246,9 @@ export const en = {
         checkoutOverlay: 'Upgrading to {{plan}}...',
         footer: 'Plans renew automatically. Cancel anytime from account settings.',
         free: {
-          name: 'Free Plan',
+          name: 'Free Trial',
           price: '$0/month',
-          description: 'Personal use with basic features',
+          description: 'Free 1 month trial to test out features',
           features: {
             desktopAccess: 'Desktop app access',
           },
@@ -285,6 +285,7 @@ export const en = {
             dedicatedSupport: 'Dedicated support',
             customIntegrations: 'Custom integrations',
             sso: 'SSO & advanced auth',
+            mdmPolicies: 'Configurable MDM policies',
           },
         },
       },
@@ -383,6 +384,8 @@ export const en = {
         updateAvailableTitle: 'Update Available',
         versionReadyToInstall:
           'Version {{version}} has been downloaded and is ready to install. The application will restart to complete the update.',
+        requiredUpdate: 'Required Update',
+        requiredByOrganization: 'This update is required. Please update to continue.',
       },
       // MCP configuration management
       mcp: {
@@ -912,7 +915,7 @@ export const en = {
       executeCommand: 'Execute Command',
       terminalSnapshot: 'Terminal Snapshot',
       // System tool requests
-      finalizeMessage: 'Finalize Message',
+      finalizeMessage: 'Respond to User',
       browserSessions: 'Browser Sessions',
       browserResources: 'Browser Resources',
       terminalSessions: 'Terminal Sessions',
@@ -1439,8 +1442,8 @@ export const en = {
       waited: 'Waited {{seconds}}s',
       waitFailed: 'Wait failed',
       // System tool responses - General
-      finalizeFailed: 'Finalize Failed',
-      sessionFinalized: 'Session Finalized',
+      finalizeFailed: 'Response Failed',
+      sessionFinalized: 'Responded to User',
       speechFailed: 'Speech Failed',
       spoken: 'Spoken',
       tool: 'Tool',
@@ -2675,6 +2678,8 @@ export const en = {
         updateAvailableTitle: 'Update Available',
         versionReadyToInstall:
           'Version {{version}} has been downloaded and is ready to install. The application will restart to complete the update.',
+        requiredUpdate: 'Required Update',
+        requiredByOrganization: 'This update is required. Please update to continue.',
       },
       mcp: {
         claudeDesktopName: 'Claude Desktop MCP Config',

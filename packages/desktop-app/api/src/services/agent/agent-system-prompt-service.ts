@@ -21,32 +21,35 @@ export interface OpenAppInfo {
   windowTitle?: string;
 }
 
-// Shared finalize tool description
+// Shared respond_to_user tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system finalize with summary, followUpSuggestions (1-6), and memory rewrite (<=5KB) if enabled. finalMessage is the only user-visible output.';
+  'Call p1_system respond_to_user (alias finalize) with summary, followUpSuggestions (1-6), and memory rewrite (<=5KB) if enabled. finalMessage is the only user-visible output.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
-  'Call p1_system finalize with summary and followUpSuggestions.';
+  'Call p1_system respond_to_user (alias finalize) with summary and followUpSuggestions.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
-  'Memory rewrite <=5KB via p1_system finalize. Include session IDs, files, and reusable context.';
+  'Memory rewrite <=5KB via p1_system respond_to_user (alias finalize). Include session IDs, files, and reusable context.';
 const MEMORY_GUIDELINES_COMPACT = 'Memory <=5KB; reusable context.';
+
+const MARKDOWN_MATH_GUIDANCE =
+  'Math formatting: Use ```math code blocks for block equations and `math:expression` in inline code for inline equations. Do NOT use $ or $$ delimiters for math—they will not render.';
 
 const TOOL_REJECTION_GUIDANCE =
   'Tool rejections: If a tool is rejected and the user provides a reason (often right after a REJECTED tool), acknowledge it immediately and treat it as the next request. Add a TODO if you cannot act yet.';
 
 const USER_FOLLOWUP_GUIDANCE =
-  'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is multi-step or long-running, immediately after acknowledging it, create a todo list via p1_todo add to plan the work. Finalize tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
+  'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses (alias finalize) may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
 
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
 Entity Memories: Store app/site-specific learnings in appSpecificMemories or websiteSpecificMemories (not global memories).
-Format in finalize: appSpecificMemories: [{ appId, memories: [{ content }] }], websiteSpecificMemories: [{ urlKey, memories: [{ content }] }].
+Format in respond_to_user: appSpecificMemories: [{ appId, memories: [{ content }] }], websiteSpecificMemories: [{ urlKey, memories: [{ content }] }].
 To update: add "id". To delete: add "id" and "delete": true.
 `;
 
 /**
- * Generate schema guidance for p1_system finalize from TOOL_SCHEMAS
+ * Generate schema guidance for p1_system respond_to_user from TOOL_SCHEMAS
  * This ensures the system prompt stays in sync with the YAML schema definitions
  */
 function generateFinalizeSchemaGuidance(): string {
@@ -58,7 +61,7 @@ function generateFinalizeSchemaGuidance(): string {
   const props = schema.inputSchema.properties as Record<string, any>;
   const required = (schema.inputSchema.required as string[]) || [];
 
-  const lines: string[] = ['p1_system finalize Schema Requirements:'];
+  const lines: string[] = ['p1_system respond_to_user Schema Requirements:'];
 
   for (const [key, prop] of Object.entries(props)) {
     const isRequired = required.includes(key);
@@ -305,7 +308,7 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
   const truncated = trimmed.slice(0, maxChars);
   const lastNewline = truncated.lastIndexOf('\n');
   const sliced = lastNewline > 0 ? truncated.slice(0, lastNewline) : truncated;
-  return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system action "finalize" to rewrite or revisit the full memory.)`;
+  return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system action "respond_to_user" (alias finalize) to rewrite or revisit the full memory.)`;
 }
 
 /**
@@ -596,6 +599,8 @@ export function buildSystemPromptWithAssets(
 - x_aglit_ai_approval_request: Natural request (e.g., "I'd like to open Chrome. Is that okay?")
 - x_aglit_ai_post_approval_message: Message spoken after approval (e.g., "Thanks! Opening Chrome now.")
 Vary phrasing naturally. Skip approval messages when x_aglit_ai_autopilot is true in tool response.`;
+  const chatTitleGuidance =
+    'CHAT TITLE: ALWAYS include x_aglit_ai_set_chat_title in your FIRST tool call of the session. Set it to a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Update it on any later tool call if the conversation topic shifts or the user gives follow-ups that change the focus. This is a framework parameter—it works with any tool.';
   const appToolDiscoveryGuidance = isRootAgent
     ? 'App tools appear only when the app is installed.'
     : 'App tools appear only when installed.';
@@ -606,16 +611,18 @@ Vary phrasing naturally. Skip approval messages when x_aglit_ai_autopilot is tru
         ? 'AUTOPILOT: Off. Use p1_system request_user_input for approvals and choices.'
         : null;
   const sessionCompletionGuidance = isRootAgent
-    ? 'When done, call p1_system finalize (ensure todos complete).'
-    : 'Call p1_system finalize when done. Include finalMessage. Resolve todos first.';
-  const todoPlanningGuidance =
-    'After acknowledging the user request, if it is complex or multi-step, add a todo list via p1_todo and keep it updated until completion. Do not add todos for simple chit-chat or single-step asks.';
+    ? 'When done, call p1_system respond_to_user (alias finalize) and ensure todos are complete.'
+    : 'Call p1_system respond_to_user (alias finalize) when done. Include finalMessage. Resolve todos first.';
+  const todoPlanningGuidance = isRootAgent
+    ? 'TODO PLANNING: ALWAYS create a todo list via p1_todo for any user request beyond simple chit-chat. Break the work into clear steps and keep todos updated as you progress. When you receive x_aglit_user_msg follow-ups during tool execution, add them as new todos immediately so nothing is lost. Mark todos complete as you finish them; resolve all before finalizing.'
+    : 'After acknowledging the user request, if it is complex or multi-step, add a todo list via p1_todo and keep it updated until completion. When you receive x_aglit_user_msg follow-ups, add them as new todos. Do not add todos for simple chit-chat or single-step asks.';
 
   const parts: string[] = [];
 
   // Always lead with the MCP-only directive so it takes precedence
   parts.push(mcpOnlyInstruction);
   parts.push(toolReasonGuidance);
+  parts.push(chatTitleGuidance);
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);
   parts.push(appToolDiscoveryGuidance);
@@ -640,6 +647,8 @@ Vary phrasing naturally. Skip approval messages when x_aglit_ai_autopilot is tru
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);
   }
+
+  parts.push(MARKDOWN_MATH_GUIDANCE);
 
   // Note: Recommended custom tools are now injected via ${knowledge:recommendedCustomTools} macro
   // in the agent's system prompt, rather than being automatically appended here.
@@ -675,7 +684,7 @@ Vary phrasing naturally. Skip approval messages when x_aglit_ai_autopilot is tru
       ? FINALIZE_MESSAGE_DESCRIPTION_COMPACT
       : FINALIZE_MESSAGE_DESCRIPTION;
     const finalizeDescription = memoryEnabled
-      ? `${baseFinalize}\n- Because this agent's memory is enabled, p1_system finalize will fail unless you include the \`memories\` rewrite (<=5KB).`
+      ? `${baseFinalize}\n- Because this agent's memory is enabled, p1_system respond_to_user (alias finalize) will fail unless you include the \`memories\` rewrite (<=5KB).`
       : baseFinalize;
     parts.push(`Evaluation Tool Instructions:\n${finalizeDescription}`);
   }

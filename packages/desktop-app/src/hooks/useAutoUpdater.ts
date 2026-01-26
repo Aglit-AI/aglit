@@ -15,6 +15,7 @@ interface UpdateStatus {
   updateDownloaded: boolean;
   isDownloading: boolean;
   version?: string;
+  isRequired?: boolean;
 }
 
 const UPDATE_NOTIFICATION_DEDUPE_GROUPS: Record<
@@ -156,7 +157,12 @@ export const useAutoUpdater = () => {
         type: 'available',
         updateInfo,
       });
-      setUpdateStatus(prev => ({ ...prev, isChecking: false, version: updateInfo.version }));
+      setUpdateStatus(prev => ({
+        ...prev,
+        isChecking: false,
+        version: updateInfo.version,
+        isRequired: updateInfo.isRequired,
+      }));
     });
 
     // Update not available

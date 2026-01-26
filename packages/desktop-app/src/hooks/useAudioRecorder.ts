@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { chatAPI } from '../api/chat-api';
 import {
+  getApiUrl,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getAccessTokenFromCookie,
+  getRemoteUserAuthHeaders,
 } from '../config/api';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
-import { encryptBinary, decryptBinary, isE2EEncryptionReady } from '../utils/requestEncryption';
+import {
+  clearDerivedKeyCache,
+  decryptBinary,
+  encryptBinary,
+  getEncryptionKeyInfo,
+  getStoredServerPublicKey,
+  isE2EEncryptionReady,
+  setServerEncryptionPublicKey,
+} from '../utils/requestEncryption';
 import { signUrl } from '../utils/requestSigning';
 
 /**
@@ -18,6 +28,105 @@ const isMobileWebView = (): boolean => {
   const bridge = (window as any).ReactNativeWebView;
   if (typeof bridge?.postMessage === 'function') return true;
   return false;
+};
+
+const syncServerEncryptionKey = async (): Promise<boolean> => {
+  try {
+    const context = chatAPI.getContext();
+    if (context !== 'user-remote') {
+      return true;
+    }
+
+    const authUrl = getApiUrl('/chats/auth');
+    const headers: Record<string, string> = {
+      ...getRemoteUserAuthHeaders(),
+      'X-Requested-With': 'XMLHttpRequest',
+      'Cache-Control': 'no-cache',
+    };
+
+    const sessionToken = getRemoteSessionToken();
+    if (sessionToken) {
+      headers['X-Aglit-Remote-Session'] = sessionToken;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+    let response: Response;
+    try {
+      response = await fetch(authUrl, {
+        method: 'GET',
+        credentials: 'include',
+        headers,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!response.ok) {
+      console.warn('🎤 [AudioRecorder] Failed to fetch auth for key sync:', response.status);
+      return false;
+    }
+
+    let payload: any = null;
+    try {
+      payload = await response.json();
+    } catch {
+      return false;
+    }
+
+    if (payload?.authenticated && typeof payload.serverEncryptionPublicKey === 'string') {
+      const serverKey = payload.serverEncryptionPublicKey.trim();
+      if (serverKey.length > 0) {
+        const storedKey = await getStoredServerPublicKey();
+        if (storedKey !== serverKey) {
+          console.log('🎤 [AudioRecorder] Updating server encryption key (key changed)', {
+            storedKeyPrefix: storedKey?.slice(0, 20),
+            newKeyPrefix: serverKey.slice(0, 20),
+          });
+          await setServerEncryptionPublicKey(serverKey);
+          clearDerivedKeyCache();
+        }
+
+        const serverStoredClientKey =
+          typeof payload.clientEncryptionPublicKey === 'string'
+            ? payload.clientEncryptionPublicKey.trim()
+            : null;
+        if (serverStoredClientKey) {
+          const clientKeyInfo = await getEncryptionKeyInfo();
+          if (clientKeyInfo && clientKeyInfo.publicKeyBase64 !== serverStoredClientKey) {
+            console.warn(
+              '🎤 [AudioRecorder] Client public key mismatch - re-auth required',
+              {
+                clientKeyPrefix: clientKeyInfo.publicKeyBase64.slice(0, 20),
+                serverStoredPrefix: serverStoredClientKey.slice(0, 20),
+              }
+            );
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('remoteSessionAuthRequired', {
+                  detail: { source: 'audio-recorder', reason: 'client_key_mismatch' },
+                })
+              );
+            }
+            return false;
+          }
+        }
+
+        return true;
+      }
+    }
+
+    console.warn('🎤 [AudioRecorder] Auth response missing serverEncryptionPublicKey', {
+      authenticated: payload?.authenticated,
+      hasServerKey: typeof payload?.serverEncryptionPublicKey === 'string',
+    });
+    return false;
+  } catch (error) {
+    console.warn('🎤 [AudioRecorder] Failed to sync server encryption key:', error);
+    return false;
+  }
 };
 
 /**
@@ -774,6 +883,23 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             break;
 
           case 'error':
+            if ((msg as { code?: string }).code === 'e2e_decrypt_failed') {
+              const context = chatAPI.getContext();
+              if (
+                typeof window !== 'undefined' &&
+                (context === 'user-remote' || context === 'public-remote')
+              ) {
+                window.dispatchEvent(
+                  new CustomEvent('remoteSessionAuthRequired', {
+                    detail: { source: 'audio-recorder', reason: 'e2e_decrypt_failed' },
+                  })
+                );
+              }
+              shouldReconnectRef.current = false;
+              setRecordingState('idle');
+              setError(msg.message || 'Voice encryption failed. Please re-authenticate.');
+              break;
+            }
             setError(msg.message || 'Voice processing error');
             break;
         }
@@ -872,8 +998,38 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       // Check if E2E encryption is available for remote contexts
       const context = chatAPI.getContext();
       if (context === 'user-remote' || context === 'public-remote') {
+        if (context === 'user-remote') {
+          const syncSuccess = await syncServerEncryptionKey();
+          if (!syncSuccess) {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('remoteSessionAuthRequired', {
+                  detail: { source: 'audio-recorder', reason: 'e2e_decrypt_failed' },
+                })
+              );
+            }
+            setError('Voice encryption keys need to be re-verified. Please re-authenticate.');
+            connectingRef.current = false;
+            setRecordingState('error');
+            return;
+          }
+        }
+
         const e2eReady = await isE2EEncryptionReady();
         e2eEnabledRef.current = e2eReady;
+        if (!e2eReady) {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('remoteSessionAuthRequired', {
+                detail: { source: 'audio-recorder', reason: 'no_encryption_key' },
+              })
+            );
+          }
+          setError('Voice encryption not ready. Approve the device to enable voice.');
+          connectingRef.current = false;
+          setRecordingState('error');
+          return;
+        }
       } else {
         e2eEnabledRef.current = false;
       }
@@ -960,6 +1116,24 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
       ws.onclose = (event: CloseEvent) => {
         log('WebSocket closed');
         setIsWebSocketConnected(false);
+
+        if (event.code === 4402) {
+          const context = chatAPI.getContext();
+          if (
+            typeof window !== 'undefined' &&
+            (context === 'user-remote' || context === 'public-remote')
+          ) {
+            window.dispatchEvent(
+              new CustomEvent('remoteSessionAuthRequired', {
+                detail: { source: 'audio-recorder', reason: 'e2e_decrypt_failed' },
+              })
+            );
+          }
+          shouldReconnectRef.current = false;
+          setRecordingState('idle');
+          setError('Voice encryption failed. Please re-authenticate.');
+          return;
+        }
 
         // Don't reconnect if closed for deduplication (replaced by another connection)
         if (event.code === 4000) {

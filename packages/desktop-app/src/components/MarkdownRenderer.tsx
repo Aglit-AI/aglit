@@ -3,15 +3,14 @@ import ReactMarkdown, { Components } from 'react-markdown';
 
 import 'highlight.js/styles/github-dark.css';
 import 'katex/dist/katex.min.css';
+import katex from 'katex';
 import mermaid from 'mermaid';
 import rehypeHighlight from 'rehype-highlight';
-import rehypeKatex from 'rehype-katex';
 import rehypeSlug from 'rehype-slug';
 import remarkBreaks from 'remark-breaks';
 import remarkEmoji from 'remark-emoji';
 import remarkFootnotes from 'remark-footnotes';
 import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 
 import {
   isAnySessionAssetUri,
@@ -417,7 +416,46 @@ const baseComponents: Components = {
       return <MermaidDiagram chart={normalizedBlockContent} />;
     }
 
+    // Block math: ```math ... ```
+    if (!isInline && language === 'math') {
+      try {
+        const html = katex.renderToString(normalizedBlockContent, {
+          displayMode: true,
+          throwOnError: false,
+        });
+        return (
+          <div
+            className="my-4 overflow-x-auto"
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        );
+      } catch {
+        return (
+          <pre className="text-red-400">Error rendering math: {normalizedBlockContent}</pre>
+        );
+      }
+    }
+
     if (isInline) {
+      // Inline math: `math:expression`
+      if (rawContent.startsWith('math:')) {
+        const mathExpr = rawContent.slice(5);
+        try {
+          const html = katex.renderToString(mathExpr, {
+            displayMode: false,
+            throwOnError: false,
+          });
+          return (
+            <span
+              className="inline-math"
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
+          );
+        } catch {
+          return <code className="text-red-400">{rawContent}</code>;
+        }
+      }
+
       return (
         <code
           className={cn(
@@ -515,7 +553,6 @@ const MarkdownRendererInner = ({
   const remarkPlugins = useMemo(() => {
     const plugins: any[] = [
       remarkGfm,
-      remarkMath,
       remarkEmoji,
       [remarkFootnotes, { inlineNotes: true }],
     ];
@@ -526,7 +563,7 @@ const MarkdownRendererInner = ({
   }, [enableBreaks]);
 
   const rehypePlugins = useMemo((): any[] => {
-    return [rehypeKatex, rehypeHighlight, rehypeSlug];
+    return [rehypeHighlight, rehypeSlug];
   }, []);
 
   // Custom URL transform that allows aglit-ai:// and aglit-ai-dev:// schemes

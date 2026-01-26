@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import React, { memo, useEffect, useState } from 'react';
 
-import { AlertCircle, CheckCircle, Clock, Download, RotateCw, Sparkles } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle, Clock, Download, RotateCw, Sparkles } from 'lucide-react';
 
 import { Dialog } from './Dialog';
 import { UpdateInfo, UpdateProgress } from './UpdateNotification';
@@ -18,6 +18,7 @@ interface UpdateDialogProps {
   isDownloading: boolean;
   isDownloaded: boolean;
   error?: string;
+  isRequired?: boolean;
 }
 
 export const UpdateDialog = memo(function UpdateDialog({
@@ -31,6 +32,7 @@ export const UpdateDialog = memo(function UpdateDialog({
   isDownloading,
   isDownloaded,
   error,
+  isRequired,
 }: UpdateDialogProps) {
   const { t } = useTypedTranslation();
   const [isProcessing, setIsProcessing] = useState(false);
@@ -108,14 +110,24 @@ export const UpdateDialog = memo(function UpdateDialog({
               {t('common.update.versionReadyToInstall', { version: updateInfo?.version })}
             </p>
           </div>
+          {isRequired && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-500/15 border border-red-500/30 justify-center">
+              <AlertTriangle className="h-4 w-4 text-red-400 flex-shrink-0" />
+              <span className="text-sm font-medium text-red-300">
+                {t('common.update.requiredByOrganization')}
+              </span>
+            </div>
+          )}
           <div className="flex justify-center gap-3 pt-4 border-t border-blue-400/20">
-            <button
-              onClick={onSnooze}
-              disabled={isProcessing}
-              className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
-            >
-              {t('common.update.notNow')}
-            </button>
+            {!isRequired && (
+              <button
+                onClick={onSnooze}
+                disabled={isProcessing}
+                className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
+              >
+                {t('common.update.notNow')}
+              </button>
+            )}
             <button
               onClick={handleInstall}
               disabled={isProcessing}
@@ -182,11 +194,24 @@ export const UpdateDialog = memo(function UpdateDialog({
     // Update Available State
     return (
       <div className="space-y-6">
+        {isRequired && (
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-500/15 border border-red-500/30">
+            <AlertTriangle className="h-4 w-4 text-red-400 flex-shrink-0" />
+            <span className="text-sm font-medium text-red-300">
+              {t('common.update.requiredByOrganization')}
+            </span>
+          </div>
+        )}
         <div className="bg-slate-900/50 rounded-xl border border-blue-500/20 p-4 max-h-60 overflow-y-auto custom-scrollbar">
           <div className="flex items-center gap-2 mb-3">
             <span className="px-2 py-1 rounded bg-blue-500/20 border border-blue-500/30 text-blue-200 text-xs font-bold">
               v{updateInfo?.version}
             </span>
+            {isRequired && (
+              <span className="px-2 py-1 rounded bg-red-500/20 border border-red-500/30 text-red-300 text-xs font-bold">
+                {t('common.update.requiredUpdate')}
+              </span>
+            )}
             {updateInfo?.releaseDate && (
               <span className="text-xs text-blue-200/50">
                 Released: {new Date(updateInfo.releaseDate).toLocaleDateString()}
@@ -206,14 +231,16 @@ export const UpdateDialog = memo(function UpdateDialog({
         </div>
 
         <div className="flex justify-end gap-3 pt-4 border-t border-blue-400/20">
-          <button
-            onClick={onSnooze}
-            disabled={isProcessing}
-            className="px-5 py-2.5 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300 flex items-center gap-2"
-          >
-            <Clock className="h-4 w-4" />
-            <span>{t('common.update.remindTomorrow')}</span>
-          </button>
+          {!isRequired && (
+            <button
+              onClick={onSnooze}
+              disabled={isProcessing}
+              className="px-5 py-2.5 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300 flex items-center gap-2"
+            >
+              <Clock className="h-4 w-4" />
+              <span>{t('common.update.remindTomorrow')}</span>
+            </button>
+          )}
           <button
             onClick={handleDownload}
             disabled={isProcessing}
@@ -234,7 +261,7 @@ export const UpdateDialog = memo(function UpdateDialog({
   return (
     <Dialog
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={isRequired ? () => {} : onClose}
       title={
         isDownloaded
           ? t('common.update.updateReady')
@@ -243,7 +270,7 @@ export const UpdateDialog = memo(function UpdateDialog({
             : t('common.update.updateAvailableTitle')
       }
       maxWidth="md"
-      showCloseButton={!isDownloading} // Prevent accidental closing during critical phases if desired, or handle it
+      showCloseButton={!isDownloading && !isRequired}
     >
       {renderContent()}
     </Dialog>
@@ -293,9 +320,17 @@ export const UpdateDialogContainer = memo(function UpdateDialogContainer({
       .sort((a, b) => priorityMap[b.type] - priorityMap[a.type])[0];
   }, [notifications]);
 
+  const isRequired = activeNotification?.updateInfo?.isRequired ?? false;
+
   useEffect(() => {
     if (!activeNotification) {
       setIsOpen(false);
+      return;
+    }
+
+    // Required updates always force the dialog open, skip snooze
+    if (isRequired) {
+      setIsOpen(true);
       return;
     }
 
@@ -315,15 +350,17 @@ export const UpdateDialogContainer = memo(function UpdateDialogContainer({
     // But usually auto-download happens after user approval in some apps.
     // Here, downloadUpdate is manual. So if it's downloading/downloaded, user initiated it, so show dialog.
     setIsOpen(true);
-  }, [activeNotification, snoozedUntil]);
+  }, [activeNotification, snoozedUntil, isRequired]);
 
   const handleClose = () => {
+    if (isRequired) return; // Required updates cannot be dismissed
     setIsOpen(false);
     // We don't remove notification here, just hide dialog.
     // Notification state remains in useAutoUpdater hook.
   };
 
   const handleSnooze = () => {
+    if (isRequired) return; // Required updates cannot be snoozed
     const tomorrow = Date.now() + 24 * 60 * 60 * 1000;
     localStorage.setItem(SNOOZE_KEY, tomorrow.toString());
     setSnoozedUntil(tomorrow);
@@ -344,6 +381,7 @@ export const UpdateDialogContainer = memo(function UpdateDialogContainer({
       isDownloading={activeNotification.type === 'downloading'}
       isDownloaded={activeNotification.type === 'downloaded'}
       error={activeNotification.error}
+      isRequired={isRequired}
     />
   );
 });

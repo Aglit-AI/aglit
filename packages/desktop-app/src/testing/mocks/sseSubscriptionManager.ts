@@ -26,7 +26,10 @@ class MockSseSubscriptionManager {
     return this.sessions.get(sessionId);
   }
 
-  markSessionStoppedLocally(sessionId: string): void {
+  markSessionStoppedLocally(
+    sessionId: string,
+    _options?: { suppressEnded?: boolean }
+  ): void {
     const session = this.sessions.get(sessionId);
     if (session) {
       session.status = 'stopped';
@@ -73,4 +76,3 @@ class MockSseSubscriptionManager {
 }
 
 export const sseSubscriptionManager = new MockSseSubscriptionManager();
-

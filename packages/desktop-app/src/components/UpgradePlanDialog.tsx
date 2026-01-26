@@ -46,10 +46,10 @@ interface PlanOption {
 const planOptions: PlanOption[] = [
   {
     id: 'Free',
-    name: 'Free Plan',
+    name: 'Free Trial',
     tier: 'free',
     price: '$0/month',
-    description: 'Basic features for quick trials',
+    description: 'Free 1 month trial to test out features',
     features: ['Desktop app access'],
     icon: <Star className="h-6 w-6" />,
     gradient: 'from-gray-400 to-gray-500',
@@ -91,7 +91,8 @@ const planOptions: PlanOption[] = [
     features: [
       'Full rights to resell, license, or embed agents or chats into commercial offerings',
       'Self hosting and on premise management',
-      '3 starter agents created for you per year'
+      '3 starter agents created for you per year',
+      'Configurable MDM policies',
     ],
     icon: <Building className="h-6 w-6" />,
     gradient: 'from-amber-400 to-orange-500',
@@ -589,7 +590,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
                       className="w-full mt-auto px-6 py-3 bg-slate-800/50 text-blue-100/50 border-2 border-blue-400/20 rounded-lg font-medium cursor-not-allowed flex items-center justify-center gap-2"
                       disabled
                     >
-                      {plan.id === 'Free' ? 'Free Plan' : 'Not Available'}
+                      {plan.id === 'Free' ? 'Free Trial' : 'Not Available'}
                     </button>
                   )}
                 </div>

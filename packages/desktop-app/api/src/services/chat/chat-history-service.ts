@@ -2156,6 +2156,42 @@ export async function updateSessionProfiles(
   }
 }
 
+/**
+ * Update the title of a session on disk (standalone, no class dependency).
+ * Used by agent-management-service when a tool sets x_aglit_ai_set_chat_title.
+ */
+export async function updateSessionTitle(
+  sessionPath: string,
+  title: string
+): Promise<string | null> {
+  if (!sessionPath || !title) return null;
+  const trimmedTitle = stripPastedTags(title).trim();
+  if (!trimmedTitle) return null;
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch {
+      config = {};
+    }
+
+    const now = new Date().toISOString();
+    config.title = trimmedTitle;
+    config.updatedAt = now;
+    if (!config.createdAt) config.createdAt = now;
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    return trimmedTitle;
+  } catch (error) {
+    console.warn('[SessionConfig] Failed to update session title:', error);
+    return null;
+  }
+}
+
 export interface SessionProviderSettingsPayload {
   chatProvider?: ProviderModelSettings['chatProvider'] | null;
   chatModel?: string | null;

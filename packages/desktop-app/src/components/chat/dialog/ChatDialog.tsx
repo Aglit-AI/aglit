@@ -314,12 +314,13 @@ const collectFollowUpSuggestions = (
     normalizedId = normalizeToolIdentifier(execution.toolName);
   }
 
-  // Accept suggestions from finalize tool OR avatar speak action
-  // Support both legacy p1_system_finalize_message and consolidated p1_system with action: finalize
+  // Accept suggestions from respond_to_user/finalize tool OR avatar speak action
+  // Support both legacy p1_system_finalize_message and consolidated p1_system with action: finalize/respond_to_user
   const executionAction = execution.arguments?.action;
   const isFinalize =
     normalizedId === FINALIZE_TOOL_ID ||
-    (normalizedId === 'p1_system' && executionAction === 'finalize');
+    (normalizedId === 'p1_system' &&
+      (executionAction === 'finalize' || executionAction === 'respond_to_user'));
   const isAvatarSpeak = normalizedId === 'p1_avatar' && executionAction === 'speak';
 
   if (!isFinalize && !isAvatarSpeak) {
@@ -499,6 +500,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedMessages,
     queuedPendingCount,
     queueing,
+    awaitingUserMessage,
     ensureSessionForVoice,
     updateLocalSessionContext,
   } = useChatDialogController({ ...props, providerArgs });
@@ -1192,6 +1194,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             lastActivity: Date.now(),
             isStreaming: true,
           });
+          updateLocalSessionContext(activeSessionId, {
+            awaitingUserMessage: false,
+            hiddenUntilUserMessage: false,
+          });
         }
       }
       // Send transcription to chat API (same as typing and pressing Enter)
@@ -1306,6 +1312,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             '[ChatDialog] Prewarmed session ready - awaiting user message, skipIntro:',
             pausedEvent.skipIntro
           );
+          const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId ?? null;
+          if (activeSessionId) {
+            updateLocalSessionContext(activeSessionId, {
+              awaitingUserMessage: true,
+            });
+          }
           // Disable wake word listening - user can speak immediately
           setIsWakeWordListening(false);
           // Skip intro phrase since it was already spoken during prewarm
@@ -3009,9 +3021,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     );
 
     // In voice mode, route through appropriate path for TTS
-    if (isVoiceMode && trimmedMessage && !attachmentPayload) {
-      setMessage('');
-      if (voiceServerLoopEnabled) {
+      if (isVoiceMode && trimmedMessage && !attachmentPayload) {
+        setMessage('');
+        if (voiceServerLoopEnabled) {
         // Voice server loop handles TTS via websocket - send text message through WS
         // Also update local store for UI display (same as voice transcription path)
         const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
@@ -3021,6 +3033,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             agentName: agent?.name ?? agentId,
             lastActivity: Date.now(),
             isStreaming: true,
+          });
+          updateLocalSessionContext(activeSessionId, {
+            awaitingUserMessage: false,
+            hiddenUntilUserMessage: false,
           });
         }
         await sendUserText(trimmedMessage, { source: 'voice-input' });
@@ -3044,6 +3060,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId,
     agent?.name,
     markSessionActive,
+    updateLocalSessionContext,
     attachmentSessionId,
     clearPendingAttachment,
     getPendingAttachment,
@@ -3439,7 +3456,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Also check store hasPendingApproval for redundancy
   // IMPORTANT: If there's a pending approval, show stop button even if session is "ended"
   // because the session isn't really done until the approval is resolved
-  // EXCEPTION: If the pending tool is finalize, show send button instead (user can send follow-up)
+  // EXCEPTION: If awaiting a user message (post-respond_to_user), show send button instead.
+  // Also show send when the pending tool is respond_to_user/finalize so follow-ups are easy.
   const hasPendingApproval = Boolean(effectivePendingApproval) || storeHasPendingApproval;
   const isPendingFinalize = useMemo(() => {
     if (!effectivePendingApproval?.tool) return false;
@@ -3448,11 +3466,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return (
       toolName === FINALIZE_TOOL_ID ||
       toolName === 'p1_system_finalize_message' ||
-      (toolName === 'p1_system' && toolAction === 'finalize')
+      (toolName === 'p1_system' &&
+        (toolAction === 'finalize' || toolAction === 'respond_to_user'))
     );
   }, [effectivePendingApproval]);
   const stopAvailable =
-    (hasPendingApproval && !isPendingFinalize) || (!sessionEnded && (isChatActive || loading));
+    !awaitingUserMessage &&
+    ((hasPendingApproval && !isPendingFinalize) || (!sessionEnded && (isChatActive || loading)));
 
   // Log sidebar visibility changes
   useEffect(() => {

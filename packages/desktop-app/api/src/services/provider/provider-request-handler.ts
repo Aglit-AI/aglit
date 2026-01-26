@@ -44,6 +44,7 @@ import {
   emitEventToSession,
   getActiveProviderInvocations,
   ProviderInvocationHandle,
+  resumePausedSession,
   registerProviderInvocation,
   setSessionHiddenUntilUserMessage,
   setSessionAutoApproveTools,
@@ -1036,6 +1037,39 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
+      if (sessionId && query) {
+        const trimmedQuery = String(query).trim();
+        if (trimmedQuery) {
+          const resumeResult = resumePausedSession(sessionId, trimmedQuery);
+          if (resumeResult.resumed) {
+            if (resumeResult.usedStdin) {
+              if (!suppressUserMessageLog) {
+                try {
+                  const chatHistoryService = container.resolve(ChatHistoryService);
+                  await chatHistoryService.logUserMessage(sessionId, agentId, {
+                    content: trimmedQuery,
+                    timestamp: new Date(),
+                    metadata: {
+                      source: 'resume_user_message',
+                    },
+                  });
+                } catch (logError) {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to log resumed user message:',
+                    logError
+                  );
+                }
+              }
+            } else {
+              await queueFollowUpMessage(sessionId, trimmedQuery, 'resume_user_message');
+            }
+
+            await handleReconnection({ req, res, sessionId, agentId });
+            return;
+          }
+        }
+      }
+
       // Log streamId if provided (used for process tracking and cancellation)
       if (streamId) {
         verboseLog('📡 [ProviderInvocationRouter] Stream ID for process tracking:', streamId);
@@ -1051,7 +1085,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const actualSessionId = sessionId || crypto.randomUUID();
 
       // Guard: Prevent duplicate providers if session already active (e.g., CF worker retry)
-      if (sessionId) {
+      if (sessionId && !isRecoverySession) {
         const existing = getActiveProviderInvocations().find(
           i => i.sessionId === sessionId && i.status === 'active'
         );
@@ -1461,15 +1495,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // PREWARM: Use minimal system prompt for fast greeting
         const userName = userInfo?.firstName || 'there';
         systemPromptForSession = `You are ${agentConfig?.name || 'Lucas'}, an AI assistant.
-Your task is simple: in the FIRST TURN ONLY, immediately call p1_system with action: "finalize".
+Your task is simple: in the FIRST TURN ONLY, immediately call p1_system with action: "respond_to_user" (alias finalize).
 Set finalMessage to the greeting provided in the prompt (this will be spoken automatically by the client).
 Use \${knowledge:firstName || '${userName}'} for the user's name in the greeting.
-Include any provided followUpSuggestions in the finalize call.
-Do not do any other work before that finalize call. Do not call other tools before it.
-After the finalize tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the new user message and continue normally using the available tools.
+Include any provided followUpSuggestions in the respond_to_user call.
+Do not do any other work before that respond_to_user call. Do not call other tools before it.
+After the respond_to_user tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the new user message and continue normally using the available tools.
 If the tool output includes openApps or recommendedCustomTools, treat them as the latest context and use them to tailor your response and suggestions (prefer them over any earlier context).
-Example finalize call:
-{"action":"finalize","finalMessage":"<greeting>","followUpSuggestions":["..."]}`;
+Example respond_to_user call:
+{"action":"respond_to_user","finalMessage":"<greeting>","followUpSuggestions":["..."]}`;
         verboseLog('🚀 [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {
         systemPromptForSession = agentConfig
@@ -2054,7 +2088,7 @@ Example finalize call:
       const existingForSession = existingInvocations.find(
         inv => inv.sessionId === actualSessionId && inv.status === 'active'
       );
-      if (existingForSession) {
+      if (existingForSession && !isRecoverySession) {
         console.warn(
           `⚠️ [ProviderInvocationRouter] Skipping duplicate invocation for session ${actualSessionId} - already active`
         );
@@ -2247,6 +2281,7 @@ Example finalize call:
               sessionId: actualSessionId,
               writeEvent: safeWrite,
               terminate: terminateChild,
+              stdinWrite: invocationHandle.write,
               pid: invocationHandle.pid,
               lastActivity: Date.now(),
               agentName: agentConfig?.name,
@@ -2656,7 +2691,7 @@ Example finalize call:
                 }
               }
 
-              // NOTE: We no longer emit session_stop here. The p1_system_finalize_message tool
+              // NOTE: We no longer emit session_stop here. The p1_system respond_to_user tool
               // is responsible for properly ending sessions with session_finalized event.
               // If the provider exits without calling finalize, the ChatOrchestratorService
               // will restart it to steer it toward proper finalization (up to 3 attempts).

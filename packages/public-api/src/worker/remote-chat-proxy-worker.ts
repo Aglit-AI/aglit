@@ -2308,8 +2308,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const remoteSessionFromCookie =
       parseCookieValue(wsCookieHeader, 'aglit_remote_session') ??
       parseCookieValue(wsCookieHeader, 'aglit_remote_session_token');
-    // Prefer query param, fallback to cookie
-    const remoteSessionToken = remoteSessionFromQuery || remoteSessionFromCookie;
+    // Prefer cookie (authoritative), fallback to query param
+    const remoteSessionToken = remoteSessionFromCookie || remoteSessionFromQuery;
     if (remoteSessionToken && !wsHeaders.has('x-aglit-remote-session')) {
       wsHeaders.set('x-aglit-remote-session', remoteSessionToken);
     }
@@ -2322,7 +2322,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     console.log(
       '[RemoteChatProxy]   hasRemoteSession:',
       !!remoteSessionToken,
-      remoteSessionFromQuery ? '(query)' : remoteSessionFromCookie ? '(cookie)' : '(none)'
+      remoteSessionFromCookie ? '(cookie)' : remoteSessionFromQuery ? '(query)' : '(none)'
     );
     console.log(
       '[RemoteChatProxy]   Headers being sent:',
@@ -2343,8 +2343,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
       // Native WebSocket doesn't support custom headers, so pass auth via query params
       const wsTarget = new URL(targetUrl.replace(/^http/, 'ws'));
-      // Add remote session token if we have it (for desktop to validate)
-      if (remoteSessionToken && !wsTarget.searchParams.has('remoteSession')) {
+      // Add/override remote session token if we have it (cookie should win over stale query params)
+      if (remoteSessionToken) {
         wsTarget.searchParams.set('remoteSession', remoteSessionToken);
       }
       // Add user email for logging/validation
@@ -2359,23 +2359,79 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const pair = new WebSocketPair();
         const [client, server] = Object.values(pair);
 
-        // Accept the server side to enable message handling
-        server.accept();
+      // Accept the server side to enable message handling
+      server.accept();
+      server.binaryType = 'arraybuffer';
 
-        // Connect to the upstream desktop server using native WebSocket
-        const upstream = new WebSocket(wsTargetUrl);
+      // Connect to the upstream desktop server using native WebSocket
+      const upstream = new WebSocket(wsTargetUrl);
+      upstream.binaryType = 'arraybuffer';
 
-        upstream.addEventListener('open', () => {
-          console.log('[RemoteChatProxy] ✅ Local dev WebSocket connected to upstream');
-        });
-
-        upstream.addEventListener('message', event => {
-          try {
-            server.send(event.data);
-          } catch (e) {
-            console.error('[RemoteChatProxy] Error forwarding from upstream:', e);
+      const tryDecodeJsonPayload = (bytes: Uint8Array): string | null => {
+        if (bytes.length === 0 || bytes.length > 8192) {
+          return null;
+        }
+        if (bytes[0] !== 0x7b) {
+          return null;
+        }
+        try {
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+          if (!text.startsWith('{')) {
+            return null;
           }
-        });
+          const parsed = JSON.parse(text) as { type?: unknown };
+          if (parsed && typeof parsed === 'object' && typeof parsed.type === 'string') {
+            return text;
+          }
+        } catch {
+          return null;
+        }
+        return null;
+      };
+
+      const normalizeWsPayload = async (
+        data: unknown
+      ): Promise<string | ArrayBuffer | ArrayBufferView | null> => {
+        if (typeof data === 'string') {
+          return data;
+        }
+        if (data instanceof ArrayBuffer) {
+          const decoded = tryDecodeJsonPayload(new Uint8Array(data));
+          return decoded ?? data;
+        }
+        if (ArrayBuffer.isView(data)) {
+          const view = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          const decoded = tryDecodeJsonPayload(view);
+          return decoded ?? data;
+        }
+        if (
+          data &&
+          typeof (data as { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer === 'function'
+        ) {
+          const buffer = await (data as { arrayBuffer: () => Promise<ArrayBuffer> }).arrayBuffer();
+          const decoded = tryDecodeJsonPayload(new Uint8Array(buffer));
+          return decoded ?? buffer;
+        }
+        return null;
+      };
+
+      upstream.addEventListener('open', () => {
+        console.log('[RemoteChatProxy] ✅ Local dev WebSocket connected to upstream');
+      });
+
+      upstream.addEventListener('message', event => {
+        try {
+          void normalizeWsPayload(event.data).then(payload => {
+            if (payload !== null) {
+              server.send(payload);
+            } else {
+              console.warn('[RemoteChatProxy] Dropped upstream WS payload (unknown type)');
+            }
+          });
+        } catch (e) {
+          console.error('[RemoteChatProxy] Error forwarding from upstream:', e);
+        }
+      });
 
         upstream.addEventListener('close', event => {
           console.log('[RemoteChatProxy] Upstream WebSocket closed:', event.code, event.reason);
@@ -2395,15 +2451,19 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           }
         });
 
-        server.addEventListener('message', event => {
-          try {
-            if (upstream.readyState === WebSocket.OPEN) {
-              upstream.send(event.data);
+      server.addEventListener('message', event => {
+        try {
+          void normalizeWsPayload(event.data).then(payload => {
+            if (payload !== null && upstream.readyState === WebSocket.OPEN) {
+              upstream.send(payload);
+            } else if (payload === null) {
+              console.warn('[RemoteChatProxy] Dropped client WS payload (unknown type)');
             }
-          } catch (e) {
-            console.error('[RemoteChatProxy] Error forwarding to upstream:', e);
-          }
-        });
+          });
+        } catch (e) {
+          console.error('[RemoteChatProxy] Error forwarding to upstream:', e);
+        }
+      });
 
         server.addEventListener('close', event => {
           console.log('[RemoteChatProxy] Client WebSocket closed:', event.code, event.reason);

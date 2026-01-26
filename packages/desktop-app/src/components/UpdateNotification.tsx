@@ -9,6 +9,7 @@ export interface UpdateInfo {
   releaseNotes?: string;
   releaseName?: string;
   releaseDate?: string;
+  isRequired?: boolean;
 }
 
 export interface UpdateProgress {

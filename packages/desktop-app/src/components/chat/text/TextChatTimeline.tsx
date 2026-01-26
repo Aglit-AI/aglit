@@ -91,6 +91,91 @@ const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boo
   return { text, stripped: false };
 };
 
+const toTimestampValue = (value: Date | string | number | undefined): number | null => {
+  if (!value) {
+    return null;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'string') {
+    const parsed = new Date(value);
+    const ms = parsed.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+};
+
+const parseToolTimestampFromFileName = (fileName: string | null | undefined): number | null => {
+  if (!fileName) {
+    return null;
+  }
+  const baseName = fileName.split('/').pop() ?? fileName;
+  const stamp = baseName.split('_')[0];
+  if (!stamp || !stamp.includes('T')) {
+    return null;
+  }
+  const [datePart, timePartWithZone] = stamp.split('T');
+  if (!datePart || !timePartWithZone) {
+    return null;
+  }
+  const timePart = timePartWithZone.replace(/Z$/i, '');
+  const bits = timePart.split('-');
+  if (bits.length < 3) {
+    return null;
+  }
+  const [hours, minutes, seconds, millis] = bits;
+  if (!hours || !minutes || !seconds) {
+    return null;
+  }
+  const iso =
+    millis && millis.trim().length > 0
+      ? `${datePart}T${hours}:${minutes}:${seconds}.${millis}Z`
+      : `${datePart}T${hours}:${minutes}:${seconds}Z`;
+  const parsed = new Date(iso);
+  const ms = parsed.getTime();
+  return Number.isFinite(ms) ? ms : null;
+};
+
+const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): number => {
+  if (!tool) {
+    return 0;
+  }
+  const meta = (tool.metadata ?? {}) as Record<string, unknown>;
+  const candidate =
+    meta.startedAt ??
+    meta.startTime ??
+    meta.requestedAt ??
+    meta.createdAt ??
+    (tool as Record<string, unknown>).startedAt;
+  const candidateMs = toTimestampValue(candidate as Date | string | number | undefined);
+  const fileNameMs = parseToolTimestampFromFileName(
+    typeof meta.toolUseFileName === 'string'
+      ? meta.toolUseFileName
+      : typeof meta.toolUseFilePath === 'string'
+        ? meta.toolUseFilePath
+        : undefined
+  );
+  const completedMs = toTimestampValue(tool.timestamp);
+  const startMs =
+    typeof candidateMs === 'number'
+      ? candidateMs
+      : typeof fileNameMs === 'number'
+        ? fileNameMs
+        : null;
+  if (typeof startMs === 'number' && typeof completedMs === 'number') {
+    return Math.min(startMs, completedMs);
+  }
+  if (typeof startMs === 'number') {
+    return startMs;
+  }
+  return typeof completedMs === 'number' ? completedMs : 0;
+};
+
 // ==================== Timeline Building ====================
 
 /**
@@ -113,18 +198,8 @@ export function buildTimelineItems(
     !includeHiddenMessages &&
     session.sessionContext?.hiddenUntilUserMessage === true &&
     !hasVisibleUserMessage;
-  const resolveToolTimestamp = (tool: ToolExecutionRecord): number => {
-    const value = tool?.timestamp;
-    if (value instanceof Date) {
-      return value.getTime();
-    }
-    if (typeof value === 'string' || typeof value === 'number') {
-      const parsed = new Date(value);
-      const ms = parsed.getTime();
-      return Number.isFinite(ms) ? ms : 0;
-    }
-    return 0;
-  };
+  const resolveToolTimestamp = (tool: ToolExecutionRecord): number =>
+    resolveToolTimelineTimestamp(tool);
   const resolveContentText = (content: unknown): string => {
     if (typeof content === 'string') {
       return content;
@@ -186,7 +261,10 @@ export function buildTimelineItems(
   const shouldSkipReason = (tool: ToolExecutionRecord, reason: string): boolean => {
     const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
     const action = resolveToolAction(tool).toLowerCase();
-    if (normalizedToolId === 'p1_system' && action === 'finalize') {
+    if (
+      normalizedToolId === 'p1_system' &&
+      (action === 'finalize' || action === 'respond_to_user')
+    ) {
       return true;
     }
     return reason.trim().toLowerCase() === 'wrapping up';
@@ -369,17 +447,52 @@ export function buildTimelineItems(
   const hasAssistantMessage = items.some(
     item => item.type === 'message' && item.data?.role === 'assistant'
   );
-  if (!hasAssistantMessage && session.toolExecutions?.length && !hidePrewarmAssistant) {
-    const visibleTools = includeHiddenMessages
+  const visibleTools = session.toolExecutions?.length
+    ? includeHiddenMessages
       ? session.toolExecutions
-      : session.toolExecutions.filter(tool => !tool.hiddenFromConversation);
-    const fallbackThought = resolveFallbackToolThought(visibleTools);
+      : session.toolExecutions.filter(tool => !tool.hiddenFromConversation)
+    : [];
+  const lastUserTimestamp =
+    items.reduce<number | null>((latest, item) => {
+      if (item.type !== 'message' || item.data?.role !== 'user') {
+        return latest;
+      }
+      const ms = item.timestamp.getTime();
+      return latest === null || ms > latest ? ms : latest;
+    }, null) ?? null;
+  const lastAssistantTimestamp =
+    items.reduce<number | null>((latest, item) => {
+      if (item.type !== 'message' || item.data?.role !== 'assistant') {
+        return latest;
+      }
+      const ms = item.timestamp.getTime();
+      return latest === null || ms > latest ? ms : latest;
+    }, null) ?? null;
+  const toolsAfterLastUser =
+    lastUserTimestamp !== null
+      ? visibleTools.filter(tool => resolveToolTimestamp(tool) > lastUserTimestamp)
+      : visibleTools;
+  const needsFollowUpAssistant =
+    visibleTools.length > 0 &&
+    !hidePrewarmAssistant &&
+    lastUserTimestamp !== null &&
+    (lastAssistantTimestamp === null || lastAssistantTimestamp < lastUserTimestamp) &&
+    toolsAfterLastUser.length > 0;
+  if (needsFollowUpAssistant || (!hasAssistantMessage && visibleTools.length > 0)) {
+    const fallbackTools = needsFollowUpAssistant ? toolsAfterLastUser : visibleTools;
+    const fallbackThought = resolveFallbackToolThought(fallbackTools);
     if (fallbackThought) {
-      const primaryTool = visibleTools[0];
-      const toolTimestamp = primaryTool ? resolveToolTimestamp(primaryTool) : 0;
-      const messageTimestamp = toolTimestamp
-        ? new Date(toolTimestamp)
-        : new Date(session.lastActivity);
+      const maxToolTimestamp = fallbackTools.reduce((latest, tool) => {
+        const toolTime = resolveToolTimestamp(tool);
+        return toolTime > latest ? toolTime : latest;
+      }, 0);
+      const baseTimestamp =
+        maxToolTimestamp > 0 ? maxToolTimestamp : new Date(session.lastActivity).getTime();
+      const anchorTimestamp =
+        lastUserTimestamp !== null
+          ? Math.max(baseTimestamp, lastUserTimestamp + 1)
+          : baseTimestamp;
+      const messageTimestamp = new Date(anchorTimestamp);
       items.push({
         type: 'message',
         timestamp: messageTimestamp,
@@ -394,10 +507,24 @@ export function buildTimelineItems(
     }
   }
 
-  // Sort by timestamp
-  items.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+  const resolveItemTimestamp = (item: TextChatTimelineItem): number => {
+    const ms = item.timestamp instanceof Date ? item.timestamp.getTime() : 0;
+    return Number.isFinite(ms) ? ms : 0;
+  };
 
-  return items;
+  // Sort by timestamp, then preserve insertion order for ties.
+  const orderedItems = items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const timeDiff = resolveItemTimestamp(a.item) - resolveItemTimestamp(b.item);
+      if (timeDiff !== 0) {
+        return timeDiff;
+      }
+      return a.index - b.index;
+    })
+    .map(entry => entry.item);
+
+  return orderedItems;
 }
 
 export interface TextChatTimelineItem {
@@ -568,40 +695,8 @@ export const areAssistantChainsEqual = (
   return true;
 };
 
-const toTimestampValue = (value: Date | string | number | undefined): number | null => {
-  if (!value) {
-    return null;
-  }
-  if (value instanceof Date) {
-    const ms = value.getTime();
-    return Number.isFinite(ms) ? ms : null;
-  }
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null;
-  }
-  if (typeof value === 'string') {
-    const parsed = new Date(value);
-    const ms = parsed.getTime();
-    return Number.isFinite(ms) ? ms : null;
-  }
-  return null;
-};
-
-const normalizeToolTimestamp = (tool: ToolExecutionRecord | undefined): number => {
-  if (!tool) {
-    return 0;
-  }
-  const { timestamp } = tool;
-  if (timestamp instanceof Date) {
-    return timestamp.getTime();
-  }
-  if (typeof timestamp === 'string' || typeof timestamp === 'number') {
-    const parsed = new Date(timestamp);
-    const value = parsed.getTime();
-    return Number.isFinite(value) ? value : 0;
-  }
-  return 0;
-};
+const normalizeToolTimestamp = (tool: ToolExecutionRecord | undefined): number =>
+  resolveToolTimelineTimestamp(tool);
 
 const isSameAssistantMessage = (
   candidate: AssistantChainMessage | null,
@@ -704,10 +799,10 @@ const sanitizeAssistantToolAssignments = (
         return true;
       }
       const toolTime = normalizeToolTimestamp(tool);
-      if (Number.isFinite(startTime) && Number.isFinite(toolTime) && toolTime < startTime) {
+      if (Number.isFinite(startTime) && Number.isFinite(toolTime) && toolTime <= startTime) {
         return false;
       }
-      if (Number.isFinite(endTime) && Number.isFinite(toolTime) && toolTime >= endTime) {
+      if (Number.isFinite(endTime) && Number.isFinite(toolTime) && toolTime > endTime) {
         return false;
       }
       return true;
@@ -736,12 +831,10 @@ const sanitizeAssistantToolAssignments = (
     const effectiveAggregatedTools =
       aggregatedTools.length > 0 ? aggregatedTools : toolExecutions || [];
 
-    groupEntries.forEach((entry, entryIndex) => {
-      const nextEntry = assistantEntries[entry.assistantIndex + 1];
-      // For the first entry in a group, use -Infinity as startTime to include tools that precede it
-      const isFirstInGroup = entryIndex === 0;
-      const startTime = isFirstInGroup ? Number.NEGATIVE_INFINITY : entry.timestamp;
-      const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
+    groupEntries.forEach(entry => {
+      const previousEntry = assistantEntries[entry.assistantIndex - 1];
+      const startTime = previousEntry ? previousEntry.timestamp : Number.NEGATIVE_INFINITY;
+      const endTime = entry.timestamp;
       const sourceTools = entry.rawTools.length > 0 ? entry.rawTools : effectiveAggregatedTools;
 
       if (!sourceTools.length) {

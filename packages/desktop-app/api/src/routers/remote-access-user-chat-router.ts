@@ -1078,6 +1078,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             authenticated: true,
             requiresTwoFactor: false,
             sessionId: session.sessionId,
+            sessionToken: token ?? null,
             challenge: null,
             serverEncryptionPublicKey: serverPublicKey ?? null,
             // Include the stored client public key so client can detect key mismatch

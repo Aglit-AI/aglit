@@ -1,0 +1,263 @@
+{
+  "name": "Vercel",
+  "description": "Action-based automation for Vercel - deploy websites, manage projects, and view deployments.",
+  "categories": [
+    "Web",
+    "DevOps",
+    "Deployment",
+    "Hosting",
+    "Infrastructure"
+  ],
+  "type": "script",
+  "sessionId": "web-tools",
+  "storagePath": "web-tools/custom_vercel",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "open",
+          "new_project",
+          "view_projects",
+          "view_project",
+          "view_deployments",
+          "view_domains",
+          "deploy",
+          "open_link"
+        ],
+        "description": "Action to perform on Vercel."
+      },
+      "team": {
+        "type": "string",
+        "description": "Vercel team slug for team-specific actions."
+      },
+      "projectName": {
+        "type": "string",
+        "description": "Project name for project-specific actions."
+      },
+      "projectPath": {
+        "type": "string",
+        "description": "Local directory path to deploy (deploy action). Defaults to current working directory."
+      },
+      "prod": {
+        "type": "boolean",
+        "description": "Deploy to production (deploy action). Defaults to false (preview deployment)."
+      },
+      "url": {
+        "type": "string",
+        "description": "URL to open in the browser (open_link action). Can be a Vercel deployment URL or any project link."
+      },
+      "windowId": {
+        "type": "string",
+        "description": "Reuse an existing browser window ID."
+      },
+      "browserType": {
+        "type": "string",
+        "enum": [
+          "chrome",
+          "safari",
+          "firefox",
+          "edge"
+        ],
+        "description": "Browser type override."
+      },
+      "displayNumber": {
+        "type": "number",
+        "description": "Display number to open the browser on (0 = primary)."
+      },
+      "waitMs": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 10000,
+        "description": "Wait time after navigation."
+      },
+      "returnView": {
+        "type": "boolean",
+        "description": "Include desktop view index metadata in output."
+      }
+    },
+    "required": [
+      "action"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "success": {
+        "type": "boolean"
+      },
+      "action": {
+        "type": "string"
+      },
+      "team": {
+        "type": "string"
+      },
+      "projectName": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "windowId": {
+        "type": "string"
+      },
+      "appId": {
+        "type": "string"
+      },
+      "capturePath": {
+        "type": "string"
+      },
+      "screenshotPath": {
+        "type": "string"
+      },
+      "terminalWindowId": {
+        "type": "string"
+      },
+      "deployOutput": {
+        "type": "string"
+      },
+      "deployUrl": {
+        "type": "string"
+      },
+      "exitCode": {
+        "type": "integer"
+      },
+      "view": {
+        "type": "object",
+        "properties": {
+          "indexPath": {
+            "type": "string"
+          },
+          "indexUri": {
+            "type": "string"
+          },
+          "windowId": {
+            "type": "string"
+          }
+        }
+      },
+      "error": {
+        "type": "string"
+      }
+    }
+  },
+  "entryPoint": "main.js",
+  "language": "javascript",
+  "sampleUtterances": [
+    {
+      "utterance": "open vercel",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "open vercel dashboard",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "deploy website to vercel",
+      "fixedInputs": {
+        "action": "deploy"
+      }
+    },
+    {
+      "utterance": "publish website on vercel",
+      "fixedInputs": {
+        "action": "deploy"
+      }
+    },
+    {
+      "utterance": "create new vercel project",
+      "fixedInputs": {
+        "action": "new_project"
+      }
+    },
+    {
+      "utterance": "view vercel projects",
+      "fixedInputs": {
+        "action": "view_projects"
+      }
+    },
+    {
+      "utterance": "show my vercel projects",
+      "fixedInputs": {
+        "action": "view_projects"
+      }
+    },
+    {
+      "utterance": "view vercel project {projectName}",
+      "fixedInputs": {
+        "action": "view_project"
+      }
+    },
+    {
+      "utterance": "check vercel deployments for {projectName}",
+      "fixedInputs": {
+        "action": "view_deployments"
+      }
+    },
+    {
+      "utterance": "show vercel deployments",
+      "fixedInputs": {
+        "action": "view_deployments"
+      }
+    },
+    {
+      "utterance": "view vercel domains",
+      "fixedInputs": {
+        "action": "view_domains"
+      }
+    },
+    {
+      "utterance": "manage vercel domains",
+      "fixedInputs": {
+        "action": "view_domains"
+      }
+    },
+    {
+      "utterance": "open vercel on {browserType}",
+      "fixedInputs": {
+        "action": "open"
+      }
+    },
+    {
+      "utterance": "deploy to vercel",
+      "fixedInputs": {
+        "action": "deploy"
+      }
+    },
+    {
+      "utterance": "host website on vercel",
+      "fixedInputs": {
+        "action": "deploy"
+      }
+    },
+    {
+      "utterance": "deploy to vercel production",
+      "fixedInputs": {
+        "action": "deploy"
+      }
+    },
+    {
+      "utterance": "open vercel link",
+      "fixedInputs": {
+        "action": "open_link"
+      }
+    },
+    {
+      "utterance": "open vercel deployment link",
+      "fixedInputs": {
+        "action": "open_link"
+      }
+    }
+  ],
+  "website": "vercel.com",
+  "dependencyAlias": "aglit-tool-deps:custom_vercel",
+  "dependencies": {}
+}

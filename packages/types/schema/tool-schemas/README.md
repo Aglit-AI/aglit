@@ -54,7 +54,7 @@ p1_file:
 | Consolidated Tool | Replaces | Actions |
 |------------------|----------|---------|
 | `p1_file` | p1_file_view, p1_file_write, etc. | view, write, update, delete, search, annotate |
-| `p1_system` | p1_system_speak, p1_system_wait, p1_system_finalize_message | speak, wait, finalize |
+| `p1_system` | p1_system_speak, p1_system_wait, p1_system_finalize_message | speak, wait, respond_to_user (alias finalize) |
 | `p1_tool` | p1_system_execute_tool, p1_system_list_tools, etc. | execute, list, list_names, approval |
 | `p1_agent` | p1_system_create_agent, p1_system_list_agents, etc. | create, list, get, update, delete, preview |
 | `p1_browser` | browser tools | navigate, execute_javascript, list_tabs, open_tab, etc. |

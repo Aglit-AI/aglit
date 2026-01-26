@@ -324,7 +324,7 @@ function packageInstallers({ noSign = false } = {}) {
   }
 }
 
-function generateReleaseNotes(version) {
+function generateReleaseNotes(version, { required = false } = {}) {
   log('Generating release notes...');
   let previousTag = null;
   try {
@@ -398,7 +398,11 @@ function generateReleaseNotes(version) {
       ? `https://github.com/Aglit-AI/aglit-ai/compare/${previousTag}...${commitSha}`
       : null;
 
-  let notes = `## Desktop App ${version}\n\n`;
+  let notes = '';
+  if (required) {
+    notes += '<!-- REQUIRED_UPDATE -->\n';
+  }
+  notes += `## Desktop App ${version}\n\n`;
   if (previousTag && compareLink) {
     notes += `Changes since [${previousTag}](${compareLink})\n\n`;
   }
@@ -516,6 +520,7 @@ Version Types:
 Options:
   --dry-run, -n   - Show what would happen without making changes
   --no-sign       - Skip codesign + notarization (fast local build)
+  --required      - Mark this release as a required update (blocks app until installed)
 
 Examples:
   pnpm run deploy                    # Patch version bump
@@ -523,6 +528,7 @@ Examples:
   pnpm run deploy major              # Major version bump
   pnpm run deploy --dry-run          # Test without changes
   pnpm run deploy minor --dry-run    # Test minor bump
+  pnpm run deploy --required         # Required update release
 
 This command will:
 1. Run lint and type checks (ESLint + TypeScript for frontend and API)
@@ -548,6 +554,7 @@ async function main() {
 
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const noSign = args.includes('--no-sign');
+  const isRequired = args.includes('--required');
 
   if (noSign) {
     process.env.SKIP_CODE_SIGNING = '1';
@@ -568,6 +575,9 @@ async function main() {
   log(`Version bump type: ${versionType}`);
   if (noSign) {
     log('Skipping signing & notarization (--no-sign)');
+  }
+  if (isRequired) {
+    log('Marking release as REQUIRED update');
   }
   if (isDryRun) {
     log('🧪 DRY RUN MODE - No files will be modified or pushed');
@@ -621,7 +631,7 @@ async function main() {
     // 3. Package installers (this also builds the app via pnpm run package)
     packageInstallers({ noSign });
 
-    const { notesPath } = generateReleaseNotes(newVersion);
+    const { notesPath } = generateReleaseNotes(newVersion, { required: isRequired });
 
     // 4. Create GitHub release
     createGitHubRelease(newVersion, notesPath);

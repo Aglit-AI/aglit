@@ -117,6 +117,7 @@ interface ElectronAPI {
         releaseNotes?: string;
         releaseName?: string;
         releaseDate?: string;
+        isRequired?: boolean;
       }) => void
     ) => void;
     onUpdateNotAvailable: (callback: () => void) => void;

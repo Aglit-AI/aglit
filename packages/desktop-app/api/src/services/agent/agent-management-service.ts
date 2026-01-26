@@ -25,7 +25,7 @@ import {
 } from '@aglit-ai/types';
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
-import { readSessionConfig, updateSessionProfiles } from '../chat/chat-history-service';
+import { readSessionConfig, updateSessionProfiles, updateSessionTitle } from '../chat/chat-history-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import {
   clearUserCancelledFlag,
@@ -34,6 +34,7 @@ import {
   getSessionAutoApproveTools,
   markSessionFinalized,
   setSessionPendingApproval,
+  setSessionTitle,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import { BackgroundExecutionManager } from '../core/background-execution-manager';
@@ -2437,6 +2438,7 @@ export class AgentManagementService {
     let requestSessionId: string | undefined;
     let sessionPath: string | undefined;
     let normalizedToolReason: string | null = null;
+    let requestedChatTitle: string | null = null;
     let tool: ProviderTool | null | undefined;
 
     // Extract _meta at function scope so it's accessible in catch block
@@ -2608,6 +2610,14 @@ export class AgentManagementService {
       }
 
       normalizedToolReason = this.extractToolReason(args);
+
+      // Extract chat title parameter (framework-level, stripped before tool execution)
+      if (typeof args.x_aglit_ai_set_chat_title === 'string') {
+        const rawTitle = args.x_aglit_ai_set_chat_title.trim();
+        if (rawTitle.length > 0) {
+          requestedChatTitle = rawTitle;
+        }
+      }
 
       const reasonRequirement = this.resolveToolReasonRequirement(agentConfig, tool, toolName);
       if (
@@ -3133,6 +3143,7 @@ export class AgentManagementService {
         // Strip internal flags from args before passing to the tool
         const cleanedArgs = { ...args };
         delete cleanedArgs.__userInitiated;
+        delete cleanedArgs.x_aglit_ai_set_chat_title;
         const executionPromise = toolsProviderService.executeTool(
           toolName, // Use toolName which is the full tool ID
           cleanedArgs,
@@ -3166,6 +3177,20 @@ export class AgentManagementService {
         this.unregisterActiveToolExecution(requestSessionId, toolExecutionId);
       }
       verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
+
+      // Apply chat title if requested via x_aglit_ai_set_chat_title
+      if (requestedChatTitle && sessionPath && requestSessionId) {
+        void updateSessionTitle(sessionPath, requestedChatTitle).then(appliedTitle => {
+          if (appliedTitle) {
+            setSessionTitle(requestSessionId!, appliedTitle);
+            emitEventToSession(requestSessionId!, {
+              type: 'session_title_updated',
+              title: appliedTitle,
+              timestamp: new Date().toISOString(),
+            });
+          }
+        });
+      }
 
       // Track finalization tool calls for auto-continue logic
       if (requestSessionId && isFinalizationTool(toolName)) {
@@ -4506,7 +4531,7 @@ export class AgentManagementService {
    * @param agentId - Agent identifier
    * @param agentName - Agent display name
    * @param sessionId - Session identifier
-   * @param finalMessage - The final message from finalize_message tool (notification body)
+   * @param finalMessage - The final message from respond_to_user (alias finalize) tool (notification body)
    * @param initialUserMessage - The first user message in the session (for notification title)
    * @param followUpSuggestions - Optional array of follow-up suggestions from finalize
    * @param imageUrl - Optional URL to an image to display in the notification (visual proof)
@@ -5727,8 +5752,8 @@ export class AgentManagementService {
     }
 
     const resumeMessage =
-      `The previous run ended before calling p1_system_finalize_message${reason ? ` (${reason})` : ''}. ` +
-      'Please resume from your last state, complete the pending work, and call p1_system_finalize_message when finished or blocked.';
+      `The previous run ended before calling p1_system respond_to_user (alias finalize)${reason ? ` (${reason})` : ''}. ` +
+      'Please resume from your last state, complete the pending work, and call p1_system respond_to_user (alias finalize) when finished or blocked.';
 
     const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length > 0) {

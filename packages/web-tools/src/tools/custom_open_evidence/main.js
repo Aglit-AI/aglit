@@ -1,0 +1,165 @@
+#!/usr/bin/env -S npx ts-node
+import { resolveToolInput } from './shared/args.js';
+import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
+const BASE_URL = 'https://www.openevidence.com';
+const DEFAULT_WAIT_MS = 2000;
+const parseString = (value) => {
+    if (typeof value !== 'string')
+        return undefined;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : undefined;
+};
+const parseNumber = (value) => {
+    if (typeof value !== 'number' || !Number.isFinite(value))
+        return undefined;
+    return value;
+};
+const parseBoolean = (value) => {
+    if (typeof value !== 'boolean')
+        return undefined;
+    return value;
+};
+const normalizeInput = (raw) => {
+    const action = (parseString(raw.action) || 'open');
+    const allowed = ['open', 'search'];
+    if (!allowed.includes(action)) {
+        throw new Error(`Unsupported action "${action}".`);
+    }
+    const waitMs = parseNumber(raw.waitMs);
+    return {
+        action,
+        query: parseString(raw.query),
+        windowId: parseString(raw.windowId),
+        browserType: parseString(raw.browserType),
+        displayNumber: parseNumber(raw.displayNumber),
+        waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
+        returnView: parseBoolean(raw.returnView) ?? false,
+    };
+};
+const navigateTo = async (url, input, reason) => {
+    const navResponse = await runTool({
+        toolName: 'p1_browser',
+        args: {
+            action: 'navigate',
+            url,
+            ...(input.windowId ? { windowId: input.windowId } : {}),
+            ...(input.browserType ? { browserType: input.browserType } : {}),
+            ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+        },
+        reason,
+    });
+    const navResult = unwrapToolResult(navResponse) || {};
+    const windowId = navResult.windowId || input.windowId;
+    if (!windowId) {
+        throw new Error('Browser windowId missing after navigation.');
+    }
+    return {
+        windowId,
+        appId: navResult.appId,
+        url: navResult.url || url,
+        title: navResult.title,
+        capturePath: navResult.capturePath,
+        screenshotPath: navResult.screenshotPath,
+    };
+};
+const executeJs = async (windowId, code, reason) => {
+    const response = await runTool({
+        toolName: 'p1_browser',
+        args: {
+            action: 'execute_javascript',
+            windowId,
+            code,
+        },
+        reason,
+    });
+    return unwrapToolResult(response);
+};
+const captureView = async (appId, reason) => {
+    if (!appId)
+        return {};
+    const response = await runTool({
+        toolName: 'p1_desktop',
+        args: { action: 'view', appId },
+        reason,
+    });
+    const viewResult = unwrapToolResult(response) || {};
+    const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
+    const vision = window?.vision || viewResult.vision || null;
+    return {
+        indexPath: vision?.indexPath,
+        indexUri: vision?.indexUri,
+        windowId: window?.windowId || viewResult.windowId,
+    };
+};
+const submitSearch = async (windowId, query) => {
+    // Open Evidence is a SPA with a query bar on the homepage.
+    // Find the textarea/input, set its value, and submit.
+    const js = `
+    (function() {
+      // Try textarea first (Open Evidence uses a textarea for the query bar)
+      var el = document.querySelector('textarea[placeholder]')
+            || document.querySelector('input[type="text"]')
+            || document.querySelector('textarea');
+      if (!el) return JSON.stringify({ ok: false, error: 'No input found' });
+      // Focus and set value via native input setter to trigger React state
+      el.focus();
+      var nativeSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype, 'value'
+      ) || Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype, 'value'
+      );
+      if (nativeSetter && nativeSetter.set) {
+        nativeSetter.set.call(el, ${JSON.stringify(query)});
+      } else {
+        el.value = ${JSON.stringify(query)};
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      // Submit via Enter key
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+      return JSON.stringify({ ok: true });
+    })();
+  `;
+    await executeJs(windowId, js, 'Submit search query on Open Evidence');
+};
+const run = async () => {
+    const rawInput = resolveToolInput();
+    const input = normalizeInput(rawInput);
+    // Always navigate to the homepage first
+    const nav = await navigateTo(BASE_URL, input, 'Open Open Evidence');
+    if (input.action === 'search') {
+        if (!input.query) {
+            throw new Error('query is required for search action.');
+        }
+        // Wait for page to load before interacting
+        await sleep(1500);
+        await submitSearch(nav.windowId, input.query);
+    }
+    if (input.waitMs) {
+        await sleep(input.waitMs);
+    }
+    const view = input.returnView ? await captureView(nav.appId, 'Capture Open Evidence view') : undefined;
+    const output = {
+        success: true,
+        action: input.action,
+        query: input.query,
+        url: nav.url,
+        title: nav.title,
+        windowId: nav.windowId,
+        appId: nav.appId,
+        capturePath: nav.capturePath,
+        screenshotPath: nav.screenshotPath,
+        view,
+    };
+    console.log(JSON.stringify(output, null, 2));
+};
+run().catch(error => {
+    console.error('[custom_open_evidence] Failed:', error);
+    const output = {
+        success: false,
+        action: 'open',
+        error: error instanceof Error ? error.message : String(error),
+    };
+    console.log(JSON.stringify(output, null, 2));
+    process.exitCode = 1;
+});

@@ -16,6 +16,7 @@ export interface UpdateInfo {
   releaseNotes?: string;
   releaseName?: string;
   releaseDate?: string;
+  isRequired?: boolean;
 }
 
 export interface UpdateProgress {
@@ -153,12 +154,17 @@ export class AutoUpdaterService extends EventEmitter {
       this.isChecking = false;
       this.availableVersion = info.version;
       this.updateDownloaded = false;
+      const isRequired = this.isRequiredUpdate(info.releaseNotes);
+      if (isRequired) {
+        console.log('🔴 This is a REQUIRED update');
+      }
       this.emit('update-available', info);
       this.sendToRenderer('update-available', {
         version: info.version,
         releaseNotes: info.releaseNotes,
         releaseName: info.releaseName,
         releaseDate: info.releaseDate,
+        isRequired,
       });
     });
 
@@ -584,6 +590,17 @@ export class AutoUpdaterService extends EventEmitter {
       console.warn('⚠️ Failed to write dev auto-update config file:', error);
       return null;
     }
+  }
+
+  private isRequiredUpdate(releaseNotes?: string | Array<{ note: string | null }> | null): boolean {
+    if (!releaseNotes) return false;
+    // electron-updater may return releaseNotes as a string or as an array of ReleaseNoteInfo
+    const text = typeof releaseNotes === 'string'
+      ? releaseNotes
+      : Array.isArray(releaseNotes)
+        ? releaseNotes.map(n => n?.note ?? '').join('\n')
+        : '';
+    return text.includes('<!-- REQUIRED_UPDATE -->');
   }
 
   private shouldAutoInstallAfterDownload(_runningInDev: boolean): boolean {

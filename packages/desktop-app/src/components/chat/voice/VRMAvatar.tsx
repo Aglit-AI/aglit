@@ -786,6 +786,79 @@ export const VRMAvatar = memo(function VRMAvatar({
     });
   }, []);
 
+  // Add glasses to the VRM avatar
+  const addGlasses = useCallback((vrm: VRM) => {
+    // Remove existing glasses
+    const existing = vrm.scene.getObjectByName('glasses-group');
+    if (existing) existing.parent?.remove(existing);
+
+    // Get head bone world position for placement
+    const headBone = vrm.humanoid?.getNormalizedBoneNode('head' as VRMHumanBoneName);
+    if (!headBone) {
+      console.warn('[VRMAvatar] No head bone found for glasses');
+      return;
+    }
+
+    const headPos = new THREE.Vector3();
+    headBone.getWorldPosition(headPos);
+    console.log('[VRMAvatar] Head world position:', headPos.x.toFixed(3), headPos.y.toFixed(3), headPos.z.toFixed(3));
+
+    const material = new THREE.MeshBasicMaterial({
+      color: 0xdcdce1,
+      side: THREE.DoubleSide,
+    });
+
+    const lensRadius = 0.028;
+    const tubeRadius = 0.005;
+    const lensSpacing = 0.025;
+
+    const glassesGroup = new THREE.Group();
+    glassesGroup.name = 'glasses-group';
+
+    const leftLens = new THREE.Mesh(new THREE.TorusGeometry(lensRadius, tubeRadius, 8, 24), material);
+    leftLens.position.set(lensSpacing, 0, 0);
+    leftLens.frustumCulled = false;
+    glassesGroup.add(leftLens);
+
+    const rightLens = new THREE.Mesh(new THREE.TorusGeometry(lensRadius, tubeRadius, 8, 24), material);
+    rightLens.position.set(-lensSpacing, 0, 0);
+    rightLens.frustumCulled = false;
+    glassesGroup.add(rightLens);
+
+    const bridgeWidth = (lensSpacing - lensRadius) * 2 + 0.006;
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(bridgeWidth, tubeRadius * 2, tubeRadius * 2), material);
+    bridge.frustumCulled = false;
+    glassesGroup.add(bridge);
+
+    const templeLen = 0.065;
+    const templeX = lensSpacing + lensRadius;
+    const leftTemple = new THREE.Mesh(new THREE.BoxGeometry(tubeRadius * 2, tubeRadius * 2, templeLen), material);
+    leftTemple.position.set(templeX, 0, -templeLen / 2);
+    leftTemple.frustumCulled = false;
+    glassesGroup.add(leftTemple);
+
+    const rightTemple = new THREE.Mesh(new THREE.BoxGeometry(tubeRadius * 2, tubeRadius * 2, templeLen), material);
+    rightTemple.position.set(-templeX, 0, -templeLen / 2);
+    rightTemple.frustumCulled = false;
+    glassesGroup.add(rightTemple);
+
+    // Attach to raw head bone so glasses follow head rotation
+    const rawHead = vrm.humanoid?.getRawBoneNode('head' as VRMHumanBoneName);
+    if (rawHead) {
+      // Position in head-bone local space: Y=eye height, Z=face forward
+      glassesGroup.position.set(0, 0.046, 0.028);
+      glassesGroup.frustumCulled = false;
+      rawHead.add(glassesGroup);
+      console.log('[VRMAvatar] Glasses attached to raw head bone:', rawHead.name, 'children now:', rawHead.children.length);
+    } else {
+      // Fallback: add to scene at world position
+      glassesGroup.position.set(headPos.x, headPos.y + 0.046, headPos.z + 0.028);
+      glassesGroup.frustumCulled = false;
+      vrm.scene.add(glassesGroup);
+      console.log('[VRMAvatar] Glasses added to scene at world pos (fallback)');
+    }
+  }, []);
+
   // Handle successful VRM load (shared between desktop and mobile paths)
   const handleVRMLoaded = useCallback(
     (gltf: any) => {
@@ -863,6 +936,9 @@ export const VRMAvatar = memo(function VRMAvatar({
           // Hide bunny ears and accessories (deferred)
           hideBunnyEars(vrm.scene);
 
+          // Add glasses to the avatar
+          addGlasses(vrm);
+
           setTimeout(() => {
             // Apply idle pose to get out of T-pose (FBX animations will override when playing)
             applyIdlePose(vrm);
@@ -930,7 +1006,7 @@ export const VRMAvatar = memo(function VRMAvatar({
         }, 0);
       }, 0);
     },
-    [onLoad, onError, hideBunnyEars, applyIdlePose]
+    [onLoad, onError, hideBunnyEars, addGlasses, applyIdlePose]
   );
 
   // Load VRM model (uses cache if available)
@@ -1003,6 +1079,13 @@ export const VRMAvatar = memo(function VRMAvatar({
       onError?.(error as Error);
     }
   }, [modelPath, onLoad, onError, onProgress, handleVRMLoaded]);
+
+  // Add glasses whenever VRM finishes loading (backup for cache-hit path)
+  useEffect(() => {
+    if (isVRMLoaded && vrmRef.current) {
+      addGlasses(vrmRef.current);
+    }
+  }, [isVRMLoaded, addGlasses]);
 
   // Animation loop - uses refs for frequently changing values
   const animate = useCallback(() => {

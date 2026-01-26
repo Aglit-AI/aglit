@@ -117,6 +117,7 @@ interface ProviderInvocationRegistryEntry {
   writeEvent?: (event: Record<string, unknown>) => void;
   subscribers?: Set<(event: Record<string, unknown>) => void>;
   terminate?: (signal?: NodeJS.Signals) => void;
+  stdinWrite?: (chunk: string) => void;
   pid?: number;
   status?: 'active' | 'stopped' | 'ended';
   lastActivity?: number;
@@ -124,7 +125,7 @@ interface ProviderInvocationRegistryEntry {
   title?: string;
   provider?: string;
   model?: string;
-  /** True if p1_system_finalize_message was called during this session */
+  /** True if p1_system respond_to_user (alias finalize) was called during this session */
   finalized?: boolean;
   /** True when session is waiting for user approval (tool or permission) */
   hasPendingApproval?: boolean;
@@ -138,6 +139,14 @@ interface ProviderInvocationRegistryEntry {
   toolsUsedCount?: number;
   /** Hide from active session listings until a user message is received */
   hiddenUntilUserMessage?: boolean;
+  /** Session paused by user stop action */
+  pausedByUser?: boolean;
+  /** Pause reason for session (e.g. awaiting_user_message) */
+  pauseReason?: string;
+  /** Pause start timestamp (ms since epoch) */
+  pausedAt?: number;
+  /** Suppress session_stop emission on exit (pause -> resume cleanup) */
+  suppressStopEvent?: boolean;
 }
 
 // ============================================================================
@@ -153,6 +162,7 @@ interface ChatOrchestratorHMRState {
   userCancelledSessions: Set<string>;
   finalizedSessions: Set<string>;
   sessionRestartAttempts: Map<string, number>;
+  pauseTimeouts: Map<string, NodeJS.Timeout>;
 }
 
 const HMR_STATE_KEY = '__aglit_chat_orchestrator_hmr_state__';
@@ -166,6 +176,7 @@ if (!globalAny[HMR_STATE_KEY]) {
     userCancelledSessions: new Set<string>(),
     finalizedSessions: new Set<string>(),
     sessionRestartAttempts: new Map<string, number>(),
+    pauseTimeouts: new Map<string, NodeJS.Timeout>(),
   };
 }
 
@@ -177,14 +188,16 @@ const lastToolEventSignature = hmrState.lastToolEventSignature;
 // These should not trigger push notifications
 const userCancelledSessions = hmrState.userCancelledSessions;
 
-// Track sessions that were properly finalized (called p1_system_finalize_message)
+// Track sessions that were properly finalized (called p1_system respond_to_user/ finalize)
 // If a session exits without finalizing, we should restart it
 const finalizedSessions = hmrState.finalizedSessions;
 
 // Track how many times we've restarted a session to steer it to finalize
 // Max 3 attempts before giving up
 const sessionRestartAttempts = hmrState.sessionRestartAttempts;
+const pauseTimeouts = hmrState.pauseTimeouts;
 const MAX_FINALIZE_RESTART_ATTEMPTS = 3;
+const PAUSED_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Maximum entries to keep in userCancelledSessions to prevent memory leaks
 const MAX_CANCELLED_SESSIONS = 1000;
@@ -250,6 +263,7 @@ function broadcastSessionEventGlobally(
     'text_delta',
     'message_start',
     'message_added',
+    'session_title_updated',
   ]);
 
   if (!event.type || !broadcastableEventTypes.has(event.type as string)) {
@@ -662,6 +676,204 @@ export function unregisterProviderInvocation(
   notifyActiveSessionsChanged('session-end');
 }
 
+const clearPauseTimeout = (sessionId: string): void => {
+  if (!sessionId) {
+    return;
+  }
+  const timeout = pauseTimeouts.get(sessionId);
+  if (timeout) {
+    clearTimeout(timeout);
+    pauseTimeouts.delete(sessionId);
+  }
+};
+
+const schedulePauseTimeout = (sessionId: string): void => {
+  if (!sessionId) {
+    return;
+  }
+  clearPauseTimeout(sessionId);
+  const timeout = setTimeout(() => {
+    void terminatePausedSession(sessionId, { reason: 'timeout' });
+  }, PAUSED_SESSION_TTL_MS);
+  pauseTimeouts.set(sessionId, timeout);
+};
+
+export function pauseSessionById(
+  sessionId: string,
+  options?: { reason?: string; emitEvent?: boolean }
+): boolean {
+  if (!sessionId) {
+    return false;
+  }
+  let paused = false;
+  const reason = options?.reason ?? 'awaiting_user_message';
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.sessionId !== sessionId) {
+      continue;
+    }
+    entry.status = 'stopped';
+    entry.pausedByUser = true;
+    entry.pauseReason = reason;
+    entry.pausedAt = Date.now();
+    entry.lastActivity = Date.now();
+    persistActiveInvocationRecord(streamId, entry);
+    paused = true;
+
+    if (options?.emitEvent !== false) {
+      emitEventToSession(sessionId, {
+        type: 'session_paused',
+        reason,
+        sessionId,
+        agentId: entry.agentId,
+      });
+    }
+
+    const pid = entry.pid;
+    if (pid && process.platform !== 'win32') {
+      const target = -pid;
+      try {
+        process.kill(target, 'SIGSTOP');
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationRegistry] Failed to pause process for session ${sessionId}:`,
+          error
+        );
+      }
+    }
+  }
+
+  if (paused) {
+    schedulePauseTimeout(sessionId);
+    notifyActiveSessionsChanged('session-refresh');
+  }
+  return paused;
+}
+
+export function terminatePausedSession(
+  sessionId: string,
+  options?: { reason?: 'resume' | 'timeout'; signal?: NodeJS.Signals }
+): boolean {
+  if (!sessionId) {
+    return false;
+  }
+  clearPauseTimeout(sessionId);
+  const reason = options?.reason ?? 'resume';
+  const signal = options?.signal ?? (reason === 'timeout' ? 'SIGKILL' : 'SIGTERM');
+  let terminated = false;
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.sessionId !== sessionId || !entry.pausedByUser) {
+      continue;
+    }
+    entry.suppressStopEvent = reason === 'resume';
+    entry.pausedByUser = false;
+    entry.pauseReason = undefined;
+    entry.pausedAt = undefined;
+    persistActiveInvocationRecord(streamId, entry);
+
+    const pid = entry.pid;
+    const target = pid && process.platform !== 'win32' ? -pid : pid;
+    if (typeof entry.terminate === 'function') {
+      try {
+        entry.terminate(signal);
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationRegistry] Failed to terminate paused session:', error);
+      }
+    }
+    if (entry.process && typeof entry.process.kill === 'function') {
+      try {
+        entry.process.kill(signal);
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationRegistry] Failed to kill paused process handle:', error);
+      }
+    }
+    if (target) {
+      try {
+        process.kill(target, signal);
+      } catch (error) {
+        console.warn('⚠️ [ProviderInvocationRegistry] Failed to kill paused process:', error);
+      }
+    }
+    terminated = true;
+  }
+
+  return terminated;
+}
+
+export function resumePausedSession(
+  sessionId: string,
+  message?: string
+): { resumed: boolean; usedStdin: boolean; agentId?: string } {
+  if (!sessionId) {
+    return { resumed: false, usedStdin: false };
+  }
+
+  let resumed = false;
+  let usedStdin = false;
+  let agentId: string | undefined;
+  const now = Date.now();
+  let wroteMessage = false;
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.sessionId !== sessionId || !entry.pausedByUser) {
+      continue;
+    }
+    resumed = true;
+    agentId = agentId ?? entry.agentId;
+
+    entry.status = 'active';
+    entry.pausedByUser = false;
+    entry.pauseReason = undefined;
+    entry.pausedAt = undefined;
+    entry.suppressStopEvent = false;
+    entry.lastActivity = now;
+    if (message) {
+      entry.lastUserMessageAt = now;
+    }
+    persistActiveInvocationRecord(streamId, entry);
+
+    const pid = entry.pid;
+    if (pid && process.platform !== 'win32') {
+      const target = -pid;
+      try {
+        process.kill(target, 'SIGCONT');
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationRegistry] Failed to resume process for session ${sessionId}:`,
+          error
+        );
+      }
+    }
+
+    if (!wroteMessage && message && typeof entry.stdinWrite === 'function') {
+      try {
+        entry.stdinWrite(`${message}\n`);
+        wroteMessage = true;
+        usedStdin = true;
+      } catch (error) {
+        console.warn(
+          `⚠️ [ProviderInvocationRegistry] Failed to write resume message for session ${sessionId}:`,
+          error
+        );
+      }
+    }
+  }
+
+  if (resumed) {
+    clearPauseTimeout(sessionId);
+    notifyActiveSessionsChanged('session-refresh');
+    emitEventToSession(sessionId, {
+      type: 'session_resumed',
+      reason: 'user_message',
+      sessionId,
+      agentId,
+    });
+  }
+
+  return { resumed, usedStdin, agentId };
+}
+
 export function killProviderInvocation(
   streamId: string,
   signal: NodeJS.Signals = 'SIGTERM'
@@ -993,6 +1205,21 @@ export function isSessionActive(sessionId: string): boolean {
  * Update the pending approval status for a session.
  * Called when a tool requires approval or when approval is resolved.
  */
+/**
+ * Update the in-memory title for an active session so the sidebar reflects the change.
+ */
+export function setSessionTitle(sessionId: string, title: string): boolean {
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      if (entry.title === title) return true;
+      entry.title = title;
+      notifyActiveSessionsChanged('session-refresh');
+      return true;
+    }
+  }
+  return false;
+}
+
 export function setSessionPendingApproval(sessionId: string, hasPendingApproval: boolean): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
@@ -1064,7 +1291,7 @@ export function getSessionAutoApproveTools(sessionId: string): boolean | undefin
 }
 
 /**
- * Mark a session as properly finalized (p1_system_finalize_message was called).
+ * Mark a session as properly finalized (p1_system respond_to_user/ finalize was called).
  * Sessions that end without being finalized may be auto-continued.
  */
 export function markSessionFinalized(sessionId: string): boolean {
@@ -1493,7 +1720,7 @@ export function clearUserCancelledFlag(sessionId: string): void {
 }
 
 /**
- * Mark a session as properly finalized (p1_system_finalize_message was called).
+ * Mark a session as properly finalized (p1_system respond_to_user/ finalize was called).
  */
 export function markSessionAsFinalized(sessionId: string): void {
   // Prevent memory leaks by limiting the set size
@@ -2438,6 +2665,22 @@ export class ChatOrchestratorService {
         return;
       }
 
+      const exitEntry = Array.from(activeProviderInvocations.entries()).find(
+        ([, entry]) => entry.sessionId === sessionId && entry.pid === handle.pid
+      );
+      if (exitEntry?.[1]?.suppressStopEvent) {
+        const [streamId, entry] = exitEntry;
+        entry.suppressStopEvent = false;
+        entry.pausedByUser = false;
+        entry.pauseReason = undefined;
+        entry.pausedAt = undefined;
+        persistActiveInvocationRecord(streamId, entry);
+        clearPauseTimeout(sessionId);
+        // Cleanly unregister without emitting session_stop.
+        unregisterProviderInvocation(streamId);
+        return;
+      }
+
       const isFinalized = wasSessionFinalized(sessionId);
 
       // Check if session exited cleanly (code 0) but without calling finalize tool
@@ -2465,16 +2708,11 @@ export class ChatOrchestratorService {
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
         const continuationMessage =
-          `CRITICAL: You exited without calling p1_system_finalize_message. ` +
+          `CRITICAL: You exited without calling p1_system respond_to_user (alias finalize). ` +
           `This is attempt ${attemptNumber} of ${MAX_FINALIZE_RESTART_ATTEMPTS} to complete properly. ` +
-          `You MUST call p1_system_finalize_message with your finalMessage, summary, feedback, and overallScore ` +
+          `You MUST call p1_system respond_to_user (alias finalize) with your finalMessage, summary, feedback, and overallScore ` +
           `before ending. Review what you accomplished and provide a proper finalization. ` +
           `If you cannot finalize, explain why in the finalMessage.`;
-
-        // Unregister the OLD session entry BEFORE starting recovery
-        // This is critical - the /chats/stream endpoint will reject new invocations
-        // if it sees the session as "already active", redirecting to reconnect instead.
-        doUnregister();
 
         // Restart the invocation asynchronously
         setImmediate(async () => {
@@ -2515,7 +2753,6 @@ export class ChatOrchestratorService {
               `❌ [ChatOrchestratorService] Failed to restart session ${sessionId} for finalization:`,
               error
             );
-            // Session was already unregistered before entering the try block
             emitEventToSession(sessionId, {
               type: 'session_stop',
               success: false,
@@ -2524,6 +2761,7 @@ export class ChatOrchestratorService {
               agentId,
             });
             clearFinalizedFlag(sessionId);
+            doUnregister();
           }
         });
       } else if (code === 0 && !isFinalized && !wasSessionUserCancelled(sessionId)) {
@@ -2543,7 +2781,7 @@ export class ChatOrchestratorService {
       } else if (code === 0 && isFinalized) {
         // Session properly finalized - emit session_stop to close the UI.
         // IMPORTANT: do NOT clear the finalized flag here; the provider may emit multiple exits
-        // (e.g., expected SIGTERM after finalize_message) and we must not restart finalization steering.
+        // (e.g., expected SIGTERM after respond_to_user) and we must not restart finalization steering.
         console.log(`✅ [ChatOrchestratorService] Session ${sessionId} properly finalized`);
         // Emit session_stop BEFORE unregistering so global broadcast works
         emitEventToSession(sessionId, {

@@ -39,6 +39,7 @@ import type { ApiAgent } from '../types/api';
 import {
   clearEncryptionKey,
   generateEncryptionKeyPair,
+  getEncryptionKeyInfo,
   hasEncryptionKey,
   setServerEncryptionPublicKey,
   storeEncryptionKeyPair,
@@ -811,6 +812,8 @@ export function RemoteChatPage() {
         if (payload?.authenticated) {
           if (typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0) {
             setRemoteSessionToken(payload.sessionToken.trim());
+          } else {
+            clearRemoteSessionToken();
           }
           const sessionIdFromPayload =
             typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
@@ -869,6 +872,34 @@ export function RemoteChatPage() {
             return;
           }
 
+          const serverStoredClientKey =
+            typeof payload.clientEncryptionPublicKey === 'string' &&
+            payload.clientEncryptionPublicKey.trim().length > 0
+              ? payload.clientEncryptionPublicKey.trim()
+              : null;
+          if (serverStoredClientKey) {
+            try {
+              const keyInfo = await getEncryptionKeyInfo();
+              if (keyInfo && keyInfo.publicKeyBase64 !== serverStoredClientKey) {
+                console.warn('[RemoteChat] Client encryption key mismatch - reauth required', {
+                  localKeyPrefix: keyInfo.publicKeyBase64.slice(0, 20),
+                  serverKeyPrefix: serverStoredClientKey.slice(0, 20),
+                });
+                clearRemoteSessionToken();
+                setRemoteSessionId(null);
+                await clearEncryptionKey();
+                setRequiresTwoFactor(true);
+                setIsAuthenticated(false);
+                setShowLoginDialog(false);
+                setTwoFactorError('Session encryption mismatch. Approve the device again.');
+                setTwoFactorChallenge(null);
+                return;
+              }
+            } catch (keyError) {
+              console.warn('[RemoteChat] Failed to validate encryption keys:', keyError);
+            }
+          }
+
           setError(null);
           if (retryTimerRef.current !== null) {
             clearTimeout(retryTimerRef.current);
@@ -892,6 +923,8 @@ export function RemoteChatPage() {
           reason === 'revoked' ||
           reason === 'expired' ||
           reason === 'no_encryption_key' ||
+          reason === 'client_key_mismatch' ||
+          reason === 'e2e_decrypt_failed' ||
           reason === 'signature_required' ||
           reason === 'invalid_signature' ||
           reason === 'signature_expired' ||
@@ -959,6 +992,8 @@ export function RemoteChatPage() {
             setTwoFactorError('Session expired. Enter a new code to continue.');
           } else if (reason === 'no_encryption_key') {
             setTwoFactorError('Session encryption expired. Approve the device again.');
+          } else if (reason === 'client_key_mismatch' || reason === 'e2e_decrypt_failed') {
+            setTwoFactorError('Session encryption mismatch. Approve the device again.');
           } else if (reason === 'signature_required') {
             setTwoFactorError('Session keys are missing. Approve the device again.');
           }
@@ -1142,6 +1177,21 @@ export function RemoteChatPage() {
 
       // For transient errors, try validating the session first before clearing keys
       // Only clear keys if the session is truly invalid or we've already tried repair
+      if (reason === 'e2e_decrypt_failed' || reason === 'client_key_mismatch') {
+        clearRemoteSessionToken();
+        setRemoteSessionId(null);
+        void clearEncryptionKey().catch(err => {
+          console.warn('[RemoteChatPage] Failed to clear encryption key:', err);
+        });
+        encryptionRepairAttemptedRef.current = false;
+        setRequiresTwoFactor(true);
+        setIsAuthenticated(false);
+        setShowLoginDialog(false);
+        setTwoFactorError('Session encryption mismatch. Approve the device again.');
+        setTwoFactorChallenge(null);
+        return;
+      }
+
       if (!encryptionRepairAttemptedRef.current && reason === 'no_encryption_key') {
         console.log('[RemoteChatPage] Attempting session repair before clearing keys');
         encryptionRepairAttemptedRef.current = true;

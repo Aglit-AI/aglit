@@ -760,6 +760,23 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const isRemoteContext = context === 'user-remote' || context === 'public-remote';
         let e2eEnabled = false;
         if (isRemoteContext) {
+          const sessionToken = getRemoteSessionToken();
+          if (!sessionToken) {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('remoteSessionAuthRequired', {
+                  detail: { source: 'voice-service', reason: 'no_encryption_key' },
+                })
+              );
+            }
+            set({
+              error: 'Voice encryption not ready. Approve the device to enable voice.',
+              connectionState: 'error',
+              _connectionInProgress: false,
+            });
+            return;
+          }
+
           // Sync server encryption key to ensure we have the latest key
           // This fetches the current server public key from the auth endpoint
           // and updates our stored key if it has changed
@@ -767,7 +784,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const syncSuccess = await syncServerEncryptionKey();
           if (!syncSuccess) {
             console.warn('🎤 [VoiceService] Key sync failed - encryption keys may be mismatched');
-            // Key mismatch already dispatched remoteSessionAuthRequired event
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('remoteSessionAuthRequired', {
+                  detail: { source: 'voice-service', reason: 'e2e_decrypt_failed' },
+                })
+              );
+            }
             set({
               error: 'Voice encryption keys need to be re-verified. Please re-authenticate.',
               connectionState: 'error',
@@ -839,15 +862,23 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             Array.from(latestState.subscriptions.values()).find(s => s.serverLoop) ||
             latestState.subscriptions.values().next().value;
 
-          if (primarySub) {
+        if (primarySub) {
+          const sessionId = primarySub.sessionId?.trim();
+          if (!sessionId) {
+            console.warn('🎤 [VoiceService] Skipping config after connect (missing sessionId)', {
+              agentId: primarySub.agentId,
+              serverLoop: primarySub.serverLoop,
+            });
+          } else {
             console.log('🎤 [VoiceService] Sending config after connect', {
-              sessionId: primarySub.sessionId,
+              sessionId,
               agentId: primarySub.agentId,
               serverLoop: primarySub.serverLoop,
             });
             ws.send(JSON.stringify(buildConfigPayload(latestState, primarySub, uniqueWakeWords)));
           }
         }
+      }
 
         ws.onmessage = event => {
           const currentState = get();
@@ -936,7 +967,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             ) {
               window.dispatchEvent(
                 new CustomEvent('remoteSessionAuthRequired', {
-                  detail: { source: 'voice-service', reason: 'no_encryption_key' },
+                  detail: { source: 'voice-service', reason: 'e2e_decrypt_failed' },
                 })
               );
             }
@@ -1477,16 +1508,26 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const primarySub = subscription.serverLoop
           ? subscription // Voice chat takes priority
           : Array.from(newSubs.values()).find(s => s.serverLoop) || subscription;
+        const sessionId = primarySub.sessionId?.trim();
 
-        console.log('🎤 [VoiceService] Sending config after subscribe:', {
-          primarySubId: primarySub.agentId,
-          primarySubSessionId: primarySub.sessionId,
-          primarySubServerLoop: primarySub.serverLoop,
-          activeSessionId: state.activeSessionId,
-          allSubscriptions: Array.from(newSubs.keys()),
-        });
+        if (!sessionId) {
+          console.warn('🎤 [VoiceService] Skipping config after subscribe (missing sessionId)', {
+            primarySubId: primarySub.agentId,
+            primarySubServerLoop: primarySub.serverLoop,
+            activeSessionId: state.activeSessionId,
+            allSubscriptions: Array.from(newSubs.keys()),
+          });
+        } else {
+          console.log('🎤 [VoiceService] Sending config after subscribe:', {
+            primarySubId: primarySub.agentId,
+            primarySubSessionId: sessionId,
+            primarySubServerLoop: primarySub.serverLoop,
+            activeSessionId: state.activeSessionId,
+            allSubscriptions: Array.from(newSubs.keys()),
+          });
 
-        ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+          ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+        }
       }
 
       // Return unsubscribe function
@@ -1517,7 +1558,18 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const primarySub =
           Array.from(newSubs.values()).find(s => s.serverLoop) || newSubs.values().next().value;
         if (primarySub) {
-          ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+          const sessionId = primarySub.sessionId?.trim();
+          if (!sessionId) {
+            console.warn(
+              '🎤 [VoiceService] Skipping config after unsubscribe (missing sessionId)',
+              {
+                primarySubId: primarySub.agentId,
+                primarySubServerLoop: primarySub.serverLoop,
+              }
+            );
+          } else {
+            ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+          }
         }
       }
     },
@@ -1950,7 +2002,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             ) {
               window.dispatchEvent(
                 new CustomEvent('remoteSessionAuthRequired', {
-                  detail: { source: 'voice-service', reason: 'no_encryption_key' },
+                  detail: { source: 'voice-service', reason: 'e2e_decrypt_failed' },
                 })
               );
             }

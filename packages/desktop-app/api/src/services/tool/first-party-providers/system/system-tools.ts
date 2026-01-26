@@ -45,6 +45,7 @@ import {
   clearFinalizedFlag,
   emitEventToSession,
   killProcessBySessionId,
+  pauseSessionById,
   sendDesktopSessionCompletedNotification,
   setSessionPendingApproval,
   wasSessionFinalized,
@@ -366,7 +367,8 @@ export class SystemToolsProvider {
           (typeof (args as { finalMessage?: unknown }).finalMessage === 'string'
             ? 'finalize'
             : undefined);
-        switch (action) {
+        const normalizedAction = action === 'respond_to_user' ? 'finalize' : action;
+        switch (normalizedAction) {
           case 'wait':
             return this.waitTool.execute(args, context);
           case 'wait_for_message':
@@ -671,8 +673,8 @@ export class SystemToolsProvider {
         memorySection,
         '',
         memoryText
-          ? 'Use `p1_system_finalize_message` to revise these memories and keep them fresh for future sessions.'
-          : 'Call `p1_system_finalize_message` with a new memory rewrite (<=5KB) so the agent can remember this session.',
+          ? 'Use `p1_system` with action `respond_to_user` (alias finalize) to revise these memories and keep them fresh for future sessions.'
+          : 'Call `p1_system` with action `respond_to_user` (alias finalize) and include a new memory rewrite (<=5KB) so the agent can remember this session.',
         '',
         '**Session Storage:**',
         '',
@@ -790,7 +792,7 @@ export class SystemToolsProvider {
     }
 
     const truncated = trimmed.slice(0, MAX_SECTION_LENGTH);
-    return `${truncated}\n\n(Truncated — use \`p1_system_finalize_message\` to rewrite or read the full memory.)`;
+    return `${truncated}\n\n(Truncated — use \`p1_system\` with action \`respond_to_user\` (alias finalize) to rewrite or read the full memory.)`;
   }
 
   private ensureObjectSchema(schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
@@ -1127,14 +1129,14 @@ export class SystemToolsProvider {
     try {
       if (context?.sessionId && wasSessionFinalized(context.sessionId)) {
         console.log(
-          `⚠️ [SystemTools] finalize_message ignored for already finalized message in session ${context.sessionId}`
+          `⚠️ [SystemTools] respond_to_user ignored for already finalized message in session ${context.sessionId}`
         );
         killProcessBySessionId(context.sessionId, 'SIGTERM', { markUserCancelled: false });
         return {
           content: [
             {
               type: 'text',
-              text: 'Previous message already finalized. Do not call finalize_message again for the same turn. If the user sends a new follow-up message, respond to it normally and then call finalize_message once when done.',
+              text: 'Previous message already finalized. Do not call respond_to_user (alias finalize) again for the same turn. If the user sends a new follow-up message, respond to it normally and then call respond_to_user once when done.',
             },
           ],
           isError: false,
@@ -1153,6 +1155,7 @@ export class SystemToolsProvider {
         suggestedExamplePhrases: suggestedExamplePhrasesInput,
         suggestedIntroductionPhrase: suggestedIntroductionPhraseInput,
       } = args;
+      const responseAction = args.action === 'respond_to_user' ? 'respond_to_user' : 'finalize';
       const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
       const bugNormalization = sanitizeBugReports(bugsInput, { required: false });
       if (bugNormalization.error) {
@@ -1640,7 +1643,7 @@ export class SystemToolsProvider {
 
           // Return with next message so agent can continue
           const followUpPayload: Record<string, any> = {
-            action: 'finalize',
+            action: responseAction,
             success: true,
             sessionContinues: true,
             nextUserMessage: nextMessage,
@@ -2481,7 +2484,7 @@ export class SystemToolsProvider {
     }
 
     try {
-      killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: true });
+      pauseSessionById(sessionId, { reason: 'awaiting_user_message' });
       try {
         const agentId = context?.agentId ?? 'root-agent';
         await stopRecordingForSessionFromRegistry(sessionId);
@@ -2494,7 +2497,7 @@ export class SystemToolsProvider {
       return {
         content: [{ type: 'text', text: JSON.stringify({ success: true, sessionId }) }],
         isError: false,
-        _meta: { result: { success: true, sessionId, message: 'Session stopped' } },
+        _meta: { result: { success: true, sessionId, message: 'Session paused' } },
       };
     } catch (error) {
       return {

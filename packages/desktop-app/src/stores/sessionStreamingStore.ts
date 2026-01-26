@@ -75,7 +75,10 @@ interface SessionStreamingState {
 
   // Session lifecycle
   markSessionEnded: (sessionId: string) => void;
-  markSessionStoppedLocally: (sessionId: string) => void;
+  markSessionStoppedLocally: (
+    sessionId: string,
+    options?: { suppressEnded?: boolean }
+  ) => void;
 
   // Approval state
   clearPausedAction: (sessionId: string) => void;
@@ -194,12 +197,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       set({ endedSessions: { ...current, [sessionId]: true } });
     },
 
-    markSessionStoppedLocally: (sessionId: string) => {
+    markSessionStoppedLocally: (sessionId: string, options) => {
       if (!sessionId) {
         return;
       }
       // Delegate to SSE manager for persistent local override
-      sseSubscriptionManager.markSessionStoppedLocally(sessionId);
+      sseSubscriptionManager.markSessionStoppedLocally(sessionId, options);
     },
 
     clearPausedAction: (sessionId: string) => {

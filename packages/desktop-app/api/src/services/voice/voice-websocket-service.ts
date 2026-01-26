@@ -198,6 +198,7 @@ const AES_GCM_NONCE_LENGTH = 12;
 const AES_GCM_TAG_LENGTH = 16;
 const E2E_DECRYPT_FAILURE_WINDOW_MS = 3000;
 const E2E_DECRYPT_FAILURE_THRESHOLD = 2;
+const BINARY_JSON_MAX_BYTES = 8192;
 
 function buildWavFromPCM(pcm: Buffer, sampleRate: number): Buffer {
   const numChannels = 1;
@@ -969,6 +970,11 @@ class VoiceWebSocketService {
 
     // Binary message (audio data)
     if (Buffer.isBuffer(data)) {
+      const jsonMessage = this.tryParseBinaryJsonMessage(data);
+      if (jsonMessage) {
+        void this.handleJsonMessage(session, jsonMessage);
+        return;
+      }
       // Log first few binary messages to verify audio is arriving (skip if muted)
       if (!session.micMuted && (!session.frameCount || session.frameCount < 3)) {
         voiceConsoleLog(`🎤 [VoiceWS] Received binary audio: ${data.length} bytes`);
@@ -979,6 +985,41 @@ class VoiceWebSocketService {
       this.handleAudioData(session, data);
     } else {
       console.warn(`⚠️ [VoiceWS] Unknown message type: ${typeof data}`);
+    }
+  }
+
+  private tryParseBinaryJsonMessage(data: Buffer): Record<string, unknown> | null {
+    if (data.length === 0 || data.length > BINARY_JSON_MAX_BYTES) {
+      return null;
+    }
+    if (data[0] !== 0x7b) {
+      return null;
+    }
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      parsed = JSON.parse(data.toString('utf8'));
+    } catch {
+      return null;
+    }
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    const type = (parsed as { type?: unknown }).type;
+    if (typeof type !== 'string') {
+      return null;
+    }
+    switch (type) {
+      case 'config':
+      case 'stop':
+      case 'ping':
+      case 'mic_stop':
+      case 'mic_start':
+      case 'tts_start':
+      case 'tts_stop':
+      case 'text_message':
+        return parsed;
+      default:
+        return null;
     }
   }
 
@@ -1407,7 +1448,10 @@ class VoiceWebSocketService {
             const isFinalizeMessage = (() => {
               if (toolName === 'p1_system') {
                 const systemArgs = args as Partial<P1SystemInput> | undefined;
-                return systemArgs?.action === 'finalize';
+                return (
+                  systemArgs?.action === 'finalize' ||
+                  systemArgs?.action === 'respond_to_user'
+                );
               }
               return false;
             })();
@@ -3301,7 +3345,7 @@ class VoiceWebSocketService {
     }
 
     if (normalized === 'p1_system' || normalized.startsWith('p1_system')) {
-      if (action === 'finalize') return 'Wrap up the response';
+      if (action === 'finalize' || action === 'respond_to_user') return 'Wrap up the response';
       if (action === 'request_user_input') return 'Ask for input';
       return 'Use system tools';
     }
@@ -4551,6 +4595,19 @@ class VoiceWebSocketService {
     // Early guard: if invocation is already in flight for this session, skip
     const resolvedRoute = route ?? this.resolveInvocationRoute(session);
     const chatSessionId = resolvedRoute?.sessionId;
+    if (chatSessionId) {
+      const hasActiveInvocation = getActiveProviderInvocations(true).some(
+        entry => entry.sessionId === chatSessionId && entry.status === 'active'
+      );
+      if (
+        !hasActiveInvocation &&
+        (this.invocationInFlight.has(chatSessionId) || this.invocationStarting.has(chatSessionId))
+      ) {
+        voiceLog(`⚠️ [WakeWord] Clearing stale invocation flags for ${chatSessionId}`);
+        this.invocationInFlight.delete(chatSessionId);
+        this.invocationStarting.delete(chatSessionId);
+      }
+    }
     if (
       chatSessionId &&
       (this.invocationInFlight.has(chatSessionId) || this.invocationStarting.has(chatSessionId))
