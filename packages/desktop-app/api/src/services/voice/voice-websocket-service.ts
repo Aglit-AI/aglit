@@ -62,7 +62,7 @@ import { checkCompleteness } from './voice-intent-classifier';
 import { ROOT_AGENT_QUEUED_MESSAGE_PHRASES } from '../agent/system/root-agent';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
-import { updateSessionPrewarmState } from '../chat/chat-history-service';
+import { ChatHistoryService, updateSessionPrewarmState } from '../chat/chat-history-service';
 import { PathManager } from '../../utils/path-manager';
 import type { FileStorageManager } from '../core/file-storage-manager';
 // ─── Modular Services ─────────────────────────────────────────────────────────
@@ -196,6 +196,8 @@ const WAKE_WORD_MIN_SUSTAINED_DROP_MS = 1800;
 // E2E encryption constants (must match client)
 const AES_GCM_NONCE_LENGTH = 12;
 const AES_GCM_TAG_LENGTH = 16;
+const E2E_DECRYPT_FAILURE_WINDOW_MS = 3000;
+const E2E_DECRYPT_FAILURE_THRESHOLD = 2;
 
 function buildWavFromPCM(pcm: Buffer, sampleRate: number): Buffer {
   const numChannels = 1;
@@ -300,6 +302,10 @@ interface VoiceSession {
   e2eEnabled: boolean;
   /** Derived AES key for E2E encryption/decryption */
   encryptionKey: Buffer | null;
+  /** Track consecutive decrypt failures to trigger key repair */
+  decryptFailureCount?: number;
+  decryptFailureWindowStart?: number | null;
+  decryptFailureTriggered?: boolean;
   /** Active provider stream ID for server-side loop */
   activeStreamId?: string;
   /** Active subscriber for provider events */
@@ -428,6 +434,7 @@ class VoiceWebSocketService {
   private wss: WebSocketServer | null = null;
   private warmupsStarted = false;
   private invocationInFlight = new Set<string>();
+  private invocationStarting = new Set<string>();
   private _debugSampleCount = 0;
   private _voiceIntentHandler: VoiceIntentHandler | null = null;
   private _voiceInterruptHandler: VoiceInterruptHandler | null = null;
@@ -863,6 +870,9 @@ class VoiceWebSocketService {
       energyDropStart: null,
       e2eEnabled,
       encryptionKey: encryptionKey ?? null,
+      decryptFailureCount: 0,
+      decryptFailureWindowStart: null,
+      decryptFailureTriggered: false,
       ttsBuffer: '',
       ttsQueue: [],
       ttsActive: false,
@@ -969,6 +979,40 @@ class VoiceWebSocketService {
       this.handleAudioData(session, data);
     } else {
       console.warn(`⚠️ [VoiceWS] Unknown message type: ${typeof data}`);
+    }
+  }
+
+  private handleDecryptFailure(session: VoiceSession, error: unknown): void {
+    const now = Date.now();
+    const windowStart = session.decryptFailureWindowStart ?? 0;
+    if (!windowStart || now - windowStart > E2E_DECRYPT_FAILURE_WINDOW_MS) {
+      session.decryptFailureWindowStart = now;
+      session.decryptFailureCount = 0;
+    }
+    session.decryptFailureCount = (session.decryptFailureCount ?? 0) + 1;
+
+    console.error(`❌ [VoiceWS] Failed to decrypt audio:`, error);
+
+    if (
+      session.decryptFailureTriggered ||
+      (session.decryptFailureCount ?? 0) < E2E_DECRYPT_FAILURE_THRESHOLD
+    ) {
+      return;
+    }
+
+    session.decryptFailureTriggered = true;
+    console.warn(
+      `⚠️ [VoiceWS] E2E decrypt failed ${session.decryptFailureCount} times in ${
+        now - (session.decryptFailureWindowStart ?? now)
+      }ms - closing connection`
+    );
+    if (session.ws.readyState === WebSocket.OPEN) {
+      this.sendJson(session.ws, {
+        type: 'error',
+        code: 'e2e_decrypt_failed',
+        message: 'Voice encryption failed. Please re-authenticate to continue.',
+      });
+      session.ws.close(4402, 'E2E decryption failed');
     }
   }
 
@@ -1729,13 +1773,19 @@ class VoiceWebSocketService {
       try {
         decryptedData = this.decryptBinary(session.encryptionKey, audioData);
       } catch (err) {
-        console.error(`❌ [VoiceWS] Failed to decrypt audio:`, err);
+        this.handleDecryptFailure(session, err);
         return; // Skip corrupted frame
       }
     } else if (session.e2eEnabled && !session.encryptionKey) {
       // E2E enabled but no key yet - wait for it
       console.warn(`⚠️ [VoiceWS] E2E enabled but no encryption key yet, dropping frame`);
       return;
+    }
+
+    if (session.decryptFailureCount) {
+      session.decryptFailureCount = 0;
+      session.decryptFailureWindowStart = null;
+      session.decryptFailureTriggered = false;
     }
 
     // Track frames received for debugging
@@ -3967,7 +4017,15 @@ class VoiceWebSocketService {
           }
         }
 
-        voiceConsoleLog(`🛑 [BargeIn] No wake word detected - ignoring`);
+        const fallbackRoute = this.resolveInvocationRoute(session);
+        if (fallbackRoute?.sessionId) {
+          voiceConsoleLog(`🛑 [BargeIn] No wake word detected - treating as barge-in message`);
+          void this.processWakeWordUtterance(session, text, fallbackRoute, {
+            forceServerLoop: true,
+          });
+          return;
+        }
+        voiceConsoleLog(`🛑 [BargeIn] No wake word detected - no session route; ignoring`);
       }
     } catch (err) {
       console.error(`❌ [BargeIn] Error:`, err);
@@ -4493,7 +4551,10 @@ class VoiceWebSocketService {
     // Early guard: if invocation is already in flight for this session, skip
     const resolvedRoute = route ?? this.resolveInvocationRoute(session);
     const chatSessionId = resolvedRoute?.sessionId;
-    if (chatSessionId && this.invocationInFlight.has(chatSessionId)) {
+    if (
+      chatSessionId &&
+      (this.invocationInFlight.has(chatSessionId) || this.invocationStarting.has(chatSessionId))
+    ) {
       console.log('🎤 [VoiceWS:processWakeWordUtterance] Invocation already in flight, queueing');
       voiceLog(`👂 [WakeWord] Invocation in flight for ${chatSessionId}; queueing message`);
 
@@ -4510,6 +4571,19 @@ class VoiceWebSocketService {
           }
 
           const agentId = resolvedRoute?.agentId || session.config.agentId || 'root-agent';
+          try {
+            const chatHistoryService = container.resolve(ChatHistoryService);
+            await chatHistoryService.logUserMessage(chatSessionId, agentId, {
+              content: displayText,
+              timestamp: new Date(),
+              metadata: {
+                source: 'queued_user_message',
+                sourceDetail: 'voice_barge_in',
+              },
+            });
+          } catch (logError) {
+            voiceLog('⚠️ [WakeWord] Failed to log barge-in message:', logError);
+          }
           try {
             const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
             const sessionPath = storageManager.getFullFilePath(
@@ -4629,15 +4703,27 @@ class VoiceWebSocketService {
             console.log(
               '🎤 [VoiceWS:processWakeWordUtterance] Session already active, queueing message'
             );
-            // Don't speak a generic filler phrase - let the LLM respond to the queued message
-            // via x_aglit_user_msg in the next tool response
             if (displayText.length > 0) {
               try {
+                // Queue for x_aglit_user_msg injection on the next tool response.
                 const pendingService = container.resolve(PendingUserMessageService);
                 pendingService.queue(chatSessionId, displayText);
-                voiceLog(`🧩 [WakeWord] Queued wake-word message for next tool response`);
+                voiceLog(`🧩 [WakeWord] Queued barge-in message for next tool response`);
+                try {
+                  const chatHistoryService = container.resolve(ChatHistoryService);
+                  await chatHistoryService.logUserMessage(chatSessionId, agentId, {
+                    content: displayText,
+                    timestamp: new Date(),
+                    metadata: {
+                      source: 'queued_user_message',
+                      sourceDetail: 'voice_barge_in',
+                    },
+                  });
+                } catch (logError) {
+                  voiceLog('⚠️ [WakeWord] Failed to log barge-in message:', logError);
+                }
               } catch (error) {
-                voiceLog('⚠️ [WakeWord] Failed to queue wake-word message:', error);
+                voiceLog('⚠️ [WakeWord] Failed to queue barge-in message:', error);
               }
             }
 
@@ -4661,6 +4747,12 @@ class VoiceWebSocketService {
             return;
           }
 
+          let reservedInvocation = false;
+          if (chatSessionId) {
+            this.invocationStarting.add(chatSessionId);
+            reservedInvocation = true;
+          }
+
           // Check for pending approvals before invoking
           // If there's a pending approval, notify the user instead of trying to invoke
           const { PausedToolService: PTS } = require('../agent/paused-tool-service');
@@ -4672,6 +4764,9 @@ class VoiceWebSocketService {
             voiceLog(
               `⏸️ [WakeWord] Session has ${pendingApprovals.length} pending approval(s) - notifying user`
             );
+            if (reservedInvocation) {
+              this.invocationStarting.delete(chatSessionId);
+            }
             // Notify client that there's a pending approval
             this.sendJson(session.ws, {
               type: 'session_paused',
@@ -4699,7 +4794,13 @@ class VoiceWebSocketService {
             chatSessionId,
             textPreview: normalizedText?.slice(0, 50),
           });
-          await this.startServerSideInvocation(session, normalizedText, agentId, chatSessionId);
+          try {
+            await this.startServerSideInvocation(session, normalizedText, agentId, chatSessionId);
+          } finally {
+            if (reservedInvocation) {
+              this.invocationStarting.delete(chatSessionId);
+            }
+          }
           console.log('🎤 [VoiceWS:processWakeWordUtterance] Server-side invocation completed');
 
           // Response complete - awaitingWakeWord is already true, just log

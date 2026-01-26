@@ -240,7 +240,7 @@ const buildSecurityHeaders = (
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': isDev ? 'SAMEORIGIN' : 'DENY',
-    'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
+    'Permissions-Policy': 'camera=(), microphone=*, geolocation=()',
   };
 };
 

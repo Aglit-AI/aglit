@@ -371,6 +371,7 @@ export class RemoteSessionService {
     const nowMs = Date.now();
 
     let matched: StoredSession | null = null;
+    let matchedTimestamp = -1;
 
     for (const session of this.sessions.values()) {
       if (session.userEmail !== normalizedEmail) {
@@ -379,8 +380,16 @@ export class RemoteSessionService {
       if (session.deviceFingerprint !== fingerprint) {
         continue;
       }
-      matched = session;
-      break;
+      if (session.status !== 'active') {
+        continue;
+      }
+
+      const timestampSource = session.lastAccessedAt ?? session.createdAt;
+      const timestamp = timestampSource ? Date.parse(timestampSource) : 0;
+      if (timestamp >= matchedTimestamp) {
+        matched = session;
+        matchedTimestamp = timestamp;
+      }
     }
 
     if (!matched) {

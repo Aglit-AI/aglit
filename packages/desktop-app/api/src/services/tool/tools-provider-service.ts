@@ -251,6 +251,8 @@ export class ToolsProviderService {
       parsed.toolName ||
       toolId;
     const toolNameForMetrics = parsed.toolName || cachedTool?.name || toolId;
+    const isQueueMessageAction =
+      toolId === 'p1_chat' && typeof args?.action === 'string' && args.action === 'queue_message';
     const executionStart = performance.now();
 
     try {
@@ -288,16 +290,29 @@ export class ToolsProviderService {
       let finalResult = await this.applyResponseSizeLimit(result, enrichedContext);
 
       // Check for and inject pending user message
-      if (enrichedContext?.sessionId && this.pendingUserMessageService) {
-        const pendingMessage = this.pendingUserMessageService.consumePending(
+      if (enrichedContext?.sessionId && this.pendingUserMessageService && !isQueueMessageAction) {
+        const pendingMessages = this.pendingUserMessageService.consumeAll(
           enrichedContext.sessionId
         );
-        if (pendingMessage) {
+        if (pendingMessages.length > 0) {
+          const pendingMessageText = pendingMessages.join('\n\n');
+          const pendingMessageNotice = [
+            'User follow-up received while the tool was running:',
+            pendingMessageText,
+          ].join('\n');
+          const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
           finalResult = {
             ...finalResult,
+            content: [
+              ...existingContent,
+              {
+                type: 'text',
+                text: pendingMessageNotice,
+              },
+            ],
             _meta: {
               ...finalResult._meta,
-              x_aglit_user_msg: pendingMessage,
+              x_aglit_user_msg: pendingMessageText,
             },
           };
         }

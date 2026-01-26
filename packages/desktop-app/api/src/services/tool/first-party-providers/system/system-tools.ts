@@ -1196,8 +1196,21 @@ export class SystemToolsProvider {
         }
       }
 
+      let resolvedFinalMessage =
+        typeof finalMessage === 'string' ? finalMessage.trim() : String(finalMessage ?? '').trim();
+      if (context?.agentId && context?.sessionId && resolvedFinalMessage.length > 0) {
+        const promotedFinalMessage = this.maybePromoteThoughtToFinalMessage(
+          context.agentId,
+          context.sessionId,
+          resolvedFinalMessage
+        );
+        if (promotedFinalMessage) {
+          resolvedFinalMessage = promotedFinalMessage;
+        }
+      }
+
       // Validate required fields
-      if (!finalMessage || typeof finalMessage !== 'string' || finalMessage.trim().length === 0) {
+      if (!resolvedFinalMessage || resolvedFinalMessage.trim().length === 0) {
         return {
           content: [
             {
@@ -1241,7 +1254,7 @@ export class SystemToolsProvider {
       if (context?.sessionId) {
         emitEventToSession(context.sessionId, {
           type: 'session_finalized',
-          finalMessage: finalMessage.trim(),
+          finalMessage: resolvedFinalMessage.trim(),
           summary,
           followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
           bugs,
@@ -1249,7 +1262,7 @@ export class SystemToolsProvider {
           timestamp: new Date().toISOString(),
         });
         console.log(
-          `🏁 [SystemTools] Session ${context.sessionId} finalized with message (${finalMessage.length} chars)`
+          `🏁 [SystemTools] Session ${context.sessionId} finalized with message (${resolvedFinalMessage.length} chars)`
         );
 
         // Persist the finalized message to conversation.jsonl so it appears in chat history
@@ -1265,7 +1278,7 @@ export class SystemToolsProvider {
           // This prevents duplicate TTS when Gemini outputs text and then calls finalize with same content
           let skipLogging = false;
           try {
-            const normalizedFinal = finalMessage.trim().toLowerCase().replace(/\s+/g, ' ');
+            const normalizedFinal = resolvedFinalMessage.trim().toLowerCase().replace(/\s+/g, ' ');
             const conversationContent = fs.readFileSync(conversationLogPath, 'utf-8');
             const lines = conversationContent.trim().split('\n').slice(-10); // Last 10 entries
             for (const line of lines) {
@@ -1301,7 +1314,7 @@ export class SystemToolsProvider {
             // hideFinalMessageInConversation only affects the SSE event, not the log visibility.
             const finalizedLogEntry = {
               role: 'assistant',
-              content: finalMessage.trim(),
+              content: resolvedFinalMessage.trim(),
               timestamp: new Date().toISOString(),
               metadata: {
                 messageType: 'message', // Final answer from finalize tool (not a 'thought')
@@ -1440,14 +1453,14 @@ export class SystemToolsProvider {
           sendDesktopSessionCompletedNotification(
             agentName,
             initialUserMessage,
-            finalMessage.trim(),
+            resolvedFinalMessage.trim(),
             proofImagePath // Use local path for desktop notification
           );
           void this.agentService.sendSessionCompletedPushNotification(
             targetAgentId,
             agentName,
             context.sessionId,
-            finalMessage.trim(),
+            resolvedFinalMessage.trim(),
             initialUserMessage,
             followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
             proofImageUrl // Use HTTP URL for iOS push notification
@@ -1479,7 +1492,8 @@ export class SystemToolsProvider {
             agentId: targetAgentId,
             sessionId: context.sessionId,
             summary: typeof summary === 'string' ? summary : undefined,
-            finalMessage: typeof finalMessage === 'string' ? finalMessage.trim() : undefined,
+            finalMessage:
+              typeof resolvedFinalMessage === 'string' ? resolvedFinalMessage.trim() : undefined,
             feedback: typeof feedback === 'string' ? feedback : undefined,
             overallScore: overallScore ?? undefined,
             subscores: resolvedSubscores ?? undefined,
@@ -1651,6 +1665,7 @@ export class SystemToolsProvider {
               followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
               bugs,
               sessionContinues: true,
+              x_aglit_user_msg: nextMessage,
             },
           };
         }
@@ -1678,6 +1693,83 @@ export class SystemToolsProvider {
         ],
         isError: true,
       };
+    }
+  }
+
+  private maybePromoteThoughtToFinalMessage(
+    agentId: string,
+    sessionId: string,
+    finalMessage: string
+  ): string | null {
+    const trimmedFinal = finalMessage.trim();
+    if (!trimmedFinal) {
+      return null;
+    }
+    if (trimmedFinal.length >= 200) {
+      return null;
+    }
+
+    try {
+      const { conversationLogPath } = this.ensureSessionPaths(agentId, sessionId);
+      if (!fs.existsSync(conversationLogPath)) {
+        return null;
+      }
+      const raw = fs.readFileSync(conversationLogPath, 'utf-8').trim();
+      if (!raw) {
+        return null;
+      }
+
+      const lines = raw.split(/\r?\n/).filter(Boolean);
+      const recentLines = lines.slice(-20).reverse();
+      let candidate: string | null = null;
+
+      for (const line of recentLines) {
+        try {
+          const entry = JSON.parse(line);
+          if (!entry || entry.role !== 'assistant' || typeof entry.content !== 'string') {
+            continue;
+          }
+          const metadata =
+            entry.metadata && typeof entry.metadata === 'object'
+              ? (entry.metadata as Record<string, unknown>)
+              : undefined;
+          const messageType = metadata?.messageType;
+          const isThought = messageType === 'thought' || entry.hidden === true;
+          if (!isThought) {
+            continue;
+          }
+          const content = entry.content.trim();
+          if (!content) {
+            continue;
+          }
+          if (
+            content.includes('CRITICAL:') ||
+            content.includes('Continue the conversation naturally') ||
+            content.includes('[Session Recovery')
+          ) {
+            continue;
+          }
+          candidate = content;
+          break;
+        } catch {
+          // Ignore malformed log lines.
+        }
+      }
+
+      if (!candidate) {
+        return null;
+      }
+
+      const lengthThreshold = Math.max(200, trimmedFinal.length * 2);
+      if (candidate.length < lengthThreshold) {
+        return null;
+      }
+
+      console.log('🧾 [SystemTools] Promoting hidden assistant message to finalMessage');
+      return candidate;
+    } catch (error) {
+      console.warn('⚠️ [SystemTools] Failed to promote finalMessage:', error);
+      return null;
     }
   }
 

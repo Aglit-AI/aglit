@@ -60,10 +60,20 @@ const buildPrewarmQuery = (phrases: PrewarmPhrases): string => {
     parts.push('Call p1_system with action: "finalize" and finalMessage set to a brief greeting.');
   }
 
+  // Include macro context for frontmost app awareness
+  const macroContext = buildWaitForMessageMacroContext();
+  parts.push(`Context for generating suggestions:\n${macroContext}`);
+
   // Finalize immediately - finalize now waits for next message automatically.
   if (phrases.examplePhrases.length > 0) {
     const phrasesJson = JSON.stringify(phrases.examplePhrases);
-    parts.push(`Include followUpSuggestions: ${phrasesJson}.`);
+    parts.push(
+      `Include followUpSuggestions based on the frontmost app context above. If no relevant app-specific suggestions, use these defaults: ${phrasesJson}.`
+    );
+  } else {
+    parts.push(
+      'Include followUpSuggestions based on the frontmost app and recommended tools context above.'
+    );
   }
 
   parts.push('Do this immediately in the first turn. Do not call other tools or output text.');
@@ -75,110 +85,13 @@ const shouldShowPrewarmTranscript = (): boolean =>
   process.env.AGLIT_SHOW_PREWARM_TRANSCRIPT === '1';
 
 /**
- * Get the frontmost app's bundle ID (appId).
- * Returns null if desktop service is unavailable or no frontmost app found.
- */
-const getFrontmostAppId = async (): Promise<string | null> => {
-  try {
-    if (!container.isRegistered(DesktopService)) {
-      return null;
-    }
-    const desktopService = container.resolve(DesktopService);
-    const apps = await desktopService.listRunningApplications();
-    if (!apps) {
-      return null;
-    }
-    const frontmost = apps.find(app => app.frontmost === true);
-    return frontmost?.appId ?? null;
-  } catch {
-    return null;
-  }
-};
-
-/**
- * Get sample utterances from tools that match the frontmost app.
- * Returns up to 3 unique phrases from tools with matching appId.
- */
-const getContextAwarePhrases = async (frontmostAppId: string | null): Promise<string[]> => {
-  if (!frontmostAppId) {
-    return [];
-  }
-
-  try {
-    if (!container.isRegistered(LocalToolsProviderService)) {
-      return [];
-    }
-    const localToolsProvider = container.resolve(LocalToolsProviderService);
-    const customTools = await localToolsProvider.getCustomTools();
-
-    const phrases: string[] = [];
-    const seen = new Set<string>();
-
-    for (const tool of customTools) {
-      // Check if tool matches the frontmost app
-      if (tool.tool.appId !== frontmostAppId) {
-        continue;
-      }
-
-      // Extract sample utterances
-      const utterances = tool.tool.sampleUtterances;
-      if (!Array.isArray(utterances)) {
-        continue;
-      }
-
-      for (const utterance of utterances) {
-        const phrase =
-          typeof utterance === 'string'
-            ? utterance
-            : typeof utterance === 'object' && utterance !== null && 'phrase' in utterance
-              ? (utterance as { phrase?: string }).phrase
-              : null;
-
-        if (phrase && phrase.trim() && !seen.has(phrase.toLowerCase())) {
-          seen.add(phrase.toLowerCase());
-          // Remove {query} placeholders for cleaner suggestions
-          const cleanPhrase = phrase.replace(/\{[^}]+\}/g, '').trim();
-          if (cleanPhrase.length > 3) {
-            phrases.push(cleanPhrase);
-          }
-        }
-
-        if (phrases.length >= 3) {
-          break;
-        }
-      }
-
-      if (phrases.length >= 3) {
-        break;
-      }
-    }
-
-    return phrases;
-  } catch (error) {
-    console.warn(`⚠️ [Prewarm] Failed to get context-aware phrases:`, error);
-    return [];
-  }
-};
-
-/**
  * Get the best intro phrase and example phrases for an agent:
- * 1. First try context-aware phrases based on frontmost app
- * 2. Then try suggested phrases (learned from previous sessions)
- * 3. Fall back to agent's configured phrases
+ * 1. First try suggested phrases (learned from previous sessions)
+ * 2. Fall back to agent's configured phrases
  */
 const getPrewarmPhrases = async (agent: AgentConfig): Promise<PrewarmPhrases> => {
   let introPhrase: string | null = null;
   let examplePhrases: string[] = [];
-
-  // Get context-aware phrases based on frontmost app
-  const frontmostAppId = await getFrontmostAppId();
-  const contextPhrases = await getContextAwarePhrases(frontmostAppId);
-
-  if (contextPhrases.length > 0) {
-    console.log(
-      `[Prewarm] Found ${contextPhrases.length} context-aware phrases for frontmost app: ${frontmostAppId}`
-    );
-  }
 
   try {
     // Try suggested phrases first (personalized from previous sessions)
@@ -210,36 +123,6 @@ const getPrewarmPhrases = async (agent: AgentConfig): Promise<PrewarmPhrases> =>
       .map(p => (typeof p === 'string' ? p : p.phrase))
       .filter((p): p is string => !!p?.trim())
       .slice(0, 3);
-  }
-
-  // Merge context-aware phrases with example phrases (context-aware first, up to 3 total)
-  if (contextPhrases.length > 0) {
-    const seen = new Set(examplePhrases.map(p => p.toLowerCase()));
-    const merged: string[] = [];
-
-    // Add context-aware phrases first (prioritized)
-    for (const phrase of contextPhrases) {
-      if (!seen.has(phrase.toLowerCase())) {
-        merged.push(phrase);
-        seen.add(phrase.toLowerCase());
-      }
-      if (merged.length >= 3) break;
-    }
-
-    // Fill remaining slots with existing example phrases
-    for (const phrase of examplePhrases) {
-      if (merged.length >= 3) break;
-      if (!seen.has(phrase.toLowerCase())) {
-        merged.push(phrase);
-        seen.add(phrase.toLowerCase());
-      } else if (!merged.includes(phrase)) {
-        // Add if it wasn't already added from context phrases
-        merged.push(phrase);
-      }
-      if (merged.length >= 3) break;
-    }
-
-    examplePhrases = merged.slice(0, 3);
   }
 
   return { introPhrase, examplePhrases };

@@ -36,7 +36,7 @@ const TOOL_REJECTION_GUIDANCE =
   'Tool rejections: If a tool is rejected and the user provides a reason (often right after a REJECTED tool), acknowledge it immediately and treat it as the next request. Add a TODO if you cannot act yet.';
 
 const USER_FOLLOWUP_GUIDANCE =
-  'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If a finalize tool response includes nextUserMessage, treat it as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
+  'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is multi-step or long-running, immediately after acknowledging it, create a todo list via p1_todo add to plan the work. Finalize tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
 
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
@@ -608,6 +608,8 @@ Vary phrasing naturally. Skip approval messages when x_aglit_ai_autopilot is tru
   const sessionCompletionGuidance = isRootAgent
     ? 'When done, call p1_system finalize (ensure todos complete).'
     : 'Call p1_system finalize when done. Include finalMessage. Resolve todos first.';
+  const todoPlanningGuidance =
+    'After acknowledging the user request, if it is complex or multi-step, add a todo list via p1_todo and keep it updated until completion. Do not add todos for simple chit-chat or single-step asks.';
 
   const parts: string[] = [];
 
@@ -665,6 +667,7 @@ Vary phrasing naturally. Skip approval messages when x_aglit_ai_autopilot is tru
   }
 
   parts.push(sessionCompletionGuidance);
+  parts.push(todoPlanningGuidance);
 
   // If evaluation is enabled, add the finalize tool description to the system prompt
   if (hasEvaluationEnabled) {

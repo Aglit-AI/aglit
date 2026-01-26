@@ -248,16 +248,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
-        // If there's an active session with text, use queue/enqueue path (backend decides)
-        // Otherwise fall back to onSendClick to start a new session
-        if (trimmedMessage.length > 0 && hasActiveSession && todo?.onEnqueueClick) {
-          todo.onEnqueueClick();
-        } else if (!followUpDisabled) {
+        if (!followUpDisabled) {
           onSendClick();
         }
       }
     },
-    [todo, trimmedMessage.length, hasActiveSession, followUpDisabled, onSendClick]
+    [followUpDisabled, onSendClick]
   );
 
   const handleCloseQueueDialog = useCallback(() => {

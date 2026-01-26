@@ -140,21 +140,112 @@ export function buildTimelineItems(
     }
     return '';
   };
-  const resolveFallbackToolReason = (message: SessionConversation['messages'][number]) => {
-    const tools = Array.isArray((message as AssistantChainMessage).tools)
-      ? ((message as AssistantChainMessage).tools as ToolExecutionRecord[])
-      : [];
-    for (const tool of tools) {
+  const stripNamespaceMarkers = (text: string): string => {
+    if (!text || !text.includes('${')) return text;
+    return text
+      .replace(
+        /\$\{(?:action|emotion|knowledge):[\w]+(?::[^}|]+)?(?:\s*\|\|\s*['"][^'"]+['"])?\}\s*/gi,
+        ''
+      )
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  };
+  const resolveToolAction = (tool: ToolExecutionRecord): string => {
+    const argsAction =
+      typeof (tool.arguments as Record<string, unknown> | undefined)?.action === 'string'
+        ? ((tool.arguments as Record<string, unknown>)?.action as string)
+        : '';
+    const metaAction =
+      typeof (tool.metadata as Record<string, unknown> | undefined)?.action === 'string'
+        ? ((tool.metadata as Record<string, unknown>)?.action as string)
+        : '';
+    return argsAction || metaAction || '';
+  };
+  const resolveSpeakText = (tool: ToolExecutionRecord): string | null => {
+    const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+    const action = resolveToolAction(tool).toLowerCase();
+    const isSpeakTool =
+      (normalizedToolId === 'p1_avatar' && action === 'speak') ||
+      normalizedToolId === 'p1_system_speak' ||
+      (normalizedToolId === 'p1_system' && action === 'speak');
+    if (!isSpeakTool) {
+      return null;
+    }
+    const rawArgs = tool.arguments as Record<string, unknown> | undefined;
+    const rawText = typeof rawArgs?.text === 'string' ? rawArgs.text : '';
+    const resultText =
+      typeof (tool.result as Record<string, unknown> | undefined)?.text === 'string'
+        ? ((tool.result as Record<string, unknown>)?.text as string)
+        : '';
+    const candidate = resultText.trim().length > 0 ? resultText : rawText;
+    if (!candidate || candidate.trim().length === 0) {
+      return null;
+    }
+    return stripNamespaceMarkers(candidate);
+  };
+  const shouldSkipReason = (tool: ToolExecutionRecord, reason: string): boolean => {
+    const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+    const action = resolveToolAction(tool).toLowerCase();
+    if (normalizedToolId === 'p1_system' && action === 'finalize') {
+      return true;
+    }
+    return reason.trim().toLowerCase() === 'wrapping up';
+  };
+  const resolveFallbackToolMessage = (
+    tools: ToolExecutionRecord[]
+  ): { text: string; isReasoning: boolean } | null => {
+    if (!tools.length) return null;
+    const sortedTools = [...tools].sort(
+      (a, b) => resolveToolTimestamp(b) - resolveToolTimestamp(a)
+    );
+    for (const tool of sortedTools) {
+      const speakText = resolveSpeakText(tool);
+      if (speakText) {
+        return { text: speakText, isReasoning: false };
+      }
+    }
+    for (const tool of sortedTools) {
       const reason = resolveToolReason(tool);
-      if (reason) {
-        return formatToolReasonText(reason) ?? reason;
+      if (reason && !shouldSkipReason(tool, reason)) {
+        return { text: formatToolReasonText(reason) ?? reason, isReasoning: true };
+      }
+    }
+    // Fall back to any reason, but still skip "Wrapping up" and finalize tools
+    for (const tool of sortedTools) {
+      const reason = resolveToolReason(tool);
+      if (reason && !shouldSkipReason(tool, reason)) {
+        return { text: formatToolReasonText(reason) ?? reason, isReasoning: true };
+      }
+    }
+    // Last resort: use tool display name as fallback
+    const lastTool = sortedTools[sortedTools.length - 1];
+    if (lastTool) {
+      const displayName = resolveToolDisplayName(lastTool) ?? lastTool.displayName ?? null;
+      const operation = resolveToolOperationLabel(lastTool);
+      if (displayName) {
+        const label = operation ? `${displayName}: ${operation}` : displayName;
+        return { text: formatToolReasonText(label) ?? label, isReasoning: true };
       }
     }
     return null;
   };
-  const resolveFallbackToolThought = (toolExecutions: ToolExecutionRecord[]): string | null => {
+  const resolveFallbackToolReason = (
+    message: SessionConversation['messages'][number]
+  ): { text: string; isReasoning: boolean } | null => {
+    const tools = Array.isArray((message as AssistantChainMessage).tools)
+      ? ((message as AssistantChainMessage).tools as ToolExecutionRecord[])
+      : [];
+    return resolveFallbackToolMessage(tools);
+  };
+  const resolveFallbackToolThought = (
+    toolExecutions: ToolExecutionRecord[]
+  ): { text: string; isReasoning: boolean } | null => {
     if (!toolExecutions.length) {
       return null;
+    }
+    const fallback = resolveFallbackToolMessage(toolExecutions);
+    if (fallback) {
+      return fallback;
     }
     const sortedTools = [...toolExecutions].sort(
       (a, b) => resolveToolTimestamp(a) - resolveToolTimestamp(b)
@@ -163,14 +254,13 @@ export function buildTimelineItems(
     if (!primaryTool) {
       return null;
     }
-    const reason = resolveToolReason(primaryTool);
-    if (reason) {
-      return formatToolReasonText(reason) ?? reason;
-    }
     const displayName = resolveToolDisplayName(primaryTool) ?? primaryTool.displayName ?? null;
     const operation = resolveToolOperationLabel(primaryTool);
     const label = displayName ? (operation ? `${displayName}: ${operation}` : displayName) : 'tool';
-    return formatToolReasonText(`Executing ${label}`) ?? `Executing ${label}`;
+    return {
+      text: formatToolReasonText(`Executing ${label}`) ?? `Executing ${label}`,
+      isReasoning: true,
+    };
   };
 
   // Helper to check if two assistant messages have substantially overlapping content
@@ -203,16 +293,18 @@ export function buildTimelineItems(
       }
       const messageText = resolveContentText(displayMessage.content).trim();
       if (displayMessage.role === 'assistant' && messageText.length === 0) {
-        const fallbackReason = resolveFallbackToolReason(displayMessage);
-        if (fallbackReason) {
+        const fallbackMessage = resolveFallbackToolReason(displayMessage);
+        if (fallbackMessage) {
           displayMessage = {
             ...displayMessage,
-            content: fallbackReason,
-            messageType: 'thought',
-            metadata: {
-              ...(displayMessage.metadata ?? {}),
-              isReasoning: true,
-            },
+            content: fallbackMessage.text,
+            messageType: fallbackMessage.isReasoning ? 'thought' : displayMessage.messageType,
+            metadata: fallbackMessage.isReasoning
+              ? {
+                  ...(displayMessage.metadata ?? {}),
+                  isReasoning: true,
+                }
+              : displayMessage.metadata,
           };
         }
       }
@@ -237,6 +329,43 @@ export function buildTimelineItems(
     });
   }
 
+  if (session.toolExecutions?.length) {
+    const visibleTools = includeHiddenMessages
+      ? session.toolExecutions
+      : session.toolExecutions.filter(tool => !tool.hiddenFromConversation);
+    visibleTools.forEach(tool => {
+      const speakText = resolveSpeakText(tool);
+      if (!speakText) {
+        return;
+      }
+      const isDuplicate = seenAssistantContent.some(existing =>
+        hasOverlappingContent(existing, speakText)
+      );
+      if (isDuplicate) {
+        return;
+      }
+      const toolTimestamp = resolveToolTimestamp(tool);
+      const messageTimestamp = toolTimestamp
+        ? new Date(toolTimestamp)
+        : new Date(session.lastActivity);
+      const assistantMessage = {
+        role: 'assistant' as const,
+        content: speakText,
+        timestamp: messageTimestamp,
+        metadata: {
+          ...(tool.metadata ?? {}),
+          fromSpeakTool: true,
+        },
+      };
+      seenAssistantContent.push(speakText);
+      items.push({
+        type: 'message',
+        timestamp: messageTimestamp,
+        data: assistantMessage,
+      });
+    });
+  }
+
   const hasAssistantMessage = items.some(
     item => item.type === 'message' && item.data?.role === 'assistant'
   );
@@ -256,10 +385,10 @@ export function buildTimelineItems(
         timestamp: messageTimestamp,
         data: {
           role: 'assistant',
-          content: fallbackThought,
+          content: fallbackThought.text,
           timestamp: messageTimestamp,
-          messageType: 'thought',
-          metadata: { isReasoning: true },
+          messageType: fallbackThought.isReasoning ? 'thought' : undefined,
+          metadata: fallbackThought.isReasoning ? { isReasoning: true } : undefined,
         },
       });
     }
@@ -892,6 +1021,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     () => collapseAssistantTimelineItems(items, session.toolExecutions ?? []),
     [items, session.toolExecutions]
   );
+  const autoApproveTools = session.sessionContext?.autoApproveTools === true;
+  const shouldShowPendingApprovalBanner =
+    Boolean(pendingToolApproval) && (!autoApproveTools || pendingToolApproval?.type === 'manual');
+  const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
   const previousItemCountRef = useRef(displayItems.length);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
@@ -1515,17 +1648,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   if (displayItems.length === 0) {
     // Show pending approval banner instead of thinking banner when there's a pending tool (regardless of streaming state)
     const pendingApprovalBanner =
-      pendingToolApproval && onOpenApprovalDialog ? (
+      pendingApproval && onOpenApprovalDialog ? (
         <div className="mt-4 flex w-full justify-start px-1 sm:px-3">
           <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div>
               <p className="text-sm font-semibold text-white">
-                {pendingToolApproval.type === 'manual'
+                {pendingApproval.type === 'manual'
                   ? 'Manual action required'
                   : 'Tool approval pending'}
               </p>
               <p className="text-xs text-slate-300/80">
-                {pendingToolApproval.type === 'manual'
+                {pendingApproval.type === 'manual'
                   ? 'Complete the manual step to continue.'
                   : 'Review the request to approve or reject.'}
               </p>
@@ -1542,7 +1675,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       ) : null;
 
     const thinkingBanner =
-      showStreamingBanner && !pendingToolApproval ? (
+      showStreamingBanner && !shouldShowPendingApprovalBanner ? (
         <div className="mt-4 flex w-full justify-start px-1 sm:px-3">
           <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
@@ -1702,17 +1835,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   // Show pending approval banner at bottom when there's a pending tool
   // Shows even when approval dialog is open (visible behind the dialog)
-  const pendingApprovalBannerElement = pendingToolApproval ? (
+  const pendingApprovalBannerElement = pendingApproval ? (
     <div className="pb-2 last:pb-0 flex w-full justify-start px-1 sm:px-3">
       <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div>
           <p className="text-sm font-semibold text-white">
-            {pendingToolApproval.type === 'manual'
-              ? 'Manual action required'
-              : 'Tool approval pending'}
+            {pendingApproval.type === 'manual' ? 'Manual action required' : 'Tool approval pending'}
           </p>
           <p className="text-xs text-slate-300/80">
-            {pendingToolApproval.type === 'manual'
+            {pendingApproval.type === 'manual'
               ? 'Complete the manual step to continue.'
               : 'Review the request to approve or reject.'}
           </p>
@@ -1774,7 +1905,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   // Thinking banner shown at bottom of timeline when session is active
   // Don't show thinking banner when there's a pending approval (show approval banner instead)
-  const showThinkingBanner = showStreamingBanner && !pendingToolApproval;
+  const showThinkingBanner = showStreamingBanner && !shouldShowPendingApprovalBanner;
   const thinkingText = 'thinking…';
   const thinkingBannerElement = showThinkingBanner ? (
     <div className="pb-2 last:pb-0 flex w-full justify-start px-1 sm:px-3">

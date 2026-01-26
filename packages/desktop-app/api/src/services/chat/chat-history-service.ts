@@ -2002,6 +2002,12 @@ ${toolsList}
     delete (baseMetadata as any).hidden_from_conversation;
     delete (baseMetadata as any).hiddenFromConversation;
 
+    const isQueuedUserMessage = baseMetadata.source === 'queued_user_message';
+    const excludeFromLLM =
+      typeof (baseMetadata as any).excludeFromLLM === 'boolean'
+        ? ((baseMetadata as any).excludeFromLLM as boolean)
+        : !isQueuedUserMessage;
+
     const userMessage = {
       role: 'user',
       content: message.content,
@@ -2011,7 +2017,7 @@ ${toolsList}
         ...baseMetadata,
         // Only set source to 'user_interaction' if not already provided
         ...(baseMetadata.source ? {} : { source: 'user_interaction' }),
-        excludeFromLLM: true, // Flag to prevent LLM from seeing this in context
+        excludeFromLLM, // Allow queued user messages into LLM context by default
       },
       hiddenFromConversation: hiddenFromConversation ? true : undefined,
     };

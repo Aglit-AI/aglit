@@ -23,15 +23,7 @@ import type {
   SessionTodoProof,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import {
-  CheckCircle2,
-  Circle,
-  CircleDot,
-  ExternalLink,
-  Loader2,
-  X,
-  XCircle,
-} from 'lucide-react';
+import { CheckCircle2, Circle, CircleDot, ExternalLink, Loader2, X, XCircle } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { Dialog } from '../../Dialog';
@@ -56,15 +48,15 @@ const formatTimestamp = (value: string) => {
 const renderStatusIcon = (status: SessionTodoItem['status']): ReactNode => {
   switch (status) {
     case 'completed':
-      return <CheckCircle2 className="h-4 w-4 text-emerald-400" />;
+      return <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />;
     case 'cancelled':
-      return <XCircle className="h-4 w-4 text-rose-400" />;
+      return <XCircle className="h-3.5 w-3.5 text-rose-400" />;
     case 'in_progress':
     case 'processing':
-      return <CircleDot className="h-4 w-4 text-sky-400 animate-pulse" />;
+      return <CircleDot className="h-3.5 w-3.5 text-sky-400 animate-pulse" />;
     case 'pending':
     default:
-      return <Circle className="h-4 w-4 text-slate-400" />;
+      return <Circle className="h-3.5 w-3.5 text-slate-400" />;
   }
 };
 
@@ -123,7 +115,7 @@ const TodoItemCard = memo(function TodoItemCard({
 
   return (
     <div
-      className={`rounded-lg border transition-colors ${
+      className={`rounded-md border transition-colors ${
         item.status === 'completed'
           ? 'border-emerald-500/30 bg-emerald-500/5'
           : item.status === 'cancelled'
@@ -141,14 +133,14 @@ const TodoItemCard = memo(function TodoItemCard({
         }`}
       >
         <div
-          className={`flex items-start gap-3 p-3 ${
+          className={`flex items-start gap-2 p-2.5 ${
             item.status === 'completed' && item.proof ? 'md:flex-1 md:min-w-0' : ''
           }`}
         >
           <div className="flex-shrink-0 pt-0.5">{renderStatusIcon(item.status)}</div>
           <div className="flex-1 min-w-0">
             <p
-              className={`text-sm leading-relaxed break-words ${
+              className={`text-xs leading-snug break-words ${
                 item.status === 'completed' || item.status === 'cancelled'
                   ? 'text-slate-300/80'
                   : 'text-slate-100'
@@ -157,23 +149,23 @@ const TodoItemCard = memo(function TodoItemCard({
               {item.content}
             </p>
             {item.status === 'cancelled' && (item.cancelledReason || item.reasonNotPossible) && (
-              <p className="mt-1.5 text-xs text-rose-300/80 italic">
+              <p className="mt-1 text-[11px] text-rose-300/80 italic">
                 {t('chat.reason')} {item.cancelledReason || item.reasonNotPossible}
               </p>
             )}
-            <div className="mt-2 flex items-center gap-3 text-[11px]">
+            <div className="mt-1.5 flex items-center gap-2 text-[10px]">
               {item.status === 'completed' && item.proof && onViewToolExecution ? (
                 <button
                   type="button"
                   onClick={() => onViewToolExecution(item.proof!.id)}
-                  className="inline-flex items-center rounded-full px-2 py-0.5 font-medium bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 transition-colors cursor-pointer"
+                  className="inline-flex items-center rounded-full px-1.5 py-0.5 font-medium bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 transition-colors cursor-pointer"
                   title={t('chat.viewToolDetails')}
                 >
                   {getStatusLabel(item.status, t, item)}
                 </button>
               ) : (
                 <span
-                  className={`inline-flex items-center rounded-full px-2 py-0.5 font-medium ${
+                  className={`inline-flex items-center rounded-full px-1.5 py-0.5 font-medium ${
                     item.status === 'completed'
                       ? 'bg-emerald-500/20 text-emerald-300'
                       : item.status === 'cancelled'
@@ -197,16 +189,16 @@ const TodoItemCard = memo(function TodoItemCard({
             <button
               type="button"
               onClick={() => onCancelTodo(item.id)}
-              className="flex-shrink-0 rounded-full p-1.5 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+              className="flex-shrink-0 rounded-full p-1 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
               aria-label={t('chat.cancelTask')}
               title={t('chat.cancelTask')}
             >
-              <X size={14} />
+              <X size={12} />
             </button>
           )}
         </div>
         {item.status === 'completed' && item.proof && proofExecution && (
-          <div className="w-full md:flex-1 md:min-w-[280px] border-t md:border-t-0 md:border-l border-slate-700/40 overflow-hidden">
+          <div className="w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 overflow-hidden">
             <div
               role="button"
               tabIndex={0}
@@ -214,25 +206,25 @@ const TodoItemCard = memo(function TodoItemCard({
               onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
               }}
-              className="cursor-pointer p-3"
+              className="cursor-pointer p-2.5"
             >
               {hasFormattedProof ? (
                 <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} />
               ) : (
-                <div className="text-xs text-slate-400 text-center py-2">
+                <div className="text-[11px] text-slate-400 text-center py-2">
                   {item.proof.displayName || item.proof.toolName}
                 </div>
               )}
             </div>
             {streamId && onViewStream && (
-              <div className="px-3 pb-2">
+              <div className="px-2.5 pb-2">
                 <button
                   type="button"
                   onClick={e => {
                     e.stopPropagation();
                     onViewStream(streamId, proofTimestamp);
                   }}
-                  className="flex items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300 transition-colors"
+                  className="flex items-center gap-1.5 text-[11px] text-sky-400 hover:text-sky-300 transition-colors"
                 >
                   <ExternalLink size={12} />
                   {t('chat.viewLiveStream')}
@@ -249,9 +241,9 @@ const TodoItemCard = memo(function TodoItemCard({
             onKeyDown={e => {
               if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
             }}
-            className="flex items-center justify-center w-full md:flex-1 md:min-w-[280px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/30 cursor-pointer hover:bg-slate-700/30 p-4"
+            className="flex items-center justify-center w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/30 cursor-pointer hover:bg-slate-700/30 p-3"
           >
-            <span className="text-xs text-slate-400">
+            <span className="text-[11px] text-slate-400">
               {item.proof.displayName || item.proof.toolName}
             </span>
           </div>
@@ -501,19 +493,20 @@ export const TodoListDialog = memo(function TodoListDialog({
       isOpen={isOpen}
       onClose={onClose}
       title={t('chat.sessionTodoList')}
-      maxWidth="3xl"
+      maxWidth="xl"
       zIndex={100002}
+      contentClassName="px-3 sm:px-4 py-2.5 sm:py-3"
     >
-      <p className="text-sm text-slate-200/80">{t('chat.todoListDescription')}</p>
+      <p className="text-[11px] text-slate-200/80">{t('chat.todoListDescription')}</p>
       {hasQueuedMessages ? (
-        <div className="mt-4 overflow-hidden rounded-xl border border-slate-700/70 bg-slate-900/60">
+        <div className="mt-3 overflow-hidden rounded-md border border-slate-700/70 bg-slate-900/60">
           <div ref={todoListRef} className="max-h-[60vh] overflow-y-auto">
             {hasMoreToLoad && (
-              <div ref={loadMoreRef} className="flex items-center justify-center py-2">
-                <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
+              <div ref={loadMoreRef} className="flex items-center justify-center py-1.5">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
               </div>
             )}
-            <div className="space-y-3 p-4">
+            <div className="space-y-1.5 p-2.5">
               {visibleTodos.map(item => (
                 <TodoItemCard
                   key={item.id}
@@ -529,7 +522,7 @@ export const TodoListDialog = memo(function TodoListDialog({
               ))}
             </div>
           </div>
-          <div className="border-t border-slate-700/50 bg-slate-800/30 px-4 py-2.5 text-xs text-slate-400">
+          <div className="border-t border-slate-700/50 bg-slate-800/30 px-2.5 py-1.5 text-[10px] text-slate-400">
             <span>
               {t('chat.todoSummary', {
                 total: todoSummary.total,
@@ -542,7 +535,7 @@ export const TodoListDialog = memo(function TodoListDialog({
           </div>
         </div>
       ) : (
-        <div className="mt-6 rounded-xl border border-slate-700/60 bg-slate-900/80 px-4 py-6 text-center text-sm text-slate-300/80">
+        <div className="mt-4 rounded-md border border-slate-700/60 bg-slate-900/80 px-3 py-3 text-center text-[11px] text-slate-300/80">
           {t('chat.noTasksYet')}
         </div>
       )}

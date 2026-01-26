@@ -971,7 +971,18 @@ struct ScreenCaptureHelperMain {
             _ = NSApplication.shared
             NSApp?.setActivationPolicy(.prohibited)
             let helper = ScreenCaptureHelper()
-            sckLog("Helper starting (pid=\(ProcessInfo.processInfo.processIdentifier))", force: true)
+            let parentPid = getppid()
+            sckLog("Helper starting (pid=\(ProcessInfo.processInfo.processIdentifier), parent=\(parentPid))", force: true)
+
+            // Monitor parent process — exit immediately if the parent dies so we don't
+            // become an orphan that keeps the macOS screen-recording indicator active.
+            let parentSource = DispatchSource.makeProcessSource(identifier: parentPid, eventMask: .exit, queue: .global())
+            parentSource.setEventHandler {
+                sckLog("Parent process \(parentPid) exited — shutting down", force: true)
+                exit(0)
+            }
+            parentSource.resume()
+
             // Pre-warm content cache SYNCHRONOUSLY before accepting commands
             // This ensures SCShareableContent.current completes before Node sends requests,
             // preventing the first capture from timing out due to slow enumeration

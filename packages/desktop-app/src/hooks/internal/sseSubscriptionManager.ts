@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { ActiveSessionSnapshot } from '@aglit-ai/types';
 
 import { chatAPI } from '../../api/chat-api';
@@ -599,14 +600,37 @@ class SSESubscriptionManager {
 
     const hasSessionSubscription = sessionEventsManager.isSubscribed(sessionId);
 
-    if (eventType === 'session_stop') {
-      // Session ended - mark as ended and remove from active sessions
+    if (eventType === 'tool_start' || eventType === 'message_start' || eventType === 'text_delta') {
       if (session) {
-        session.status = 'ended';
+        if (session.status !== 'active') {
+          session.status = 'active';
+        }
+        if (eventType === 'message_start' || eventType === 'text_delta') {
+          session.messageStreamActive = true;
+        }
+        if (!hasSessionSubscription && session.agentId) {
+          void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
+        }
+        this.notifyListeners(true);
+      }
+      if (!hasSessionSubscription) {
+        sessionEventsManager.injectEvent(sessionId, event);
+      }
+      return;
+    }
+
+    if (eventType === 'session_stop') {
+      // Session stopped - keep it around so follow-up tools can still update the UI
+      if (session) {
+        session.status = 'stopped';
         session.messageStreamActive = false;
-        this.sessions.delete(sessionId);
-        this.recentlyEndedSessions.set(sessionId, Date.now());
-        debugLog(`🏁 [SSEManager] Session ${sessionId} ended via global event`);
+        debugLog(`🛑 [SSEManager] Session ${sessionId} stopped via global event`);
+        if (!hasSessionSubscription && session.agentId) {
+          void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
+        }
+      }
+      if (!hasSessionSubscription) {
+        sessionEventsManager.injectEvent(sessionId, event);
       }
       // Notify with immediate=true to bypass debounce for stop events
       this.notifyListeners(true);
@@ -676,6 +700,7 @@ class SSESubscriptionManager {
     const previousSessions = new Map(this.sessions);
     const currentSessionIds = new Set<string>();
     let hasStopOrEndTransition = false;
+    const STOPPED_SESSION_TTL_MS = 60_000;
 
     // Clear existing sessions and rebuild from snapshot
     this.sessions.clear();
@@ -727,7 +752,7 @@ class SSESubscriptionManager {
         this.recentlyEndedSessions.delete(sessionId);
       }
 
-      if (normalizedStatus === 'ended' || normalizedStatus === 'stopped') {
+      if (normalizedStatus === 'ended') {
         debugLog(`🛑 [SSEManager] Filtering ended session from active map:`, {
           sessionId,
           status: normalizedStatus,
@@ -754,6 +779,11 @@ class SSESubscriptionManager {
         hasPendingApproval: snapshot.hasPendingApproval ?? false,
       };
       this.sessions.set(sessionId, session);
+
+      if (normalizedStatus === 'stopped') {
+        session.messageStreamActive = false;
+        hasStopOrEndTransition = true;
+      }
 
       // Handle new sessions - subscribe to events and trigger immediate UI update
       if (!previousSession && snapshot.agentId) {
@@ -783,7 +813,7 @@ class SSESubscriptionManager {
           `🔄 [SSEManager] Status transition detected for ${sessionId}: ${previousSession.status} → ${session.status}`
         );
         // Unsubscribe from ended/stopped sessions
-        if (session.status === 'ended' || session.status === 'stopped') {
+        if (session.status === 'ended') {
           debugLog(
             `🛑 [SSEManager] Session ${sessionId} stopped/ended, will trigger immediate UI update`
           );
@@ -796,8 +826,18 @@ class SSESubscriptionManager {
     }
 
     // Unsubscribe from sessions that are no longer in the active list
+    const now = Date.now();
     for (const sessionId of previousSessions.keys()) {
       if (!currentSessionIds.has(sessionId)) {
+        const previousSession = previousSessions.get(sessionId);
+        if (previousSession?.status === 'stopped') {
+          const lastActivity = previousSession.lastActivity ?? now;
+          if (now - lastActivity < STOPPED_SESSION_TTL_MS) {
+            this.sessions.set(sessionId, previousSession);
+            currentSessionIds.add(sessionId);
+            continue;
+          }
+        }
         sessionEventsManager.unsubscribeFromSession(sessionId);
         this.markSessionEnded(sessionId);
         hasStopOrEndTransition = true;
@@ -829,8 +869,16 @@ class SSESubscriptionManager {
     // Track message streaming state
     if (lastEvent.type === 'message_added' || lastEvent.type === 'message_start') {
       // Model started generating a new message
+      let changed = false;
       if (!session.messageStreamActive) {
         session.messageStreamActive = true;
+        changed = true;
+      }
+      if (session.status !== 'active') {
+        session.status = 'active';
+        changed = true;
+      }
+      if (changed) {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'message_stream_end') {
@@ -838,6 +886,11 @@ class SSESubscriptionManager {
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
         this.notifyListeners();
+      }
+    } else if (lastEvent.type === 'tool_start') {
+      if (session.status !== 'active') {
+        session.status = 'active';
+        this.notifyListeners(true);
       }
     } else if (
       lastEvent.type === 'session_paused' &&
@@ -853,7 +906,7 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'stopped' || lastEvent.type === 'session_stop') {
-      // Session ended completely - update status and unsubscribe
+      // Session stopped - keep session available for follow-up updates
       let changed = false;
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
@@ -862,8 +915,6 @@ class SSESubscriptionManager {
       if (session.status !== 'stopped') {
         session.status = 'stopped';
         changed = true;
-        // Unsubscribe from stopped sessions
-        sessionEventsManager.unsubscribeFromSession(sessionId);
       }
       if (changed) {
         // IMMEDIATE notification for stop events - no debouncing

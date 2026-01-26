@@ -23,7 +23,7 @@ p1_file:
     properties:
       action:
         type: string
-        enum: [ view, write, update, delete, image_analyze, annotate, search ]
+        enum: [ view, write, update, delete, image_analyze, annotate, search, open ]
         description: "The file operation to perform."
       file_path:
         type: string
@@ -185,6 +185,10 @@ p1_file:
       openedInIDE:
         type: string
         description: "For view/write/update - IDE that opened the file (e.g., 'vscode', 'cursor')."
+      # Open action output
+      openedWith:
+        type: string
+        description: "For open - the application that opened the file."
     required: [ success, action ]
     additionalProperties: false
 

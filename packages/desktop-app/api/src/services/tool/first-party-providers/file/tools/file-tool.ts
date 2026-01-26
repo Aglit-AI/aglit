@@ -7,12 +7,21 @@ import type { FileToolInterface } from '../file-provider';
 import { ImageAnalysisTool } from './file-image-analysis-tool';
 import { FileAnnotateTool } from './file-annotate-tool';
 import { FileDeleteTool } from './file-delete';
+import { FileOpenTool } from './file-open-tool';
 import { FileSearchTool } from './file-search-tool';
 import { FileUpdateTool } from './file-update-tool';
 import { FileWriteTool } from './file-write-tool';
 import { ViewFileTool } from './view-file';
 
-type FileAction = 'view' | 'write' | 'update' | 'delete' | 'image_analyze' | 'annotate' | 'search';
+type FileAction =
+  | 'view'
+  | 'write'
+  | 'update'
+  | 'delete'
+  | 'image_analyze'
+  | 'annotate'
+  | 'search'
+  | 'open';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected file action: ${x}`);
@@ -31,6 +40,7 @@ export class FileTool implements FileToolInterface {
   private imageAnalyzeTool = new ImageAnalysisTool();
   private annotateTool = new FileAnnotateTool();
   private searchTool = new FileSearchTool();
+  private openTool = new FileOpenTool();
 
   get id(): string {
     return 'p1_file';
@@ -45,7 +55,7 @@ export class FileTool implements FileToolInterface {
   }
 
   get description(): string {
-    return 'Unified file operations tool. Use action parameter for view, write, update, delete, image_analyze, annotate, or search.';
+    return 'Unified file operations tool. Use action parameter for view, write, update, delete, image_analyze, annotate, search, or open.';
   }
 
   get inputSchema(): ExtendedJSONSchema {
@@ -91,6 +101,9 @@ export class FileTool implements FileToolInterface {
         case 'search':
           return await this.searchTool.execute(terminalService, args, context);
 
+        case 'open':
+          return await this.openTool.execute(terminalService, args, context);
+
         default:
           return assertNever(action);
       }
@@ -132,6 +145,8 @@ export class FileTool implements FileToolInterface {
         return getPreview(this.annotateTool);
       case 'search':
         return getPreview(this.searchTool);
+      case 'open':
+        return getPreview(this.openTool);
       default:
         return assertNever(action);
     }

@@ -90,7 +90,7 @@ interface UseVoiceServiceResult {
   /** Disconnect WebSocket */
   disconnectWebSocket: () => void;
   /** Send text message */
-  sendTextMessage: (text: string) => void;
+  sendTextMessage: (text: string, overrideSessionId?: string) => void;
 }
 
 export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServiceResult {
@@ -389,6 +389,12 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
       // Use override if provided, otherwise use prop value
       const effectiveSessionId = overrideSessionId ?? sessionId;
       log('Starting recording for agent:', agentId, 'session:', effectiveSessionId);
+      if (effectiveSessionId && effectiveSessionId !== sessionId) {
+        optionsRef.current = { ...optionsRef.current, sessionId: effectiveSessionId };
+        if (isActiveRef.current) {
+          subscribeToVoiceService(optionsRef.current);
+        }
+      }
 
       // Activate voice mode if not already active
       activate();
@@ -414,6 +420,7 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
       connect,
       startCapture,
       deviceId,
+      subscribeToVoiceService,
       log,
     ]
   );
@@ -443,10 +450,19 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
 
   // Send text message through voice websocket (for TTS in voice mode)
   const sendTextMessage = useCallback(
-    async (text: string) => {
+    async (text: string, overrideSessionId?: string) => {
       log('Sending text message:', text);
+      const effectiveSessionId = overrideSessionId ?? sessionId;
+      if (!effectiveSessionId) {
+        console.warn('❌ [VoiceService] Missing session ID for text message');
+        return;
+      }
+      if (effectiveSessionId !== sessionId) {
+        optionsRef.current = { ...optionsRef.current, sessionId: effectiveSessionId };
+      }
       // Activate if not already (for text-only voice mode)
       activate();
+      setActiveAgent(agentId, effectiveSessionId);
 
       // Wait for websocket to be connected before sending
       if (connectionState !== 'connected') {
@@ -459,9 +475,18 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
         }
       }
 
-      sendTextMessageToStore(text, agentId, sessionId);
+      sendTextMessageToStore(text, agentId, effectiveSessionId);
     },
-    [sendTextMessageToStore, agentId, sessionId, activate, connect, connectionState, log]
+    [
+      sendTextMessageToStore,
+      agentId,
+      sessionId,
+      activate,
+      setActiveAgent,
+      connect,
+      connectionState,
+      log,
+    ]
   );
 
   return {

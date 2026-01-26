@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   AVATAR_MODELS,
@@ -30,6 +30,7 @@ import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
+import { createConversationPipeline } from './hooks/useConversationPipeline';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync } from './hooks/useUser';
@@ -98,6 +99,15 @@ const resolveSkipSetupFlag = (): boolean => {
 
   return false;
 };
+
+type PendingOverlayMessage = {
+  text: string;
+  agentId?: string;
+  sessionId?: string | null;
+  enqueuedAt: number;
+};
+
+const MAX_PENDING_OVERLAY_MESSAGES = 25;
 
 const PROACTIVE_TYPING_DELAY_MS = 2500;
 const PROACTIVE_CAPTURE_COOLDOWN_MS = 600;
@@ -628,6 +638,105 @@ export default function App() {
     };
   }, [isDesktop, isOverlayWindow]);
 
+  const overlayPendingMessagesRef = useRef<PendingOverlayMessage[]>([]);
+  const activeVoiceAgentId = useVoiceServiceStore(state => state.activeAgentId);
+  const activeVoiceSessionId = useVoiceServiceStore(state => state.activeSessionId);
+  const voiceSubscriptionCount = useVoiceServiceStore(state => state.subscriptions.size);
+
+  const resolveOverlayMessageRoute = useCallback(
+    (dataAgentId?: string, dataSessionId?: string | null) => {
+      const voiceService = useVoiceServiceStore.getState();
+      const subscriptions = Array.from(voiceService.subscriptions.values());
+      const fallbackSub =
+        subscriptions.find(sub => sub.serverLoop) ?? subscriptions[0] ?? undefined;
+      const agentId = dataAgentId ?? voiceService.activeAgentId ?? fallbackSub?.agentId;
+      const sessionId = dataSessionId ?? voiceService.activeSessionId ?? fallbackSub?.sessionId;
+
+      if (!agentId || !sessionId) {
+        return null;
+      }
+
+      return { agentId, sessionId };
+    },
+    []
+  );
+
+  const queueOverlayMessage = useCallback((pending: PendingOverlayMessage) => {
+    const queue = overlayPendingMessagesRef.current;
+    const last = queue[queue.length - 1];
+    if (last && last.text === pending.text && pending.enqueuedAt - last.enqueuedAt < 1000) {
+      return;
+    }
+    const nextQueue = [...queue, pending];
+    if (nextQueue.length > MAX_PENDING_OVERLAY_MESSAGES) {
+      nextQueue.splice(0, nextQueue.length - MAX_PENDING_OVERLAY_MESSAGES);
+    }
+    overlayPendingMessagesRef.current = nextQueue;
+    console.warn('🎤 [App] Queued overlay message (awaiting session)', {
+      text: pending.text,
+      agentId: pending.agentId,
+      sessionId: pending.sessionId,
+      queueSize: nextQueue.length,
+    });
+  }, []);
+
+  // Listen for user messages from overlay windows and forward to voice WebSocket
+  const overlayMessagePipeline = useMemo(
+    () =>
+      createConversationPipeline({
+        isEnabled: () => true,
+        getSessionId: async sessionIdOverride => sessionIdOverride ?? null,
+        sendText: (text, { sessionId, agentId }) => {
+          if (!agentId) {
+            console.warn('[OverlayConversationPipeline] Missing agentId for dispatch');
+            return;
+          }
+          const voiceService = useVoiceServiceStore.getState();
+          voiceService.sendTextMessage(text, agentId, sessionId);
+        },
+        logPrefix: 'OverlayConversationPipeline',
+      }),
+    []
+  );
+
+  const flushOverlayMessageQueue = useCallback(async () => {
+    const pendingQueue = overlayPendingMessagesRef.current;
+    if (pendingQueue.length === 0) {
+      return;
+    }
+    console.log('🎤 [App] Flushing overlay message queue', { count: pendingQueue.length });
+    const remaining: PendingOverlayMessage[] = [];
+
+    for (const pending of pendingQueue) {
+      const route = resolveOverlayMessageRoute(pending.agentId, pending.sessionId);
+      if (!route) {
+        remaining.push(pending);
+        continue;
+      }
+      console.log('🎤 [App] Sending queued overlay message', {
+        text: pending.text,
+        agentId: route.agentId,
+        sessionId: route.sessionId,
+      });
+      await overlayMessagePipeline.sendUserText(pending.text, {
+        source: 'overlay-user-message-queued',
+        sessionId: route.sessionId,
+        agentId: route.agentId,
+      });
+    }
+
+    overlayPendingMessagesRef.current = remaining;
+    if (remaining.length > 0) {
+      console.warn('🎤 [App] Overlay message queue still pending', {
+        count: remaining.length,
+      });
+    }
+  }, [overlayMessagePipeline, resolveOverlayMessageRoute]);
+
+  useEffect(() => {
+    void flushOverlayMessageQueue();
+  }, [flushOverlayMessageQueue, activeVoiceAgentId, activeVoiceSessionId, voiceSubscriptionCount]);
+
   // Listen for user messages from overlay windows and forward to voice WebSocket
   useEffect(() => {
     if (!isDesktop || isOverlayWindow) {
@@ -662,14 +771,23 @@ export default function App() {
         return;
       }
 
-      const voiceService = useVoiceServiceStore.getState();
-      const agentId = data.agentId ?? voiceService.activeAgentId;
-      const sessionId = data.sessionId ?? voiceService.activeSessionId;
-
-      if (!agentId || !sessionId) {
-        console.warn('🎤 [App] Missing agentId or sessionId for user message');
+      const route = resolveOverlayMessageRoute(data.agentId, data.sessionId);
+      if (!route) {
+        queueOverlayMessage({
+          text: data.message.trim(),
+          agentId: data.agentId,
+          sessionId: data.sessionId ?? null,
+          enqueuedAt: Date.now(),
+        });
+        console.warn('🎤 [App] Queued overlay message awaiting session', {
+          dataAgentId: data.agentId,
+          dataSessionId: data.sessionId,
+        });
         return;
       }
+
+      const voiceService = useVoiceServiceStore.getState();
+      const { agentId, sessionId } = route;
 
       // Look up agent details for subscription
       const agent = useAgentStore.getState().agents.find(a => a.id === agentId);
@@ -703,11 +821,21 @@ export default function App() {
 
       // Send through the voice WebSocket
       console.log('🎤 [App] Sending text message via voice WebSocket', { agentId, sessionId });
-      voiceService.sendTextMessage(data.message.trim(), agentId, sessionId);
+      await overlayMessagePipeline.sendUserText(data.message.trim(), {
+        source: 'overlay-user-message',
+        sessionId,
+        agentId,
+      });
     });
 
     return cleanup;
-  }, [isDesktop, isOverlayWindow]);
+  }, [
+    isDesktop,
+    isOverlayWindow,
+    overlayMessagePipeline,
+    queueOverlayMessage,
+    resolveOverlayMessageRoute,
+  ]);
 
   const findEditableElement = useCallback((target: EventTarget | null): HTMLElement | null => {
     if (!(target instanceof HTMLElement)) {

@@ -5,7 +5,16 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { Eye, File, FileEdit, ImageIcon, Pencil, Trash2 } from 'lucide-react';
+import {
+  ExternalLink,
+  Eye,
+  File,
+  FileEdit,
+  ImageIcon,
+  Pencil,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
@@ -295,3 +304,44 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
   );
 });
 FileSearchRequest.displayName = 'FileSearchRequest';
+
+// p1_file_open
+export const FileOpenRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTypedTranslation();
+  const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
+  const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
+  return (
+    <div className="space-y-1.5 rounded border border-amber-500/40 bg-amber-500/5 p-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-slate-200">
+        <ExternalLink size={12} className="text-amber-400" />
+        <span className="font-medium text-xs">{t('toolRequest.openFile')}</span>
+        {filePath && (
+          <span className="text-[11px] font-mono text-slate-400">{formatPath(filePath)}</span>
+        )}
+      </div>
+      {filePath && (
+        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
+          {filePath}
+        </div>
+      )}
+      {/* Security Warning */}
+      <div className="rounded border border-rose-500/50 bg-rose-500/10 px-2 py-1.5">
+        <div className="flex items-start gap-1.5">
+          <ShieldAlert size={12} className="mt-0.5 flex-shrink-0 text-rose-400" />
+          <div>
+            <div className="text-[10px] font-semibold text-rose-300">
+              {t('toolRequest.securityWarning')}
+            </div>
+            <p className="mt-0.5 text-[10px] text-rose-200/80">
+              {t('toolRequest.openFileWarning')}
+            </p>
+          </div>
+        </div>
+      </div>
+      <KeyValueGrid
+        rows={[{ label: t('toolRequest.labels.window'), value: windowId, mono: true }]}
+      />
+    </div>
+  );
+});
+FileOpenRequest.displayName = 'FileOpenRequest';

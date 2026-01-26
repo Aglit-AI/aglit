@@ -17,9 +17,11 @@ import { getChatAPI } from '../api/chat-api';
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import {
+  clearPublicChatApiKey,
   clearPublicChatAuthSessionId,
   clearRemoteSessionToken,
   getPublicChatApiKey,
+  getPublicChatAuthSessionId,
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
@@ -50,7 +52,7 @@ import {
 } from '../utils/requestSigning';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { buildSessionAssetUrl } from '../utils/sessionAssetUtils';
-import { hasCryptoKey, storeApiKey } from '../utils/symmetricCrypto';
+import { deleteApiKey, hasCryptoKey, storeApiKey } from '../utils/symmetricCrypto';
 
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
@@ -1119,6 +1121,25 @@ export function RemoteChatPage() {
         return;
       }
 
+      if (isPublicChat) {
+        const authSessionId = getPublicChatAuthSessionId();
+        clearPublicChatAuthSessionId();
+        clearPublicChatApiKey();
+        if (authSessionId) {
+          void deleteApiKey(authSessionId).catch(error => {
+            console.warn('[RemoteChatPage] Failed to clear public chat crypto keys:', error);
+          });
+        }
+        publicCryptoUpgradeAttemptedRef.current = false;
+        setIsAuthenticated(false);
+        setRequiresTwoFactor(false);
+        setShowLoginDialog(true);
+        setTwoFactorError(null);
+        setTwoFactorChallenge(null);
+        setError('Session expired. Re-enter the API key to continue.');
+        return;
+      }
+
       // For transient errors, try validating the session first before clearing keys
       // Only clear keys if the session is truly invalid or we've already tried repair
       if (!encryptionRepairAttemptedRef.current && reason === 'no_encryption_key') {
@@ -1161,7 +1182,7 @@ export function RemoteChatPage() {
     return () => {
       window.removeEventListener('remoteSessionAuthRequired', handleAuthRequired);
     };
-  }, [runSessionValidation]);
+  }, [isPublicChat, runSessionValidation]);
 
   // Handle visibility change when switching between apps on mobile
   // This ensures the page refreshes its state when the user returns from another app

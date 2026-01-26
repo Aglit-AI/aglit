@@ -928,6 +928,26 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           }
           set({ connectionState: 'disconnected', _ws: null, _connectionInProgress: false });
 
+          if (event.code === 4402) {
+            const context = chatAPI.getContext();
+            if (
+              typeof window !== 'undefined' &&
+              (context === 'user-remote' || context === 'public-remote')
+            ) {
+              window.dispatchEvent(
+                new CustomEvent('remoteSessionAuthRequired', {
+                  detail: { source: 'voice-service', reason: 'no_encryption_key' },
+                })
+              );
+            }
+            set({
+              error: 'Voice encryption failed. Please re-authenticate.',
+              connectionState: 'error',
+              _shouldReconnect: false,
+            });
+            return;
+          }
+
           // Server close codes 4000-4001 indicate intentional replacement:
           // - 4000: Connection replaced by new connection with same sessionId
           // - 4001: Wake-word-listener closed because voice session took priority
@@ -1910,6 +1930,33 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               });
             }
           }
+          const sub =
+            state.subscriptions.get(state.activeAgentId || '') ??
+            Array.from(state.subscriptions.values()).find(s => s.serverLoop);
+          sub?.onEvent?.(msg);
+          break;
+        }
+
+        case 'error': {
+          const message = msg.message || 'Voice error';
+          set({ error: message, connectionState: 'error' });
+
+          const code = (msg as { code?: string }).code;
+          if (code === 'e2e_decrypt_failed') {
+            const context = chatAPI.getContext();
+            if (
+              typeof window !== 'undefined' &&
+              (context === 'user-remote' || context === 'public-remote')
+            ) {
+              window.dispatchEvent(
+                new CustomEvent('remoteSessionAuthRequired', {
+                  detail: { source: 'voice-service', reason: 'no_encryption_key' },
+                })
+              );
+            }
+            get().disconnect();
+          }
+
           const sub =
             state.subscriptions.get(state.activeAgentId || '') ??
             Array.from(state.subscriptions.values()).find(s => s.serverLoop);

@@ -37,9 +37,6 @@ import {
 import { normalizeToolIdentifier } from './toolIdentifiers';
 // New tool components - organized by provider and request/response
 import {
-  // System (custom tools)
-  CustomToolRequest,
-  CustomToolResponse,
   // System (todos + wait)
   AddTodosRequest,
   AddTodosResponse,
@@ -97,6 +94,9 @@ import {
   // System (tools and MCP)
   CreateOrUpdateToolRequest,
   CreateOrUpdateToolResponse,
+  // System (custom tools)
+  CustomToolRequest,
+  CustomToolResponse,
   DeleteDesktopAppProfileRequest,
   DeleteDesktopAppProfileResponse,
   DeleteTaskRequest,
@@ -108,13 +108,15 @@ import {
   DesktopWindowResponse,
   FileAnnotateRequest,
   FileAnnotateResponse,
-  FinalizeMessageRequest,
-  FinalizeMessageResponse,
   // File
   FileImageAnalyzeRequest,
   FileImageAnalyzeResponse,
+  FileOpenRequest,
+  FileOpenResponse,
   FileSearchRequest,
   FileSearchResponse,
+  FinalizeMessageRequest,
+  FinalizeMessageResponse,
   GetAgentRequest,
   GetAgentResponse,
   GetAgentVersionRequest,
@@ -676,6 +678,18 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <FileSearchRequest args={args} />;
+        case 'open':
+          if (showResponse) {
+            return (
+              <FileOpenResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <FileOpenRequest args={args} />;
         default:
           return null;
       }

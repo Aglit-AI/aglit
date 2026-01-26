@@ -27,6 +27,8 @@ const contentScale = 0.9;
 const backgroundFuzz = '12%';
 const markThreshold = '55%';
 const lockTimeoutMs = 5 * 60 * 1000;
+// Rounded corner radius as percentage of icon size (22.4% matches macOS superellipse)
+const cornerRadiusPercent = 0.224;
 
 function hasCommand(cmd, label) {
   try {
@@ -193,6 +195,33 @@ function generateSizedIcons(baseFile, prefix) {
   }
 }
 
+function applyRoundedCorners(iconFile, size) {
+  const radius = Math.round(size * cornerRadiusPercent);
+  const maskFile = path.join(generatedDir, `mask-${size}.png`);
+  const tempFile = path.join(generatedDir, `temp-rounded-${size}.png`);
+
+  // Create rounded rectangle mask
+  run(
+    `magick -size ${size}x${size} xc:none -draw "roundrectangle 0,0 ${size - 1},${size - 1} ${radius},${radius}" "${maskFile}"`
+  );
+
+  // Apply mask to icon for rounded corners with transparency
+  run(`magick "${iconFile}" "${maskFile}" -compose dst-in -composite "${tempFile}"`);
+
+  // Replace original with rounded version
+  fs.renameSync(tempFile, iconFile);
+
+  // Clean up mask
+  fs.unlinkSync(maskFile);
+}
+
+function applyRoundedCornersToAllIcons() {
+  for (const size of iconSizes) {
+    const iconFile = path.join(generatedDir, `icon-${size}x${size}.png`);
+    applyRoundedCorners(iconFile, size);
+  }
+}
+
 function generateIcns() {
   const iconsetDir = path.join(generatedDir, 'icon.iconset');
   if (fs.existsSync(iconsetDir)) {
@@ -315,10 +344,12 @@ function main() {
     createTransparentSquare();
     createAppSquare();
     generateSizedIcons(appSquare, 'icon');
-    // Logo should have the dark background, same as app icons
-    run(
-      `magick "${appSquare}" -resize ${logoSize}x${logoSize} "${path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`)}"`
-    );
+    // Apply rounded corners to app icons (macOS-style superellipse)
+    applyRoundedCornersToAllIcons();
+    // Logo should have the dark background, same as app icons (also with rounded corners)
+    const logoFile = path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`);
+    run(`magick "${appSquare}" -resize ${logoSize}x${logoSize} "${logoFile}"`);
+    applyRoundedCorners(logoFile, logoSize);
     if (hasIconutil) {
       generateIcns();
     } else {

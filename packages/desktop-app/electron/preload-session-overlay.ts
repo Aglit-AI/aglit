@@ -7,6 +7,11 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
+import log from 'electron-log/renderer';
+
+// Initialize renderer logging - forwards to main process log file
+log.transports.ipc.level = 'info';
+Object.assign(console, log.functions);
 
 import type { ApiAgent } from '../src/types/api';
 

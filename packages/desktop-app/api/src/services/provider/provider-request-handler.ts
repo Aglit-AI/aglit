@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
+import { container } from 'tsyringe';
 
 import { perfLog } from '../../utils/perf-log';
 import type {
@@ -31,8 +32,11 @@ import {
 import type { PausedToolService } from '../agent/paused-tool-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
-import { appendSessionContext } from '../chat/chat-history-service';
-import { updateSessionPrewarmState } from '../chat/chat-history-service';
+import {
+  appendSessionContext,
+  ChatHistoryService,
+  updateSessionPrewarmState,
+} from '../chat/chat-history-service';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
@@ -846,6 +850,69 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return false;
       };
 
+      const queueFollowUpMessage = async (
+        targetSessionId: string,
+        userQuery: string,
+        sourceDetail: string
+      ): Promise<void> => {
+        if (!pendingUserMessageService) {
+          return;
+        }
+        const trimmedQuery = userQuery.trim();
+        if (!trimmedQuery) {
+          return;
+        }
+        let deliveredToWaiter = false;
+        try {
+          deliveredToWaiter = pendingUserMessageService.tryDeliverToWaiter(
+            targetSessionId,
+            trimmedQuery
+          );
+          if (!deliveredToWaiter) {
+            pendingUserMessageService.queue(targetSessionId, trimmedQuery);
+          }
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to queue follow-up message:', error);
+        }
+
+        if (!suppressUserMessageLog) {
+          try {
+            const chatHistoryService = container.resolve(ChatHistoryService);
+            await chatHistoryService.logUserMessage(targetSessionId, agentId, {
+              content: trimmedQuery,
+              timestamp: new Date(),
+              metadata: {
+                source: 'queued_user_message',
+                sourceDetail,
+              },
+            });
+          } catch (logError) {
+            console.warn(
+              '⚠️ [ProviderInvocationRouter] Failed to log queued user message:',
+              logError
+            );
+          }
+        }
+
+        try {
+          const sessionPath = storageManager.getFullFilePath(
+            ['agents', agentId, 'sessions', targetSessionId],
+            { ensureParent: false }
+          );
+          await updateSessionPrewarmState(sessionPath, {
+            hiddenUntilUserMessage: false,
+            awaitingUserMessage: false,
+            context: null,
+          });
+          setSessionHiddenUntilUserMessage(targetSessionId, false);
+        } catch (updateError) {
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to update prewarm state for follow-up:',
+            updateError
+          );
+        }
+      };
+
       const queuedMessageId =
         typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
           ? req.body.queuedMessageId.trim()
@@ -990,11 +1057,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
         if (existing) {
           if (query) {
-            try {
-              await consumePrewarmMessage(sessionId, query);
-            } catch (error) {
-              console.warn('⚠️ [ProviderInvocationRouter] Failed to queue prewarm message:', error);
-            }
+            await queueFollowUpMessage(sessionId, query, 'text_barge_in');
           }
           console.warn(
             `⚠️ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`
@@ -1028,22 +1091,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         // Check for pending user messages that weren't consumed by a tool execution
         // (e.g., if session ended without any tool calls after queue_message was called)
-        const pendingFollowUp = pendingUserMessageService.consumePending(actualSessionId);
-        if (pendingFollowUp && status === 'completed') {
-          verboseLog(
-            `🔄 [ChatQueue] Found unconsumed pending message for session ${actualSessionId}, sending as follow-up: "${pendingFollowUp.substring(0, 50)}..."`
-          );
-          // Add to session todo service so it gets processed as a follow-up
-          try {
-            await sessionTodoService.enqueue(agentId, actualSessionId, pendingFollowUp);
+        if (status === 'completed') {
+          let pendingFollowUp = pendingUserMessageService.consumePending(actualSessionId);
+          while (pendingFollowUp) {
             verboseLog(
-              `🔄 [ChatQueue] Added pending message to session todo for follow-up processing`
+              `🔄 [ChatQueue] Found unconsumed pending message for session ${actualSessionId}, sending as follow-up: "${pendingFollowUp.substring(0, 50)}..."`
             );
-          } catch (error) {
-            console.warn(
-              '⚠️ [ProviderInvocationRouter] Failed to add pending message to session todo:',
-              error
-            );
+            // Add to session todo service so it gets processed as a follow-up
+            try {
+              await sessionTodoService.enqueue(agentId, actualSessionId, pendingFollowUp);
+              verboseLog(
+                `🔄 [ChatQueue] Added pending message to session todo for follow-up processing`
+              );
+            } catch (error) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Failed to add pending message to session todo:',
+                error
+              );
+            }
+            pendingFollowUp = pendingUserMessageService.consumePending(actualSessionId);
           }
         }
 
@@ -1400,7 +1466,7 @@ Set finalMessage to the greeting provided in the prompt (this will be spoken aut
 Use \${knowledge:firstName || '${userName}'} for the user's name in the greeting.
 Include any provided followUpSuggestions in the finalize call.
 Do not do any other work before that finalize call. Do not call other tools before it.
-After the finalize tool returns with nextUserMessage, treat it as the new user message and continue normally using the available tools.
+After the finalize tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the new user message and continue normally using the available tools.
 If the tool output includes openApps or recommendedCustomTools, treat them as the latest context and use them to tailor your response and suggestions (prefer them over any earlier context).
 Example finalize call:
 {"action":"finalize","finalMessage":"<greeting>","followUpSuggestions":["..."]}`;

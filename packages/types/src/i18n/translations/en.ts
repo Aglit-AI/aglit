@@ -886,9 +886,14 @@ export const en = {
       writeFile: 'Write File',
       updateFile: 'Update File',
       deleteFile: 'Delete File',
+      openFile: 'Open File',
       analyzeImage: 'Analyze Image',
       annotateAsset: 'Annotate Asset',
       searchFiles: 'Search Files',
+      // Security warnings
+      securityWarning: 'Security Warning',
+      openFileWarning:
+        'Opening files can execute code or launch applications. Only approve if you trust this file and its source.',
       // Terminal tool requests - additional
       listTerminalSessions: 'List Terminal Sessions',
       viewTerminal: 'View Terminal',
@@ -1403,6 +1408,8 @@ export const en = {
       updateFailed: 'Update Failed',
       fileDeleted: 'File Deleted',
       deleteFailed: 'Delete Failed',
+      fileOpened: 'File Opened',
+      openFailed: 'Open Failed',
       imageAnalyzed: 'Image Analyzed',
       analysisFailed: 'Analysis Failed',
       assetAnnotated: 'Asset Annotated',
@@ -1584,6 +1591,8 @@ export const en = {
         bytes: 'Bytes',
         regions: 'Regions',
         matches: 'Matches',
+        openedWith: 'Opened With',
+        extension: 'Extension',
         // Terminal-specific
         shell: 'Shell',
         cwd: 'CWD',

@@ -6,7 +6,7 @@ jest.mock('./third-party-mcp-tools-provider-service', () => ({
   ThirdPartyMcpToolsProviderService: jest.fn().mockImplementation(() => ({
     getProviderDescriptors: jest.fn().mockResolvedValue([]),
     listTools: jest.fn().mockResolvedValue([]),
-  }))
+  })),
 }));
 
 jest.mock('./first-party-tools-provider-service', () => ({
@@ -14,14 +14,14 @@ jest.mock('./first-party-tools-provider-service', () => ({
     getProviderDescriptors: jest.fn().mockResolvedValue([]),
     listTools: jest.fn().mockResolvedValue([]),
     injectToolsProviderService: jest.fn(),
-  }))
+  })),
 }));
 
 jest.mock('./local-tools-provider-service', () => ({
   LocalToolsProviderService: jest.fn().mockImplementation(() => ({
     getProviderDescriptors: jest.fn().mockResolvedValue([]),
     listTools: jest.fn().mockResolvedValue([]),
-  }))
+  })),
 }));
 
 import { ToolsProviderService } from './tools-provider-service';
@@ -34,6 +34,7 @@ const mockFirstParty = {
   getProviderDescriptors: jest.fn().mockResolvedValue([]),
   listTools: jest.fn().mockResolvedValue([]),
   injectToolsProviderService: jest.fn(),
+  executeTool: jest.fn(),
 } as any;
 
 const mockLocal = {
@@ -47,7 +48,12 @@ const mockThirdParty = {
 } as any;
 
 const mockAgentManagement = {} as any;
-const mockStreamingInterceptor = {} as any;
+const mockStreamingInterceptor = {
+  onBeforeToolExecution: jest.fn().mockResolvedValue(undefined),
+  onToolExecutionComplete: jest
+    .fn()
+    .mockImplementation(async (_toolId: string, result: any) => result),
+} as any;
 
 const mockSemanticService = {
   getEmbedding: jest.fn(),
@@ -87,10 +93,7 @@ describe('ToolsProviderService Integration', () => {
           providerId: 'local',
           providerName: 'local',
           providerType: 'local',
-          sampleUtterances: [
-            { utterance: 'sample one' },
-            { utterance: 'sample two' }
-          ]
+          sampleUtterances: [{ utterance: 'sample one' }, { utterance: 'sample two' }],
         },
         {
           id: 'tool2',
@@ -99,30 +102,32 @@ describe('ToolsProviderService Integration', () => {
           providerName: 'local',
           providerType: 'local',
           sampleUtterances: [
-            { utterance: 'pattern {arg}' } // Should be skipped
-          ]
-        }
+            { utterance: 'pattern {arg}' }, // Should be skipped
+          ],
+        },
       ];
 
       mockLocal.listTools.mockResolvedValue(tools);
-      
+
       await service.refreshToolCache();
 
       expect(mockSemanticService.cacheEmbeddings).toHaveBeenCalledWith([
         'sample one',
-        'sample two'
+        'sample two',
       ]);
     });
 
     it('should gracefully handle semantic service errors', async () => {
-      mockLocal.listTools.mockResolvedValue([{
+      mockLocal.listTools.mockResolvedValue([
+        {
           id: 'tool1',
           name: 'tool1',
           providerId: 'local',
           providerName: 'local',
           providerType: 'local',
-          sampleUtterances: [{ utterance: 'sample' }]
-      }]);
+          sampleUtterances: [{ utterance: 'sample' }],
+        },
+      ]);
       mockSemanticService.cacheEmbeddings.mockRejectedValue(new Error('Embedding failed'));
 
       // Should not throw
@@ -132,32 +137,113 @@ describe('ToolsProviderService Integration', () => {
 
   describe('resolveCustomToolSampleUtterance', () => {
     it('should delegate to ToolMatchingService', async () => {
-      mockLocal.listTools.mockResolvedValue([{
-        id: 'tool1',
-        name: 'tool1',
-        providerId: 'local',
-        providerName: 'local',
-        providerType: 'local',
-      }]);
-      
-      const expectedResult = { 
-        normalized: 'test', 
+      mockLocal.listTools.mockResolvedValue([
+        {
+          id: 'tool1',
+          name: 'tool1',
+          providerId: 'local',
+          providerName: 'local',
+          providerType: 'local',
+        },
+      ]);
+
+      const expectedResult = {
+        normalized: 'test',
         matches: [],
-        matchType: 'fuzzy' as const // explicit cast
+        matchType: 'fuzzy' as const, // explicit cast
       };
       mockToolMatchingService.resolveCustomToolSampleUtterance.mockResolvedValue(expectedResult);
 
       const result = await service.resolveCustomToolSampleUtterance({
-        utterance: 'test'
+        utterance: 'test',
       });
 
       expect(mockToolMatchingService.resolveCustomToolSampleUtterance).toHaveBeenCalledWith(
         expect.objectContaining({
           utterance: 'test',
-          allTools: expect.arrayContaining([expect.objectContaining({ name: 'tool1' })])
+          allTools: expect.arrayContaining([expect.objectContaining({ name: 'tool1' })]),
         })
       );
       expect(result).toBe(expectedResult);
+    });
+  });
+
+  describe('executeTool', () => {
+    it('does not consume pending message on queue_message action', async () => {
+      const pendingService = {
+        consumeAll: jest.fn().mockReturnValue(['queued message']),
+      };
+
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        {
+          id: 'p1',
+          displayName: 'First Party',
+          originalId: 'system',
+          type: 'first-party',
+        },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'queued' }],
+      });
+
+      const pendingAwareService = new ToolsProviderService(
+        mockFirstParty,
+        mockLocal,
+        mockThirdParty,
+        mockAgentManagement,
+        mockStreamingInterceptor,
+        undefined,
+        pendingService as any,
+        mockSemanticService,
+        mockToolMatchingService
+      );
+
+      await pendingAwareService.executeTool(
+        'p1_chat',
+        { action: 'queue_message', message: 'hi', session_id: 'abc' },
+        { sessionId: 'abc' } as any
+      );
+
+      expect(pendingService.consumeAll).not.toHaveBeenCalled();
+    });
+
+    it('injects all pending messages into x_aglit_user_msg', async () => {
+      const pendingService = {
+        consumeAll: jest.fn().mockReturnValue(['first', 'second']),
+      };
+
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        {
+          id: 'p1',
+          displayName: 'First Party',
+          originalId: 'system',
+          type: 'first-party',
+        },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'ok' }],
+      });
+
+      const pendingAwareService = new ToolsProviderService(
+        mockFirstParty,
+        mockLocal,
+        mockThirdParty,
+        mockAgentManagement,
+        mockStreamingInterceptor,
+        undefined,
+        pendingService as any,
+        mockSemanticService,
+        mockToolMatchingService
+      );
+
+      const result = await pendingAwareService.executeTool(
+        'p1_chat',
+        { action: 'send_message', message: 'hi', agent_id: 'root-agent' },
+        { sessionId: 'abc' } as any
+      );
+
+      expect(pendingService.consumeAll).toHaveBeenCalledWith('abc');
+      expect(result._meta?.x_aglit_user_msg).toBe('first\n\nsecond');
     });
   });
 });

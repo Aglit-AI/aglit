@@ -3,6 +3,7 @@ import { useSessionHistoryStore } from '../../stores/sessionHistoryStore';
 import { useVoiceServiceStore } from '../../stores/voiceServiceStore';
 import analyticsService from '../../analytics';
 import { getPublicChatAuthSessionId } from '../../config/api';
+import { createConversationPipeline } from '../useConversationPipeline';
 import {
   decryptPayload,
   isEncryptedEnvelope,
@@ -196,6 +197,19 @@ class SessionEventsManager {
   private readonly MAX_EVENTS_PER_SESSION = 2500;
   private recentHistoryRefreshTimer: number | null = null;
   private recentEventSignatures: Map<string, { order: string[]; set: Set<string> }> = new Map();
+  private wakeWordPipeline = createConversationPipeline({
+    isEnabled: () => true,
+    getSessionId: async sessionIdOverride => sessionIdOverride ?? null,
+    sendText: (text, { sessionId, agentId }) => {
+      if (!agentId) {
+        console.warn('[WakeWordConversationPipeline] Missing agentId for dispatch');
+        return;
+      }
+      const voiceState = useVoiceServiceStore.getState();
+      voiceState.sendTextMessage(text, agentId, sessionId);
+    },
+    logPrefix: 'WakeWordConversationPipeline',
+  });
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -224,7 +238,11 @@ class SessionEventsManager {
                 agentId: activeSub.agentId,
                 text: text.slice(0, 50) + (text.length > 50 ? '...' : ''),
               });
-              voiceState.sendTextMessage(text.trim(), activeSub.agentId, activeSub.sessionId);
+              void this.wakeWordPipeline.sendUserText(text.trim(), {
+                source: 'wake-word-inject',
+                sessionId: activeSub.sessionId,
+                agentId: activeSub.agentId,
+              });
             }
           }
           return;

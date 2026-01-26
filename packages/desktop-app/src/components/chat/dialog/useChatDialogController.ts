@@ -88,6 +88,7 @@ const BORDER_DRAWING_TOOLS = new Set([
   'p1_browser_navigate',
 ]);
 const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 1000;
+const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const normalizeProviderSettings = (settings?: ProviderModelSettings | null) => ({
   chatProvider: settings?.chatProvider ?? null,
   chatModel: settings?.chatModel ?? null,
@@ -107,15 +108,6 @@ const areProviderSettingsEqual = (
     a.visionProvider === b.visionProvider &&
     a.visionModel === b.visionModel
   );
-};
-
-type PendingStreamPayload = {
-  message: string;
-  suppressUserMessageLog?: boolean;
-  recordUserMessage?: boolean;
-  voiceMode?: boolean;
-  /** Client message ID for tracking queued messages in the UI */
-  clientMessageId?: string;
 };
 
 /**
@@ -789,11 +781,38 @@ const ensureClientMessageId = (message: SessionMessage): string => {
   return id;
 };
 
-/**
- * Generate a unique client message ID for tracking queued messages
- */
-const generateClientMessageId = (): string => {
-  return `client-msg:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+const isQueuedUserMessage = (message: SessionMessage): boolean => {
+  if (message.role !== 'user') {
+    return false;
+  }
+  if (message.status === 'queued') {
+    return true;
+  }
+  const source = message.metadata?.source;
+  return typeof source === 'string' && source === 'queued_user_message';
+};
+
+const hasRecentQueuedUserMessage = (
+  conversation: SessionConversation | null,
+  text: string,
+  now: number
+): boolean => {
+  if (!conversation?.messages?.length) {
+    return false;
+  }
+  return conversation.messages.some(message => {
+    if (!isQueuedUserMessage(message)) {
+      return false;
+    }
+    if (typeof message.content !== 'string' || message.content.trim() !== text) {
+      return false;
+    }
+    const timestamp = new Date(message.timestamp).getTime();
+    if (!Number.isFinite(timestamp)) {
+      return false;
+    }
+    return Math.abs(now - timestamp) < QUEUED_MESSAGE_DEDUPE_WINDOW_MS;
+  });
 };
 
 const buildMessageSignature = (message: SessionMessage): string => {
@@ -1378,6 +1397,7 @@ type ChatDialogController = {
   reconnectSession: () => Promise<void>;
   handleQueueMessage: () => Promise<void>;
   handleQueuePendingMessage: () => Promise<void>;
+  appendQueuedMessageLocally: (text: string, sessionId: string | null) => void;
   queuedMessages: SessionTodoItem[];
   queuedPendingCount: number;
   queueing: boolean;
@@ -1630,7 +1650,6 @@ export function useChatDialogController({
   const lastToolApprovalAuthAtRef = useRef<number | null>(null);
   // Guard against double-click race condition - blocks duplicate submissions synchronously
   const isSendingRef = useRef(false);
-  const pendingStreamQueueRef = useRef<PendingStreamPayload[]>([]);
   const forkHydratedRef = useRef(false);
   // Track which approval notifications have been shown to prevent duplicates
   const shownApprovalNotificationsRef = useRef<Set<string>>(new Set());
@@ -1642,6 +1661,32 @@ export function useChatDialogController({
       ) => Promise<void>)
     | undefined
   >(undefined);
+  useEffect(() => {
+    if (!pendingToolApproval) {
+      return;
+    }
+    if (pendingToolApproval.type === 'manual') {
+      return;
+    }
+    const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
+    if (!isAgentModeEnabled) {
+      return;
+    }
+    if (approvingToolId === pendingToolApproval.id) {
+      return;
+    }
+    if (handleApproveToolRef.current) {
+      void handleApproveToolRef.current(pendingToolApproval.id, {
+        silent: true,
+        pendingApproval: pendingToolApproval,
+      });
+    }
+  }, [
+    pendingToolApproval?.id,
+    pendingToolApproval?.type,
+    currentSession?.sessionContext?.autoApproveTools,
+    approvingToolId,
+  ]);
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
   const processedEventCountsRef = useRef<Record<string, number>>({});
   const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
@@ -1662,6 +1707,8 @@ export function useChatDialogController({
   const hiddenUntilUserMessageRef = useRef<Record<string, boolean>>({});
   const queuedMessageStartRef = useRef<Record<string, number>>({});
   const followUpReceivedAtRef = useRef<Record<string, number>>({});
+  const queueSubmittingRef = useRef<Record<string, boolean>>({});
+  const lastQueuedMessageRef = useRef<Record<string, { message: string; timestamp: number }>>({});
 
   const { info, error: showError } = useToast();
   const updateLiveStream = useLiveStreamStore(state => state.updateStream);
@@ -4820,74 +4867,198 @@ export function useChatDialogController({
     [currentSession]
   );
 
-  const maybeQueueAwaitingMessage = useCallback(
-    async (text: string, options?: { clearInput?: boolean }) => {
+  const queueMessageToSession = useCallback(
+    async (
+      text: string,
+      options: {
+        sessionId?: string | null;
+        clearInput?: boolean;
+        toast?: string;
+        noSessionMessage?: string;
+        toolReason: string;
+      }
+    ) => {
       const trimmed = text.trim();
       if (!trimmed) {
         return false;
       }
 
-      const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+      const activeSessionId =
+        options.sessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
       if (!activeSessionId) {
+        console.warn('[ChatDialogController] Queue message aborted: missing session id', {
+          toolReason: options.toolReason,
+        });
+        showError(options.noSessionMessage ?? 'Start the session before queuing a message.');
         return false;
       }
 
-      if (!awaitingUserMessageRef.current[activeSessionId]) {
+      if (queueSubmittingRef.current[activeSessionId]) {
+        console.warn('[ChatDialogController] Queue message skipped: submission in progress', {
+          sessionId: activeSessionId,
+        });
         return false;
       }
+
+      const now = Date.now();
+      const lastQueued = lastQueuedMessageRef.current[activeSessionId];
+      if (lastQueued && lastQueued.message === trimmed && now - lastQueued.timestamp < 1000) {
+        console.warn('[ChatDialogController] Queue message skipped: recent duplicate', {
+          sessionId: activeSessionId,
+          text: trimmed,
+        });
+        return false;
+      }
+
+      const conversation = useSessionConversationStore.getState().getConversation(activeSessionId);
+      if (hasRecentQueuedUserMessage(conversation, trimmed, now)) {
+        console.warn('[ChatDialogController] Queue message skipped: already queued', {
+          sessionId: activeSessionId,
+          text: trimmed,
+        });
+        return false;
+      }
+      const lastMessage = conversation?.messages?.[conversation.messages.length - 1];
+      if (
+        lastMessage?.role === 'user' &&
+        typeof lastMessage.content === 'string' &&
+        lastMessage.content.trim() === trimmed
+      ) {
+        const lastTimestamp = new Date(lastMessage.timestamp).getTime();
+        if (Number.isFinite(lastTimestamp) && now - lastTimestamp < 1500) {
+          console.warn('[ChatDialogController] Queue message skipped: last message match', {
+            sessionId: activeSessionId,
+            text: trimmed,
+          });
+          return false;
+        }
+      }
+
+      queueSubmittingRef.current[activeSessionId] = true;
       hiddenUntilUserMessageRef.current[activeSessionId] = false;
-
-      const storeState = useSessionStreamingStore.getState();
-      const isSessionActive = storeState.isActive(activeSessionId);
-      if (!isSessionActive) {
-        console.warn(
-          '⚠️ [ChatDialog] Session awaiting user message but not active; falling back to new stream:',
-          activeSessionId
-        );
-        awaitingUserMessageRef.current[activeSessionId] = false;
-        return false;
-      }
-
       const queuedMessage: SessionMessage = {
         role: 'user',
         content: trimmed,
         timestamp: new Date(),
+        metadata: {
+          source: 'queued_user_message',
+        },
         status: 'queued',
       };
-      ensureClientMessageId(queuedMessage);
+      const clientMessageId = ensureClientMessageId(queuedMessage);
       useSessionConversationStore.getState().appendMessage(activeSessionId, queuedMessage);
+      console.log('[ChatDialogController] Queued message locally', {
+        sessionId: activeSessionId,
+        clientMessageId,
+        text: trimmed,
+      });
       pendingClientMessagesRef.current[activeSessionId] = [
         ...(pendingClientMessagesRef.current[activeSessionId] ?? []),
         queuedMessage,
       ];
+      queuedMessageStartRef.current[activeSessionId] = performance.now();
 
       setQueueSubmitting(true);
-      setLoading(true);
-      queuedMessageStartRef.current[activeSessionId] = performance.now();
       try {
         const result = await p1_chatTools.chat(
           { action: 'queue_message', session_id: activeSessionId, message: trimmed },
-          'User queuing message for awaiting session'
+          options.toolReason
         );
         if (!result.success) {
           throw new Error(result.error || 'Failed to queue message');
         }
+        console.log('[ChatDialogController] Queue message delivered to backend', {
+          sessionId: activeSessionId,
+          clientMessageId,
+          toolReason: options.toolReason,
+        });
         awaitingUserMessageRef.current[activeSessionId] = false;
-        if (options?.clearInput) {
+        useSessionConversationStore.getState().markMessageAsSent(activeSessionId, clientMessageId);
+        lastQueuedMessageRef.current[activeSessionId] = {
+          message: trimmed,
+          timestamp: Date.now(),
+        };
+        if (options.clearInput) {
           setMessage('');
+        }
+        if (options.toast) {
+          info(options.toast);
         }
         return true;
       } catch (error) {
-        console.error('❌ [ChatDialog] Failed to queue awaiting message:', error);
+        console.error('❌ [ChatDialog] Failed to queue message:', error);
         showError('Failed to queue message. Please try again.');
-        setLoading(false);
+        const storeState = useSessionConversationStore.getState();
+        const existingConversation = storeState.getConversation(activeSessionId);
+        if (existingConversation?.messages) {
+          const filteredMessages = existingConversation.messages.filter(
+            msg => msg.clientMessageId !== clientMessageId
+          );
+          storeState.updateConversation(activeSessionId, {
+            ...existingConversation,
+            messages: filteredMessages,
+          });
+        }
         return false;
       } finally {
+        queueSubmittingRef.current[activeSessionId] = false;
         setQueueSubmitting(false);
       }
     },
-    [currentSession?.id, sessionId, setMessage, showError]
+    [currentSession?.id, info, sessionId, setMessage, showError]
   );
+
+  const appendQueuedMessageLocally = useCallback((text: string, targetSessionId: string | null) => {
+    const trimmed = text.trim();
+    if (!trimmed || !targetSessionId) {
+      return;
+    }
+
+    const now = Date.now();
+    const lastQueued = lastQueuedMessageRef.current[targetSessionId];
+    if (lastQueued && lastQueued.message === trimmed && now - lastQueued.timestamp < 1000) {
+      return;
+    }
+
+    const storeState = useSessionConversationStore.getState();
+    const conversation = storeState.getConversation(targetSessionId);
+    if (hasRecentQueuedUserMessage(conversation, trimmed, now)) {
+      return;
+    }
+    const lastMessage = conversation?.messages?.[conversation.messages.length - 1];
+    if (
+      lastMessage?.role === 'user' &&
+      typeof lastMessage.content === 'string' &&
+      lastMessage.content.trim() === trimmed
+    ) {
+      const lastTimestamp = new Date(lastMessage.timestamp).getTime();
+      if (Number.isFinite(lastTimestamp) && now - lastTimestamp < 1500) {
+        return;
+      }
+    }
+
+    const queuedMessage: SessionMessage = {
+      role: 'user',
+      content: trimmed,
+      timestamp: new Date(),
+      metadata: {
+        source: 'queued_user_message',
+      },
+      status: 'queued',
+    };
+    const clientMessageId = ensureClientMessageId(queuedMessage);
+    storeState.appendMessage(targetSessionId, queuedMessage);
+    pendingClientMessagesRef.current[targetSessionId] = [
+      ...(pendingClientMessagesRef.current[targetSessionId] ?? []),
+      queuedMessage,
+    ];
+    queuedMessageStartRef.current[targetSessionId] = performance.now();
+    lastQueuedMessageRef.current[targetSessionId] = {
+      message: trimmed,
+      timestamp: now,
+    };
+    storeState.markMessageAsSent(targetSessionId, clientMessageId);
+  }, []);
 
   // No reconnection logic needed - SSE events flow automatically
   // Backend broadcasts all events to all connected clients
@@ -4899,8 +5070,6 @@ export function useChatDialogController({
       recordUserMessage?: boolean;
       attachments?: AttachmentPayload[] | null;
       voiceMode?: boolean;
-      /** Client message ID for tracking queued messages */
-      clientMessageId?: string;
     }) => {
       // E2E Frontend timing
       const feTimingStart = performance.now();
@@ -4912,15 +5081,74 @@ export function useChatDialogController({
         recordUserMessage = true,
         attachments,
         voiceMode = false,
-        clientMessageId: queuedMessageId,
       } = payload;
       const trimmed = userMessage.trim();
       if (!trimmed) {
         return;
       }
 
-      // Check if this is a previously queued message being sent
-      const isQueuedMessage = Boolean(queuedMessageId);
+      const activeSessionId = sessionId || currentSession?.id || null;
+      const awaitingUserMessage = activeSessionId
+        ? awaitingUserMessageRef.current[activeSessionId] ||
+          hiddenUntilUserMessageRef.current[activeSessionId]
+        : false;
+      if (awaitingUserMessage) {
+        if (attachments && attachments.length > 0) {
+          showError('Attachments are not supported while awaiting a prewarmed message.');
+          return;
+        }
+        await queueMessageToSession(trimmed, {
+          sessionId: activeSessionId,
+          toolReason: 'UI: Queue message for awaiting prewarm session',
+          toast: 'Message queued for the prewarmed session.',
+        });
+        return;
+      }
+
+      const pendingApproval =
+        pendingToolApproval ??
+        (currentSession?.pausedAction?.status === 'pending' ? currentSession.pausedAction : null);
+      if (pendingApproval) {
+        if (attachments && attachments.length > 0) {
+          showError('Attachments are not supported while a tool approval is pending.');
+          return;
+        }
+        console.log('[ChatDialogController] Queueing follow-up due to pending approval', {
+          sessionId: activeSessionId,
+          approvalId: pendingApproval.id,
+          approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.resolvedId,
+        });
+        await queueMessageToSession(trimmed, {
+          sessionId: activeSessionId,
+          toolReason: 'UI: Queue follow-up while tool approval pending',
+          toast: 'Message queued while approval is pending.',
+          noSessionMessage: 'Start a session before sending another message.',
+        });
+        return;
+      }
+
+      const isSessionStreaming = Boolean(
+        storeActiveSession &&
+        (storeActiveSession.isStreaming || storeActiveSession.hasPendingApproval)
+      );
+      if (isSessionStreaming) {
+        if (attachments && attachments.length > 0) {
+          showError('Attachments are not supported while a session is active.');
+          return;
+        }
+        console.log('[ChatDialogController] Queueing follow-up due to active session', {
+          sessionId: activeSessionId,
+          isStreaming: storeActiveSession?.isStreaming,
+          hasPendingApproval: storeActiveSession?.hasPendingApproval,
+        });
+        await queueMessageToSession(trimmed, {
+          sessionId: activeSessionId,
+          toolReason: 'UI: Queue follow-up while session active',
+          toast: 'Message queued for the active session.',
+          noSessionMessage: 'Start a session before sending another message.',
+        });
+        return;
+      }
 
       const normalizedSessionProvider = normalizeProviderInput(
         currentSession?.sessionContext?.providerSettings?.chatProvider ?? undefined
@@ -4940,60 +5168,13 @@ export function useChatDialogController({
           return;
         }
 
-        // Generate a unique ID for this queued message
-        const queuedClientMessageId = generateClientMessageId();
-
-        // Get a filler phrase from agent config (undefined if none configured)
-        const fillerPhrase = getAgentFillerPhrase(resolvedApiAgent?.fillerPhrases);
-
-        // Immediately show the queued message in the timeline
-        const queuedSessionId = sessionId || currentSession?.id;
-        if (queuedSessionId && recordUserMessage !== false) {
-          // Add user message
-          const queuedUserMessage: SessionMessage = {
-            role: 'user',
-            content: trimmed,
-            timestamp: new Date(),
-            clientMessageId: queuedClientMessageId,
-            status: 'queued',
-          };
-          useSessionConversationStore.getState().appendMessage(queuedSessionId, queuedUserMessage);
-
-          // Add placeholder assistant message with filler (only if agent has filler phrases)
-          if (fillerPhrase) {
-            const placeholderAssistantId = generateClientMessageId();
-            const placeholderAssistantMessage: SessionMessage = {
-              role: 'assistant',
-              content: fillerPhrase,
-              timestamp: new Date(),
-              clientMessageId: placeholderAssistantId,
-              status: 'queued', // Mark as queued so it can be identified/removed later
-            };
-            useSessionConversationStore
-              .getState()
-              .appendMessage(queuedSessionId, placeholderAssistantMessage);
-          }
-        }
-
-        pendingStreamQueueRef.current.push({
-          message: trimmed,
-          suppressUserMessageLog,
-          recordUserMessage,
-          voiceMode,
-          clientMessageId: queuedClientMessageId,
+        const activeSessionId = sessionId || currentSession?.id;
+        await queueMessageToSession(trimmed, {
+          sessionId: activeSessionId,
+          toolReason: 'UI: Queue follow-up while session active',
+          toast: 'Message queued for the next tool response.',
+          noSessionMessage: 'Start a session before sending another message.',
         });
-
-        // In voice mode, trigger the filler speech via voiceSessionStore (only if filler configured)
-        if (voiceMode && queuedSessionId && fillerPhrase) {
-          const voiceSession = useVoiceSessionStore.getState().sessions[queuedSessionId];
-          if (!voiceSession?.voiceServerLoopEnabled) {
-            useVoiceSessionStore
-              .getState()
-              .triggerQueuedMessageFiller(queuedSessionId, fillerPhrase);
-          }
-        }
-
-        info('Message queued. It will send after the current response finishes.');
         return;
       }
       isSendingRef.current = true;
@@ -5165,15 +5346,6 @@ export function useChatDialogController({
         isStreaming: true,
       });
 
-      // If this was a previously queued message, mark it as sent and remove placeholder assistant
-      if (isQueuedMessage && queuedMessageId) {
-        useSessionConversationStore
-          .getState()
-          .markMessageAsSent(resolvedSessionId, queuedMessageId);
-        // Remove placeholder assistant messages - real response will stream in
-        useSessionConversationStore.getState().removeQueuedAssistantMessages(resolvedSessionId);
-      }
-
       const controller = new AbortController(); // For HTTP request cancellation only
       activeStreamControllerRef.current = controller;
 
@@ -5195,23 +5367,19 @@ export function useChatDialogController({
             }))
           : null;
 
-      // Don't create a new user message record if this was a queued message (already in store)
-      const userMessageRecord: SessionMessage | null =
-        shouldRecordUser && !isQueuedMessage
-          ? ({
-              role: 'user',
-              content: trimmed,
-              timestamp: new Date(),
-              ...(uiAttachments && uiAttachments.length > 0 ? { attachments: uiAttachments } : {}),
-            } as SessionMessage)
-          : null;
+      const userMessageRecord: SessionMessage | null = shouldRecordUser
+        ? ({
+            role: 'user',
+            content: trimmed,
+            timestamp: new Date(),
+            ...(uiAttachments && uiAttachments.length > 0 ? { attachments: uiAttachments } : {}),
+          } as SessionMessage)
+        : null;
       if (userMessageRecord) {
         ensureClientMessageId(userMessageRecord);
       }
 
       const baseMessages = sourceSession?.messages ?? [];
-      // For queued messages, user message is already in baseMessages (from the store)
-      // Only add userMessageRecord for fresh messages
       const nextMessages =
         shouldRecordUser && userMessageRecord ? [...baseMessages, userMessageRecord] : baseMessages;
 
@@ -5450,12 +5618,6 @@ export function useChatDialogController({
         }
         // Reset the send guard so user can send again
         isSendingRef.current = false;
-        const nextQueued = pendingStreamQueueRef.current.shift();
-        if (nextQueued) {
-          setTimeout(() => {
-            void handleStream(nextQueued);
-          }, 0);
-        }
         // Session state is managed by SSE stream - isChatActive derives from that.
         // Fallback: if session_stop wasn't received via SSE within 2 seconds of
         // the HTTP response completing, reset loading to prevent stuck UI.
@@ -5482,6 +5644,8 @@ export function useChatDialogController({
       sessionId,
       forkedFromSessionId,
       showError,
+      info,
+      queueMessageToSession,
       streamPreferences.browser,
       streamPreferences.app,
       streamPreferences.desktop,
@@ -5506,18 +5670,12 @@ export function useChatDialogController({
       const attachments = options?.attachment ? [options.attachment] : undefined;
 
       setMessage('');
-      if (!attachments || attachments.length === 0) {
-        const queued = await maybeQueueAwaitingMessage(trimmed, { clearInput: false });
-        if (queued) {
-          return;
-        }
-      }
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
         attachments,
       });
     },
-    [resolvedAgent?.name, agentId, handleStream, maybeQueueAwaitingMessage, message]
+    [resolvedAgent?.name, agentId, handleStream, message]
   );
 
   const sendTextMessage = useCallback(
@@ -5525,16 +5683,11 @@ export function useChatDialogController({
       const trimmed = text.trim();
       if (!trimmed) return;
 
-      const queued = await maybeQueueAwaitingMessage(trimmed);
-      if (queued) {
-        return;
-      }
-
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
       });
     },
-    [resolvedAgent?.name, agentId, handleStream, maybeQueueAwaitingMessage]
+    [resolvedAgent?.name, agentId, handleStream]
   );
 
   // Send a voice transcription as a chat message (bypasses message state)
@@ -5544,17 +5697,12 @@ export function useChatDialogController({
       const trimmed = text.trim();
       if (!trimmed) return;
 
-      const queued = await maybeQueueAwaitingMessage(trimmed);
-      if (queued) {
-        return;
-      }
-
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
         voiceMode: true,
       });
     },
-    [resolvedAgent?.name, agentId, handleStream, maybeQueueAwaitingMessage]
+    [resolvedAgent?.name, agentId, handleStream]
   );
 
   const handleQueueMessage = useCallback(async () => {
@@ -5568,19 +5716,6 @@ export function useChatDialogController({
       showError('Start the session before queuing a message.');
       return;
     }
-
-    const queuedMessage: SessionMessage = {
-      role: 'user',
-      content: trimmed,
-      timestamp: new Date(),
-      status: 'queued',
-    };
-    ensureClientMessageId(queuedMessage);
-    useSessionConversationStore.getState().appendMessage(activeSessionId, queuedMessage);
-    pendingClientMessagesRef.current[activeSessionId] = [
-      ...(pendingClientMessagesRef.current[activeSessionId] ?? []),
-      queuedMessage,
-    ];
 
     // Check if session is still active - if not, fall back to sending as follow-up
     const storeState = useSessionStreamingStore.getState();
@@ -5598,37 +5733,23 @@ export function useChatDialogController({
       });
       return;
     }
-
-    setQueueSubmitting(true);
-    try {
-      // Use the p1_chat tool with queue_message action to queue message
-      // for injection into the next tool response as x_aglit_user_msg
-      const result = await p1_chatTools.chat(
-        { action: 'queue_message', session_id: activeSessionId, message: trimmed },
-        'User queuing message for next tool response'
-      );
-      if (!result.success) {
-        throw new Error(result.error || 'Failed to queue message');
-      }
-      setMessage('');
-      info('Message queued for next tool response.');
-    } catch (error) {
-      console.error('❌ [ChatDialog] Failed to queue message:', error);
-      showError('Failed to queue message. Please try again.');
-    } finally {
-      setQueueSubmitting(false);
-    }
+    await queueMessageToSession(trimmed, {
+      sessionId: activeSessionId,
+      clearInput: true,
+      toolReason: 'UI: Queue message for next tool response',
+      toast: 'Message queued for next tool response.',
+    });
   }, [
     agentId,
     currentSession?.id,
     handleStream,
-    info,
     message,
     resolvedAgent?.name,
     sessionId,
     sessionIdRef,
     setMessage,
     showError,
+    queueMessageToSession,
   ]);
 
   // Queue a pending user message that will be injected into the next tool response as x_aglit_user_msg
@@ -5646,19 +5767,6 @@ export function useChatDialogController({
       return;
     }
 
-    const queuedMessage: SessionMessage = {
-      role: 'user',
-      content: trimmed,
-      timestamp: new Date(),
-      status: 'queued',
-    };
-    ensureClientMessageId(queuedMessage);
-    useSessionConversationStore.getState().appendMessage(activeSessionId, queuedMessage);
-    pendingClientMessagesRef.current[activeSessionId] = [
-      ...(pendingClientMessagesRef.current[activeSessionId] ?? []),
-      queuedMessage,
-    ];
-
     // Check if session is still active - if not, fall back to sending as follow-up
     const storeState = useSessionStreamingStore.getState();
     const isSessionActive = storeState.isActive(activeSessionId);
@@ -5675,32 +5783,23 @@ export function useChatDialogController({
       });
       return;
     }
-
-    try {
-      const result = await p1_chatTools.chat(
-        { action: 'queue_message', session_id: activeSessionId, message: trimmed },
-        'User queuing message for next tool response'
-      );
-      if (!result.success) {
-        throw new Error(result.error || 'Failed to queue message');
-      }
-      setMessage('');
-      info('Message queued for next tool response.');
-    } catch (error) {
-      console.error('❌ [ChatDialog] Failed to queue pending message:', error);
-      showError('Failed to queue message. Please try again.');
-    }
+    await queueMessageToSession(trimmed, {
+      sessionId: activeSessionId,
+      clearInput: true,
+      toolReason: 'UI: Queue pending message for next tool response',
+      toast: 'Message queued for next tool response.',
+    });
   }, [
     agentId,
     currentSession?.id,
     handleStream,
-    info,
     message,
     resolvedAgent?.name,
     sessionId,
     sessionIdRef,
     setMessage,
     showError,
+    queueMessageToSession,
   ]);
 
   useEffect(() => {
@@ -6118,7 +6217,7 @@ export function useChatDialogController({
   }, [resolveStopChatPath, resolvedAgent?.id, agentId, storeSessionKey, markSessionStoppedLocally]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
-  const canSend = Boolean(message.trim()) && !effectiveLoading;
+  const canSend = Boolean(message.trim()) && !queueSubmitting;
   const sessionMessages = currentSession?.messages ?? [];
   const approvalToolName =
     pendingToolApproval?.tool?.name ?? pendingToolApproval?.tool?.resolvedId ?? 'Tool Request';
@@ -6213,6 +6312,7 @@ export function useChatDialogController({
     reconnectSession,
     handleQueueMessage,
     handleQueuePendingMessage,
+    appendQueuedMessageLocally,
     queuedMessages,
     queuedPendingCount,
     queueing: queueSubmitting,

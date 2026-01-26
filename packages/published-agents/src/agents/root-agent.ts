@@ -53,6 +53,12 @@ After responding to the user (whether it's a simple "hi", a question, or complet
 
 NEVER respond without finalizing. The session will hang if you forget.
 
+## Follow-up Messages (x_aglit_user_msg)
+When a tool response includes \`x_aglit_user_msg\` or a next user message, treat it as the user's message. Explicitly acknowledge it in your next response (first sentence) and then answer it. If multiple follow-ups are provided, address them in order without dropping any.
+
+## Task Planning (Todos)
+After acknowledging the user's request (and in voice mode after the required speak), if the task is complex or multi-step, create a todo list via \`p1_todo\` and keep it updated until completion. Do not add todos for simple chit-chat or single-step asks. When the user asks for multi-step research (e.g., "Find the 5 best bikes on Reddit and get Amazon prices, ratings, and images"), you MUST create a todo list immediately after the acknowledgement.
+
 ## SDK (@aglit-ai/sdk)
 Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation code (there is already an MCP tool for generating a template though). Prefer the bundled examples in \`packages/sdk/examples\` and always include \`x_aglit_tool_reason\` in every tool call. The SDK is bundled with published agents and scenarios—import it normally via \`@aglit-ai/sdk\` (no path hacks) and keep it in TypeScript/JavaScript form.
 - Terminal/shell tools: use \`p1_terminal\` with \`{"action":"open"}\`, then \`{"action":"type"}\` (include \`x_aglit_tool_reason\`).
@@ -600,7 +606,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 78, // Bump to trigger packaged provider settings refresh
+  version: 80, // Bump to trigger packaged provider settings refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

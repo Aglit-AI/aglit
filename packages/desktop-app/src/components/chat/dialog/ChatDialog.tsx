@@ -495,11 +495,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     reconnectSession,
     handleQueueMessage,
     handleQueuePendingMessage,
+    appendQueuedMessageLocally,
     queuedMessages,
     queuedPendingCount,
     queueing,
     ensureSessionForVoice,
-    syncSessionId,
+    updateLocalSessionContext,
   } = useChatDialogController({ ...props, providerArgs });
 
   const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
@@ -1094,29 +1095,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Note: Filler phrases and voice language are now handled server-side in voice-websocket-service.ts
 
-  // Generate a stable fallback session ID for voice mode if no session exists yet
-  // This ensures voice approval and other features work even before a chat session is created
-  // Note: Uses plain UUID - session state is created lazily when first message is sent
-  const fallbackVoiceSessionId = useMemo(() => crypto.randomUUID(), []);
-
-  // Effective session ID for voice recording - MUST always have a value
+  // Effective session ID for voice recording
   // Include initialSession?.id for windowed chat where only initialSession is passed
-  const voiceSessionId =
-    currentSession?.id ?? sessionId ?? initialSession?.id ?? fallbackVoiceSessionId;
+  const voiceSessionId = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
   const voiceServerLoopEnabled = ENABLE_VOICE_SERVER_LOOP;
-
-  useEffect(() => {
-    if (!isVoiceMode) {
-      return;
-    }
-    if (!voiceSessionId || sessionId) {
-      return;
-    }
-    if (voiceSessionId === fallbackVoiceSessionId) {
-      return;
-    }
-    syncSessionId(voiceSessionId);
-  }, [isVoiceMode, sessionId, syncSessionId, voiceSessionId, fallbackVoiceSessionId]);
 
   // Resolve wake words: prefer prop (from overlay init) over agent config
   const resolvedWakeWords = wakeWordsProp ?? agent?.wakeWords;
@@ -1138,7 +1120,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     disconnectWebSocket,
     sendTextMessage: sendTextMessageViaWs, // Send text through voice websocket for TTS
   } = useVoiceService({
-    sessionId: voiceSessionId, // Always has a value now (fallback generated if needed)
+    sessionId: voiceSessionId ?? '',
     agentId, // Required prop - validation is done before starting voice mode
     agentName: agent?.name ?? agentId, // For intent classification context
     deviceId: selectedAudioDeviceId, // User-selected microphone
@@ -1368,6 +1350,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           if (voiceSessionId) {
             storeSetLastUserMessage(voiceSessionId, event.text);
           }
+          const queuedSessionId = currentSession?.id ?? sessionId ?? voiceSessionId ?? null;
+          appendQueuedMessageLocally(event.text, queuedSessionId);
         }
       }
 
@@ -1427,7 +1411,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   lastSpeakingDurationMsRef.current = lastSpeakingDurationMs;
 
   const { sendUserText } = useConversationPipeline({
-    isVoiceMode,
     serverLoopEnabled: voiceServerLoopEnabled,
     ensureSessionForVoice,
     sendTextMessageViaWs,
@@ -2512,60 +2495,54 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   useEffect(() => {
     // Only dispatch in windowed mode with a summonMessage
     if (!windowed || !summonMessage) return;
-
     const trimmed = summonMessage.trim();
     if (!trimmed) return;
-    if (!voiceSessionId) return;
 
     // Note: wakeWordMessageDispatched is used by VoiceChatContainer to skip intro phrase,
     // NOT to skip the message dispatch. We still need to send the summonMessage here.
 
-    // Create a unique key for this session + message combo
-    const summonKey = `${voiceSessionId}:${trimmed}`;
-    const summonState = useVoiceSessionStore.getState().sessions[voiceSessionId ?? ''];
-    if (
-      summonState?.lastSummonKey === summonKey &&
-      summonState.lastSummonAt &&
-      Date.now() - summonState.lastSummonAt < 30_000
-    ) {
-      return;
-    }
-
-    // Skip if this exact session+message was already dispatched
-    if (dispatchedSummonKeyRef.current === summonKey) {
-      return;
-    }
-
-    // Mark this session+message as dispatched
-    dispatchedSummonKeyRef.current = summonKey;
-    setLastSummonKey(voiceSessionId, summonKey, Date.now());
-
-    console.log(
-      `[ChatDialog] Dispatching summon: "${trimmed}", agent=${agentId}, session=${voiceSessionId}, voiceMode=${isVoiceMode}, serverLoop=${voiceServerLoopEnabled}, wsConnected=${isWebSocketConnected}`
-    );
-
-    if (isVoiceMode) {
-      if (lastUserMessageTimerRef.current) {
-        clearTimeout(lastUserMessageTimerRef.current);
-      }
-      setLastUserMessage(trimmed);
-      // Use speaking duration with min 3s, max 10s
-      const speakingDuration = lastSpeakingDurationMsRef.current;
-      const displayTimeMs = Math.min(10000, Math.max(3000, speakingDuration + 1000));
-      lastUserMessageTimerRef.current = setTimeout(() => {
-        setLastUserMessage(null);
-      }, displayTimeMs);
-    }
-
-    // Route through WebSocket when voice server loop is enabled (plays filler phrases)
-    // Otherwise fall back to HTTP API
     const dispatchSummon = async () => {
+      const ensuredSessionId = voiceSessionId ?? (await ensureSessionForVoice());
+      if (!ensuredSessionId) {
+        console.warn('[ChatDialog] sendSummonMessage: no session available');
+        return;
+      }
+
+      // Create a unique key for this session + message combo
+      const summonKey = `${ensuredSessionId}:${trimmed}`;
+      const summonState = useVoiceSessionStore.getState().sessions[ensuredSessionId];
+      if (
+        summonState?.lastSummonKey === summonKey &&
+        summonState.lastSummonAt &&
+        Date.now() - summonState.lastSummonAt < 30_000
+      ) {
+        return;
+      }
+
+      // Skip if this exact session+message was already dispatched
+      if (dispatchedSummonKeyRef.current === summonKey) {
+        return;
+      }
+
+      // Mark this session+message as dispatched
+      dispatchedSummonKeyRef.current = summonKey;
+      setLastSummonKey(ensuredSessionId, summonKey, Date.now());
+
+      console.log(
+        `[ChatDialog] Dispatching summon: "${trimmed}", agent=${agentId}, session=${ensuredSessionId}, voiceMode=${isVoiceMode}, serverLoop=${voiceServerLoopEnabled}, wsConnected=${isWebSocketConnected}`
+      );
+
       if (isVoiceMode) {
-        const ensuredSessionId = await ensureSessionForVoice();
-        if (!ensuredSessionId) {
-          console.warn('[ChatDialog] sendSummonMessage: no session available for voice mode');
-          return;
+        if (lastUserMessageTimerRef.current) {
+          clearTimeout(lastUserMessageTimerRef.current);
         }
+        setLastUserMessage(trimmed);
+        // Use speaking duration with min 3s, max 10s
+        const speakingDuration = lastSpeakingDurationMsRef.current;
+        const displayTimeMs = Math.min(10000, Math.max(3000, speakingDuration + 1000));
+        lastUserMessageTimerRef.current = setTimeout(() => {
+          setLastUserMessage(null);
+        }, displayTimeMs);
       }
 
       if (isVoiceMode && voiceServerLoopEnabled) {
@@ -2870,6 +2847,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setDismissedApprovalId(null);
       },
     });
+  const handleAutoApproveToggle = useCallback(
+    async (enabled: boolean) => {
+      const targetSessionId =
+        pendingToolApproval?.sessionId ?? currentSession?.id ?? sessionId ?? null;
+      if (targetSessionId) {
+        updateLocalSessionContext(targetSessionId, { autoApproveTools: enabled });
+      }
+      await handleAutoApproveChange(enabled);
+    },
+    [
+      currentSession?.id,
+      handleAutoApproveChange,
+      pendingToolApproval?.sessionId,
+      sessionId,
+      updateLocalSessionContext,
+    ]
+  );
 
   const handleTtsVolumeChange = useCallback(
     (value: number) => {
@@ -3105,6 +3099,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // Pass the ensured session ID directly to avoid race condition
         // where React hasn't re-rendered yet with the new sessionId prop
         await startRecording(ensuredSessionId);
+      } else if (!hasElectronOverlay) {
+        // Remote chat and non-overlay contexts need to start capture here.
+        await startRecording(ensuredSessionId);
       }
     } catch (error) {
       console.error('❌ Failed to start live chat:', error);
@@ -3122,6 +3119,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setVoiceTranscription,
     showError,
     startRecording,
+    hasElectronOverlay,
     windowed,
   ]);
 
@@ -3187,18 +3185,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
     try {
-      // Set dictating state but NOT voice mode - transcription will append to input
-      if (voiceSessionId) {
-        setDictating(voiceSessionId, true);
+      const ensuredSessionId = await ensureSessionForVoice();
+      if (!ensuredSessionId) {
+        console.warn('[ChatDialog] Dictation start skipped: no session available');
+        return;
       }
-      await startRecording();
+      // Set dictating state but NOT voice mode - transcription will append to input
+      setDictating(ensuredSessionId, true);
+      await startRecording(ensuredSessionId);
     } catch (error) {
       console.error('❌ Failed to start dictation:', error);
       if (voiceSessionId) {
         setDictating(voiceSessionId, false);
       }
     }
-  }, [recordingState, voiceSessionId, setDictating, startRecording]);
+  }, [recordingState, ensureSessionForVoice, setDictating, startRecording, voiceSessionId]);
 
   const stopDictation = useCallback(async () => {
     try {
@@ -3668,7 +3669,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setToolPageToolId(toolId);
         setCurrentView('tools-builtin');
       },
-      onAutoApproveChange: handleAutoApproveChange,
+      onAutoApproveChange: handleAutoApproveToggle,
       onAgentViewUserActionsChange: setShareUserActionsWithAgent,
       onShowHiddenMessagesChange: setShowHiddenMessages,
       sessionProviderSettings,
@@ -3684,7 +3685,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       canRename,
       handleCloseResources,
       handleSaveChatTitle,
-      handleAutoApproveChange,
+      handleAutoApproveToggle,
       setShareUserActionsWithAgent,
       setShowHiddenMessages,
       setCurrentView,
@@ -3711,7 +3712,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onExpand={!windowed && hasElectronOverlay ? handlePopOutToOverlay : undefined}
           onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
           autopilotEnabled={autoApproveTools}
-          onAutopilotToggle={handleAutoApproveChange}
+          onAutopilotToggle={handleAutoApproveToggle}
           loadPublishAgent={loadPublishAgent}
           docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
           sessionId={effectiveSessionId}
@@ -3744,7 +3745,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             className={
               isVoiceMode
                 ? 'absolute top-2 right-2 z-20 left-2 pointer-events-auto'
-                : 'flex justify-start pl-2 pr-2 pt-2 pb-2'
+                : isPublicLayout || windowed
+                  ? 'flex justify-start px-3 sm:px-4 pt-3 pb-2'
+                  : 'flex justify-start pl-2 pr-2 pt-2 pb-2'
             }
           >
             <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
@@ -3812,7 +3815,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 >
                   <VoiceChatContainer
                     sessionId={sessionIdForStreams ?? sessionId ?? voiceSessionId ?? ''}
-                    voiceSessionId={voiceSessionId}
+                    voiceSessionId={voiceSessionId ?? undefined}
                     agentId={agentId}
                     agentConfigOverride={agent}
                     skipIntroPhrase={skipIntroPhrase || skipIntroFromPrewarm}
@@ -3908,7 +3911,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }`}
       >
         <ChatInputPanel
-          sessionId={voiceSessionId}
+          sessionId={sessionIdForStreams ?? sessionForTimeline.id}
           showUnsafeWarning={false}
           followUpMessage={message}
           placeholder={placeholder}
@@ -4231,7 +4234,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onApproveAll={() => {
           void handleAvatarApproveAllTools();
         }}
-        onAutopilot={() => handleAutoApproveChange(!autoApproveTools)}
+        onAutopilot={() => handleAutoApproveToggle(!autoApproveTools)}
         isAutopilotEnabled={autoApproveTools}
       />
     ) : null;
@@ -4354,7 +4357,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 type="button"
                 role="switch"
                 aria-checked={autoApproveTools}
-                onClick={() => handleAutoApproveChange(!autoApproveTools)}
+                onClick={() => handleAutoApproveToggle(!autoApproveTools)}
                 disabled={!allowSessionActions}
                 className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
                   autoApproveTools

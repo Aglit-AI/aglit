@@ -5,7 +5,16 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { Eye, File, FileEdit, ImageIcon, Pencil, Trash2, XCircle } from 'lucide-react';
+import {
+  ExternalLink,
+  Eye,
+  File,
+  FileEdit,
+  ImageIcon,
+  Pencil,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
@@ -409,3 +418,55 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
   );
 });
 FileSearchResponse.displayName = 'FileSearchResponse';
+
+// p1_file_open
+export const FileOpenResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTypedTranslation();
+  const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
+  const output = extractTypedOutput<{
+    success?: boolean;
+    filePath?: string;
+    openedWith?: string;
+    extension?: string;
+  }>(result, _meta);
+  const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
+  const metaFilePath =
+    meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
+  const contentItems = (output as { content?: unknown[] } | null)?.content;
+  const contentText = extractContentText(contentItems);
+  const rawIsError = (output as { isError?: boolean } | null)?.isError;
+  const filePath = output?.filePath || metaFilePath || argsPath;
+  const openedWith = output?.openedWith;
+  const extension = output?.extension;
+  const hasError = output?.success === false || rawIsError === true || isError;
+  const success = !hasError;
+  return (
+    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+      <div
+        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+      >
+        {hasError ? <XCircle size={12} /> : <ExternalLink size={12} />}
+        <span className="font-medium text-xs">
+          {success ? t('toolResponse.fileOpened') : t('toolResponse.openFailed')}
+        </span>
+      </div>
+      {filePath && (
+        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
+          {filePath}
+        </div>
+      )}
+      <KeyValueGrid
+        rows={[
+          { label: t('toolResponse.labels.openedWith'), value: openedWith },
+          { label: t('toolResponse.labels.extension'), value: extension },
+        ]}
+      />
+      {contentText && (
+        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[100px]">
+          {contentText.length > 600 ? contentText.slice(0, 600) + '\n...' : contentText}
+        </pre>
+      )}
+    </div>
+  );
+});
+FileOpenResponse.displayName = 'FileOpenResponse';

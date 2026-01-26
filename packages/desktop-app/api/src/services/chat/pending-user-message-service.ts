@@ -10,10 +10,10 @@ import { singleton } from 'tsyringe';
 @singleton()
 export class PendingUserMessageService {
   /**
-   * Map of sessionId -> pending user message
-   * Only one message can be pending at a time per session
+   * Map of sessionId -> pending user messages (FIFO queue)
+   * Multiple messages can be pending per session.
    */
-  private pendingMessages = new Map<string, string>();
+  private pendingMessages = new Map<string, string[]>();
   private lastQueuedAt = new Map<string, number>();
   private pendingWaiters = new Map<string, Set<(message: string) => void>>();
 
@@ -32,7 +32,9 @@ export class PendingUserMessageService {
       waiters.forEach(resolve => resolve(trimmed));
       return;
     }
-    this.pendingMessages.set(sessionId, trimmed);
+    const queued = this.pendingMessages.get(sessionId) ?? [];
+    queued.push(trimmed);
+    this.pendingMessages.set(sessionId, queued);
   }
 
   /**
@@ -63,19 +65,40 @@ export class PendingUserMessageService {
     if (!sessionId) {
       return null;
     }
-    const message = this.pendingMessages.get(sessionId);
-    if (message) {
-      this.pendingMessages.delete(sessionId);
+    const queued = this.pendingMessages.get(sessionId);
+    if (queued && queued.length > 0) {
+      const message = queued.shift() ?? null;
+      if (queued.length > 0) {
+        this.pendingMessages.set(sessionId, queued);
+      } else {
+        this.pendingMessages.delete(sessionId);
+      }
       return message;
     }
     return null;
   }
 
   /**
+   * Get and clear all pending messages for a session (FIFO order).
+   */
+  consumeAll(sessionId: string): string[] {
+    if (!sessionId) {
+      return [];
+    }
+    const queued = this.pendingMessages.get(sessionId);
+    if (!queued || queued.length === 0) {
+      return [];
+    }
+    this.pendingMessages.delete(sessionId);
+    return [...queued];
+  }
+
+  /**
    * Check if a session has a pending message without consuming it
    */
   hasPending(sessionId: string): boolean {
-    return this.pendingMessages.has(sessionId);
+    const queued = this.pendingMessages.get(sessionId);
+    return Boolean(queued && queued.length > 0);
   }
 
   /**
