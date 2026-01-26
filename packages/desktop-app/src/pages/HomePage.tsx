@@ -6,11 +6,11 @@ import { VoiceBarsIcon } from '@/components/icons/VoiceBarsIcon';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
-import type { ApiAgent } from '@/types/api';
 import { useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import type { ApiAgent } from '@/types/api';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
@@ -19,8 +19,6 @@ import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AgentScenario, normalizeExamplePhrase } from '@aglit-ai/types';
-
-type AgentConfig = Agent | ApiAgent;
 import type {
   AgentExamplePhrase,
   Provider,
@@ -40,6 +38,8 @@ import {
   Sparkles,
   Wrench,
 } from 'lucide-react';
+
+type AgentConfig = Agent | ApiAgent;
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
 
@@ -354,7 +354,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           const result = await executeTool({
             toolName: 'p1_agent',
             args: { action: 'statuses' },
-            x_aglit_tool_reason: 'UI: Load agent statuses',
+            x_aglit_ai_tool_reason: 'UI: Load agent statuses',
           });
           if (!result.success || !result.data) {
             throw new Error(result.error || 'Failed to load agent statuses');
@@ -381,7 +381,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   const result = await executeTool({
                     toolName: 'p1_agent',
                     args: { action: 'status', agentId: agent.id },
-                    x_aglit_tool_reason: `UI: Load agent status ${agent.id}`,
+                    x_aglit_ai_tool_reason: `UI: Load agent status ${agent.id}`,
                   });
                   if (!result.success || !result.data) {
                     throw new Error(result.error || 'Failed to load agent status');

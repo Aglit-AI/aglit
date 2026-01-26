@@ -106,8 +106,7 @@ export function ScenariosTab({
   const getScenarioEntries = useCallback(
     (scenario: AgentScenario): ScenarioContextEntry[] =>
       scenarioContexts[scenario.id] ??
-      scenarioContextDefaults[scenario.id] ??
-      [{ id: createEntryId(), key: '', value: '' }],
+      scenarioContextDefaults[scenario.id] ?? [{ id: createEntryId(), key: '', value: '' }],
     [scenarioContextDefaults, scenarioContexts]
   );
 
@@ -133,7 +132,7 @@ export function ScenariosTab({
     const result = await executeTool({
       toolName: 'p1_tool',
       args: { action: 'open_directory', toolId: scenario.toolId },
-      x_aglit_tool_reason: `UI: Open scenario ${scenario.name}`,
+      x_aglit_ai_tool_reason: `UI: Open scenario ${scenario.name}`,
       hiddenFromConversation: true,
     });
     if (!result.success) {
@@ -162,7 +161,10 @@ export function ScenariosTab({
   const handleAddScenarioContextRow = (scenarioId: string) => {
     setScenarioContexts(prev => ({
       ...prev,
-      [scenarioId]: [...(prev[scenarioId] ?? scenarioContextDefaults[scenarioId] ?? []), { id: createEntryId(), key: '', value: '' }],
+      [scenarioId]: [
+        ...(prev[scenarioId] ?? scenarioContextDefaults[scenarioId] ?? []),
+        { id: createEntryId(), key: '', value: '' },
+      ],
     }));
   };
 
@@ -173,7 +175,8 @@ export function ScenariosTab({
       );
       return {
         ...prev,
-        [scenarioId]: nextEntries.length > 0 ? nextEntries : [{ id: createEntryId(), key: '', value: '' }],
+        [scenarioId]:
+          nextEntries.length > 0 ? nextEntries : [{ id: createEntryId(), key: '', value: '' }],
       };
     });
   };
@@ -257,20 +260,20 @@ export function ScenariosTab({
           No scenarios yet. Attach a scenario to this agent to reuse previous tool runs as a guided
           demo.
         </p>
-          ) : (
-            <div className="mt-4 overflow-hidden rounded-xl border border-slate-200/70 bg-white/80 shadow-sm dark:border-slate-700/60 dark:bg-slate-900/60">
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
-                  <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">
-                    <tr>
-                      <th className="px-3 py-2 text-left w-[360px]">Scenario</th>
-                      <th className="px-3 py-2 text-left w-[240px]">Context</th>
-                      <th className="px-3 py-2 text-center w-[90px]">Visible</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                    {paginatedScenarios.map(scenario => {
-                      const contextEntries = getScenarioEntries(scenario);
+      ) : (
+        <div className="mt-4 overflow-hidden rounded-xl border border-slate-200/70 bg-white/80 shadow-sm dark:border-slate-700/60 dark:bg-slate-900/60">
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-700">
+              <thead className="bg-slate-50/80 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-800/80 dark:text-slate-300">
+                <tr>
+                  <th className="px-3 py-2 text-left w-[360px]">Scenario</th>
+                  <th className="px-3 py-2 text-left w-[240px]">Context</th>
+                  <th className="px-3 py-2 text-center w-[90px]">Visible</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                {paginatedScenarios.map(scenario => {
+                  const contextEntries = getScenarioEntries(scenario);
                   const showInDropdown = (scenario as any).isVisibleInDropdown !== false;
 
                   return (
@@ -358,7 +361,9 @@ export function ScenariosTab({
                                 />
                                 <button
                                   type="button"
-                                  onClick={() => handleRemoveScenarioContextRow(scenario.id, entry.id)}
+                                  onClick={() =>
+                                    handleRemoveScenarioContextRow(scenario.id, entry.id)
+                                  }
                                   className="flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:border-red-200 hover:text-red-500 dark:text-slate-400 dark:hover:border-red-400/60 dark:hover:text-red-300"
                                 >
                                   <Trash2 className="h-3 w-3" />
@@ -375,7 +380,10 @@ export function ScenariosTab({
                       <td className="px-3 py-3 w-[90px] align-top text-center">
                         {showInDropdown ? (
                           <div className="inline-flex items-center justify-center rounded-full bg-sky-100 px-2 py-2 dark:bg-sky-900/60">
-                            <Check className="h-4 w-4 text-sky-700 dark:text-sky-200" aria-label="Visible in dropdown" />
+                            <Check
+                              className="h-4 w-4 text-sky-700 dark:text-sky-200"
+                              aria-label="Visible in dropdown"
+                            />
                           </div>
                         ) : (
                           <span className="text-xs text-slate-500 dark:text-slate-400">Hidden</span>

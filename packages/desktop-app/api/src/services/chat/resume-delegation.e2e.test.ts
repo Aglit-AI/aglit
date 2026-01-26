@@ -165,7 +165,7 @@ class ResumeApiTest {
               name: execution.toolName,
               arguments: {
                 ...execution.arguments,
-                x_aglit_tool_reason: toolReason,
+                x_aglit_ai_tool_reason: toolReason,
               },
             },
             _meta: {
@@ -213,7 +213,7 @@ class ResumeApiTest {
             `📊 Delegated chat ${delegatedChatId}: ${delegatedChat.chat.messages.length} messages`
           );
 
-          // Check if delegation is complete (has finalize_message tool execution)
+          // Check if delegation is complete (has respond_to_user tool execution)
           const lastMessage = delegatedChat.chat.messages[delegatedChat.chat.messages.length - 1];
           const hasCompletion = lastMessage?.toolExecutions?.some(
             (te: any) => te.toolName === 'p1_system'

@@ -163,7 +163,7 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
           action: 'print',
           args,
         },
-        x_aglit_tool_reason: 'UI: Print file',
+        x_aglit_ai_tool_reason: 'UI: Print file',
       });
 
       if (!result.success) {

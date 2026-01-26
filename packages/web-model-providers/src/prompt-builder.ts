@@ -25,7 +25,7 @@ export const buildInitialPrompt = (params: {
   return [
     'You are an AI assistant using Aglit MCP tools.',
     'When you need to call tools, respond ONLY with JSON in this shape:',
-    '{"tool_calls":[{"name":"tool_name","arguments":{"x_aglit_tool_reason":"..."}}]}',
+    '{"tool_calls":[{"name":"tool_name","arguments":{"x_aglit_ai_tool_reason":"..."}}]}',
     'When you are done, respond ONLY with JSON: {"final":"..."}',
     'Available tools:',
     toolList,

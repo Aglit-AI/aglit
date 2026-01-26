@@ -240,7 +240,7 @@ describe('AgentLearningService session learning (e2e)', () => {
       const finalizeResult = await harness.executeTool(
         'p1_system',
         {
-          action: 'finalize',
+          action: 'respond_to_user',
           finalMessage: 'Session complete.',
           followUpSuggestions: ['Check Yahoo headlines later'],
         },

@@ -86,9 +86,18 @@ setup_whisper() {
   create_venv "whisper"
 
   echo "  whisper: Installing packages..."
+  # Install mlx-whisper WITHOUT torch (it's declared as a dep but never imported at runtime).
+  # We use --no-deps to skip torch (~386MB), then install the actual runtime deps explicitly.
+  "$venv_path/bin/pip" install --quiet --no-deps mlx-whisper
   "$venv_path/bin/pip" install --quiet \
-    mlx-whisper \
-    huggingface_hub
+    "mlx>=0.11" \
+    numba \
+    numpy \
+    tqdm \
+    more-itertools \
+    tiktoken \
+    huggingface_hub \
+    scipy
   echo "  whisper: Done"
 }
 

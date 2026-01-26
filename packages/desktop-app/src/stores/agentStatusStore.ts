@@ -94,7 +94,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'status', agentId },
-        x_aglit_tool_reason: `UI: Get agent status ${agentId}`,
+        x_aglit_ai_tool_reason: `UI: Get agent status ${agentId}`,
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load agent status');
@@ -123,7 +123,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'statuses' },
-        x_aglit_tool_reason: 'UI: Get agent statuses',
+        x_aglit_ai_tool_reason: 'UI: Get agent statuses',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load agent statuses');
@@ -159,7 +159,7 @@ export const useAgentStatusStore = create<AgentStatusState>((set, get) => ({
           const result = await executeTool({
             toolName: 'p1_agent',
             args: { action: 'status', agentId },
-            x_aglit_tool_reason: `UI: Get agent status ${agentId}`,
+            x_aglit_ai_tool_reason: `UI: Get agent status ${agentId}`,
           });
           if (!result.success || !result.data) {
             throw new Error(result.error || 'Failed to load agent status');

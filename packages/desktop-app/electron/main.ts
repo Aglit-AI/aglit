@@ -5463,7 +5463,7 @@ async function primeGeminiModel(_serverPort: number): Promise<void> {
             message: 'hi',
             provider: 'gemini',
             session_id: 'hidden',
-            x_aglit_tool_reason: 'Startup: Gemini warmup',
+            x_aglit_ai_tool_reason: 'Startup: Gemini warmup',
           },
         },
       },

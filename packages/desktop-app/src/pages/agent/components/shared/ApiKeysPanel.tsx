@@ -65,7 +65,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
         const result = await executeTool({
           toolName: 'p1_agent',
           args: { action: 'list_api_keys', agentId: agent.id },
-          x_aglit_tool_reason: `UI: List API keys for ${agent.id}`,
+          x_aglit_ai_tool_reason: `UI: List API keys for ${agent.id}`,
         });
         if (!result.success || !result.data?.apiKeys) {
           throw new Error(result.error || 'Failed to load API keys');
@@ -109,7 +109,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'delete_api_key', agentId: agent.id, apiKeyId: keyId },
-        x_aglit_tool_reason: `UI: Delete API key ${keyId}`,
+        x_aglit_ai_tool_reason: `UI: Delete API key ${keyId}`,
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete API key');

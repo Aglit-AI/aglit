@@ -95,7 +95,7 @@ describe('Webhook task triggers', () => {
               arguments: {
                 action: 'wait',
                 seconds: 1,
-                x_aglit_tool_reason: 'Webhook says: {{results.webhook.payload.message}}',
+                x_aglit_ai_tool_reason: 'Webhook says: {{results.webhook.payload.message}}',
               },
             },
           },

@@ -4,7 +4,7 @@ MIT-licensed SDK for building against the Aglit AI desktop API and tool runtime.
 
 - Requires the Aglit AI desktop app/API running locally
 - Type-safe `fetch` wrapper for the desktop API
-- JSON-RPC tool executor with a required `x_aglit_tool_reason`
+- JSON-RPC tool executor with a required `x_aglit_ai_tool_reason`
 - OpenAPI specs for Desktop + Tool Builder + Provider SPI APIs
 
 > You must have the Aglit AI desktop app/API running locally (localhost). Set `SERVER_PORT`/`PORT`/`AGLIT_DESKTOP_BASE_URL` as needed.
@@ -31,7 +31,7 @@ const desktop = createDesktopClient({ baseUrl });
 const tasks = await desktop.GET('/tasks');
 console.log(tasks.data?.tasks?.length);
 
-// Execute tools via IPC (requires x_aglit_tool_reason)
+// Execute tools via IPC (requires x_aglit_ai_tool_reason)
 const response = await executeTool({
   agentId,
   request: {
@@ -41,7 +41,7 @@ const response = await executeTool({
       name: 'p1_terminal',
       arguments: {
         action: 'open',
-        x_aglit_tool_reason: 'SDK example: open terminal via IPC',
+        x_aglit_ai_tool_reason: 'SDK example: open terminal via IPC',
       },
     },
     context: {
@@ -68,7 +68,7 @@ const { executeTool } = require('@aglit-ai/sdk');
         name: 'p1_todo',
         arguments: {
           action: 'list',
-          x_aglit_tool_reason: 'SDK IPC example: list todos',
+          x_aglit_ai_tool_reason: 'SDK IPC example: list todos',
         },
       },
       context: {
@@ -92,12 +92,12 @@ requests from trusted apps and will prompt in the desktop app if a new app reque
 endpoint is never written to disk. For local development, set `AGLIT_SDK_XPC_ONLY=0` to keep the legacy
 socket config.
 
-Always include `x_aglit_tool_reason` and pass structured arguments rather than raw shell strings. The IPC broker
+Always include `x_aglit_ai_tool_reason` and pass structured arguments rather than raw shell strings. The IPC broker
 also enforces the same tool policies you see in the UI, including approval flows and logging.
 
 ## Examples
 
-The SDK ships ready-to-run examples for common automation surfaces. Always include `x_aglit_tool_reason` to explain why the tool is being called.
+The SDK ships ready-to-run examples for common automation surfaces. Always include `x_aglit_ai_tool_reason` to explain why the tool is being called.
 
 ### Terminal Commands
 
@@ -111,7 +111,7 @@ await executeTool({
       name: 'p1_terminal',
       arguments: {
         action: 'open',
-        x_aglit_tool_reason: 'SDK example: open terminal',
+        x_aglit_ai_tool_reason: 'SDK example: open terminal',
       },
     },
     context: { sessionId: 'sdk-shell', agentId: 'root-agent' },
@@ -130,7 +130,7 @@ await executeTool({
         windowId: '<window-id-from-open>',
         text: 'ls -la /tmp',
         submit_command: true,
-        x_aglit_tool_reason: 'SDK example: list temp files',
+        x_aglit_ai_tool_reason: 'SDK example: list temp files',
       },
     },
     context: { sessionId: 'sdk-shell', agentId: 'root-agent' },
@@ -152,7 +152,7 @@ const nav = await executeTool({
       arguments: {
         action: 'navigate',
         url: 'https://example.com',
-        x_aglit_tool_reason: 'SDK example: warm up page',
+        x_aglit_ai_tool_reason: 'SDK example: warm up page',
       },
     },
     context: { sessionId: 'sdk-browser', agentId: 'root-agent' },
@@ -173,7 +173,7 @@ await executeTool({
         action: 'execute_javascript',
         windowId,
         code: 'document.title',
-        x_aglit_tool_reason: 'SDK example: read page title',
+        x_aglit_ai_tool_reason: 'SDK example: read page title',
       },
     },
     context: { sessionId: 'sdk-browser', agentId: 'root-agent' },
@@ -195,7 +195,7 @@ await executeTool({
         tool: 'app',
         app: 'calendar',
         action: 'list',
-        x_aglit_tool_reason: 'SDK example: list calendar events',
+        x_aglit_ai_tool_reason: 'SDK example: list calendar events',
       },
     },
     context: { sessionId: 'sdk-app', agentId: 'root-agent' },

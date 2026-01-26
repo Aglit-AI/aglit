@@ -25,7 +25,7 @@ export interface PendingApprovalEntry {
   status: 'pending' | 'approved' | 'rejected';
   resolvedAt?: string;
   message?: string;
-  /** LLM-generated natural approval request (e.g., "I'd like to open Chrome. Is that okay?") */
+  /** LLM-generated natural approval request (e.g., "I need to open Chrome to do this. Are you okay with this?") */
   approvalRequest?: string;
   /** LLM-generated message to speak after tool is approved (e.g., "Thanks! Opening Chrome now.") */
   postApprovalMessage?: string;
@@ -394,6 +394,8 @@ export function toSessionPausedAction(entry: PendingApprovalEntry): SessionPause
     windowName: entry.windowName,
     appIcon: entry.appIcon,
     message: entry.message,
+    approvalRequest: entry.approvalRequest,
+    postApprovalMessage: entry.postApprovalMessage,
     manualActions: entry.manualActions,
     chosenActionId: entry.chosenActionId,
   };

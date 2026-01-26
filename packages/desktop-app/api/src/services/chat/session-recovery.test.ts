@@ -6,7 +6,7 @@
  *
  * Tests verify:
  * 1. Session stays active during recovery (bug fix: unregister was happening before setImmediate)
- * 2. Recovery triggers when session exits without calling finalize_message
+ * 2. Recovery triggers when session exits without calling respond_to_user
  * 3. Session properly ends after max restart attempts
  */
 
@@ -197,7 +197,7 @@ describe('Session Recovery Mechanism', () => {
         { persist: false }
       );
 
-      // Mark as finalized (session called p1_system finalize action)
+      // Mark as finalized (session called p1_system respond_to_user action)
       markSessionAsFinalized(testSessionId);
 
       // Simulate exit

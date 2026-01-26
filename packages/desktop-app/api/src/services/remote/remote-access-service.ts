@@ -9,7 +9,10 @@ import { promises as fsPromises } from 'fs';
 import type { Server } from 'http';
 import { inject, singleton } from 'tsyringe';
 import { getRemoteInfraConfig, type RemoteInfraConfig } from '../../config/remote-config';
-import { startRemoteChatServer } from '../../remote-chat-server';
+import {
+  ensureRemoteChatServerSingleton,
+  shutdownRemoteChatServerSingleton,
+} from '../../remote-chat-server';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getFetch } from '../../utils/fetch';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -588,9 +591,9 @@ export class RemoteAccessService extends EventEmitter {
     process.env.REMOTE_CHAT_PORT = String(port);
     this.remoteChatServerPromise = (async () => {
       try {
-        const server = await startRemoteChatServer({ port, host: '127.0.0.1' });
-        this.remoteChatServer = { server, port };
-        this.remoteChatBaseUrl = `http://127.0.0.1:${port}`;
+        const handle = await ensureRemoteChatServerSingleton({ port, host: '127.0.0.1' });
+        this.remoteChatServer = { server: handle.server, port: handle.port };
+        this.remoteChatBaseUrl = `http://127.0.0.1:${handle.port}`;
         this.log(`✅ [RemoteAccess] Remote chat server listening on ${this.remoteChatBaseUrl}`);
       } catch (error) {
         console.error('❌ [RemoteAccess] Failed to start remote chat server:', error);
@@ -604,12 +607,8 @@ export class RemoteAccessService extends EventEmitter {
 
   private shutdownRemoteChatServer(): void {
     if (this.remoteChatServer?.server) {
-      try {
-        this.remoteChatServer.server.close();
-        this.log('🛑 [RemoteAccess] Remote chat server stopped');
-      } catch (error) {
-        console.warn('⚠️ [RemoteAccess] Failed to stop remote chat server:', error);
-      }
+      void shutdownRemoteChatServerSingleton();
+      this.log('🛑 [RemoteAccess] Remote chat server stopped');
     }
     this.remoteChatServer = null;
     this.remoteChatBaseUrl = null;

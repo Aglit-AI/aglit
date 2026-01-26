@@ -25,7 +25,7 @@ import * as path from 'path';
 import { URL } from 'url';
 import { runWithSessionId } from '../utils/logging-context';
 import { PathManager } from '../utils/path-manager';
-import { addOptionalReasonToSchema } from '../utils/tool-reason-schema';
+import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -470,7 +470,7 @@ async function getAgentConfig() {
           arguments: {
             action: 'get',
             agentId, // Still fetch the config for the target agent
-            x_aglit_tool_reason: 'MCP: Fetching agent name for server initialization',
+            x_aglit_ai_tool_reason: 'MCP: Fetching agent name for server initialization',
           },
         },
         _meta: {
@@ -603,7 +603,7 @@ function setupMCPHandlers(server: Server) {
 
       // Extract tools from agent configuration and include always-enabled tools
       const agentToolIds = agentResponse.toolIds || [];
-      // Always include core tools (finalize, todo tools) that cannot be disabled
+      // Always include core tools (respond_to_user, todo tools) that cannot be disabled
       const toolIdSet = new Set<string>([...agentToolIds, ...ALWAYS_ENABLED_TOOL_IDS]);
       // Type the tool contexts map properly for access to AgentToolContext properties
       const toolContexts: Partial<Record<string, Partial<AgentToolContext>>> =
@@ -707,14 +707,6 @@ function setupMCPHandlers(server: Server) {
           typeof rawDefaultReasonMetadata === 'string'
             ? rawDefaultReasonMetadata.trim()
             : undefined;
-        const hasExplicitReasonMetadata =
-          rawReasonMetadata !== undefined || rawDefaultReasonMetadata !== undefined;
-        const reasonRequired =
-          rawReasonMetadata === true ||
-          (stringReason && stringReason.length > 0) ||
-          rawDefaultReasonMetadata === true ||
-          (defaultStringReason && defaultStringReason.length > 0) ||
-          (!hasExplicitReasonMetadata && agentId === 'root-agent');
         const baseSchema =
           toolMetadata?.inputSchema ||
           ({
@@ -722,17 +714,16 @@ function setupMCPHandlers(server: Server) {
             properties: {},
             required: [],
           } as any);
-        // For AI-facing schemas, add x_aglit_tool_reason as OPTIONAL (not required).
-        // The MCP server injects a default value when the tool is called, so validation
-        // won't fail if the AI doesn't include it. This fixes prewarm/AI tool calls.
-        const inputSchema = addOptionalReasonToSchema(
-          baseSchema,
-          stringReason && stringReason.toLowerCase() !== 'required'
-            ? stringReason
-            : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
-              ? defaultStringReason
-              : undefined
-        );
+        // For AI-facing schemas, add x_aglit_ai framework parameters and require key fields.
+        const inputSchema = addFrameworkParamsToSchema(baseSchema, {
+          reasonDescription:
+            stringReason && stringReason.toLowerCase() !== 'required'
+              ? stringReason
+              : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
+                ? defaultStringReason
+                : undefined,
+          requiredParams: ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request'],
+        });
         // Removed per-tool logging to reduce overhead
 
         return {
@@ -768,19 +759,31 @@ function setupMCPHandlers(server: Server) {
         const toolId = resolveOriginalToolName(aliasName);
         const args = request.params.arguments || {};
         const buildFriendlyReason = (toolName: string, toolArgs: Record<string, any>): string => {
-          const action =
-            typeof toolArgs.action === 'string' ? toolArgs.action.toLowerCase() : '';
+          const action = typeof toolArgs.action === 'string' ? toolArgs.action.toLowerCase() : '';
           const normalized = toolName.toLowerCase();
 
           if (normalized.startsWith('p1_browser')) {
             if (action === 'navigate') return 'Opening a web page';
             if (action === 'execute_javascript') return 'Reading the page';
-            return action ? `Using the browser (${action.replace(/_/g, ' ')})` : 'Using the browser';
+            return action
+              ? `Using the browser (${action.replace(/_/g, ' ')})`
+              : 'Using the browser';
           }
           if (normalized.startsWith('p1_desktop')) {
             return 'Working on the desktop';
           }
           if (normalized.startsWith('p1_terminal')) {
+            const rawCommand = typeof toolArgs.command === 'string' ? toolArgs.command.trim() : '';
+            const rawText = typeof toolArgs.text === 'string' ? toolArgs.text.trim() : '';
+            const command = rawCommand || rawText;
+            if (command) {
+              const firstLine = command.split('\n')[0]?.trim();
+              const clipped =
+                firstLine && firstLine.length > 80 ? `${firstLine.slice(0, 77)}...` : firstLine;
+              if (clipped) {
+                return `Run ${clipped}`;
+              }
+            }
             if (action === 'open') return 'Opening a terminal';
             if (action === 'type') return 'Running a terminal command';
             return 'Using the terminal';
@@ -800,7 +803,7 @@ function setupMCPHandlers(server: Server) {
             return 'Updating the avatar';
           }
           if (normalized.startsWith('p1_system')) {
-            if (action === 'finalize' || action === 'respond_to_user') return 'Wrapping up';
+            if (action === 'respond_to_user') return 'Wrapping up';
             if (action === 'request_user_input') return 'Asking for input';
             return 'Using system tools';
           }
@@ -850,8 +853,8 @@ function setupMCPHandlers(server: Server) {
               name: toolId,
               arguments: {
                 ...args,
-                x_aglit_tool_reason:
-                  args.x_aglit_tool_reason || buildFriendlyReason(toolId, args),
+                x_aglit_ai_tool_reason:
+                  args.x_aglit_ai_tool_reason || buildFriendlyReason(toolId, args),
               },
             },
             context: {

@@ -862,23 +862,23 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             Array.from(latestState.subscriptions.values()).find(s => s.serverLoop) ||
             latestState.subscriptions.values().next().value;
 
-        if (primarySub) {
-          const sessionId = primarySub.sessionId?.trim();
-          if (!sessionId) {
-            console.warn('🎤 [VoiceService] Skipping config after connect (missing sessionId)', {
-              agentId: primarySub.agentId,
-              serverLoop: primarySub.serverLoop,
-            });
-          } else {
-            console.log('🎤 [VoiceService] Sending config after connect', {
-              sessionId,
-              agentId: primarySub.agentId,
-              serverLoop: primarySub.serverLoop,
-            });
-            ws.send(JSON.stringify(buildConfigPayload(latestState, primarySub, uniqueWakeWords)));
+          if (primarySub) {
+            const sessionId = primarySub.sessionId?.trim();
+            if (!sessionId) {
+              console.warn('🎤 [VoiceService] Skipping config after connect (missing sessionId)', {
+                agentId: primarySub.agentId,
+                serverLoop: primarySub.serverLoop,
+              });
+            } else {
+              console.log('🎤 [VoiceService] Sending config after connect', {
+                sessionId,
+                agentId: primarySub.agentId,
+                serverLoop: primarySub.serverLoop,
+              });
+              ws.send(JSON.stringify(buildConfigPayload(latestState, primarySub, uniqueWakeWords)));
+            }
           }
         }
-      }
 
         ws.onmessage = event => {
           const currentState = get();
@@ -894,9 +894,14 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                 try {
                   audioData = await decryptBinary(buffer);
                 } catch (err) {
-                  console.error('❌ [VoiceService] Failed to decrypt audio:', err);
-                  // Just log and skip - don't trigger re-auth to avoid loops
-                  return;
+                  console.warn(
+                    `⚠️ [VoiceService] TTS audio decrypt failed (${buffer.byteLength} bytes, first byte: 0x${new Uint8Array(buffer)[0]?.toString(16) ?? '??'}):`,
+                    err
+                  );
+                  // Decrypt failed — the server may have sent unencrypted audio
+                  // (e.g. encryption key was not available on the server side).
+                  // Fall back to playing raw data rather than silently dropping it.
+                  audioData = buffer;
                 }
               }
 

@@ -8,9 +8,9 @@ import { LiveStreamControllerService } from '../../../live-stream/live-stream-co
 import { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
 import { deriveDesktopStreamId } from '../../../provider/support/tool-event-service';
 import {
-    ProviderTool,
-    ToolExecutionContext,
-    deriveProviderMetadata,
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { buildDefaultToolReason } from '../../tool-reason';
 import { DesktopTool } from './types';
@@ -272,10 +272,25 @@ export class DesktopProvider {
         );
       }
 
-      // Execute the tool with global lock to prevent concurrent agent interference
-      const result = await GlobalToolLock.runWithLock(`DesktopProvider:${toolName}`, async () => {
-        return await tool.execute(args, context);
-      });
+      // Only acquire the global lock for actions that mutate desktop/input state.
+      // Read-only actions (view, screenshot, list, etc.) run without locking.
+      const DESKTOP_LOCKED_ACTIONS = new Set([
+        'click',
+        'type',
+        'scroll',
+        'move_cursor',
+        'open',
+        'close',
+        'focus',
+        'select_menu',
+      ]);
+      const action = (args as any)?.action as string | undefined;
+      const needsLock = action ? DESKTOP_LOCKED_ACTIONS.has(action) : true;
+
+      const execute = () => tool.execute(args, context);
+      const result = needsLock
+        ? await GlobalToolLock.runWithLock(`DesktopProvider:${toolName}`, execute)
+        : await execute();
 
       await this.annotateDesktopAction(toolName, result, args, context);
 
@@ -830,9 +845,10 @@ export class DesktopProvider {
 
       // Register app resource when interacting with an app (view, click, type, etc.)
       // This ensures we track apps even if they were already open
-      const isWindowInteraction = toolName === 'p1_desktop' &&
-        ['view', 'screenshot'].includes(action ?? '');
-      const isInputInteraction = toolName === 'p1_desktop' &&
+      const isWindowInteraction =
+        toolName === 'p1_desktop' && ['view', 'screenshot'].includes(action ?? '');
+      const isInputInteraction =
+        toolName === 'p1_desktop' &&
         ['click', 'type', 'scroll', 'drag', 'move_cursor'].includes(action ?? '');
       if (isWindowInteraction || isInputInteraction) {
         const appId =
@@ -885,8 +901,7 @@ export class DesktopProvider {
             );
           } else {
             // Close all windows for this bundle
-            const resources =
-              this.desktopAppProfileService.getActiveResources(desktopAppProfileId);
+            const resources = this.desktopAppProfileService.getActiveResources(desktopAppProfileId);
             for (const resource of resources) {
               if (resource.appId === appId) {
                 this.desktopAppProfileService.unregisterResource(

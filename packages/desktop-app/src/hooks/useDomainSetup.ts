@@ -86,7 +86,7 @@ export function useDomainSetup(agentId?: string) {
           const result = await executeTool({
             toolName: 'p1_chat',
             args: { action: 'publish', agentId },
-            x_aglit_tool_reason: 'UI: Publish public chat',
+            x_aglit_ai_tool_reason: 'UI: Publish public chat',
           });
 
           if (!result.success || !result.data) {
@@ -200,7 +200,7 @@ export function useDomainSetup(agentId?: string) {
           const result = await executeTool({
             toolName: 'p1_chat',
             args: { action: 'unpublish', agentId },
-            x_aglit_tool_reason: 'UI: Unpublish public chat',
+            x_aglit_ai_tool_reason: 'UI: Unpublish public chat',
           });
 
           if (!result.success) {

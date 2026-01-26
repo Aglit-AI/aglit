@@ -94,7 +94,7 @@ async function executeToolAPI<T extends TypedToolId>(
   try {
     const argsWithReason = {
       ...(args as Record<string, unknown>),
-      x_aglit_tool_reason: options?.reason ?? `E2E Test: ${toolName}`,
+      x_aglit_ai_tool_reason: options?.reason ?? `E2E Test: ${toolName}`,
     };
     const { data: payload, response } = await executeTool({
       agentId,

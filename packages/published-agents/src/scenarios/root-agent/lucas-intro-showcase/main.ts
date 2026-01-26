@@ -21,7 +21,10 @@ const candidateBaseUrls = [
 ].filter((value): value is string => !!value && typeof value === 'string');
 const agentId = process.env.AGENT_ID || 'root-agent';
 const apiKey =
-  process.env.PUBLIC_CHAT_API_KEY || process.env.AGLIT_CHAT_API_KEY || process.env.AGLIT_API_KEY || '';
+  process.env.PUBLIC_CHAT_API_KEY ||
+  process.env.AGLIT_CHAT_API_KEY ||
+  process.env.AGLIT_API_KEY ||
+  '';
 
 const parsedContext = (() => {
   try {
@@ -36,7 +39,10 @@ const scenarioSessionId = (() => {
   try {
     const fromEnv = process.env.SESSION_ID || process.env.SESSION;
     if (fromEnv && fromEnv.trim()) return fromEnv.trim();
-    if (typeof process.env.CONTEXT_SESSION_ID === 'string' && process.env.CONTEXT_SESSION_ID.trim()) {
+    if (
+      typeof process.env.CONTEXT_SESSION_ID === 'string' &&
+      process.env.CONTEXT_SESSION_ID.trim()
+    ) {
       return process.env.CONTEXT_SESSION_ID.trim();
     }
     const fromContext =
@@ -64,11 +70,7 @@ const introLine =
   parsedContext.introLine ||
   "Hey there, I'm Lucas. Let me show you how I can automate shell work, browse news, and shape data.";
 
-async function runTool(
-  name: string,
-  args: Record<string, unknown>,
-  reason: string
-): Promise<any> {
+async function runTool(name: string, args: Record<string, unknown>, reason: string): Promise<any> {
   const requestId = `scenario-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
   const request: any = {
     jsonrpc: '2.0',
@@ -78,7 +80,7 @@ async function runTool(
       arguments: {
         reason,
         ...args,
-        x_aglit_tool_reason: reason,
+        x_aglit_ai_tool_reason: reason,
       },
     },
     context: { agentId, sessionId: scenarioSessionId, userHidden: false },
@@ -102,7 +104,10 @@ async function runTool(
       });
     } catch (error) {
       lastError = error;
-      console.warn(`Failed to run tool ${name} via ${baseUrl}:`, (error as Error)?.message || error);
+      console.warn(
+        `Failed to run tool ${name} via ${baseUrl}:`,
+        (error as Error)?.message || error
+      );
     }
   }
 
@@ -120,8 +125,8 @@ function normalizeHeadlines(raw: any): Array<{ title: string; url: string }> {
   const items: Array<{ title: string; url: string }> = Array.isArray(raw)
     ? raw
     : Array.isArray(raw.headlines)
-    ? raw.headlines
-    : [];
+      ? raw.headlines
+      : [];
   const seen = new Set<string>();
   const normalized: Array<{ title: string; url: string }> = [];
   items.forEach(entry => {
@@ -344,9 +349,7 @@ async function main() {
     const news = await fetchYahooHeadlines();
     headlines = news.headlines;
     if (headlines.length) {
-      const summary = headlines
-        .map((line, idx) => `${idx + 1}. ${line}`)
-        .join('\\n');
+      const summary = headlines.map((line, idx) => `${idx + 1}. ${line}`).join('\\n');
       await speak(
         `Here are the top headlines I pulled from Yahoo right now:\\n${summary}`,
         'Sharing the top Yahoo News stories'

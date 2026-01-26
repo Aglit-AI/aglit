@@ -71,7 +71,7 @@ export function useAppMemories(agentId: string | null) {
       const result = await executeTool({
         toolName: 'p1_memory',
         args: { action: 'list' as const, type: 'app' as const, agentId },
-        x_aglit_tool_reason: `UI: List all app memories for agent ${agentId}`,
+        x_aglit_ai_tool_reason: `UI: List all app memories for agent ${agentId}`,
       });
 
       if (!result.success || !result.data) {
@@ -99,7 +99,7 @@ export function useAppMemoriesForApp(agentId: string | null, appId: string | nul
       const result = await executeTool({
         toolName: 'p1_memory',
         args: { action: 'get' as const, type: 'app' as const, agentId, appId },
-        x_aglit_tool_reason: `UI: Get memories for app ${appId}`,
+        x_aglit_ai_tool_reason: `UI: Get memories for app ${appId}`,
       });
 
       if (!result.success || !result.data) {
@@ -132,7 +132,7 @@ export function useCreateAppMemory() {
       const result = await executeTool({
         toolName: 'p1_memory',
         args: { action: 'create' as const, type: 'app' as const, agentId, appId, content },
-        x_aglit_tool_reason: `UI: Create memory for app ${appId}`,
+        x_aglit_ai_tool_reason: `UI: Create memory for app ${appId}`,
       });
 
       if (!result.success || !result.data) {
@@ -179,7 +179,7 @@ export function useUpdateAppMemory() {
           memoryId,
           content,
         },
-        x_aglit_tool_reason: `UI: Update memory ${memoryId} for app ${appId}`,
+        x_aglit_ai_tool_reason: `UI: Update memory ${memoryId} for app ${appId}`,
       });
 
       if (!result.success || !result.data) {
@@ -217,7 +217,7 @@ export function useDeleteAppMemory() {
       const result = await executeTool({
         toolName: 'p1_memory',
         args: { action: 'delete' as const, type: 'app' as const, agentId, appId, memoryId },
-        x_aglit_tool_reason: `UI: Delete memory ${memoryId} for app ${appId}`,
+        x_aglit_ai_tool_reason: `UI: Delete memory ${memoryId} for app ${appId}`,
       });
 
       if (!result.success || !result.data) {
@@ -254,7 +254,7 @@ export function useWebsiteMemories(agentId: string | null) {
       const result = await executeTool({
         toolName: 'p1_memory',
         args: { action: 'list' as const, type: 'website' as const, agentId },
-        x_aglit_tool_reason: `UI: List all website memories for agent ${agentId}`,
+        x_aglit_ai_tool_reason: `UI: List all website memories for agent ${agentId}`,
       });
 
       if (!result.success || !result.data) {
@@ -283,7 +283,7 @@ export function useWebsiteMemoriesForDomain(agentId: string | null, domain: stri
       const result = await executeTool({
         toolName: 'p1_memory',
         args: { action: 'get' as const, type: 'website' as const, agentId, domain },
-        x_aglit_tool_reason: `UI: Get memories for domain ${domain}`,
+        x_aglit_ai_tool_reason: `UI: Get memories for domain ${domain}`,
       });
 
       if (!result.success || !result.data) {
@@ -316,7 +316,7 @@ export function useCreateWebsiteMemory() {
       const result = await executeTool({
         toolName: 'p1_memory',
         args: { action: 'create' as const, type: 'website' as const, agentId, domain, content },
-        x_aglit_tool_reason: `UI: Create memory for domain ${domain}`,
+        x_aglit_ai_tool_reason: `UI: Create memory for domain ${domain}`,
       });
 
       if (!result.success || !result.data) {
@@ -363,7 +363,7 @@ export function useUpdateWebsiteMemory() {
           memoryId,
           content,
         },
-        x_aglit_tool_reason: `UI: Update memory ${memoryId} for domain ${domain}`,
+        x_aglit_ai_tool_reason: `UI: Update memory ${memoryId} for domain ${domain}`,
       });
 
       if (!result.success || !result.data) {
@@ -401,7 +401,7 @@ export function useDeleteWebsiteMemory() {
       const result = await executeTool({
         toolName: 'p1_memory',
         args: { action: 'delete' as const, type: 'website' as const, agentId, domain, memoryId },
-        x_aglit_tool_reason: `UI: Delete memory ${memoryId} for domain ${domain}`,
+        x_aglit_ai_tool_reason: `UI: Delete memory ${memoryId} for domain ${domain}`,
       });
 
       if (!result.success || !result.data) {

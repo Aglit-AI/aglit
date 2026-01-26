@@ -272,6 +272,8 @@ final class CameraCaptureHelper {
                 throw HelperError.invalidOutputDir
             }
 
+            try ensureCameraAccess(requestId: command.requestId)
+
             let device = try resolveDevice(deviceId: command.deviceId)
             let streamId = command.streamId ?? UUID().uuidString
             let fps = command.fps ?? 5
@@ -310,6 +312,34 @@ final class CameraCaptureHelper {
         } catch {
             let message = (error as? HelperError)?.description ?? error.localizedDescription
             writeError(ErrorResponse(requestId: command.requestId, error: message))
+        }
+    }
+
+    private func ensureCameraAccess(requestId: String?) throws {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        switch status {
+        case .authorized:
+            return
+        case .notDetermined:
+            let semaphore = DispatchSemaphore(value: 0)
+            var granted = false
+            AVCaptureDevice.requestAccess(for: .video) { allowed in
+                granted = allowed
+                semaphore.signal()
+            }
+            semaphore.wait()
+            if granted {
+                return
+            }
+            throw HelperError.captureFailed(
+                "Camera access denied. Enable camera permissions for Aglit AI in System Settings."
+            )
+        case .denied, .restricted:
+            throw HelperError.captureFailed(
+                "Camera access denied. Enable camera permissions for Aglit AI in System Settings."
+            )
+        @unknown default:
+            throw HelperError.captureFailed("Camera access unavailable")
         }
     }
 

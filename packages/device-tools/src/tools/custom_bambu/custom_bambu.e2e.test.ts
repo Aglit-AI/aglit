@@ -91,7 +91,7 @@ const run = async (): Promise<void> => {
 
   const listResult = await harness.executeCustomTool(
     'custom_bambu',
-    { action: 'list_printers', x_aglit_tool_reason: 'E2E: list printers' },
+    { action: 'list_printers', x_aglit_ai_tool_reason: 'E2E: list printers' },
     'root-agent'
   );
   if (!listResult.success) {
@@ -113,7 +113,7 @@ const run = async (): Promise<void> => {
         primitive: 'cube',
         size: 0.01,
         outputPath: blendPath,
-        x_aglit_tool_reason: 'E2E: create tiny cube in Blender',
+        x_aglit_ai_tool_reason: 'E2E: create tiny cube in Blender',
       },
       'root-agent',
       { timeout: 120000 }
@@ -133,7 +133,7 @@ const run = async (): Promise<void> => {
           outputPath: stlPath,
           exportFormat: 'stl',
           overwrite: true,
-          x_aglit_tool_reason: 'E2E: export tiny cube STL',
+          x_aglit_ai_tool_reason: 'E2E: export tiny cube STL',
         },
         'root-agent',
         { timeout: 120000 }
@@ -158,7 +158,7 @@ const run = async (): Promise<void> => {
         statusUrl,
         accessCode: envValue('BAMBU_ACCESS_CODE'),
         accessToken: envValue('BAMBU_ACCESS_TOKEN'),
-        x_aglit_tool_reason: 'E2E: get printer status',
+        x_aglit_ai_tool_reason: 'E2E: get printer status',
       },
       'root-agent',
       { timeout: 60000 }
@@ -178,7 +178,7 @@ const run = async (): Promise<void> => {
         action: 'open_camera',
         cameraUrl,
         openInBrowser: false,
-        x_aglit_tool_reason: 'E2E: open camera URL',
+        x_aglit_ai_tool_reason: 'E2E: open camera URL',
       },
       'root-agent'
     );
@@ -197,7 +197,7 @@ const run = async (): Promise<void> => {
         action: 'get_camera_snapshot',
         cameraSnapshotUrl: snapshotUrl,
         accessToken: envValue('BAMBU_ACCESS_TOKEN'),
-        x_aglit_tool_reason: 'E2E: camera snapshot',
+        x_aglit_ai_tool_reason: 'E2E: camera snapshot',
       },
       'root-agent',
       { timeout: 60000 }
@@ -223,7 +223,7 @@ const run = async (): Promise<void> => {
           printerHost: host,
           serial,
           accessCode,
-          x_aglit_tool_reason: 'E2E: turn light on',
+          x_aglit_ai_tool_reason: 'E2E: turn light on',
         },
         'root-agent',
         { timeout: 30000 }
@@ -241,7 +241,7 @@ const run = async (): Promise<void> => {
           printerHost: host,
           serial,
           accessCode,
-          x_aglit_tool_reason: 'E2E: turn light off',
+          x_aglit_ai_tool_reason: 'E2E: turn light off',
         },
         'root-agent',
         { timeout: 30000 }
@@ -278,7 +278,7 @@ const run = async (): Promise<void> => {
           appName: 'Bambu A1',
           windowId,
           windowName: 'Bambu A1 Camera',
-          x_aglit_tool_reason: 'E2E: emit live stream frame',
+          x_aglit_ai_tool_reason: 'E2E: emit live stream frame',
         },
         agentId,
         { sessionId, timeout: 60000 }
@@ -340,7 +340,7 @@ const run = async (): Promise<void> => {
           printerId: envValue('BAMBU_PRINTER_ID'),
           accessCode: envValue('BAMBU_ACCESS_CODE'),
           accessToken: envValue('BAMBU_ACCESS_TOKEN'),
-          x_aglit_tool_reason: 'E2E: send print job',
+          x_aglit_ai_tool_reason: 'E2E: send print job',
         },
         'root-agent',
         { timeout: 120000 }

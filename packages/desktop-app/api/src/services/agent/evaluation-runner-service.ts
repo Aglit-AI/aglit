@@ -377,10 +377,9 @@ export class EvaluationRunnerService {
         const content = fs.readFileSync(conversationPath, 'utf-8');
         const lines = content.trim().split('\n').filter(Boolean);
 
-        // Find the finalization entry - check multiple formats:
-        // 1. p1_system with action: "finalize" in arguments
-        // 2. p1_system_core with finalize action
-        // 3. Tool name containing "finalize"
+        // Find the response entry - check multiple formats:
+        // 1. p1_system with action: "respond_to_user" in arguments
+        // 2. p1_system_core with respond_to_user action
         for (let i = lines.length - 1; i >= 0; i--) {
           try {
             const entry: ConversationLogEntry = JSON.parse(lines[i]);
@@ -389,42 +388,19 @@ export class EvaluationRunnerService {
             // Get tool name from either snake_case or camelCase field
             const toolName = entry.tool_name ?? entry.toolName;
 
-            // Check for p1_system with action: "finalize" in arguments
+            // Check for p1_system with respond_to_user in arguments
             if (toolName === 'p1_system') {
               const args = entry.arguments as Partial<SystemFinalizeArguments> | undefined;
-              if (
-                (args?.action === 'finalize' || args?.action === 'respond_to_user') &&
-                typeof args.overallScore === 'number'
-              ) {
+              if (args?.action === 'respond_to_user' && typeof args.overallScore === 'number') {
                 score = args.overallScore;
-                console.log(`[EvaluationRunner] Extracted score ${score} from p1_system finalize`);
+                console.log(
+                  `[EvaluationRunner] Extracted score ${score} from p1_system respond_to_user`
+                );
                 break;
               }
             }
 
-            // Check for toolName containing "finalize"
-            if (toolName?.includes('finalize')) {
-              const result =
-                typeof entry.content === 'string'
-                  ? (JSON.parse(entry.content) as {
-                      result?: { overallScore?: number };
-                      overallScore?: number;
-                    })
-                  : (entry.content as
-                      | { result?: { overallScore?: number }; overallScore?: number }
-                      | undefined);
-              if (typeof result?.result?.overallScore === 'number') {
-                score = result.result.overallScore;
-              } else if (typeof result?.overallScore === 'number') {
-                score = result.overallScore;
-              }
-              if (score !== undefined) {
-                console.log(`[EvaluationRunner] Extracted score ${score} from finalize tool`);
-                break;
-              }
-            }
-
-            // Check for p1_system_core with finalize action
+            // Check for p1_system_core with respond_to_user action
             if (toolName === 'p1_system_core') {
               const result =
                 typeof entry.content === 'string'

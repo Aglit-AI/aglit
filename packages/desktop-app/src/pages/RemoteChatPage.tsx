@@ -583,7 +583,7 @@ export function RemoteChatPage() {
             agentId: targetAgentId,
             defaultVoiceMode: newMode === 'voice',
           },
-          x_aglit_tool_reason: `UI: Update default voice mode for ${targetAgentId}`,
+          x_aglit_ai_tool_reason: `UI: Update default voice mode for ${targetAgentId}`,
         }).catch(error => {
           console.warn('[RemoteChatPage] Failed to persist default voice mode:', error);
         });
@@ -1738,7 +1738,7 @@ export function RemoteChatPage() {
         const result = await executeTool({
           toolName: 'p1_chat',
           args: { action: 'get_config', agentId },
-          x_aglit_tool_reason: `UI: Get chat config for ${agentId}`,
+          x_aglit_ai_tool_reason: `UI: Get chat config for ${agentId}`,
         });
 
         console.log('[RemoteChatPage] fetchChatConfig result:', {
@@ -1991,7 +1991,7 @@ export function RemoteChatPage() {
         const response = await executeTool({
           toolName: 'p1_agent',
           args: { action: 'get', agentId: effectiveId },
-          x_aglit_tool_reason: `UI: Get agent ${effectiveId}`,
+          x_aglit_ai_tool_reason: `UI: Get agent ${effectiveId}`,
         });
 
         const resolvedAgent =

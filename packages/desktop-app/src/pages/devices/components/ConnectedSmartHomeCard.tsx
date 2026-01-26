@@ -135,7 +135,7 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
               cursor: mode === 'append' ? nextCursor : undefined,
             },
           },
-          x_aglit_tool_reason: 'UI: List smart home devices',
+          x_aglit_ai_tool_reason: 'UI: List smart home devices',
         });
 
         if (!result.success || !result.data) {
@@ -230,7 +230,10 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
               const overflowCount = device.entities.length - previewEntities.length;
               const subtitle = [device.manufacturer, device.model].filter(Boolean).join(' · ');
               const capabilityMap = buildCapabilityMap(device.entities);
-              const capabilityEntries = Array.from(capabilityMap.entries()).slice(0, MAX_CAPABILITIES);
+              const capabilityEntries = Array.from(capabilityMap.entries()).slice(
+                0,
+                MAX_CAPABILITIES
+              );
 
               return (
                 <div
@@ -239,9 +242,7 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
                 >
                   <div className="flex flex-col gap-1">
                     <p className="font-medium text-slate-100">{device.name}</p>
-                    <p className="text-xs text-slate-500">
-                      {subtitle || device.device_id}
-                    </p>
+                    <p className="text-xs text-slate-500">{subtitle || device.device_id}</p>
                   </div>
                   <div className="flex flex-wrap gap-2 text-xs text-slate-300">
                     {previewEntities.map(entity => (
@@ -304,7 +305,11 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
       <Dialog
         isOpen={Boolean(capabilityDialog)}
         onClose={() => setCapabilityDialog(null)}
-        title={capabilityDialog ? `${capabilityDialog.deviceName} · ${capabilityDialog.label}` : undefined}
+        title={
+          capabilityDialog
+            ? `${capabilityDialog.deviceName} · ${capabilityDialog.label}`
+            : undefined
+        }
         showHeaderIcon={false}
         maxWidth="lg"
       >

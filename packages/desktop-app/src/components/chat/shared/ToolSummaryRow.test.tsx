@@ -35,7 +35,6 @@ describe('ToolSummaryRow utilities', () => {
   it('filters internal tool IDs from the summary', () => {
     // Ensure internal tools stay hidden from the summary list.
     expect(shouldShowToolInSummary('p1_browser_launch')).toBe(false);
-    expect(shouldShowToolInSummary('p1_system_finalize_message')).toBe(false);
     expect(shouldShowToolInSummary('p1_system_view_todos')).toBe(true);
 
     const filtered = filterToolSummary([

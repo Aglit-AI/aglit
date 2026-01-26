@@ -12,6 +12,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import { ensurePrewarmPoolForAgent } from './prewarm-session-service';
 import { getActiveProviderInvocations } from './chat-orchestrator-service';
 import { PendingUserMessageService } from './pending-user-message-service';
+import { writeSessionConfigFile } from './session-config-utils';
 
 export interface InitSessionDeps {
   agentManagementService: AgentManagementService;
@@ -370,7 +371,7 @@ export async function initializeAgentSession(
       toolIds: toolIdsSnapshot,
     };
 
-    await fs.writeFile(sessionConfigPath, JSON.stringify(sessionConfig, null, 2), 'utf-8');
+    await writeSessionConfigFile(sessionConfigPath, sessionConfig);
 
     return {
       status: 200,

@@ -53,7 +53,7 @@ The web model is prompted to respond with JSON only:
 ```json
 {
   "tool_calls": [
-    { "name": "p1_system", "arguments": { "action": "time", "x_aglit_tool_reason": "Check time" } }
+    { "name": "p1_system", "arguments": { "action": "time", "x_aglit_ai_tool_reason": "Check time" } }
   ]
 }
 ```

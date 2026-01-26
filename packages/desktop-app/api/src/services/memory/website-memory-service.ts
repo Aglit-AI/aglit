@@ -260,7 +260,7 @@ export async function deleteWebsiteMemory(
 
 /**
  * Apply a batch of memory updates for multiple URL keys within an agent.
- * Used by the finalize tool to create/update/delete memories in one operation.
+ * Used by the respond_to_user tool to create/update/delete memories in one operation.
  */
 export async function applyWebsiteMemoryUpdates(
   agentId: string,

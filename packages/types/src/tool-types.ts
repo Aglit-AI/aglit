@@ -214,13 +214,13 @@ export interface ToolExecutionOptions {
 }
 
 // System tools that represent completion/final actions (should not auto-continue)
-// Note: These are now actions within p1_system: "get_system_prompt", "respond_to_user" (alias finalize)
+// Note: These are now actions within p1_system: "get_system_prompt", "respond_to_user"
 export const SYSTEM_TOOLS = ['p1_system'] as const;
 
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
 // The respond_to_user tool ID - always available to all agents
-// Note: Responding is now done via p1_system with action: "respond_to_user" (alias finalize)
+// Note: Responding is now done via p1_system with action: "respond_to_user"
 export const FINALIZE_TOOL_ID = 'p1_system' as const;
 
 // Todo tool - always available to all agents

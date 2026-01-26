@@ -679,7 +679,7 @@ export class TestHarness {
             },
             targetSessionId: params.sessionId,
             ...(params.manualActionId ? { manualActionId: params.manualActionId } : {}),
-            x_aglit_tool_reason: 'Test: Approve pending tool',
+            x_aglit_ai_tool_reason: 'Test: Approve pending tool',
           },
         },
         ...(params.sessionId ? { _meta: { sessionId: params.sessionId } } : {}),
@@ -802,7 +802,7 @@ export class TestHarness {
       // Cast to Record to allow adding reason property (not in schema types)
       const argsWithReason = {
         ...(args as Record<string, unknown>),
-        x_aglit_tool_reason: options?.reason ?? `Test: ${toolName}`,
+        x_aglit_ai_tool_reason: options?.reason ?? `Test: ${toolName}`,
       };
 
       const sdkResultPromise = sdkExecuteTool({

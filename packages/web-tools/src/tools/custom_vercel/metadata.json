@@ -1,13 +1,7 @@
 {
   "name": "Vercel",
   "description": "Action-based automation for Vercel - deploy websites, manage projects, and view deployments.",
-  "categories": [
-    "Web",
-    "DevOps",
-    "Deployment",
-    "Hosting",
-    "Infrastructure"
-  ],
+  "categories": ["Web", "DevOps", "Deployment", "Hosting", "Infrastructure"],
   "type": "script",
   "sessionId": "web-tools",
   "storagePath": "web-tools/custom_vercel",
@@ -54,12 +48,7 @@
       },
       "browserType": {
         "type": "string",
-        "enum": [
-          "chrome",
-          "safari",
-          "firefox",
-          "edge"
-        ],
+        "enum": ["chrome", "safari", "firefox", "edge"],
         "description": "Browser type override."
       },
       "displayNumber": {
@@ -77,9 +66,7 @@
         "description": "Include desktop view index metadata in output."
       }
     },
-    "required": [
-      "action"
-    ]
+    "required": ["action"]
   },
   "outputSchema": {
     "type": "object",
@@ -259,5 +246,7 @@
   ],
   "website": "vercel.com",
   "dependencyAlias": "aglit-tool-deps:custom_vercel",
-  "dependencies": {}
+  "dependencies": {
+    "vercel": "latest"
+  }
 }

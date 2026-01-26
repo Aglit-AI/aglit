@@ -693,7 +693,7 @@ export async function createRemoteAccessMCPHttpRouter(
             const resolved = await toolsProviderService.findTool(toolId);
             canonicalAgentTools.add(resolved?.name ?? toolId);
           }
-          // Always include core tools that cannot be disabled (finalize, todo tools)
+          // Always include core tools that cannot be disabled (respond_to_user, todo tools)
           for (const alwaysEnabledToolId of ALWAYS_ENABLED_TOOL_IDS) {
             canonicalAgentTools.add(alwaysEnabledToolId);
           }

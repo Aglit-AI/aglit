@@ -62,7 +62,7 @@ export const ChatDeleteDialog = memo(function ChatDeleteDialog({
         toolName: 'p1_chat',
         args,
         agentId,
-        x_aglit_tool_reason: 'UI: Delete chat session',
+        x_aglit_ai_tool_reason: 'UI: Delete chat session',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete chat');

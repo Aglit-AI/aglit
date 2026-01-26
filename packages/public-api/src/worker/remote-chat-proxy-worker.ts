@@ -240,7 +240,7 @@ const buildSecurityHeaders = (
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': isDev ? 'SAMEORIGIN' : 'DENY',
-    'Permissions-Policy': 'camera=(), microphone=*, geolocation=()',
+    'Permissions-Policy': 'camera=(self), microphone=*, geolocation=()',
   };
 };
 
@@ -2359,79 +2359,81 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const pair = new WebSocketPair();
         const [client, server] = Object.values(pair);
 
-      // Accept the server side to enable message handling
-      server.accept();
-      server.binaryType = 'arraybuffer';
+        // Accept the server side to enable message handling
+        server.accept();
+        server.binaryType = 'arraybuffer';
 
-      // Connect to the upstream desktop server using native WebSocket
-      const upstream = new WebSocket(wsTargetUrl);
-      upstream.binaryType = 'arraybuffer';
+        // Connect to the upstream desktop server using native WebSocket
+        const upstream = new WebSocket(wsTargetUrl);
+        upstream.binaryType = 'arraybuffer';
 
-      const tryDecodeJsonPayload = (bytes: Uint8Array): string | null => {
-        if (bytes.length === 0 || bytes.length > 8192) {
-          return null;
-        }
-        if (bytes[0] !== 0x7b) {
-          return null;
-        }
-        try {
-          const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-          if (!text.startsWith('{')) {
+        const tryDecodeJsonPayload = (bytes: Uint8Array): string | null => {
+          if (bytes.length === 0 || bytes.length > 8192) {
             return null;
           }
-          const parsed = JSON.parse(text) as { type?: unknown };
-          if (parsed && typeof parsed === 'object' && typeof parsed.type === 'string') {
-            return text;
+          if (bytes[0] !== 0x7b) {
+            return null;
           }
-        } catch {
-          return null;
-        }
-        return null;
-      };
-
-      const normalizeWsPayload = async (
-        data: unknown
-      ): Promise<string | ArrayBuffer | ArrayBufferView | null> => {
-        if (typeof data === 'string') {
-          return data;
-        }
-        if (data instanceof ArrayBuffer) {
-          const decoded = tryDecodeJsonPayload(new Uint8Array(data));
-          return decoded ?? data;
-        }
-        if (ArrayBuffer.isView(data)) {
-          const view = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-          const decoded = tryDecodeJsonPayload(view);
-          return decoded ?? data;
-        }
-        if (
-          data &&
-          typeof (data as { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer === 'function'
-        ) {
-          const buffer = await (data as { arrayBuffer: () => Promise<ArrayBuffer> }).arrayBuffer();
-          const decoded = tryDecodeJsonPayload(new Uint8Array(buffer));
-          return decoded ?? buffer;
-        }
-        return null;
-      };
-
-      upstream.addEventListener('open', () => {
-        console.log('[RemoteChatProxy] ✅ Local dev WebSocket connected to upstream');
-      });
-
-      upstream.addEventListener('message', event => {
-        try {
-          void normalizeWsPayload(event.data).then(payload => {
-            if (payload !== null) {
-              server.send(payload);
-            } else {
-              console.warn('[RemoteChatProxy] Dropped upstream WS payload (unknown type)');
+          try {
+            const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            if (!text.startsWith('{')) {
+              return null;
             }
-          });
-        } catch (e) {
-          console.error('[RemoteChatProxy] Error forwarding from upstream:', e);
-        }
-      });
+            const parsed = JSON.parse(text) as { type?: unknown };
+            if (parsed && typeof parsed === 'object' && typeof parsed.type === 'string') {
+              return text;
+            }
+          } catch {
+            return null;
+          }
+          return null;
+        };
+
+        const normalizeWsPayload = async (
+          data: unknown
+        ): Promise<string | ArrayBuffer | ArrayBufferView | null> => {
+          if (typeof data === 'string') {
+            return data;
+          }
+          if (data instanceof ArrayBuffer) {
+            const decoded = tryDecodeJsonPayload(new Uint8Array(data));
+            return decoded ?? data;
+          }
+          if (ArrayBuffer.isView(data)) {
+            const view = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            const decoded = tryDecodeJsonPayload(view);
+            return decoded ?? data;
+          }
+          if (
+            data &&
+            typeof (data as { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer === 'function'
+          ) {
+            const buffer = await (
+              data as { arrayBuffer: () => Promise<ArrayBuffer> }
+            ).arrayBuffer();
+            const decoded = tryDecodeJsonPayload(new Uint8Array(buffer));
+            return decoded ?? buffer;
+          }
+          return null;
+        };
+
+        upstream.addEventListener('open', () => {
+          console.log('[RemoteChatProxy] ✅ Local dev WebSocket connected to upstream');
+        });
+
+        upstream.addEventListener('message', event => {
+          try {
+            void normalizeWsPayload(event.data).then(payload => {
+              if (payload !== null) {
+                server.send(payload);
+              } else {
+                console.warn('[RemoteChatProxy] Dropped upstream WS payload (unknown type)');
+              }
+            });
+          } catch (e) {
+            console.error('[RemoteChatProxy] Error forwarding from upstream:', e);
+          }
+        });
 
         upstream.addEventListener('close', event => {
           console.log('[RemoteChatProxy] Upstream WebSocket closed:', event.code, event.reason);
@@ -2451,19 +2453,19 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           }
         });
 
-      server.addEventListener('message', event => {
-        try {
-          void normalizeWsPayload(event.data).then(payload => {
-            if (payload !== null && upstream.readyState === WebSocket.OPEN) {
-              upstream.send(payload);
-            } else if (payload === null) {
-              console.warn('[RemoteChatProxy] Dropped client WS payload (unknown type)');
-            }
-          });
-        } catch (e) {
-          console.error('[RemoteChatProxy] Error forwarding to upstream:', e);
-        }
-      });
+        server.addEventListener('message', event => {
+          try {
+            void normalizeWsPayload(event.data).then(payload => {
+              if (payload !== null && upstream.readyState === WebSocket.OPEN) {
+                upstream.send(payload);
+              } else if (payload === null) {
+                console.warn('[RemoteChatProxy] Dropped client WS payload (unknown type)');
+              }
+            });
+          } catch (e) {
+            console.error('[RemoteChatProxy] Error forwarding to upstream:', e);
+          }
+        });
 
         server.addEventListener('close', event => {
           console.log('[RemoteChatProxy] Client WebSocket closed:', event.code, event.reason);

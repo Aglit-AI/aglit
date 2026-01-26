@@ -55,7 +55,7 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
       const response = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'metrics' as const },
-        x_aglit_tool_reason: 'UI: Load tool metrics',
+        x_aglit_ai_tool_reason: 'UI: Load tool metrics',
       });
       const data = response.data as { metrics?: ToolMetricRow[] } | undefined;
       setMetrics(data?.metrics ?? []);

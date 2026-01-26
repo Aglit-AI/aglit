@@ -33,7 +33,7 @@ async function registerSWEBenchmark() {
             name: 'swe-benchmark-v1',
             description: `SWE Benchmark - ${SWE_STATS.total} software engineering tasks across 7 languages (Python, TypeScript, JavaScript, Go, Rust, Java, C++) and 5 task types (bug fix, feature, refactor, test, analysis). Inspired by SWE-bench Multilingual and SWE-PolyBench.`,
             prompts,
-            x_aglit_tool_reason: 'Registering SWE benchmark prompt set',
+            x_aglit_ai_tool_reason: 'Registering SWE benchmark prompt set',
           },
         },
         _meta: { sessionId: 'register-swe-benchmark' },

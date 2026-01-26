@@ -9,13 +9,16 @@ import type { AgentManagementService } from '../agent/agent-management-service';
 import { readSuggestedPhrases } from '../agent/agent-suggested-phrases-storage';
 import { buildWaitForMessageMacroContext } from '../agent/system-macro-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
+import { DesktopService } from '../core/desktop-automation-service';
+import { formatFrontmostWindowSummary } from '../core/window/window-recording-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
 import { getActiveProviderInvocations } from './chat-orchestrator-service';
 import { PendingUserMessageService } from './pending-user-message-service';
+import { writeSessionConfigFile } from './session-config-utils';
 
 // Prewarm generates a greeting so it's ready when user opens the chat.
-// The greeting is visible and the session finalizes normally.
+// The greeting is visible and the session responds normally.
 interface PrewarmPhrases {
   introPhrase: string | null;
   examplePhrases: string[];
@@ -49,22 +52,39 @@ const setPrewarmBackoff = (agentId: string, reason: string, ms = PREWARM_BACKOFF
   console.warn(`⚠️ [Prewarm] Backing off ${agentId} for ${ms}ms (${reason})`);
 };
 
-const buildPrewarmQuery = (phrases: PrewarmPhrases): string => {
+interface PrewarmContext {
+  frontMostApps?: string | null;
+  frontMostAppTitle?: string | null;
+}
+
+const buildPrewarmQuery = (phrases: PrewarmPhrases, context?: PrewarmContext): string => {
   const parts: string[] = [];
 
   if (phrases.introPhrase) {
     parts.push(
-      `Call p1_system with action: "finalize" and finalMessage set to "${phrases.introPhrase}".`
+      `Call p1_system with action: "respond_to_user" and finalMessage set to "${phrases.introPhrase}".`
     );
   } else {
-    parts.push('Call p1_system with action: "finalize" and finalMessage set to a brief greeting.');
+    parts.push(
+      'Call p1_system with action: "respond_to_user" and finalMessage set to a brief greeting.'
+    );
   }
 
-  // Include macro context for frontmost app awareness
-  const macroContext = buildWaitForMessageMacroContext();
-  parts.push(`Context for generating suggestions:\n${macroContext}`);
+  // Include resolved frontmost app context (or fall back to macros)
+  if (context?.frontMostApps) {
+    const contextLines = [
+      `frontMostApps: ${context.frontMostApps}`,
+      context.frontMostAppTitle ? `frontMostAppTitle: ${context.frontMostAppTitle}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    parts.push(`Context for generating suggestions:\n${contextLines}`);
+  } else {
+    const macroContext = buildWaitForMessageMacroContext();
+    parts.push(`Context for generating suggestions:\n${macroContext}`);
+  }
 
-  // Finalize immediately - finalize now waits for next message automatically.
+  // Respond immediately - respond_to_user now waits for the next message automatically.
   if (phrases.examplePhrases.length > 0) {
     const phrasesJson = JSON.stringify(phrases.examplePhrases);
     parts.push(
@@ -134,6 +154,10 @@ const resolvePrewarmAgents = (agents: AgentConfig[]): AgentConfig[] =>
 // Grace period before deleting stale sessions (ms) - allows invocation to register
 const STALE_SESSION_GRACE_PERIOD_MS = 30_000;
 
+// Max age for prewarmed sessions before they're considered stale and replaced
+// with fresh ones that have up-to-date frontmost app context.
+const PREWARM_MAX_AGE_MS = 15 * 60 * 1000;
+
 const deleteStaleSession = async (sessionsRoot: string, sessionId: string): Promise<void> => {
   try {
     const sessionPath = path.join(sessionsRoot, sessionId);
@@ -150,6 +174,16 @@ const isSessionTooNewToDelete = (createdAt: string | undefined): boolean => {
     const createdTime = new Date(createdAt).getTime();
     const now = Date.now();
     return now - createdTime < STALE_SESSION_GRACE_PERIOD_MS;
+  } catch {
+    return false;
+  }
+};
+
+const isSessionTooOld = (createdAt: string | undefined): boolean => {
+  if (!createdAt) return false;
+  try {
+    const createdTime = new Date(createdAt).getTime();
+    return Date.now() - createdTime > PREWARM_MAX_AGE_MS;
   } catch {
     return false;
   }
@@ -185,6 +219,13 @@ const countAwaitingPrewarmSessions = async (
           // Don't delete sessions that are too new - invocation may not have registered yet
           const tooNew = isSessionTooNewToDelete(parsed.createdAt);
 
+          // Delete prewarmed sessions older than PREWARM_MAX_AGE_MS so they get
+          // replaced with fresh ones that have up-to-date frontmost app context.
+          if (isSessionTooOld(parsed.createdAt) && !activeSessionIds.has(entry.name)) {
+            void deleteStaleSession(sessionsRoot, entry.name);
+            continue;
+          }
+
           if (pendingUserMessageService.hasWaiter(entry.name)) {
             if (activeSessionIds.has(entry.name)) {
               count += 1;
@@ -207,7 +248,7 @@ const countAwaitingPrewarmSessions = async (
           }
 
           if (activeSessionIds.has(entry.name)) {
-            // Prewarm invocation in flight (not finalized yet).
+            // Prewarm invocation in flight (not responded yet).
             count += 1;
           } else if (!tooNew) {
             // Stale: hidden but no active invocation - delete it
@@ -300,11 +341,7 @@ const initSession = async (
       toolIds: toolIdsSnapshot,
     };
 
-    await fs.writeFile(
-      path.join(sessionPath, 'session-config.json'),
-      JSON.stringify(sessionConfig, null, 2),
-      'utf-8'
-    );
+    await writeSessionConfigFile(path.join(sessionPath, 'session-config.json'), sessionConfig);
 
     return sessionId;
   } catch (error) {
@@ -316,10 +353,35 @@ const initSession = async (
   }
 };
 
+const resolvePrewarmContext = async (): Promise<PrewarmContext | undefined> => {
+  try {
+    const systemSettingsService = container.resolve(SystemSettingsService);
+    const proactiveEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
+    if (!proactiveEnabled) {
+      return undefined;
+    }
+
+    const desktopService = container.resolve(DesktopService);
+    const windows = await desktopService.getWindows();
+    const summary = formatFrontmostWindowSummary(windows);
+    if (!summary) {
+      return undefined;
+    }
+
+    return {
+      frontMostApps: summary.label,
+      frontMostAppTitle: summary.title,
+    };
+  } catch {
+    return undefined;
+  }
+};
+
 const startPrewarmInvocation = async (agent: AgentConfig, sessionId: string): Promise<boolean> => {
   const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
   const phrases = await getPrewarmPhrases(agent);
-  const prewarmQuery = buildPrewarmQuery(phrases);
+  const prewarmContext = await resolvePrewarmContext();
+  const prewarmQuery = buildPrewarmQuery(phrases, prewarmContext);
 
   console.log(
     `[Prewarm] Starting invocation for ${agent.id} with intro: ${phrases.introPhrase ? `"${phrases.introPhrase.substring(0, 50)}..."` : '(default)'}, suggestions: ${phrases.examplePhrases.length}`
@@ -351,7 +413,7 @@ const startPrewarmInvocation = async (agent: AgentConfig, sessionId: string): Pr
       return false;
     }
 
-    // Drain SSE in background - the greeting will complete and finalize.
+    // Drain SSE in background - the greeting will complete and respond.
     void (async () => {
       try {
         const reader = response.body?.getReader();
@@ -378,11 +440,11 @@ const startPrewarmInvocation = async (agent: AgentConfig, sessionId: string): Pr
           if (parsed.awaitingUserMessage !== true) {
             // Don't retry - just log. Retrying can cause runaway loops on rate limits.
             console.warn(
-              `⚠️ [Prewarm] Session ${sessionId} did not finalize for ${agent.id} (not retrying)`
+              `⚠️ [Prewarm] Session ${sessionId} did not respond for ${agent.id} (not retrying)`
             );
           }
         } catch (error) {
-          console.warn(`⚠️ [Prewarm] Failed to verify prewarm finalize for ${agent.id}:`, error);
+          console.warn(`⚠️ [Prewarm] Failed to verify prewarm response for ${agent.id}:`, error);
         }
       } catch (error) {
         console.warn(`⚠️ [Prewarm] Prewarm stream ended unexpectedly for ${agent.id}:`, error);
@@ -465,12 +527,8 @@ export async function createPrewarmSession(options: {
 // Track in-flight ensurePrewarmPoolForAgent calls to prevent concurrent pool fills
 const ENSURE_POOL_INFLIGHT = new Set<string>();
 
-// Delay in ms before starting prewarm to avoid competing with user sessions
-// This prevents quota exhaustion from concurrent API calls
-const PREWARM_INITIAL_DELAY_MS = 3000;
-// Additional delay per active invocation
-const PREWARM_PER_ACTIVE_DELAY_MS = 5000;
-const PREWARM_WAIT_MAX_RETRIES = 12; // Max 60 seconds wait
+// Brief delay before starting prewarm replenishment to let the user session settle
+const PREWARM_REPLENISH_DELAY_MS = 2000;
 
 export async function ensurePrewarmPoolForAgent(options: {
   agentManagementService: AgentManagementService;
@@ -488,26 +546,9 @@ export async function ensurePrewarmPoolForAgent(options: {
   ENSURE_POOL_INFLIGHT.add(agentId);
 
   try {
-    // Initial delay to let the user invocation get a head start
-    console.log(
-      `[Prewarm] Waiting ${PREWARM_INITIAL_DELAY_MS}ms before checking pool for ${agentId}...`
-    );
-    await new Promise(resolve => setTimeout(resolve, PREWARM_INITIAL_DELAY_MS));
-
-    // Wait for active invocations to complete before starting prewarm
-    // This prevents quota exhaustion from concurrent API calls
-    let waitRetries = 0;
-    while (waitRetries < PREWARM_WAIT_MAX_RETRIES) {
-      const activeInvocations = getActiveProviderInvocations(true);
-      if (activeInvocations.length === 0) {
-        break;
-      }
-      console.log(
-        `[Prewarm] Waiting for ${activeInvocations.length} active invocation(s) to complete before prewarm...`
-      );
-      await new Promise(resolve => setTimeout(resolve, PREWARM_PER_ACTIVE_DELAY_MS));
-      waitRetries++;
-    }
+    // Brief delay to let the user session settle before replenishing the pool.
+    // The prewarm is a lightweight greeting call that can run alongside user sessions.
+    await new Promise(resolve => setTimeout(resolve, PREWARM_REPLENISH_DELAY_MS));
 
     const minCount = Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE);
     let awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);

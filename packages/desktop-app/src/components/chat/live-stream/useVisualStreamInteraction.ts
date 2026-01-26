@@ -159,7 +159,7 @@ export function useVisualStreamInteraction({
           },
           agentId,
           sessionId,
-          x_aglit_tool_reason: 'UI: User click on live stream',
+          x_aglit_ai_tool_reason: 'UI: User click on live stream',
           userInitiated: true,
         });
       } catch (error) {
@@ -211,7 +211,7 @@ export function useVisualStreamInteraction({
           },
           agentId,
           sessionId,
-          x_aglit_tool_reason: 'UI: User scroll on live stream',
+          x_aglit_ai_tool_reason: 'UI: User scroll on live stream',
           userInitiated: true,
         });
       } catch (error) {
@@ -249,7 +249,7 @@ export function useVisualStreamInteraction({
           },
           agentId,
           sessionId,
-          x_aglit_tool_reason: reason ?? 'UI: User typing on live stream',
+          x_aglit_ai_tool_reason: reason ?? 'UI: User typing on live stream',
           userInitiated: true,
         });
       } catch (error) {

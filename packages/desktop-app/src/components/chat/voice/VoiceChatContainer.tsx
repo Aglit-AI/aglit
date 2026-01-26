@@ -27,6 +27,11 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
+import {
+  formatToolReasonText,
+  resolvePendingApprovalRequest,
+  resolvePendingToolReasonOnly,
+} from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
@@ -371,6 +376,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [conversation?.messages]);
   const initialSceneState = conversation?.sessionContext?.sceneState ?? null;
   const initialDialogContent = conversation?.sessionContext?.lastDialogContent ?? null;
+  const conversationHydrated = Boolean(conversation);
 
   const playedSpeakAudioRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -396,7 +402,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       if (!execution?.id || playedSpeakAudioRef.current.has(execution.id)) continue;
       const source = (execution.metadata as Record<string, unknown> | undefined)?.source;
       if (source === 'user' || source === 'ui') continue;
-      const reason = execution.arguments?.x_aglit_tool_reason;
+      const reason = execution.arguments?.x_aglit_ai_tool_reason;
       if (typeof reason === 'string' && reason.trim().startsWith('UI:')) continue;
 
       const audioInfo = resolveSpeakAudioFromExecution(execution);
@@ -465,10 +471,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Wake word state from store
   const effectiveIsWakeWordListening = storeState.isWakeWordListening;
-  const summonGreeting = storeState.summonGreeting ?? null;
   const pendingWakeWordMessage = storeState.pendingWakeWordMessage ?? null;
   const wakeWordMessageDispatched = storeState.wakeWordMessageDispatched;
-  const clearSummonGreeting = useVoiceSessionStore(state => state.clearSummonGreeting);
 
   // Queued message filler trigger (set by controller when message is queued during active response)
   const pendingQueuedMessageFiller = storeState.pendingQueuedMessageFiller;
@@ -681,7 +685,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
             text: current.text,
             use_cached: current.priority === 'intro' || current.priority === 'ack',
           },
-          x_aglit_tool_reason: `UI: Speak ${current.priority}`,
+          x_aglit_ai_tool_reason: `UI: Speak ${current.priority}`,
           agentId,
           // Use voiceSessionId to match the voice WebSocket session for TTS streaming
           sessionId: voiceSessionId ?? sessionId ?? undefined,
@@ -823,11 +827,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const showFollowUpList =
     trimmedFollowUps.length > 0 && isLoaded && phase !== 'entering' && !hasUserMessage;
 
+  const pendingApprovalStatus = effectivePendingApproval?.status;
   const showApprovalActions = Boolean(
-    effectivePendingApproval && effectivePendingApproval.status === 'pending'
+    effectivePendingApproval && (!pendingApprovalStatus || pendingApprovalStatus === 'pending')
   );
   const isManualApproval =
-    effectivePendingApproval?.type === 'manual' && effectivePendingApproval.status === 'pending';
+    effectivePendingApproval?.type === 'manual' &&
+    (!pendingApprovalStatus || pendingApprovalStatus === 'pending');
   const manualActions: Array<{ label?: string }> = isManualApproval
     ? ((effectivePendingApproval?.manualActions as Array<{ label?: string }> | undefined) ?? [])
     : [];
@@ -835,6 +841,23 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const approvalSecondaryLabel = isManualApproval
     ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
     : 'Reject';
+  const approvalRequestText = useMemo(
+    () => resolvePendingApprovalRequest(effectivePendingApproval),
+    [effectivePendingApproval]
+  );
+  const pendingToolReasonText = useMemo(() => {
+    if (!showApprovalActions) {
+      return null;
+    }
+    const pendingReason = resolvePendingToolReasonOnly(effectivePendingApproval);
+    if (pendingReason) {
+      return formatToolReasonText(pendingReason) ?? pendingReason;
+    }
+    if (approvalRequestText) {
+      return approvalRequestText;
+    }
+    return null;
+  }, [approvalRequestText, effectivePendingApproval, showApprovalActions]);
 
   const handleApprovePendingToolClick = useCallback(() => {
     suppressFillerAfterApproval();
@@ -870,26 +893,26 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Dialog text should only reflect spoken content (current sentence being said).
   // Prefer speakingText (server-loop speak_text), then local dialogText (p1_avatar speech).
-  // Show tool reason (italicized) when a tool is executing and there's no spoken text.
+  // Approval prompt text should show in the dialog when waiting for approval.
   // Fall back to lastMessageRef to always show the last message when others are null.
+  // In voice server-loop mode, tool reasons arrive via WebSocket as reasoning_text messages
+  // stored in voiceSessionStore.reasoningText. The SSE-based currentToolReason may not be set.
+  const storeReasoningText = storeState.reasoningText ?? null;
   const rawDialogText =
     speakingText ||
+    pendingToolReasonText ||
     dialogText ||
     voiceAssistantResponse ||
     currentToolReason ||
+    storeReasoningText ||
     lastMessageRef.current ||
     '';
   const displayDialogText = stripAllTTSFormatting(rawDialogText, userInfoForSubstitution);
-  // Track if we're showing tool reason (for italic styling)
-  const isShowingToolReason =
-    !speakingText && !dialogText && !voiceAssistantResponse && !!currentToolReason;
   const [dialogHasOverflow, setDialogHasOverflow] = useState(false);
   const [dialogCanScrollUp, setDialogCanScrollUp] = useState(false);
   const [dialogCanScrollDown, setDialogCanScrollDown] = useState(false);
 
-  // Wrap tool reason in italics for visual distinction
-  const effectiveDialogText =
-    isShowingToolReason && displayDialogText ? `*${displayDialogText}*` : displayDialogText || '';
+  const effectiveDialogText = displayDialogText || '';
 
   // Debug: trace dialog text state
   useEffect(() => {
@@ -897,12 +920,22 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       speakingText: speakingText?.slice(0, 50),
       dialogText: dialogText?.slice(0, 50),
       voiceAssistantResponse: voiceAssistantResponse?.slice(0, 50),
+      storeReasoningText: storeReasoningText?.slice(0, 50),
       rawDialogText: rawDialogText?.slice(0, 50),
       effectiveDialogText: effectiveDialogText?.slice(0, 50),
     });
-  }, [speakingText, dialogText, voiceAssistantResponse, rawDialogText, effectiveDialogText]);
+  }, [
+    speakingText,
+    dialogText,
+    voiceAssistantResponse,
+    storeReasoningText,
+    rawDialogText,
+    effectiveDialogText,
+  ]);
 
-  const shouldRenderDialog = Boolean(effectiveDialogText || showApprovalActions);
+  const shouldRenderDialog = Boolean(
+    effectiveDialogText || showApprovalActions || isWaitingForResponse
+  );
   // Always allow dialog click to open reasoning; handler is optional but usually provided
   const dialogIsInteractive = true;
 
@@ -1057,12 +1090,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
   }, [isLoaded, phase]);
 
-  // Default intro phrase used when agent has no configured intro phrases
-  // Uses ${action:X} for animations, ${knowledge:varName || 'fallback'} for variable substitution
-  // eslint-disable-next-line no-template-curly-in-string
-  const DEFAULT_INTRO_PHRASE =
-    "${action:wave} Hello ${knowledge:firstName || 'there'}, I'm ready to help you today.";
-
   // Trigger intro phrase when avatar loads for a new session
   // Uses module-level Map to track across HMR and component remounts
   // Uses mountId to ensure each new dialog open gets a fresh intro opportunity
@@ -1075,12 +1102,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       pendingWakeWordMessage || wakeWordMessageDispatched || skipIntroPhrase
     );
 
+    const shouldWaitForHydration = Boolean(sessionId) && !conversationHydrated;
+
     // Debug: Log intro phrase conditions
     console.log('[AvatarMode] Intro phrase check:', {
       mountId,
       agentId,
       sessionId,
       isLoaded,
+      conversationHydrated,
       hasExistingMessages,
       initialDialogContent: !!initialDialogContent,
       alreadyQueued,
@@ -1095,6 +1125,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       alreadyQueued ||
       !agentId ||
       !isLoaded ||
+      shouldWaitForHydration ||
       hasExistingMessages ||
       initialDialogContent || // Skip greeting if we have restored content from previous session
       skipIntro
@@ -1106,22 +1137,26 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
             ? 'noAgentId'
             : !isLoaded
               ? 'notLoaded'
-              : hasExistingMessages
-                ? 'hasExistingMessages'
-                : initialDialogContent
-                  ? 'hasInitialDialogContent'
-                  : 'skipIntro',
+              : shouldWaitForHydration
+                ? 'waitingForHydration'
+                : hasExistingMessages
+                  ? 'hasExistingMessages'
+                  : initialDialogContent
+                    ? 'hasInitialDialogContent'
+                    : 'skipIntro',
       });
+      return;
+    }
+
+    // Only play intro if agent has configured intro phrases
+    const phrase = getRandomIntroPhrase();
+    if (!phrase) {
+      console.log('[AvatarMode] Intro phrase SKIPPED: no intro phrases configured on agent');
       return;
     }
 
     console.log('[AvatarMode] Intro phrase TRIGGERED');
 
-    // Prefer summon greeting when present, otherwise use agent intro/default
-    const phrase = summonGreeting ?? getRandomIntroPhrase() ?? DEFAULT_INTRO_PHRASE;
-    if (summonGreeting && voiceSessionId) {
-      clearSummonGreeting(voiceSessionId);
-    }
     introSpokenRef.current = true;
     trackIntroQueued(agentId, sessionId, mountId);
 
@@ -1141,7 +1176,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
             use_cached: true, // Use cached audio if available
             force_file: true, // Force file-based TTS since this is UI-initiated (not from provider stream)
           },
-          x_aglit_tool_reason: 'UI: Speak intro phrase',
+          x_aglit_ai_tool_reason: 'UI: Speak intro phrase',
           agentId,
           sessionId: voiceSessionId ?? sessionId ?? undefined,
         });
@@ -1213,12 +1248,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     initialDialogContent,
     updateDialogText,
     scheduleAnimationDeduped,
-    summonGreeting,
     pendingWakeWordMessage,
     wakeWordMessageDispatched,
     skipIntroPhrase,
-    clearSummonGreeting,
     userInfoForSubstitution,
+    conversationHydrated,
   ]);
 
   // Queue quick acknowledgment when loading starts (user submitted text)
@@ -1357,7 +1391,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       voiceDebugLog('Clearing isWaitingForResponse: TTS started');
       setIsWaitingForResponse(false);
     }
-  }, [streamingText, effectiveIsLoading, effectiveIsTTSPlaying, isWaitingForResponse]);
+    // Approval prompt appeared - agent is waiting for user, not processing
+    if (showApprovalActions && isWaitingForResponse) {
+      voiceDebugLog('Clearing isWaitingForResponse: approval prompt shown');
+      setIsWaitingForResponse(false);
+    }
+  }, [
+    streamingText,
+    effectiveIsLoading,
+    effectiveIsTTSPlaying,
+    isWaitingForResponse,
+    showApprovalActions,
+  ]);
 
   // NOTE: Tool reason TTS is now handled server-side in voice-websocket-service.ts
   // The server queues tool reasons with 'tool_reason' priority before tool execution.
@@ -1833,25 +1878,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                         <div className="w-0 h-0 border-l-[5px] border-r-[5px] border-t-[7px] border-l-transparent border-r-transparent border-t-slate-200/90 drop-shadow-md animate-pulse" />
                       </div>
                     ) : null}
-                    {/* Thinking indicator when processing and queue is empty */}
-                    {effectiveIsProcessing &&
-                      speechQueue.length === 0 &&
-                      !effectiveIsTTSPlaying && (
-                        <div className="flex items-center gap-1 mt-2">
-                          <div
-                            className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
-                            style={{ animationDelay: '0ms' }}
-                          />
-                          <div
-                            className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
-                            style={{ animationDelay: '150ms' }}
-                          />
-                          <div
-                            className="w-1.5 h-1.5 bg-blue-400 rounded-full animate-bounce"
-                            style={{ animationDelay: '300ms' }}
-                          />
-                        </div>
-                      )}
                     {/* Corner decorations */}
                     <div className="absolute top-1 left-1 w-2 h-2 border-l-2 border-t-2 border-blue-500/50 rounded-tl" />
                     <div className="absolute top-1 right-1 w-2 h-2 border-r-2 border-t-2 border-blue-500/50 rounded-tr" />

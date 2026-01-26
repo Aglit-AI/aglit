@@ -6,7 +6,7 @@
  * - p1_system_chat (consolidated with history actions: list, get, search, etc.)
  * - p1_system_agent (with preview, get_evaluation, clear_evaluation actions)
  * - p1_system_tool (with mcp_ prefixed actions)
- * - p1_system_core (speak, wait, finalize actions)
+ * - p1_system_core (speak, wait, respond_to_user actions)
  * - p1_system_remote (copy_message, stop_session, get_system_prompt actions)
  *
  * Prerequisites:

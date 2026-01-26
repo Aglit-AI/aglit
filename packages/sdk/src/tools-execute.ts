@@ -13,7 +13,7 @@ export type ToolExecutionRequestInput = Partial<Pick<ToolExecutionRequest, 'json
   Omit<ToolExecutionRequest, 'params' | 'jsonrpc' | 'id' | '_meta'> & {
     params: {
       name: string;
-      arguments: { x_aglit_tool_reason: string } & Record<string, unknown>;
+      arguments: { x_aglit_ai_tool_reason: string } & Record<string, unknown>;
     };
     /** Internal metadata - allows additional properties beyond the base type */
     _meta?: {
@@ -69,9 +69,11 @@ export async function executeTool(params: ExecuteToolInput): Promise<{
   data: ToolExecutionResponse | null;
   response: Response;
 }> {
-  const reason = params.request.params.arguments?.x_aglit_tool_reason;
+  const reason =
+    params.request.params.arguments?.x_aglit_ai_tool_reason ??
+    (params.request.params.arguments as Record<string, unknown>)?.x_aglit_ai_tool_reason;
   if (typeof reason !== 'string' || reason.trim().length === 0) {
-    throw new Error('x_aglit_tool_reason is required to execute tools');
+    throw new Error('x_aglit_ai_tool_reason is required to execute tools');
   }
 
   const versionPath = params.agentVersion ? `/${encodeURIComponent(params.agentVersion)}` : '';

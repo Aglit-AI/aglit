@@ -36,10 +36,17 @@ export interface SystemSettings {
    */
   toolApprovalMode?: 'all' | 'read_only' | 'none';
   /**
-   * When enabled, the agent can proactively analyze user activity (voice/screen)
-   * and propose actions without an explicit wakeword. Expect higher token usage.
+   * When enabled, the agent receives frontmost app/window context in prompts
+   * so it can tailor suggestions to what the user is doing.
+   * Default: true
    */
   proactiveAgentModeEnabled?: boolean;
+  /**
+   * When enabled, the agent proactively learns from UI interactions (screen
+   * captures, activity analysis) to propose shortcuts and automations.
+   * Default: false
+   */
+  proactiveUILearningEnabled?: boolean;
   /**
    * When enabled, wake words can summon agents into a new voice window.
    * Default: false
@@ -67,6 +74,8 @@ export interface SystemSettings {
   showHiddenChats?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
+  /** ISO timestamp of when the app was first installed (set once, never overwritten). */
+  installedAt?: string;
   updatedAt?: string;
   mockSessionId?: string;
   agentLearningToolFixResponse?: string;
@@ -86,6 +95,20 @@ export class SystemSettingsService {
    */
   async getSettings(): Promise<SystemSettings> {
     return (await this.storageManager.get<SystemSettings>('systemSettings', 'settings')) || {};
+  }
+
+  /**
+   * Stamp `installedAt` if it hasn't been set yet.
+   * Call once at app startup; subsequent calls are no-ops.
+   */
+  async ensureInstalledAt(): Promise<void> {
+    const settings = await this.getSettings();
+    if (!settings.installedAt) {
+      await this.storageManager.put('systemSettings', 'settings', {
+        ...settings,
+        installedAt: new Date().toISOString(),
+      });
+    }
   }
 
   /**
@@ -140,6 +163,7 @@ export class SystemSettingsService {
       ...currentSettings,
       ...sanitizedUpdates,
       providerSettings,
+      installedAt: currentSettings.installedAt ?? new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
@@ -179,11 +203,20 @@ export class SystemSettingsService {
   }
 
   /**
-   * Check if proactive agent mode is enabled (periodic analysis without wakeword).
-   * Default: false
+   * Check if proactive agent mode is enabled (frontmost app context in prompts).
+   * Default: true
    */
   async isProactiveAgentModeEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('proactiveAgentModeEnabled');
+    return setting !== false;
+  }
+
+  /**
+   * Check if proactive UI learning is enabled (screen analysis, activity learning).
+   * Default: false
+   */
+  async isProactiveUILearningEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('proactiveUILearningEnabled');
     return setting === true;
   }
 
@@ -364,6 +397,11 @@ export class SystemSettingsService {
       result.proactiveAgentModeEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
+    if ('proactiveUILearningEnabled' in updates) {
+      const val = updates.proactiveUILearningEnabled;
+      result.proactiveUILearningEnabled = typeof val === 'boolean' ? val : undefined;
+    }
+
     if ('runInVirtualMachine' in result) {
       if (typeof result.runInVirtualMachine === 'boolean') {
         result.runInVirtualMachine = result.runInVirtualMachine === true;
@@ -397,6 +435,14 @@ export class SystemSettingsService {
         result.proactiveAgentModeEnabled = result.proactiveAgentModeEnabled === true;
       } else {
         result.proactiveAgentModeEnabled = undefined;
+      }
+    }
+
+    if ('proactiveUILearningEnabled' in result) {
+      if (typeof result.proactiveUILearningEnabled === 'boolean') {
+        result.proactiveUILearningEnabled = result.proactiveUILearningEnabled === true;
+      } else {
+        result.proactiveUILearningEnabled = undefined;
       }
     }
 

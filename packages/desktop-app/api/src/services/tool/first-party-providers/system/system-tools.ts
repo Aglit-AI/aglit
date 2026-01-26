@@ -39,7 +39,11 @@ import {
   toSessionPausedAction,
 } from '../../../agent/paused-tool-service';
 import { ApiKeyService } from '../../../auth/api-key-service';
-import { ChatHistoryService, updateSessionPrewarmState } from '../../../chat/chat-history-service';
+import {
+  ChatHistoryService,
+  updateSessionPrewarmState,
+  updateSessionTitle,
+} from '../../../chat/chat-history-service';
 import {
   ChatOrchestratorService,
   clearFinalizedFlag,
@@ -48,6 +52,7 @@ import {
   pauseSessionById,
   sendDesktopSessionCompletedNotification,
   setSessionPendingApproval,
+  setSessionTitle,
   wasSessionFinalized,
 } from '../../../chat/chat-orchestrator-service';
 import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
@@ -288,7 +293,7 @@ export class SystemToolsProvider {
     // p1_memory is the unified tool with type: 'app' | 'website'
     const memoryTools: ProviderTool[] = [this.schemaTool('p1_memory')];
 
-    // Core consolidated tool (speak, wait, finalize, approve, reject, stop_session, update)
+    // Core consolidated tool (speak, wait, respond_to_user, approve, reject, stop_session, update)
     const coreTool = this.schemaTool('p1_system');
 
     // Remote tool (only for remote MCP access - web/mobile clients)
@@ -297,7 +302,7 @@ export class SystemToolsProvider {
     const tools: ProviderTool[] = [
       // System runtime tools first
       ...systemRuntimeTools,
-      // Core consolidated tool (speak, wait, finalize, approve, reject, stop_session, update)
+      // Core consolidated tool (speak, wait, respond_to_user, approve, reject, stop_session, update)
       coreTool,
       // Remote tool (for remote MCP access)
       remoteTool,
@@ -358,23 +363,24 @@ export class SystemToolsProvider {
 
       // ────────────────────────────────────────────
       // CONSOLIDATED CORE TOOL
-      // Routes based on action: wait, finalize, approve, reject, stop_session, update
+      // Routes based on action: wait, respond_to_user, approve, reject, stop_session, update
       // Note: speak action removed - use p1_avatar with action: speak instead
       // ────────────────────────────────────────────
       case 'p1_system': {
         const action =
           (args.action as string | undefined) ??
           (typeof (args as { finalMessage?: unknown }).finalMessage === 'string'
-            ? 'finalize'
+            ? 'respond_to_user'
             : undefined);
-        const normalizedAction = action === 'respond_to_user' ? 'finalize' : action;
-        switch (normalizedAction) {
+        switch (action) {
           case 'wait':
             return this.waitTool.execute(args, context);
           case 'wait_for_message':
             return this.waitForMessageTool.execute(args, context);
-          case 'finalize':
+          case 'respond_to_user':
             return this.finalizeTask(args, context);
+          case 'set_chat_title':
+            return this.handleSetChatTitle(args, context);
           case 'approve':
           case 'reject':
             return this.handleToolApproval(args, context);
@@ -673,8 +679,8 @@ export class SystemToolsProvider {
         memorySection,
         '',
         memoryText
-          ? 'Use `p1_system` with action `respond_to_user` (alias finalize) to revise these memories and keep them fresh for future sessions.'
-          : 'Call `p1_system` with action `respond_to_user` (alias finalize) and include a new memory rewrite (<=5KB) so the agent can remember this session.',
+          ? 'Use `p1_system` with action `respond_to_user` to revise these memories and keep them fresh for future sessions.'
+          : 'Call `p1_system` with action `respond_to_user` and include a new memory rewrite (<=5KB) so the agent can remember this session.',
         '',
         '**Session Storage:**',
         '',
@@ -792,7 +798,7 @@ export class SystemToolsProvider {
     }
 
     const truncated = trimmed.slice(0, MAX_SECTION_LENGTH);
-    return `${truncated}\n\n(Truncated — use \`p1_system\` with action \`respond_to_user\` (alias finalize) to rewrite or read the full memory.)`;
+    return `${truncated}\n\n(Truncated — use \`p1_system\` with action \`respond_to_user\` to rewrite or read the full memory.)`;
   }
 
   private ensureObjectSchema(schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
@@ -1136,7 +1142,7 @@ export class SystemToolsProvider {
           content: [
             {
               type: 'text',
-              text: 'Previous message already finalized. Do not call respond_to_user (alias finalize) again for the same turn. If the user sends a new follow-up message, respond to it normally and then call respond_to_user once when done.',
+              text: 'Previous message already responded to. Do not call respond_to_user again for the same turn. If the user sends a new follow-up message, respond to it normally and then call respond_to_user once when done.',
             },
           ],
           isError: false,
@@ -1155,7 +1161,7 @@ export class SystemToolsProvider {
         suggestedExamplePhrases: suggestedExamplePhrasesInput,
         suggestedIntroductionPhrase: suggestedIntroductionPhraseInput,
       } = args;
-      const responseAction = args.action === 'respond_to_user' ? 'respond_to_user' : 'finalize';
+      const responseAction = 'respond_to_user';
       const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
       const bugNormalization = sanitizeBugReports(bugsInput, { required: false });
       if (bugNormalization.error) {
@@ -1191,7 +1197,7 @@ export class SystemToolsProvider {
                 text:
                   todoCheck.unresolvedMessage ||
                   todoCheck.error ||
-                  'Cannot finalize: unresolved todos remain.',
+                  'Cannot respond: unresolved todos remain.',
               },
             ],
             isError: true,
@@ -1218,7 +1224,7 @@ export class SystemToolsProvider {
           content: [
             {
               type: 'text',
-              text: 'finalMessage is required when finalizing the task. Provide a well-formatted message to display to the user.',
+              text: 'finalMessage is required when responding to the user. Provide a well-formatted message to display to the user.',
             },
           ],
           isError: true,
@@ -1249,7 +1255,10 @@ export class SystemToolsProvider {
               parsedConfig.hiddenUntilUserMessage === true && !showPrewarmTranscript;
           }
         } catch (error) {
-          console.warn('⚠️ [SystemTools] Failed to read session config for finalize:', error);
+          console.warn(
+            '⚠️ [SystemTools] Failed to read session config for respond_to_user:',
+            error
+          );
         }
       }
 
@@ -1265,11 +1274,11 @@ export class SystemToolsProvider {
           timestamp: new Date().toISOString(),
         });
         console.log(
-          `🏁 [SystemTools] Session ${context.sessionId} finalized with message (${resolvedFinalMessage.length} chars)`
+          `🏁 [SystemTools] Session ${context.sessionId} responded with message (${resolvedFinalMessage.length} chars)`
         );
 
-        // Persist the finalized message to conversation.jsonl so it appears in chat history
-        // This ensures the final response is the finalize message's message, not the last reasoning output
+        // Persist the response message to conversation.jsonl so it appears in chat history
+        // This ensures the final response is the respond_to_user message, not the last reasoning output
         // messageType: 'message' distinguishes this from 'thought' (LLM direct output)
         if (context.agentId) {
           const { conversationLogPath } = this.ensureSessionPaths(
@@ -1278,7 +1287,7 @@ export class SystemToolsProvider {
           );
 
           // Check if the finalMessage is already in recent conversation (dedupe against thoughts)
-          // This prevents duplicate TTS when Gemini outputs text and then calls finalize with same content
+          // This prevents duplicate TTS when Gemini outputs text and then calls respond_to_user with same content
           let skipLogging = false;
           try {
             const normalizedFinal = resolvedFinalMessage.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -1312,15 +1321,15 @@ export class SystemToolsProvider {
           }
 
           if (!skipLogging) {
-            // Note: The finalize message (greeting) is always visible, even for prewarm sessions.
+            // Note: The respond_to_user message (greeting) is always visible, even for prewarm sessions.
             // Only the priming user query and assistant reasoning should be hidden.
             // hideFinalMessageInConversation only affects the SSE event, not the log visibility.
-            const finalizedLogEntry = {
+            const responseLogEntry = {
               role: 'assistant',
               content: resolvedFinalMessage.trim(),
               timestamp: new Date().toISOString(),
               metadata: {
-                messageType: 'message', // Final answer from finalize tool (not a 'thought')
+                messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
                 followUpSuggestions:
                   followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
                 bugs,
@@ -1329,12 +1338,12 @@ export class SystemToolsProvider {
             try {
               fs.appendFileSync(
                 conversationLogPath,
-                JSON.stringify(finalizedLogEntry) + '\n',
+                JSON.stringify(responseLogEntry) + '\n',
                 'utf-8'
               );
-              console.log(`📝 [SystemTools] Persisted finalized message to conversation log`);
+              console.log(`📝 [SystemTools] Persisted response message to conversation log`);
             } catch (error) {
-              console.warn('⚠️ [SystemTools] Failed to persist finalized message:', error);
+              console.warn('⚠️ [SystemTools] Failed to persist response message:', error);
             }
           }
         }
@@ -1557,7 +1566,7 @@ export class SystemToolsProvider {
         }
 
         console.log(
-          `🔄 [SystemTools] Session ${sessionId} finalized, waiting for follow-up message...`
+          `🔄 [SystemTools] Session ${sessionId} responded, waiting for follow-up message...`
         );
 
         const keepAliveTimer = setInterval(() => {
@@ -1583,7 +1592,7 @@ export class SystemToolsProvider {
             content: [],
             isError: false,
             _meta: {
-              toolName: 'finalize_message',
+              toolName: 'p1_system',
               finalMessage: finalMessage.trim(),
               suggestedPhrasesUpdated,
               followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
@@ -1594,7 +1603,7 @@ export class SystemToolsProvider {
         }
 
         if (nextMessage) {
-          // Clear finalized flag so agent can finalize again on next turn
+          // Clear finalized flag so agent can respond again on next turn
           clearFinalizedFlag(context.sessionId);
 
           const queuedAt = pendingService.takeLastQueuedAt(context.sessionId);
@@ -1662,7 +1671,7 @@ export class SystemToolsProvider {
             ],
             isError: false,
             _meta: {
-              toolName: 'finalize_message',
+              toolName: 'p1_system',
               finalMessage: finalMessage.trim(),
               suggestedPhrasesUpdated,
               followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
@@ -1679,7 +1688,7 @@ export class SystemToolsProvider {
         content: [],
         isError: false,
         _meta: {
-          toolName: 'finalize_message',
+          toolName: 'p1_system',
           finalMessage: finalMessage.trim(),
           suggestedPhrasesUpdated,
           followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
@@ -1691,7 +1700,7 @@ export class SystemToolsProvider {
         content: [
           {
             type: 'text',
-            text: `Failed to finalize message: ${error}`,
+            text: `Failed to respond to user: ${error}`,
           },
         ],
         isError: true,
@@ -2466,6 +2475,55 @@ export class SystemToolsProvider {
     };
   }
 
+  private async handleSetChatTitle(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const title = typeof args.title === 'string' ? args.title.trim() : '';
+    if (!title) {
+      return {
+        content: [{ type: 'text', text: 'title is required.' }],
+        isError: true,
+      };
+    }
+
+    const sessionId = context?.sessionId;
+    const agentId = context?.agentId;
+    if (!sessionId || !agentId) {
+      return {
+        content: [
+          { type: 'text', text: JSON.stringify({ action: 'set_chat_title', success: false }) },
+        ],
+        isError: true,
+      };
+    }
+
+    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
+    const appliedTitle = await updateSessionTitle(sessionPath, title);
+    if (appliedTitle) {
+      setSessionTitle(sessionId, appliedTitle);
+      emitEventToSession(sessionId, {
+        type: 'session_title_updated',
+        title: appliedTitle,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            action: 'set_chat_title',
+            success: true,
+            title: appliedTitle ?? title,
+          }),
+        },
+      ],
+      isError: false,
+    };
+  }
+
   private async handleStopSession(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -2699,7 +2757,7 @@ export class SystemToolsProvider {
         summary,
         ...(detectCutoff ? { detect_cutoff: true } : {}),
         ...(details ? { details } : {}),
-        x_aglit_tool_reason: summary,
+        x_aglit_ai_tool_reason: summary,
       },
       sessionId,
       requestedAt: nowIso,

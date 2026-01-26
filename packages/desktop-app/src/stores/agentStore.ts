@@ -262,7 +262,7 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
     const result = await executeTool({
       toolName: 'p1_agent',
       args: { action: 'list' },
-      x_aglit_tool_reason: 'UI: Load agents',
+      x_aglit_ai_tool_reason: 'UI: Load agents',
     });
     if (!result.success || !result.data) {
       throw new Error(result.error || 'Failed to load agents');
@@ -412,7 +412,7 @@ export const useAgentStore = create<AgentState>()(
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'delete', agentId: id },
-        x_aglit_tool_reason: 'UI: Delete agent',
+        x_aglit_ai_tool_reason: 'UI: Delete agent',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete agent');

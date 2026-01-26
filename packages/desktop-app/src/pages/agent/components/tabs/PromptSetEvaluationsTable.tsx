@@ -176,7 +176,7 @@ export function PromptSetEvaluationsTable({
       const promptSetsResult = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'list_prompt_sets', limit: 50 },
-        x_aglit_tool_reason: 'UI: Fetch prompt sets for evaluation',
+        x_aglit_ai_tool_reason: 'UI: Fetch prompt sets for evaluation',
       });
 
       if (promptSetsResult.success && promptSetsResult.data) {
@@ -188,7 +188,7 @@ export function PromptSetEvaluationsTable({
       const runsResult = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'list_evaluation_runs', agentId, limit: 50 },
-        x_aglit_tool_reason: `UI: Fetch evaluation runs for ${agentId}`,
+        x_aglit_ai_tool_reason: `UI: Fetch evaluation runs for ${agentId}`,
       });
 
       if (runsResult.success && runsResult.data) {
@@ -239,7 +239,7 @@ export function PromptSetEvaluationsTable({
         const result = await executeTool({
           toolName: 'p1_agent',
           args: { action: 'get_evaluation_run', runId },
-          x_aglit_tool_reason: `UI: Fetch evaluation run details for ${runId}`,
+          x_aglit_ai_tool_reason: `UI: Fetch evaluation run details for ${runId}`,
         });
 
         if (result.success && result.data) {
@@ -270,7 +270,7 @@ export function PromptSetEvaluationsTable({
           runMode: 'all',
           provider: 'claude',
         },
-        x_aglit_tool_reason: `UI: Run evaluation for ${agentId}`,
+        x_aglit_ai_tool_reason: `UI: Run evaluation for ${agentId}`,
       });
 
       if (result.success) {

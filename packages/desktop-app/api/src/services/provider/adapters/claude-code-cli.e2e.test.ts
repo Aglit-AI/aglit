@@ -67,7 +67,7 @@ describe('Claude Code CLI Integration', () => {
             name: toolName,
             arguments: {
               ...parameters,
-              x_aglit_tool_reason: options?.reason || `E2E Test: ${toolName}`,
+              x_aglit_ai_tool_reason: options?.reason || `E2E Test: ${toolName}`,
             },
           },
           _meta: {

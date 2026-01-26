@@ -1235,7 +1235,7 @@ async function invokeTool<T = unknown>(
       request: {
         params: {
           name: toolName,
-          arguments: { ...args, x_aglit_tool_reason: reason },
+          arguments: { ...args, x_aglit_ai_tool_reason: reason },
         },
         _meta: { sessionId: config.sessionId },
       },
@@ -1420,7 +1420,7 @@ async function invokeTool(toolName, args, reason) {
   const request = {
     jsonrpc: '2.0',
     id: \`tool-\${Date.now()}\`,
-    params: { name: toolName, arguments: { ...args, x_aglit_tool_reason: reason } },
+    params: { name: toolName, arguments: { ...args, x_aglit_ai_tool_reason: reason } },
     context: { sessionId, agentId },
     _meta: { sessionId, stream: false },
   };

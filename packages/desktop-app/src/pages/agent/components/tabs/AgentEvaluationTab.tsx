@@ -145,7 +145,7 @@ export function AgentEvaluation({
             sessionId,
             agentId,
           },
-          x_aglit_tool_reason: 'UI: Fetch session data for evaluation',
+          x_aglit_ai_tool_reason: 'UI: Fetch session data for evaluation',
         });
         if (!result.success) {
           throw new Error(result.error || 'Failed to fetch session');
@@ -174,7 +174,7 @@ export function AgentEvaluation({
             agentId: agent.id,
             includeAddressed: true,
           },
-          x_aglit_tool_reason: `UI: Get evaluations for ${agent.id}`,
+          x_aglit_ai_tool_reason: `UI: Get evaluations for ${agent.id}`,
         });
         if (!result.success || !result.data) {
           throw new Error(result.error || 'Failed to fetch evaluations');
@@ -212,7 +212,7 @@ export function AgentEvaluation({
                   sessionId: meta.sessionId,
                   agentId: meta.agentId,
                 },
-                x_aglit_tool_reason: 'UI: Fetch session errors for evaluation',
+                x_aglit_ai_tool_reason: 'UI: Fetch session errors for evaluation',
               });
               if (errorResult.success && errorResult.data) {
                 errorsMap[evaluation.id] = errorResult.data;
@@ -457,7 +457,7 @@ export function AgentEvaluation({
 
     //       try {
     //         const parsed = JSON.parse(message.content);
-    //         if (parsed?.toolName !== 'p1_system_finalize_message') return;
+    //         if (parsed?.toolName !== 'p1_system') return;
 
     //         const structured = parsed?.result?.structuredContent;
     //         if (!structured || typeof structured !== 'object') return;

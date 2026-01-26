@@ -131,7 +131,7 @@ const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
             packageName: appId,
           },
         },
-        x_aglit_tool_reason: 'UI: Launch TV app',
+        x_aglit_ai_tool_reason: 'UI: Launch TV app',
       });
     },
     [device.id]
@@ -308,7 +308,7 @@ export function DevicesPage() {
             pairingProtocol: isRemotePairing ? 'androidtv-remote' : 'adb',
           },
         },
-        x_aglit_tool_reason: 'UI: Pair Android TV device',
+        x_aglit_ai_tool_reason: 'UI: Pair Android TV device',
       });
       setPairingStatus(
         isRemotePairing
@@ -345,7 +345,7 @@ export function DevicesPage() {
               port: Number(connectPort),
             },
           },
-          x_aglit_tool_reason: 'UI: Connect Android TV device',
+          x_aglit_ai_tool_reason: 'UI: Connect Android TV device',
         });
       }
       const refreshed = await loadTvs({
@@ -433,7 +433,9 @@ export function DevicesPage() {
       <Dialog
         isOpen={isPairDialogOpen}
         onClose={closePairDialog}
-        title={pairingDevice ? `Pair ${formatDeviceName(pairingDevice.tvDevice)}` : 'Pair Android TV'}
+        title={
+          pairingDevice ? `Pair ${formatDeviceName(pairingDevice.tvDevice)}` : 'Pair Android TV'
+        }
         maxWidth="sm"
       >
         <div className="space-y-4">

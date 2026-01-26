@@ -1162,7 +1162,7 @@ p1_agent:
             type: boolean
             description: "Tool is only available via remote."
           reason:
-            description: "Require or configure the x_aglit_tool_reason parameter."
+            description: "Require or configure the x_aglit_ai_tool_reason parameter."
         additionalProperties: false
 
       AgentImportSource:

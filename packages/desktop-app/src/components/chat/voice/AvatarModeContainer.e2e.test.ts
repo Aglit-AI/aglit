@@ -371,7 +371,7 @@ async function testTTSSpeak(text: string): Promise<{ audioPath: string | null; e
           arguments: {
             action: 'speak',
             text,
-            x_aglit_tool_reason: 'E2E test: TTS',
+            x_aglit_ai_tool_reason: 'E2E test: TTS',
             __userInitiated: true,
           },
         },

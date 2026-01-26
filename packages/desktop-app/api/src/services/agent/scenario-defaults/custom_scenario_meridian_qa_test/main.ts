@@ -18,18 +18,25 @@ const baseUrl =
   `http://${baseHost}:${serverPort}`;
 const agentId = process.env.AGENT_ID || 'root-agent';
 const apiKey =
-  process.env.PUBLIC_CHAT_API_KEY || process.env.AGLIT_CHAT_API_KEY || process.env.AGLIT_API_KEY || '';
+  process.env.PUBLIC_CHAT_API_KEY ||
+  process.env.AGLIT_CHAT_API_KEY ||
+  process.env.AGLIT_API_KEY ||
+  '';
 
 const scenarioSessionId = (() => {
   try {
     const fromEnv = process.env.SESSION_ID || process.env.SESSION;
     if (fromEnv && fromEnv.trim()) return fromEnv.trim();
-    if (typeof process.env.CONTEXT_SESSION_ID === 'string' && process.env.CONTEXT_SESSION_ID.trim()) {
+    if (
+      typeof process.env.CONTEXT_SESSION_ID === 'string' &&
+      process.env.CONTEXT_SESSION_ID.trim()
+    ) {
       return process.env.CONTEXT_SESSION_ID.trim();
     }
     const parsedContext =
       process.env.CONTEXT && process.env.CONTEXT.trim() ? JSON.parse(process.env.CONTEXT) : null;
-    const fromContext = parsedContext && typeof parsedContext.sessionId === 'string' ? parsedContext.sessionId : null;
+    const fromContext =
+      parsedContext && typeof parsedContext.sessionId === 'string' ? parsedContext.sessionId : null;
     if (fromContext && fromContext.trim()) {
       return fromContext.trim();
     }
@@ -96,19 +103,18 @@ function buildTestReport(results: TestResult[]): string {
   ];
 
   for (const result of results) {
-    const statusIcon = result.status === 'pass' ? 'PASS' : result.status === 'fail' ? 'FAIL' : 'SKIP';
+    const statusIcon =
+      result.status === 'pass' ? 'PASS' : result.status === 'fail' ? 'FAIL' : 'SKIP';
     const details = result.error || result.details || '-';
-    lines.push(`| ${result.step} | ${statusIcon} | ${formatDuration(result.duration)} | ${details} |`);
+    lines.push(
+      `| ${result.step} | ${statusIcon} | ${formatDuration(result.duration)} | ${details} |`
+    );
   }
 
   return lines.join('\n');
 }
 
-async function runTool(
-  name: string,
-  args: Record<string, unknown>,
-  reason: string
-): Promise<any> {
+async function runTool(name: string, args: Record<string, unknown>, reason: string): Promise<any> {
   const requestId = `qa-${Date.now().toString(36)}`;
   const request: any = {
     jsonrpc: '2.0',
@@ -118,7 +124,7 @@ async function runTool(
       arguments: {
         reason,
         ...args,
-        x_aglit_tool_reason: reason,
+        x_aglit_ai_tool_reason: reason,
       },
     },
     context: { agentId, sessionId: scenarioSessionId, userHidden: false },

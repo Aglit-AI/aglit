@@ -39,7 +39,7 @@ export async function fetchAgentMemories(agentId: string): Promise<ApiAgentMemor
   const result = await executeTool({
     toolName: 'p1_agent',
     args: { action: 'get_memories', agentId },
-    x_aglit_tool_reason: `UI: Get agent memories for ${agentId}`,
+    x_aglit_ai_tool_reason: `UI: Get agent memories for ${agentId}`,
   });
   if (!result.success || !result.data?.memories) {
     throw new Error(result.error || 'Failed to get agent memories');
@@ -60,7 +60,7 @@ export async function updateAgentMemories(
   const result = await executeTool({
     toolName: 'p1_agent',
     args: { action: 'update_memories', agentId, memoryText: text },
-    x_aglit_tool_reason: `UI: Update agent memories for ${agentId}`,
+    x_aglit_ai_tool_reason: `UI: Update agent memories for ${agentId}`,
   });
   if (!result.success || !result.data?.memories) {
     throw new Error(result.error || 'Failed to update agent memories');
@@ -72,7 +72,7 @@ export async function deleteAgentMemories(agentId: string): Promise<ApiAgentMemo
   const result = await executeTool({
     toolName: 'p1_agent',
     args: { action: 'clear_memories', agentId },
-    x_aglit_tool_reason: `UI: Clear agent memories for ${agentId}`,
+    x_aglit_ai_tool_reason: `UI: Clear agent memories for ${agentId}`,
   });
   if (!result.success || !result.data?.memories) {
     throw new Error(result.error || 'Failed to clear agent memories');
@@ -98,7 +98,7 @@ export async function fetchSuggestedPhrases(
   const result = await executeTool({
     toolName: 'p1_agent',
     args: { action: 'get_suggested_phrases', agentId },
-    x_aglit_tool_reason: `UI: Get suggested phrases for ${agentId}`,
+    x_aglit_ai_tool_reason: `UI: Get suggested phrases for ${agentId}`,
   });
   if (!result.success) {
     console.warn('Failed to fetch suggested phrases:', result.error);
@@ -119,7 +119,7 @@ export function useAgents() {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'list' },
-        x_aglit_tool_reason: 'UI: List agents',
+        x_aglit_ai_tool_reason: 'UI: List agents',
       });
       if (result.isError || !result.data) {
         throw new Error(result.error || 'Failed to load agents');
@@ -175,7 +175,7 @@ export function useCreateAgent() {
           examplePhrases: payload.examplePhrases,
           toolTimeoutSeconds: payload.toolTimeoutSeconds ?? undefined,
         },
-        x_aglit_tool_reason: 'UI: Create agent',
+        x_aglit_ai_tool_reason: 'UI: Create agent',
       });
       if (result.isError || !result.data?.config) {
         throw new Error(result.error || 'Failed to create agent');
@@ -228,7 +228,7 @@ export function useUpdateAgent() {
           // Convert null to undefined for tool input compatibility
           toolTimeoutSeconds: cleanedUpdates.toolTimeoutSeconds ?? undefined,
         },
-        x_aglit_tool_reason: 'UI: Update agent',
+        x_aglit_ai_tool_reason: 'UI: Update agent',
       });
       if (result.isError || !result.data?.config) {
         throw new Error(result.error || 'Failed to update agent');
@@ -260,7 +260,7 @@ export function useDeleteAgent() {
         toolName: 'p1_agent',
         args: { action: 'delete', agentId },
         agentId,
-        x_aglit_tool_reason: 'UI: Delete agent',
+        x_aglit_ai_tool_reason: 'UI: Delete agent',
       });
 
       if (result.isError) {
@@ -302,7 +302,7 @@ export function useGetAgent(agentId: string) {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'get', agentId },
-        x_aglit_tool_reason: `UI: Get agent ${agentId}`,
+        x_aglit_ai_tool_reason: `UI: Get agent ${agentId}`,
       });
       if (result.isError || !result.data?.agent) {
         // If API fails but we have Zustand data, use that
@@ -371,7 +371,7 @@ export function useUpdateAgentTools() {
             // Convert null to undefined for tool input compatibility
             toolTimeoutSeconds: payload.toolTimeoutSeconds ?? undefined,
           },
-          x_aglit_tool_reason: 'UI: Update agent tools',
+          x_aglit_ai_tool_reason: 'UI: Update agent tools',
         });
         if (result.isError || !result.data?.config) {
           throw new Error(result.error || 'Failed to update agent tools');

@@ -23,8 +23,8 @@ export const parseToolResultPayload = (result: unknown): unknown => {
 };
 
 const ensureToolReason = (args: Record<string, unknown>, reason: string) => {
-  if (!args.x_aglit_tool_reason) {
-    args.x_aglit_tool_reason = reason;
+  if (!args.x_aglit_ai_tool_reason) {
+    args.x_aglit_ai_tool_reason = reason;
   }
 };
 

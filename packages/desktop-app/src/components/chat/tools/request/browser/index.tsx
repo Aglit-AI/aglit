@@ -35,7 +35,7 @@ export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequest
     pauseOnStart,
     pauseOnExceptions,
   } = args as Record<string, unknown>;
-  const reason = args.x_aglit_tool_reason as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : '';
   return (
     <div className="space-y-1.5">
@@ -72,7 +72,7 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
     url,
     tabIndex,
     code,
-    x_aglit_tool_reason,
+    x_aglit_ai_tool_reason,
     context,
     timeout,
     levels,
@@ -87,7 +87,7 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_tool_reason as string | undefined;
+  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   const script = ((code || (args.script as string)) as string) || '';
   return (
     <div className="space-y-1.5">
@@ -95,7 +95,9 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
         <Code size={12} />
         <span className="font-medium text-xs">{t('toolRequest.executeJavascript')}</span>
       </div>
-      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && (
+        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
+      )}
       <pre className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700/60 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[100px]">
         {script.length > 500 ? script.slice(0, 500) + '...' : script}
       </pre>
@@ -134,7 +136,7 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
     url,
     tabIndex,
     code,
-    x_aglit_tool_reason,
+    x_aglit_ai_tool_reason,
     context,
     timeout,
     levels,
@@ -149,7 +151,7 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_tool_reason as string | undefined;
+  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   const resolvedWindowId = typeof windowId === 'string' ? windowId : undefined;
   return (
     <div className="space-y-1.5">
@@ -157,7 +159,9 @@ export const BrowserListTabsRequest = memo(({ args }: ToolRequestProps) => {
         <Layers size={12} className="text-blue-400" />
         <span className="font-medium text-xs">{t('toolRequest.listBrowserTabs')}</span>
       </div>
-      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && (
+        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
+      )}
       {resolvedWindowId && (
         <div className="text-[10px] text-slate-500">
           Browser: <code className="text-amber-300">{resolvedWindowId}</code>
@@ -198,7 +202,7 @@ export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
     url,
     tabIndex,
     code,
-    x_aglit_tool_reason,
+    x_aglit_ai_tool_reason,
     context,
     timeout,
     levels,
@@ -213,7 +217,7 @@ export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_tool_reason as string | undefined;
+  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   const resolvedFilePath = typeof filePath === 'string' ? filePath : undefined;
   const resolvedSelector = typeof selector === 'string' ? selector : undefined;
   return (
@@ -222,7 +226,9 @@ export const BrowserSelectFileRequest = memo(({ args }: ToolRequestProps) => {
         <Upload size={12} />
         <span className="font-medium text-xs">{t('toolRequest.uploadFileToInput')}</span>
       </div>
-      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && (
+        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
+      )}
       {resolvedFilePath && (
         <div className="text-[10px] text-slate-400 break-all">{resolvedFilePath}</div>
       )}
@@ -268,7 +274,7 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
     url,
     tabIndex,
     code,
-    x_aglit_tool_reason,
+    x_aglit_ai_tool_reason,
     context,
     timeout,
     levels,
@@ -283,7 +289,7 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_tool_reason as string | undefined;
+  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : undefined;
   return (
     <div className="space-y-1.5">
@@ -291,7 +297,9 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
         <PlusCircle size={12} />
         <span className="font-medium text-xs">{t('toolRequest.openNewTab')}</span>
       </div>
-      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && (
+        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
+      )}
       {resolvedUrl && (
         <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
           <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
@@ -332,7 +340,7 @@ export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
     url,
     tabIndex,
     code,
-    x_aglit_tool_reason,
+    x_aglit_ai_tool_reason,
     context,
     timeout,
     levels,
@@ -347,7 +355,7 @@ export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_tool_reason as string | undefined;
+  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-1.5 text-rose-300">
@@ -358,7 +366,9 @@ export const BrowserCloseTabRequest = memo(({ args }: ToolRequestProps) => {
             : t('toolRequest.closeTab')}
         </span>
       </div>
-      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && (
+        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
+      )}
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.operation'), value: operation },
@@ -394,7 +404,7 @@ export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
     url,
     tabIndex,
     code,
-    x_aglit_tool_reason,
+    x_aglit_ai_tool_reason,
     context,
     timeout,
     levels,
@@ -409,7 +419,7 @@ export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_tool_reason as string | undefined;
+  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-1.5 text-blue-300">
@@ -420,7 +430,9 @@ export const BrowserSwitchTabRequest = memo(({ args }: ToolRequestProps) => {
             : t('toolRequest.switchTab')}
         </span>
       </div>
-      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && (
+        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
+      )}
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.operation'), value: operation },
@@ -460,7 +472,7 @@ export const BrowserListBrowsersRequest = memo(({ args }: ToolRequestProps) => {
     pauseOnStart,
     pauseOnExceptions,
   } = args as Record<string, unknown>;
-  const reason = args.x_aglit_tool_reason as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-1.5 text-slate-300">
@@ -494,7 +506,7 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
     url,
     tabIndex,
     code,
-    x_aglit_tool_reason,
+    x_aglit_ai_tool_reason,
     context,
     timeout,
     levels,
@@ -509,14 +521,16 @@ export const BrowserViewLogsRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_tool_reason as string | undefined;
+  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-1.5 text-slate-300">
         <FileText size={12} className="text-amber-400" />
         <span className="font-medium text-xs">{t('toolRequest.viewConsoleLogs')}</span>
       </div>
-      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && (
+        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
+      )}
       {Array.isArray(levels) && levels.length > 0 && (
         <div className="text-[10px] text-slate-500">Levels: {(levels as string[]).join(', ')}</div>
       )}
@@ -555,7 +569,7 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
     url,
     tabIndex,
     code,
-    x_aglit_tool_reason,
+    x_aglit_ai_tool_reason,
     context,
     timeout,
     levels,
@@ -570,7 +584,7 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_tool_reason as string | undefined;
+  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   const resolvedUrl = typeof url === 'string' ? url : undefined;
   const resolvedFileName = typeof file_name === 'string' ? file_name : undefined;
   return (
@@ -579,7 +593,9 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
         <Download size={12} />
         <span className="font-medium text-xs">{t('toolRequest.downloadFile')}</span>
       </div>
-      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && (
+        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
+      )}
       {resolvedUrl && (
         <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
           <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
@@ -624,7 +640,7 @@ export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestPr
     url,
     tabIndex,
     code,
-    x_aglit_tool_reason,
+    x_aglit_ai_tool_reason,
     context,
     timeout,
     levels,
@@ -639,7 +655,7 @@ export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestPr
     sessionId,
     streamId,
   } = args as Record<string, unknown>;
-  const effectiveReason = x_aglit_tool_reason as string | undefined;
+  const effectiveReason = x_aglit_ai_tool_reason as string | undefined;
   const resolvedStreamId = typeof streamId === 'string' ? streamId : undefined;
   return (
     <div className="space-y-1.5">
@@ -647,7 +663,9 @@ export const BrowserCheckDownloadProgressRequest = memo(({ args }: ToolRequestPr
         <RefreshCw size={12} />
         <span className="font-medium text-xs">{t('toolRequest.checkDownloadProgress')}</span>
       </div>
-      {effectiveReason && <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>}
+      {effectiveReason && (
+        <div className="text-[10px] text-slate-500 italic">{effectiveReason}</div>
+      )}
       {resolvedStreamId && (
         <div className="text-[10px] text-slate-500">
           Stream: <code className="text-amber-300">{resolvedStreamId}</code>

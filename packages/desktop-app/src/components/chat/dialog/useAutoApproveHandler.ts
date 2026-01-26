@@ -33,7 +33,8 @@ export const useAutoApproveHandler = ({
   const handleAutoApproveChange = useCallback(
     async (enabled: boolean) => {
       // Prefer pendingToolApproval.sessionId as that's where the approval was registered
-      const targetSessionId = pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
+      const targetSessionId =
+        pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
       const previous = autoApproveTools;
       const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
       if (enabled && requireApproval) {
@@ -63,7 +64,7 @@ export const useAutoApproveHandler = ({
             autoApproveTools: enabled,
           },
           agentId: normalizedAgentId,
-          x_aglit_tool_reason: 'UI: Update autopilot',
+          x_aglit_ai_tool_reason: 'UI: Update autopilot',
         });
         if (!result.success) {
           throw new Error(result.error || 'Failed to update autopilot');
@@ -96,7 +97,8 @@ export const useAutoApproveHandler = ({
 
   const handleApproveAllTools = useCallback(async () => {
     // Prefer pendingToolApproval.sessionId as that's where the approval was registered
-    const targetSessionId = pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
+    const targetSessionId =
+      pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
     const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
     if (requireApproval) {
       const allowed = await requireApproval('Approve all pending tools');
@@ -117,7 +119,7 @@ export const useAutoApproveHandler = ({
           skipTouchId: true,
         },
         agentId: normalizedAgentId ?? undefined,
-        x_aglit_tool_reason: 'UI: Approve all pending tools',
+        x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to approve all tools');

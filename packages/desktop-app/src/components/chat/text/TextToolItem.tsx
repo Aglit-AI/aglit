@@ -19,11 +19,7 @@ import type {
   GetToolResultText,
   RenderToolContentBlocks,
 } from './textToolHelpers';
-import {
-  isBrowserToolExecution,
-  resolveFormattedToolReason,
-  resolveToolId,
-} from './textToolHelpers';
+import { isBrowserToolExecution, resolveToolId } from './textToolHelpers';
 
 interface ToolItemProps {
   execution: ToolExecutionRecord;
@@ -173,11 +169,21 @@ export const ToolItem: React.FC<ToolItemProps> = ({
 
   const [showRawResponse, setShowRawResponse] = useState(false);
 
-  const formattedToolReason = resolveFormattedToolReason(execution, pendingToolApproval);
   const executionMetadata = (execution as any).metadata as Record<string, unknown> | undefined;
   const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
   const toolId = resolveToolId(execution);
   const toolArgs = execution.arguments as Record<string, unknown> | undefined;
+  // Extract LLM-generated post-approval confirmation from tool arguments or paused action
+  const postApprovalMessage = (() => {
+    const msg =
+      (typeof toolArgs?.x_aglit_ai_post_approval_message === 'string'
+        ? toolArgs.x_aglit_ai_post_approval_message.trim()
+        : undefined) ??
+      (typeof pendingToolApproval?.postApprovalMessage === 'string'
+        ? pendingToolApproval.postApprovalMessage.trim()
+        : undefined);
+    return msg || undefined;
+  })();
   const terminalAction =
     (typeof toolArgs?.action === 'string' && (toolArgs.action as string)) ||
     (typeof executionMetadata?.action === 'string' && (executionMetadata.action as string)) ||
@@ -407,15 +413,6 @@ export const ToolItem: React.FC<ToolItemProps> = ({
         <div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2">
           <p className="whitespace-pre-wrap text-sm text-slate-200 leading-relaxed">{speakText}</p>
         </div>
-      ) : formattedToolReason && !inDialog ? (
-        <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-200">
-            Reason (required)
-          </div>
-          <p className="mt-1 whitespace-pre-wrap text-xs text-amber-700 dark:text-amber-100">
-            {formattedToolReason}
-          </p>
-        </div>
       ) : null}
 
       <div className="mt-3 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
@@ -435,7 +432,7 @@ export const ToolItem: React.FC<ToolItemProps> = ({
         <div className="mt-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
           <div className="flex items-center gap-2 text-sm text-blue-200">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Executing tool in background...</span>
+            <span>{postApprovalMessage || 'Executing tool in background...'}</span>
           </div>
         </div>
       ) : (

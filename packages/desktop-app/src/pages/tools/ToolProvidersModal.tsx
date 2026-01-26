@@ -58,7 +58,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       const response = await executeTool({
         toolName: 'p1_mcp',
         args: { action: 'list' as const },
-        x_aglit_tool_reason: 'UI: Load MCP providers',
+        x_aglit_ai_tool_reason: 'UI: Load MCP providers',
       });
 
       console.log('📋 [ToolProvidersModal] Provider response:', {
@@ -89,7 +89,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       const response = await executeTool({
         toolName: 'p1_mcp',
         args: { action: 'status_summary' as const },
-        x_aglit_tool_reason: 'UI: Load MCP provider status summary',
+        x_aglit_ai_tool_reason: 'UI: Load MCP provider status summary',
       });
 
       console.log('📊 [ToolProvidersModal] Status response:', {
@@ -197,15 +197,18 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
           description: newProvider.description.trim() || undefined,
           connectionType: connectionType as 'http' | 'stdio',
           url: connectionType === 'http' ? trimmedUrl : undefined,
-          cliConfig: connectionType === 'stdio' ? {
-            provider: newProvider.cliProvider,
-            command: trimmedCommand,
-            ...(cliArgs.length ? { args: cliArgs } : {}),
-            ...(cliEnv ? { env: cliEnv } : {}),
-            ...(projectPath ? { projectPath } : {}),
-          } : undefined,
+          cliConfig:
+            connectionType === 'stdio'
+              ? {
+                  provider: newProvider.cliProvider,
+                  command: trimmedCommand,
+                  ...(cliArgs.length ? { args: cliArgs } : {}),
+                  ...(cliEnv ? { env: cliEnv } : {}),
+                  ...(projectPath ? { projectPath } : {}),
+                }
+              : undefined,
         },
-        x_aglit_tool_reason: 'UI: Add MCP provider',
+        x_aglit_ai_tool_reason: 'UI: Add MCP provider',
       });
 
       if (response.success) {
@@ -242,7 +245,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       await executeTool({
         toolName: 'p1_mcp',
         args: { action: 'delete' as const, providerId },
-        x_aglit_tool_reason: 'UI: Remove MCP provider',
+        x_aglit_ai_tool_reason: 'UI: Remove MCP provider',
       });
 
       await loadProviders();
@@ -259,7 +262,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       const response = await executeTool({
         toolName: 'p1_mcp',
         args: { action: 'oauth' as const, providerId },
-        x_aglit_tool_reason: 'UI: Start MCP provider OAuth',
+        x_aglit_ai_tool_reason: 'UI: Start MCP provider OAuth',
       });
 
       if (response.success && response.data?.authUrl) {
@@ -277,7 +280,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       await executeTool({
         toolName: 'p1_mcp',
         args: { action: 'status' as const, providerId },
-        x_aglit_tool_reason: 'UI: Test MCP provider status',
+        x_aglit_ai_tool_reason: 'UI: Test MCP provider status',
       });
 
       await loadProviders();
@@ -295,7 +298,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
       await executeTool({
         toolName: 'p1_mcp',
         args: { action: 'reconnect' as const, providerId },
-        x_aglit_tool_reason: 'UI: Reconnect MCP provider',
+        x_aglit_ai_tool_reason: 'UI: Reconnect MCP provider',
       });
 
       await loadProviders();

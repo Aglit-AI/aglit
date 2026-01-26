@@ -294,7 +294,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'get_config' },
-        x_aglit_tool_reason: 'UI: Load task webhook config',
+        x_aglit_ai_tool_reason: 'UI: Load task webhook config',
       });
       if (!result.success || !result.data) {
         setWebhookConfigStatus('error');
@@ -321,7 +321,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'enable' },
-        x_aglit_tool_reason: 'UI: Enable task webhooks',
+        x_aglit_ai_tool_reason: 'UI: Enable task webhooks',
       });
       if (!result.success || !result.data) {
         setWebhookConfigStatus('error');
@@ -348,7 +348,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'disable' },
-        x_aglit_tool_reason: 'UI: Disable task webhooks',
+        x_aglit_ai_tool_reason: 'UI: Disable task webhooks',
       });
       if (!result.success || !result.data) {
         setWebhookConfigStatus('error');
@@ -381,7 +381,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
       const result = await executeTool({
         toolName: 'p1_task',
         args: { action: 'create_api_key', name: trimmedName },
-        x_aglit_tool_reason: 'UI: Create task webhook API key',
+        x_aglit_ai_tool_reason: 'UI: Create task webhook API key',
       });
       if (!result.success || !result.data?.key) {
         setWebhookKeyStatus('error');
@@ -863,7 +863,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
     const result = await executeTool({
       toolName: 'p1_tool',
       args: { action: 'list' },
-      x_aglit_tool_reason: 'UI: List tools for task actions',
+      x_aglit_ai_tool_reason: 'UI: List tools for task actions',
     });
     if (!result.success || !result.data) {
       setToolsStatus('error');

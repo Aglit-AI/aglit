@@ -90,7 +90,7 @@ describe('MCP Chat ID Injection System', () => {
           name: toolName,
           arguments: {
             ...args,
-            x_aglit_tool_reason: `Test: MCP ${toolName}`,
+            x_aglit_ai_tool_reason: `Test: MCP ${toolName}`,
           },
         },
         _meta: {

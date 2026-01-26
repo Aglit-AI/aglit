@@ -28,6 +28,12 @@ import {
   type LocalSdkServerHandle,
 } from './src/services/sdk/local-sdk-server';
 import { PathManager } from './src/utils/path-manager';
+import {
+  clearApiCache,
+  clearApiCacheForPaths,
+  clearPublishedAgentsCache,
+  clearApiCacheForProviderDirs,
+} from './hmr-cache';
 
 const execAsync = promisify(exec);
 
@@ -144,106 +150,6 @@ wrapperApp.use((req, res, next) => {
   }
 });
 
-const HMR_PERSISTENT_MODULE_MATCHES = [
-  '/api/src/services/stt-bridge',
-  '/api/src/services/tool/first-party-providers/system/tools/kokoro-bridge',
-  '/api/src/services/tool/first-party-providers/system/tools/kokoro-mlx-bridge',
-];
-
-const shouldPersistModule = (modulePath: string): boolean =>
-  HMR_PERSISTENT_MODULE_MATCHES.some(match => modulePath.includes(match));
-
-/**
- * Clear require cache for all API source files.
- * This forces Node to re-evaluate modules on next require.
- */
-function clearApiCache() {
-  const toDelete: string[] = [];
-
-  for (const key of Object.keys(require.cache)) {
-    // Clear API source files
-    if (key.includes('/api/src/') && !key.includes('node_modules') && !shouldPersistModule(key)) {
-      toDelete.push(key);
-    }
-    // Also clear router files specifically
-    if (key.includes('/routers/') && !shouldPersistModule(key)) {
-      toDelete.push(key);
-    }
-  }
-
-  for (const key of toDelete) {
-    delete require.cache[key];
-  }
-
-  return toDelete.length;
-}
-
-function clearApiCacheForPaths(paths: string[]): number {
-  if (!paths.length) {
-    return 0;
-  }
-
-  const normalized = paths.map(entry => entry.replace(/\\/g, '/'));
-  const toDelete: string[] = [];
-
-  for (const key of Object.keys(require.cache)) {
-    if (!key.includes('/api/src/')) {
-      continue;
-    }
-
-    if (normalized.some(entry => key.includes(entry)) && !shouldPersistModule(key)) {
-      toDelete.push(key);
-    }
-  }
-
-  for (const key of toDelete) {
-    delete require.cache[key];
-  }
-
-  return toDelete.length;
-}
-
-/**
- * Clear require cache for published-agents modules.
- * This includes both the published-agents dist modules AND
- * desktop-app modules that re-export from published-agents.
- */
-function clearPublishedAgentsCache(): number {
-  const toDelete: string[] = [];
-
-  for (const key of Object.keys(require.cache)) {
-    // Clear published-agents dist modules (both symlink path and resolved path)
-    if (
-      key.includes('@aglit-ai/published-agents') ||
-      key.includes('published-agents/dist') ||
-      key.includes('published-agents/src') ||
-      key.includes('/packages/published-agents/')
-    ) {
-      toDelete.push(key);
-    }
-    // Clear desktop-app modules that import from published-agents
-    if (key.includes('/api/src/services/agent/')) {
-      toDelete.push(key);
-    }
-    // Also clear the default-agent-service and any agent-related modules
-    if (key.includes('default-agent') || key.includes('root-agent')) {
-      toDelete.push(key);
-    }
-  }
-
-  for (const key of toDelete) {
-    delete require.cache[key];
-  }
-
-  // Log sample of cleared paths for debugging
-  if (toDelete.length > 0) {
-    const samples = toDelete.slice(0, 5).map(k => k.split('/').slice(-3).join('/'));
-    console.log(`[HMR] Cache sample: ${samples.join(', ')}${toDelete.length > 5 ? '...' : ''}`);
-  }
-
-  return toDelete.length;
-}
-
 async function startDevServer() {
   console.log('[HMR Dev] Starting...');
 
@@ -322,6 +228,8 @@ async function loadApp(isInitial: boolean = false) {
     // Initialize voice WebSocket
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
     voiceWebSocketService.initialize(wss);
+    await reloadRemoteChatServerIfRunning('published agents reload');
+    await reloadRemoteChatServerIfRunning('services reload');
 
     if (isInitial) {
       try {
@@ -386,6 +294,7 @@ async function reloadApp() {
     // Reload the app (services stay cached)
     const { createApp } = require('./src/server');
     innerApp = await createApp(cachedServices, { hotSwap: routerHotSwap });
+    await reloadRemoteChatServerIfRunning('app reload');
 
     if (localSdkServer?.config?.transport === 'xpc') {
       const forceXpc = process.env.AGLIT_SDK_XPC_ONLY?.trim() === '1';
@@ -408,6 +317,21 @@ async function reloadApp() {
   } catch (error) {
     console.error('[HMR] ❌ Reload failed:', error);
     // Keep old app running
+  }
+}
+
+async function reloadRemoteChatServerIfRunning(context: string): Promise<void> {
+  try {
+    const { reloadRemoteChatServerSingleton } = require('./src/remote-chat-server');
+    const handle = await reloadRemoteChatServerSingleton();
+    if (handle) {
+      console.log(`[HMR] Remote chat server handlers refreshed (${context})`);
+    }
+  } catch (error) {
+    console.warn(
+      `[HMR] Remote chat server refresh failed (${context}):`,
+      error instanceof Error ? error.message : error
+    );
   }
 }
 
@@ -475,6 +399,7 @@ async function reloadRouters(changedFiles: string[]): Promise<boolean> {
 
     if (swappedPaths.length > 0) {
       console.log(`[HMR] ✅ Swapped routers: ${swappedPaths.join(', ')}`);
+      await reloadRemoteChatServerIfRunning('router reload');
       return true;
     }
   } catch (error) {
@@ -526,35 +451,6 @@ async function reloadFirstPartyTools(changedFiles: string[]): Promise<boolean> {
   }
 
   return false;
-}
-
-/**
- * Clear require cache for all files in specified provider directories.
- * This ensures both tool files AND provider files that import them are cleared.
- */
-function clearApiCacheForProviderDirs(patterns: string[]): number {
-  if (!patterns.length) {
-    return 0;
-  }
-
-  const toDelete: string[] = [];
-
-  for (const key of Object.keys(require.cache)) {
-    if (!key.includes('/api/src/')) {
-      continue;
-    }
-
-    const normalizedKey = key.replace(/\\/g, '/');
-    if (patterns.some(pattern => normalizedKey.includes(pattern))) {
-      toDelete.push(key);
-    }
-  }
-
-  for (const key of toDelete) {
-    delete require.cache[key];
-  }
-
-  return toDelete.length;
 }
 
 async function reloadServices(changedFiles: string[]): Promise<boolean> {

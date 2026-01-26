@@ -159,7 +159,7 @@ export function useSpeechQueue(options: UseSpeechQueueOptions) {
             text: current.text,
             use_cached: current.priority === 'intro' || current.priority === 'ack',
           },
-          x_aglit_tool_reason: `UI: Speak ${current.priority}`,
+          x_aglit_ai_tool_reason: `UI: Speak ${current.priority}`,
           agentId,
           sessionId: voiceSessionId ?? sessionId ?? undefined,
         });

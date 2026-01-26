@@ -1,3 +1,4 @@
+import type { Server } from 'http';
 import cookieParser from 'cookie-parser';
 import express, { Application, NextFunction, Response } from 'express';
 import * as fs from 'fs';
@@ -37,6 +38,43 @@ export interface RemoteChatServerConfig {
   port?: number;
   host?: string;
 }
+
+export interface RemoteChatServerHandle {
+  server: Server;
+  port: number;
+  host: string;
+  app: Application;
+  setApp: (app: Application) => void;
+  close: () => Promise<void>;
+}
+
+type RemoteChatServerState = {
+  handle: RemoteChatServerHandle | null;
+  promise: Promise<RemoteChatServerHandle> | null;
+};
+
+const REMOTE_CHAT_SERVER_STATE_KEY = '__AGLIT_REMOTE_CHAT_SERVER_STATE__';
+
+const getRemoteChatServerState = (): RemoteChatServerState => {
+  const globalWithState = globalThis as typeof globalThis & {
+    __AGLIT_REMOTE_CHAT_SERVER_STATE__?: RemoteChatServerState;
+  };
+  if (!globalWithState.__AGLIT_REMOTE_CHAT_SERVER_STATE__) {
+    globalWithState.__AGLIT_REMOTE_CHAT_SERVER_STATE__ = { handle: null, promise: null };
+  }
+  return globalWithState.__AGLIT_REMOTE_CHAT_SERVER_STATE__;
+};
+
+const resolveRemoteChatPort = (config: RemoteChatServerConfig): number =>
+  config.port || parseInt(process.env.REMOTE_CHAT_PORT || '49119', 10);
+
+const resolveRemoteChatHost = (config: RemoteChatServerConfig): string =>
+  config.host || process.env.SERVER_HOST || '127.0.0.1';
+
+const attachRemoteChatApp = (server: Server, app: Application): void => {
+  server.removeAllListeners('request');
+  server.on('request', app);
+};
 
 const sanitizeAgentForRemote = (agent: any, fallbackId: string) => {
   const base = agent ?? {};
@@ -377,7 +415,9 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       const response = await fetch(targetUrl, {
         method: req.method,
         headers,
-        body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : JSON.stringify(req.body),
+        body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method)
+          ? undefined
+          : JSON.stringify(req.body),
       });
 
       res.status(response.status);
@@ -415,23 +455,133 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
   return app;
 }
 
-export async function startRemoteChatServer(config: RemoteChatServerConfig = {}) {
-  const port = config.port || parseInt(process.env.REMOTE_CHAT_PORT || '49119', 10);
-  const host = config.host || process.env.SERVER_HOST || '127.0.0.1';
+const startRemoteChatServerWithApp = async (
+  app: Application,
+  config: RemoteChatServerConfig = {}
+): Promise<RemoteChatServerHandle> => {
+  const port = resolveRemoteChatPort(config);
+  const host = resolveRemoteChatHost(config);
 
-  const app = createRemoteChatServer(config);
-
-  return new Promise<any>((resolve, reject) => {
+  return new Promise<RemoteChatServerHandle>((resolve, reject) => {
     const server = app.listen(port, host, () => {
       console.log(`💬 Remote Chat Server running on http://${host}:${port}`);
-      resolve(server);
+      const handle: RemoteChatServerHandle = {
+        server,
+        port,
+        host,
+        app,
+        setApp: (nextApp: Application) => {
+          handle.app = nextApp;
+          attachRemoteChatApp(server, nextApp);
+        },
+        close: () =>
+          new Promise<void>((resolveClose, rejectClose) => {
+            server.close(error => {
+              if (error) {
+                rejectClose(error);
+                return;
+              }
+              resolveClose();
+            });
+          }),
+      };
+      resolve(handle);
     });
 
-    server.on('error', error => {
+    server.once('error', error => {
       console.error('❌ Remote Chat Server failed to start:', error);
       reject(error);
     });
   });
+};
+
+export async function startRemoteChatServer(config: RemoteChatServerConfig = {}) {
+  const app = createRemoteChatServer(config);
+  const handle = await startRemoteChatServerWithApp(app, config);
+  return handle.server;
+}
+
+export async function ensureRemoteChatServerSingleton(
+  config: RemoteChatServerConfig = {}
+): Promise<RemoteChatServerHandle> {
+  const state = getRemoteChatServerState();
+  const port = resolveRemoteChatPort(config);
+  const host = resolveRemoteChatHost(config);
+
+  if (state.handle && state.handle.port === port && state.handle.host === host) {
+    if (state.handle.server.listening) {
+      return state.handle;
+    }
+  }
+
+  if (state.promise) {
+    return state.promise;
+  }
+
+  state.promise = (async () => {
+    if (state.handle && state.handle.server.listening) {
+      try {
+        await state.handle.close();
+      } catch (error) {
+        console.warn(
+          '[RemoteChat] Failed to close existing server before restart:',
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
+
+    const app = createRemoteChatServer(config);
+    const handle = await startRemoteChatServerWithApp(app, { port, host });
+    state.handle = handle;
+    return handle;
+  })().finally(() => {
+    state.promise = null;
+  });
+
+  return state.promise;
+}
+
+export async function reloadRemoteChatServerSingleton(
+  config: RemoteChatServerConfig = {}
+): Promise<RemoteChatServerHandle | null> {
+  const state = getRemoteChatServerState();
+  if (!state.handle || !state.handle.server.listening) {
+    return null;
+  }
+
+  const port = resolveRemoteChatPort(config);
+  const host = resolveRemoteChatHost(config);
+
+  if (state.handle.port !== port || state.handle.host !== host) {
+    await shutdownRemoteChatServerSingleton();
+    return ensureRemoteChatServerSingleton({ port, host });
+  }
+
+  const app = createRemoteChatServer(config);
+  state.handle.setApp(app);
+  return state.handle;
+}
+
+export async function shutdownRemoteChatServerSingleton(): Promise<void> {
+  const state = getRemoteChatServerState();
+  if (!state.handle) {
+    return;
+  }
+
+  try {
+    await state.handle.close();
+  } catch (error) {
+    console.warn(
+      '[RemoteChat] Failed to stop remote chat server:',
+      error instanceof Error ? error.message : error
+    );
+  }
+
+  state.handle = null;
+}
+
+export function getRemoteChatServerSingleton(): RemoteChatServerHandle | null {
+  return getRemoteChatServerState().handle;
 }
 
 if (require.main === module) {

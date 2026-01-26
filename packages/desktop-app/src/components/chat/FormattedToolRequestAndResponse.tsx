@@ -556,7 +556,7 @@ function FormattedToolRequestAndResponseComponent({
     return (
       <BrowserJavaScriptPreview
         code={args.script || args.code || ''}
-        reason={args.x_aglit_tool_reason}
+        reason={args.x_aglit_ai_tool_reason}
       />
     );
   };
@@ -578,7 +578,7 @@ function FormattedToolRequestAndResponseComponent({
       <BrowserDownloadPreview
         url={args.url || ''}
         fileName={(meta?.fileName as string | undefined) || args.file_name}
-        reason={args.x_aglit_tool_reason}
+        reason={args.x_aglit_ai_tool_reason}
         streamId={meta?.streamId as string | undefined}
         filePath={meta?.filePath as string | undefined}
         isError={isError}
@@ -748,7 +748,7 @@ function FormattedToolRequestAndResponseComponent({
           if (windowId) {
             return (
               <TerminalSnapshotPreview
-                reason={args.x_aglit_tool_reason}
+                reason={args.x_aglit_ai_tool_reason}
                 commandCount={meta?.commandCount as number | undefined}
                 windowId={windowId}
               />
@@ -907,7 +907,7 @@ function FormattedToolRequestAndResponseComponent({
     // Desktop Tools - unified p1_desktop with action discriminator
     case 'p1_desktop': {
       const desktopAction = args.action as string | undefined;
-      const reason = args.x_aglit_tool_reason as string | undefined;
+      const reason = args.x_aglit_ai_tool_reason as string | undefined;
       const argumentAppId =
         (args.appId as string | undefined) ||
         (args.bundleId as string | undefined) ||
@@ -1008,7 +1008,7 @@ function FormattedToolRequestAndResponseComponent({
               <AppViewPreview
                 appId={appId}
                 appName={appName}
-                reason={args.x_aglit_tool_reason}
+                reason={args.x_aglit_ai_tool_reason}
                 screenshotUrl={screenshotUrl}
                 windowTitle={windowTitle}
               />
@@ -1016,7 +1016,7 @@ function FormattedToolRequestAndResponseComponent({
           }
           return (
             <DesktopViewPreview
-              reason={args.x_aglit_tool_reason}
+              reason={args.x_aglit_ai_tool_reason}
               screenshotUrl={screenshotUrl}
               displayId={meta?.displayId as number | undefined}
             />
@@ -1059,7 +1059,7 @@ function FormattedToolRequestAndResponseComponent({
               <AppClickPreview
                 appId={appId}
                 appName={appName}
-                reason={args.x_aglit_tool_reason}
+                reason={args.x_aglit_ai_tool_reason}
                 x={x}
                 y={y}
                 screenshotUrl={screenshotUrl}
@@ -1072,7 +1072,7 @@ function FormattedToolRequestAndResponseComponent({
           }
           return (
             <DesktopClickPreview
-              reason={args.x_aglit_tool_reason}
+              reason={args.x_aglit_ai_tool_reason}
               x={x}
               y={y}
               clickType={clickType}
@@ -1108,7 +1108,7 @@ function FormattedToolRequestAndResponseComponent({
               <AppScrollPreview
                 appId={appId}
                 appName={appName}
-                reason={args.x_aglit_tool_reason}
+                reason={args.x_aglit_ai_tool_reason}
                 direction={direction}
                 amount={amount}
                 screenshotUrl={screenshotUrl}
@@ -1117,7 +1117,7 @@ function FormattedToolRequestAndResponseComponent({
           }
           return (
             <DesktopScrollPreview
-              reason={args.x_aglit_tool_reason}
+              reason={args.x_aglit_ai_tool_reason}
               direction={direction}
               amount={amount}
               screenshotUrl={screenshotUrl}
@@ -1138,7 +1138,7 @@ function FormattedToolRequestAndResponseComponent({
               appId={appId}
               appName={meta?.appName as string | undefined}
               text={(args.text as string | undefined) || (args.value as string | undefined) || ''}
-              reason={args.x_aglit_tool_reason}
+              reason={args.x_aglit_ai_tool_reason}
               screenshotUrl={screenshotUrl}
             />
           );
@@ -1147,7 +1147,7 @@ function FormattedToolRequestAndResponseComponent({
         case 'move_cursor':
           return (
             <DesktopClickPreview
-              reason={args.x_aglit_tool_reason}
+              reason={args.x_aglit_ai_tool_reason}
               x={typeof args.x === 'number' ? args.x : 0}
               y={typeof args.y === 'number' ? args.y : 0}
               screenshotUrl={undefined}

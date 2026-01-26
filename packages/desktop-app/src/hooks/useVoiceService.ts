@@ -26,6 +26,10 @@ interface UseVoiceServiceOptions {
   sessionId: string;
   /** Agent name for context */
   agentName?: string;
+  /** Override TTS voice (remote chat agent override) */
+  ttsVoiceOverride?: string | null;
+  /** Override TTS speed (remote chat agent override) */
+  ttsSpeedOverride?: number | null;
   /** Wake words for this agent */
   wakeWords?: string[];
   /** Enable server-side LLM loop */
@@ -98,6 +102,8 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
     agentId,
     sessionId,
     agentName,
+    ttsVoiceOverride,
+    ttsSpeedOverride,
     wakeWords = [],
     serverLoop = false,
     disabled = false,
@@ -137,8 +143,10 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
   const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const storeTTSPlaying = useVoiceServiceStore(state => state.isTTSPlaying);
   const agent = useAgentStore(state => state.agents.find(item => item.id === agentId));
-  const ttsVoice = agent?.providerSettings?.ttsVoice ?? null;
-  const ttsSpeed = agent?.providerSettings?.ttsSpeed ?? null;
+  const agentTtsVoice = agent?.providerSettings?.ttsVoice ?? null;
+  const agentTtsSpeed = agent?.providerSettings?.ttsSpeed ?? null;
+  const ttsVoice = ttsVoiceOverride ?? agentTtsVoice;
+  const ttsSpeed = ttsSpeedOverride ?? agentTtsSpeed;
 
   // Local state for event-derived values
   const [localRecordingState, setLocalRecordingState] = useState<RecordingState>('idle');

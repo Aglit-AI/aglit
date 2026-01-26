@@ -23,13 +23,13 @@ export interface OpenAppInfo {
 
 // Shared respond_to_user tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system respond_to_user (alias finalize) with summary, followUpSuggestions (1-6), and memory rewrite (<=5KB) if enabled. finalMessage is the only user-visible output.';
+  'Call p1_system respond_to_user with summary, followUpSuggestions (1-6), and memory rewrite (<=5KB) if enabled. finalMessage is the only user-visible output.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
-  'Call p1_system respond_to_user (alias finalize) with summary and followUpSuggestions.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
-  'Memory rewrite <=5KB via p1_system respond_to_user (alias finalize). Include session IDs, files, and reusable context.';
+  'Memory rewrite <=5KB via p1_system respond_to_user. Include session IDs, files, and reusable context.';
 const MEMORY_GUIDELINES_COMPACT = 'Memory <=5KB; reusable context.';
 
 const MARKDOWN_MATH_GUIDANCE =
@@ -39,7 +39,7 @@ const TOOL_REJECTION_GUIDANCE =
   'Tool rejections: If a tool is rejected and the user provides a reason (often right after a REJECTED tool), acknowledge it immediately and treat it as the next request. Add a TODO if you cannot act yet.';
 
 const USER_FOLLOWUP_GUIDANCE =
-  'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses (alias finalize) may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
+  'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
 
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
@@ -97,38 +97,36 @@ function generateFinalizeSchemaGuidance(): string {
 }
 
 /**
- * Format tools requiring approval for system prompt macro
- * Iterates TOOL_SCHEMAS and lists tools/actions that need manual approval
+ * Format recommended read-only tools and actions for system prompt macro.
+ * Lists tools/actions that auto-execute without approval so agents know
+ * which operations are fast, safe, and preferred for routine lookups.
  */
-function formatToolsRequiringApprovalForSystemPrompt(): string {
-  const lines: string[] = ['Tools/actions requiring approval:'];
+function formatReadOnlyToolsAndActionsForSystemPrompt(): string {
+  const lines: string[] = [
+    'Read-only tools/actions (no approval needed — use these first for research and information gathering before escalating to tools that require approval):',
+  ];
 
   for (const [toolId, schema] of Object.entries(TOOL_SCHEMAS)) {
-    const autoExecute = schema.isReadOnly;
+    const readOnly = schema.isReadOnly;
 
-    // If autoExecute is true, all actions auto-execute - skip this tool
-    if (autoExecute === true) continue;
-
-    // Get all possible actions from the action enum in inputSchema
-    const allActions = schema.inputSchema?.properties?.action?.enum as string[] | undefined;
-
-    // If autoExecute is an array with items, filter to find actions needing approval
-    if (Array.isArray(autoExecute) && autoExecute.length > 0) {
-      if (allActions) {
-        const needsApproval = allActions.filter(a => !autoExecute.includes(a));
-        if (needsApproval.length > 0) {
-          lines.push(`- ${toolId}: ${needsApproval.join(', ')}`);
-        }
+    if (readOnly === true) {
+      // All actions are read-only
+      const allActions = schema.inputSchema?.properties?.action?.enum as string[] | undefined;
+      if (allActions && allActions.length > 0) {
+        lines.push(`- ${toolId}: ${allActions.join(', ')}`);
+      } else {
+        lines.push(`- ${toolId}: all actions`);
       }
       continue;
     }
 
-    // autoExecute is false, undefined, or empty array - all actions require approval
-    if (allActions && allActions.length > 0) {
-      lines.push(`- ${toolId}: all actions (${allActions.join(', ')})`);
-    } else {
-      lines.push(`- ${toolId}: all actions`);
+    if (Array.isArray(readOnly) && readOnly.length > 0) {
+      // Specific actions are read-only
+      lines.push(`- ${toolId}: ${readOnly.join(', ')}`);
+      continue;
     }
+
+    // readOnly is false/undefined — no auto-execute actions, skip
   }
 
   return lines.join('\n');
@@ -308,7 +306,7 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
   const truncated = trimmed.slice(0, maxChars);
   const lastNewline = truncated.lastIndexOf('\n');
   const sliced = lastNewline > 0 ? truncated.slice(0, lastNewline) : truncated;
-  return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system action "respond_to_user" (alias finalize) to rewrite or revisit the full memory.)`;
+  return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system action "respond_to_user" to rewrite or revisit the full memory.)`;
 }
 
 /**
@@ -424,6 +422,18 @@ export interface RecommendedCustomTool {
 }
 
 /**
+ * Similar session result for system prompt injection
+ */
+export interface SimilarSession {
+  sessionId: string;
+  agentId: string;
+  title: string;
+  snippet: string;
+  lastActivity: Date;
+  score: number;
+}
+
+/**
  * Options for building system prompt
  */
 export interface BuildSystemPromptOptions {
@@ -436,6 +446,8 @@ export interface BuildSystemPromptOptions {
   autoApproveTools?: boolean;
   /** Custom tools recommended based on user query keywords */
   recommendedCustomTools?: RecommendedCustomTool[] | null;
+  /** Similar past sessions based on user query (FTS5 search results) */
+  similarSessions?: SimilarSession[] | null;
 }
 
 /**
@@ -450,6 +462,45 @@ function formatRecommendedCustomToolsForSystemPrompt(
 
   const toolList = tools.map(t => `${t.id}: ${t.description}`).join('; ');
   return `Custom Tools: ${toolList}. Use p1_custom invoke.`;
+}
+
+/**
+ * Format a Date as a human-readable relative time string
+ */
+function formatTimeAgo(date: Date): string {
+  const diffMs = Date.now() - date.getTime();
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMs / 3600000);
+  const diffDays = Math.floor(diffMs / 86400000);
+
+  if (diffMins < 1) return 'just now';
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  if (diffDays < 30) return `${diffDays}d ago`;
+  return `${Math.floor(diffDays / 30)}mo ago`;
+}
+
+/**
+ * Format similar past sessions for inclusion in system prompt.
+ * Shows top N most relevant sessions so the agent has context about prior conversations.
+ */
+function formatSimilarSessionsForSystemPrompt(sessions?: SimilarSession[] | null): string | null {
+  if (!sessions || sessions.length === 0) {
+    return null;
+  }
+
+  const lines: string[] = ['Similar Past Sessions (relevant prior conversations):'];
+  for (const session of sessions) {
+    const ago = formatTimeAgo(session.lastActivity);
+    // Strip HTML <mark> tags from snippet (FTS5 uses them for highlighting)
+    const cleanSnippet = session.snippet.replace(/<\/?mark>/g, '');
+    lines.push(`- "${session.title}" (${ago}) [session:${session.sessionId}]: ${cleanSnippet}`);
+  }
+  lines.push(
+    'Use session IDs with p1_system chat_history to retrieve full conversation details if needed.'
+  );
+
+  return lines.join('\n');
 }
 
 /**
@@ -533,6 +584,7 @@ export function buildSystemPromptWithAssets(
   let autoApproveTools: boolean | undefined;
 
   let recommendedCustomTools: RecommendedCustomTool[] | null | undefined;
+  let similarSessions: SimilarSession[] | null | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
     memories = memoriesOrOptions;
@@ -545,6 +597,7 @@ export function buildSystemPromptWithAssets(
     userInfo = memoriesOrOptions.userInfo;
     autoApproveTools = memoriesOrOptions.autoApproveTools;
     recommendedCustomTools = memoriesOrOptions.recommendedCustomTools;
+    similarSessions = memoriesOrOptions.similarSessions;
   }
 
   let basePrompt = agent.systemPrompt?.trim();
@@ -573,13 +626,16 @@ export function buildSystemPromptWithAssets(
     basePrompt = basePrompt.replace(/\$\{knowledge:aglitDevHint\}/g, aglitDevHintContent);
   }
 
-  // Substitute ${knowledge:readOnlyToolsAndActions} macro - lists tools requiring approval
-  if (basePrompt && basePrompt.includes('${knowledge:readOnlyToolsAndActions}')) {
-    const readOnlyToolsContent = formatToolsRequiringApprovalForSystemPrompt();
-    basePrompt = basePrompt.replace(
-      /\$\{knowledge:readOnlyToolsAndActions\}/g,
-      readOnlyToolsContent
-    );
+  // Substitute ${knowledge:getP1ReadOnlyTools} macro - lists read-only p1 tools/actions that auto-execute
+  if (basePrompt && basePrompt.includes('${knowledge:getP1ReadOnlyTools}')) {
+    const readOnlyToolsContent = formatReadOnlyToolsAndActionsForSystemPrompt();
+    basePrompt = basePrompt.replace(/\$\{knowledge:getP1ReadOnlyTools\}/g, readOnlyToolsContent);
+  }
+
+  // Substitute ${knowledge:similarSessions} macro - shows relevant prior conversations
+  if (basePrompt && basePrompt.includes('${knowledge:similarSessions}')) {
+    const similarSessionsContent = formatSimilarSessionsForSystemPrompt(similarSessions) || '';
+    basePrompt = basePrompt.replace(/\$\{knowledge:similarSessions\}/g, similarSessionsContent);
   }
 
   // Finalize tool is always available for all agents
@@ -593,14 +649,20 @@ export function buildSystemPromptWithAssets(
     ? 'Use only Aglit MCP tools; be concise; ask only when blocked.'
     : 'Use ONLY Aglit MCP tools (never built-in tools). Be concise. Ask only when blocked.';
   const toolReasonGuidance = isRootAgent
-    ? 'For tools requiring approval: x_aglit_tool_reason (short phrase), x_aglit_ai_approval_request (natural ask), x_aglit_ai_post_approval_message (spoken after approval). Skip approval messages when autopilot active.'
-    : `CRITICAL: For tools requiring approval, include:
-- x_aglit_tool_reason: Short phrase (e.g., "Opening browser")
-- x_aglit_ai_approval_request: Natural request (e.g., "I'd like to open Chrome. Is that okay?")
-- x_aglit_ai_post_approval_message: Message spoken after approval (e.g., "Thanks! Opening Chrome now.")
-Vary phrasing naturally. Skip approval messages when x_aglit_ai_autopilot is true in tool response.`;
+    ? 'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase), x_aglit_ai_approval_request ("I need to <action/tool> to do this. Are you okay with this?"). Also include x_aglit_ai_post_approval_message for tools requiring approval.'
+    : `CRITICAL: On EVERY tool call, include these framework parameters:
+- x_aglit_ai_tool_reason: Short phrase — specific about WHAT and WHERE.
+  ✅ "Searching Google Flights for Tokyo prices" / "Opening Spotify to queue Drake"
+  ❌ "Running a command" / "Using browser" / "Searching" (too vague)
+- x_aglit_ai_approval_request: A short, natural spoken question in the format: "I need to <action/tool> to do this. Are you okay with this?"
+  ✅ "I need to run git status to do this. Are you okay with this?"
+  ✅ "I need to open Google Flights to do this. Are you okay with this?"
+  ✅ "I need to search Spotify for that playlist to do this. Are you okay with this?"
+  ❌ "I'd like to execute a browser navigation action. Is that okay?" (too verbose/formal)
+- x_aglit_ai_post_approval_message: Brief confirmation for tools requiring approval (e.g., "On it!", "Pulling that up now.")
+Skip approval messages when x_aglit_ai_autopilot is true in tool response.`;
   const chatTitleGuidance =
-    'CHAT TITLE: ALWAYS include x_aglit_ai_set_chat_title in your FIRST tool call of the session. Set it to a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Update it on any later tool call if the conversation topic shifts or the user gives follow-ups that change the focus. This is a framework parameter—it works with any tool.';
+    'CHAT TITLE: On your FIRST tool call of the session, use p1_system set_chat_title to set a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Call it again if the conversation topic shifts. Alternatively you can include x_aglit_ai_set_chat_title as a framework parameter on any tool call.';
   const appToolDiscoveryGuidance = isRootAgent
     ? 'App tools appear only when the app is installed.'
     : 'App tools appear only when installed.';
@@ -611,8 +673,8 @@ Vary phrasing naturally. Skip approval messages when x_aglit_ai_autopilot is tru
         ? 'AUTOPILOT: Off. Use p1_system request_user_input for approvals and choices.'
         : null;
   const sessionCompletionGuidance = isRootAgent
-    ? 'When done, call p1_system respond_to_user (alias finalize) and ensure todos are complete.'
-    : 'Call p1_system respond_to_user (alias finalize) when done. Include finalMessage. Resolve todos first.';
+    ? 'When done, call p1_system respond_to_user and ensure todos are complete.'
+    : 'Call p1_system respond_to_user when done. Include finalMessage. Resolve todos first.';
   const todoPlanningGuidance = isRootAgent
     ? 'TODO PLANNING: ALWAYS create a todo list via p1_todo for any user request beyond simple chit-chat. Break the work into clear steps and keep todos updated as you progress. When you receive x_aglit_user_msg follow-ups during tool execution, add them as new todos immediately so nothing is lost. Mark todos complete as you finish them; resolve all before finalizing.'
     : 'After acknowledging the user request, if it is complex or multi-step, add a todo list via p1_todo and keep it updated until completion. When you receive x_aglit_user_msg follow-ups, add them as new todos. Do not add todos for simple chit-chat or single-step asks.';
@@ -678,15 +740,15 @@ Vary phrasing naturally. Skip approval messages when x_aglit_ai_autopilot is tru
   parts.push(sessionCompletionGuidance);
   parts.push(todoPlanningGuidance);
 
-  // If evaluation is enabled, add the finalize tool description to the system prompt
+  // If evaluation is enabled, add the respond_to_user tool description to the system prompt
   if (hasEvaluationEnabled) {
     const baseFinalize = isRootAgent
       ? FINALIZE_MESSAGE_DESCRIPTION_COMPACT
       : FINALIZE_MESSAGE_DESCRIPTION;
-    const finalizeDescription = memoryEnabled
-      ? `${baseFinalize}\n- Because this agent's memory is enabled, p1_system respond_to_user (alias finalize) will fail unless you include the \`memories\` rewrite (<=5KB).`
+    const respondToUserDescription = memoryEnabled
+      ? `${baseFinalize}\n- Because this agent's memory is enabled, p1_system respond_to_user will fail unless you include the \`memories\` rewrite (<=5KB).`
       : baseFinalize;
-    parts.push(`Evaluation Tool Instructions:\n${finalizeDescription}`);
+    parts.push(`Evaluation Tool Instructions:\n${respondToUserDescription}`);
   }
 
   // Memory guidelines are always included when the agent allows memory rewrites

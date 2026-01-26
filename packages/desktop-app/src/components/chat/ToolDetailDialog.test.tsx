@@ -55,8 +55,8 @@ const renderDialog = async (element: ReactElement) => {
 };
 
 describe('ToolDetailDialog', () => {
-  it('renders display name and tool reason', async () => {
-    // Header should show tool name and reason text.
+  it('renders display name in the header', async () => {
+    // Header should show tool name.
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog
         execution={
@@ -68,13 +68,10 @@ describe('ToolDetailDialog', () => {
           } as any
         }
         onClose={jest.fn()}
-        toolReason="UI: waiting"
       />
     );
 
     expect(host.textContent).toContain('Wait');
-    // Tool reason is optional and may be suppressed in the dialog.
-
     await cleanup();
   });
 

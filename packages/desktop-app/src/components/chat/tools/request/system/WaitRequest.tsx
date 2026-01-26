@@ -7,7 +7,7 @@ import { ToolRequestProps } from '../../shared';
 /** Request preview for p1_system_wait - shows the wait duration */
 export const WaitRequest = memo(({ args }: ToolRequestProps) => {
   const seconds = (args.seconds as number) || 5;
-  const reason = args.x_aglit_tool_reason as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
 
   return (
     <div className="space-y-1.5">

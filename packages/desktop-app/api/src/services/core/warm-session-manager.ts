@@ -12,6 +12,7 @@ import {
 import { resolveSharedCliPaths } from './container-paths';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
 import { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
+import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { SessionManager } from './session-manager';
 type FsDirent = import('fs').Dirent;
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -1144,7 +1145,7 @@ export class WarmSessionManager {
       finalizedConfig.agentVersion = record.agentVersion ?? null;
     }
 
-    await fs.writeFile(sessionConfigPath, JSON.stringify(finalizedConfig, null, 2), 'utf-8');
+    await writeSessionConfigFile(sessionConfigPath, finalizedConfig);
   }
 
   private async writeWarmSessionConfig(
@@ -1238,6 +1239,6 @@ export class WarmSessionManager {
       config.context = existing.context ?? null;
     }
 
-    await fs.writeFile(sessionConfigPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(sessionConfigPath, config);
   }
 }

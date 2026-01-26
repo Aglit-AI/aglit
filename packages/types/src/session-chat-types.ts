@@ -175,6 +175,8 @@ export interface SessionPausedAction extends AttachmentIdentity {
     instructions?: string; // Instructions on how to grant the permission
   };
   message?: string; // Optional human readable description surfaced to the UI
+  approvalRequest?: string; // LLM-generated natural approval request (e.g., "Let me open Chrome — sound good?")
+  postApprovalMessage?: string; // LLM-generated message spoken after approval (e.g., "On it!")
 }
 
 /**
@@ -311,7 +313,7 @@ export interface SessionConversation {
   /** @deprecated Use sessionContext instead */
   metadata?: SessionContext;
   liveStreamSnapshots?: Record<string, LiveStream>;
-  /** Follow-up suggestions from p1_system respond_to_user (alias finalize) */
+  /** Follow-up suggestions from p1_system respond_to_user */
   followUpSuggestions?: string[];
   /** Agent-reported bugs captured during session finalization */
   bugs?: SessionBugReport[];
@@ -347,7 +349,7 @@ export interface SessionMessage {
   /**
    * Message type for rendering:
    * - 'thought': LLM direct output (shown with gradient effect while streaming)
-   * - 'message': Final answer from p1_system respond_to_user (alias finalize) (white text, no animation)
+   * - 'message': Final answer from p1_system respond_to_user (white text, no animation)
    * If not specified, defaults to 'thought' for assistant messages
    */
   messageType?: 'thought' | 'message';
@@ -606,11 +608,11 @@ export interface ConversationLogEntry {
 }
 
 /**
- * Arguments for the p1_system respond_to_user/finalize action.
+ * Arguments for the p1_system respond_to_user action.
  * Used when extracting results from completed sessions.
  */
 export interface SystemFinalizeArguments {
-  action: 'finalize' | 'respond_to_user';
+  action: 'respond_to_user';
   finalMessage: string;
   summary: string;
   feedback: string;
@@ -618,7 +620,7 @@ export interface SystemFinalizeArguments {
   followUpSuggestions: string[];
   bugs: SessionBugReport[];
   memories?: string;
-  x_aglit_tool_reason?: string;
+  x_aglit_ai_tool_reason?: string;
 }
 
 /**

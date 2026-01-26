@@ -33,7 +33,7 @@ describe('AddTodosRequest', () => {
       <AddTodosRequest
         args={{
           items: ['Ship build', 'Verify tests'],
-          x_aglit_tool_reason: 'UI: Add tasks',
+          x_aglit_ai_tool_reason: 'UI: Add tasks',
         }}
       />
     );

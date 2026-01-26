@@ -25,7 +25,12 @@ import {
 } from '@aglit-ai/types';
 import path from 'path';
 import { PathManager } from '../../utils/path-manager';
-import { readSessionConfig, updateSessionProfiles, updateSessionTitle } from '../chat/chat-history-service';
+import {
+  readSessionConfig,
+  updateSessionProfiles,
+  updateSessionTitle,
+} from '../chat/chat-history-service';
+import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import {
   clearUserCancelledFlag,
@@ -2589,7 +2594,7 @@ export class AgentManagementService {
       // Use the tool's stable ID (the id field) to check agent access
       const stableId = tool.id;
 
-      // Check if tool is in agent's static configuration (bypass for root-agent and finalize tool)
+      // Check if tool is in agent's static configuration (bypass for root-agent and respond_to_user tool)
       const hasStaticAccess =
         agenttoolIds.includes(stableId as ToolId) ||
         agentId === ROOT_AGENT_ID ||
@@ -2633,10 +2638,10 @@ export class AgentManagementService {
           id: req.body.id || null,
           error: {
             code: -32602,
-            message: `x_aglit_tool_reason is required when running tools for this agent${hint}`,
+            message: `x_aglit_ai_tool_reason is required when running tools for this agent${hint}`,
             data: {
               instructions:
-                'Include a short justification in `x_aglit_tool_reason` every time you call a tool (for example: "grabbing current page HTML", "clicking submit button").',
+                'Include a short justification in `x_aglit_ai_tool_reason` every time you call a tool (for example: "grabbing current page HTML", "clicking submit button").',
             },
           },
         };
@@ -2644,7 +2649,7 @@ export class AgentManagementService {
         return;
       }
       if (normalizedToolReason) {
-        args.x_aglit_tool_reason = normalizedToolReason;
+        args.x_aglit_ai_tool_reason = normalizedToolReason;
       }
 
       // Check if desktop approval flow is enabled (opt-in, defaults to false for SDK/API)
@@ -2782,13 +2787,19 @@ export class AgentManagementService {
           status: 'pending',
           message: normalizedToolReason ?? undefined,
           approvalRequest:
-            typeof args.x_aglit_ai_approval_request === 'string'
+            (typeof args.x_aglit_ai_approval_request === 'string'
               ? args.x_aglit_ai_approval_request.trim() || undefined
-              : undefined,
+              : undefined) ??
+            (typeof args.x_aglit_approval_request === 'string'
+              ? args.x_aglit_approval_request.trim() || undefined
+              : undefined),
           postApprovalMessage:
-            typeof args.x_aglit_ai_post_approval_message === 'string'
+            (typeof args.x_aglit_ai_post_approval_message === 'string'
               ? args.x_aglit_ai_post_approval_message.trim() || undefined
-              : undefined,
+              : undefined) ??
+            (typeof args.x_aglit_post_approval_message === 'string'
+              ? args.x_aglit_post_approval_message.trim() || undefined
+              : undefined),
           ...streamIdentityHints,
         };
 
@@ -3696,7 +3707,7 @@ export class AgentManagementService {
         updatedAt: timestamp,
       };
 
-      await fs.promises.writeFile(configPath, JSON.stringify(nextConfig, null, 2), 'utf-8');
+      await writeSessionConfigFile(configPath, nextConfig);
     } catch (error) {
       console.warn(
         '⚠️ [AgentManagementService] Failed to persist session-config.json for on-demand session:',
@@ -4041,7 +4052,7 @@ export class AgentManagementService {
     }
 
     const instruction =
-      'When calling any tool, include `x_aglit_tool_reason` with a brief justification (e.g., "checking current page state", "clicking submit button").';
+      'When calling any tool, include `x_aglit_ai_tool_reason` with a brief justification (e.g., "checking current page state", "clicking submit button").';
 
     if (typeof agent.systemPrompt === 'string' && agent.systemPrompt.includes('reason')) {
       return agent;
@@ -4531,7 +4542,7 @@ export class AgentManagementService {
    * @param agentId - Agent identifier
    * @param agentName - Agent display name
    * @param sessionId - Session identifier
-   * @param finalMessage - The final message from respond_to_user (alias finalize) tool (notification body)
+   * @param finalMessage - The final message from respond_to_user tool (notification body)
    * @param initialUserMessage - The first user message in the session (for notification title)
    * @param followUpSuggestions - Optional array of follow-up suggestions from finalize
    * @param imageUrl - Optional URL to an image to display in the notification (visual proof)
@@ -5752,8 +5763,8 @@ export class AgentManagementService {
     }
 
     const resumeMessage =
-      `The previous run ended before calling p1_system respond_to_user (alias finalize)${reason ? ` (${reason})` : ''}. ` +
-      'Please resume from your last state, complete the pending work, and call p1_system respond_to_user (alias finalize) when finished or blocked.';
+      `The previous run ended before calling p1_system respond_to_user${reason ? ` (${reason})` : ''}. ` +
+      'Please resume from your last state, complete the pending work, and call p1_system respond_to_user when finished or blocked.';
 
     const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length > 0) {
@@ -5896,7 +5907,7 @@ export class AgentManagementService {
       return null;
     }
     const candidateKeys = [
-      'x_aglit_tool_reason',
+      'x_aglit_ai_tool_reason',
       'justification',
       'description',
       'note',

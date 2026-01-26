@@ -40,7 +40,7 @@ const TagList = ({ items }: { items: string[] }) => {
 export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
-  const reason = args.x_aglit_tool_reason as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   const eventTitle = (args.eventTitle || args.title) as string | undefined;
   const dateRange = formatDateRange(
     args.startDate as string,
@@ -100,7 +100,7 @@ CalendarRequest.displayName = 'CalendarRequest';
 export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
-  const reason = args.x_aglit_tool_reason as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   const title = args.title as string | undefined;
   const query = args.query as string | undefined;
   const dueDate = args.dueDate as string | undefined;
@@ -173,7 +173,7 @@ RemindersRequest.displayName = 'RemindersRequest';
 export const NotesRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
-  const reason = args.x_aglit_tool_reason as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   const folder = args.folder as string | undefined;
   const title = args.title as string | undefined;
   const content = args.content as string | undefined;
@@ -229,7 +229,7 @@ NotesRequest.displayName = 'NotesRequest';
 export const MailRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
-  const reason = args.x_aglit_tool_reason as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   const to = formatList(args.to as string[] | string | undefined);
   const cc = formatList(args.cc as string[] | string | undefined);
   const bcc = formatList(args.bcc as string[] | string | undefined);
@@ -290,7 +290,7 @@ MailRequest.displayName = 'MailRequest';
 export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
-  const reason = args.x_aglit_tool_reason as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   const searchQuery = args.searchQuery as string | undefined;
   const firstName = args.firstName as string | undefined;
   const lastName = args.lastName as string | undefined;
@@ -350,7 +350,7 @@ ContactsRequest.displayName = 'ContactsRequest';
 export const PhotosRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const action = args.action as string;
-  const reason = args.x_aglit_tool_reason as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   const limit =
     typeof args.limit === 'number' && Number.isFinite(args.limit) ? `${args.limit}` : undefined;
   const exportPath = args.exportPath as string | undefined;

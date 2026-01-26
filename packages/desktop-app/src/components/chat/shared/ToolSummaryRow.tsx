@@ -28,7 +28,7 @@ export interface ToolSummaryItem {
 }
 
 /** Tools that should be filtered out from the tool summary display */
-const FILTERED_TOOL_PATTERNS = [/^p1_browser_launch$/i, /^p1_system_finalize_message$/i];
+const FILTERED_TOOL_PATTERNS = [/^p1_browser_launch$/i];
 
 /**
  * Check if a tool should be shown in the tool summary

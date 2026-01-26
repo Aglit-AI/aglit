@@ -27,7 +27,7 @@ export type CreateChatInput = {
   enableAgentMode?: boolean;
   attachments?: CreateChatAttachment[];
   sessionId?: string;
-  x_aglit_tool_reason?: string;
+  x_aglit_ai_tool_reason?: string;
   /**
    * Deprecated (HTTP transport removed). Retained for backward compatibility.
    */
@@ -57,7 +57,7 @@ export async function createChat(params: CreateChatInput): Promise<{
           context: params.context,
           enable_agent_mode: params.enableAgentMode ?? false,
           attachments: params.attachments,
-          x_aglit_tool_reason: params.x_aglit_tool_reason ?? 'SDK: createChat',
+          x_aglit_ai_tool_reason: params.x_aglit_ai_tool_reason ?? 'SDK: createChat',
         },
       },
       context: { sessionId: sessionIdForLogs, agentId: params.executorAgentId },

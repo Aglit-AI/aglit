@@ -350,10 +350,7 @@ class SSESubscriptionManager {
    * This creates a persistent override that ignores stale "active" SSE events.
    * The override clears only when backend confirms stop/end via SSE (or page refresh).
    */
-  markSessionStoppedLocally(
-    sessionId: string,
-    options?: { suppressEnded?: boolean }
-  ): void {
+  markSessionStoppedLocally(sessionId: string, options?: { suppressEnded?: boolean }): void {
     debugLog(`🛑 [SSEManager] Local stop requested for session: ${sessionId}`);
 
     const session = this.sessions.get(sessionId);
@@ -869,7 +866,10 @@ class SSESubscriptionManager {
     for (const sessionId of previousSessions.keys()) {
       if (!currentSessionIds.has(sessionId)) {
         const previousSession = previousSessions.get(sessionId);
-        if (previousSession?.status === 'stopped') {
+        // Preserve recently active or stopped sessions during SSE reconnection gaps.
+        // Without this, sessions disappear from the UI when the global SSE stream
+        // errors and the reconnection snapshot doesn't yet include them.
+        if (previousSession?.status === 'active' || previousSession?.status === 'stopped') {
           const lastActivity = previousSession.lastActivity ?? now;
           if (now - lastActivity < STOPPED_SESSION_TTL_MS) {
             this.sessions.set(sessionId, previousSession);

@@ -333,7 +333,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       const result = await executeTool({
         toolName: 'p1_memory',
         args: { action: 'get_learning_proposals' },
-        x_aglit_tool_reason: 'UI: Fetch learning proposals',
+        x_aglit_ai_tool_reason: 'UI: Fetch learning proposals',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load learning proposals');

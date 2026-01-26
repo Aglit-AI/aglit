@@ -102,7 +102,7 @@ export function useChatTitleRename({
             title: trimmedTitle,
           },
           agentId: agentId ?? undefined,
-          x_aglit_tool_reason: 'UI: Rename chat session',
+          x_aglit_ai_tool_reason: 'UI: Rename chat session',
         });
         if (!result.success) {
           throw new Error(result.error || 'Failed to rename chat');

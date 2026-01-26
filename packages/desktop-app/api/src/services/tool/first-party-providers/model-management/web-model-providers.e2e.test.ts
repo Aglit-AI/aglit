@@ -51,9 +51,9 @@ const startMcpServer = async (
               properties: {
                 action: { type: 'string' },
                 seconds: { type: 'number' },
-                x_aglit_tool_reason: { type: 'string' },
+                x_aglit_ai_tool_reason: { type: 'string' },
               },
-              required: ['action', 'x_aglit_tool_reason'],
+              required: ['action', 'x_aglit_ai_tool_reason'],
             },
           },
         ],
@@ -124,9 +124,9 @@ const startToolProxyMcpServer = async (params: {
               properties: {
                 action: { type: 'string' },
                 seconds: { type: 'number' },
-                x_aglit_tool_reason: { type: 'string' },
+                x_aglit_ai_tool_reason: { type: 'string' },
               },
-              required: ['action', 'x_aglit_tool_reason'],
+              required: ['action', 'x_aglit_ai_tool_reason'],
             },
           },
           {
@@ -141,9 +141,9 @@ const startToolProxyMcpServer = async (params: {
                 browserType: { type: 'string' },
                 url: { type: 'string' },
                 browserProfileId: { type: 'string' },
-                x_aglit_tool_reason: { type: 'string' },
+                x_aglit_ai_tool_reason: { type: 'string' },
               },
-              required: ['action', 'x_aglit_tool_reason'],
+              required: ['action', 'x_aglit_ai_tool_reason'],
             },
           },
         ],
@@ -409,7 +409,7 @@ describe('Web Model Providers SPI', () => {
             arguments: {
               action: 'wait',
               seconds: 1,
-              x_aglit_tool_reason: 'Web SPI test tool call',
+              x_aglit_ai_tool_reason: 'Web SPI test tool call',
             },
           },
         ],
@@ -510,7 +510,7 @@ describe('Web Model Providers SPI', () => {
               arguments: {
                 action: 'wait',
                 seconds: 1,
-                x_aglit_tool_reason: 'Web SPI test tool call',
+                x_aglit_ai_tool_reason: 'Web SPI test tool call',
               },
             },
           ],
@@ -584,7 +584,7 @@ describe('Web Model Providers SPI', () => {
         [
           'Respond only with JSON.',
           'First call tool p1_system with action "wait" and seconds:1.',
-          'Include x_aglit_tool_reason with a short phrase.',
+          'Include x_aglit_ai_tool_reason with a short phrase.',
           'Then respond with {"final":"Web model SPI test complete."}.',
         ].join(' ');
       const browserProfileId = process.env.WEB_MODEL_BROWSER_PROFILE_ID;
@@ -670,7 +670,7 @@ describe('Web Model Providers SPI', () => {
           'Use one tool_calls array with two entries:',
           '1) p1_browser navigate to https://news.google.com',
           `2) p1_browser execute_javascript with code: ${headlineScript}`,
-          'Include x_aglit_tool_reason in each tool call.',
+          'Include x_aglit_ai_tool_reason in each tool call.',
           'Then respond with {"final":"Top news of today: <3 bullet points>"} using the tool result.',
         ].join(' ');
       const expectedFinalText = 'Top news of today:';

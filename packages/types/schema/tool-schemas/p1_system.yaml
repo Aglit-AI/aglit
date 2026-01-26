@@ -1,7 +1,6 @@
 # =============================================================================
 # System Tool - Core (Consolidated)
 # =============================================================================
-# p1_system_finalize_message - REMOVED (use p1_system with action: respond_to_user or finalize)
 # p1_system_speak - REMOVED (use p1_avatar with action: speak)
 # p1_system_wait - REMOVED (use p1_system with action: wait)
 # p1_system_view_live_streams - REMOVED (use p1_system_desktop_session with action: windows)
@@ -15,8 +14,8 @@ p1_system:
   x_aglit_ai_autoexecute:
     - wait
     - wait_for_message
-    - finalize
     - respond_to_user
+    - set_chat_title
     - execute_app_js
     - view_app_logs
     - emulate_voice_input
@@ -54,7 +53,7 @@ p1_system:
         properties:
           action:
             type: string
-            enum: [finalize, respond_to_user]
+            const: respond_to_user
             description: "Respond to the user and keep the session open for follow-ups."
           finalMessage:
             type: string
@@ -129,6 +128,18 @@ p1_system:
           suggestedIntroductionPhrase:
             type: string
             description: "A personalized introduction phrase for the."
+      # Set chat title action
+      - type: object
+        additionalProperties: false
+        required: [ action, title ]
+        properties:
+          action:
+            type: string
+            const: set_chat_title
+            description: "Set the chat session title."
+          title:
+            type: string
+            description: "Short descriptive title for the chat session."
       - type: object
         additionalProperties: false
         required: [ action, toolExecutionId ]
@@ -482,7 +493,7 @@ p1_system:
         properties:
           action:
             type: string
-            enum: [finalize, respond_to_user]
+            const: respond_to_user
             description: Action to perform.
           success:
             type: boolean
@@ -490,6 +501,20 @@ p1_system:
           sessionId:
             type: string
             description: Session ID.
+        required: [ action, success ]
+        additionalProperties: false
+      - type: object
+        properties:
+          action:
+            type: string
+            const: set_chat_title
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          title:
+            type: string
+            description: The applied title.
         required: [ action, success ]
         additionalProperties: false
       - type: object

@@ -14,10 +14,15 @@ p1_desktop:
     - list
     - view
     - screenshot
+    - update_bounds
     - get_menu
+    - select_menu
     - get_displays
-    - get_cursor_position
+    - start_recording
+    - stop_recording
+    - restart_capture_helper
     - accessibility
+    - get_cursor_position
   inputSchema:
     type: object
     properties:

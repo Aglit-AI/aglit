@@ -4,10 +4,7 @@
 
 p1_camera:
   displayName: Camera
-  description: "Create, update, delete, or list camera."
-  x_aglit_ai_autoexecute:
-    - list
-    - get
+  description: "Create, update, delete, or list camera streams and devices."
   inputSchema:
     type: object
     properties:
@@ -18,8 +15,8 @@ p1_camera:
       source:
         type: string
         enum: [ desktop, remote ]
-        default: desktop
-        description: "Camera source to use:."
+        default: remote
+        description: "Camera source to use (remote uses the active client browser; desktop uses native macOS capture)."
       streamId:
         type: string
         description: "Stream ID for get/update/delete."
@@ -45,7 +42,7 @@ p1_camera:
       facingMode:
         type: string
         enum: [ user, environment ]
-        description: "Preferred camera facing mode."
+        description: "Preferred camera facing mode (remote source only)."
       includeDevices:
         type: boolean
         description: "Whether list action should include available."

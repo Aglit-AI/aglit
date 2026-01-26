@@ -190,7 +190,7 @@ async function executeToolAPI<T extends TypedToolId>(
           name: toolName,
           arguments: {
             ...args,
-            x_aglit_tool_reason: options?.reason || `E2E Test: ${toolName}`,
+            x_aglit_ai_tool_reason: options?.reason || `E2E Test: ${toolName}`,
           },
         },
         _meta: {

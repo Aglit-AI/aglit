@@ -359,7 +359,7 @@ export function ToolDocumentationDialog({
         const response = await executeTool({
           toolName: 'p1_tool',
           args: { action: 'list' },
-          x_aglit_tool_reason: 'UI: Load tool catalog for docs',
+          x_aglit_ai_tool_reason: 'UI: Load tool catalog for docs',
         });
         const rawTools = response.data?.tools ?? [];
         const builtinTools: ToolListItem[] = (rawTools as any[]).map(tool => ({

@@ -723,6 +723,18 @@ export class PathManager {
       if (!workspaceRoot) {
         throw new Error('Cannot find workspace root for dev camera-capture-helper');
       }
+      const distPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'camera-capture-helper'
+      );
+      if (fs.existsSync(distPath)) {
+        return distPath;
+      }
       return path.join(
         workspaceRoot,
         'packages',

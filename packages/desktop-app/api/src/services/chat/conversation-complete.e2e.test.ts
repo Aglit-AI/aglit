@@ -2,7 +2,7 @@ import fetch from 'node-fetch';
 import { executeTool } from '@aglit-ai/sdk';
 
 /**
- * Simple API test to check if conversation ends with p1_system finalize action
+ * Simple API test to check if conversation ends with p1_system respond_to_user action
  */
 
 const BASE_URL = 'http://localhost:8081';
@@ -96,7 +96,7 @@ class ConversationCompleteTest {
             name: tool.toolName,
             arguments: {
               ...(tool.arguments || {}),
-              x_aglit_tool_reason: toolReason,
+              x_aglit_ai_tool_reason: toolReason,
             },
           },
           _meta: {
@@ -118,25 +118,27 @@ class ConversationCompleteTest {
     for (const message of chat.messages) {
       if (message.toolExecutions) {
         const hasConversationComplete = message.toolExecutions.some(
-          te => te.toolName === 'p1_system' && te.arguments?.action === 'finalize'
+          te => te.toolName === 'p1_system' && te.arguments?.action === 'respond_to_user'
         );
         if (hasConversationComplete) {
-          console.log('✅ Found p1_system finalize action');
+          console.log('✅ Found p1_system respond_to_user action');
           return true;
         }
       }
     }
-    console.log('❌ No p1_system finalize action found');
+    console.log('❌ No p1_system respond_to_user action found');
     return false;
   }
 
   async run(): Promise<boolean> {
-    console.log('🚀 Testing p1_system finalize action');
+    console.log('🚀 Testing p1_system respond_to_user action');
 
     try {
       // Create chat and send message
       await this.createChat();
-      await this.sendMessage('Please complete this conversation using p1_system action "finalize"');
+      await this.sendMessage(
+        'Please complete this conversation using p1_system action "respond_to_user"'
+      );
 
       // Wait and monitor for tools
       for (let i = 0; i < 10; i++) {

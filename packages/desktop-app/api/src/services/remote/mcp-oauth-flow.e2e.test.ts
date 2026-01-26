@@ -405,7 +405,7 @@ describe('MCP OAuth Flow E2E Test', () => {
           name: 'p1_tool',
           arguments: {
             action: 'list',
-            x_aglit_tool_reason: 'MCP OAuth test: list tools',
+            x_aglit_ai_tool_reason: 'MCP OAuth test: list tools',
           },
         },
       };

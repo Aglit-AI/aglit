@@ -47,7 +47,9 @@ export class WaitTool extends BaseTool {
     }
 
     const reason =
-      typeof args.x_aglit_tool_reason === 'string' ? args.x_aglit_tool_reason.trim() : undefined;
+      typeof args.x_aglit_ai_tool_reason === 'string'
+        ? args.x_aglit_ai_tool_reason.trim()
+        : undefined;
 
     const startTime = Date.now();
 

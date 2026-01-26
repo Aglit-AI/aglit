@@ -241,8 +241,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [canQueueCurrentMessage, todo]);
 
   // Check if we have a valid session (not a placeholder/fallback ID)
-  const hasActiveSession =
-    activeSessionEntry?.status === 'active' || activeSessionEntry?.isStreaming;
+  const hasActiveSession = Boolean(activeSessionEntry?.isStreaming);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {

@@ -16,7 +16,7 @@ async function main() {
         arguments: {
           action: 'open',
           appId: 'com.github.Electron',
-          x_aglit_tool_reason: 'Test: open Electron app',
+          x_aglit_ai_tool_reason: 'Test: open Electron app',
         },
       },
       _meta: { sessionId: 'test-simple' },

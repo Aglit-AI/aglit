@@ -8,7 +8,7 @@ import { ToolRequestProps } from '../../shared';
 export const ViewTodosRequest = memo(({ args }: ToolRequestProps) => {
   const statusFilter = args.statusFilter;
   const includeProofs = args.includeProofs;
-  const reason = args.x_aglit_tool_reason;
+  const reason = args.x_aglit_ai_tool_reason;
 
   return (
     <div className="space-y-1.5">

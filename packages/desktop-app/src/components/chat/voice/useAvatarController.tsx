@@ -520,8 +520,8 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
             toolName,
             arguments: detail.data?.arguments,
             displayName: detail.data?.displayName,
-            x_aglit_tool_reason:
-              detail.data?.arguments?.x_aglit_tool_reason || detail.data?.x_aglit_tool_reason,
+            x_aglit_ai_tool_reason:
+              detail.data?.arguments?.x_aglit_ai_tool_reason || detail.data?.x_aglit_ai_tool_reason,
           });
           const category = getComputerToolCategory(toolName);
           if (category && !toolExecutionState.isActive) {
@@ -535,10 +535,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           let reason: string | undefined;
           if (toolName === 'p1_system') {
             const systemArgs = args as Partial<P1SystemInput>;
-            if (
-              (systemArgs.action === 'finalize' || systemArgs.action === 'respond_to_user') &&
-              'finalMessage' in systemArgs
-            ) {
+            if (systemArgs.action === 'respond_to_user' && 'finalMessage' in systemArgs) {
               reason = systemArgs.finalMessage;
             }
           } else if (toolName === 'p1_avatar') {
@@ -549,7 +546,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           }
           // Fall back to tool_reason for other tools
           if (!reason) {
-            reason = args.x_aglit_tool_reason || detail.data?.x_aglit_tool_reason;
+            reason = args.x_aglit_ai_tool_reason || detail.data?.x_aglit_ai_tool_reason;
           }
 
           // Generate a natural-sounding default reason if none provided
@@ -571,7 +568,17 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
                 reason = 'Opening the browser...';
               }
             } else if (toolName.includes('terminal') || toolName.includes('shell')) {
-              reason = 'Running a command...';
+              const rawCommand = typeof args.command === 'string' ? args.command.trim() : '';
+              const rawText = typeof args.text === 'string' ? args.text.trim() : '';
+              const command = rawCommand || rawText;
+              if (command) {
+                const firstLine = command.split('\n')[0]?.trim();
+                const clipped =
+                  firstLine && firstLine.length > 80 ? `${firstLine.slice(0, 77)}...` : firstLine;
+                reason = clipped ? `Run ${clipped}...` : 'Running a command...';
+              } else {
+                reason = 'Running a command...';
+              }
             } else if (toolName.includes('file') || toolName.includes('write')) {
               reason = 'Working on that file...';
             } else if (toolName.includes('desktop') || toolName.includes('app')) {

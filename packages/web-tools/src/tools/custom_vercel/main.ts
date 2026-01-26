@@ -159,8 +159,8 @@ const deployToVercel = async (input: NormalizedInput): Promise<DeployResult> => 
     throw new Error('Failed to open terminal for deploy.');
   }
 
-  // Build the deploy command
-  const parts = ['vercel'];
+  // Build the deploy command (npx ensures CLI is available without global install)
+  const parts = ['npx', 'vercel'];
   if (input.prod) {
     parts.push('--prod');
   }

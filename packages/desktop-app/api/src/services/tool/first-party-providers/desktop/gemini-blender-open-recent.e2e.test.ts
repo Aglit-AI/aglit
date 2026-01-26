@@ -70,7 +70,7 @@ const OPEN_RECENT_INSTRUCTIONS = [
   '3. Use p1_desktop (action=click) with those coordinates and the exact `windowId` from the p1_desktop view response.',
   '4. Run p1_desktop (action=view) again to capture the recents menu and pick the top entry using the JSON pointed to by `vision.indexPath`. Never call p1_file with action image_analyze.',
   '5. Use p1_desktop (action=click) on that recent file entry (again referencing the correct windowId).',
-  '6. Finish by calling p1_system with action finalize summarizing which recent file was opened and whether the workflow succeeded.',
+  '6. Finish by calling p1_system with action respond_to_user summarizing which recent file was opened and whether the workflow succeeded.',
   'Narrate each action briefly, continue even if a tool fails, but never introduce extra provider/tool calls.',
 ].join('\n');
 
@@ -139,7 +139,7 @@ async function ensureTestAgent(): Promise<boolean> {
       'Even if a tool fails (e.g., Blender is closed or permissions are missing) you must continue to the next step,',
       'describe what happened, and never skip or reorder the requested tooling sequence.',
       'When a user asks to open Blender, you MUST use p1_desktop (action=open), p1_desktop (action=view),',
-      'p1_desktop (action=click), p1_desktop (action=view), p1_desktop (action=click), and finally p1_system (action=finalize)—exactly in that order.',
+      'p1_desktop (action=click), p1_desktop (action=view), p1_desktop (action=click), and finally p1_system (action=respond_to_user)—exactly in that order.',
       'Each p1_desktop view response includes `windows` with a pointer to the JSON index file. Use that JSON data (read it with terminal tools) to find menu entries, compute coordinates yourself, and always include the corresponding `windowId` in every p1_desktop click call. Do not call p1_file with action image_analyze.',
     ].join(' '),
     hidden: true,
@@ -184,7 +184,7 @@ async function executeToolAPI<T extends TypedToolId>(
           name: toolName,
           arguments: {
             ...args,
-            x_aglit_tool_reason: options?.reason || `E2E Test: ${toolName}`,
+            x_aglit_ai_tool_reason: options?.reason || `E2E Test: ${toolName}`,
           },
         },
         ...(runSessionId ? { _meta: { sessionId: runSessionId } } : {}),

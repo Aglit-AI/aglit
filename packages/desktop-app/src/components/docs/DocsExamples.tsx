@@ -407,7 +407,7 @@ export function DocsExamples({
         const response = await executeTool({
           toolName: 'p1_tool',
           args: { action: 'list' },
-          x_aglit_tool_reason: 'UI: Load tools for docs examples',
+          x_aglit_ai_tool_reason: 'UI: Load tools for docs examples',
         });
         const availableTools: ToolListEntry[] = response.data?.tools ?? [];
         const entries = toolIds

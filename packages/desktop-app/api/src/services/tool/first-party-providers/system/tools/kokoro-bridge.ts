@@ -689,6 +689,12 @@ declare global {
 }
 
 function getKokoroServer(): KokoroServer {
+  if (process.env.AGLIT_SEPARATE_API === '1') {
+    throw new Error(
+      '[KokoroBridge] TTS server cannot be started in the Electron process when AGLIT_SEPARATE_API=1. ' +
+        'TTS should be handled by the API server process.'
+    );
+  }
   if (!global.__kokoroServer) {
     global.__kokoroServer = new KokoroServer();
   }
@@ -2323,6 +2329,12 @@ export async function synthesizeToFile(
 }
 
 export function warmupKokoroEnvironment(): void {
+  if (process.env.AGLIT_SEPARATE_API === '1') {
+    console.log(
+      '🔊 [KokoroBridge] Skipping Kokoro warmup (AGLIT_SEPARATE_API=1, handled by API process)'
+    );
+    return;
+  }
   if (backgroundWarmupScheduled) {
     return;
   }

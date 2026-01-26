@@ -229,7 +229,7 @@ tools:
                   name: process.env.TOOL_ID || 'p1_system_todo',
                   arguments: {
                     message: 'Hello docs!',
-                    x_aglit_tool_reason: 'Docs demo invocation',
+                    x_aglit_ai_tool_reason: 'Docs demo invocation',
                   },
                 },
                 context: {
@@ -329,7 +329,7 @@ mcp-tools:
                     "name": "Docs Demo MCP",
                     "url": "https://mcp.example.com",
                     "description": "Demo MCP server",
-                    "x_aglit_tool_reason": "Docs demo MCP integration"
+                    "x_aglit_ai_tool_reason": "Docs demo MCP integration"
                   }
                 },
                 "context": {
@@ -519,7 +519,7 @@ shell-tools:
                   "arguments": {
                     "bucket": "example",
                     "days": 7,
-                    "x_aglit_tool_reason": "Docs demo shell run"
+                    "x_aglit_ai_tool_reason": "Docs demo shell run"
                   }
                 },
                 "context": {
@@ -570,7 +570,7 @@ shell-tools:
                   "arguments": {
                     "action": "navigate",
                     "url": "https://example.com",
-                    "x_aglit_tool_reason": "Opening example page"
+                    "x_aglit_ai_tool_reason": "Opening example page"
                   }
                 },
                 "context": {

@@ -10,6 +10,7 @@ import { formatFrontmostWindowSummary } from '../../../../core/window/window-rec
 import { buildWaitForMessageMacroContext } from '../../../../agent/system-macro-service';
 import { updateSessionPrewarmState } from '../../../../chat/chat-history-service';
 import { readSuggestedPhrases } from '../../../../agent/agent-suggested-phrases-storage';
+import { SystemSettingsService } from '../../../../system-settings-service';
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
 
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
@@ -76,7 +77,16 @@ export class WaitForMessageTool extends BaseTool {
     }
 
     const recommendedCustomTools = await this.getRecommendedTools(message);
-    const frontMostApps = await this.getFrontmostApps();
+    let frontMostApps: FrontmostAppInfo | null = null;
+    try {
+      const settingsService = container.resolve(SystemSettingsService);
+      const proactiveEnabled = await settingsService.isProactiveAgentModeEnabled();
+      if (proactiveEnabled) {
+        frontMostApps = await this.getFrontmostApps();
+      }
+    } catch {
+      frontMostApps = await this.getFrontmostApps();
+    }
     const macroContext = buildWaitForMessageMacroContext();
     const examplePhrases = agentId ? await this.getExamplePhrases(agentId) : [];
 

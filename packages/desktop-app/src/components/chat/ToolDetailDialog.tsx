@@ -26,8 +26,8 @@ interface ToolDetailDialogProps {
   pendingApproval?: SessionPausedAction | null;
   /** Callback when dialog is closed */
   onClose: () => void;
-  /** Optional: Tool reason/description */
-  toolReason?: string | null;
+  /** Optional: Approval request prompt */
+  approvalRequest?: string | null;
   /** Stream preview data */
   streamPreview?: {
     frameSrc: string | null;
@@ -105,7 +105,7 @@ function ToolDetailDialogComponent({
   execution,
   pendingApproval,
   onClose,
-  toolReason,
+  approvalRequest,
   streamPreview,
   onApprove,
   onApproveAll: _onApproveAll,
@@ -161,6 +161,12 @@ function ToolDetailDialogComponent({
     return rawToolName;
   }, [execution, pendingApproval, rawToolName]);
   const isSystemTool = rawToolName.startsWith('p1_system_');
+
+  const approvalRequestText =
+    typeof approvalRequest === 'string' && approvalRequest.trim().length > 0
+      ? approvalRequest.trim()
+      : null;
+  const headerText = toolDisplayName;
 
   // Extract before/after frames from execution metadata
   // beforeFrame: state before tool executed (for Request tab)
@@ -437,14 +443,14 @@ function ToolDetailDialogComponent({
       zIndex={100015}
     >
       <div className="flex flex-col max-h-[70vh]">
-        {/* Tool reason header */}
+        {/* Header */}
         <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-700/40 bg-slate-800/40">
           <div className="flex-1 overflow-x-auto min-w-0 flex items-center">
             <span
               className="text-[11px] font-medium text-slate-200 whitespace-nowrap inline-block"
-              title={toolReason || toolDisplayName}
+              title={headerText}
             >
-              {toolReason || toolDisplayName}
+              {headerText}
             </span>
           </div>
           <button
@@ -456,6 +462,17 @@ function ToolDetailDialogComponent({
             <X size={12} />
           </button>
         </div>
+
+        {isApprovalMode && approvalRequestText ? (
+          <div className="px-3 py-2 border-b border-slate-700/40 bg-slate-900/40 text-xs text-slate-200">
+            <div>
+              <div className="text-[10px] uppercase tracking-wide text-slate-400">
+                Approval request
+              </div>
+              <div className="mt-1 text-slate-100">{approvalRequestText}</div>
+            </div>
+          </div>
+        ) : null}
 
         {/* Tab bar */}
         {tabBar}

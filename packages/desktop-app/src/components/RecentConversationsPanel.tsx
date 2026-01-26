@@ -198,7 +198,6 @@ const buildSearchSnippetSegments = (
   return segments;
 };
 
-
 const renderChannelIcon = (channel: ConversationChannel, className: string): React.ReactElement => {
   switch (channel) {
     case 'remote-mcp':
@@ -320,7 +319,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const result = await executeTool({
         toolName: 'p1_system',
         args: { action: 'stop_session', sessionId },
-        x_aglit_tool_reason: 'UI: Stop chat session',
+        x_aglit_ai_tool_reason: 'UI: Stop chat session',
         agentId: agentId ?? undefined,
       });
       if (!result.success) {
@@ -740,7 +739,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         const result = await executeTool({
           toolName: 'p1_chat',
           args: { action: 'search', query, limit: 20 },
-          x_aglit_tool_reason: 'UI: Search conversations',
+          x_aglit_ai_tool_reason: 'UI: Search conversations',
         });
 
         if (result?.success && result.data?.results) {
@@ -924,9 +923,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       {sanitizeTitle(result.title, 'Session')}
                     </div>
                   </div>
-                  <div
-                    className="text-[10px] text-slate-400/80 line-clamp-2 pl-5"
-                  >
+                  <div className="text-[10px] text-slate-400/80 line-clamp-2 pl-5">
                     {buildSearchSnippetSegments(result.snippet).map((segment, index) =>
                       segment.highlighted ? (
                         <span
@@ -1219,14 +1216,14 @@ function ApprovalDialog({
             toolName: 'p1_system',
             args: { action: 'approve', toolExecutionId },
             agentId,
-            x_aglit_tool_reason: 'UI: Approve pending tool from Recent Conversations',
+            x_aglit_ai_tool_reason: 'UI: Approve pending tool from Recent Conversations',
           });
         } else {
           await executeTool({
             toolName: 'p1_system',
             args: { action: 'reject', toolExecutionId, reason },
             agentId,
-            x_aglit_tool_reason: 'UI: Reject pending tool from Recent Conversations',
+            x_aglit_ai_tool_reason: 'UI: Reject pending tool from Recent Conversations',
           });
         }
       })

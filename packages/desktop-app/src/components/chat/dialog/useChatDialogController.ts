@@ -1632,6 +1632,62 @@ export function useChatDialogController({
         );
     }
   }, [pendingToolApproval?.id, currentSession?.sessionContext?.autoApproveTools]);
+  useEffect(() => {
+    if (pendingToolApproval || currentSession?.pausedAction?.status === 'pending') {
+      return;
+    }
+    const executions = currentSession?.toolExecutions ?? [];
+    const pendingExecution = executions.find(execution => execution.approvalStatus === 'pending');
+    if (!pendingExecution) {
+      return;
+    }
+    const metadata = pendingExecution.metadata as Record<string, unknown> | undefined;
+    const resolvedId =
+      metadata && typeof metadata.resolvedToolId === 'string' ? metadata.resolvedToolId : undefined;
+    const approvalRequest =
+      pendingExecution.arguments &&
+      typeof pendingExecution.arguments === 'object' &&
+      typeof (pendingExecution.arguments as Record<string, unknown>).x_aglit_ai_approval_request ===
+        'string'
+        ? (
+            (pendingExecution.arguments as Record<string, unknown>)
+              .x_aglit_ai_approval_request as string
+          ).trim()
+        : undefined;
+    const message = metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
+    setPendingToolApproval({
+      id: pendingExecution.id,
+      type: 'tool',
+      status: 'pending',
+      createdAt: pendingExecution.timestamp,
+      agentId,
+      sessionId: currentSession?.id ?? sessionId ?? undefined,
+      tool: {
+        name: pendingExecution.toolName,
+        displayName: pendingExecution.displayName,
+        resolvedId,
+        arguments: (pendingExecution.arguments as Record<string, any>) ?? {},
+      },
+      message,
+      approvalRequest: approvalRequest || undefined,
+      appId: typeof metadata?.appId === 'string' ? (metadata.appId as string) : undefined,
+      appName: typeof metadata?.appName === 'string' ? (metadata.appName as string) : undefined,
+      windowId:
+        typeof metadata?.windowId === 'string' || typeof metadata?.windowId === 'number'
+          ? String(metadata.windowId)
+          : undefined,
+      windowName:
+        typeof metadata?.windowName === 'string' ? (metadata.windowName as string) : undefined,
+      appIcon: typeof metadata?.appIcon === 'string' ? (metadata.appIcon as string) : undefined,
+    });
+  }, [
+    pendingToolApproval,
+    currentSession?.pausedAction?.status,
+    currentSession?.toolExecutions,
+    currentSession?.id,
+    sessionId,
+    agentId,
+  ]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [approvingToolId, setApprovingToolId] = useState<string | null>(null);
   const [rejectingToolId, setRejectingToolId] = useState<string | null>(null);
@@ -1699,7 +1755,7 @@ export function useChatDialogController({
     }
     const next = Boolean(
       awaitingUserMessageRef.current[targetSessionId] ||
-        hiddenUntilUserMessageRef.current[targetSessionId]
+      hiddenUntilUserMessageRef.current[targetSessionId]
     );
     setAwaitingUserMessage(prev => (prev === next ? prev : next));
   }, []);
@@ -1881,18 +1937,9 @@ export function useChatDialogController({
     Boolean(storeActiveSession && storeActiveSession.status === 'stopped') && !storeSessionEnded;
   const isStoppedSession = storeSessionEnded || storeSessionStopped;
   const wasManuallyStoppedSession = storeSessionStopped;
-  // Require explicit 'active' status - don't default undefined to active.
-  // This prevents a flash of the stop button when loading historical sessions
-  // where the SSE snapshot might briefly include the session before proper filtering.
-  // Also consider isStreaming or hasPendingApproval as active indicators to prevent
-  // button flickering during tool execution when status may briefly change.
+  // Only mark active when the session is actively streaming a response.
   const storeSessionActiveStatus =
-    Boolean(
-      storeActiveSession &&
-      (storeActiveSession.status === 'active' ||
-        storeActiveSession.isStreaming ||
-        storeActiveSession.hasPendingApproval)
-    ) && !storeSessionEnded;
+    Boolean(storeActiveSession && storeActiveSession.isStreaming) && !storeSessionEnded;
 
   useEffect(() => {
     if (!stopLatchActive) {
@@ -3621,7 +3668,7 @@ export function useChatDialogController({
             ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
           },
           agentId,
-          x_aglit_tool_reason: 'UI: Approve pending tool',
+          x_aglit_ai_tool_reason: 'UI: Approve pending tool',
         });
         // Clear pending approval immediately after API success.
         // The tool executes in the background and results will appear in the session.
@@ -3702,7 +3749,7 @@ export function useChatDialogController({
             targetSessionId: approval.sessionId ?? currentSession?.id,
           },
           agentId,
-          x_aglit_tool_reason: 'UI: Reject pending tool',
+          x_aglit_ai_tool_reason: 'UI: Reject pending tool',
         });
         setPendingToolApproval(null);
         info('Tool rejected. You can continue with a follow-up message.');
@@ -3878,7 +3925,7 @@ export function useChatDialogController({
         return;
       }
 
-      // Handle session_finalized event - this is when the agent properly calls p1_system_finalize_message
+      // Handle session_finalized event - this is when the agent properly calls respond_to_user
       if (event.type === 'session_finalized') {
         const finalMessage = (event as any)?.finalMessage;
         const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
@@ -3898,7 +3945,7 @@ export function useChatDialogController({
             content: trimmedFinal,
             timestamp: new Date(),
             id: crypto.randomUUID(),
-            messageType: 'message', // Final answer from finalize tool (not a 'thought')
+            messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
           };
 
           setCurrentSession(prev => {
@@ -4019,7 +4066,7 @@ export function useChatDialogController({
           // Don't set loading=false - we're about to continue
           // Send a continuation message to resume the session
           const continueMessage =
-            '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system with action respond_to_user (alias finalize) when finished.]';
+            '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system with action respond_to_user when finished.]';
           // Use setTimeout to allow current event processing to complete
           setTimeout(() => {
             handleStream({
@@ -4228,16 +4275,32 @@ export function useChatDialogController({
 
       // Browser and desktop stream events are handled via live_stream_event envelopes.
 
+      // Always update session active state on tool_start, even when hideToolEvents
+      // is true (e.g. remote chat with hideToolUse). This ensures the stop/send button
+      // reflects the correct state regardless of whether tool pills are visible.
+      if (event.type === 'tool_start' && event.data && typeof event.data === 'object') {
+        const toolStartArgs = (event.data as any)?.arguments;
+        const toolStartName = (event.data as any)?.toolName || (event.data as any)?.name;
+        const isRespondToUser =
+          toolStartName === 'p1_system' && toolStartArgs?.action === 'respond_to_user';
+
+        if (isRespondToUser) {
+          // Mark session as ended — the agent is delivering its final message
+          if (!sessionEndedRef.current) {
+            sessionEndedRef.current = true;
+            setLoading(false);
+          }
+        } else if (sessionEndedRef.current) {
+          // Any other tool starting means the session is actively running -
+          // reset sessionEndedRef to ensure UI stays in active state
+          sessionEndedRef.current = false;
+          setLoading(true);
+        }
+      }
+
       if (!hideToolEvents && event.type === 'tool_start') {
         if (!event.data || typeof event.data !== 'object') {
           return;
-        }
-
-        // A tool starting means the session is actively running - reset sessionEndedRef
-        // to ensure UI stays in active state (stop button visible, etc.)
-        if (sessionEndedRef.current) {
-          sessionEndedRef.current = false;
-          setLoading(true);
         }
 
         const toolData = event.data as ToolStreamPayload & {
@@ -4253,6 +4316,19 @@ export function useChatDialogController({
         }
         const startMetadata = toolData.metadata as Record<string, unknown>;
         startMetadata.isExecuting = true;
+        const startApprovalStatus =
+          typeof startMetadata.approvalStatus === 'string' ? startMetadata.approvalStatus : null;
+        const requiresApprovalParam =
+          toolData.requiresApproval === true ||
+          (startMetadata.requiresApproval as boolean) === true ||
+          startApprovalStatus === 'pending';
+        const resolvedToolName = toolData.toolName || toolData.name || 'tool';
+        const resolvedDisplayName =
+          typeof toolData.displayName === 'string' && toolData.displayName
+            ? toolData.displayName
+            : typeof startMetadata.displayName === 'string'
+              ? (startMetadata.displayName as string)
+              : resolvedToolName;
 
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
         updateToolExecutionRecord(trackedSessionId, executionId, previous => {
@@ -4261,16 +4337,12 @@ export function useChatDialogController({
               ? (toolData.metadata as Record<string, unknown>)
               : {}) || {};
           metadata.isExecuting = true;
-          const resolvedToolName =
-            toolData.toolName || toolData.name || previous?.toolName || 'tool';
-          const resolvedDisplayName: string =
-            typeof toolData.displayName === 'string' && toolData.displayName
-              ? toolData.displayName
-              : previous?.displayName || resolvedToolName;
+          const toolNameWithFallback = resolvedToolName || previous?.toolName || 'tool';
+          const displayNameWithFallback = previous?.displayName || resolvedDisplayName;
           return {
             id: executionId,
-            toolName: resolvedToolName,
-            displayName: resolvedDisplayName,
+            toolName: toolNameWithFallback,
+            displayName: displayNameWithFallback,
             arguments: (toolData.arguments as Record<string, any>) ?? previous?.arguments ?? {},
             result: previous?.result ?? null,
             isError: previous?.isError ?? false,
@@ -4285,16 +4357,58 @@ export function useChatDialogController({
               ...(previous?.toolExecutionContext ?? {}),
               status: 'executing' as const,
             },
-            requiresApproval:
-              toolData.requiresApproval === true ||
-              (toolData.metadata?.requiresApproval as boolean) === true ||
-              previous?.requiresApproval === true,
-            approvalStatus:
-              toolData.requiresApproval === true
-                ? 'pending'
-                : (previous?.approvalStatus ?? undefined),
+            requiresApproval: requiresApprovalParam || previous?.requiresApproval === true,
+            approvalStatus: requiresApprovalParam ? 'pending' : previous?.approvalStatus,
           };
         });
+
+        if (requiresApprovalParam) {
+          const hasPendingApproval = pendingToolApproval?.status === 'pending';
+          const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
+          if (!hasPendingApproval && !isAgentModeEnabled) {
+            const toolArgs = (toolData.arguments as Record<string, any>) ?? {};
+            const approvalRequest =
+              typeof toolArgs.x_aglit_ai_approval_request === 'string' &&
+              toolArgs.x_aglit_ai_approval_request.trim().length > 0
+                ? toolArgs.x_aglit_ai_approval_request.trim()
+                : undefined;
+            const message =
+              typeof startMetadata.message === 'string' ? startMetadata.message : undefined;
+            const resolvedId =
+              typeof startMetadata.resolvedToolId === 'string'
+                ? startMetadata.resolvedToolId
+                : undefined;
+            const pendingAction: SessionPausedAction = {
+              id: executionId,
+              type: 'tool',
+              status: 'pending',
+              createdAt: eventTimestamp,
+              agentId,
+              sessionId: trackedSessionId,
+              tool: {
+                name: resolvedToolName,
+                displayName: resolvedDisplayName,
+                resolvedId,
+                arguments: toolArgs,
+              },
+              message,
+              approvalRequest,
+              appId: typeof startMetadata.appId === 'string' ? startMetadata.appId : undefined,
+              appName:
+                typeof startMetadata.appName === 'string' ? startMetadata.appName : undefined,
+              windowId:
+                typeof startMetadata.windowId === 'string' ||
+                typeof startMetadata.windowId === 'number'
+                  ? String(startMetadata.windowId)
+                  : undefined,
+              windowName:
+                typeof startMetadata.windowName === 'string' ? startMetadata.windowName : undefined,
+              appIcon:
+                typeof startMetadata.appIcon === 'string' ? startMetadata.appIcon : undefined,
+            };
+            setPendingToolApproval(pendingAction);
+          }
+        }
 
         // Dispatch tool_start event for avatar animations
         window.dispatchEvent(
@@ -4359,6 +4473,9 @@ export function useChatDialogController({
           const requiresApprovalParam =
             toolData.requiresApproval === true ||
             (toolData.metadata?.requiresApproval as boolean) === true;
+          const isApprovalPendingResult =
+            typeof toolData.result === 'string' &&
+            toolData.result.trim().toUpperCase() === 'PENDING_APPROVAL';
 
           const fallbackToolName = toolData.toolName || toolData.name || 'tool';
           const fallbackDisplayName: string =
@@ -4393,6 +4510,17 @@ export function useChatDialogController({
               ? toolData.displayName
               : baseRecord.displayName;
 
+          const nextApprovalStatus =
+            baseRecord.requiresApproval || requiresApprovalParam
+              ? isApprovalPendingResult
+                ? 'pending'
+                : nextIsError
+                  ? 'rejected'
+                  : 'approved'
+              : baseRecord.approvalStatus;
+          const nextToolStatus =
+            isApprovalPendingResult && !nextIsError ? ('pending' as const) : undefined;
+
           return {
             ...baseRecord,
             toolName: toolData.toolName || toolData.name || baseRecord.toolName,
@@ -4405,15 +4533,10 @@ export function useChatDialogController({
             // Set toolExecutionContext.status to 'completed' or 'error' so UI updates
             toolExecutionContext: {
               ...(baseRecord.toolExecutionContext ?? {}),
-              status: nextIsError ? ('error' as const) : ('completed' as const),
+              status: nextToolStatus ?? (nextIsError ? ('error' as const) : ('completed' as const)),
             },
             requiresApproval: baseRecord.requiresApproval || requiresApprovalParam,
-            approvalStatus:
-              baseRecord.requiresApproval || requiresApprovalParam
-                ? nextIsError
-                  ? 'rejected'
-                  : 'approved'
-                : baseRecord.approvalStatus,
+            approvalStatus: nextApprovalStatus,
           };
         });
 
@@ -4933,6 +5056,7 @@ export function useChatDialogController({
       pendingToolApproval,
       storeActiveSession?.hasPendingApproval,
       currentSession?.pausedAction?.status,
+      currentSession?.sessionContext?.autoApproveTools,
       currentSession?.id,
       sessionId,
       updateAwaitingUserMessageState,
@@ -6132,6 +6256,55 @@ export function useChatDialogController({
     };
   }, [sessionId, initialSession?.id, storeSessionKey, processStreamEvent]);
 
+  // Recovery: restore pending approval dialog after SSE reconnection or component remount.
+  // When hasPendingApproval is true from the store but local pendingToolApproval is null,
+  // scan the event buffer for the latest paused_action_created event and restore it.
+  useEffect(() => {
+    if (pendingToolApproval || !storeActiveSession?.hasPendingApproval) {
+      return;
+    }
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    if (!targetSessionId) {
+      return;
+    }
+    const events = sessionEventsManager.getSessionEvents(targetSessionId) as StreamEvent[];
+    if (!events || events.length === 0) {
+      return;
+    }
+    // Scan backward for the most recent paused_action_created event
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i] as { type?: string; data?: unknown };
+      if (event.type === 'paused_action_created' && event.data && typeof event.data === 'object') {
+        const rawPausedAction = event.data as SessionPausedAction;
+        if (rawPausedAction.status === 'pending') {
+          console.log(
+            `🔄 [ChatDialogController] Recovering pending approval from event buffer:`,
+            rawPausedAction.id
+          );
+          setPendingToolApproval({
+            ...rawPausedAction,
+            createdAt: ensureDate(rawPausedAction.createdAt),
+            updatedAt: rawPausedAction.updatedAt
+              ? ensureDate(rawPausedAction.updatedAt)
+              : undefined,
+          });
+          break;
+        }
+      }
+      // Stop scanning if we hit a paused_action_resolved — the approval was already resolved
+      if (event.type === 'paused_action_resolved') {
+        break;
+      }
+    }
+  }, [
+    pendingToolApproval,
+    storeActiveSession?.hasPendingApproval,
+    sessionId,
+    initialSession?.id,
+    storeSessionKey,
+  ]);
+
   // Cross-window sync: Subscribe to shared conversation store
   // When local sessionEventsManager is empty (overlay window), use data from main window
   const sharedConversations = useSessionConversationStore(state => state.conversations);
@@ -6324,7 +6497,7 @@ export function useChatDialogController({
         toolName: 'p1_system',
         args: { action: 'stop_session', sessionId: targetSessionId },
         agentId: agentIdentifier ?? 'root-agent',
-        x_aglit_tool_reason: 'UI: Stop session',
+        x_aglit_ai_tool_reason: 'UI: Stop session',
       });
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog(`✅ [abortStreaming] Stop request sent for session: ${targetSessionId}`);

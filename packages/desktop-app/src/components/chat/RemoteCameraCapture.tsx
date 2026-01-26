@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ChatApiEndpoint } from '@aglit-ai/types';
+
 import { getChatAPI } from '../../api/chat-api';
 
 interface RemoteCameraRequest {
@@ -66,6 +67,39 @@ export function useRemoteCameraCapture({
 
   const chatAPI = getChatAPI();
 
+  const requestNativeCameraPermission = useCallback(async (): Promise<boolean> => {
+    const bridge = (window as any)?.ReactNativeWebView;
+    if (!bridge?.postMessage) {
+      return true;
+    }
+
+    return await new Promise(resolve => {
+      let settled = false;
+      const timeoutId = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          window.removeEventListener('aglit-native-camera-permission' as any, handler as any);
+          resolve(true);
+        }
+      }, 4000);
+
+      const handler = (event: CustomEvent<{ granted?: boolean }>) => {
+        if (typeof event.detail?.granted !== 'boolean') {
+          return;
+        }
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timeoutId);
+          window.removeEventListener('aglit-native-camera-permission' as any, handler as any);
+          resolve(event.detail.granted);
+        }
+      };
+
+      window.addEventListener('aglit-native-camera-permission' as any, handler as any);
+      bridge.postMessage(JSON.stringify({ type: 'requestCameraPermission' }));
+    });
+  }, []);
+
   // Handle incoming remote camera request
   const handleCameraRequest = useCallback(
     (request: RemoteCameraRequest) => {
@@ -95,6 +129,11 @@ export function useRemoteCameraCapture({
     }
 
     try {
+      const nativeGranted = await requestNativeCameraPermission();
+      if (!nativeGranted) {
+        throw new Error('Camera permission denied');
+      }
+
       // Request camera permission
       const constraints: MediaStreamConstraints = {
         video: {
@@ -199,7 +238,7 @@ export function useRemoteCameraCapture({
 
       onError?.(errorMessage);
     }
-  }, [sessionId, chatAPI, onCameraStarted, onError]);
+  }, [sessionId, chatAPI, onCameraStarted, onError, requestNativeCameraPermission]);
 
   // Capture and send a single frame
   const captureAndSendFrame = useCallback(

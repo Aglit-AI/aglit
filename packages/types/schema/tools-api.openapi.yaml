@@ -377,7 +377,7 @@ paths:
                     name: "p1_system_speak"
                     arguments:
                       text: "Hello from the API docs"
-                      x_aglit_tool_reason: "Docs demo: speak text"
+                      x_aglit_ai_tool_reason: "Docs demo: speak text"
                   context:
                     sessionId: "session-xyz"
                     agentId: "root-agent"
@@ -393,7 +393,7 @@ paths:
                   params:
                     name: "{{toolName}}"
                     arguments:
-                      x_aglit_tool_reason: "Docs example execution"
+                      x_aglit_ai_tool_reason: "Docs example execution"
                   context:
                     sessionId: "docs-session"
                     agentId: "root-agent"
@@ -410,7 +410,7 @@ paths:
                       initial_text: "Spin up a chat that triages my PagerDuty incidents."
                       agent_id: "root-agent"
                       context: "You are the hidden incident orchestration guide."
-                      x_aglit_tool_reason: "Docs example: create chat"
+                      x_aglit_ai_tool_reason: "Docs example: create chat"
                   context:
                     sessionId: "docs-session"
                     agentId: "root-agent"
@@ -428,7 +428,7 @@ paths:
                       agent_id: "root-agent"
                       session_id: "{{sessionId}}"
                       history_limit: 20
-                      x_aglit_tool_reason: "Docs example: follow-up chat"
+                      x_aglit_ai_tool_reason: "Docs example: follow-up chat"
                   context:
                     sessionId: "docs-session"
                     agentId: "root-agent"
@@ -444,7 +444,7 @@ paths:
                     arguments:
                       operation: "navigate"
                       url: "https://example.com"
-                      x_aglit_tool_reason: "Load example page"
+                      x_aglit_ai_tool_reason: "Load example page"
                   context:
                     sessionId: "session-xyz"
                     agentId: "root-agent"
@@ -974,12 +974,12 @@ components:
               description: |
                 Tool arguments matching the tool's `inputSchema`.
 
-                Include `x_aglit_tool_reason` to annotate why the tool is being called. This field is required for auditability and must clearly state what specific action is being performed. Never use generic phrases like "Using a tool" - always describe the actual purpose.
+                Include `x_aglit_ai_tool_reason` to annotate why the tool is being called. This field is required for auditability and must clearly state what specific action is being performed. Never use generic phrases like "Using a tool" - always describe the actual purpose.
               properties:
-                x_aglit_tool_reason:
+                x_aglit_ai_tool_reason:
                   type: string
                   description: A concise, specific description of what this tool call will accomplish. Describe the actual action and purpose, not just "Using a tool". Examples - "Searching for Journal pages in Notion", "Navigating to news.yahoo.com to find today's headlines", "Reading the user's calendar events for today".
-              required: [x_aglit_tool_reason]
+              required: [x_aglit_ai_tool_reason]
               additionalProperties: true
           required: [name, arguments]
         context:

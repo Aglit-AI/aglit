@@ -106,7 +106,7 @@ Please analyze and respond with JSON in this exact format:
           waitForCompletion: true,
           timeout: 60000,
         },
-        x_aglit_tool_reason: 'UI: Analyze evaluation errors with AI',
+        x_aglit_ai_tool_reason: 'UI: Analyze evaluation errors with AI',
       });
 
       if (result.success && result.data) {

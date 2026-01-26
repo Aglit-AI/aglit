@@ -75,10 +75,7 @@ interface SessionStreamingState {
 
   // Session lifecycle
   markSessionEnded: (sessionId: string) => void;
-  markSessionStoppedLocally: (
-    sessionId: string,
-    options?: { suppressEnded?: boolean }
-  ) => void;
+  markSessionStoppedLocally: (sessionId: string, options?: { suppressEnded?: boolean }) => void;
 
   // Approval state
   clearPausedAction: (sessionId: string) => void;
@@ -149,11 +146,11 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
       if (localSession) {
-        return localSession.status === 'active' || localSession.isStreaming === true;
+        return localSession.isStreaming === true;
       }
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
-      return session?.status === 'active' || session?.messageStreamActive === true;
+      return session?.messageStreamActive === true;
     },
     markSessionActive: (sessionId: string, metadata) => {
       if (!sessionId) return;

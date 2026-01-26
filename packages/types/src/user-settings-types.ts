@@ -16,6 +16,7 @@ export interface UpdateUserSettingsRequest {
   enableAnywhereAccess?: boolean;
   toolApprovalMode?: ToolApprovalMode;
   proactiveAgentModeEnabled?: boolean;
+  proactiveUILearningEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
   wakeWordSummonMode?: WakeWordSummonMode;
   interactiveLearningEnabled?: boolean;

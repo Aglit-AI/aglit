@@ -82,7 +82,7 @@ export const ChatLiveStreamWindow = memo(function ChatLiveStreamWindow({
           sessionId: resolvedSessionId,
           agentId,
         },
-        x_aglit_tool_reason: 'UI: Fetch chat conversation for live stream window',
+        x_aglit_ai_tool_reason: 'UI: Fetch chat conversation for live stream window',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to load chat transcript.');

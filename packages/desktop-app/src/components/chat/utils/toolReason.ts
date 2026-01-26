@@ -1,6 +1,6 @@
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 
-const TOOL_REASON_KEYS = ['x_aglit_tool_reason', 'toolReason', 'description', 'note'];
+const TOOL_REASON_KEYS = ['x_aglit_ai_tool_reason', 'toolReason', 'description', 'note'];
 
 export const extractReasonString = (value: unknown): string | null => {
   if (!value) {
@@ -102,6 +102,53 @@ export const formatToolReasonText = (value?: string | null): string | null => {
 };
 
 export const resolvePendingToolReason = (
+  pendingToolApproval: SessionPausedAction | null | undefined
+): string | null => {
+  if (!pendingToolApproval) {
+    return null;
+  }
+  // Check approvalRequest first (natural language from LLM)
+  const approvalRequest = pendingToolApproval.approvalRequest;
+  if (typeof approvalRequest === 'string' && approvalRequest.trim().length > 0) {
+    return approvalRequest.trim();
+  }
+  const pendingArgs = pendingToolApproval.tool?.arguments;
+  if (pendingArgs && typeof pendingArgs === 'object') {
+    const fromArgs = extractReasonFromRecord(pendingArgs as Record<string, unknown>);
+    if (fromArgs) {
+      return fromArgs;
+    }
+  }
+  return extractReasonString(pendingToolApproval.message);
+};
+
+export const resolvePendingApprovalRequest = (
+  pendingToolApproval: SessionPausedAction | null | undefined
+): string | null => {
+  if (!pendingToolApproval) {
+    return null;
+  }
+  const approvalRequest = pendingToolApproval.approvalRequest;
+  if (typeof approvalRequest === 'string') {
+    const trimmed = approvalRequest.trim();
+    if (trimmed) {
+      return trimmed;
+    }
+  }
+  const pendingArgs = pendingToolApproval.tool?.arguments;
+  if (pendingArgs && typeof pendingArgs === 'object') {
+    const argsApproval = (pendingArgs as Record<string, unknown>).x_aglit_ai_approval_request;
+    if (typeof argsApproval === 'string') {
+      const trimmed = argsApproval.trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+  }
+  return null;
+};
+
+export const resolvePendingToolReasonOnly = (
   pendingToolApproval: SessionPausedAction | null | undefined
 ): string | null => {
   if (!pendingToolApproval) {

@@ -229,6 +229,9 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('SystemSettingsService', systemSettingsService);
   container.registerInstance(SystemSettingsService, systemSettingsService);
 
+  // Stamp install date on first ever launch
+  await systemSettingsService.ensureInstalledAt();
+
   // Initialize Home Assistant
   const homeAssistantService = container.resolve<HomeAssistantService>(HomeAssistantService);
   container.registerInstance('HomeAssistantService', homeAssistantService);

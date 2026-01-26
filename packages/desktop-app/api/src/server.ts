@@ -359,7 +359,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
   }
 
   if (!skipWarmup) {
-    const PREWARM_REFRESH_INTERVAL_MS = 2 * 60 * 1000;
+    const PREWARM_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
     setInterval(() => {
       prewarmAgentSessions({
         agentManagementService: services.agentManagementService,

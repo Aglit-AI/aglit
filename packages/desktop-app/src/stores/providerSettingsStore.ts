@@ -39,8 +39,10 @@ interface ProviderSettingsState {
   // Default tool approval mode for new sessions
   toolApprovalMode: ToolApprovalMode;
 
-  // Proactive agent mode (periodic analysis without wakeword)
+  // Proactive agent mode (share frontmost app context)
   proactiveAgentModeEnabled: boolean;
+  // Proactive UI learning (capture desktop actions for tool building)
+  proactiveUILearningEnabled: boolean;
 
   // Wake word summon (listen globally for wake words to open voice window)
   wakeWordSummonEnabled: boolean;
@@ -76,6 +78,8 @@ interface ProviderSettingsState {
 
   /** Update proactive agent mode setting */
   setProactiveAgentModeEnabled: (enabled: boolean) => Promise<void>;
+  /** Update proactive UI learning setting */
+  setProactiveUILearningEnabled: (enabled: boolean) => Promise<void>;
 
   /** Update wake word summon setting */
   setWakeWordSummonEnabled: (enabled: boolean) => Promise<void>;
@@ -102,6 +106,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'getEndpointsForCapability',
       'setToolApprovalMode',
       'setProactiveAgentModeEnabled',
+      'setProactiveUILearningEnabled',
       'setWakeWordSummonEnabled',
       'setInteractiveLearningEnabled',
       'setInteractiveLearningDiarizationEnabled',
@@ -143,8 +148,10 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // Default tool approval mode
     toolApprovalMode: 'all',
 
-    // Proactive agent mode - default off
-    proactiveAgentModeEnabled: false,
+    // Proactive agent mode - default on
+    proactiveAgentModeEnabled: true,
+    // Proactive UI learning - default off
+    proactiveUILearningEnabled: false,
 
     // Wake word summon - default off, mode default to voice
     wakeWordSummonEnabled: false,
@@ -196,7 +203,8 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           // Tool approval mode
           toolApprovalMode: (settings as any).toolApprovalMode ?? 'all',
           // Proactive agent mode setting
-          proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? false,
+          proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? true,
+          proactiveUILearningEnabled: (settings as any).proactiveUILearningEnabled ?? false,
           // Wake word summon setting
           wakeWordSummonEnabled: (settings as any).wakeWordSummonEnabled ?? false,
           wakeWordSummonMode: (settings as any).wakeWordSummonMode ?? 'voice',
@@ -272,6 +280,24 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         );
         // Revert on failure
         set({ proactiveAgentModeEnabled: !enabled });
+      }
+    },
+
+    setProactiveUILearningEnabled: async (enabled: boolean) => {
+      try {
+        set({ proactiveUILearningEnabled: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          proactiveUILearningEnabled: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save proactive UI learning setting');
+        }
+      } catch (err) {
+        console.error(
+          '[ProviderSettingsStore] Failed to update proactive UI learning setting:',
+          err
+        );
+        set({ proactiveUILearningEnabled: !enabled });
       }
     },
 

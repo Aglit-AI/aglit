@@ -264,7 +264,9 @@ export default function App() {
   const interactiveLearningEnabled = providerSettingsStore(
     state => state.interactiveLearningEnabled
   );
-  const proactiveAgentModeEnabled = providerSettingsStore(state => state.proactiveAgentModeEnabled);
+  const proactiveUILearningEnabled = providerSettingsStore(
+    state => state.proactiveUILearningEnabled
+  );
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
   useActiveSessionsStream(isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved);
 
@@ -275,25 +277,21 @@ export default function App() {
 
   useEffect(() => {
     if (!isDesktop || !window.electronAPI?.invoke) return;
-    if (interactiveLearningEnabled) {
-      void window.electronAPI.invoke('interactive-learning:open', {});
-    } else {
+    if (!interactiveLearningEnabled) {
       void window.electronAPI.invoke('interactive-learning:close', {});
     }
   }, [interactiveLearningEnabled, isDesktop]);
 
   useEffect(() => {
     if (!isDesktop || !window.electronAPI?.invoke) return;
-    if (proactiveAgentModeEnabled) {
-      void window.electronAPI.invoke('proactive-learning:open', {});
-    } else {
+    if (!proactiveUILearningEnabled) {
       void window.electronAPI.invoke('proactive-learning:close', {});
     }
-  }, [proactiveAgentModeEnabled, isDesktop]);
+  }, [proactiveUILearningEnabled, isDesktop]);
 
   useEffect(() => {
     if (!isDesktop || !window.electronAPI?.invoke) return;
-    if (!proactiveAgentModeEnabled || isOverlayWindow) return;
+    if (!proactiveUILearningEnabled || isOverlayWindow) return;
 
     let cancelled = false;
     type FrontmostInfo = {
@@ -345,7 +343,7 @@ export default function App() {
                   toolName: 'p1_desktop',
                   args: { action: 'get_cursor_position' },
                   sessionId: 'proactive-learning',
-                  x_aglit_tool_reason: 'UI: Capture cursor position for proactive action',
+                  x_aglit_ai_tool_reason: 'UI: Capture cursor position for proactive action',
                 })
               : Promise.resolve(null);
 
@@ -383,7 +381,7 @@ export default function App() {
           toolName: 'p1_desktop',
           args,
           sessionId: 'proactive-learning',
-          x_aglit_tool_reason: `UI: Capture ${target.captureTarget} view after ${action} action`,
+          x_aglit_ai_tool_reason: `UI: Capture ${target.captureTarget} view after ${action} action`,
         });
         const timeoutPromise = new Promise<never>((_, reject) => {
           window.setTimeout(() => reject(new Error('Capture timeout')), 15000);
@@ -519,7 +517,7 @@ export default function App() {
         proactiveTypingTimeoutRef.current = null;
       }
     };
-  }, [isDesktop, proactiveAgentModeEnabled, isOverlayWindow]);
+  }, [isDesktop, proactiveUILearningEnabled, isOverlayWindow]);
 
   // Handle agent import deep links (aglit-ai://agents/{agentId})
   useEffect(() => {

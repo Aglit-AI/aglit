@@ -10,8 +10,8 @@ const ipcClient = require('./sdk/ipc-client.js') as {
 };
 const { callLocalSdkIpc } = ipcClient;
 
-/** Arguments type that includes the required x_aglit_tool_reason field */
-type ToolArguments = { x_aglit_tool_reason: string } & Record<string, unknown>;
+/** Arguments type that includes the required x_aglit_ai_tool_reason field */
+type ToolArguments = { x_aglit_ai_tool_reason: string } & Record<string, unknown>;
 
 // Browser operations can take a while - use 60 second timeout
 const IPC_TIMEOUT_MS = 60000;
@@ -58,10 +58,10 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
 
-  // Build properly typed arguments with required x_aglit_tool_reason
+  // Build properly typed arguments with required x_aglit_ai_tool_reason
   const toolArgs: ToolArguments = {
     ...request.args,
-    x_aglit_tool_reason: request.reason,
+    x_aglit_ai_tool_reason: request.reason,
   };
 
   const apiKey = resolveApiKey();

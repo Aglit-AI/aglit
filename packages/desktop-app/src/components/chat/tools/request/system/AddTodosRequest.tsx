@@ -7,7 +7,7 @@ import { ToolRequestProps } from '../../shared';
 /** Request preview for p1_system_add_todos - shows the items being added */
 export const AddTodosRequest = memo(({ args }: ToolRequestProps) => {
   const items: string[] = Array.isArray(args.items) ? args.items : [];
-  const reason = args.x_aglit_tool_reason;
+  const reason = args.x_aglit_ai_tool_reason;
 
   return (
     <div className="space-y-1.5">

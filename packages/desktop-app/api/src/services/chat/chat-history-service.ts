@@ -15,6 +15,7 @@ import {
   SessionSceneState,
   SessionSecuritySnapshot,
   ToolExecutionRecord,
+  getToolSchema,
   normalizeProviderInput,
   sanitizeBugReports,
 } from '@aglit-ai/types';
@@ -28,6 +29,11 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
 import { stripPastedTags } from '../../utils/text-utils';
+import {
+  parseSessionConfigPayload,
+  repairSessionConfigFileSync,
+  writeSessionConfigFile,
+} from './session-config-utils';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -704,6 +710,16 @@ export class ChatHistoryService {
                 : undefined;
             const message =
               metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
+            const approvalRequest =
+              execution.arguments &&
+              typeof execution.arguments === 'object' &&
+              typeof (execution.arguments as Record<string, unknown>)
+                .x_aglit_ai_approval_request === 'string'
+                ? (
+                    (execution.arguments as Record<string, unknown>)
+                      .x_aglit_ai_approval_request as string
+                  ).trim()
+                : undefined;
             const displayName = resolveDisplayName(execution.displayName, metadata?.displayName);
             const pausedTool: SessionPausedAction['tool'] = {
               name: execution.toolName,
@@ -722,6 +738,7 @@ export class ChatHistoryService {
               sessionId,
               tool: pausedTool,
               message,
+              approvalRequest: approvalRequest || undefined,
             };
             break;
           }
@@ -965,6 +982,11 @@ ${toolsList}
             // Determine the status based on whether tool execution completed
             // Tools from logs have completed execution (either successfully or with error)
             const isPendingApproval = entry.content === 'PENDING_APPROVAL';
+            const requiresApprovalFlag =
+              entryMetadata?.requiresApproval === true ||
+              entryMetadata?.approvalRequired === true ||
+              approvalStatus === 'pending' ||
+              isPendingApproval;
             const toolExecutionStatus = isPendingApproval
               ? ('pending' as const)
               : entry.is_error
@@ -973,7 +995,10 @@ ${toolsList}
             const toolRecord: ToolExecutionRecord = {
               id: entry.tool_use_id || `tool-${Date.now()}`,
               toolName: entryToolName,
-              displayName: (entryMetadata?.displayName as string) || entryToolName,
+              displayName:
+                (entryMetadata?.displayName as string) ||
+                getToolSchema(entryToolName)?.displayName ||
+                entryToolName,
               arguments: entry.arguments || {},
               result: entry.content || '',
               isError: entry.is_error || false,
@@ -986,6 +1011,7 @@ ${toolsList}
                 status: toolExecutionStatus,
               },
               approvalStatus: approvalStatus || (isPendingApproval ? 'pending' : undefined),
+              requiresApproval: requiresApprovalFlag,
             };
             const entryHidden = this.isConversationEntryHidden(entry);
             const hiddenFromConversation =
@@ -1041,6 +1067,17 @@ ${toolsList}
                   );
                   if (isBlankResult(toolRecord.result) && responsePayload.content !== undefined) {
                     toolRecord.result = responsePayload.content;
+                  }
+                }
+                const approvalRequired =
+                  parsedToolData?.approvalRequired === true ||
+                  parsedToolData?.response?.approvalRequired === true ||
+                  parsedToolData?.response?.status === 'pending_approval' ||
+                  parsedToolData?.metadata?.status === 'pending';
+                if (approvalRequired) {
+                  toolRecord.requiresApproval = true;
+                  if (!toolRecord.approvalStatus) {
+                    toolRecord.approvalStatus = 'pending';
                   }
                 }
               } catch (toolDataError) {
@@ -1786,7 +1823,7 @@ ${toolsList}
     }
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
     this.clearCache();
     verboseLog(`✏️  [SessionHistoryService] Updated session title for ${agentId}/${sessionId}`);
     return trimmedTitle;
@@ -2150,7 +2187,7 @@ export async function updateSessionProfiles(
     }
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session profiles:', error);
   }
@@ -2184,7 +2221,7 @@ export async function updateSessionTitle(
     if (!config.createdAt) config.createdAt = now;
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
     return trimmedTitle;
   } catch (error) {
     console.warn('[SessionConfig] Failed to update session title:', error);
@@ -2247,7 +2284,7 @@ export async function updateSessionProviderSettings(
     }
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
     console.log(`✅ [SessionConfig] Updated provider settings for ${sessionPath}`);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session provider settings:', error);
@@ -2299,7 +2336,7 @@ export async function updateSessionAgentMode(
     }
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
     console.log(
       `✅ [SessionConfig] Updated autoApproveTools=${autoApproveTools} for ${sessionPath}`
     );
@@ -2369,7 +2406,7 @@ export async function updateSessionPrewarmState(
     }
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session prewarm state:', error);
   }
@@ -2409,7 +2446,7 @@ export async function updateSessionVoiceMode(
     }
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
     console.log(`✅ [SessionConfig] Updated voiceMode=${voiceMode} for ${sessionPath}`);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session voice mode:', error);
@@ -2446,7 +2483,7 @@ export async function updateSessionSceneState(
     config.updatedAt = now;
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
     console.log(
       `✅ [SessionConfig] Updated sceneState for ${sessionPath} (${sceneState.spawnedObjects.length} objects)`
     );
@@ -2485,7 +2522,7 @@ export async function addSpawnedObjectToSession(
     config.updatedAt = new Date().toISOString();
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
     console.log(
       `✅ [SessionConfig] Added object ${object.id} to scene (${sceneState.spawnedObjects.length} total)`
     );
@@ -2521,7 +2558,7 @@ export async function removeSpawnedObjectFromSession(
     if (sceneState.spawnedObjects.length < prevCount) {
       config.sceneState = sceneState;
       config.updatedAt = new Date().toISOString();
-      await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+      await writeSessionConfigFile(configPath, config);
       console.log(
         `✅ [SessionConfig] Removed object ${objectId} from scene (${sceneState.spawnedObjects.length} remaining)`
       );
@@ -2559,7 +2596,7 @@ export async function updateSessionBackground(
     config.updatedAt = new Date().toISOString();
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
     console.log(`✅ [SessionConfig] Updated background for session`);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update background:', error);
@@ -2594,7 +2631,7 @@ export async function updateSessionLighting(
     config.updatedAt = new Date().toISOString();
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
     console.log(`✅ [SessionConfig] Updated lighting for session`);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update lighting:', error);
@@ -2631,7 +2668,7 @@ export async function updateSessionDialogContent(
     config.updatedAt = new Date().toISOString();
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
-    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    await writeSessionConfigFile(configPath, config);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update dialog content:', error);
   }
@@ -2666,7 +2703,22 @@ export function readSessionConfig(sessionPath: string): SessionConfigPayload | n
       // Gracefully handle empty files that can be left behind by interrupted writes
       return null;
     }
-    return JSON.parse(raw) as SessionConfigPayload;
+    const parsed = parseSessionConfigPayload<SessionConfigPayload>(raw);
+    if (!parsed.value) {
+      return null;
+    }
+    if (parsed.repaired) {
+      console.warn(
+        '⚠️ [SessionConfig] Recovered corrupted session-config.json, rewriting:',
+        configPath
+      );
+      try {
+        repairSessionConfigFileSync(configPath, parsed.value);
+      } catch (repairError) {
+        console.warn('⚠️ [SessionConfig] Failed to repair session config:', repairError);
+      }
+    }
+    return parsed.value;
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to read session config:', error);
     return null;

@@ -66,6 +66,7 @@ import { Dialog } from '../../Dialog';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { stripPastedTags } from '../PastedContentInput';
+import { RemoteCameraProvider } from '../RemoteCameraCapture';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
@@ -81,6 +82,7 @@ import {
 } from '../text/TextChatTimeline';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { computeClickOverlay, deriveOverlayFromAnnotations } from '../utils/toolPreview';
+import { resolvePendingApprovalRequest } from '../utils/toolReason';
 import { VoiceChatContainer, preloadVRM } from '../voice';
 import {
   getStoredAudioDevice,
@@ -139,7 +141,6 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 };
 
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
-const FINALIZE_TOOL_ID = 'p1_system_finalize_message';
 
 const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
 
@@ -191,17 +192,6 @@ const resolveStreamEntryRecency = (entry: LiveStream): number => {
 
   // Final fallback: session start time (use 0 as placeholder - session start time not available here)
   return 0;
-};
-
-const formatToolReasonText = (value?: string | null): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}`;
 };
 
 const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | null => {
@@ -314,13 +304,9 @@ const collectFollowUpSuggestions = (
     normalizedId = normalizeToolIdentifier(execution.toolName);
   }
 
-  // Accept suggestions from respond_to_user/finalize tool OR avatar speak action
-  // Support both legacy p1_system_finalize_message and consolidated p1_system with action: finalize/respond_to_user
+  // Accept suggestions from respond_to_user tool OR avatar speak action
   const executionAction = execution.arguments?.action;
-  const isFinalize =
-    normalizedId === FINALIZE_TOOL_ID ||
-    (normalizedId === 'p1_system' &&
-      (executionAction === 'finalize' || executionAction === 'respond_to_user'));
+  const isFinalize = normalizedId === 'p1_system' && executionAction === 'respond_to_user';
   const isAvatarSpeak = normalizedId === 'p1_avatar' && executionAction === 'speak';
 
   if (!isFinalize && !isAvatarSpeak) {
@@ -1125,6 +1111,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId: voiceSessionId ?? '',
     agentId, // Required prop - validation is done before starting voice mode
     agentName: agent?.name ?? agentId, // For intent classification context
+    ttsVoiceOverride: agent?.providerSettings?.ttsVoice ?? null,
+    ttsSpeedOverride: agent?.providerSettings?.ttsSpeed ?? null,
     deviceId: selectedAudioDeviceId, // User-selected microphone
     debug: false,
     // Disable audio in main window when overlay handles it
@@ -1308,9 +1296,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
         // Handle prewarmed session waiting for user message
         if (pausedEvent.reason === 'awaiting_user_message') {
+          const greetingText = (pausedEvent as { greetingText?: string }).greetingText;
           console.log(
             '[ChatDialog] Prewarmed session ready - awaiting user message, skipIntro:',
-            pausedEvent.skipIntro
+            pausedEvent.skipIntro,
+            'greeting:',
+            greetingText?.slice(0, 60)
           );
           const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId ?? null;
           if (activeSessionId) {
@@ -1320,9 +1311,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
           // Disable wake word listening - user can speak immediately
           setIsWakeWordListening(false);
-          // Skip intro phrase since it was already spoken during prewarm
+          // Skip intro phrase - backend already spoke the prewarmed greeting
           if (pausedEvent.skipIntro) {
             setSkipIntroFromPrewarm(true);
+          }
+          // Show prewarmed greeting text in voice dialog if available
+          if (greetingText) {
+            setVoiceAssistantResponse(greetingText);
           }
           // Clear any stale approval UI while waiting for user input
           setPendingToolApproval(null);
@@ -1330,8 +1325,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             setPendingApproval(voiceSessionId, null);
             setApprovalLoading(voiceSessionId, false, false);
           }
-          // Don't show the technical status message - the finalize greeting
-          // should already be displayed via session_finalized event
           return;
         }
 
@@ -1713,7 +1706,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         voiceMode: isVoiceMode,
       },
       agentId,
-      x_aglit_tool_reason: 'UI: Update voice mode',
+      x_aglit_ai_tool_reason: 'UI: Update voice mode',
     }).catch(error => {
       console.warn('⚠️ [ChatDialog] Error persisting voice mode:', error);
     });
@@ -2816,7 +2809,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'get', agentId: targetAgentId },
-        x_aglit_tool_reason: `UI: Get agent ${targetAgentId}`,
+        x_aglit_ai_tool_reason: `UI: Get agent ${targetAgentId}`,
       });
       const agentData = result.data?.agent;
       if (!result.success || !agentData?.id) {
@@ -3010,6 +3003,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       lastUserMessageTimerRef.current = setTimeout(() => {
         setLastUserMessage(null);
       }, 5000);
+      const queuedSessionId = currentSession?.id ?? sessionId ?? voiceSessionId ?? null;
+      if (queuedSessionId) {
+        appendQueuedMessageLocally(trimmedMessage, queuedSessionId);
+      }
     }
 
     setUserMessageSentCounter(prev => prev + 1);
@@ -3021,9 +3018,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     );
 
     // In voice mode, route through appropriate path for TTS
-      if (isVoiceMode && trimmedMessage && !attachmentPayload) {
-        setMessage('');
-        if (voiceServerLoopEnabled) {
+    if (isVoiceMode && trimmedMessage && !attachmentPayload) {
+      setMessage('');
+      if (voiceServerLoopEnabled) {
         // Voice server loop handles TTS via websocket - send text message through WS
         // Also update local store for UI display (same as voice transcription path)
         const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
@@ -3068,6 +3065,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     showError,
     isVoiceMode,
     stopTTSPlayback,
+    appendQueuedMessageLocally,
   ]);
 
   const handleQueue = useCallback(async () => {
@@ -3451,28 +3449,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isOpen, windowed]);
 
-  // Stop button: show when session is active, loading, or has pending tool approval
-  // Use effectivePendingApproval (includes sticky state) to match approval dialog visibility
-  // Also check store hasPendingApproval for redundancy
+  // Stop button: show when session is active, loading, or has pending tool approval.
+  // Use effectivePendingApproval (includes sticky state) to match approval dialog visibility.
+  // Also check store hasPendingApproval for redundancy.
   // IMPORTANT: If there's a pending approval, show stop button even if session is "ended"
-  // because the session isn't really done until the approval is resolved
-  // EXCEPTION: If awaiting a user message (post-respond_to_user), show send button instead.
-  // Also show send when the pending tool is respond_to_user/finalize so follow-ups are easy.
+  // because the session isn't really done until the approval is resolved.
   const hasPendingApproval = Boolean(effectivePendingApproval) || storeHasPendingApproval;
-  const isPendingFinalize = useMemo(() => {
-    if (!effectivePendingApproval?.tool) return false;
-    const toolName = effectivePendingApproval.tool.name?.toLowerCase() ?? '';
-    const toolAction = effectivePendingApproval.tool.arguments?.action;
-    return (
-      toolName === FINALIZE_TOOL_ID ||
-      toolName === 'p1_system_finalize_message' ||
-      (toolName === 'p1_system' &&
-        (toolAction === 'finalize' || toolAction === 'respond_to_user'))
-    );
-  }, [effectivePendingApproval]);
   const stopAvailable =
-    !awaitingUserMessage &&
-    ((hasPendingApproval && !isPendingFinalize) || (!sessionEnded && (isChatActive || loading)));
+    hasPendingApproval || (!awaitingUserMessage && !sessionEnded && (isChatActive || loading));
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -3615,7 +3599,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           providerSettings: cleanedSettings,
         },
         agentId: normalizedAgentId,
-        x_aglit_tool_reason: 'UI: Update session providers',
+        x_aglit_ai_tool_reason: 'UI: Update session providers',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to update provider settings.');
@@ -4128,20 +4112,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     shouldShowApprovalDialog,
   ]);
 
-  // Extract tool reason from arguments
-  const approvalToolReason = (() => {
-    const args = effectivePendingApproval?.tool?.arguments;
-    if (!args || typeof args !== 'object') return null;
-    const reasonKeys = ['x_aglit_tool_reason', 'toolReason'];
-    for (const key of reasonKeys) {
-      const value = (args as Record<string, unknown>)[key];
-      if (typeof value === 'string' && value.trim().length > 0) {
-        return value.trim();
-      }
-    }
-    return null;
-  })();
-  const formattedApprovalReason = formatToolReasonText(approvalToolReason);
+  const approvalRequestText = resolvePendingApprovalRequest(effectivePendingApproval);
 
   const approvalLoadingState = useMemo(() => {
     if (!pendingToolApproval) {
@@ -4199,7 +4170,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         execution={approvalMockExecution}
         pendingApproval={effectivePendingApproval}
         onClose={handleCloseApprovalDialog}
-        toolReason={formattedApprovalReason}
+        approvalRequest={approvalRequestText}
         streamPreview={
           approvalPreview
             ? {
@@ -4320,12 +4291,202 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   if (isPublicLayout) {
     return (
+      <RemoteCameraProvider sessionId={sessionId ?? null}>
+        <>
+          {dialogContent}
+          {renameDialog}
+          {deleteDialog}
+          {approvalDialog}
+          {approvalDialogReminder}
+          {assistantReasoningDialog}
+          {reasoningToolDialog}
+          {/* Tool execution dialog from todo Done pill */}
+          {todoSelectedExecution && (
+            <ToolDetailDialog
+              execution={todoSelectedExecution}
+              onClose={() => {
+                setTodoSelectedExecution(null);
+              }}
+              liveStreams={liveStreams}
+              resolveStreamById={timelineStreamResolver ?? undefined}
+              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+            />
+          )}
+          {rejectReasonDialog}
+          {expandedStreamDialog}
+        </>
+      </RemoteCameraProvider>
+    );
+  }
+
+  // Windowed mode - compact floating window with simplified header
+  // Used by the Electron overlay window (chat or speak mode)
+  if (windowed) {
+    return (
+      <RemoteCameraProvider sessionId={sessionId ?? null}>
+        <div
+          className="w-full h-full flex flex-col overflow-hidden"
+          style={{
+            background:
+              'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
+            borderRadius: '16px',
+            border: '1px solid rgba(148, 163, 184, 0.2)',
+            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+          }}
+        >
+          {/* Compact Header / Drag Region - taller for easier dragging */}
+          <div
+            className="drag-region flex items-center justify-between px-3 py-2.5 border-b border-slate-700/50 cursor-grab active:cursor-grabbing"
+            style={{ minHeight: '40px', WebkitAppRegion: 'drag' } as React.CSSProperties}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <GripVertical size={16} className="text-slate-400 shrink-0" />
+              <span className="text-xs font-medium text-slate-300 truncate">
+                {resolvedAgentName}
+              </span>
+              {/* Autopilot button - next to agent name */}
+              <div
+                className="no-drag shrink-0"
+                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+              >
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoApproveTools}
+                  onClick={() => handleAutoApproveToggle(!autoApproveTools)}
+                  disabled={!allowSessionActions}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                    autoApproveTools
+                      ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                      : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
+                  }`}
+                  title={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+                  aria-label={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+                >
+                  Autopilot
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      autoApproveTools
+                        ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
+                        : 'bg-slate-500'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+            <div
+              className="no-drag flex items-center gap-2 shrink-0"
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            >
+              {/* Memory button */}
+              <button
+                type="button"
+                onClick={() => setIsMemoryDialogOpen(true)}
+                className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
+                title="Agent Memory"
+                aria-label="Agent Memory"
+              >
+                <Brain size={14} />
+              </button>
+              {allowSessionActions ? (
+                <button
+                  type="button"
+                  onClick={handleOpenSettings}
+                  className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
+                  title={settingsLabel}
+                  aria-label={settingsLabel}
+                >
+                  <Settings size={14} />
+                </button>
+              ) : null}
+              <button
+                onClick={() => {
+                  // Close the overlay window completely
+                  const avatarOverlayAPI = (
+                    window as unknown as {
+                      avatarOverlayAPI?: { exit?: () => void };
+                    }
+                  ).avatarOverlayAPI;
+                  if (avatarOverlayAPI?.exit) {
+                    avatarOverlayAPI.exit();
+                  } else {
+                    resetAndClose();
+                  }
+                }}
+                className="p-1.5 rounded-lg bg-slate-700/50 text-slate-400 hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                title="Close window"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+
+          {/* Main Content - uses existing mainPanel with hideHeader */}
+          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">{mainPanel}</div>
+
+          {/* Dialogs */}
+          {windowedSettingsDialogPortal}
+          {renameDialog}
+          {deleteDialog}
+          {approvalDialog}
+          {approvalDialogReminder}
+          {assistantReasoningDialog}
+          {reasoningToolDialog}
+          {rejectReasonDialog}
+          {expandedStreamDialog}
+          <AgentMemoryDialog
+            isOpen={isMemoryDialogOpen}
+            onClose={() => setIsMemoryDialogOpen(false)}
+            agentId={agentId}
+            agentName={resolvedAgentName}
+          />
+
+          {/* Fixed drag strip at top - stays above dialogs for window dragging */}
+          {ReactDOM.createPortal(
+            <div
+              className="fixed top-0 left-0 right-0 h-3 cursor-grab active:cursor-grabbing"
+              style={
+                {
+                  zIndex: 100010, // Higher than Dialog z-index (100002)
+                  WebkitAppRegion: 'drag',
+                  background: 'transparent',
+                } as React.CSSProperties
+              }
+            />,
+            document.body
+          )}
+        </div>
+      </RemoteCameraProvider>
+    );
+  }
+
+  // When avatar overlay is active, hide the main dialog but keep session management running
+  // The overlay window handles all UI, this component just manages the session
+  return (
+    <RemoteCameraProvider sessionId={sessionId ?? null}>
       <>
-        {dialogContent}
+        {!avatarOverlayActive && !windowed && (
+          <Dialog
+            isOpen={isOpen}
+            onClose={resetAndClose}
+            maxWidth="4xl"
+            showCloseButton
+            headerContent={null}
+            zIndex={99999}
+            variant="default"
+            contentClassName="p-0"
+            overlayPaddingClassName="px-12 sm:px-16 py-12"
+            className=""
+          >
+            {mainPanel}
+          </Dialog>
+        )}
+
         {renameDialog}
         {deleteDialog}
-        {approvalDialog}
-        {approvalDialogReminder}
+        {/* Hide approval dialog when overlay is active - overlay handles approvals via VoiceChatContainer */}
+        {!avatarOverlayActive && approvalDialog}
+        {!avatarOverlayActive && approvalDialogReminder}
         {assistantReasoningDialog}
         {reasoningToolDialog}
         {/* Tool execution dialog from todo Done pill */}
@@ -4340,191 +4501,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
           />
         )}
-        {rejectReasonDialog}
+        {!avatarOverlayActive && rejectReasonDialog}
         {expandedStreamDialog}
       </>
-    );
-  }
-
-  // Windowed mode - compact floating window with simplified header
-  // Used by the Electron overlay window (chat or speak mode)
-  if (windowed) {
-    return (
-      <div
-        className="w-full h-full flex flex-col overflow-hidden"
-        style={{
-          background:
-            'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
-          borderRadius: '16px',
-          border: '1px solid rgba(148, 163, 184, 0.2)',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
-        }}
-      >
-        {/* Compact Header / Drag Region - taller for easier dragging */}
-        <div
-          className="drag-region flex items-center justify-between px-3 py-2.5 border-b border-slate-700/50 cursor-grab active:cursor-grabbing"
-          style={{ minHeight: '40px', WebkitAppRegion: 'drag' } as React.CSSProperties}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <GripVertical size={16} className="text-slate-400 shrink-0" />
-            <span className="text-xs font-medium text-slate-300 truncate">{resolvedAgentName}</span>
-            {/* Autopilot button - next to agent name */}
-            <div
-              className="no-drag shrink-0"
-              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            >
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoApproveTools}
-                onClick={() => handleAutoApproveToggle(!autoApproveTools)}
-                disabled={!allowSessionActions}
-                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                  autoApproveTools
-                    ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
-                    : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
-                }`}
-                title={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
-                aria-label={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
-              >
-                Autopilot
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    autoApproveTools
-                      ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
-                      : 'bg-slate-500'
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
-          <div
-            className="no-drag flex items-center gap-2 shrink-0"
-            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-          >
-            {/* Memory button */}
-            <button
-              type="button"
-              onClick={() => setIsMemoryDialogOpen(true)}
-              className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
-              title="Agent Memory"
-              aria-label="Agent Memory"
-            >
-              <Brain size={14} />
-            </button>
-            {allowSessionActions ? (
-              <button
-                type="button"
-                onClick={handleOpenSettings}
-                className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
-                title={settingsLabel}
-                aria-label={settingsLabel}
-              >
-                <Settings size={14} />
-              </button>
-            ) : null}
-            <button
-              onClick={() => {
-                // Close the overlay window completely
-                const avatarOverlayAPI = (
-                  window as unknown as {
-                    avatarOverlayAPI?: { exit?: () => void };
-                  }
-                ).avatarOverlayAPI;
-                if (avatarOverlayAPI?.exit) {
-                  avatarOverlayAPI.exit();
-                } else {
-                  resetAndClose();
-                }
-              }}
-              className="p-1.5 rounded-lg bg-slate-700/50 text-slate-400 hover:bg-red-500/20 hover:text-red-400 transition-colors"
-              title="Close window"
-            >
-              <X size={14} />
-            </button>
-          </div>
-        </div>
-
-        {/* Main Content - uses existing mainPanel with hideHeader */}
-        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">{mainPanel}</div>
-
-        {/* Dialogs */}
-        {windowedSettingsDialogPortal}
-        {renameDialog}
-        {deleteDialog}
-        {approvalDialog}
-        {approvalDialogReminder}
-        {assistantReasoningDialog}
-        {reasoningToolDialog}
-        {rejectReasonDialog}
-        {expandedStreamDialog}
-        <AgentMemoryDialog
-          isOpen={isMemoryDialogOpen}
-          onClose={() => setIsMemoryDialogOpen(false)}
-          agentId={agentId}
-          agentName={resolvedAgentName}
-        />
-
-        {/* Fixed drag strip at top - stays above dialogs for window dragging */}
-        {ReactDOM.createPortal(
-          <div
-            className="fixed top-0 left-0 right-0 h-3 cursor-grab active:cursor-grabbing"
-            style={
-              {
-                zIndex: 100010, // Higher than Dialog z-index (100002)
-                WebkitAppRegion: 'drag',
-                background: 'transparent',
-              } as React.CSSProperties
-            }
-          />,
-          document.body
-        )}
-      </div>
-    );
-  }
-
-  // When avatar overlay is active, hide the main dialog but keep session management running
-  // The overlay window handles all UI, this component just manages the session
-  return (
-    <>
-      {!avatarOverlayActive && !windowed && (
-        <Dialog
-          isOpen={isOpen}
-          onClose={resetAndClose}
-          maxWidth="4xl"
-          showCloseButton
-          headerContent={null}
-          zIndex={99999}
-          variant="default"
-          contentClassName="p-0"
-          overlayPaddingClassName="px-12 sm:px-16 py-12"
-          className=""
-        >
-          {mainPanel}
-        </Dialog>
-      )}
-
-      {renameDialog}
-      {deleteDialog}
-      {/* Hide approval dialog when overlay is active - overlay handles approvals via VoiceChatContainer */}
-      {!avatarOverlayActive && approvalDialog}
-      {!avatarOverlayActive && approvalDialogReminder}
-      {assistantReasoningDialog}
-      {reasoningToolDialog}
-      {/* Tool execution dialog from todo Done pill */}
-      {todoSelectedExecution && (
-        <ToolDetailDialog
-          execution={todoSelectedExecution}
-          onClose={() => {
-            setTodoSelectedExecution(null);
-          }}
-          liveStreams={liveStreams}
-          resolveStreamById={timelineStreamResolver ?? undefined}
-          resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-        />
-      )}
-      {!avatarOverlayActive && rejectReasonDialog}
-      {expandedStreamDialog}
-    </>
+    </RemoteCameraProvider>
   );
 });

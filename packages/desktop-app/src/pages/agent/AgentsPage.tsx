@@ -26,17 +26,18 @@ import {
   DownloadCloud,
   MessageSquare,
   Plus,
+  Settings,
   Share2,
   Sparkles,
   Trash2,
   Wrench,
-  Settings,
 } from 'lucide-react';
+
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
+import { DocsButton } from '../../components/DocsButton';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import type { ChatUIMode } from '../../components/chat/dialog/types';
-import { DocsButton } from '../../components/DocsButton';
 import { DocsExamples } from '../../components/docs/DocsExamples';
 import { VoiceBarsIcon } from '../../components/icons/VoiceBarsIcon';
 import {
@@ -71,7 +72,12 @@ import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useAllTools } from '../../hooks/useUser';
 import { useAgentStatusStore } from '../../stores/agentStatusStore';
-import type { Agent, AgentToolContext, AvatarTraitItem, AvatarTraitSource } from '../../stores/agentStore';
+import type {
+  Agent,
+  AgentToolContext,
+  AvatarTraitItem,
+  AvatarTraitSource,
+} from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
@@ -1570,7 +1576,7 @@ export function AgentsPage() {
       toolName: 'p1_agent',
       args: { action: 'preview', url },
       agentId: ROOT_AGENT_ID, // System tools must use root-agent
-      x_aglit_tool_reason: 'UI: Preview agent before import',
+      x_aglit_ai_tool_reason: 'UI: Preview agent before import',
     });
 
     if (result.isError || !result.data?.success) {
@@ -1606,7 +1612,7 @@ export function AgentsPage() {
       toolName: 'p1_agent',
       args: { action: 'import', importUrl: url },
       agentId: ROOT_AGENT_ID, // System tools must use root-agent
-      x_aglit_tool_reason: 'UI: Import agent from URL',
+      x_aglit_ai_tool_reason: 'UI: Import agent from URL',
     });
 
     if (result.isError || !(result.data as any)?.success) {
@@ -1714,7 +1720,7 @@ export function AgentsPage() {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'publish', agentId },
-        x_aglit_tool_reason: 'UI: Publish local agent',
+        x_aglit_ai_tool_reason: 'UI: Publish local agent',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
 
@@ -1766,7 +1772,7 @@ export function AgentsPage() {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'unpublish', agentId, publicAgentId },
-        x_aglit_tool_reason: 'UI: Unpublish local agent',
+        x_aglit_ai_tool_reason: 'UI: Unpublish local agent',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
 
@@ -2444,14 +2450,8 @@ export function AgentsPage() {
       wakeWords: Array.isArray(agentConfig.wakeWords)
         ? agentConfig.wakeWords.filter((p): p is string => typeof p === 'string')
         : [],
-      avatarEmotions: normalizeAvatarTraitItems(
-        agentConfig.avatarEmotions,
-        SYSTEM_AVATAR_EMOTIONS
-      ),
-      avatarActions: normalizeAvatarTraitItems(
-        agentConfig.avatarActions,
-        SYSTEM_AVATAR_ACTIONS
-      ),
+      avatarEmotions: normalizeAvatarTraitItems(agentConfig.avatarEmotions, SYSTEM_AVATAR_EMOTIONS),
+      avatarActions: normalizeAvatarTraitItems(agentConfig.avatarActions, SYSTEM_AVATAR_ACTIONS),
       assets: sanitizeAgentAssets(agentConfig.assets),
       chatProvider:
         normalizeProviderInput(
@@ -2969,14 +2969,8 @@ export function AgentsPage() {
       wakeWords: Array.isArray(agentConfig.wakeWords)
         ? agentConfig.wakeWords.filter((p): p is string => typeof p === 'string')
         : [],
-      avatarEmotions: normalizeAvatarTraitItems(
-        agentConfig.avatarEmotions,
-        SYSTEM_AVATAR_EMOTIONS
-      ),
-      avatarActions: normalizeAvatarTraitItems(
-        agentConfig.avatarActions,
-        SYSTEM_AVATAR_ACTIONS
-      ),
+      avatarEmotions: normalizeAvatarTraitItems(agentConfig.avatarEmotions, SYSTEM_AVATAR_EMOTIONS),
+      avatarActions: normalizeAvatarTraitItems(agentConfig.avatarActions, SYSTEM_AVATAR_ACTIONS),
       assets: sanitizeAgentAssets(agentConfig.assets),
       chatProvider:
         normalizeProviderInput(
@@ -3185,7 +3179,7 @@ export function AgentsPage() {
             },
             agentId,
             sessionId: nextSessionId,
-            x_aglit_tool_reason: `Narrate scenario start: ${scenario.name}`,
+            x_aglit_ai_tool_reason: `Narrate scenario start: ${scenario.name}`,
             hiddenFromConversation: true,
           });
         } catch (err) {
@@ -3287,7 +3281,7 @@ export function AgentsPage() {
                   ...(containerProfileId ? { terminal: containerProfileId } : {}),
                 }
               : undefined,
-          x_aglit_tool_reason: 'UI: Tool test',
+          x_aglit_ai_tool_reason: 'UI: Tool test',
         });
 
         return result.raw ?? result.data ?? result;
@@ -3418,17 +3412,17 @@ export function AgentsPage() {
 
   const leftFooterActions: FooterAction[] = current
     ? [
-      {
-        id: 'revert',
-        label: 'Revert',
-        variant: 'secondary',
-        onClick: handleCombinedRevert,
-        disabled: !hasAnyUnsavedChanges || isAnySaving,
-      },
-      {
-        id: 'delete',
-        label: 'Delete',
-        variant: 'danger',
+        {
+          id: 'revert',
+          label: 'Revert',
+          variant: 'secondary',
+          onClick: handleCombinedRevert,
+          disabled: !hasAnyUnsavedChanges || isAnySaving,
+        },
+        {
+          id: 'delete',
+          label: 'Delete',
+          variant: 'danger',
           icon: <Trash2 size={16} />,
           onClick: handleDelete,
           disabled: isAnySaving || isSystemAgent,
@@ -3439,15 +3433,15 @@ export function AgentsPage() {
 
   const rightFooterActions: FooterAction[] = current
     ? [
-      {
-        id: 'save',
-        label: 'Save Changes',
-        variant: 'primary',
-        onClick: handleCombinedSave,
-        disabled: !hasAnyUnsavedChanges,
-        loading: isAnySaving,
-      },
-    ]
+        {
+          id: 'save',
+          label: 'Save Changes',
+          variant: 'primary',
+          onClick: handleCombinedSave,
+          disabled: !hasAnyUnsavedChanges,
+          loading: isAnySaving,
+        },
+      ]
     : [];
 
   const tabs: TabConfig[] = useMemo(

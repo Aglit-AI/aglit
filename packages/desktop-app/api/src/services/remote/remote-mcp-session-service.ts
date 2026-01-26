@@ -11,6 +11,7 @@ import {
   unregisterProviderInvocation,
 } from '../chat/chat-orchestrator-service';
 import { ChatHistoryService } from '../chat/chat-history-service';
+import { writeSessionConfigFile } from '../chat/session-config-utils';
 
 interface SessionBootstrapOptions {
   agentId: string;
@@ -124,7 +125,7 @@ export class RemoteMcpSessionService {
     config.updatedAt = now;
 
     try {
-      await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+      await writeSessionConfigFile(configPath, config);
     } catch (error) {
       console.warn('⚠️ [RemoteMcpSessionService] Failed to write session-config.json:', error);
     }

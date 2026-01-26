@@ -18,6 +18,7 @@ import {
   InteractionManager,
   Modal,
   NativeModules,
+  PermissionsAndroid,
   PixelRatio,
   Platform,
   RefreshControl,
@@ -502,6 +503,25 @@ async function registerForPushNotificationsAsync(): Promise<PushRegistration | n
     });
     console.error('[PushNotifications] Failed to get push token:', error);
     return null;
+  }
+}
+
+async function requestCameraPermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') {
+    return true;
+  }
+
+  try {
+    const alreadyGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.CAMERA);
+    if (alreadyGranted) {
+      return true;
+    }
+
+    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA);
+    return result === PermissionsAndroid.RESULTS.GRANTED;
+  } catch (error) {
+    console.warn('[permissions] Failed to request camera permission', error);
+    return false;
   }
 }
 
@@ -3526,6 +3546,17 @@ true;
             break;
           default:
             console.log(prefix, message);
+        }
+        return;
+      }
+
+      if (parsed.type === 'requestCameraPermission') {
+        const granted = await requestCameraPermission();
+        if (chatWebViewRef.current?.injectJavaScript) {
+          const detailJson = JSON.stringify({ granted });
+          chatWebViewRef.current.injectJavaScript(
+            `window.dispatchEvent(new CustomEvent('aglit-native-camera-permission', { detail: ${detailJson} })); true;`
+          );
         }
         return;
       }

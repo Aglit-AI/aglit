@@ -307,16 +307,31 @@ export class BrowserProvider {
         }
       }
 
+      // Only acquire the global lock for actions that mutate browser/page state.
+      // Read-only actions (list, list_tabs, view_logs, etc.) run without locking.
+      const BROWSER_LOCKED_ACTIONS = new Set([
+        'navigate',
+        'execute_javascript',
+        'open_tab',
+        'close_tab',
+        'switch_tab',
+        'select_file',
+        'download_file',
+      ]);
+      const browserAction = toolArgs?.action as string | undefined;
+      const needsBrowserLock = browserAction ? BROWSER_LOCKED_ACTIONS.has(browserAction) : true;
+
       // Check if should run in background
       if (executionOptions.run_in_background) {
         if (!resolvedBrowserId) {
           throw new Error('Browser tools running in background require a windowId');
         }
 
+        const executeFn = () => (tool as any).execute(toolArgsWithContext, executionContext);
         const executeFunction = async () => {
-          return await GlobalToolLock.runWithLock(`BrowserProvider:${toolName}`, async () => {
-            return await (tool as any).execute(toolArgsWithContext, executionContext);
-          });
+          return needsBrowserLock
+            ? await GlobalToolLock.runWithLock(`BrowserProvider:${toolName}`, executeFn)
+            : await executeFn();
         };
 
         const execution = await this.backgroundManager.startBackgroundExecution(
@@ -347,10 +362,11 @@ export class BrowserProvider {
         };
       }
 
-      // Synchronous execution with global lock to prevent concurrent agent interference
-      const result = await GlobalToolLock.runWithLock(`BrowserProvider:${toolName}`, async () => {
-        return await (tool as any).execute(toolArgsWithContext, executionContext);
-      });
+      // Synchronous execution — only lock for mutating actions
+      const executeSyncFn = () => (tool as any).execute(toolArgsWithContext, executionContext);
+      const result = needsBrowserLock
+        ? await GlobalToolLock.runWithLock(`BrowserProvider:${toolName}`, executeSyncFn)
+        : await executeSyncFn();
 
       // Automatically trigger background capture after successful tool execution
       // This ensures screenshots and network dumps are captured for all browser interactions

@@ -11,7 +11,7 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
   const cancelledType = args.cancelledType;
   const cancelledReason = args.cancelledReason;
   const notes = args.notes;
-  const reason = args.x_aglit_tool_reason;
+  const reason = args.x_aglit_ai_tool_reason;
 
   const isCancelling = Boolean(cancelledType);
 
@@ -21,7 +21,9 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
         className={`flex items-center gap-1.5 ${isCancelling ? 'text-rose-300' : 'text-emerald-300'}`}
       >
         {isCancelling ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
-        <span className="font-medium text-xs">{isCancelling ? 'Cancel Todo' : 'Mark Todo Done'}</span>
+        <span className="font-medium text-xs">
+          {isCancelling ? 'Cancel Todo' : 'Mark Todo Done'}
+        </span>
       </div>
       {reason && <div className="text-[10px] text-slate-400 italic">{reason}</div>}
       <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 space-y-1">

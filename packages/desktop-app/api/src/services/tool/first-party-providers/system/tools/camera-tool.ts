@@ -36,7 +36,8 @@ export class CameraTool extends BaseTool {
   }
 
   async execute(args: Record<string, any>, context?: ToolExecutionContext) {
-    const source = (args.source as CameraSource) ?? 'desktop';
+    const rawSource = typeof args.source === 'string' ? args.source : undefined;
+    const source: CameraSource = rawSource === 'desktop' ? 'desktop' : 'remote';
     const action = (args.action ?? args.operation) as CameraAction | undefined;
 
     if (!action) {
@@ -48,11 +49,12 @@ export class CameraTool extends BaseTool {
       return this.executeRemote(action, args, context);
     }
 
-    // Desktop camera source (original behavior)
+    // Desktop camera source (native macOS capture)
     if (process.platform !== 'darwin') {
-      return this.createErrorResult('Desktop camera capture is only available on macOS.', {
-        windowId: 'system',
-      });
+      return this.createErrorResult(
+        "Desktop camera capture is only available on macOS. Use source: 'remote' for browser capture.",
+        { windowId: 'system' }
+      );
     }
 
     switch (action) {

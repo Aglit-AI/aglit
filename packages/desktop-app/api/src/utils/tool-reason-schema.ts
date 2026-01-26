@@ -1,9 +1,26 @@
 import { ExtendedJSONSchema } from '@aglit-ai/types';
 
 const DEFAULT_REASON_DESCRIPTION = 'Brief reason for this action (spoken in voice mode)';
+const DEFAULT_APPROVAL_REQUEST_DESCRIPTION =
+  'Short approval question in the format: "I need to <action/tool> to do this. Are you okay with this?"';
+const DEFAULT_POST_APPROVAL_DESCRIPTION =
+  'Brief confirmation after approval (use an empty string if not needed).';
+const DEFAULT_CHAT_TITLE_DESCRIPTION =
+  'Short descriptive chat title for the request (use an empty string to keep the current title).';
+
+interface FrameworkParamSpec {
+  name: string;
+  description: string;
+}
+
+interface FrameworkParamOptions {
+  reasonDescription?: string;
+  requireAll?: boolean;
+  requiredParams?: string[];
+}
 
 /**
- * Returns a copy of the provided schema with `x_aglit_tool_reason` defined as an OPTIONAL property.
+ * Returns a copy of the provided schema with `x_aglit_ai_tool_reason` defined as an OPTIONAL property.
  * Use this for AI-facing schemas where we want the AI to know about the parameter but will
  * inject a default on the server side if not provided.
  */
@@ -32,9 +49,9 @@ export function addOptionalReasonToSchema(
       : DEFAULT_REASON_DESCRIPTION;
 
   // Add as optional property (don't add to required array)
-  const existingReason = normalizedSchema.properties.x_aglit_tool_reason;
+  const existingReason = normalizedSchema.properties.x_aglit_ai_tool_reason;
   if (!existingReason || typeof existingReason !== 'object') {
-    normalizedSchema.properties.x_aglit_tool_reason = {
+    normalizedSchema.properties.x_aglit_ai_tool_reason = {
       type: 'string',
       description: reasonDescription,
     };
@@ -73,9 +90,9 @@ export function enforceReasonRequirementOnSchema(
       ? customDescription.trim()
       : DEFAULT_REASON_DESCRIPTION;
 
-  const existingReason = normalizedSchema.properties.x_aglit_tool_reason;
+  const existingReason = normalizedSchema.properties.x_aglit_ai_tool_reason;
   if (!existingReason || typeof existingReason !== 'object') {
-    normalizedSchema.properties.x_aglit_tool_reason = {
+    normalizedSchema.properties.x_aglit_ai_tool_reason = {
       type: 'string',
       description: reasonDescription,
     };
@@ -83,7 +100,7 @@ export function enforceReasonRequirementOnSchema(
     !existingReason.description ||
     (typeof existingReason.description === 'string' && !existingReason.description.trim())
   ) {
-    normalizedSchema.properties.x_aglit_tool_reason = {
+    normalizedSchema.properties.x_aglit_ai_tool_reason = {
       ...existingReason,
       description: reasonDescription,
     };
@@ -93,10 +110,82 @@ export function enforceReasonRequirementOnSchema(
     ? normalizedSchema.required.filter(field => typeof field === 'string')
     : [];
 
-  if (!requiredFields.includes('x_aglit_tool_reason')) {
-    requiredFields.push('x_aglit_tool_reason');
+  if (!requiredFields.includes('x_aglit_ai_tool_reason')) {
+    requiredFields.push('x_aglit_ai_tool_reason');
   }
 
   normalizedSchema.required = requiredFields;
+  return normalizedSchema;
+}
+
+/**
+ * Returns a copy of the provided schema with x_aglit_ai framework parameters added.
+ * Use this for AI-facing schemas so the model always sees the parameters.
+ */
+export function addFrameworkParamsToSchema(
+  schema: ExtendedJSONSchema | undefined,
+  options: FrameworkParamOptions = {}
+): ExtendedJSONSchema {
+  const clonedSchema: ExtendedJSONSchema = schema
+    ? (JSON.parse(JSON.stringify(schema)) as ExtendedJSONSchema)
+    : ({ type: 'object' } as ExtendedJSONSchema);
+
+  const normalizedSchema: ExtendedJSONSchema = {
+    type: clonedSchema.type ?? 'object',
+    ...clonedSchema,
+  };
+
+  if (!normalizedSchema.properties || typeof normalizedSchema.properties !== 'object') {
+    normalizedSchema.properties = {};
+  } else {
+    normalizedSchema.properties = { ...normalizedSchema.properties };
+  }
+
+  const reasonDescription =
+    typeof options.reasonDescription === 'string' && options.reasonDescription.trim().length > 0
+      ? options.reasonDescription.trim()
+      : DEFAULT_REASON_DESCRIPTION;
+
+  const params: FrameworkParamSpec[] = [
+    { name: 'x_aglit_ai_tool_reason', description: reasonDescription },
+    { name: 'x_aglit_ai_approval_request', description: DEFAULT_APPROVAL_REQUEST_DESCRIPTION },
+    { name: 'x_aglit_ai_post_approval_message', description: DEFAULT_POST_APPROVAL_DESCRIPTION },
+    { name: 'x_aglit_ai_set_chat_title', description: DEFAULT_CHAT_TITLE_DESCRIPTION },
+  ];
+
+  for (const param of params) {
+    const existing = normalizedSchema.properties[param.name];
+    if (!existing || typeof existing !== 'object') {
+      normalizedSchema.properties[param.name] = {
+        type: 'string',
+        description: param.description,
+      };
+    } else if (
+      !existing.description ||
+      (typeof existing.description === 'string' && !existing.description.trim())
+    ) {
+      normalizedSchema.properties[param.name] = {
+        ...existing,
+        description: param.description,
+      };
+    }
+  }
+
+  const requiredParamNames = options.requireAll
+    ? params.map(param => param.name)
+    : (options.requiredParams?.filter(name => typeof name === 'string') ?? []);
+
+  if (requiredParamNames.length > 0) {
+    const requiredFields = Array.isArray(normalizedSchema.required)
+      ? normalizedSchema.required.filter(field => typeof field === 'string')
+      : [];
+    for (const paramName of requiredParamNames) {
+      if (!requiredFields.includes(paramName)) {
+        requiredFields.push(paramName);
+      }
+    }
+    normalizedSchema.required = requiredFields;
+  }
+
   return normalizedSchema;
 }

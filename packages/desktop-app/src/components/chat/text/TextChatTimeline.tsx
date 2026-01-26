@@ -9,11 +9,7 @@ import {
   useState,
 } from 'react';
 
-import type {
-  SessionConversation,
-  SessionPausedAction,
-  ToolExecutionRecord,
-} from '@aglit-ai/types';
+import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { Bot, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 
@@ -25,17 +21,9 @@ import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
-import {
-  doesExecutionMatchPendingApproval,
-  resolveToolDisplayName,
-  resolveToolOperationLabel,
-} from '../utils/toolDisplay';
+import { resolveToolDisplayName, resolveToolOperationLabel } from '../utils/toolDisplay';
 import { computeClickOverlay, resolveToolPreviewFrame } from '../utils/toolPreview';
-import {
-  formatToolReasonText,
-  resolvePendingToolReason,
-  resolveToolReason,
-} from '../utils/toolReason';
+import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { MessageItem } from './TextMessageItem';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
@@ -261,10 +249,7 @@ export function buildTimelineItems(
   const shouldSkipReason = (tool: ToolExecutionRecord, reason: string): boolean => {
     const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
     const action = resolveToolAction(tool).toLowerCase();
-    if (
-      normalizedToolId === 'p1_system' &&
-      (action === 'finalize' || action === 'respond_to_user')
-    ) {
+    if (normalizedToolId === 'p1_system' && action === 'respond_to_user') {
       return true;
     }
     return reason.trim().toLowerCase() === 'wrapping up';
@@ -288,7 +273,7 @@ export function buildTimelineItems(
         return { text: formatToolReasonText(reason) ?? reason, isReasoning: true };
       }
     }
-    // Fall back to any reason, but still skip "Wrapping up" and finalize tools
+    // Fall back to any reason, but still skip "Wrapping up" and respond_to_user tools
     for (const tool of sortedTools) {
       const reason = resolveToolReason(tool);
       if (reason && !shouldSkipReason(tool, reason)) {
@@ -489,9 +474,7 @@ export function buildTimelineItems(
       const baseTimestamp =
         maxToolTimestamp > 0 ? maxToolTimestamp : new Date(session.lastActivity).getTime();
       const anchorTimestamp =
-        lastUserTimestamp !== null
-          ? Math.max(baseTimestamp, lastUserTimestamp + 1)
-          : baseTimestamp;
+        lastUserTimestamp !== null ? Math.max(baseTimestamp, lastUserTimestamp + 1) : baseTimestamp;
       const messageTimestamp = new Date(anchorTimestamp);
       items.push({
         type: 'message',
@@ -917,25 +900,6 @@ export const collapseAssistantTimelineItems = (
   return collapsed;
 };
 
-const resolveFormattedToolReason = (
-  execution: ToolExecutionRecord,
-  pendingToolApproval: SessionPausedAction | null
-): string | null => {
-  const directReason = resolveToolReason(execution);
-  if (directReason) {
-    return formatToolReasonText(directReason);
-  }
-
-  if (pendingToolApproval && doesExecutionMatchPendingApproval(execution, pendingToolApproval)) {
-    const pendingReason = resolvePendingToolReason(pendingToolApproval);
-    if (pendingReason) {
-      return formatToolReasonText(pendingReason);
-    }
-  }
-
-  return null;
-};
-
 // Memoized carousel item to prevent re-renders during scroll
 
 export const TextChatTimeline = memo(function TextChatTimeline({
@@ -1060,11 +1024,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const activeSession = activeSessions[sessionId];
     const isEnded = Boolean(endedSessions[sessionId]);
     const isStopped = Boolean(activeSession?.status === 'stopped') && !isEnded;
-    const isActive = Boolean(activeSession?.status === 'active') && !isEnded;
     // Check !isEnded for both status and streaming - if session is marked ended,
     // it should never show as active even if isStreaming flag wasn't cleared
     return {
-      isSessionActive: !isEnded && (isActive || Boolean(activeSession?.isStreaming)),
+      isSessionActive: !isEnded && Boolean(activeSession?.isStreaming),
       wasSessionManuallyStopped: isStopped,
     };
   }, [activeSessions, endedSessions, sessionId]);
@@ -2071,7 +2034,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           onClose={() => {
             setSelectedTool(null);
           }}
-          toolReason={resolveFormattedToolReason(selectedTool, pendingToolApproval)}
           streamPreview={
             selectedToolPreview
               ? {

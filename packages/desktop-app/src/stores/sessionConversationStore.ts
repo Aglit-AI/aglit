@@ -173,9 +173,15 @@ export const useSessionConversationStore = create<SessionConversationState>()(
         const messages = [...(existing.messages ?? [])];
         const lastIdx = messages.length - 1;
 
-        // If last message is from assistant, update it; otherwise append new assistant message
+        // If last message is from assistant, update it; otherwise append new assistant message.
+        // Preserve the original timestamp so streaming updates don't reorder the timeline.
         if (lastIdx >= 0 && messages[lastIdx].role === 'assistant') {
-          messages[lastIdx] = { ...messages[lastIdx], content, timestamp: new Date() };
+          const existingTimestamp = messages[lastIdx].timestamp;
+          messages[lastIdx] = {
+            ...messages[lastIdx],
+            content,
+            timestamp: existingTimestamp ?? new Date(),
+          };
         } else {
           messages.push({ role: 'assistant' as const, content, timestamp: new Date() });
         }

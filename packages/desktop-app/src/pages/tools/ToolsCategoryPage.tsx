@@ -654,7 +654,6 @@ const DetailsTabContent = ({
           required
         />
       </DetailSectionCard>
-
     </div>
   );
 };
@@ -1402,7 +1401,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
             action: 'view',
             file_path: filePath,
           },
-          x_aglit_tool_reason: 'UI: Read tool implementation file',
+          x_aglit_ai_tool_reason: 'UI: Read tool implementation file',
         });
 
         if (cancelled) return;
@@ -1483,7 +1482,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const result = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'list' },
-        x_aglit_tool_reason: 'UI: List tools',
+        x_aglit_ai_tool_reason: 'UI: List tools',
       });
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load tools');
@@ -1935,7 +1934,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const createResult = await (executeTool as any)({
         toolName: 'p1_tool',
         args: { action: 'create', ...payload },
-        x_aglit_tool_reason: 'UI: Create tool',
+        x_aglit_ai_tool_reason: 'UI: Create tool',
       });
       const createData = createResult.data as { toolId?: string } | undefined;
       if (!createResult.success || !createData?.toolId) {
@@ -1945,7 +1944,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const data = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'get' as const, toolId: createData.toolId },
-        x_aglit_tool_reason: 'UI: Load created tool',
+        x_aglit_ai_tool_reason: 'UI: Load created tool',
       });
       if (!data.success || !data.data?.tool) {
         throw new Error(data.error || 'Failed to load created tool');
@@ -2087,7 +2086,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const createResult = await (executeTool as any)({
         toolName: 'p1_tool',
         args: { action: 'create', ...payload },
-        x_aglit_tool_reason: 'UI: Clone tool',
+        x_aglit_ai_tool_reason: 'UI: Clone tool',
       });
       const createData = createResult.data as { toolId?: string } | undefined;
       if (!createResult.success || !createData?.toolId) {
@@ -2097,7 +2096,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const data = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'get' as const, toolId: createData.toolId },
-        x_aglit_tool_reason: 'UI: Load cloned tool',
+        x_aglit_ai_tool_reason: 'UI: Load cloned tool',
       });
       if (!data.success || !data.data?.tool) {
         throw new Error(data.error || 'Failed to load cloned tool');
@@ -2190,12 +2189,12 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         ? (executeTool as any)({
             toolName: 'p1_tool',
             args: { action: 'create', ...payload },
-            x_aglit_tool_reason: 'UI: Create tool',
+            x_aglit_ai_tool_reason: 'UI: Create tool',
           })
         : (executeTool as any)({
             toolName: 'p1_tool',
             args: { action: 'update', toolId: selectedTool.id, ...payload },
-            x_aglit_tool_reason: 'UI: Update tool',
+            x_aglit_ai_tool_reason: 'UI: Update tool',
           }));
       if (!saveResult.success) {
         throw new Error(saveResult.error || 'Failed to save tool');
@@ -2204,7 +2203,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const data = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'get' as const, toolId: selectedTool.id },
-        x_aglit_tool_reason: 'UI: Load saved tool',
+        x_aglit_ai_tool_reason: 'UI: Load saved tool',
       });
       if (!data.success || !data.data?.tool) {
         throw new Error(data.error || 'Failed to load saved tool');
@@ -2224,7 +2223,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           content: fileContent || '',
           overwrite: true,
         },
-        x_aglit_tool_reason: 'UI: Write tool implementation file',
+        x_aglit_ai_tool_reason: 'UI: Write tool implementation file',
       });
       if (!writeResult.success) {
         throw new Error(writeResult.error || 'Failed to write tool file');
@@ -2310,7 +2309,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       const deleteResult = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'delete', toolId: selectedTool.id },
-        x_aglit_tool_reason: 'UI: Delete tool',
+        x_aglit_ai_tool_reason: 'UI: Delete tool',
       });
       if (!deleteResult.success) {
         throw new Error(deleteResult.error || 'Failed to delete tool');
@@ -2486,7 +2485,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
                 ...(containerProfileId ? { terminal: containerProfileId } : {}),
               }
             : undefined,
-        x_aglit_tool_reason: 'UI: Execute tool from tools page',
+        x_aglit_ai_tool_reason: 'UI: Execute tool from tools page',
       });
 
       return result.raw ?? result.data ?? result;

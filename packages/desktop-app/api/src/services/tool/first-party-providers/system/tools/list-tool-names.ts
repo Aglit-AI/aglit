@@ -27,7 +27,7 @@ const PROVIDER_DEFINITIONS = {
   p1_system: {
     prefix: 'p1_system_',
     description:
-      'System tools: agent/tool/task management, speak, wait, respond_to_user (alias finalize), profiles, MCP integration',
+      'System tools: agent/tool/task management, speak, wait, respond_to_user, profiles, MCP integration',
   },
   p1_profile: {
     prefix: 'p1_profile',

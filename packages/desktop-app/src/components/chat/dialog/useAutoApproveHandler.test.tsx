@@ -4,9 +4,9 @@
  *
  * Unit tests for the auto-approve handler hook.
  */
+import { useRef, useState } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { useRef, useState } from 'react';
 
 import { useAutoApproveHandler } from './useAutoApproveHandler';
 
@@ -76,7 +76,7 @@ describe('useAutoApproveHandler', () => {
         skipTouchId: true,
       },
       agentId: 'agent-1',
-      x_aglit_tool_reason: 'UI: Approve all pending tools',
+      x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
     });
   });
 });

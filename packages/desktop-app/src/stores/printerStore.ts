@@ -51,7 +51,7 @@ export const usePrinterStore = create<PrinterStoreState>((set, get) => ({
               options.includeOffline !== undefined ? Boolean(options.includeOffline) : true,
           },
         },
-        x_aglit_tool_reason: 'UI: List printers',
+        x_aglit_ai_tool_reason: 'UI: List printers',
       });
 
       if (!result.success || !result.data) {

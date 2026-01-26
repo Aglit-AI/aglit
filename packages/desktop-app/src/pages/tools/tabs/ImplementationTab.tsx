@@ -55,7 +55,7 @@ export function ImplementationTab({
       const result = await executeTool({
         toolName: 'p1_tool',
         args: { action: 'open_directory', toolId: tool.id },
-        x_aglit_tool_reason: 'UI: Open tool directory',
+        x_aglit_ai_tool_reason: 'UI: Open tool directory',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to open tool directory');

@@ -13,8 +13,8 @@ import { executeTool } from '../../../../hooks/useToolsAPI';
 import { useUserContext } from '../../../../hooks/useUser';
 import { useAgentStatusStore } from '../../../../stores/agentStatusStore';
 import { useAgentStore } from '../../../../stores/agentStore';
-import { useThemeStore } from '../../../../stores/themeStore';
 import type { Agent } from '../../../../stores/agentStore';
+import { useThemeStore } from '../../../../stores/themeStore';
 import type { ApiAgent } from '../../../../types/api';
 import { copyToClipboard, truncateUrl } from '../../../../utils/urlUtils';
 import { ClaudeDesktopConnectorSection } from './connectors/ClaudeDesktopConnectorSection';
@@ -38,12 +38,7 @@ type ConnectableAgent = ApiAgent | Agent;
 
 interface ConnectorsTabProps {
   item: ConnectableAgent;
-  onLaunchAgent: (
-    agentId: string,
-    message?: string,
-    mode?: ChatUIMode,
-    windowed?: boolean
-  ) => void;
+  onLaunchAgent: (agentId: string, message?: string, mode?: ChatUIMode, windowed?: boolean) => void;
 }
 
 interface InstallationInfoResponse {
@@ -127,7 +122,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       const response = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'configure_claude', agentId: agent.id },
-        x_aglit_tool_reason: `UI: Configure Claude for ${agent.id}`,
+        x_aglit_ai_tool_reason: `UI: Configure Claude for ${agent.id}`,
       });
 
       if (response.success) {
@@ -147,7 +142,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       const response = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'configure_claude', agentId: agent.id, autoRestart: true },
-        x_aglit_tool_reason: `UI: Configure Claude Desktop for ${agent.id}`,
+        x_aglit_ai_tool_reason: `UI: Configure Claude Desktop for ${agent.id}`,
       });
 
       if (response?.success !== false) {
@@ -214,7 +209,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       const response = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'configure_chatgpt', agentId: agent.id },
-        x_aglit_tool_reason: `UI: Configure ChatGPT for ${agent.id}`,
+        x_aglit_ai_tool_reason: `UI: Configure ChatGPT for ${agent.id}`,
       });
       const instructions = (response.data as { instructions?: string } | undefined)?.instructions;
 
@@ -420,7 +415,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'update', agentId: agent.id, remoteMcpEnabled: false },
-        x_aglit_tool_reason: `UI: Disable MCP for ${agent.id}`,
+        x_aglit_ai_tool_reason: `UI: Disable MCP for ${agent.id}`,
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to disable MCP');

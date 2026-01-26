@@ -60,7 +60,7 @@ export const useTvStore = create<TvStoreState>((set, get) => ({
             mdnsTimeoutMs: options.mdnsTimeoutMs,
           },
         },
-        x_aglit_tool_reason: 'UI: List TV devices',
+        x_aglit_ai_tool_reason: 'UI: List TV devices',
       });
 
       if (!result.success || !result.data) {

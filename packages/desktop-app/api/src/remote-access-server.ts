@@ -2213,7 +2213,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         ...(req.body?.tool ? { tool: req.body.tool } : {}),
         ...(req.body?.targetSessionId ? { targetSessionId: req.body.targetSessionId } : {}),
       },
-      x_aglit_tool_reason: `Remote: ${action === 'approve' ? 'Approve' : 'Reject'} pending tool`,
+      x_aglit_ai_tool_reason: `Remote: ${action === 'approve' ? 'Approve' : 'Reject'} pending tool`,
     };
 
     try {
@@ -2227,7 +2227,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
               name: toolBody.toolName,
               arguments: {
                 ...toolBody.args,
-                x_aglit_tool_reason: toolBody.x_aglit_tool_reason,
+                x_aglit_ai_tool_reason: toolBody.x_aglit_ai_tool_reason,
               },
             },
           },

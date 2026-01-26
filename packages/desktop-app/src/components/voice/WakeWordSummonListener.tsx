@@ -41,17 +41,7 @@ type WakeWordAgent = {
   id: string;
   name: string | null;
   wakeWords: string[];
-  greetingPhrases: string[];
 };
-
-// Default greeting phrases when agent doesn't have custom ones
-const DEFAULT_GREETING_PHRASES = [
-  '${action:greet} Hey ${knowledge:firstName}! ${emotion:happy} What can I help you with?',
-  '${action:wave} Hi there ${knowledge:firstName}! ${emotion:cheerful} How can I assist you today?',
-  '${emotion:friendly} Hey! ${action:greet} What do you need help with?',
-  '${action:salute} At your service, ${knowledge:firstName}! ${emotion:eager} What would you like me to do?',
-  "${emotion:warm} Hello ${knowledge:firstName}! ${action:wave} I'm ready when you are.",
-];
 
 const normalizeWakeWord = (value: string): string => value.trim().toLowerCase();
 
@@ -162,10 +152,6 @@ export function WakeWordSummonListener() {
         id: agent.id,
         name: agent.name ?? null,
         wakeWords,
-        greetingPhrases:
-          agent.greetingPhrases && agent.greetingPhrases.length > 0
-            ? agent.greetingPhrases
-            : DEFAULT_GREETING_PHRASES,
       };
 
       if (wakeWords.some(word => word.includes('lucas'))) {
@@ -314,25 +300,10 @@ export function WakeWordSummonListener() {
           return;
         }
 
-        // Determine if we need a greeting phrase (wake word only, no message)
-        let summonGreeting: string | undefined;
-        if (!summonMessage && target.greetingPhrases.length > 0) {
-          // Pick a random greeting phrase
-          const randomIndex = Math.floor(Math.random() * target.greetingPhrases.length);
-          summonGreeting = target.greetingPhrases[randomIndex];
-          if (debugEnabled) {
-            console.log('[WakeWordSummon] Using greeting phrase:', summonGreeting);
-          }
-        }
-
-        // Set dispatched flag to prevent intro phrase from playing
-        if (summonMessage || summonGreeting) {
+        // Set dispatched flag to prevent intro phrase from playing (only when we have a message)
+        if (summonMessage) {
           const voiceSessionStore = useVoiceSessionStore.getState();
           voiceSessionStore.setWakeWordMessageDispatched(init.sessionId, true);
-          // Also set the summon greeting for the voice session to speak
-          if (summonGreeting) {
-            voiceSessionStore.setSummonGreeting(init.sessionId, summonGreeting);
-          }
         }
 
         const avatarMode = (window as any).electronAPI?.avatarMode;
@@ -341,9 +312,8 @@ export function WakeWordSummonListener() {
           const openMode = wakeWordSummonMode || 'voice';
           const result = await avatarMode.enable(target.id, init.sessionId, openMode, {
             agentName: target.name ?? undefined,
-            skipIntroPhrase: Boolean(summonMessage || summonGreeting),
+            skipIntroPhrase: Boolean(summonMessage),
             summonMessage: summonMessage || undefined,
-            summonGreeting: summonGreeting || undefined,
             wakeWordDetected: true,
             agentConfig: target,
           });

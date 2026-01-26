@@ -9,10 +9,7 @@ import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 
 let useSessionConversationStore: typeof import('./sessionConversationStore').useSessionConversationStore;
 
-const makeConversation = (
-  sessionId: string,
-  messages: SessionMessage[]
-): SessionConversation => {
+const makeConversation = (sessionId: string, messages: SessionMessage[]): SessionConversation => {
   const now = new Date();
   return {
     id: sessionId,
@@ -98,5 +95,30 @@ describe('sessionConversationStore', () => {
     const updated = useSessionConversationStore.getState().conversations[sessionId];
     expect(updated.messages?.length).toBe(1);
     expect(updated.messages?.[0].content).toBe('Same content');
+  });
+
+  it('preserves assistant message timestamp when updating content', () => {
+    const sessionId = 'session-3';
+    const originalTimestamp = new Date('2026-01-26T19:18:23.636Z');
+    const assistantMessage: SessionMessage = {
+      role: 'assistant',
+      content: 'Initial response',
+      timestamp: originalTimestamp,
+    };
+
+    useSessionConversationStore.setState({
+      conversations: {
+        [sessionId]: makeConversation(sessionId, [assistantMessage]),
+      },
+    });
+
+    useSessionConversationStore
+      .getState()
+      .updateLastAssistantMessage(sessionId, 'Updated response');
+
+    const updated = useSessionConversationStore.getState().conversations[sessionId];
+    expect(updated.messages?.length).toBe(1);
+    expect(updated.messages?.[0].content).toBe('Updated response');
+    expect(updated.messages?.[0].timestamp).toBe(originalTimestamp);
   });
 });

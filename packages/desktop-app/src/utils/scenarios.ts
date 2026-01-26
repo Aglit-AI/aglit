@@ -134,7 +134,7 @@ export async function runAgentScenario({
       sessionId: sessionId ?? undefined,
       userHidden: false,
       hiddenFromConversation: false,
-      x_aglit_tool_reason: `UI: Launch scenario ${scenario.name}`,
+      x_aglit_ai_tool_reason: `UI: Launch scenario ${scenario.name}`,
     });
 
   const runFallbackBlockchainScenario = async (): Promise<ToolExecutionResult> => {
@@ -174,7 +174,7 @@ export async function runAgentScenario({
         args: { action: 'speak', text: intro, use_cached: true },
         agentId,
         sessionId: sessionId ?? undefined,
-        x_aglit_tool_reason: 'Narrating the blockchain explorer walkthrough',
+        x_aglit_ai_tool_reason: 'Narrating the blockchain explorer walkthrough',
       });
     } catch {
       // ignore
@@ -187,7 +187,7 @@ export async function runAgentScenario({
         args: { action: 'navigate', url: explorerUrl, browserType: 'chrome' },
         agentId,
         sessionId: sessionId ?? undefined,
-        x_aglit_tool_reason: "I'm opening a browser to show you how I inspect crypto activity",
+        x_aglit_ai_tool_reason: "I'm opening a browser to show you how I inspect crypto activity",
       });
       const navResult =
         (nav.data as any)?.result || (nav.data as any)?.results || (nav.data as any)?.content;
@@ -215,7 +215,7 @@ export async function runAgentScenario({
           args: { action: 'execute_javascript', code: js, windowId },
           agentId,
           sessionId: sessionId ?? undefined,
-          x_aglit_tool_reason: 'Typing the wallet into the explorer',
+          x_aglit_ai_tool_reason: 'Typing the wallet into the explorer',
         });
       } catch {
         /* ignore */
@@ -231,7 +231,7 @@ export async function runAgentScenario({
         },
         agentId,
         sessionId: sessionId ?? undefined,
-        x_aglit_tool_reason: 'Narrating the transaction summary',
+        x_aglit_ai_tool_reason: 'Narrating the transaction summary',
       });
     } catch {
       /* ignore */

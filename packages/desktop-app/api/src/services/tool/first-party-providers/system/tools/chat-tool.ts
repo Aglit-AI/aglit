@@ -74,6 +74,7 @@ import {
   updateSessionProviderSettings,
   updateSessionVoiceMode,
 } from '../../../../chat/chat-history-service';
+import { writeSessionConfigFile } from '../../../../chat/session-config-utils';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -1557,7 +1558,7 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     try {
-      await fs.promises.writeFile(configPath, JSON.stringify(nextConfig, null, 2), 'utf-8');
+      await writeSessionConfigFile(configPath, nextConfig);
     } catch (error) {
       console.warn('[ChatTool] Failed to persist session-config.json:', error);
     }

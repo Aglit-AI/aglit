@@ -26,6 +26,7 @@ import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { executeTool } from '@aglit-ai/sdk';
 import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext } from '@aglit-ai/types';
+import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
 
 const router = Router();
 
@@ -65,8 +66,7 @@ function buildToolErrorResult(error: ToolExecutionResponse['error']) {
     typeof error?.message === 'string' && error.message.trim().length > 0
       ? error.message.trim()
       : 'Tool execution failed';
-  const dataText =
-    error?.data !== undefined ? `\n\n${JSON.stringify(error.data, null, 2)}` : '';
+  const dataText = error?.data !== undefined ? `\n\n${JSON.stringify(error.data, null, 2)}` : '';
   return {
     content: [
       {
@@ -92,8 +92,7 @@ function normalizeToolResult(response: ToolExecutionResponse | null | undefined)
   if (result && typeof result === 'object' && Array.isArray(result.content)) {
     return result;
   }
-  const text =
-    typeof result === 'string' ? result : JSON.stringify(result ?? null, null, 2);
+  const text = typeof result === 'string' ? result : JSON.stringify(result ?? null, null, 2);
   return {
     content: [{ type: 'text', text }],
     isError: (result as any)?.isError === true,
@@ -127,6 +126,7 @@ function setupMCPHandlers(
       const toolIdSet = new Set<string>([...agentToolIds, ...ALWAYS_ENABLED_TOOL_IDS]);
       const toolContexts: Partial<Record<string, Partial<AgentToolContext>>> =
         agent.toolIdToAgentSpecificToolContext || {};
+      const defaultContext: Partial<AgentToolContext> = toolContexts.__default__ || {};
 
       // Filter out remote_mcp_only tools
       const toolIds = Array.from(toolIdSet).filter(id => {
@@ -159,10 +159,36 @@ function setupMCPHandlers(
           ? `${fallbackDescription}\n\n⚠️ This tool requires manual approval before it will run.`
           : fallbackDescription;
 
+        const rawReasonMetadata = context.reason;
+        const rawDefaultReasonMetadata = defaultContext.reason;
+        const stringReason =
+          typeof rawReasonMetadata === 'string' ? rawReasonMetadata.trim() : undefined;
+        const defaultStringReason =
+          typeof rawDefaultReasonMetadata === 'string'
+            ? rawDefaultReasonMetadata.trim()
+            : undefined;
+
+        const baseSchema =
+          toolMetadata?.inputSchema ||
+          ({
+            type: 'object',
+            properties: {},
+            required: [],
+          } as any);
+        const inputSchema = addFrameworkParamsToSchema(baseSchema, {
+          reasonDescription:
+            stringReason && stringReason.toLowerCase() !== 'required'
+              ? stringReason
+              : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
+                ? defaultStringReason
+                : undefined,
+          requiredParams: ['x_aglit_ai_tool_reason', 'x_aglit_ai_approval_request'],
+        });
+
         return {
           name: sanitizedName,
           description: decoratedDescription,
-          inputSchema: toolMetadata?.inputSchema || { type: 'object', properties: {} },
+          inputSchema,
         };
       });
 
@@ -193,6 +219,17 @@ function setupMCPHandlers(
           return 'Working on the desktop';
         }
         if (normalized.startsWith('p1_terminal')) {
+          const rawCommand = typeof toolArgs.command === 'string' ? toolArgs.command.trim() : '';
+          const rawText = typeof toolArgs.text === 'string' ? toolArgs.text.trim() : '';
+          const command = rawCommand || rawText;
+          if (command) {
+            const firstLine = command.split('\n')[0]?.trim();
+            const clipped =
+              firstLine && firstLine.length > 80 ? `${firstLine.slice(0, 77)}...` : firstLine;
+            if (clipped) {
+              return `Run ${clipped}`;
+            }
+          }
           if (action === 'open') return 'Opening a terminal';
           if (action === 'type') return 'Running a terminal command';
           return 'Using the terminal';
@@ -212,7 +249,7 @@ function setupMCPHandlers(
           return 'Updating the avatar';
         }
         if (normalized.startsWith('p1_system')) {
-          if (action === 'finalize' || action === 'respond_to_user') return 'Wrapping up';
+          if (action === 'respond_to_user') return 'Wrapping up';
           if (action === 'request_user_input') return 'Asking for input';
           return 'Using system tools';
         }
@@ -222,7 +259,10 @@ function setupMCPHandlers(
         return 'Using a tool';
       };
 
-      console.log(`[MCP-SSE] Executing tool: ${toolId} for session: ${sessionId}`);
+      const llmProvidedReason = args.x_aglit_ai_tool_reason;
+      console.log(
+        `[MCP-SSE] Executing tool: ${toolId} for session: ${sessionId}, LLM reason: ${llmProvidedReason ?? '(none — using fallback)'}`
+      );
 
       // Execute tool via the SDK
       const { data: response } = await executeTool({
@@ -235,7 +275,8 @@ function setupMCPHandlers(
             name: toolId,
             arguments: {
               ...args,
-              x_aglit_tool_reason: args.x_aglit_tool_reason || buildFriendlyReason(toolId, args),
+              x_aglit_ai_tool_reason:
+                args.x_aglit_ai_tool_reason || buildFriendlyReason(toolId, args),
             },
           },
           context: {

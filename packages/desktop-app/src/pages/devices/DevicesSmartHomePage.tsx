@@ -7,7 +7,7 @@ import { Dialog } from '../../components/Dialog';
 import { DetailView, SearchList, SearchListLayout } from '../../components/layouts';
 import type { BaseListItem, FooterAction, TabConfig } from '../../components/layouts';
 import { executeTool } from '../../hooks/useToolsAPI';
-import { SmartHomeListCard, SmartHomeDeviceSummary } from './components/SmartHomeListCard';
+import { SmartHomeDeviceSummary, SmartHomeListCard } from './components/SmartHomeListCard';
 
 type SmartHomeDevice = SmartHomeDeviceSummary & {
   recommended?: Array<{
@@ -147,7 +147,7 @@ export function DevicesSmartHomePage() {
               cursor,
             },
           },
-          x_aglit_tool_reason: 'UI: List smart home devices',
+          x_aglit_ai_tool_reason: 'UI: List smart home devices',
         });
 
         if (!result.success || !result.data) {
@@ -239,7 +239,7 @@ export function DevicesSmartHomePage() {
           action: 'list_providers',
           args: {},
         },
-        x_aglit_tool_reason: 'UI: List smart home providers',
+        x_aglit_ai_tool_reason: 'UI: List smart home providers',
       });
 
       if (!result.success || !result.data) {
@@ -444,7 +444,7 @@ export function DevicesSmartHomePage() {
                       action: 'start_integration',
                       args: { providerId: selectedProviderItem.provider.id },
                     },
-                    x_aglit_tool_reason: 'UI: Start smart home integration',
+                    x_aglit_ai_tool_reason: 'UI: Start smart home integration',
                   });
 
                   if (!result.success || !result.data) {
@@ -542,7 +542,9 @@ export function DevicesSmartHomePage() {
                 <PlugZap className="h-5 w-5" />
               </div>
               <div>
-                <p className="text-sm font-semibold text-slate-100">Connect Home Assistant providers</p>
+                <p className="text-sm font-semibold text-slate-100">
+                  Connect Home Assistant providers
+                </p>
                 <p className="mt-1 text-xs text-slate-400">
                   Pick an integration, then complete the setup in Home Assistant to unlock devices.
                 </p>
@@ -585,8 +587,7 @@ export function DevicesSmartHomePage() {
                   label: `Next (${clampedProviderPage}/${totalProviderPages})`,
                   variant: 'secondary',
                   disabled: clampedProviderPage >= totalProviderPages,
-                  onClick: () =>
-                    setProviderPage(page => Math.min(totalProviderPages, page + 1)),
+                  onClick: () => setProviderPage(page => Math.min(totalProviderPages, page + 1)),
                 },
               ]}
             />
@@ -610,7 +611,9 @@ export function DevicesSmartHomePage() {
         isOpen={Boolean(capabilityDialog)}
         onClose={() => setCapabilityDialog(null)}
         title={
-          capabilityDialog ? `${capabilityDialog.deviceName} · ${capabilityDialog.label}` : undefined
+          capabilityDialog
+            ? `${capabilityDialog.deviceName} · ${capabilityDialog.label}`
+            : undefined
         }
         showHeaderIcon={false}
         maxWidth="lg"

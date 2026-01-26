@@ -62,7 +62,7 @@ export function ApiKeyGenerator({
           agentId,
           apiKeyName: finalKeyName,
         },
-        x_aglit_tool_reason: 'UI: Create agent API key',
+        x_aglit_ai_tool_reason: 'UI: Create agent API key',
         agentId: ROOT_AGENT_ID, // System tools must use root-agent
       });
 

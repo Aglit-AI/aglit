@@ -26,17 +26,20 @@ import { readAgentMemories } from '../agent/agent-memory-storage';
 import {
   buildSystemPromptWithAssets,
   type OpenAppInfo,
+  type SimilarSession,
   type UserInfo,
   type VoicePersonality,
 } from '../agent/agent-system-prompt-service';
 import type { PausedToolService } from '../agent/paused-tool-service';
 import type { ApiKeyService } from '../auth/api-key-service';
+import { ConversationSearchService } from '../chat/conversation-search-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
 import {
   appendSessionContext,
   ChatHistoryService,
   updateSessionPrewarmState,
 } from '../chat/chat-history-service';
+import { writeSessionConfigFile } from '../chat/session-config-utils';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
@@ -294,13 +297,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Ignore errors - user info is optional
       }
 
-      // Frontmost app resolution - uses prewarmed cache from server startup
-      // Cache TTL is 30 seconds, so this should be fast (~1-5ms) after initial warmup
+      // Frontmost app resolution - only when proactive agent mode is enabled
       try {
-        const frontMostAppInfo = await resolveFrontmostApp();
-        if (frontMostAppInfo) {
-          userInfo.frontMostApps = frontMostAppInfo.label;
-          userInfo.frontMostAppTitle = frontMostAppInfo.title ?? undefined;
+        const proactiveEnabled = systemSettingsService
+          ? await systemSettingsService.isProactiveAgentModeEnabled()
+          : true;
+        if (proactiveEnabled) {
+          const frontMostAppInfo = await resolveFrontmostApp();
+          if (frontMostAppInfo) {
+            userInfo.frontMostApps = frontMostAppInfo.label;
+            userInfo.frontMostAppTitle = frontMostAppInfo.title ?? undefined;
+          }
         }
       } catch {
         // Ignore errors - frontmost app is optional
@@ -356,7 +363,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         name: toolName,
         arguments: {
           ...args,
-          ...(toolReason ? { x_aglit_tool_reason: toolReason } : {}),
+          ...(toolReason ? { x_aglit_ai_tool_reason: toolReason } : {}),
         },
         context: { sessionId, agentId },
       },
@@ -782,7 +789,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!pendingUserMessageService) {
           return false;
         }
-        const delivered = pendingUserMessageService.tryDeliverToWaiter(targetSessionId, userQuery);
+        // The prewarm invocation runs under a minimal system prompt that lacks the
+        // full agent instructions (speak-first, planning, etc.). Prefix the user's
+        // message with context so the LLM knows to acknowledge and plan before acting.
+        const prefixedQuery = `[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I'll help with that."). If the task is multi-step, then call p1_todo with action: "add_todos" to create a plan. Then proceed with the work.\n\n[USER MESSAGE] ${userQuery}`;
+        const delivered = pendingUserMessageService.tryDeliverToWaiter(
+          targetSessionId,
+          prefixedQuery
+        );
         if (delivered) {
           const sessionPath = storageManager.getFullFilePath(
             ['agents', agentId, 'sessions', targetSessionId],
@@ -824,7 +838,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
 
         if (activeInvocation && awaitingOnDisk) {
-          pendingUserMessageService.queue(targetSessionId, userQuery);
+          pendingUserMessageService.queue(targetSessionId, prefixedQuery);
           await updateSessionPrewarmState(sessionPath, {
             hiddenUntilUserMessage: false,
             awaitingUserMessage: false,
@@ -1490,12 +1504,50 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
+      // Search for similar past sessions based on user query
+      // Only runs when the agent's prompt uses the ${knowledge:similarSessions} macro
+      let similarSessions: SimilarSession[] = [];
+      const hasSimilarSessionsMacro =
+        agentConfig?.systemPrompt?.includes('${knowledge:similarSessions}') === true;
+      if (
+        hasSimilarSessionsMacro &&
+        prewarm !== true &&
+        typeof query === 'string' &&
+        query.trim().length > 0
+      ) {
+        const searchSessionsStart = performance.now();
+        try {
+          const searchService = container.resolve(ConversationSearchService);
+          const stats = searchService.getStats();
+          // Only search if index is already populated; don't block on first-time indexing
+          if (stats.totalIndexed > 0) {
+            const results = await searchService.search(query, 5);
+            // Exclude the current session from results
+            similarSessions = results.filter(r => r.sessionId !== sessionId).slice(0, 5);
+          }
+        } catch (error) {
+          // Non-critical: log and continue without similar sessions
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to search similar sessions:', error);
+        }
+        const searchSessionsElapsed = performance.now() - searchSessionsStart;
+        if (searchSessionsElapsed > 50) {
+          perfLog(`⚠️ [PERF] similarSessions search took ${searchSessionsElapsed.toFixed(1)}ms`);
+        }
+        if (similarSessions.length > 0) {
+          verboseLog(
+            `🔍 [ProviderInvocationRouter] Found ${similarSessions.length} similar sessions: ${similarSessions
+              .map(s => s.title)
+              .join(', ')}`
+          );
+        }
+      }
+
       const endBuildSystemPrompt = timeStart('buildSystemPromptWithAssets');
       if (prewarm === true) {
         // PREWARM: Use minimal system prompt for fast greeting
         const userName = userInfo?.firstName || 'there';
         systemPromptForSession = `You are ${agentConfig?.name || 'Lucas'}, an AI assistant.
-Your task is simple: in the FIRST TURN ONLY, immediately call p1_system with action: "respond_to_user" (alias finalize).
+Your task is simple: in the FIRST TURN ONLY, immediately call p1_system with action: "respond_to_user".
 Set finalMessage to the greeting provided in the prompt (this will be spoken automatically by the client).
 Use \${knowledge:firstName || '${userName}'} for the user's name in the greeting.
 Include any provided followUpSuggestions in the respond_to_user call.
@@ -1517,6 +1569,7 @@ Example respond_to_user call:
               autoApproveTools: sessionAutoApproveTools === true,
               recommendedCustomTools:
                 recommendedCustomTools.length > 0 ? recommendedCustomTools : null,
+              similarSessions: similarSessions.length > 0 ? similarSessions : null,
             })
           : undefined;
       }
@@ -1601,7 +1654,7 @@ Example respond_to_user call:
             updatedConfig.autoApproveTools = sessionAutoApproveTools;
           }
 
-          fs.writeFileSync(sessionConfigPath, JSON.stringify(updatedConfig, null, 2), 'utf-8');
+          await writeSessionConfigFile(sessionConfigPath, updatedConfig);
           console.log(
             `✅ [ProviderInvocationRouter] Updated session-config.json with chat=${effectiveProviderForAgent}/${effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`
           );

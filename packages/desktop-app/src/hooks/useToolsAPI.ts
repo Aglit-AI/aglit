@@ -67,7 +67,7 @@ export interface ExecuteToolOptions<
   /** Arguments to pass to the tool (strongly typed based on tool ID) */
   args?: TArgs;
   /** Required reason for the tool execution */
-  x_aglit_tool_reason: string;
+  x_aglit_ai_tool_reason: string;
 }
 
 /**
@@ -130,7 +130,7 @@ interface ToolExecutionResponse<T = unknown> {
  * // Type-safe tool execution - output type is inferred from tool name
  * const result = await executeTool({
  *   toolName: 'p1_system_list_browser_profiles',
- *   x_aglit_tool_reason: 'UI: List browser profiles',
+ *   x_aglit_ai_tool_reason: 'UI: List browser profiles',
  * });
  *
  * if (result.success && result.data) {
@@ -152,7 +152,7 @@ export async function executeTool<
     agentId: _providedAgentId, // Intentionally ignored in remote mode for security
     userHidden = true,
     sessionId,
-    x_aglit_tool_reason,
+    x_aglit_ai_tool_reason,
     userInitiated = true, // Default to true for UI-initiated calls
     source = 'user', // Default to 'user' for UI-initiated calls
     terminalSessionId,
@@ -191,7 +191,7 @@ export async function executeTool<
       name: toolName,
       arguments: {
         ...((args as Record<string, unknown>) || {}),
-        x_aglit_tool_reason,
+        x_aglit_ai_tool_reason,
         __userInitiated: userInitiated,
       },
     },

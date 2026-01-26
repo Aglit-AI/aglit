@@ -9,7 +9,7 @@
  */
 
 /**
- * App-specific memory update for finalize tool.
+ * App-specific memory update for respond_to_user tool.
  * Used to create, update, or delete memories for a specific app.
  */
 export interface AppMemoryUpdate {
@@ -27,7 +27,7 @@ export interface AppMemoryUpdate {
 }
 
 /**
- * Website-specific memory update for finalize tool.
+ * Website-specific memory update for respond_to_user tool.
  * Used to create, update, or delete memories for a specific URL path.
  */
 export interface WebsiteMemoryUpdate {

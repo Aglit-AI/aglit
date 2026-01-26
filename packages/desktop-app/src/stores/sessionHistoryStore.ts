@@ -40,7 +40,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           ...(agentId ? { agentId } : {}),
           ...(showHiddenChats ? { includeHidden: true } : {}),
         },
-        x_aglit_tool_reason: 'UI: Load recent conversations',
+        x_aglit_ai_tool_reason: 'UI: Load recent conversations',
       });
 
       console.log('📋 [sessionHistoryStore] p1_chat result:', {
@@ -91,7 +91,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       const result = await executeTool({
         toolName: 'p1_chat',
         args: { action: 'get', sessionId, agentId },
-        x_aglit_tool_reason: 'UI: Load conversation',
+        x_aglit_ai_tool_reason: 'UI: Load conversation',
       });
 
       // Cast to the get action output type
@@ -116,7 +116,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       await executeTool({
         toolName: 'p1_chat',
         args: { action: 'refresh' },
-        x_aglit_tool_reason: 'UI: Refresh chat history',
+        x_aglit_ai_tool_reason: 'UI: Refresh chat history',
       });
 
       await get().loadRecentConversations();

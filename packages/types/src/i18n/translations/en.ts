@@ -530,9 +530,9 @@ export const en = {
       toolApprovalReadOnly: 'Auto-approve read-only tools',
       proactiveAgentMode: 'Proactive Autopilot',
       proactiveAgentModeDescription:
-        'Let the agent periodically analyze your activity (voice and screen) to offer help without a wakeword.',
+        'Automatically share your frontmost apps and screen context with the agent so it can offer relevant suggestions.',
       proactiveAgentModeWarning:
-        'Warning: Proactive analysis will use additional screen captures and model tokens while active.',
+        'Enabled by default. Disabling this will stop the agent from seeing which apps you have open.',
       wakeWordSummon: 'Wake Word Summon',
       wakeWordSummonDescription:
         'Listen for agent wake words to open a new voice window and start helping immediately.',
@@ -815,7 +815,7 @@ export const en = {
       // Todo list dialog
       sessionTodoList: 'Session Todo List',
       todoListDescription:
-        'Tasks to complete before the session can be finalized. Completed items show proof of completion.',
+        'Tasks to complete before the response can be sent. Completed items show proof of completion.',
       noTasksYet: 'No tasks yet. The agent will add tasks here as it works through your request.',
       total: 'total',
       resolved: 'resolved',

@@ -13,18 +13,25 @@ const baseUrl =
   `http://${baseHost}:${serverPort}`;
 const agentId = process.env.AGENT_ID || 'root-agent';
 const apiKey =
-  process.env.PUBLIC_CHAT_API_KEY || process.env.AGLIT_CHAT_API_KEY || process.env.AGLIT_API_KEY || '';
+  process.env.PUBLIC_CHAT_API_KEY ||
+  process.env.AGLIT_CHAT_API_KEY ||
+  process.env.AGLIT_API_KEY ||
+  '';
 
 const scenarioSessionId = (() => {
   try {
     const fromEnv = process.env.SESSION_ID || process.env.SESSION;
     if (fromEnv && fromEnv.trim()) return fromEnv.trim();
-    if (typeof process.env.CONTEXT_SESSION_ID === 'string' && process.env.CONTEXT_SESSION_ID.trim()) {
+    if (
+      typeof process.env.CONTEXT_SESSION_ID === 'string' &&
+      process.env.CONTEXT_SESSION_ID.trim()
+    ) {
       return process.env.CONTEXT_SESSION_ID.trim();
     }
     const parsedContext =
       process.env.CONTEXT && process.env.CONTEXT.trim() ? JSON.parse(process.env.CONTEXT) : null;
-    const fromContext = parsedContext && typeof parsedContext.sessionId === 'string' ? parsedContext.sessionId : null;
+    const fromContext =
+      parsedContext && typeof parsedContext.sessionId === 'string' ? parsedContext.sessionId : null;
     if (fromContext && fromContext.trim()) {
       return fromContext.trim();
     }
@@ -155,11 +162,7 @@ function buildMissingPrompt(opts: {
   ].join('\n');
 }
 
-async function runTool(
-  name: string,
-  args: Record<string, unknown>,
-  reason: string
-): Promise<any> {
+async function runTool(name: string, args: Record<string, unknown>, reason: string): Promise<any> {
   const requestId = `scenario-${Date.now().toString(36)}`;
   const request: any = {
     jsonrpc: '2.0',
@@ -169,7 +172,7 @@ async function runTool(
       arguments: {
         reason,
         ...args,
-        x_aglit_tool_reason: reason,
+        x_aglit_ai_tool_reason: reason,
       },
     },
     context: { agentId, sessionId: scenarioSessionId, userHidden: false },
@@ -201,7 +204,10 @@ function extractToolResult(result: any): any {
   return root?.result || root?.results || root?.content || root;
 }
 
-async function fetchTransactionsFromBlockchainExplorer(walletAddress: string, limit = 5): Promise<TxRow[]> {
+async function fetchTransactionsFromBlockchainExplorer(
+  walletAddress: string,
+  limit = 5
+): Promise<TxRow[]> {
   try {
     console.log(`Fetching transactions for ${walletAddress} from blockchain.com explorer...`);
     const result = await runTool(
@@ -218,7 +224,10 @@ async function fetchTransactionsFromBlockchainExplorer(walletAddress: string, li
 
     const data = extractToolResult(result);
     if (!data?.success || !Array.isArray(data.transactions)) {
-      console.warn('Blockchain explorer fetch failed or returned no transactions:', data?.error || 'unknown error');
+      console.warn(
+        'Blockchain explorer fetch failed or returned no transactions:',
+        data?.error || 'unknown error'
+      );
       return [];
     }
 
@@ -291,7 +300,9 @@ async function main() {
     console.log('Using fallback hardcoded transactions (blockchain explorer scrape unavailable)');
     onChainTransactions = getHardcodedTransactions();
   } else {
-    console.log(`Fetched ${onChainTransactions.length} live transactions from blockchain.com explorer`);
+    console.log(
+      `Fetched ${onChainTransactions.length} live transactions from blockchain.com explorer`
+    );
   }
 
   // Ensure we have at least 2 transactions for the demo

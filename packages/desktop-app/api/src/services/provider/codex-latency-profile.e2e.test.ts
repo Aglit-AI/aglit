@@ -202,7 +202,7 @@ async function profileFullCodexInvocation() {
               agent_id: agentId,
               message: 'Say "Hello!" and nothing else.',
               await_response: true,
-              x_aglit_tool_reason: 'Latency profiling',
+              x_aglit_ai_tool_reason: 'Latency profiling',
             },
           },
         },

@@ -18,7 +18,7 @@ async function runChatExample() {
       targetAgentId: agentId,
       initialText: 'Say hello from the SDK examples.',
       sessionId,
-      x_aglit_tool_reason: 'SDK examples: create chat',
+      x_aglit_ai_tool_reason: 'SDK examples: create chat',
     });
 
     const result = unwrapResult(response);

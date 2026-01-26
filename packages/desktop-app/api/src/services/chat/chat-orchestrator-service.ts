@@ -125,7 +125,7 @@ interface ProviderInvocationRegistryEntry {
   title?: string;
   provider?: string;
   model?: string;
-  /** True if p1_system respond_to_user (alias finalize) was called during this session */
+  /** True if p1_system respond_to_user was called during this session */
   finalized?: boolean;
   /** True when session is waiting for user approval (tool or permission) */
   hasPendingApproval?: boolean;
@@ -188,7 +188,7 @@ const lastToolEventSignature = hmrState.lastToolEventSignature;
 // These should not trigger push notifications
 const userCancelledSessions = hmrState.userCancelledSessions;
 
-// Track sessions that were properly finalized (called p1_system respond_to_user/ finalize)
+// Track sessions that were properly finalized (called p1_system respond_to_user)
 // If a session exits without finalizing, we should restart it
 const finalizedSessions = hmrState.finalizedSessions;
 
@@ -197,13 +197,61 @@ const finalizedSessions = hmrState.finalizedSessions;
 const sessionRestartAttempts = hmrState.sessionRestartAttempts;
 const pauseTimeouts = hmrState.pauseTimeouts;
 const MAX_FINALIZE_RESTART_ATTEMPTS = 3;
-const PAUSED_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PAUSED_SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 // Maximum entries to keep in userCancelledSessions to prevent memory leaks
 const MAX_CANCELLED_SESSIONS = 1000;
 
 // Maximum entries to keep in finalizedSessions to prevent memory leaks
 const MAX_FINALIZED_SESSIONS = 1000;
+
+// Throttle map for emitEventToSession miss logs (sessionId → last log timestamp)
+const emitMissThrottle = new Map<string, number>();
+
+// Idle session inactivity sweep: kill sessions with no activity for 4 hours
+const IDLE_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 hours
+const IDLE_SESSION_SWEEP_INTERVAL_MS = 10 * 60 * 1000; // every 10 minutes
+
+const SWEEP_TIMER_KEY = '__aglit_idle_session_sweep_timer__';
+const sweepGlobal = globalThis as unknown as { [SWEEP_TIMER_KEY]?: NodeJS.Timeout };
+
+function sweepIdleSessions(): void {
+  const now = Date.now();
+  const toKill: string[] = [];
+
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    const lastActive = entry.lastActivity ?? entry.startTime;
+    const idleMs = now - lastActive;
+    if (idleMs >= IDLE_SESSION_MAX_AGE_MS) {
+      toKill.push(streamId);
+      console.warn(
+        `🧹 [IdleSweep] Killing idle session streamId=${streamId} sessionId=${entry.sessionId ?? '?'} ` +
+          `idle=${Math.round(idleMs / 60_000)}min agent=${entry.agentId}`
+      );
+    }
+  }
+
+  for (const streamId of toKill) {
+    killProviderInvocation(streamId, 'SIGTERM');
+  }
+
+  if (toKill.length > 0) {
+    console.log(`🧹 [IdleSweep] Cleaned up ${toKill.length} idle session(s)`);
+  }
+
+  // Prune stale throttle entries older than 5 minutes
+  for (const [sid, ts] of emitMissThrottle) {
+    if (now - ts > 5 * 60_000) {
+      emitMissThrottle.delete(sid);
+    }
+  }
+}
+
+// HMR-safe: clear previous interval before setting a new one
+if (sweepGlobal[SWEEP_TIMER_KEY]) {
+  clearInterval(sweepGlobal[SWEEP_TIMER_KEY]);
+}
+sweepGlobal[SWEEP_TIMER_KEY] = setInterval(sweepIdleSessions, IDLE_SESSION_SWEEP_INTERVAL_MS);
 
 // Callback for when active sessions change
 export type ActiveSessionsChangeReason = 'session-start' | 'session-end' | 'session-refresh';
@@ -785,7 +833,10 @@ export function terminatePausedSession(
       try {
         entry.process.kill(signal);
       } catch (error) {
-        console.warn('⚠️ [ProviderInvocationRegistry] Failed to kill paused process handle:', error);
+        console.warn(
+          '⚠️ [ProviderInvocationRegistry] Failed to kill paused process handle:',
+          error
+        );
       }
     }
     if (target) {
@@ -1291,7 +1342,7 @@ export function getSessionAutoApproveTools(sessionId: string): boolean | undefin
 }
 
 /**
- * Mark a session as properly finalized (p1_system respond_to_user/ finalize was called).
+ * Mark a session as properly finalized (p1_system respond_to_user was called).
  * Sessions that end without being finalized may be auto-continued.
  */
 export function markSessionFinalized(sessionId: string): boolean {
@@ -1638,13 +1689,18 @@ export function emitEventToSession(
     }
   }
 
-  // Debug: log registered sessions when lookup fails
-  const registeredSessions = Array.from(activeProviderInvocations.entries()).map(
-    ([sid, e]) => `${sid} (sessionId=${e.sessionId})`
-  );
-  console.log(
-    `🔍 [emitEventToSession] Session ${sessionId} not found. Registered: [${registeredSessions.join(', ')}]`
-  );
+  // Debug: log registered sessions when lookup fails (throttled to once per 60s per session)
+  const now = Date.now();
+  const lastLogged = emitMissThrottle.get(sessionId) ?? 0;
+  if (now - lastLogged > 60_000) {
+    emitMissThrottle.set(sessionId, now);
+    const registeredSessions = Array.from(activeProviderInvocations.entries()).map(
+      ([sid, e]) => `${sid} (sessionId=${e.sessionId})`
+    );
+    console.log(
+      `🔍 [emitEventToSession] Session ${sessionId} not found. Registered: [${registeredSessions.join(', ')}]`
+    );
+  }
 
   return false;
 }
@@ -1720,7 +1776,7 @@ export function clearUserCancelledFlag(sessionId: string): void {
 }
 
 /**
- * Mark a session as properly finalized (p1_system respond_to_user/ finalize was called).
+ * Mark a session as properly finalized (p1_system respond_to_user was called).
  */
 export function markSessionAsFinalized(sessionId: string): void {
   // Prevent memory leaks by limiting the set size
@@ -2683,8 +2739,8 @@ export class ChatOrchestratorService {
 
       const isFinalized = wasSessionFinalized(sessionId);
 
-      // Check if session exited cleanly (code 0) but without calling finalize tool
-      // If so, restart to steer the agent to finalize properly (max 3 attempts)
+      // Check if session exited cleanly (code 0) but without calling respond_to_user
+      // If so, restart to steer the agent to respond properly (max 3 attempts)
       const shouldRestart =
         code === 0 &&
         !isFinalized &&
@@ -2708,11 +2764,11 @@ export class ChatOrchestratorService {
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
         const continuationMessage =
-          `CRITICAL: You exited without calling p1_system respond_to_user (alias finalize). ` +
+          `CRITICAL: You exited without calling p1_system respond_to_user. ` +
           `This is attempt ${attemptNumber} of ${MAX_FINALIZE_RESTART_ATTEMPTS} to complete properly. ` +
-          `You MUST call p1_system respond_to_user (alias finalize) with your finalMessage, summary, feedback, and overallScore ` +
-          `before ending. Review what you accomplished and provide a proper finalization. ` +
-          `If you cannot finalize, explain why in the finalMessage.`;
+          `You MUST call p1_system respond_to_user with your finalMessage, summary, feedback, and overallScore ` +
+          `before ending. Review what you accomplished and provide a proper response. ` +
+          `If you cannot respond, explain why in the finalMessage.`;
 
         // Restart the invocation asynchronously
         setImmediate(async () => {

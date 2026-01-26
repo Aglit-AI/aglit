@@ -264,7 +264,7 @@ async function testTTSLatency(
           arguments: {
             action: 'speak',
             text,
-            x_aglit_tool_reason: `E2E test: ${testName}`,
+            x_aglit_ai_tool_reason: `E2E test: ${testName}`,
             __userInitiated: true, // Bypass approval flow
           },
         },

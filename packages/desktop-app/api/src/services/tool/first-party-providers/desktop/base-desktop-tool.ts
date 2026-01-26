@@ -51,10 +51,10 @@ const normalizeExecOutput = (value: unknown): string => {
 };
 
 /**
- * Extract reason from tool args, checking `x_aglit_tool_reason`
+ * Extract reason from tool args, checking `x_aglit_ai_tool_reason`
  */
 export function extractReasonFromArgs(args: Record<string, unknown>, defaultReason = ''): string {
-  const candidates = [args?.x_aglit_tool_reason];
+  const candidates = [args?.x_aglit_ai_tool_reason];
   for (const candidate of candidates) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
       return candidate.trim();
