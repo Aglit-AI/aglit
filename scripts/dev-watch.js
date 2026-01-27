@@ -194,28 +194,54 @@ function ensureApiEmitReadiness() {
  */
 function cleanupDevPorts() {
   log('🧹 Cleaning up dev ports...', colors.yellow);
+  const isWin = process.platform === 'win32';
   let killedAny = false;
 
   for (const port of DEV_PORTS) {
     try {
-      const pids = execSync(`lsof -ti:${port}`, { encoding: 'utf-8', stdio: 'pipe' })
-        .trim()
-        .split('\n')
-        .filter(Boolean);
+      if (isWin) {
+        // On Windows, use netstat to find PIDs on a port, then taskkill
+        const netstat = execSync(`netstat -ano | findstr ":${port}" | findstr "LISTENING"`, {
+          encoding: 'utf-8',
+          stdio: 'pipe',
+          shell: true,
+        }).trim();
+        const pids = [...new Set(netstat.split('\n').map(line => line.trim().split(/\s+/).pop()).filter(Boolean))];
+        for (const pid of pids) {
+          try {
+            execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
+          } catch {
+            // Process may have already exited
+          }
+        }
+        if (pids.length > 0) {
+          log(`  ✓ Killed processes on port ${port}`, colors.green);
+          killedAny = true;
+        }
+      } else {
+        const pids = execSync(`lsof -ti:${port}`, { encoding: 'utf-8', stdio: 'pipe' })
+          .trim()
+          .split('\n')
+          .filter(Boolean);
 
-      if (pids.length > 0) {
-        execSync(`kill ${pids.join(' ')}`, { stdio: 'ignore' });
-        log(`  ✓ Killed processes on port ${port}`, colors.green);
-        killedAny = true;
+        if (pids.length > 0) {
+          execSync(`kill ${pids.join(' ')}`, { stdio: 'ignore' });
+          log(`  ✓ Killed processes on port ${port}`, colors.green);
+          killedAny = true;
+        }
       }
     } catch {
-      // Port not in use or lsof failed - both are fine
+      // Port not in use or command failed - both are fine
     }
   }
 
   // Also kill any stale Electron dev processes
   try {
-    execSync('pkill -f "electron dist-electron"', { stdio: 'ignore' });
+    if (isWin) {
+      execSync('taskkill /F /IM electron.exe', { stdio: 'ignore' });
+    } else {
+      execSync('pkill -f "electron dist-electron"', { stdio: 'ignore' });
+    }
     log('  ✓ Killed stale Electron dev processes', colors.green);
     killedAny = true;
   } catch {
