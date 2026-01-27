@@ -374,6 +374,12 @@ export class PathManager {
         candidates.add(path.resolve(desktopAppPath));
       }
     }
+    // In dev mode, the workspace root (where pnpm hoists node_modules) may
+    // differ from the installPath (packages/desktop-app). Add it explicitly.
+    const workspaceRoot = this.findWorkspaceRoot();
+    if (workspaceRoot) {
+      candidates.add(path.resolve(workspaceRoot));
+    }
     candidates.add(path.resolve(process.cwd()));
     if (process.resourcesPath) {
       candidates.add(path.resolve(process.resourcesPath));
