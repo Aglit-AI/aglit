@@ -1052,6 +1052,7 @@ export function createSystemRouter(
         const showHiddenChats = await systemSettingsService.isShowHiddenChatsEnabled();
         const biometricToolApprovalEnabled =
           await systemSettingsService.isBiometricToolApprovalEnabled();
+        const speakReasoningEnabled = await systemSettingsService.isSpeakReasoningEnabled();
         const providerSettings = systemSettings.providerSettings ?? {};
 
         // Get user and return their LLM provider setting and remote access setting
@@ -1092,6 +1093,7 @@ export function createSystemRouter(
               interactiveLearningDiarizationEnabled,
               showHiddenChats,
               biometricToolApprovalEnabled,
+              speakReasoningEnabled,
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
@@ -1109,6 +1111,7 @@ export function createSystemRouter(
               interactiveLearningDiarizationEnabled,
               showHiddenChats,
               biometricToolApprovalEnabled,
+              speakReasoningEnabled,
             },
           });
         }
@@ -1134,6 +1137,7 @@ export function createSystemRouter(
           interactiveLearningDiarizationEnabled,
           showHiddenChats,
           biometricToolApprovalEnabled,
+          speakReasoningEnabled,
           providerSettings,
         } = req.body as UpdateUserSettingsRequest;
 
@@ -1220,6 +1224,9 @@ export function createSystemRouter(
         if (typeof biometricToolApprovalEnabled === 'boolean') {
           settingsUpdate.biometricToolApprovalEnabled = biometricToolApprovalEnabled;
         }
+        if (typeof speakReasoningEnabled === 'boolean') {
+          settingsUpdate.speakReasoningEnabled = speakReasoningEnabled;
+        }
         if (Object.keys(settingsUpdate).length > 0) {
           await systemSettingsService.updateSettings(settingsUpdate);
         }
@@ -1258,6 +1265,7 @@ export function createSystemRouter(
               systemSettings.interactiveLearningDiarizationEnabled ?? false,
             showHiddenChats: systemSettings.showHiddenChats ?? false,
             biometricToolApprovalEnabled: systemSettings.biometricToolApprovalEnabled !== false,
+            speakReasoningEnabled: systemSettings.speakReasoningEnabled === true,
             enableAnywhereAccess: finalRemoteAccessSetting,
             updatedAt: user.updatedAt,
             publicUrl,
@@ -1579,9 +1587,7 @@ export function createSystemRouter(
       const systemSettingsService = container.resolve(SystemSettingsService);
       const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
       const refreshFromStorage =
-        process.env.AGLIT_SEPARATE_API === '1' ||
-        process.env.AGLIT_API_MODE === 'hmr' ||
-        process.env.NODE_ENV !== 'production';
+        process.env.AGLIT_API_MODE === 'hmr' || process.env.NODE_ENV !== 'production';
 
       const summary: RemoteSessionSummary = await remoteSessionService.getSummary({
         includeCodes: true,
@@ -1720,9 +1726,7 @@ export function createSystemRouter(
       const remoteSessionService = container.resolve(RemoteSessionService);
       const systemSettingsService = container.resolve(SystemSettingsService);
       const refreshFromStorage =
-        process.env.AGLIT_SEPARATE_API === '1' ||
-        process.env.AGLIT_API_MODE === 'hmr' ||
-        process.env.NODE_ENV !== 'production';
+        process.env.AGLIT_API_MODE === 'hmr' || process.env.NODE_ENV !== 'production';
 
       const sendPayload = async (summaryOverride?: RemoteSessionSummary) => {
         const summary = refreshFromStorage

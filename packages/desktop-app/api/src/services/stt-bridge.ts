@@ -40,8 +40,6 @@ const DEFAULT_STT_MODEL = (process.env.AGLIT_STT_MODEL || 'small') as
   | 'medium'
   | 'large'
   | 'turbo';
-const REQUIRE_STT_OWNER = process.env.AGLIT_SEPARATE_API === '1';
-const IS_STT_OWNER = process.env.AGLIT_STT_OWNER === '1';
 
 function getScriptPath(): string {
   return process.env.WHISPER_SCRIPT || resolveWhisperScriptPath();
@@ -290,11 +288,6 @@ class WhisperServer {
 
   private async _start(): Promise<void> {
     const startMs = Date.now();
-    if (REQUIRE_STT_OWNER && !IS_STT_OWNER) {
-      throw new Error(
-        'STT server start blocked: AGLIT_SEPARATE_API is enabled and this process is not the STT owner.'
-      );
-    }
 
     // Kill any orphaned server processes from previous runs
     try {
@@ -873,7 +866,9 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
       await new Promise(resolve => setTimeout(resolve, checkIntervalMs));
 
       if (fs.existsSync(pythonPath)) {
-        sttLog(`✅ [STTBridge] Whisper venv available after ${Math.round((Date.now() - startWait) / 1000)}s`);
+        sttLog(
+          `✅ [STTBridge] Whisper venv available after ${Math.round((Date.now() - startWait) / 1000)}s`
+        );
         // Check if fully ready with mlx_whisper
         if (await isPythonEnvReady()) {
           return;
@@ -896,7 +891,9 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
   while (Date.now() - startWait < maxWaitMs) {
     await new Promise(resolve => setTimeout(resolve, 2000));
     if (await isPythonEnvReady()) {
-      sttLog(`✅ [STTBridge] Whisper venv fully ready after ${Math.round((Date.now() - startWait) / 1000)}s`);
+      sttLog(
+        `✅ [STTBridge] Whisper venv fully ready after ${Math.round((Date.now() - startWait) / 1000)}s`
+      );
       return;
     }
   }
@@ -906,7 +903,6 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
       `The venv should be pre-built with mlx_whisper installed.`
   );
 }
-
 
 interface WhisperInvocationOptions {
   args: string[];

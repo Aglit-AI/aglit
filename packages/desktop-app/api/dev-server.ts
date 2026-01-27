@@ -59,7 +59,6 @@ process.env.AGLIT_API_SDK_IPC_DIR = apiIpcDir;
 process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = apiIpcConfigPath;
 process.env.AGLIT_SDK_IPC_DIR = apiIpcDir;
 process.env.AGLIT_SDK_IPC_CONFIG_PATH = apiIpcConfigPath;
-process.env.AGLIT_STT_OWNER = '1';
 // Set dev app ID for XPC service name
 if (process.platform === 'darwin') {
   process.env.ELECTRON_APP_ID = 'ai.aglit.desktop.dev';

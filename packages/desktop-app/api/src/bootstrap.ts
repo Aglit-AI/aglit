@@ -237,8 +237,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('HomeAssistantService', homeAssistantService);
   container.registerInstance(HomeAssistantService, homeAssistantService);
 
-  const shouldStartHomeAssistant =
-    process.env.AGLIT_API_MODE !== 'hmr' && process.env.AGLIT_SEPARATE_API !== '1';
+  const shouldStartHomeAssistant = process.env.AGLIT_API_MODE !== 'hmr';
   if (shouldStartHomeAssistant) {
     try {
       const settings = await systemSettingsService.getSettings();
@@ -248,7 +247,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
       console.warn('[Bootstrap] Failed to start Home Assistant:', error);
     }
   } else {
-    console.log('[Bootstrap] Skipping Home Assistant startup in separate API mode');
+    console.log('[Bootstrap] Skipping Home Assistant startup in HMR mode');
   }
 
   // Initialize browser provider

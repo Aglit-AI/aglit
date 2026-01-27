@@ -305,6 +305,8 @@
                         type: boolean
                       biometricToolApprovalEnabled:
                         type: boolean
+                      speakReasoningEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -359,6 +361,8 @@
                       showHiddenChats:
                         type: boolean
                       biometricToolApprovalEnabled:
+                        type: boolean
+                      speakReasoningEnabled:
                         type: boolean
                       updatedAt:
                         type: string

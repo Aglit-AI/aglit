@@ -23,5 +23,6 @@ export interface UpdateUserSettingsRequest {
   interactiveLearningDiarizationEnabled?: boolean;
   showHiddenChats?: boolean;
   biometricToolApprovalEnabled?: boolean;
+  speakReasoningEnabled?: boolean;
   providerSettings?: NullableProviderModelSettings;
 }

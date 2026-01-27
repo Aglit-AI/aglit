@@ -2272,6 +2272,8 @@ components:
           type: boolean
         biometricToolApprovalEnabled:
           type: boolean
+        speakReasoningEnabled:
+          type: boolean
         notifications:
           type: object
           additionalProperties: true

@@ -77,6 +77,11 @@ export interface SystemSettings {
    * Default: true
    */
   biometricToolApprovalEnabled?: boolean;
+  /**
+   * When enabled, reasoning/thinking text is spoken aloud via TTS.
+   * Default: false
+   */
+  speakReasoningEnabled?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   /** ISO timestamp of when the app was first installed (set once, never overwritten). */
@@ -270,6 +275,15 @@ export class SystemSettingsService {
     return setting !== false;
   }
 
+  /**
+   * Check if speak reasoning is enabled (TTS reads reasoning text aloud).
+   * Default: false
+   */
+  async isSpeakReasoningEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('speakReasoningEnabled');
+    return setting === true;
+  }
+
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
 
@@ -421,6 +435,11 @@ export class SystemSettingsService {
       result.biometricToolApprovalEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
+    if ('speakReasoningEnabled' in updates) {
+      const val = updates.speakReasoningEnabled;
+      result.speakReasoningEnabled = typeof val === 'boolean' ? val : undefined;
+    }
+
     if ('runInVirtualMachine' in result) {
       if (typeof result.runInVirtualMachine === 'boolean') {
         result.runInVirtualMachine = result.runInVirtualMachine === true;
@@ -495,6 +514,14 @@ export class SystemSettingsService {
         // Keep the value as-is (both true and false are valid)
       } else {
         result.biometricToolApprovalEnabled = undefined;
+      }
+    }
+
+    if ('speakReasoningEnabled' in result) {
+      if (typeof result.speakReasoningEnabled === 'boolean') {
+        result.speakReasoningEnabled = result.speakReasoningEnabled === true;
+      } else {
+        result.speakReasoningEnabled = undefined;
       }
     }
 

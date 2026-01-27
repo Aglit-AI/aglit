@@ -10,6 +10,12 @@ p1_chat:
   description: "Chat + history actions:..."
   x_aglit_ai_autoexecute:
     - view
+    - list
+    - get
+    - search
+    - errors
+    - refresh
+    - get_config
   inputSchema:
     type: object
     oneOf:

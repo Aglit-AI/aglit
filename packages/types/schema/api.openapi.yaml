@@ -698,6 +698,8 @@ paths:
                         type: boolean
                       biometricToolApprovalEnabled:
                         type: boolean
+                      speakReasoningEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -752,6 +754,8 @@ paths:
                       showHiddenChats:
                         type: boolean
                       biometricToolApprovalEnabled:
+                        type: boolean
+                      speakReasoningEnabled:
                         type: boolean
                       updatedAt:
                         type: string
@@ -5492,6 +5496,8 @@ components:
         showHiddenChats:
           type: boolean
         biometricToolApprovalEnabled:
+          type: boolean
+        speakReasoningEnabled:
           type: boolean
         notifications:
           type: object
