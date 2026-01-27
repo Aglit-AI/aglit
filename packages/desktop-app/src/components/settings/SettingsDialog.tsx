@@ -33,6 +33,7 @@ import {
   Download,
   Earth,
   Eye,
+  Fingerprint,
   FlaskConical,
   Globe,
   Mic,
@@ -86,6 +87,8 @@ export const SettingsDialog = memo(function SettingsDialog({
     setInteractiveLearningDiarizationEnabled,
     showHiddenChats,
     setShowHiddenChats,
+    biometricToolApprovalEnabled,
+    setBiometricToolApprovalEnabled,
     ttsModel,
   } = useProviderSettingsStore();
 
@@ -943,6 +946,39 @@ export const SettingsDialog = memo(function SettingsDialog({
                         {t('settings.toolApprovalReadOnly')}
                       </option>
                     </select>
+                  </div>
+                </div>
+
+                {/* Biometric Tool Approval Card */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
+                      <Fingerprint size={16} className="text-amber-400" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Biometric Authentication</p>
+                      <p className="text-[11px] text-slate-400">
+                        Require Touch ID for tool approvals
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-400">
+                      Verify identity before approving tools
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setBiometricToolApprovalEnabled(!biometricToolApprovalEnabled)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                        biometricToolApprovalEnabled ? 'bg-amber-500' : 'bg-slate-600/50'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          biometricToolApprovalEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
                   </div>
                 </div>
 

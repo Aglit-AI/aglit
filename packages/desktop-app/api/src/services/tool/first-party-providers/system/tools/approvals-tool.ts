@@ -7,6 +7,7 @@ import type {
   PendingApprovalEntry,
 } from '../../../../agent/paused-tool-service';
 import type { AgentManagementService } from '../../../../agent/agent-management-service';
+import type { SystemSettingsService } from '../../../../system-settings-service';
 import { setSessionAutoApproveTools } from '../../../../chat/chat-orchestrator-service';
 import { updateSessionAgentMode } from '../../../../chat/chat-history-service';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -65,7 +66,8 @@ export class ApprovalsTool extends BaseTool {
 
   constructor(
     private agentManagementService: AgentManagementService,
-    private toolApprovalService: PausedToolService
+    private toolApprovalService: PausedToolService,
+    private systemSettingsService?: SystemSettingsService
   ) {
     super();
   }
@@ -329,17 +331,22 @@ export class ApprovalsTool extends BaseTool {
 
       // Debug: log what we're looking for and what we found
       console.log(`🔍 [ApprovalsTool] approve_all called for sessionId: ${sessionId}`);
-      console.log(`🔍 [ApprovalsTool] Found ${pendingApprovals.length} pending approvals for this session`);
+      console.log(
+        `🔍 [ApprovalsTool] Found ${pendingApprovals.length} pending approvals for this session`
+      );
       // Log all pending approvals in memory (not filtered by session)
       const allPending = this.toolApprovalService.listAllPendingApprovals();
       console.log(`🔍 [ApprovalsTool] Total pending approvals in memory: ${allPending.length}`);
       if (allPending.length > 0) {
-        console.log(`🔍 [ApprovalsTool] All pending approvals:`, allPending.map(p => ({
-          id: p.id.slice(0, 8),
-          sessionId: p.sessionId,
-          toolName: p.toolName,
-          status: p.status,
-        })));
+        console.log(
+          `🔍 [ApprovalsTool] All pending approvals:`,
+          allPending.map(p => ({
+            id: p.id.slice(0, 8),
+            sessionId: p.sessionId,
+            toolName: p.toolName,
+            status: p.status,
+          }))
+        );
       }
 
       if (pendingApprovals.length === 0) {
@@ -488,6 +495,14 @@ export class ApprovalsTool extends BaseTool {
     sessionId: string,
     reason: string
   ): Promise<{ success: boolean; error?: string }> {
+    // Check if biometric approval is disabled in settings
+    if (this.systemSettingsService) {
+      const enabled = await this.systemSettingsService.isBiometricToolApprovalEnabled();
+      if (!enabled) {
+        return { success: true };
+      }
+    }
+
     if (process.env.NODE_ENV === 'test' || process.env.AGLIT_SKIP_TOUCH_ID === 'true') {
       return { success: true };
     }

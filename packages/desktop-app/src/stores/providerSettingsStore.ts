@@ -55,6 +55,9 @@ interface ProviderSettingsState {
   // Show hidden chats in history (developer)
   showHiddenChats: boolean;
 
+  // Biometric authentication for tool approvals (default: true)
+  biometricToolApprovalEnabled: boolean;
+
   // Preferred UI mode (text or voice) - persisted preference
   preferredUIMode: 'text' | 'voice';
 
@@ -92,6 +95,8 @@ interface ProviderSettingsState {
   setInteractiveLearningDiarizationEnabled: (enabled: boolean) => Promise<void>;
   /** Update hidden chats visibility */
   setShowHiddenChats: (enabled: boolean) => Promise<void>;
+  /** Update biometric tool approval setting */
+  setBiometricToolApprovalEnabled: (enabled: boolean) => Promise<void>;
 
   /** Update preferred UI mode setting */
   setPreferredUIMode: (mode: 'text' | 'voice') => Promise<void>;
@@ -111,6 +116,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'setInteractiveLearningEnabled',
       'setInteractiveLearningDiarizationEnabled',
       'setShowHiddenChats',
+      'setBiometricToolApprovalEnabled',
       'setPreferredUIMode',
       'isLoading',
       'error',
@@ -161,6 +167,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     interactiveLearningEnabled: false,
     interactiveLearningDiarizationEnabled: false,
     showHiddenChats: false,
+
+    // Biometric tool approval - default on
+    biometricToolApprovalEnabled: true,
 
     // Preferred UI mode - default to voice mode
     preferredUIMode: 'voice',
@@ -213,6 +222,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           interactiveLearningDiarizationEnabled:
             (settings as any).interactiveLearningDiarizationEnabled ?? false,
           showHiddenChats: (settings as any).showHiddenChats ?? false,
+          biometricToolApprovalEnabled: (settings as any).biometricToolApprovalEnabled !== false,
           // Preferred UI mode setting (migrate old values)
           preferredUIMode: (() => {
             const stored = (settings as any).preferredUIMode ?? (settings as any).preferredChatMode;
@@ -385,6 +395,24 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       } catch (err) {
         console.error('[ProviderSettingsStore] Failed to update hidden chat visibility:', err);
         set({ showHiddenChats: !enabled });
+      }
+    },
+
+    setBiometricToolApprovalEnabled: async (enabled: boolean) => {
+      try {
+        set({ biometricToolApprovalEnabled: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          biometricToolApprovalEnabled: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save biometric tool approval setting');
+        }
+      } catch (err) {
+        console.error(
+          '[ProviderSettingsStore] Failed to update biometric tool approval setting:',
+          err
+        );
+        set({ biometricToolApprovalEnabled: !enabled });
       }
     },
 

@@ -303,6 +303,8 @@
                         type: boolean
                       showHiddenChats:
                         type: boolean
+                      biometricToolApprovalEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -355,6 +357,8 @@
                       interactiveLearningDiarizationEnabled:
                         type: boolean
                       showHiddenChats:
+                        type: boolean
+                      biometricToolApprovalEnabled:
                         type: boolean
                       updatedAt:
                         type: string

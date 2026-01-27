@@ -85,24 +85,33 @@ describe('VoiceIntentHandler fallback', () => {
     expect(result.followupMessage).toBe('I want you to use the actual image');
   });
 
-  it('asks for clarification on ambiguous approvals', async () => {
+  it('defaults to reject on ambiguous approvals', async () => {
     const agentService = new FakeAgentManagementService();
     const pausedService = new FakePausedToolService();
     const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
 
-    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute');
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Rejected tool: Demo' }],
+    } as any);
 
     const result = await handler.classifyIntent('you', 'session-1', 'agent-1', {
       execute: true,
     });
 
-    expect(approvalsSpy).not.toHaveBeenCalled();
-    expect(result.intent).toBe('clarify');
+    expect(approvalsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'reject',
+        reason: expect.stringContaining('Approval intent unclear'),
+      }),
+      expect.anything()
+    );
+    expect(result.intent).toBe('reject');
     expect(result.handled).toBe(true);
     expect(result.spokenResponse).toBeTruthy();
   });
 
-  it('does not auto-approve when LLM returns approval for unrelated speech', async () => {
+  it('defaults to reject when LLM returns unclear approval intent', async () => {
     const agentService = new FakeAgentManagementService();
     const pausedService = new FakePausedToolService();
     const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
@@ -114,7 +123,10 @@ describe('VoiceIntentHandler fallback', () => {
       transcription: 'just chill, certainly',
     });
 
-    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute');
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Rejected tool: Demo' }],
+    } as any);
 
     const result = await handler.classifyIntent(
       'Just chill, certainly, Lucas',
@@ -123,23 +135,60 @@ describe('VoiceIntentHandler fallback', () => {
       { execute: true }
     );
 
-    expect(approvalsSpy).not.toHaveBeenCalled();
-    expect(result.intent).toBe('clarify');
+    expect(approvalsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'reject',
+        reason: expect.stringContaining('Approval intent unclear'),
+      }),
+      expect.anything()
+    );
+    expect(result.intent).toBe('reject');
   });
 
-  it('requires wake word for approvals', async () => {
+  it('bypasses wake word for exact approve', async () => {
     const agentService = new FakeAgentManagementService();
     const pausedService = new FakePausedToolService();
     const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
 
-    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute');
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Approved tool: Demo' }],
+    } as any);
 
     const result = await handler.classifyIntent('approve', 'session-1', 'agent-1', {
       execute: true,
     });
 
-    expect(approvalsSpy).not.toHaveBeenCalled();
-    expect(result.intent).toBe('clarify');
+    expect(approvalsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'approve',
+      }),
+      expect.anything()
+    );
+    expect(result.intent).toBe('approve');
+  });
+
+  it('bypasses wake word for exact reject phrase', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Rejected tool: Demo' }],
+    } as any);
+
+    const result = await handler.classifyIntent('do not approve', 'session-1', 'agent-1', {
+      execute: true,
+    });
+
+    expect(approvalsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'reject',
+      }),
+      expect.anything()
+    );
+    expect(result.intent).toBe('reject');
   });
 
   it('allows approvals when wake word appears later', async () => {

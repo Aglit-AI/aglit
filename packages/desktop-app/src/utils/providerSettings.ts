@@ -20,6 +20,7 @@ type ProviderSettings = ProviderModelSettings & {
   interactiveLearningEnabled?: boolean;
   interactiveLearningDiarizationEnabled?: boolean;
   showHiddenChats?: boolean;
+  biometricToolApprovalEnabled?: boolean;
 };
 
 const DEFAULT_PROVIDER: Provider = 'gemini';
@@ -161,6 +162,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       const interactiveLearningDiarizationEnabled =
         response.settings.interactiveLearningDiarizationEnabled === true;
       const showHiddenChats = response.settings.showHiddenChats === true;
+      const biometricToolApprovalEnabled = response.settings.biometricToolApprovalEnabled !== false;
 
       return {
         chatProvider: normalized,
@@ -175,6 +177,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         interactiveLearningEnabled,
         interactiveLearningDiarizationEnabled,
         showHiddenChats,
+        biometricToolApprovalEnabled,
       };
     }
   } catch (error) {
@@ -192,5 +195,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     interactiveLearningEnabled: false,
     interactiveLearningDiarizationEnabled: false,
     showHiddenChats: false,
+    biometricToolApprovalEnabled: true,
   };
 }

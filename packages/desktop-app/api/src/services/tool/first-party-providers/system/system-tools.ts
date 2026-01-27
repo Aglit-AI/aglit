@@ -71,6 +71,7 @@ import type { DesktopAppProfileService } from '../../../profile/desktop-app-prof
 import * as appMemoryService from '../../../memory/app-memory-service';
 import * as websiteMemoryService from '../../../memory/website-memory-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
+import { SystemSettingsService } from '../../../system-settings-service';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
@@ -205,6 +206,7 @@ export class SystemToolsProvider {
     @inject(WindowRecordingService)
     private readonly windowRecordingService: WindowRecordingService,
     @inject(PausedToolService) private readonly toolApprovalService: PausedToolService,
+    @inject(SystemSettingsService) private readonly systemSettingsService: SystemSettingsService,
     @inject(delay(() => AgentLearningService))
     private readonly agentLearningService?: AgentLearningService
   ) {
@@ -236,7 +238,11 @@ export class SystemToolsProvider {
       this.chatHistoryTool
     );
     this.todoTool = new TodoTool(this.sessionTodoService, this.chatHistoryService);
-    this.approvalsTool = new ApprovalsTool(this.agentService, this.toolApprovalService);
+    this.approvalsTool = new ApprovalsTool(
+      this.agentService,
+      this.toolApprovalService,
+      this.systemSettingsService
+    );
     this.taskTool = new TaskTool(this.taskService);
     this.taskWebhookTool = new TaskWebhookTool(this.taskWebhookService);
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
@@ -1646,7 +1652,7 @@ export class SystemToolsProvider {
 
           const openAppsPromise =
             targetAgentId !== 'unknown'
-              ? this.getOpenAppsSnapshot(targetAgentId, 200)
+              ? this.getOpenAppsSnapshot(targetAgentId, 3000)
               : Promise.resolve<OpenAppInfo[]>([]);
 
           // Get recommended tools based on the new message (timeboxed to keep warm follow-ups fast)

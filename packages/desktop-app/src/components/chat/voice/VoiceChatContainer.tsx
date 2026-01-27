@@ -571,6 +571,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     sceneState,
     toolExecutionState,
     currentToolReason,
+    isAnyToolActive,
     setAnimation,
     setEmotion,
     restoreSceneState,
@@ -958,10 +959,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     lastMessageRef.current ||
     '';
   // Thought text and auto-approved tool reasons should render in italics
-  // to distinguish from spoken content in the dialog box
+  // to distinguish from spoken content in the dialog box.
+  // Only apply italic when a tool is actively executing — stale tool reasons
+  // that persist after speech should not re-italicize the dialog.
   const isItalicDialogText =
     !speakingText &&
     !pendingToolReasonText &&
+    isAnyToolActive &&
     !!(currentToolReason || storeReasoningText || fallbackToolReasonText);
   const displayDialogText = stripAllTTSFormatting(rawDialogText, userInfoForSubstitution);
   const [dialogHasOverflow, setDialogHasOverflow] = useState(false);
@@ -1919,12 +1923,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                     {/* Dialog text - assistant response only */}
                     <div
                       ref={dialogScrollRef}
-                      className={`text-white/95 text-sm leading-relaxed h-[68px] overflow-y-auto pr-1 ${isItalicDialogText ? 'italic text-white/70' : ''}`}
+                      className={`text-white/95 text-sm leading-relaxed h-[68px] overflow-y-auto pr-1`}
                       onScroll={handleDialogScroll}
                     >
                       <MarkdownRenderer
                         content={effectiveDialogText}
-                        className="prose prose-invert prose-sm max-w-none text-white/95"
+                        className={`prose prose-invert prose-sm max-w-none ${isItalicDialogText ? 'italic text-white/70' : 'text-white/95'}`}
                         enableBreaks
                       />
                     </div>

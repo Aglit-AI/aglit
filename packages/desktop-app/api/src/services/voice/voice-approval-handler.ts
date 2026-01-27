@@ -16,6 +16,7 @@ import type { AgentConfig, CallToolResult } from '@aglit-ai/types';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { PausedToolService, PendingApprovalEntry } from '../agent/paused-tool-service';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
+import type { SystemSettingsService } from '../system-settings-service';
 import { ApprovalsTool } from '../tool/first-party-providers/system/tools/approvals-tool';
 
 const INTENT_CLASSIFIER_AGENT_PREFIX = 'voice-approval-intent-classifier';
@@ -28,7 +29,7 @@ export interface VoiceApprovalResult {
   /** Whether the transcription was handled as an approval command */
   handled: boolean;
   /** The action that was taken (if handled) */
-  action?: 'approve' | 'reject' | 'approve_all' | 'list' | 'unknown';
+  action?: 'approve' | 'reject' | 'list' | 'unknown';
   /** Human-readable message to speak back to the user */
   spokenResponse?: string;
   /** Detailed result data */
@@ -48,10 +49,15 @@ export class VoiceApprovalHandler {
   constructor(
     private agentManagementService: AgentManagementService,
     private toolApprovalService: PausedToolService,
-    private toolsProviderService: ToolsProviderService
+    private toolsProviderService: ToolsProviderService,
+    private systemSettingsService?: SystemSettingsService
   ) {
     // Create the approvals tool instance
-    this.approvalsTool = new ApprovalsTool(agentManagementService, toolApprovalService);
+    this.approvalsTool = new ApprovalsTool(
+      agentManagementService,
+      toolApprovalService,
+      systemSettingsService
+    );
   }
 
   /**
@@ -127,8 +133,6 @@ INSTRUCTIONS:
      → Call p1_approvals with action: "approve"
    - If they want to REJECT (e.g., "no", "reject", "don't do that", "cancel", "stop"):
      → Call p1_approvals with action: "reject" and extract their reason
-   - If they want to APPROVE ALL (e.g., "approve all", "yes to all", "approve everything"):
-     → Call p1_approvals with action: "approve_all"
    - If they ask what's pending (e.g., "what tools?", "what's waiting?", "list pending"):
      → Call p1_approvals with action: "list"
 
@@ -136,7 +140,7 @@ INSTRUCTIONS:
    - "reject it because it's dangerous" → reason: "it's dangerous"
    - "no, I don't want to navigate there" → reason: "I don't want to navigate there"
 
-4. If the intent is unclear, default to action: "list" to show what's pending
+4. If the intent is unclear, default to action: "reject" and explain that approval intent was unclear
 
 IMPORTANT:
 - You MUST call p1_approvals - do not just respond with text
@@ -204,7 +208,7 @@ IMPORTANT:
    */
   async processDirectApproval(
     sessionId: string,
-    action: 'approve' | 'reject' | 'approve_all',
+    action: 'approve' | 'reject',
     reason?: string
   ): Promise<VoiceApprovalResult> {
     try {
@@ -225,7 +229,7 @@ IMPORTANT:
       const resultData = (result as any)?._meta?.result;
       const success = resultData?.success === true;
 
-      let spokenResponse: string;
+      let spokenResponse = '';
       if (action === 'approve') {
         spokenResponse = success
           ? `Approved ${resultData?.toolName || 'the tool'}.`
@@ -234,10 +238,6 @@ IMPORTANT:
         spokenResponse = success
           ? `Rejected ${resultData?.toolName || 'the tool'}. ${reason ? `Reason: ${reason}` : ''}`
           : `Failed to reject: ${resultData?.message || 'unknown error'}`;
-      } else {
-        spokenResponse = success
-          ? `Approved all ${resultData?.approvedCount || 0} pending tools.`
-          : `Failed to approve all: ${resultData?.message || 'unknown error'}`;
       }
 
       return {
@@ -289,12 +289,7 @@ IMPORTANT:
     // Parse the text response to determine what happened
     const lowerText = resultText.toLowerCase();
 
-    if (lowerText.includes('approved all') || lowerText.includes('approve_all')) {
-      action = 'approve_all';
-      const match = resultText.match(/approved\s+(\d+)/i);
-      const count = match ? match[1] : pendingApprovals.length;
-      spokenResponse = `Approved all ${count} pending tools.`;
-    } else if (lowerText.includes('approved') || lowerText.includes('"action":"approve"')) {
+    if (lowerText.includes('approved') || lowerText.includes('"action":"approve"')) {
       action = 'approve';
       // Try to extract tool name
       const toolMatch =
@@ -323,7 +318,7 @@ IMPORTANT:
       } else if (count === 1) {
         spokenResponse = `\${action:typing} One pending approval: ${pendingApprovals[0].displayName || pendingApprovals[0].toolName}. Say approve or reject.`;
       } else {
-        spokenResponse = `\${action:typing} ${count} pending approvals. ${pendingApprovals.map(p => p.displayName || p.toolName).join(', ')}. Say approve, reject, or approve all.`;
+        spokenResponse = `\${action:typing} ${count} pending approvals. ${pendingApprovals.map(p => p.displayName || p.toolName).join(', ')}. Say approve or reject.`;
       }
     } else {
       // Couldn't determine the action

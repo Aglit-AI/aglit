@@ -297,6 +297,9 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
         maxBuffer: 10 * 1024 * 1024,
       });
       const execTime = performance.now() - execStart;
+      console.log(
+        `⏱️ [WindowManagementService] osascript enumeration completed in ${execTime.toFixed(0)}ms`
+      );
 
       const parsed = stdout.trim().length ? (JSON.parse(stdout) as EnumeratedWindow[]) : [];
       if (!skipCache) {

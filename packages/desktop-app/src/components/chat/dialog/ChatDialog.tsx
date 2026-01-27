@@ -489,6 +489,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queueing,
     awaitingUserMessage,
     ensureSessionForVoice,
+    syncSessionId,
     updateLocalSessionContext,
   } = useChatDialogController({ ...props, providerArgs });
 
@@ -532,6 +533,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Note: TTS voice is now managed by voice-websocket-service.ts
   const avatarModel = useProviderSettingsStore(state => state.avatarModel);
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
+  const biometricToolApprovalEnabled = useProviderSettingsStore(
+    state => state.biometricToolApprovalEnabled
+  );
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
     null
   );
@@ -1382,6 +1386,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
           const queuedSessionId = currentSession?.id ?? sessionId ?? voiceSessionId ?? null;
           appendQueuedMessageLocally(event.text, queuedSessionId);
+        }
+      }
+
+      if (event.type === 'session_created') {
+        let createdSessionId = '';
+        if (typeof event.sessionId === 'string') {
+          createdSessionId = event.sessionId;
+        } else if (
+          typeof (event as { data?: { sessionId?: string } }).data?.sessionId === 'string'
+        ) {
+          createdSessionId = (event as { data?: { sessionId?: string } }).data?.sessionId ?? '';
+        }
+        const trimmed = createdSessionId.trim();
+        if (trimmed) {
+          console.log('[ChatDialog] Voice session_created received:', trimmed);
+          syncSessionId(trimmed);
         }
       }
 
@@ -2864,7 +2884,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       pendingToolApproval,
       onApprovePendingTool: handleApproveTool,
       requireApproval: async reason => {
-        if (!shouldRequireTouchId()) {
+        if (!biometricToolApprovalEnabled || !shouldRequireTouchId()) {
           return true;
         }
         const result = await requireTouchId(reason);

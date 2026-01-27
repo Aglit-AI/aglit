@@ -53,6 +53,7 @@ import {
   useLiveStreamStore,
   type SessionStreamMap,
 } from '../../../stores/liveStreamStore';
+import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
@@ -1438,6 +1439,9 @@ export function useChatDialogController({
   // For manual launches, prefill by default
   const [message, setMessage] = useState(() => (autoLaunch ? '' : (initialMessage ?? '')));
   const [loading, setLoading] = useState(false);
+  const biometricToolApprovalEnabled = useProviderSettingsStore(
+    state => state.biometricToolApprovalEnabled
+  );
   const normalizeSessionId = useCallback((value?: string | null): string | null => {
     if (typeof value !== 'string') {
       return null;
@@ -3658,7 +3662,7 @@ export function useChatDialogController({
       if (!approval) return;
       const silent = options?.silent ?? false;
       try {
-        if (shouldRequireTouchId() && !silent) {
+        if (biometricToolApprovalEnabled && shouldRequireTouchId() && !silent) {
           const lastAuthAt = lastToolApprovalAuthAtRef.current ?? 0;
           if (Date.now() - lastAuthAt > TOOL_APPROVAL_TOUCH_ID_TTL_MS) {
             const result = await requireTouchId('Approve tool execution');
@@ -3725,7 +3729,15 @@ export function useChatDialogController({
         }
       }
     },
-    [agentId, currentSession?.id, info, pendingToolApproval, showError, storeSessionKey]
+    [
+      agentId,
+      biometricToolApprovalEnabled,
+      currentSession?.id,
+      info,
+      pendingToolApproval,
+      showError,
+      storeSessionKey,
+    ]
   );
 
   // Keep ref updated for use in processStreamEvent (avoids adding to its dependencies)
@@ -4319,6 +4331,22 @@ export function useChatDialogController({
         }
       }
 
+      if (
+        hideToolEvents &&
+        event.type === 'tool_start' &&
+        event.data &&
+        typeof event.data === 'object'
+      ) {
+        window.dispatchEvent(
+          new CustomEvent(`aglit-session-event-${trackedSessionId}`, {
+            detail: {
+              type: 'tool_start',
+              data: event.data,
+            },
+          })
+        );
+      }
+
       if (!hideToolEvents && event.type === 'tool_start') {
         if (!event.data || typeof event.data !== 'object') {
           return;
@@ -4575,6 +4603,23 @@ export function useChatDialogController({
         // Tool completion doesn't mean the session is done - there could be more tools
         // or the agent could still be processing. Only session_stop should end loading.
         return;
+      }
+
+      if (
+        hideToolEvents &&
+        (event.type === 'tool_complete' || event.type === 'tool_error') &&
+        event.data &&
+        typeof event.data === 'object'
+      ) {
+        const phase = event.type === 'tool_error' ? 'tool_error' : 'tool_complete';
+        window.dispatchEvent(
+          new CustomEvent(`aglit-session-event-${trackedSessionId}`, {
+            detail: {
+              type: phase,
+              data: event.data,
+            },
+          })
+        );
       }
 
       if (event.type === 'paused_action_created') {

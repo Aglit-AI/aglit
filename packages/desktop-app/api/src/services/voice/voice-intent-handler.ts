@@ -16,11 +16,22 @@ import type { AgentConfig, CallToolResult } from '@aglit-ai/types';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { PausedToolService, PendingApprovalEntry } from '../agent/paused-tool-service';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
+import type { SystemSettingsService } from '../system-settings-service';
 import { ApprovalsTool } from '../tool/first-party-providers/system/tools/approvals-tool';
 
 const INTENT_CLASSIFIER_AGENT_PREFIX = 'voice-intent-classifier';
 const INTENT_CLASSIFIER_TTL_MS = 30_000; // 30 seconds TTL
 const INTENT_CLASSIFICATION_TIMEOUT_MS = 6_000; // Keep classification snappy to avoid long stalls
+const UNCLEAR_APPROVAL_REASON =
+  'Approval intent unclear. Please confirm whether to approve or reject the pending tool.';
+const UNCLEAR_APPROVAL_SPOKEN_RESPONSE =
+  "I wasn't sure, so I rejected the pending tool. If you meant approve, please say approve.";
+const WAKE_WORD_BYPASS_INTENTS: Record<string, VoiceIntent> = {
+  approve: 'approve',
+  reject: 'reject',
+  'do not approve': 'reject',
+  'dont approve': 'reject',
+};
 
 /**
  * Known Whisper hallucination patterns that should be ignored without LLM classification.
@@ -60,9 +71,7 @@ function isWhisperHallucination(text: string): boolean {
 export type VoiceIntent =
   | 'approve' // Approve pending tool
   | 'reject' // Reject pending tool
-  | 'approve_all' // Approve all pending tools
   | 'stop' // Stop current session/task
-  | 'clarify' // Ask the user to clarify an approval intent
   | 'ignore' // Noise/gibberish to discard (TTS echo, background noise, filler words)
   | 'message'; // Real user speech (triggers barge-in if TTS is playing)
 
@@ -105,9 +114,14 @@ export class VoiceIntentHandler {
   constructor(
     private agentManagementService: AgentManagementService,
     private toolApprovalService: PausedToolService,
-    private toolsProviderService: ToolsProviderService
+    private toolsProviderService: ToolsProviderService,
+    private systemSettingsService?: SystemSettingsService
   ) {
-    this.approvalsTool = new ApprovalsTool(agentManagementService, toolApprovalService);
+    this.approvalsTool = new ApprovalsTool(
+      agentManagementService,
+      toolApprovalService,
+      systemSettingsService
+    );
   }
 
   /**
@@ -179,6 +193,7 @@ export class VoiceIntentHandler {
         };
     const wakeWordDetected = wakeWords.length === 0 || hasWakeWordPrefix;
     const lower = strippedText.trim().toLowerCase();
+    const bypassIntent = this.getWakeWordBypassIntent(strippedText);
     // Match "approve all" variants including common STT errors:
     // - "approved all" (past tense)
     // - "approve ball" (STT mishearing "all")
@@ -212,11 +227,14 @@ export class VoiceIntentHandler {
         lower
       );
     const isApprove =
-      !isApproveAll &&
-      (/\b(approved?|approval|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(lower) ||
-        // Common STT errors: "prove", "the prove", "a prove"
-        /\b(a?h?,? ?proved?|the prove|a prove)\b/.test(lower));
-    const isReject = /\b(no|nah|nope|stop|cancel|reject|don['']t do (it|that)|avoid)\b/.test(lower);
+      bypassIntent === 'approve' ||
+      isApproveAll ||
+      /\b(approved?|approval|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(lower) ||
+      // Common STT errors: "prove", "the prove", "a prove"
+      /\b(a?h?,? ?proved?|the prove|a prove)\b/.test(lower);
+    const isReject =
+      bypassIntent === 'reject' ||
+      /\b(no|nah|nope|stop|cancel|reject|don['']t do (it|that)|avoid)\b/.test(lower);
 
     // Debug logging for approval intent classification
     console.log(`🎯 [VoiceIntent] Classification debug:`, {
@@ -228,21 +246,18 @@ export class VoiceIntentHandler {
       isApproveAll,
       isApprove,
       isReject,
+      bypassIntent,
     });
 
-    if (isApproveAll || isApprove || isReject) {
-      if (hasPending && wakeWords.length > 0 && !hasWakeWordPrefix) {
-        return {
-          intent: 'clarify',
-          confidence: 'low',
-          handled: true,
-          transcription,
-          spokenResponse: this.getSpokenResponse('clarify'),
+    if (isApprove || isReject) {
+      if (hasPending && wakeWords.length > 0 && !hasWakeWordPrefix && !bypassIntent) {
+        return this.resolveUnclearApproval(transcription, chatSessionId, agentId, {
+          execute,
           wakeWordDetected,
           strippedTranscription: strippedText,
-        };
+        });
       }
-      const intent: VoiceIntent = isApproveAll ? 'approve_all' : isApprove ? 'approve' : 'reject';
+      const intent: VoiceIntent = isReject ? 'reject' : 'approve';
       // Extract a brief reason for reject if present
       let reason: string | undefined;
       let followupMessage: string | undefined;
@@ -270,9 +285,6 @@ export class VoiceIntentHandler {
       };
 
       if (!hasPending) {
-        if (intent === 'approve_all' && execute) {
-          return this.executeIntent(result, chatSessionId, agentId);
-        }
         return {
           intent: 'message',
           confidence: 'high',
@@ -290,15 +302,11 @@ export class VoiceIntentHandler {
     }
 
     if (hasPending && this.shouldClarifyApprovalIntent(strippedText)) {
-      return {
-        intent: 'clarify',
-        confidence: 'low',
-        handled: true,
-        transcription,
-        spokenResponse: this.getSpokenResponse('clarify'),
+      return this.resolveUnclearApproval(transcription, chatSessionId, agentId, {
+        execute,
         wakeWordDetected,
         strippedTranscription: strippedText,
-      };
+      });
     }
 
     // Use LLM to classify intent with timeout
@@ -325,7 +333,6 @@ export class VoiceIntentHandler {
       switch (result.intent) {
         case 'approve':
         case 'reject':
-        case 'approve_all':
           return this.executeApprovalAction(result, chatSessionId, agentId);
 
         case 'stop':
@@ -335,13 +342,6 @@ export class VoiceIntentHandler {
             ...result,
             handled: true,
             spokenResponse: 'Stopping.',
-          };
-
-        case 'clarify':
-          return {
-            ...result,
-            handled: true,
-            spokenResponse: result.spokenResponse || this.getSpokenResponse('clarify'),
           };
 
         default:
@@ -366,7 +366,7 @@ export class VoiceIntentHandler {
     chatSessionId: string,
     agentId: string
   ): Promise<VoiceIntentResult> {
-    const action = result.intent as 'approve' | 'reject' | 'approve_all';
+    const action = result.intent as 'approve' | 'reject';
 
     // Get pending entry for LLM-generated messages (before approval changes it)
     const pendingEntries = this.getPendingApprovals(chatSessionId);
@@ -376,8 +376,7 @@ export class VoiceIntentHandler {
     // Build input based on action type (discriminated union requires specific typing)
     type ApprovalsInput =
       | { action: 'approve'; sessionId?: string; reason?: string }
-      | { action: 'reject'; sessionId?: string; reason: string }
-      | { action: 'approve_all'; sessionId?: string; reason?: string };
+      | { action: 'reject'; sessionId?: string; reason: string };
 
     let input: ApprovalsInput;
     if (action === 'reject') {
@@ -386,8 +385,6 @@ export class VoiceIntentHandler {
         sessionId: chatSessionId,
         reason: result.reason ?? 'Rejected by voice',
       };
-    } else if (action === 'approve_all') {
-      input = { action: 'approve_all', sessionId: chatSessionId, reason: result.reason };
     } else {
       input = { action: 'approve', sessionId: chatSessionId, reason: result.reason };
     }
@@ -402,15 +399,59 @@ export class VoiceIntentHandler {
     const content = toolResult.content as Array<{ type: string; text?: string }> | undefined;
     const responseText = content?.[0]?.type === 'text' ? (content[0].text ?? '') : '';
 
+    const fallbackResponse = success
+      ? this.getApprovalSpokenResponse(action, responseText, pendingEntry)
+      : responseText || `Failed to ${action}.`;
+
     return {
       ...result,
       // Mark as handled even on errors so the client gets the response and can clear prompts
       handled: true,
       result: toolResult,
-      spokenResponse: success
-        ? this.getApprovalSpokenResponse(action, responseText, pendingEntry)
-        : responseText || `Failed to ${action}.`,
+      spokenResponse: result.spokenResponse || fallbackResponse,
     };
+  }
+
+  private buildUnclearApprovalResult(
+    transcription: string,
+    options?: {
+      wakeWordDetected?: boolean;
+      strippedTranscription?: string;
+    }
+  ): VoiceIntentResult {
+    return {
+      intent: 'reject',
+      confidence: 'low',
+      handled: false,
+      transcription,
+      reason: UNCLEAR_APPROVAL_REASON,
+      followupMessage: UNCLEAR_APPROVAL_REASON,
+      spokenResponse: UNCLEAR_APPROVAL_SPOKEN_RESPONSE,
+      wakeWordDetected: options?.wakeWordDetected,
+      strippedTranscription: options?.strippedTranscription,
+    };
+  }
+
+  private async resolveUnclearApproval(
+    transcription: string,
+    chatSessionId: string,
+    agentId: string,
+    options: {
+      execute: boolean;
+      wakeWordDetected?: boolean;
+      strippedTranscription?: string;
+    }
+  ): Promise<VoiceIntentResult> {
+    const result = this.buildUnclearApprovalResult(transcription, {
+      wakeWordDetected: options.wakeWordDetected,
+      strippedTranscription: options.strippedTranscription,
+    });
+
+    if (!options.execute) {
+      return result;
+    }
+
+    return this.executeIntent(result, chatSessionId, agentId);
   }
 
   private getApprovalSpokenResponse(
@@ -419,7 +460,7 @@ export class VoiceIntentHandler {
     pendingEntry?: PendingApprovalEntry
   ): string {
     const actionPrefix =
-      action === 'approve' || action === 'approve_all'
+      action === 'approve'
         ? '${action:head_nod_yes}'
         : action === 'reject'
           ? '${action:shake_head_no}'
@@ -441,9 +482,6 @@ export class VoiceIntentHandler {
 
       case 'reject':
         return withPrefix("Got it. I won't do that.");
-
-      case 'approve_all':
-        return withPrefix('Approved all. Auto-approving the rest this session.');
 
       default:
         return withPrefix('Done.');
@@ -518,24 +556,31 @@ export class VoiceIntentHandler {
         resultWithWake.confidence !== 'high' &&
         this.shouldClarifyApprovalIntent(transcription)
       ) {
-        return {
-          intent: 'clarify',
-          confidence: resultWithWake.confidence,
-          handled: true,
-          transcription,
-          spokenResponse: this.getSpokenResponse('clarify'),
+        return this.resolveUnclearApproval(transcription, chatSessionId, agentId, {
+          execute,
           wakeWordDetected,
           strippedTranscription: transcription,
-        };
+        });
       }
 
-      return this.normalizeApprovalIntent(
+      const normalized = this.normalizeApprovalIntent(
         transcription,
         resultWithWake,
         hasPendingApprovals,
         options.hasWakeWordPrefix ?? true,
         options.wakeWords ?? []
       );
+
+      if (
+        execute &&
+        hasPendingApprovals &&
+        (normalized.intent === 'approve' || normalized.intent === 'reject') &&
+        !normalized.handled
+      ) {
+        return this.executeIntent(normalized, chatSessionId, agentId);
+      }
+
+      return normalized;
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       console.error(`❌ [VoiceIntentHandler] Classification failed/timeout:`, errorMsg);
@@ -551,6 +596,14 @@ export class VoiceIntentHandler {
         if (fallback) {
           return fallback;
         }
+      }
+
+      if (execute && hasPendingApprovals) {
+        return this.resolveUnclearApproval(transcription, chatSessionId, agentId, {
+          execute,
+          wakeWordDetected,
+          strippedTranscription: transcription,
+        });
       }
 
       // Default to message on timeout - let the user's speech be processed
@@ -619,28 +672,27 @@ ${contextInfo}
 POSSIBLE INTENTS:
 - "approve": User wants to approve a pending tool (e.g., "approve", "go ahead", "do it", "yes")
 - "reject": User wants to reject a pending tool (e.g., "reject", "don't do that", "cancel", "no") - extract their reason
-- "approve_all": User wants to approve all pending tools (e.g., "approve all", "yes to all")
 - "stop": User wants to stop/cancel the current task (e.g., "stop", "cancel", "that's enough")
 - "ignore": Noise, gibberish, TTS echo, filler words, or speech recognition errors to discard (e.g., "um", "uh", partial words, Whisper hallucinations like "Thank you for watching")
 - "message": Real user speech that should be sent to the agent (complete sentences, questions, or statements)
 
-${`If the intent is approve/reject/approve_all, call the p1_approvals tool with the appropriate action.
+${`If the intent is approve/reject, call the p1_approvals tool with the appropriate action.
 The sessionId for approvals is: ${chatSessionId}`}
 
 Respond with ONLY a JSON object:
 {
-  "intent": "approve" | "reject" | "approve_all" | "stop" | "ignore" | "message",
+  "intent": "approve" | "reject" | "stop" | "ignore" | "message",
   "confidence": "high" | "medium" | "low",
   "reason": "extracted reason if rejecting"
 }
 
 IMPORTANT:
-- Only return approve/reject/approve_all if the user explicitly says approve/approved/yes or reject/no/cancel.
-- If the user did not include the wake word, return "clarify" instead of approving.
+- Only return approve/reject if the user explicitly says approve/approved/yes or reject/no/cancel.
+- If the approval intent is unclear or the wake word is missing, return "reject" with a reason that asks the user to confirm.
 - If the speech is conversational or unrelated, return "message".
 - "ignore" = noise, echo, incomplete fragments. "message" = coherent user speech.
 - When in doubt between ignore/message, prefer "message" with low confidence.
-${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST call p1_approvals tool.' : ''}`,
+${hasPendingApprovals ? '- If intent is approve/reject, you MUST call p1_approvals tool.' : ''}`,
       providerSettings: {
         chatProvider: 'gemini',
         chatModel: 'gemini-2.0-flash',
@@ -670,19 +722,6 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
       );
 
       const parsedResult = this.parseLLMResult(chatResult, transcription, execute);
-
-      // If execute is true and the intent is an approval action, execute it
-      // The LLM was supposed to call p1_approvals but may not have, so we do it here
-      if (
-        execute &&
-        (parsedResult.intent === 'approve' ||
-          parsedResult.intent === 'reject' ||
-          parsedResult.intent === 'approve_all')
-      ) {
-        console.log(`🎤 [VoiceIntentHandler] Executing approval action: ${parsedResult.intent}`);
-        return this.executeIntent(parsedResult, chatSessionId, agentId);
-      }
-
       return parsedResult;
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
@@ -720,10 +759,14 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
       const jsonMatch = responseText.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         const parsed = JSON.parse(jsonMatch[0]);
-        const intent = parsed.intent || 'message';
+        const rawIntent = parsed.intent || 'message';
+        if (rawIntent === 'clarify') {
+          return this.buildUnclearApprovalResult(transcription);
+        }
+        const intent = rawIntent === 'approve_all' ? 'approve' : rawIntent;
         // Don't set handled=true for approval intents - executeIntent will do that
-        // Only set handled=true for intents that don't require execution (ignore/clarify)
-        const handled = intent === 'ignore' || intent === 'clarify';
+        // Only set handled=true for intents that don't require execution (ignore)
+        const handled = intent === 'ignore';
         return {
           intent,
           confidence: parsed.confidence || 'medium',
@@ -761,17 +804,8 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
           'reject',
           reason ? `Tool rejected: ${reason}` : 'Tool rejected.'
         );
-      case 'approve_all':
-        return this.getApprovalSpokenResponse('approve_all', '');
       case 'stop':
         return 'Stopping.';
-      case 'clarify':
-        return this.pickRandom([
-          'I am not sure if that was an approval. Please say approve, reject, or details.',
-          'I did not catch that clearly. Do you want me to approve, reject, or list details?',
-          'Please say approve, reject, or details so I can proceed.',
-          'I need a clear approve or reject before I continue.',
-        ]);
       default:
         return '';
     }
@@ -788,33 +822,24 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
       return result;
     }
 
-    if (
-      result.intent !== 'approve' &&
-      result.intent !== 'reject' &&
-      result.intent !== 'approve_all'
-    ) {
+    if (result.intent !== 'approve' && result.intent !== 'reject') {
       return result;
     }
 
     const hasExplicitApproval =
-      result.intent === 'approve_all'
-        ? this.hasExplicitApproveAllKeyword(transcription)
-        : result.intent === 'approve'
-          ? this.hasExplicitApproveKeyword(transcription)
-          : this.hasExplicitRejectKeyword(transcription);
+      result.intent === 'approve'
+        ? this.hasExplicitApproveKeyword(transcription) ||
+          this.hasExplicitApproveAllKeyword(transcription)
+        : this.hasExplicitRejectKeyword(transcription);
 
     if (hasExplicitApproval && (wakeWords.length === 0 || hasWakeWordPrefix)) {
       return result;
     }
 
-    return {
-      intent: 'clarify',
-      confidence: 'low',
-      handled: true,
-      transcription,
-      spokenResponse: this.getSpokenResponse('clarify'),
+    return this.buildUnclearApprovalResult(transcription, {
       wakeWordDetected: result.wakeWordDetected,
-    };
+      strippedTranscription: transcription,
+    });
   }
 
   private extractRejectionDetails(transcription: string): string | undefined {
@@ -963,6 +988,17 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
     return `${before} ${after}`.replace(/\s+/g, ' ').trim();
   }
 
+  private getWakeWordBypassIntent(transcription: string): VoiceIntent | null {
+    const normalized = transcription
+      .trim()
+      .toLowerCase()
+      .replace(/[.!?,]+$/g, '')
+      .replace(/['’]/g, '')
+      .replace(/\s+/g, ' ');
+
+    return WAKE_WORD_BYPASS_INTENTS[normalized] ?? null;
+  }
+
   private shouldClarifyApprovalIntent(transcription: string): boolean {
     const trimmed = transcription.trim().toLowerCase();
     if (!trimmed) {
@@ -993,10 +1029,6 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
     return false;
   }
 
-  private pickRandom<T>(options: T[]): T {
-    return options[Math.floor(Math.random() * options.length)];
-  }
-
   /**
    * Lightweight fallback when LLM classification fails or times out.
    * Uses lenient keyword checks to keep the approval flow moving.
@@ -1017,13 +1049,14 @@ ${hasPendingApprovals ? '- If intent is approve/reject/approve_all, you MUST cal
           /\ball approvals\b/.test(lower) ||
           /\bapprove the rest\b/.test(lower) ||
           /\bapprove the remainder\b/.test(lower)));
-    const approveMatch = approveAllMatch || this.hasExplicitApproveKeyword(transcription);
+    const approveMatch =
+      approveAllMatch ||
+      this.hasExplicitApproveKeyword(transcription) ||
+      this.hasExplicitApproveAllKeyword(transcription);
     const rejectMatch = this.hasExplicitRejectKeyword(transcription);
 
     let intent: VoiceIntent | null = null;
-    if (approveAllMatch) {
-      intent = 'approve_all';
-    } else if (approveMatch) {
+    if (approveMatch) {
       intent = 'approve';
     } else if (rejectMatch) {
       intent = 'reject';

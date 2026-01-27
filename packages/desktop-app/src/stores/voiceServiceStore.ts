@@ -212,6 +212,31 @@ const buildConfigPayload = (
       : (primarySub.ttsSpeed ?? DEFAULT_TTS_SPEED),
 });
 
+const normalizeVoiceSessionId = (sessionId?: string | null): string => {
+  const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmed || trimmed.toLowerCase() === 'hidden') {
+    return '';
+  }
+  return trimmed;
+};
+
+const prepareConfigSubscription = (
+  subscription: AgentSubscription
+): {
+  subscription: AgentSubscription;
+  sessionId: string;
+  shouldRequestInit: boolean;
+} => {
+  const sessionId = normalizeVoiceSessionId(subscription.sessionId);
+  const shouldRequestInit =
+    !sessionId && subscription.serverLoop && subscription.agentId !== 'wake-word-summon-listener';
+  return {
+    subscription: sessionId ? subscription : { ...subscription, sessionId: '' },
+    sessionId,
+    shouldRequestInit,
+  };
+};
+
 interface VoiceServiceState {
   // Connection state
   connectionState: ConnectionState;
@@ -865,19 +890,23 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             latestState.subscriptions.values().next().value;
 
           if (primarySub) {
-            const sessionId = primarySub.sessionId?.trim();
-            if (!sessionId) {
+            const prepared = prepareConfigSubscription(primarySub);
+            if (!prepared.sessionId && !prepared.shouldRequestInit) {
               console.warn('🎤 [VoiceService] Skipping config after connect (missing sessionId)', {
                 agentId: primarySub.agentId,
                 serverLoop: primarySub.serverLoop,
               });
             } else {
               console.log('🎤 [VoiceService] Sending config after connect', {
-                sessionId,
+                sessionId: prepared.sessionId || '(init)',
                 agentId: primarySub.agentId,
                 serverLoop: primarySub.serverLoop,
               });
-              ws.send(JSON.stringify(buildConfigPayload(latestState, primarySub, uniqueWakeWords)));
+              ws.send(
+                JSON.stringify(
+                  buildConfigPayload(latestState, prepared.subscription, uniqueWakeWords)
+                )
+              );
             }
           }
         }
@@ -1515,9 +1544,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const primarySub = subscription.serverLoop
           ? subscription // Voice chat takes priority
           : Array.from(newSubs.values()).find(s => s.serverLoop) || subscription;
-        const sessionId = primarySub.sessionId?.trim();
-
-        if (!sessionId) {
+        const prepared = prepareConfigSubscription(primarySub);
+        if (!prepared.sessionId && !prepared.shouldRequestInit) {
           console.warn('🎤 [VoiceService] Skipping config after subscribe (missing sessionId)', {
             primarySubId: primarySub.agentId,
             primarySubServerLoop: primarySub.serverLoop,
@@ -1527,13 +1555,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         } else {
           console.log('🎤 [VoiceService] Sending config after subscribe:', {
             primarySubId: primarySub.agentId,
-            primarySubSessionId: sessionId,
+            primarySubSessionId: prepared.sessionId || '(init)',
             primarySubServerLoop: primarySub.serverLoop,
             activeSessionId: state.activeSessionId,
             allSubscriptions: Array.from(newSubs.keys()),
           });
 
-          ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+          ws.send(
+            JSON.stringify(buildConfigPayload(state, prepared.subscription, uniqueWakeWords))
+          );
         }
       }
 
@@ -1579,8 +1609,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const primarySub =
           Array.from(newSubs.values()).find(s => s.serverLoop) || newSubs.values().next().value;
         if (primarySub) {
-          const sessionId = primarySub.sessionId?.trim();
-          if (!sessionId) {
+          const prepared = prepareConfigSubscription(primarySub);
+          if (!prepared.sessionId && !prepared.shouldRequestInit) {
             console.warn(
               '🎤 [VoiceService] Skipping config after unsubscribe (missing sessionId)',
               {
@@ -1589,7 +1619,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               }
             );
           } else {
-            ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+            ws.send(
+              JSON.stringify(buildConfigPayload(state, prepared.subscription, uniqueWakeWords))
+            );
           }
         }
       }
@@ -1625,12 +1657,25 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           state.subscriptions.values().next().value;
 
         if (primarySub) {
-          console.log('🎤 [VoiceService] setActiveAgent sending config:', {
-            primarySubId: primarySub.agentId,
-            primarySubSessionId: primarySub.sessionId,
-            activeSessionId: state.activeSessionId,
-          });
-          ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+          const prepared = prepareConfigSubscription(primarySub);
+          if (!prepared.sessionId && !prepared.shouldRequestInit) {
+            console.warn(
+              '🎤 [VoiceService] Skipping config after setActiveAgent (missing sessionId)',
+              {
+                primarySubId: primarySub.agentId,
+                primarySubServerLoop: primarySub.serverLoop,
+              }
+            );
+          } else {
+            console.log('🎤 [VoiceService] setActiveAgent sending config:', {
+              primarySubId: primarySub.agentId,
+              primarySubSessionId: prepared.sessionId || '(init)',
+              activeSessionId: state.activeSessionId,
+            });
+            ws.send(
+              JSON.stringify(buildConfigPayload(state, prepared.subscription, uniqueWakeWords))
+            );
+          }
         }
       }
     },

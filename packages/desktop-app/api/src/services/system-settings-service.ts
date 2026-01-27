@@ -72,6 +72,11 @@ export interface SystemSettings {
    * Default: false
    */
   showHiddenChats?: boolean;
+  /**
+   * When enabled, biometric authentication (Touch ID) is required for tool approvals.
+   * Default: true
+   */
+  biometricToolApprovalEnabled?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   /** ISO timestamp of when the app was first installed (set once, never overwritten). */
@@ -256,6 +261,15 @@ export class SystemSettingsService {
     return setting === true;
   }
 
+  /**
+   * Check if biometric authentication is required for tool approvals.
+   * Default: true
+   */
+  async isBiometricToolApprovalEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('biometricToolApprovalEnabled');
+    return setting !== false;
+  }
+
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
 
@@ -402,6 +416,11 @@ export class SystemSettingsService {
       result.proactiveUILearningEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
+    if ('biometricToolApprovalEnabled' in updates) {
+      const val = updates.biometricToolApprovalEnabled;
+      result.biometricToolApprovalEnabled = typeof val === 'boolean' ? val : undefined;
+    }
+
     if ('runInVirtualMachine' in result) {
       if (typeof result.runInVirtualMachine === 'boolean') {
         result.runInVirtualMachine = result.runInVirtualMachine === true;
@@ -468,6 +487,14 @@ export class SystemSettingsService {
           result.interactiveLearningDiarizationEnabled === true;
       } else {
         result.interactiveLearningDiarizationEnabled = undefined;
+      }
+    }
+
+    if ('biometricToolApprovalEnabled' in result) {
+      if (typeof result.biometricToolApprovalEnabled === 'boolean') {
+        // Keep the value as-is (both true and false are valid)
+      } else {
+        result.biometricToolApprovalEnabled = undefined;
       }
     }
 

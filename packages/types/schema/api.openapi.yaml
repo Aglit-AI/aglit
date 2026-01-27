@@ -696,6 +696,8 @@ paths:
                         type: boolean
                       showHiddenChats:
                         type: boolean
+                      biometricToolApprovalEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -748,6 +750,8 @@ paths:
                       interactiveLearningDiarizationEnabled:
                         type: boolean
                       showHiddenChats:
+                        type: boolean
+                      biometricToolApprovalEnabled:
                         type: boolean
                       updatedAt:
                         type: string
@@ -5486,6 +5490,8 @@ components:
         interactiveLearningDiarizationEnabled:
           type: boolean
         showHiddenChats:
+          type: boolean
+        biometricToolApprovalEnabled:
           type: boolean
         notifications:
           type: object

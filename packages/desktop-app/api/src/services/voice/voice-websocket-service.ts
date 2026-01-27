@@ -63,11 +63,14 @@ import { ROOT_AGENT_QUEUED_MESSAGE_PHRASES } from '../agent/system/root-agent';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ChatHistoryService, updateSessionPrewarmState } from '../chat/chat-history-service';
+import { initializeAgentSession } from '../chat/session-init-service';
 import { PathManager } from '../../utils/path-manager';
 import type { FileStorageManager } from '../core/file-storage-manager';
+import { WarmSessionManager } from '../core/warm-session-manager';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { inferMimeTypeFromPath } from '../tool/first-party-providers/file/file-tool-service';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
+import { SystemSettingsService } from '../system-settings-service';
 // ─── Modular Services ─────────────────────────────────────────────────────────
 import { voiceTTSService, SpeechQueueItem, prewarmTTSCache } from './voice-tts-service';
 import {
@@ -232,8 +235,8 @@ function buildWavFromPCM(pcm: Buffer, sampleRate: number): Buffer {
 }
 
 export interface VoiceWebSocketConfig {
-  /** Chat session ID - REQUIRED for voice approval and context */
-  sessionId: string;
+  /** Chat session ID - required unless requesting server-side init */
+  sessionId?: string;
   agentId?: string; // Optional - for context only, not used for LLM
   /** Active session to route wake-word invocations to */
   activeSessionId?: string;
@@ -484,14 +487,17 @@ class VoiceWebSocketService {
       // Dynamically import to avoid circular dependencies
       const { VoiceIntentHandler: Handler } = require('./voice-intent-handler');
       const { PausedToolService: TAS } = require('../agent/paused-tool-service');
+      const { SystemSettingsService: SSS } = require('../system-settings-service');
       const AgentManagementService = container.resolve('AgentManagementService') as any;
       const PausedToolServiceInstance = container.resolve(TAS) as any;
       const ToolsProviderService = container.resolve('ToolsProviderService') as any;
+      const SystemSettingsServiceInstance = container.resolve(SSS) as any;
 
       this._voiceIntentHandler = new Handler(
         AgentManagementService,
         PausedToolServiceInstance,
-        ToolsProviderService
+        ToolsProviderService,
+        SystemSettingsServiceInstance
       );
       return this._voiceIntentHandler;
     } catch (error) {
@@ -1084,15 +1090,58 @@ class VoiceWebSocketService {
   private async handleJsonMessage(session: VoiceSession, msg: any): Promise<void> {
     switch (msg.type) {
       case 'config': {
-        // Validate required sessionId
-        const newSessionId = msg.sessionId?.trim();
-        if (!newSessionId) {
-          console.warn(`⚠️ [VoiceWS] Rejecting config: sessionId is required`);
-          this.sendJson(session.ws, {
-            type: 'error',
-            message: 'sessionId is required for voice mode',
-          });
-          return;
+        let newSessionId = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
+        const isHiddenSessionId = newSessionId.toLowerCase() === 'hidden';
+        if (!newSessionId || isHiddenSessionId) {
+          if (!msg.agentId) {
+            console.warn(`⚠️ [VoiceWS] Rejecting config: agentId is required without sessionId`);
+            this.sendJson(session.ws, {
+              type: 'error',
+              message: 'agentId is required to initialize a voice session',
+            });
+            return;
+          }
+          try {
+            const agentManagementService = container.resolve(AgentManagementService);
+            const systemSettingsService = container.resolve(SystemSettingsService);
+            const storageManager = container.resolve<FileStorageManager>('StorageManager');
+            const warmSessionManager = container.resolve(WarmSessionManager);
+            const pendingUserMessageService = container.resolve(PendingUserMessageService);
+            const initResult = await initializeAgentSession(
+              { agentId: msg.agentId },
+              {
+                agentManagementService,
+                systemSettingsService,
+                storageManager,
+                warmSessionManager,
+                pendingUserMessageService,
+              }
+            );
+            const createdSessionId =
+              typeof initResult.body?.sessionId === 'string' ? initResult.body.sessionId : null;
+            if (initResult.status !== 200 || !createdSessionId) {
+              console.warn(`⚠️ [VoiceWS] Failed to initialize session for voice`, initResult.body);
+              this.sendJson(session.ws, {
+                type: 'error',
+                message: initResult.body?.error || 'Failed to initialize voice session',
+              });
+              return;
+            }
+            newSessionId = createdSessionId;
+            this.sendJson(session.ws, {
+              type: 'session_created',
+              sessionId: createdSessionId,
+              agentId: msg.agentId,
+              timestamp: Date.now(),
+            });
+          } catch (error) {
+            console.warn(`⚠️ [VoiceWS] Failed to initialize session for voice:`, error);
+            this.sendJson(session.ws, {
+              type: 'error',
+              message: 'Failed to initialize voice session',
+            });
+            return;
+          }
         }
 
         // DEDUPLICATION: If a different voice session exists for this chat session,
@@ -1292,16 +1341,16 @@ class VoiceWebSocketService {
         }
 
         // Initialize TTS service session with callbacks and voice config for WebSocket streaming
-        if (session.config.sessionId) {
+        const ttsSessionId = session.config.sessionId;
+        if (ttsSessionId) {
           voiceTTSService.initSession(
-            session.config.sessionId,
+            ttsSessionId,
             {
-              startStream: (format: string) =>
-                this.startTTSStream(session.config.sessionId, format),
-              sendChunk: (chunk: Buffer) => this.sendTTSChunk(session.config.sessionId, chunk),
-              endStream: (format: string) => this.endTTSStream(session.config.sessionId, format),
+              startStream: (format: string) => this.startTTSStream(ttsSessionId, format),
+              sendChunk: (chunk: Buffer) => this.sendTTSChunk(ttsSessionId, chunk),
+              endStream: (format: string) => this.endTTSStream(ttsSessionId, format),
               isDisabled: () => session.ttsDisabled ?? false,
-              sendText: (text: string) => this.sendTextToDialog(session.config.sessionId, text),
+              sendText: (text: string) => this.sendTextToDialog(ttsSessionId, text),
             },
             {
               voice: session.config.ttsVoice || '',
@@ -2392,7 +2441,7 @@ class VoiceWebSocketService {
 
   /**
    * Process a complete utterance and send to client.
-   * Intent classification is ONLY used for tool approval commands (approve/reject/approve_all).
+   * Intent classification is ONLY used for tool approval commands (approve/reject).
    * Regular messages go directly to the main LLM which handles garbled transcriptions.
    */
   private async processCompleteUtterance(
@@ -2528,8 +2577,7 @@ class VoiceWebSocketService {
             // Handle different intents
             switch (intentResult.intent) {
               case 'approve':
-              case 'reject':
-              case 'approve_all': {
+              case 'reject': {
                 // Clear queued speech (tool reasons, fillers) so we don't replay them after approval
                 this.clearSpeechQueue(session);
                 session.ttsBuffer = '';
@@ -2805,8 +2853,9 @@ class VoiceWebSocketService {
           }
         } else if (result.data) {
           // Parse diarized result
+          const diarizeSessionId = session.config.sessionId || session.id;
           const speakerMap = this.mapSpeakersToPersistentIds(
-            session.config.sessionId,
+            diarizeSessionId,
             result.data.speaker_embeddings
           );
           const mapSpeakerId = (speakerId: string): string => speakerMap[speakerId] || speakerId;
@@ -4367,15 +4416,9 @@ class VoiceWebSocketService {
           }
         }
 
-        const fallbackRoute = this.resolveInvocationRoute(session);
-        if (fallbackRoute?.sessionId) {
-          voiceConsoleLog(`🛑 [BargeIn] No wake word detected - treating as barge-in message`);
-          void this.processWakeWordUtterance(session, text, fallbackRoute, {
-            forceServerLoop: true,
-          });
-          return;
-        }
-        voiceConsoleLog(`🛑 [BargeIn] No wake word detected - no session route; ignoring`);
+        // No wake word detected and no approval flow matched — ignore barge-in text.
+        voiceConsoleLog(`🛑 [BargeIn] No wake word detected - ignoring barge-in text`);
+        return;
       }
     } catch (err) {
       console.error(`❌ [BargeIn] Error:`, err);
@@ -4417,14 +4460,6 @@ class VoiceWebSocketService {
 
         // Mark session as prewarmed so we don't repeat intro
         session.isPrewarmedSession = true;
-        if (session.config.summonedViaWakeWord === true) {
-          try {
-            await updateSessionPrewarmState(sessionPath, { hiddenUntilUserMessage: false });
-            setSessionHiddenUntilUserMessage(sessionId, false);
-          } catch (error) {
-            voiceLog(`⚠️ [VoiceWS] Failed to unhide prewarm session: ${error}`);
-          }
-        }
 
         // Extract the prewarmed greeting from the conversation log
         // The prewarm invocation called respond_to_user which stored the greeting
@@ -4854,11 +4889,7 @@ class VoiceWebSocketService {
 
               // If intent was handled as approval/stop, emit and return early
               if (intentResult.handled) {
-                if (
-                  intentResult.intent === 'approve' ||
-                  intentResult.intent === 'reject' ||
-                  intentResult.intent === 'approve_all'
-                ) {
+                if (intentResult.intent === 'approve' || intentResult.intent === 'reject') {
                   // Clear queued speech (tool reasons, fillers) so we don't replay them after approval
                   this.clearSpeechQueue(session);
                   this.sendJson(session.ws, {
@@ -5321,11 +5352,7 @@ class VoiceWebSocketService {
                     }
                   );
 
-                  if (
-                    intentResult.intent === 'approve' ||
-                    intentResult.intent === 'reject' ||
-                    intentResult.intent === 'approve_all'
-                  ) {
+                  if (intentResult.intent === 'approve' || intentResult.intent === 'reject') {
                     voiceLog(
                       `🎤 [WakeWord] Trailing text is approval intent: ${intentResult.intent} (handled: ${intentResult.handled})`
                     );
@@ -5504,9 +5531,7 @@ class VoiceWebSocketService {
       );
 
       const isApprovalIntent =
-        intentResult.intent === 'approve' ||
-        intentResult.intent === 'reject' ||
-        intentResult.intent === 'approve_all';
+        intentResult.intent === 'approve' || intentResult.intent === 'reject';
 
       if (intentResult.handled && isApprovalIntent) {
         // Clear any pending TTS so we do not replay tool reasons/fillers after approval

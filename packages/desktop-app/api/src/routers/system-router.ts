@@ -1050,6 +1050,8 @@ export function createSystemRouter(
         const interactiveLearningDiarizationEnabled =
           await systemSettingsService.isInteractiveLearningDiarizationEnabled();
         const showHiddenChats = await systemSettingsService.isShowHiddenChatsEnabled();
+        const biometricToolApprovalEnabled =
+          await systemSettingsService.isBiometricToolApprovalEnabled();
         const providerSettings = systemSettings.providerSettings ?? {};
 
         // Get user and return their LLM provider setting and remote access setting
@@ -1089,6 +1091,7 @@ export function createSystemRouter(
               interactiveLearningEnabled,
               interactiveLearningDiarizationEnabled,
               showHiddenChats,
+              biometricToolApprovalEnabled,
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
@@ -1105,6 +1108,7 @@ export function createSystemRouter(
               interactiveLearningEnabled,
               interactiveLearningDiarizationEnabled,
               showHiddenChats,
+              biometricToolApprovalEnabled,
             },
           });
         }
@@ -1129,6 +1133,7 @@ export function createSystemRouter(
           interactiveLearningEnabled,
           interactiveLearningDiarizationEnabled,
           showHiddenChats,
+          biometricToolApprovalEnabled,
           providerSettings,
         } = req.body as UpdateUserSettingsRequest;
 
@@ -1212,6 +1217,9 @@ export function createSystemRouter(
         if (typeof showHiddenChats === 'boolean') {
           settingsUpdate.showHiddenChats = showHiddenChats;
         }
+        if (typeof biometricToolApprovalEnabled === 'boolean') {
+          settingsUpdate.biometricToolApprovalEnabled = biometricToolApprovalEnabled;
+        }
         if (Object.keys(settingsUpdate).length > 0) {
           await systemSettingsService.updateSettings(settingsUpdate);
         }
@@ -1249,6 +1257,7 @@ export function createSystemRouter(
             interactiveLearningDiarizationEnabled:
               systemSettings.interactiveLearningDiarizationEnabled ?? false,
             showHiddenChats: systemSettings.showHiddenChats ?? false,
+            biometricToolApprovalEnabled: systemSettings.biometricToolApprovalEnabled !== false,
             enableAnywhereAccess: finalRemoteAccessSetting,
             updatedAt: user.updatedAt,
             publicUrl,

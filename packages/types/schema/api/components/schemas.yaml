@@ -2270,6 +2270,8 @@ components:
           type: boolean
         showHiddenChats:
           type: boolean
+        biometricToolApprovalEnabled:
+          type: boolean
         notifications:
           type: object
           additionalProperties: true
