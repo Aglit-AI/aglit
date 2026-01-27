@@ -2349,6 +2349,7 @@ export interface SessionPrewarmStatePayload {
   hiddenUntilUserMessage?: boolean;
   awaitingUserMessage?: boolean;
   context?: string | null;
+  prewarmClaimedAt?: string | null;
 }
 
 export async function updateSessionPrewarmState(
@@ -2359,11 +2360,12 @@ export async function updateSessionPrewarmState(
     return;
   }
 
-  const { hiddenUntilUserMessage, awaitingUserMessage, context } = updates;
+  const { hiddenUntilUserMessage, awaitingUserMessage, context, prewarmClaimedAt } = updates;
   if (
     hiddenUntilUserMessage === undefined &&
     awaitingUserMessage === undefined &&
-    context === undefined
+    context === undefined &&
+    prewarmClaimedAt === undefined
   ) {
     return;
   }
@@ -2392,6 +2394,10 @@ export async function updateSessionPrewarmState(
     }
     if (context !== undefined) {
       config.context = context;
+      changed = true;
+    }
+    if (prewarmClaimedAt !== undefined) {
+      config.prewarmClaimedAt = prewarmClaimedAt;
       changed = true;
     }
 

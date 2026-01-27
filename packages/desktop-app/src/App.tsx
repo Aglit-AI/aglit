@@ -557,6 +557,7 @@ export default function App() {
                 sessionId?: string | null;
                 agentId?: string;
                 command: 'start' | 'stop';
+                summonedViaWakeWord?: boolean;
               }) => void
             ) => () => void;
           };
@@ -597,6 +598,7 @@ export default function App() {
             agentName: agent?.name ?? data.agentId,
             wakeWords: agent?.wakeWords ?? [],
             serverLoop: true, // Overlay typically uses server loop for voice mode
+            summonedViaWakeWord: data.summonedViaWakeWord === true,
             ttsVoice: agent?.providerSettings?.ttsVoice ?? null,
             ttsSpeed: agent?.providerSettings?.ttsSpeed ?? null,
             // Callbacks are no-ops since events are forwarded to overlay via IPC
@@ -800,6 +802,7 @@ export default function App() {
           agentName: agent?.name ?? agentId,
           wakeWords: agent?.wakeWords ?? [],
           serverLoop: true,
+          summonedViaWakeWord: true,
           ttsVoice: agent?.providerSettings?.ttsVoice ?? null,
           ttsSpeed: agent?.providerSettings?.ttsSpeed ?? null,
           onTranscription: () => {},

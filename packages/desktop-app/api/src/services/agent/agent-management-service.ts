@@ -2793,13 +2793,6 @@ export class AgentManagementService {
             (typeof args.x_aglit_approval_request === 'string'
               ? args.x_aglit_approval_request.trim() || undefined
               : undefined),
-          postApprovalMessage:
-            (typeof args.x_aglit_ai_post_approval_message === 'string'
-              ? args.x_aglit_ai_post_approval_message.trim() || undefined
-              : undefined) ??
-            (typeof args.x_aglit_post_approval_message === 'string'
-              ? args.x_aglit_post_approval_message.trim() || undefined
-              : undefined),
           ...streamIdentityHints,
         };
 
@@ -3949,6 +3942,18 @@ export class AgentManagementService {
     toolApprovalMode: 'all' | 'read_only' | 'none',
     args?: Record<string, any>
   ): boolean {
+    const operation = this.getToolOperation(args)?.toLowerCase();
+    const normalizedToolId = (requestedToolName || tool.id || tool.name || '').toLowerCase();
+    const toolTarget = typeof args?.tool === 'string' ? args.tool.toLowerCase() : undefined;
+    const appTarget = typeof args?.app === 'string' ? args.app.toLowerCase() : undefined;
+    const isContactsSearch =
+      normalizedToolId === 'p1_office' &&
+      toolTarget === 'app' &&
+      appTarget === 'contacts' &&
+      operation === 'search';
+    if (isContactsSearch) {
+      return false;
+    }
     if (toolApprovalMode === 'all') {
       return true;
     }
@@ -3960,8 +3965,6 @@ export class AgentManagementService {
 
     const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
     const defaultOverride = contexts.__default__;
-    const operation = this.getToolOperation(args);
-
     if (override?.requires_approval === true) {
       return true;
     }

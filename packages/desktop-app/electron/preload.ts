@@ -378,6 +378,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         sessionId?: string | null;
         agentId?: string;
         command: 'start' | 'stop';
+        summonedViaWakeWord?: boolean;
       }) => void
     ) => {
       console.log(

@@ -32,6 +32,7 @@ const sdkDistRoot = path.join(packagesRoot, 'sdk', 'dist');
 type ToolPackage = {
   id: string;
   toolsRoot: string;
+  distToolsRoot: string;
   sessionId: string;
   storagePrefix: string;
 };
@@ -40,18 +41,21 @@ const toolPackages: ToolPackage[] = [
   {
     id: 'web-tools',
     toolsRoot: path.join(packagesRoot, 'web-tools', 'src', 'tools'),
+    distToolsRoot: path.join(packagesRoot, 'web-tools', 'dist', 'tools'),
     sessionId: 'web-tools',
     storagePrefix: 'web-tools',
   },
   {
     id: 'app-tools',
     toolsRoot: path.join(packagesRoot, 'app-tools', 'src', 'tools'),
+    distToolsRoot: path.join(packagesRoot, 'app-tools', 'dist', 'tools'),
     sessionId: 'app-tools',
     storagePrefix: 'app-tools',
   },
   {
     id: 'device-tools',
     toolsRoot: path.join(packagesRoot, 'device-tools', 'src', 'tools'),
+    distToolsRoot: path.join(packagesRoot, 'device-tools', 'dist', 'tools'),
     sessionId: 'device-tools',
     storagePrefix: 'device-tools',
   },
@@ -325,17 +329,18 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   const resolvedInputSchema = resolveSchema(inputSchema, spec);
   const resolvedOutputSchema = resolveSchema(outputSchema, spec);
 
-  const toolDir = path.join(toolPackage.toolsRoot, toolId);
-  ensureDir(toolDir);
-  const toolSharedDir = path.join(toolDir, 'shared');
+  const srcToolDir = path.join(toolPackage.toolsRoot, toolId);
+  const distToolDir = path.join(toolPackage.distToolsRoot, toolId);
+  ensureDir(distToolDir);
+  const toolSharedDir = path.join(distToolDir, 'shared');
   copySharedWithJs(toolSharedDir);
   copySdkDist(toolSharedDir);
   if (fs.existsSync(generatedTypesPath)) {
     fs.copyFileSync(generatedTypesPath, path.join(toolSharedDir, 'action-tool-types.ts'));
   }
 
-  const mainTsPath = path.join(toolDir, 'main.ts');
-  const mainJsPath = path.join(toolDir, 'main.js');
+  const mainTsPath = path.join(srcToolDir, 'main.ts');
+  const mainJsPath = path.join(distToolDir, 'main.js');
   let entryPoint = 'main.ts';
   let language = 'typescript';
   if (fs.existsSync(mainTsPath)) {
@@ -362,9 +367,9 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     ...(appId ? { appId } : {}),
   });
 
-  fs.writeFileSync(path.join(toolDir, 'metadata.json'), `${JSON.stringify(metadata, null, 2)}\n`, 'utf-8');
+  fs.writeFileSync(path.join(distToolDir, 'metadata.json'), `${JSON.stringify(metadata, null, 2)}\n`, 'utf-8');
 
-  const mainPath = path.join(toolDir, 'main.ts');
+  const mainPath = path.join(srcToolDir, 'main.ts');
   if (!fs.existsSync(mainPath)) {
     console.warn(`⚠️  Missing main.ts for ${toolId} at ${mainPath}`);
   }

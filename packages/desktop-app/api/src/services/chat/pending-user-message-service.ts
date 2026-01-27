@@ -1,5 +1,32 @@
 import { singleton } from 'tsyringe';
 
+// ============================================================================
+// HMR-SAFE STATE STORAGE
+// ============================================================================
+// These Maps must survive Vite HMR reloads. When HMR occurs, this module
+// re-executes and tsyringe creates a new singleton instance, losing all
+// registered waiters and pending messages. By storing on globalThis, we
+// preserve state across reloads so prewarm sessions keep their waiters.
+// ============================================================================
+interface PendingUserMessageHMRState {
+  pendingMessages: Map<string, string[]>;
+  lastQueuedAt: Map<string, number>;
+  pendingWaiters: Map<string, Set<(message: string) => void>>;
+}
+
+const HMR_STATE_KEY = '__aglit_pending_user_message_hmr_state__';
+const globalAny = globalThis as unknown as { [HMR_STATE_KEY]?: PendingUserMessageHMRState };
+
+if (!globalAny[HMR_STATE_KEY]) {
+  globalAny[HMR_STATE_KEY] = {
+    pendingMessages: new Map<string, string[]>(),
+    lastQueuedAt: new Map<string, number>(),
+    pendingWaiters: new Map<string, Set<(message: string) => void>>(),
+  };
+}
+
+const hmrState = globalAny[HMR_STATE_KEY];
+
 /**
  * Service for storing pending user messages per session.
  *
@@ -12,10 +39,12 @@ export class PendingUserMessageService {
   /**
    * Map of sessionId -> pending user messages (FIFO queue)
    * Multiple messages can be pending per session.
+   *
+   * All Maps are stored on globalThis to survive HMR reloads.
    */
-  private pendingMessages = new Map<string, string[]>();
-  private lastQueuedAt = new Map<string, number>();
-  private pendingWaiters = new Map<string, Set<(message: string) => void>>();
+  private pendingMessages = hmrState.pendingMessages;
+  private lastQueuedAt = hmrState.lastQueuedAt;
+  private pendingWaiters = hmrState.pendingWaiters;
 
   /**
    * Queue a user message to be included in the next tool response

@@ -34,6 +34,8 @@ interface UseVoiceServiceOptions {
   wakeWords?: string[];
   /** Enable server-side LLM loop */
   serverLoop?: boolean;
+  /** True when session was summoned via wake word (suppress prewarm greeting). */
+  summonedViaWakeWord?: boolean;
   /** Disable this subscription (e.g., when overlay handles audio) */
   disabled?: boolean;
   /** Whether TTS is currently playing */
@@ -106,6 +108,7 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
     ttsSpeedOverride,
     wakeWords = [],
     serverLoop = false,
+    summonedViaWakeWord = false,
     disabled = false,
     isTTSPlaying = false,
     deviceId,
@@ -199,12 +202,22 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
     agentName,
     wakeWords,
     serverLoop,
+    summonedViaWakeWord,
     ttsVoice,
     ttsSpeed,
   });
-  optionsRef.current = { agentId, sessionId, agentName, wakeWords, serverLoop, ttsVoice, ttsSpeed };
+  optionsRef.current = {
+    agentId,
+    sessionId,
+    agentName,
+    wakeWords,
+    serverLoop,
+    summonedViaWakeWord,
+    ttsVoice,
+    ttsSpeed,
+  };
   const wakeWordsKey = useMemo(() => (wakeWords ?? []).join('|'), [wakeWords]);
-  const optionsKey = `${agentId}:${sessionId}:${agentName ?? ''}:${wakeWordsKey}:${serverLoop ? '1' : '0'}:${ttsVoice ?? ''}:${ttsSpeed ?? ''}`;
+  const optionsKey = `${agentId}:${sessionId}:${agentName ?? ''}:${wakeWordsKey}:${serverLoop ? '1' : '0'}:${summonedViaWakeWord ? '1' : '0'}:${ttsVoice ?? ''}:${ttsSpeed ?? ''}`;
   const lastOptionsKeyRef = useRef<string | null>(null);
 
   const subscribeToVoiceService = useCallback(
@@ -219,6 +232,7 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
         agentName: opts.agentName,
         wakeWords: opts.wakeWords,
         serverLoop: opts.serverLoop,
+        summonedViaWakeWord: opts.summonedViaWakeWord,
         ttsVoice: opts.ttsVoice,
         ttsSpeed: opts.ttsSpeed,
         onTranscription: (text, speakers) => {

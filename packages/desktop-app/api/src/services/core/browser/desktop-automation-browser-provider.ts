@@ -1390,9 +1390,7 @@ exit(1)
           `🍎 [DesktopAutomationBrowserProvider] Navigating in existing window ${osaWindowId}`
         );
 
-        // Activate browser and navigate
-        await this.runAppleScript(commands.activate());
-        await new Promise(resolve => setTimeout(resolve, 300));
+        // Navigate by window ID without activating (bringing to focus) the browser
         await this.runAppleScript(commands.navigateTo(url, osaWindowId));
       } else {
         // New session - create a new window

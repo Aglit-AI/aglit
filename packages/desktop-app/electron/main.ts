@@ -2429,6 +2429,9 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
           streamBuffer += '\n\n';
           flushStreamBuffer();
         }
+        if (!controller.signal.aborted) {
+          sendToRenderer({ type: 'disconnect', reason: 'stream_end' });
+        }
       } catch (error) {
         console.error('❌ [IPC] Active sessions stream error:', error);
         sendToRenderer({
@@ -2537,6 +2540,9 @@ const registerExternalProviderInvocationHandlers = (apiBaseUrl: string) => {
         if (streamBuffer) {
           streamBuffer += '\n\n';
           flushStreamBuffer();
+        }
+        if (!controller.signal.aborted) {
+          sendToRenderer({ type: 'disconnect', reason: 'stream_end' });
         }
       } catch (error) {
         console.error('❌ [IPC] Session events stream error:', error);
@@ -5109,6 +5115,15 @@ async function initializeServices() {
                   }
                 };
 
+                let sentDisconnect = false;
+                const sendDisconnect = (reason: string) => {
+                  if (sentDisconnect) {
+                    return;
+                  }
+                  sentDisconnect = true;
+                  sendToRenderer({ type: 'disconnect', reason });
+                };
+
                 const flushStreamBuffer = () => {
                   if (!streamBuffer) {
                     return;
@@ -5188,6 +5203,10 @@ async function initializeServices() {
                   },
                 };
 
+                responseEmitter.on('finish', () => sendDisconnect('stream_end'));
+                responseEmitter.on('close', () => sendDisconnect('stream_end'));
+                requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
+
                 try {
                   await route.handler(mockRequest, mockResponse);
                 } catch (error) {
@@ -5255,6 +5274,15 @@ async function initializeServices() {
                       sendError
                     );
                   }
+                };
+
+                let sentDisconnect = false;
+                const sendDisconnect = (reason: string) => {
+                  if (sentDisconnect) {
+                    return;
+                  }
+                  sentDisconnect = true;
+                  sendToRenderer({ type: 'disconnect', reason });
                 };
 
                 const flushStreamBuffer = () => {
@@ -5346,6 +5374,10 @@ async function initializeServices() {
                     responseEmitter.emit(event, ...args);
                   },
                 };
+
+                responseEmitter.on('finish', () => sendDisconnect('stream_end'));
+                responseEmitter.on('close', () => sendDisconnect('stream_end'));
+                requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
 
                 try {
                   await route.handler(mockRequest, mockResponse);

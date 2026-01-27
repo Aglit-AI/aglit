@@ -162,6 +162,7 @@ interface AgentSubscription {
   sessionId: string;
   wakeWords: string[];
   serverLoop: boolean;
+  summonedViaWakeWord?: boolean;
   ttsVoice?: string | null;
   ttsSpeed?: number | null;
   /** Callback when this agent should handle a transcription */
@@ -194,6 +195,7 @@ const buildConfigPayload = (
   agentName: primarySub.agentName,
   wakeWords,
   serverLoop: primarySub.serverLoop,
+  summonedViaWakeWord: primarySub.summonedViaWakeWord === true,
   interactiveLearningEnabled: state.interactiveLearningEnabled,
   diarize: state.interactiveLearningDiarizationEnabled,
   sampleRate: state.sampleRate,
@@ -1550,10 +1552,24 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       newSubs.delete(agentId);
       set({ subscriptions: newSubs });
 
-      // Clear active agent if it was this one
+      // Clear active agent if it was this one, but preserve activeSessionId
+      // if another subscription still references the same session (e.g., overlay
+      // lifecycle re-subscribing while the session is still active/paused).
       if (state.activeAgentId === agentId) {
-        console.log('🎤 [VoiceService] Clearing active agent (was unsubscribed)');
-        set({ activeAgentId: null, activeSessionId: null });
+        const sessionStillTracked = Array.from(newSubs.values()).some(
+          s => s.sessionId === state.activeSessionId
+        );
+        if (sessionStillTracked) {
+          console.log(
+            '🎤 [VoiceService] Clearing active agent but keeping activeSessionId (still tracked by another subscription)'
+          );
+          set({ activeAgentId: null });
+        } else {
+          console.log(
+            '🎤 [VoiceService] Clearing active agent and session (no remaining subscriptions track it)'
+          );
+          set({ activeAgentId: null, activeSessionId: null });
+        }
       }
 
       const ws = state._ws;

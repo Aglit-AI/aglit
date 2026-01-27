@@ -138,21 +138,20 @@ class SSESubscriptionManager {
   }
 
   /**
-   * Start the inactivity watchdog timer (for remote chat only).
-   * If no events are received within INACTIVITY_TIMEOUT_MS, force a reconnect.
+   * Start the inactivity watchdog timer.
+   * If no events are received within the timeout, force a reconnect.
+   * Works for both HTTP SSE and Electron IPC connections.
    */
   private startInactivityWatchdog(): void {
-    // Only enable for remote/browser mode, not Electron
-    if (this.isElectron) {
-      return;
-    }
-
     this.stopInactivityWatchdog();
     this.lastEventTime = Date.now();
 
+    // Electron IPC is more reliable so use a longer timeout
+    const timeoutMs = this.isElectron ? this.INACTIVITY_TIMEOUT_MS * 2 : this.INACTIVITY_TIMEOUT_MS;
+
     this.inactivityWatchdogTimer = window.setInterval(() => {
       const timeSinceLastEvent = Date.now() - this.lastEventTime;
-      if (timeSinceLastEvent >= this.INACTIVITY_TIMEOUT_MS) {
+      if (timeSinceLastEvent >= timeoutMs) {
         debugLog(
           `⏰ [SSEManager] No events received in ${Math.round(timeSinceLastEvent / 1000)}s, forcing reconnect...`
         );
@@ -172,17 +171,27 @@ class SSESubscriptionManager {
   }
 
   /**
-   * Force a reconnection to refresh SSE data (e.g., after page visibility change)
+   * Force a reconnection to refresh SSE data (e.g., after page visibility change
+   * or inactivity watchdog timeout).
    */
   private forceReconnect(): void {
+    // Clean up HTTP SSE connection
     if (this.abortController) {
       this.abortController.abort();
       this.abortController = null;
     }
+
+    // Clean up Electron IPC subscription
+    if (this.electronUnsubscribe) {
+      this.electronUnsubscribe();
+      this.electronUnsubscribe = null;
+    }
+
+    this.stopInactivityWatchdog();
     this.isConnecting = false;
     this.resetRetryState();
 
-    // Small delay to let abort complete, then reconnect
+    // Small delay to let cleanup complete, then reconnect
     setTimeout(() => {
       if (this.listeners.size > 0) {
         this.connect();
@@ -414,12 +423,27 @@ class SSESubscriptionManager {
 
     const handleEvent = (event: any) => {
       try {
+        if (event?.type === 'error' || event?.type === 'disconnect') {
+          debugWarn('⚠️ [SSEManager] Electron stream disconnected:', event);
+          if (this.electronUnsubscribe) {
+            this.electronUnsubscribe();
+            this.electronUnsubscribe = null;
+          }
+          this.isConnecting = false;
+          this.updateConnectionState('disconnected');
+          this.scheduleReconnect();
+          return;
+        }
+
+        // Track last event time for inactivity watchdog
+        this.lastEventTime = Date.now();
+
         if (event.type === 'sessions' && Array.isArray(event.sessions)) {
           this.updateSessions(event.sessions);
         } else if (event.type === 'history_refresh') {
           this.requestRecentHistoryRefresh();
         } else if (event.type === 'session_event' && event.event) {
-          this.handleGlobalSessionEvent(event.sessionId, event.event);
+          this.handleGlobalSessionEvent(event.sessionId, event.event, event.agentId);
         }
       } catch (error) {
         debugWarn('⚠️ [SSEManager] Failed to process Electron event:', error);
@@ -437,6 +461,7 @@ class SSESubscriptionManager {
     this.isConnecting = false;
     this.updateConnectionState('connected');
     this.resetRetryState();
+    this.startInactivityWatchdog();
   }
 
   /**
@@ -550,7 +575,7 @@ class SSESubscriptionManager {
               } else if (event.type === 'history_refresh') {
                 this.requestRecentHistoryRefresh();
               } else if (event.type === 'session_event' && event.event) {
-                this.handleGlobalSessionEvent(event.sessionId, event.event);
+                this.handleGlobalSessionEvent(event.sessionId, event.event, event.agentId);
               }
             } catch (error) {
               debugWarn('⚠️ [SSEManager] Failed to parse SSE event:', error);
@@ -577,7 +602,11 @@ class SSESubscriptionManager {
    * Events like session_stop, paused_action_created/resolved are sent here
    * so the frontend can update state without waiting for the next full snapshot.
    */
-  private handleGlobalSessionEvent(sessionId: string | undefined, event: any): void {
+  private handleGlobalSessionEvent(
+    sessionId: string | undefined,
+    event: any,
+    eventAgentId?: string
+  ): void {
     if (!sessionId || !event?.type) {
       return;
     }
@@ -592,7 +621,26 @@ class SSESubscriptionManager {
       );
     }
 
-    const session = this.sessions.get(sessionId);
+    let session = this.sessions.get(sessionId);
+
+    // Auto-create session entry if we receive a global event for an unknown session
+    // (e.g., voice-initiated session that hasn't appeared in a snapshot yet).
+    // This ensures per-session subscription is established immediately.
+    if (!session && eventAgentId) {
+      debugLog(
+        `🆕 [SSEManager] Auto-creating session from global event: ${sessionId} (agent=${eventAgentId})`
+      );
+      session = {
+        streamId: sessionId,
+        agentId: eventAgentId,
+        sessionId,
+        startTime: Date.now(),
+        status: 'active',
+        lastActivity: Date.now(),
+      };
+      this.sessions.set(sessionId, session);
+      this.notifyListeners(true);
+    }
 
     if (eventType === 'agent_learning_updated') {
       const updatedAgentId =
@@ -927,8 +975,16 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'tool_start') {
+      let changed = false;
       if (session.status !== 'active') {
         session.status = 'active';
+        changed = true;
+      }
+      if (!session.messageStreamActive) {
+        session.messageStreamActive = true;
+        changed = true;
+      }
+      if (changed) {
         this.notifyListeners(true);
       }
     } else if (

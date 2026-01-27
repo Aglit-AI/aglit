@@ -18,12 +18,13 @@ p1_file:
     - search
     - annotate
     - image_analyze
+    - session_write
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [ view, write, update, delete, image_analyze, annotate, search, open ]
+        enum: [ view, write, update, delete, image_analyze, annotate, search, open, session_write ]
         description: "The file operation to perform."
       file_path:
         type: string

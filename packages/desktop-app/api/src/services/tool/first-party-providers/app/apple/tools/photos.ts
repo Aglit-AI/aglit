@@ -94,7 +94,10 @@ export class PhotosTool extends BaseAppleTool {
       return this.formatErrorResult('Search query is required for search_photos action');
     }
 
+    const escapedQuery = this.escapeAppleScriptString(query);
+    const safeLimit = Math.max(1, Math.min(limit, 100));
     const dateFilter = this.getDateRangeScript(dateRange);
+    const useDateFilter = dateRange !== 'all';
 
     const script = `
       tell application "Photos"
@@ -105,7 +108,7 @@ export class PhotosTool extends BaseAppleTool {
         set resultCount to 0
 
         repeat with currentPhoto in allPhotos
-          if resultCount >= ${limit} then exit repeat
+          if resultCount >= ${safeLimit} then exit repeat
 
           try
             set photoName to name of currentPhoto
@@ -113,28 +116,17 @@ export class PhotosTool extends BaseAppleTool {
             set photoDescription to description of currentPhoto
             set photoDate to date of currentPhoto
 
-            -- Apply date filter if specified
-            if ${dateRange !== 'all'} then
+            set matchesDate to true
+            if ${useDateFilter} then
               if photoDate < startDate or photoDate > endDate then
-                -- Skip this photo as it's outside date range
-              else
-                -- Photo is within date range, proceed with search
-                if (photoName contains "${query}") or (photoDescription contains "${query}") then
-                  set resultCount to resultCount + 1
-                  set photoInfo to "📸 " & photoName & " (" & (photoDate as string) & ")"
-
-                  if photoKeywords is not {} then
-                    set photoInfo to photoInfo & " [Keywords: " & (photoKeywords as string) & "]"
-                  end if
-
-                  set end of searchResults to photoInfo
-                end if
+                set matchesDate to false
               end if
-            else
-              -- No date filter, just search
-              if (photoName contains "${query}") or (photoDescription contains "${query}") then
+            end if
+
+            if matchesDate then
+              if (photoName contains "${escapedQuery}") or (photoDescription contains "${escapedQuery}") then
                 set resultCount to resultCount + 1
-                set photoInfo to "📸 " & photoName & " (" & (photoDate as string) & ")"
+                set photoInfo to photoName & " (" & (photoDate as string) & ")"
 
                 if photoKeywords is not {} then
                   set photoInfo to photoInfo & " [Keywords: " & (photoKeywords as string) & "]"
@@ -150,17 +142,17 @@ export class PhotosTool extends BaseAppleTool {
         end repeat
 
         if searchResults is {} then
-          return "No photos found matching: ${query}"
+          return "No photos found matching: ${escapedQuery}"
         else
-          return "Found " & (count of searchResults) & " photos matching '${query}':\\n" & (searchResults as string)
+          return "Found " & (count of searchResults) & " photos matching '${escapedQuery}':" & return & (searchResults as string)
         end if
       end tell
     `;
 
     const context: AppleScriptContext = {
-      script: script.replace(/\${query}/g, this.escapeAppleScriptString(query)),
+      script,
       returnType: 'string',
-      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT * 2, // Photos operations can take longer
+      timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT * 2,
     };
 
     const result = await this.executeAppleScript(context);
@@ -169,7 +161,7 @@ export class PhotosTool extends BaseAppleTool {
       return this.formatErrorResult(result.error || 'Failed to search photos');
     }
 
-    return this.formatSuccessResult(`🔍 **Photo Search Results**\n\n${result.output}`);
+    return this.formatSuccessResult(`**Photo Search Results**\n\n${result.output}`);
   }
 
   private async listAlbums(): Promise<CallToolResult> {
@@ -299,27 +291,29 @@ export class PhotosTool extends BaseAppleTool {
   }
 
   private async getRecentPhotos(limit: number): Promise<CallToolResult> {
+    const safeLimit = Math.max(1, Math.min(limit, 100));
+
     const script = `
       tell application "Photos"
-        set recentPhotos to media items
-        set photosCount to count of recentPhotos
+        set allPhotos to media items
+        set photosCount to count of allPhotos
 
         if photosCount is 0 then
           return "No photos found"
         end if
 
         set resultList to {}
-        set maxPhotos to ${limit}
+        set maxPhotos to ${safeLimit}
         if photosCount < maxPhotos then set maxPhotos to photosCount
 
-        -- Get the most recent photos (Photos are typically sorted by date)
-        repeat with i from 1 to maxPhotos
+        -- Iterate from the end to get the most recent photos
+        repeat with i from photosCount to (photosCount - maxPhotos + 1) by -1
           try
-            set currentPhoto to item i of recentPhotos
+            set currentPhoto to item i of allPhotos
             set photoName to name of currentPhoto
             set photoDate to date of currentPhoto
 
-            set photoInfo to "📸 " & photoName & " (" & (photoDate as string) & ")"
+            set photoInfo to photoName & " (" & (photoDate as string) & ")"
 
             try
               set photoKeywords to keywords of currentPhoto
@@ -334,7 +328,7 @@ export class PhotosTool extends BaseAppleTool {
           end try
         end repeat
 
-        return "📸 Recent photos (" & photosCount & " total, showing " & (count of resultList) & "):\\n" & (resultList as string)
+        return "Recent photos (" & photosCount & " total, showing " & (count of resultList) & "):" & return & (resultList as string)
       end tell
     `;
 
@@ -350,7 +344,7 @@ export class PhotosTool extends BaseAppleTool {
       return this.formatErrorResult(result.error || 'Failed to get recent photos');
     }
 
-    return this.formatSuccessResult(`📸 **Recent Photos**\n\n${result.output}`);
+    return this.formatSuccessResult(`**Recent Photos**\n\n${result.output}`);
   }
 
   private async exportPhoto(photoName: string, exportPath: string): Promise<CallToolResult> {
@@ -469,23 +463,31 @@ export class PhotosTool extends BaseAppleTool {
     switch (dateRange) {
       case 'today':
         return `
-        set startDate to (current date) - (time to GMT) - ((time of (current date)) - time to GMT)
+        set startDate to current date
+        set time of startDate to 0
         set endDate to startDate + (1 * days) - 1
         `;
       case 'this_week':
         return `
-        set startDate to (current date) - ((weekday of (current date)) - 1) * days - (time to GMT) - ((time of (current date)) - time to GMT)
+        set startDate to current date
+        set time of startDate to 0
+        set startDate to startDate - ((weekday of startDate) - 1) * days
         set endDate to startDate + (7 * days) - 1
         `;
       case 'this_month':
         return `
-        set startDate to (current date) - ((day of (current date)) - 1) * days - (time to GMT) - ((time of (current date)) - time to GMT)
+        set startDate to current date
+        set time of startDate to 0
+        set day of startDate to 1
         set endDate to startDate + (31 * days) - 1
         `;
       case 'this_year':
         return `
-        set startDate to date ("1/1/" & (year of (current date)))
-        set endDate to date ("12/31/" & (year of (current date)) & " 23:59:59")
+        set startDate to current date
+        set time of startDate to 0
+        set day of startDate to 1
+        set month of startDate to January
+        set endDate to current date
         `;
       case 'all':
         return `
@@ -502,7 +504,9 @@ export class PhotosTool extends BaseAppleTool {
         }
         // Default to this month
         return `
-        set startDate to (current date) - ((day of (current date)) - 1) * days - (time to GMT) - ((time of (current date)) - time to GMT)
+        set startDate to current date
+        set time of startDate to 0
+        set day of startDate to 1
         set endDate to startDate + (31 * days) - 1
         `;
     }

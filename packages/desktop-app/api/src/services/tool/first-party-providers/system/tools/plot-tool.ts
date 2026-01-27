@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { spawn } from 'child_process';
 import { PathManager } from '../../../../../utils/path-manager';
+import { BaseRouter } from '../../../../../utils/base-router';
 
 type PlotTheme = 'business_light' | 'business_dark';
 
@@ -86,13 +87,13 @@ export class PlotTool extends BaseTool {
       const action = args.action as string;
       switch (action) {
         case 'create':
-          return this.handleCreate(args);
+          return this.handleCreate(args, context);
         case 'update':
           return this.handleUpdate(args);
         case 'render':
           return this.handleRender(args, context);
         case 'open':
-          return this.handleOpen(args);
+          return this.handleOpen(args, context);
         case 'close':
           return this.handleClose(args);
         default:
@@ -103,10 +104,14 @@ export class PlotTool extends BaseTool {
     }
   }
 
-  private handleCreate(args: Record<string, any>): CallToolResult {
+  private async handleCreate(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const plotId = randomUUID();
     const theme = this.parseTheme(args.theme);
-    const data = this.parseData(args.data);
+    const rawData = this.parseData(args.data);
+    const data = this.normalizeData(rawData, args);
     const width = this.parseDimension(args.width, DEFAULT_WIDTH);
     const height = this.parseDimension(args.height, DEFAULT_HEIGHT);
     const layout = this.mergeLayout(
@@ -126,10 +131,28 @@ export class PlotTool extends BaseTool {
       height,
     });
 
+    // Auto-render and open when data is provided
+    if (data.length > 0) {
+      const renderResult = await this.handleRender({ plot_id: plotId }, context);
+      if (renderResult.isError) {
+        return renderResult;
+      }
+      const plot = this.getPlot(plotId);
+
+      await this.handleOpen({ plot_id: plotId }, context);
+
+      return this.createSuccessResult({
+        success: true,
+        plot_id: plotId,
+        path: plot.outputPath,
+        message: 'Plot created, rendered, and opened.',
+      });
+    }
+
     return this.createSuccessResult({
       success: true,
       plot_id: plotId,
-      message: 'Plot initialized.',
+      message: 'Plot initialized (no data provided yet — call update then render to display).',
     });
   }
 
@@ -193,8 +216,58 @@ export class PlotTool extends BaseTool {
     });
   }
 
-  private async handleOpen(args: Record<string, any>): Promise<CallToolResult> {
+  private async handleOpen(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const filePath = this.resolveOpenPath(args);
+    const fileUrl = `file://${filePath}`;
+    const agentId = context?.agentId?.trim() || 'root-agent';
+    const sessionId = context?.sessionId?.trim();
+
+    if (sessionId) {
+      try {
+        const response = await BaseRouter.handleApiRequest(
+          {
+            method: 'POST',
+            path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+            body: {
+              jsonrpc: '2.0',
+              id: 1,
+              params: {
+                name: 'p1_browser',
+                arguments: {
+                  action: 'navigate',
+                  url: fileUrl,
+                  agentId,
+                  x_aglit_ai_tool_reason: 'PlotTool: Open rendered plot in browser',
+                },
+              },
+              context: { sessionId, agentId },
+              _meta: { sessionId, conversationSessionId: sessionId },
+            },
+          },
+          { isIpc: true, allowError: true }
+        );
+
+        const navigateResult = response?.content?.[0]?.text
+          ? JSON.parse(response.content[0].text)
+          : response;
+
+        if (navigateResult?.success !== false) {
+          return this.createSuccessResult({
+            success: true,
+            path: filePath,
+            windowId: navigateResult?.windowId ?? navigateResult?.sessionId,
+            message: 'Opened plot in browser.',
+          });
+        }
+      } catch {
+        // Fall through to spawn fallback
+      }
+    }
+
+    // Fallback: open with system default
     const result = await runCommand('open', [filePath], 10000);
     if (!result.success) {
       return this.createErrorResult(`Failed to open plot: ${result.stderr}`);
@@ -423,6 +496,49 @@ export class PlotTool extends BaseTool {
       throw new Error('data must be an array of Plotly traces.');
     }
     return value as Array<Record<string, unknown>>;
+  }
+
+  /**
+   * Convert flat-record data to Plotly traces when the LLM passes simplified format.
+   * E.g. [{Category: "Forecast", Value: 2928000000}, ...] with type="bar"
+   * becomes [{type: "bar", x: ["Forecast", ...], y: [2928000000, ...]}]
+   */
+  private normalizeData(
+    data: Array<Record<string, unknown>>,
+    args: Record<string, any>
+  ): Array<Record<string, unknown>> {
+    if (data.length === 0) return data;
+
+    // If data already looks like Plotly traces (has x/y or type), pass through
+    const first = data[0];
+    const PLOTLY_KEYS = ['x', 'y', 'z', 'values', 'labels', 'lat', 'lon'];
+    if (PLOTLY_KEYS.some(k => k in first)) {
+      return data;
+    }
+
+    // Data is flat records — convert to a single Plotly trace
+    const chartType = (args.type as string) || 'bar';
+    const keys = Object.keys(first);
+    if (keys.length < 2) return data;
+
+    // Determine x (category) and y (value) columns
+    let xKey = args.xAxis as string | undefined;
+    let yKey = args.yAxis as string | undefined;
+
+    if (!xKey || !yKey) {
+      // Auto-detect: first string-valued column is x, first numeric column is y
+      for (const k of keys) {
+        if (!xKey && typeof first[k] === 'string') xKey = k;
+        if (!yKey && typeof first[k] === 'number') yKey = k;
+      }
+    }
+
+    if (!xKey || !yKey) return data;
+
+    const xValues = data.map(row => row[xKey!]);
+    const yValues = data.map(row => row[yKey!]);
+
+    return [{ type: chartType, x: xValues, y: yValues }];
   }
 
   private parseLayout(value: unknown): Record<string, unknown> {

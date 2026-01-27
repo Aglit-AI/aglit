@@ -370,6 +370,18 @@ class SessionEventsManager {
     this.trimEvents(store);
     store.lastEventTime = Date.now();
 
+    // Forward injected events to overlay window (same as processEvent does).
+    // Without this, events arriving via global broadcast before a per-session
+    // SSE subscription is established would never reach the overlay.
+    const avatarMode =
+      typeof window !== 'undefined' ? (window as any).electronAPI?.avatarMode : null;
+    if (avatarMode?.forwardSessionEvent && !(window as any).avatarOverlayAPI) {
+      const eventType =
+        (event as { type?: string } | undefined)?.type ??
+        (typeof event === 'object' && event ? 'event' : 'event');
+      avatarMode.forwardSessionEvent(sessionId, String(eventType), { sessionId, event });
+    }
+
     // Use immediate notification for critical events
     if (normalizedType === 'paused_action_created' || normalizedType === 'paused_action_resolved') {
       this.notifyListenersImmediate(sessionId);
@@ -462,6 +474,25 @@ class SessionEventsManager {
 
     const handleEvent = (event: any) => {
       try {
+        const eventType =
+          event && typeof event === 'object' ? (event as { type?: string }).type : undefined;
+        if (eventType === 'connected') {
+          const store = this.sessions.get(sessionId);
+          if (store) {
+            store.retryAttempt = 0;
+          }
+          this.updateConnectionState(sessionId, 'connected');
+          return;
+        }
+        if (eventType === 'error' || eventType === 'disconnect') {
+          sessionEventsDebugWarn(
+            `⚠️ [SessionEventsManager] Electron stream disconnected for ${sessionId}:`,
+            event
+          );
+          this.unsubscribeFromStream(sessionId);
+          this.scheduleReconnect(sessionId, agentId);
+          return;
+        }
         this.handleEvent(sessionId, event);
       } catch (error) {
         sessionEventsDebugWarn(
@@ -565,7 +596,14 @@ class SessionEventsManager {
 
     const timer = window.setTimeout(() => {
       this.retryTimers.delete(sessionId);
-      if (this.sessions.has(sessionId) && !this.subscriptions.has(sessionId)) {
+      const hasSubscription =
+        this.subscriptions.has(sessionId) || this.electronUnsubscribes.has(sessionId);
+      if (!this.sessions.has(sessionId) || hasSubscription) {
+        return;
+      }
+      if (this.isElectron) {
+        this.subscribeElectron(sessionId, agentId);
+      } else {
         this.subscribeHTTP(sessionId, agentId);
       }
     }, delay);

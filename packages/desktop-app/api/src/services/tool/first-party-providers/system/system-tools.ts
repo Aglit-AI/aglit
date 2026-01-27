@@ -41,6 +41,7 @@ import {
 import { ApiKeyService } from '../../../auth/api-key-service';
 import {
   ChatHistoryService,
+  readSessionConfig,
   updateSessionPrewarmState,
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
@@ -48,7 +49,6 @@ import {
   ChatOrchestratorService,
   clearFinalizedFlag,
   emitEventToSession,
-  killProcessBySessionId,
   pauseSessionById,
   sendDesktopSessionCompletedNotification,
   setSessionPendingApproval,
@@ -1098,10 +1098,14 @@ export class SystemToolsProvider {
           appName: win.ownerName || appId,
           windowId: win.id,
           windowTitle: win.title,
+          zOrderIndex: win.zOrderIndex,
         });
       }
 
-      return filteredApps;
+      // Sort by z-order (frontmost first) and return top 10 so the agent
+      // knows which windows the user is currently looking at.
+      filteredApps.sort((a, b) => (a.zOrderIndex ?? Infinity) - (b.zOrderIndex ?? Infinity));
+      return filteredApps.slice(0, 10);
     } catch (error) {
       console.warn('⚠️ [SystemTools] Failed to get filtered open apps:', error);
       return [];
@@ -1133,11 +1137,39 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      if (context?.sessionId && wasSessionFinalized(context.sessionId)) {
+      const targetAgentId = (context?.agentId || 'unknown').toString();
+      const sessionId = context?.sessionId?.toString();
+      if (sessionId && wasSessionFinalized(sessionId)) {
+        if (targetAgentId !== 'unknown') {
+          const sessionPath = path.join(
+            PathManager.getUserDataPath(),
+            'agents',
+            targetAgentId,
+            'sessions',
+            sessionId
+          );
+          const sessionConfig = readSessionConfig(sessionPath);
+          const awaitingUserMessage =
+            sessionConfig?.awaitingUserMessage === true ||
+            sessionConfig?.hiddenUntilUserMessage === true;
+          if (awaitingUserMessage) {
+            console.log(
+              `⚠️ [SystemTools] respond_to_user ignored for prewarm session awaiting user message: ${sessionId}`
+            );
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: 'Previous message already responded to. This session is awaiting a new user message. Only call respond_to_user after handling the next user input.',
+                },
+              ],
+              isError: false,
+            };
+          }
+        }
         console.log(
-          `⚠️ [SystemTools] respond_to_user ignored for already finalized message in session ${context.sessionId}`
+          `⚠️ [SystemTools] respond_to_user ignored for already finalized message in session ${sessionId}`
         );
-        killProcessBySessionId(context.sessionId, 'SIGTERM', { markUserCancelled: false });
         return {
           content: [
             {
@@ -1232,7 +1264,6 @@ export class SystemToolsProvider {
       }
 
       const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
-      const targetAgentId = (context?.agentId || 'unknown').toString();
 
       const showPrewarmTranscript = process.env.AGLIT_SHOW_PREWARM_TRANSCRIPT === '1';
       let hideFinalMessageInConversation = false;
@@ -2613,13 +2644,17 @@ export class SystemToolsProvider {
 
         // Queue TTS confirmation if there's an active voice session with callbacks
         if (sessionId && voiceTTSService.canSpeak(sessionId)) {
+          const toolReason =
+            typeof tool?.arguments?.x_aglit_ai_tool_reason === 'string' &&
+            tool.arguments.x_aglit_ai_tool_reason.trim().length > 0
+              ? tool.arguments.x_aglit_ai_tool_reason.trim()
+              : null;
           const displayName =
             typeof tool?.displayName === 'string' && tool.displayName.trim().length > 0
               ? tool.displayName.trim()
               : null;
-          const speech = displayName
-            ? `Approved. Running ${displayName}.`
-            : 'Approved. Running it now.';
+          const speech =
+            toolReason ?? (displayName ? `Running ${displayName}.` : 'Running it now.');
           void voiceTTSService.queueSpeech(sessionId, speech);
         }
 

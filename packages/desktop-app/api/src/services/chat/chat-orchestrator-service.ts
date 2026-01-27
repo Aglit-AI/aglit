@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
+import { Agent } from 'undici';
 
 // Performance timing helper for provider invocation debugging
 const TIMING_ENABLED = process.env.AGLIT_PROVIDER_TIMING === '1';
@@ -205,6 +206,8 @@ const MAX_CANCELLED_SESSIONS = 1000;
 // Maximum entries to keep in finalizedSessions to prevent memory leaks
 const MAX_FINALIZED_SESSIONS = 1000;
 
+const INTERNAL_FETCH_DISPATCHER = new Agent({ bodyTimeout: 0 });
+
 // Throttle map for emitEventToSession miss logs (sessionId → last log timestamp)
 const emitMissThrottle = new Map<string, number>();
 
@@ -302,6 +305,8 @@ function broadcastSessionEventGlobally(
     'paused_action_resolved',
     'session_stop',
     'session_finalized',
+    'session_resumed', // Prewarm-resume: triggers per-session subscription on frontend
+    'session_paused',
     'todos_updated',
     'tool_started',
     'tool_start', // Both variants used
@@ -1841,6 +1846,7 @@ export interface InvokeSessionOptions {
   provider?: string;
   suppressUserMessageLog?: boolean;
   recordUserMessage?: boolean;
+  prewarm?: boolean;
   isRecoverySession?: boolean;
   isSubInvocation?: boolean;
   voiceMode?: boolean;
@@ -1947,6 +1953,59 @@ export async function invokeSessionHidden(
   }
 }
 
+const drainSseStream = async (
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  options: {
+    stopOnEventTypes?: string[];
+    stopOnPauseReasons?: string[];
+  } = {}
+): Promise<{ stopped: boolean }> => {
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const stopOnEventTypes = new Set(options.stopOnEventTypes ?? []);
+  const stopOnPauseReasons = new Set(options.stopOnPauseReasons ?? []);
+
+  let stopped = false;
+
+  // eslint-disable-next-line no-labels
+  streamLoop: while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) {
+        continue;
+      }
+      let event: Record<string, unknown> | null = null;
+      try {
+        event = JSON.parse(line.slice(6)) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const type = typeof event?.type === 'string' ? event.type : null;
+      if (type && stopOnEventTypes.has(type)) {
+        stopped = true;
+        // eslint-disable-next-line no-labels
+        break streamLoop;
+      }
+      if (type === 'session_paused') {
+        const reason = typeof event.reason === 'string' ? event.reason : null;
+        if (reason && stopOnPauseReasons.has(reason)) {
+          stopped = true;
+          // eslint-disable-next-line no-labels
+          break streamLoop;
+        }
+      }
+    }
+  }
+
+  return { stopped };
+};
+
 /**
  * Invoke a session via the internal HTTP endpoint.
  * This ensures the invocation goes through provider-request-handler which:
@@ -1969,6 +2028,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     voiceMode = false,
     streamId,
     imageAttachment,
+    prewarm = false,
   } = options;
 
   const internalPort = process.env.SERVER_PORT || process.env.PORT || '49117';
@@ -1982,6 +2042,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
         },
+        dispatcher: INTERNAL_FETCH_DISPATCHER,
         body: JSON.stringify({
           query,
           sessionId,
@@ -1992,6 +2053,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           isRecoverySession,
           isSubInvocation,
           voiceMode,
+          prewarm,
           imageAttachment: imageAttachment
             ? {
                 path: imageAttachment.path,
@@ -1999,7 +2061,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
               }
             : undefined,
         }),
-      }
+      } as RequestInit
     );
 
     if (!response.ok || !response.body) {
@@ -2009,9 +2071,16 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
 
     // Drain the SSE stream - events are handled by the SSE endpoint
     const reader = response.body.getReader();
-    while (true) {
-      const { done } = await reader.read();
-      if (done) break;
+    const drainResult = await drainSseStream(reader, {
+      stopOnEventTypes: ['session_stop', 'session_finalized'],
+      stopOnPauseReasons: ['awaiting_user_message'],
+    });
+    if (drainResult.stopped) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore cancel errors (connection may already be closed).
+      }
     }
 
     return true;

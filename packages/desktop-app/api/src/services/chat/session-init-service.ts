@@ -12,6 +12,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import { ensurePrewarmPoolForAgent } from './prewarm-session-service';
 import { getActiveProviderInvocations } from './chat-orchestrator-service';
 import { PendingUserMessageService } from './pending-user-message-service';
+import { updateSessionPrewarmState } from './chat-history-service';
 import { writeSessionConfigFile } from './session-config-utils';
 
 export interface InitSessionDeps {
@@ -46,8 +47,8 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   return undefined;
 };
 
-// Wait for in-flight prewarm session to complete (max 5 seconds)
-const PREWARM_WAIT_TIMEOUT_MS = 5000;
+// Wait for in-flight prewarm session to complete (max 15 seconds)
+const PREWARM_WAIT_TIMEOUT_MS = 15000;
 const PREWARM_WAIT_POLL_MS = 250;
 
 async function waitForInflightPrewarm(
@@ -157,6 +158,7 @@ export async function initializeAgentSession(
         });
         const entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
         let bestCandidate: { id: string; updatedAt: number } | null = null;
+        let waiterlessCandidate: { id: string; updatedAt: number } | null = null;
         let inflightCandidate: { id: string; configPath: string; createdAt: number } | null = null;
 
         for (const entry of entries) {
@@ -173,6 +175,7 @@ export async function initializeAgentSession(
             parsed = JSON.parse(rawConfig) as {
               awaitingUserMessage?: boolean;
               hiddenUntilUserMessage?: boolean;
+              prewarmClaimedAt?: string | null;
               updatedAt?: string;
               createdAt?: string;
               providerSettings?: { chatProvider?: string; chatModel?: string | null };
@@ -183,7 +186,7 @@ export async function initializeAgentSession(
             continue;
           }
 
-          if (!parsed?.hiddenUntilUserMessage) {
+          if (!parsed?.hiddenUntilUserMessage || parsed?.prewarmClaimedAt) {
             continue;
           }
 
@@ -202,13 +205,8 @@ export async function initializeAgentSession(
             continue;
           }
 
-          // Must have a waiter registered (provider is blocked waiting for user input)
-          if (!pendingUserMessageService.hasWaiter(entry.name)) {
-            console.warn(
-              `⚠️ [SessionInit] Skipping prewarmed session ${entry.name} - no waiter registered`
-            );
-            continue;
-          }
+          const hasWaiter = pendingUserMessageService.hasWaiter(entry.name);
+          const isActiveInvocation = activeSessionIds.has(entry.name);
 
           const updatedAt = parsed?.updatedAt ? Date.parse(parsed.updatedAt) : NaN;
           const createdAt = parsed?.createdAt ? Date.parse(parsed.createdAt) : NaN;
@@ -218,13 +216,36 @@ export async function initializeAgentSession(
               ? createdAt
               : 0;
 
-          if (!bestCandidate || timestamp > bestCandidate.updatedAt) {
-            bestCandidate = { id: entry.name, updatedAt: timestamp };
-            prewarmedConfig = parsed;
+          if (hasWaiter) {
+            if (!bestCandidate || timestamp > bestCandidate.updatedAt) {
+              bestCandidate = { id: entry.name, updatedAt: timestamp };
+              prewarmedConfig = parsed;
+            }
+          } else if (!bestCandidate && isActiveInvocation) {
+            if (!waiterlessCandidate || timestamp > waiterlessCandidate.updatedAt) {
+              waiterlessCandidate = { id: entry.name, updatedAt: timestamp };
+            }
           }
         }
 
         prewarmedSessionId = bestCandidate?.id ?? null;
+        if (!prewarmedSessionId && waiterlessCandidate) {
+          prewarmedSessionId = waiterlessCandidate.id;
+          console.warn(
+            `⚠️ [SessionInit] Using prewarmed session ${waiterlessCandidate.id} without waiter`
+          );
+          try {
+            const fallbackConfigPath = path.join(
+              sessionsRoot,
+              waiterlessCandidate.id,
+              'session-config.json'
+            );
+            const rawConfig = await fs.readFile(fallbackConfigPath, 'utf-8');
+            prewarmedConfig = JSON.parse(rawConfig);
+          } catch {
+            prewarmedConfig = null;
+          }
+        }
 
         // If no ready session found but there's an in-flight prewarm, wait for it
         if (!prewarmedSessionId && inflightCandidate) {
@@ -250,9 +271,25 @@ export async function initializeAgentSession(
               prewarmedConfig = null;
             }
           } else {
-            console.log(
-              `⚠️ [SessionInit] In-flight prewarm session ${inflightCandidate.id} did not complete in time`
+            const stillActive = getActiveProviderInvocations(true).some(
+              entry => entry.sessionId === inflightCandidate.id && entry.status === 'active'
             );
+            if (stillActive) {
+              try {
+                const rawConfig = await fs.readFile(inflightCandidate.configPath, 'utf-8');
+                prewarmedConfig = JSON.parse(rawConfig);
+              } catch {
+                prewarmedConfig = null;
+              }
+              prewarmedSessionId = inflightCandidate.id;
+              console.log(
+                `⏳ [SessionInit] Using in-flight prewarm session ${inflightCandidate.id} before waiter registration`
+              );
+            } else {
+              console.log(
+                `⚠️ [SessionInit] In-flight prewarm session ${inflightCandidate.id} did not complete in time`
+              );
+            }
           }
         }
       } catch (error) {
@@ -282,6 +319,20 @@ export async function initializeAgentSession(
       });
 
       console.log(`✅ [SessionInit] Using prewarmed session ${prewarmedSessionId} for ${agentId}`);
+      try {
+        const sessionPath = storageManager.getFullFilePath(
+          ['agents', agentId, 'sessions', prewarmedSessionId],
+          { ensureParent: false }
+        );
+        await updateSessionPrewarmState(sessionPath, {
+          prewarmClaimedAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        console.warn(
+          `⚠️ [SessionInit] Failed to mark prewarm session claimed (${prewarmedSessionId}):`,
+          error
+        );
+      }
       return {
         status: 200,
         body: {

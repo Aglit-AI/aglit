@@ -2,9 +2,7 @@ import { ExtendedJSONSchema } from '@aglit-ai/types';
 
 const DEFAULT_REASON_DESCRIPTION = 'Brief reason for this action (spoken in voice mode)';
 const DEFAULT_APPROVAL_REQUEST_DESCRIPTION =
-  'Short approval question in the format: "I need to <action/tool> to do this. Are you okay with this?"';
-const DEFAULT_POST_APPROVAL_DESCRIPTION =
-  'Brief confirmation after approval (use an empty string if not needed).';
+  'Short approval question in the format: "I need to <action/tool> to do this. May I proceed?"';
 const DEFAULT_CHAT_TITLE_DESCRIPTION =
   'Short descriptive chat title for the request (use an empty string to keep the current title).';
 
@@ -149,7 +147,6 @@ export function addFrameworkParamsToSchema(
   const params: FrameworkParamSpec[] = [
     { name: 'x_aglit_ai_tool_reason', description: reasonDescription },
     { name: 'x_aglit_ai_approval_request', description: DEFAULT_APPROVAL_REQUEST_DESCRIPTION },
-    { name: 'x_aglit_ai_post_approval_message', description: DEFAULT_POST_APPROVAL_DESCRIPTION },
     { name: 'x_aglit_ai_set_chat_title', description: DEFAULT_CHAT_TITLE_DESCRIPTION },
   ];
 

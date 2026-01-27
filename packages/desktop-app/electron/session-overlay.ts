@@ -2191,7 +2191,14 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     if (sessionIdOrKey) {
       // Just close the overlay - do NOT restore dialog in main app
       // Pass skipRestore=true to prevent main window from restoring the dialog
-      void disableSessionOverlay(mainWindow, sessionIdOrKey, { skipRestore: true });
+      void disableSessionOverlay(mainWindow, sessionIdOrKey, { skipRestore: true }).then(() => {
+        // On macOS, closing a window automatically focuses the next app window.
+        // Blur the main window so closing the overlay doesn't steal focus from
+        // whatever the user was doing before.
+        if (process.platform === 'darwin' && !mainWindow.isDestroyed()) {
+          mainWindow.blur();
+        }
+      });
     }
   });
 
@@ -2236,11 +2243,13 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       sessionId: sender.sessionId,
       agentId: sender.agentId,
       command: 'start',
+      summonedViaWakeWord: sender.wakeWordDetected === true,
     });
     mainWindow.webContents.send('session-overlay:voice-command', {
       sessionId: sender.sessionId,
       agentId: sender.agentId,
       command: 'start',
+      summonedViaWakeWord: sender.wakeWordDetected === true,
     });
   });
 

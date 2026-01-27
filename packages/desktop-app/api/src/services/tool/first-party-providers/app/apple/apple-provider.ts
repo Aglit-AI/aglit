@@ -1,4 +1,10 @@
-import { CallToolResult, ManualSetupConfig, SetupContext, SetupResult, SetupStatus } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  ManualSetupConfig,
+  SetupContext,
+  SetupResult,
+  SetupStatus,
+} from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../../utils/mcp-logger';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -16,6 +22,7 @@ import { NotesTool } from './tools/notes/notes';
 import { RemindersTool } from './tools/reminders/reminders';
 import { CalendarTool } from './tools/calendar/calendar';
 import { MailTool } from './tools/mail/mail';
+import { FindMyFriendsTool } from './tools/find-my-friends/find-my-friends';
 
 import { REQUIRED_PERMISSIONS } from './constants';
 import { GlobalToolLock } from '../../desktop/utils/app-focus-lock';
@@ -30,6 +37,7 @@ const APPLE_BUNDLE_ALIAS_MAP: Record<string, string> = {
   contacts: 'com.apple.AddressBook',
   photos: 'com.apple.Photos',
   maps: 'com.apple.Maps',
+  findmy: 'com.apple.findmy',
 };
 
 @singleton()
@@ -55,6 +63,7 @@ export class AppleProvider {
       RemindersTool,
       CalendarTool,
       MailTool,
+      FindMyFriendsTool,
     ]);
 
     logger.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);
@@ -507,10 +516,7 @@ Some tools may require user permissions on first use:
       // Use existing toolReason if tool already set one, otherwise resolve from metadata
       const existingToolReason = (result._meta as any)?.toolReason;
       const toolReason =
-        existingToolReason ||
-        (metadata.reason as string) ||
-        (metadata.reason as string) ||
-        '';
+        existingToolReason || (metadata.reason as string) || (metadata.reason as string) || '';
       if (toolReason) {
         metadata.toolReason = toolReason;
       }
@@ -653,6 +659,7 @@ Some tools may require user permissions on first use:
       'com.apple.AddressBook': 'Contacts',
       'com.apple.Photos': 'Photos',
       'com.apple.Maps': 'Maps',
+      'com.apple.findmy': 'Find My',
     };
     return bundleToNameMap[appId] || appId.split('.').pop() || appId;
   }

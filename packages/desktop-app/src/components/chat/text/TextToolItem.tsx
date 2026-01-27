@@ -173,16 +173,13 @@ export const ToolItem: React.FC<ToolItemProps> = ({
   const isTerminalTool = Boolean(executionMetadata?.isTerminalStream);
   const toolId = resolveToolId(execution);
   const toolArgs = execution.arguments as Record<string, unknown> | undefined;
-  // Extract LLM-generated post-approval confirmation from tool arguments or paused action
-  const postApprovalMessage = (() => {
-    const msg =
-      (typeof toolArgs?.x_aglit_ai_post_approval_message === 'string'
-        ? toolArgs.x_aglit_ai_post_approval_message.trim()
-        : undefined) ??
-      (typeof pendingToolApproval?.postApprovalMessage === 'string'
-        ? pendingToolApproval.postApprovalMessage.trim()
-        : undefined);
-    return msg || undefined;
+  // Extract tool reason to show while executing
+  const executingMessage = (() => {
+    const reason =
+      typeof toolArgs?.x_aglit_ai_tool_reason === 'string'
+        ? toolArgs.x_aglit_ai_tool_reason.trim()
+        : undefined;
+    return reason || undefined;
   })();
   const terminalAction =
     (typeof toolArgs?.action === 'string' && (toolArgs.action as string)) ||
@@ -432,7 +429,7 @@ export const ToolItem: React.FC<ToolItemProps> = ({
         <div className="mt-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
           <div className="flex items-center gap-2 text-sm text-blue-200">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>{postApprovalMessage || 'Executing tool in background...'}</span>
+            <span>{executingMessage || 'Executing tool in background...'}</span>
           </div>
         </div>
       ) : (

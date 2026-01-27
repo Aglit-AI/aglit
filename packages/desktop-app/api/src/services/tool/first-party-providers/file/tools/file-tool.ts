@@ -11,6 +11,7 @@ import { FileOpenTool } from './file-open-tool';
 import { FileSearchTool } from './file-search-tool';
 import { FileUpdateTool } from './file-update-tool';
 import { FileWriteTool } from './file-write-tool';
+import { SessionWriteTool } from './session-write-tool';
 import { ViewFileTool } from './view-file';
 
 type FileAction =
@@ -21,7 +22,8 @@ type FileAction =
   | 'image_analyze'
   | 'annotate'
   | 'search'
-  | 'open';
+  | 'open'
+  | 'session_write';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected file action: ${x}`);
@@ -41,6 +43,7 @@ export class FileTool implements FileToolInterface {
   private annotateTool = new FileAnnotateTool();
   private searchTool = new FileSearchTool();
   private openTool = new FileOpenTool();
+  private sessionWriteTool = new SessionWriteTool();
 
   get id(): string {
     return 'p1_file';
@@ -104,6 +107,9 @@ export class FileTool implements FileToolInterface {
         case 'open':
           return await this.openTool.execute(terminalService, args, context);
 
+        case 'session_write':
+          return await this.sessionWriteTool.execute(terminalService, args, context);
+
         default:
           return assertNever(action);
       }
@@ -147,6 +153,8 @@ export class FileTool implements FileToolInterface {
         return getPreview(this.searchTool);
       case 'open':
         return getPreview(this.openTool);
+      case 'session_write':
+        return getPreview(this.sessionWriteTool);
       default:
         return assertNever(action);
     }

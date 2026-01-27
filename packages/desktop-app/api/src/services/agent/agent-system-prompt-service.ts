@@ -19,6 +19,8 @@ export interface OpenAppInfo {
   appName: string;
   windowId: number;
   windowTitle?: string;
+  /** Z-order index from the OS (0 = frontmost window, higher = further back) */
+  zOrderIndex?: number;
 }
 
 // Shared respond_to_user tool description
@@ -196,22 +198,15 @@ function formatOpenAppsForSystemPrompt(openApps?: OpenAppInfo[] | null): string 
     return null;
   }
 
-  const lines: string[] = ['Open Applications (available for automation):'];
-  // Group by appId
-  const grouped = new Map<string, OpenAppInfo[]>();
-  for (const app of openApps) {
-    const existing = grouped.get(app.appId) || [];
-    existing.push(app);
-    grouped.set(app.appId, existing);
-  }
-
-  for (const [appId, windows] of grouped) {
-    const appName = windows[0]?.appName || appId;
-    lines.push(`  ${appName} (${appId}):`);
-    for (const win of windows) {
-      const title = win.windowTitle ? ` - "${win.windowTitle}"` : '';
-      lines.push(`    - windowId: ${win.windowId}${title}`);
-    }
+  // List is already sorted by z-order (frontmost first).
+  const lines: string[] = ['Open Applications (sorted front-to-back, frontmost first):'];
+  for (let i = 0; i < openApps.length; i++) {
+    const app = openApps[i]!;
+    const prefix = i === 0 ? '[FRONTMOST] ' : '';
+    const title = app.windowTitle ? ` - "${app.windowTitle}"` : '';
+    lines.push(
+      `  ${i + 1}. ${prefix}${app.appName}${title} (windowId: ${app.windowId}, ${app.appId})`
+    );
   }
 
   return lines.join('\n');
@@ -649,17 +644,16 @@ export function buildSystemPromptWithAssets(
     ? 'Use only Aglit MCP tools; be concise; ask only when blocked.'
     : 'Use ONLY Aglit MCP tools (never built-in tools). Be concise. Ask only when blocked.';
   const toolReasonGuidance = isRootAgent
-    ? 'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase), x_aglit_ai_approval_request ("I need to <action/tool> to do this. Are you okay with this?"). Also include x_aglit_ai_post_approval_message for tools requiring approval.'
+    ? 'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase), x_aglit_ai_approval_request ("I need to <action/tool> to do this. May I proceed?").'
     : `CRITICAL: On EVERY tool call, include these framework parameters:
 - x_aglit_ai_tool_reason: Short phrase — specific about WHAT and WHERE.
   ✅ "Searching Google Flights for Tokyo prices" / "Opening Spotify to queue Drake"
   ❌ "Running a command" / "Using browser" / "Searching" (too vague)
-- x_aglit_ai_approval_request: A short, natural spoken question in the format: "I need to <action/tool> to do this. Are you okay with this?"
-  ✅ "I need to run git status to do this. Are you okay with this?"
-  ✅ "I need to open Google Flights to do this. Are you okay with this?"
-  ✅ "I need to search Spotify for that playlist to do this. Are you okay with this?"
+- x_aglit_ai_approval_request: A short, natural spoken question in the format: "I need to <action/tool> to do this. May I proceed?"
+  ✅ "I need to run git status to do this. May I proceed?"
+  ✅ "I need to open Google Flights to do this. May I proceed?"
+  ✅ "I need to search Spotify for that playlist to do this. May I proceed?"
   ❌ "I'd like to execute a browser navigation action. Is that okay?" (too verbose/formal)
-- x_aglit_ai_post_approval_message: Brief confirmation for tools requiring approval (e.g., "On it!", "Pulling that up now.")
 Skip approval messages when x_aglit_ai_autopilot is true in tool response.`;
   const chatTitleGuidance =
     'CHAT TITLE: On your FIRST tool call of the session, use p1_system set_chat_title to set a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Call it again if the conversation topic shifts. Alternatively you can include x_aglit_ai_set_chat_title as a framework parameter on any tool call.';

@@ -72,6 +72,7 @@ export function WindowedChatApp() {
   >();
   const [skipIntroPhrase, setSkipIntroPhrase] = useState(false);
   const [summonMessage, setSummonMessage] = useState<string | undefined>();
+  const [summonedViaWakeWord, setSummonedViaWakeWord] = useState(false);
   const [wakeWords, setWakeWords] = useState<string[] | undefined>();
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
   const sessionIdGeneratedRef = useRef(false); // Track if we've already generated a session ID
@@ -149,6 +150,7 @@ export function WindowedChatApp() {
         mode: state.mode,
         skipIntroPhrase: state.skipIntroPhrase,
         summonMessage: state.summonMessage?.slice(0, 50),
+        wakeWordDetected: state.wakeWordDetected,
       });
 
       // Reset all refs for fresh session (handles preloaded window reuse)
@@ -190,6 +192,7 @@ export function WindowedChatApp() {
       setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       setSkipIntroPhrase(state.skipIntroPhrase ?? false);
       setSummonMessage(state.summonMessage);
+      setSummonedViaWakeWord(state.wakeWordDetected ?? false);
       setAgentConfig(state.agentConfig ?? null);
       setWakeWords(state.agentConfig?.wakeWords);
     });
@@ -209,6 +212,7 @@ export function WindowedChatApp() {
         mode: state.mode,
         skipIntroPhrase: state.skipIntroPhrase,
         summonMessage: state.summonMessage?.slice(0, 50),
+        wakeWordDetected: state.wakeWordDetected,
       });
 
       // Only set agentId if not already set by onInit (onInit takes priority)
@@ -261,6 +265,7 @@ export function WindowedChatApp() {
       // For other values, also only set if not already set
       setExamplePhraseTagFilter(prev => prev ?? state.examplePhraseTagFilter);
       setSkipIntroPhrase(prev => prev || state.skipIntroPhrase || false);
+      setSummonedViaWakeWord(prev => prev || state.wakeWordDetected || false);
 
       if (state.agentConfig) {
         setAgentConfig(prev => prev ?? state.agentConfig ?? null);
@@ -327,6 +332,9 @@ export function WindowedChatApp() {
           if (!skipIntroPhrase && state.skipIntroPhrase) {
             setSkipIntroPhrase(true);
           }
+          if (!summonedViaWakeWord && state.wakeWordDetected) {
+            setSummonedViaWakeWord(true);
+          }
           if (!summonMessage && state.summonMessage) {
             setSummonMessage(state.summonMessage);
           }
@@ -346,6 +354,7 @@ export function WindowedChatApp() {
     examplePhraseTagFilter,
     skipIntroPhrase,
     summonMessage,
+    summonedViaWakeWord,
     agentConfig,
   ]);
 
@@ -393,6 +402,7 @@ export function WindowedChatApp() {
         examplePhraseTagFilter={examplePhraseTagFilter}
         skipIntroPhrase={skipIntroPhrase}
         summonMessage={summonMessage}
+        summonedViaWakeWord={summonedViaWakeWord}
         wakeWords={wakeWords}
         agentConfigOverride={agentConfig}
         onSessionIdChange={handleSessionIdChange}

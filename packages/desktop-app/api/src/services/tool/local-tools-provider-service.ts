@@ -500,17 +500,17 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const possiblePaths = [
       // From discovered project root
-      projectRoot ? path.join(projectRoot, 'packages', 'web-tools', 'src', 'tools') : null,
-      projectRoot ? path.join(projectRoot, 'packages', 'app-tools', 'src', 'tools') : null,
-      projectRoot ? path.join(projectRoot, 'packages', 'device-tools', 'src', 'tools') : null,
+      projectRoot ? path.join(projectRoot, 'packages', 'web-tools', 'dist', 'tools') : null,
+      projectRoot ? path.join(projectRoot, 'packages', 'app-tools', 'dist', 'tools') : null,
+      projectRoot ? path.join(projectRoot, 'packages', 'device-tools', 'dist', 'tools') : null,
       // Development: relative to desktop-app/api/src/services/tool
-      path.resolve(__dirname, '..', '..', '..', '..', '..', 'web-tools', 'src', 'tools'),
-      path.resolve(__dirname, '..', '..', '..', '..', '..', 'app-tools', 'src', 'tools'),
-      path.resolve(__dirname, '..', '..', '..', '..', '..', 'device-tools', 'src', 'tools'),
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'web-tools', 'dist', 'tools'),
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'app-tools', 'dist', 'tools'),
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'device-tools', 'dist', 'tools'),
       // Development: from process.cwd() (might be project root)
-      path.resolve(process.cwd(), 'packages', 'web-tools', 'src', 'tools'),
-      path.resolve(process.cwd(), 'packages', 'app-tools', 'src', 'tools'),
-      path.resolve(process.cwd(), 'packages', 'device-tools', 'src', 'tools'),
+      path.resolve(process.cwd(), 'packages', 'web-tools', 'dist', 'tools'),
+      path.resolve(process.cwd(), 'packages', 'app-tools', 'dist', 'tools'),
+      path.resolve(process.cwd(), 'packages', 'device-tools', 'dist', 'tools'),
       // Development: relative to desktop-app package
       path.resolve(
         __dirname,
@@ -522,7 +522,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         '..',
         'packages',
         'web-tools',
-        'src',
+        'dist',
         'tools'
       ),
       path.resolve(
@@ -535,7 +535,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         '..',
         'packages',
         'app-tools',
-        'src',
+        'dist',
         'tools'
       ),
       path.resolve(
@@ -548,7 +548,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         '..',
         'packages',
         'device-tools',
-        'src',
+        'dist',
         'tools'
       ),
     ].filter(Boolean) as string[];

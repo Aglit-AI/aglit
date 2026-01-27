@@ -1438,9 +1438,20 @@ export function useChatDialogController({
   // For manual launches, prefill by default
   const [message, setMessage] = useState(() => (autoLaunch ? '' : (initialMessage ?? '')));
   const [loading, setLoading] = useState(false);
-  const [sessionId, setSessionId] = useState<string | null>(
-    initialSession?.id ?? forkSessionId ?? null
-  );
+  const normalizeSessionId = useCallback((value?: string | null): string | null => {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'hidden') {
+      return null;
+    }
+    return trimmed;
+  }, []);
+
+  const [sessionId, setSessionId] = useState<string | null>(() => {
+    return normalizeSessionId(initialSession?.id) ?? normalizeSessionId(forkSessionId) ?? null;
+  });
   const sessionIdRef = useRef<string | null>(sessionId);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
 
@@ -1455,7 +1466,7 @@ export function useChatDialogController({
   // When an initialSession arrives after mount (e.g., remote chat), seed session tracking
   // so hydration and rebuilds use the correct ID before any user-initiated streams start.
   useEffect(() => {
-    const targetInitialId = initialSession?.id;
+    const targetInitialId = normalizeSessionId(initialSession?.id);
     if (!targetInitialId) {
       return;
     }
@@ -1465,17 +1476,18 @@ export function useChatDialogController({
     if (!sessionId) {
       setSessionId(targetInitialId);
     }
-  }, [initialSession?.id, sessionId]);
+  }, [initialSession?.id, normalizeSessionId, sessionId]);
 
   useEffect(() => {
-    if (!sessionId) {
+    const normalizedSessionId = normalizeSessionId(sessionId);
+    if (!normalizedSessionId) {
       return;
     }
-    if (endedSessionIdRef.current && endedSessionIdRef.current !== sessionId) {
+    if (endedSessionIdRef.current && endedSessionIdRef.current !== normalizedSessionId) {
       sessionEndedRef.current = false;
       endedSessionIdRef.current = null;
     }
-  }, [sessionId]);
+  }, [normalizeSessionId, sessionId]);
 
   // Track locked streams to prevent status regression
   const liveStreamHydrationStateRef = useRef<
@@ -2214,9 +2226,9 @@ export function useChatDialogController({
   );
 
   useEffect(() => {
-    sessionIdRef.current = sessionId;
+    sessionIdRef.current = normalizeSessionId(sessionId);
     appliedSnapshotVersionRef.current = null;
-  }, [sessionId]);
+  }, [normalizeSessionId, sessionId]);
 
   // Track when we last submitted to prevent refresh from overwriting optimistic updates
   const lastQueueSubmitTimeRef = useRef<number>(0);
@@ -3087,10 +3099,7 @@ export function useChatDialogController({
   // Adopt that ID immediately so history is hydrated and SSE subscription is established.
   const syncSessionId = useCallback(
     (nextSessionId: string) => {
-      const trimmed =
-        typeof nextSessionId === 'string' && nextSessionId.trim().length > 0
-          ? nextSessionId.trim()
-          : null;
+      const trimmed = normalizeSessionId(nextSessionId);
       if (!trimmed) {
         return;
       }
@@ -3124,6 +3133,7 @@ export function useChatDialogController({
       currentSession?.agentId,
       hydrateSession,
       hydrateSessionLiveStreams,
+      normalizeSessionId,
       resolvedAgent?.id,
       sessionId,
     ]
@@ -3132,31 +3142,31 @@ export function useChatDialogController({
   // Ensure a chat session exists before starting voice mode.
   const ensureSessionForVoice = useCallback(async (): Promise<string | null> => {
     const existing =
-      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
+      normalizeSessionId(sessionIdRef.current) ??
+      normalizeSessionId(sessionId) ??
+      normalizeSessionId(currentSession?.id) ??
+      normalizeSessionId(initialSession?.id) ??
+      null;
     if (existing) {
-      const trimmedExisting = existing.trim();
-      if (trimmedExisting.length === 0) {
-        return null;
-      }
-      const shouldAdopt = sessionIdRef.current !== trimmedExisting || !sessionId;
+      const shouldAdopt = sessionIdRef.current !== existing || !sessionId;
       if (shouldAdopt) {
-        sessionIdRef.current = trimmedExisting;
+        sessionIdRef.current = existing;
         if (!sessionId) {
-          setSessionId(trimmedExisting);
+          setSessionId(existing);
         }
         const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-        if (targetAgentId && !sessionEventsManager.isSubscribed(trimmedExisting)) {
-          sessionEventsManager.subscribeToSession(trimmedExisting, targetAgentId).catch(error => {
+        if (targetAgentId && !sessionEventsManager.isSubscribed(existing)) {
+          sessionEventsManager.subscribeToSession(existing, targetAgentId).catch(error => {
             console.warn('[ensureSessionForVoice] Failed to subscribe to existing session', {
-              trimmedExisting,
+              trimmedExisting: existing,
               targetAgentId,
               error,
             });
           });
         }
-        void hydrateSession(trimmedExisting, { force: true });
+        void hydrateSession(existing, { force: true });
         if (targetAgentId) {
-          void hydrateSessionLiveStreams(targetAgentId, trimmedExisting, { force: false });
+          void hydrateSessionLiveStreams(targetAgentId, existing, { force: false });
         }
       }
       return existing;
@@ -3270,33 +3280,40 @@ export function useChatDialogController({
     if (!isOpen || !forkSessionId) {
       return;
     }
+    const normalizedForkSessionId = normalizeSessionId(forkSessionId);
+    if (!normalizedForkSessionId) {
+      return;
+    }
     forkHydratedRef.current = false;
-    setForkedFromSessionId(forkSessionId);
+    setForkedFromSessionId(normalizedForkSessionId);
     setSessionId(prev => {
-      if (prev && prev !== forkSessionId) {
+      if (prev && prev !== normalizedForkSessionId) {
         return prev;
       }
-      return forkSessionId;
+      return normalizedForkSessionId;
     });
-    void hydrateSession(forkSessionId, { force: true });
-  }, [forkSessionId, hydrateSession, isOpen]);
+    void hydrateSession(normalizedForkSessionId, { force: true });
+  }, [forkSessionId, hydrateSession, isOpen, normalizeSessionId]);
 
   // Hydrate live streams immediately when session ID is available
   // Don't wait for dialog to open - load streams eagerly for immediate display
   useEffect(() => {
-    if (!forkSessionId || !agentId) {
+    const normalizedForkSessionId = normalizeSessionId(forkSessionId);
+    if (!normalizedForkSessionId || !agentId) {
       return;
     }
-    void hydrateSessionLiveStreams(agentId, forkSessionId, { force: false });
-  }, [forkSessionId, agentId, hydrateSessionLiveStreams]);
+    void hydrateSessionLiveStreams(agentId, normalizedForkSessionId, { force: false });
+  }, [forkSessionId, agentId, hydrateSessionLiveStreams, normalizeSessionId]);
 
   // Also hydrate streams for regular (non-fork) sessions immediately
   useEffect(() => {
-    if (!sessionId || !agentId || forkSessionId === sessionId) {
+    const normalizedSessionId = normalizeSessionId(sessionId);
+    const normalizedForkSessionId = normalizeSessionId(forkSessionId);
+    if (!normalizedSessionId || !agentId || normalizedForkSessionId === normalizedSessionId) {
       return;
     }
-    void hydrateSessionLiveStreams(agentId, sessionId, { force: false });
-  }, [sessionId, agentId, forkSessionId, hydrateSessionLiveStreams]);
+    void hydrateSessionLiveStreams(agentId, normalizedSessionId, { force: false });
+  }, [sessionId, agentId, forkSessionId, hydrateSessionLiveStreams, normalizeSessionId]);
 
   useEffect(() => {
     if (!forkedFromSessionId || !currentSession) {
@@ -3573,10 +3590,14 @@ export function useChatDialogController({
     if (!isOpen || !initialSession) {
       return;
     }
+    const normalizedInitialSessionId = normalizeSessionId(initialSession.id);
+    if (!normalizedInitialSessionId) {
+      return;
+    }
 
     initializeSessionFromConversation(initialSession, { fromServer: true });
-    setSessionId(initialSession.id);
-  }, [initialSession, isOpen, initializeSessionFromConversation]);
+    setSessionId(normalizedInitialSessionId);
+  }, [initialSession, isOpen, initializeSessionFromConversation, normalizeSessionId]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -3637,7 +3658,7 @@ export function useChatDialogController({
       if (!approval) return;
       const silent = options?.silent ?? false;
       try {
-        if (shouldRequireTouchId()) {
+        if (shouldRequireTouchId() && !silent) {
           const lastAuthAt = lastToolApprovalAuthAtRef.current ?? 0;
           if (Date.now() - lastAuthAt > TOOL_APPROVAL_TOUCH_ID_TTL_MS) {
             const result = await requireTouchId('Approve tool execution');

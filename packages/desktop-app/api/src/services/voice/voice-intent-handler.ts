@@ -427,12 +427,17 @@ export class VoiceIntentHandler {
     const withPrefix = (message: string) => (actionPrefix ? `${actionPrefix} ${message}` : message);
 
     switch (action) {
-      case 'approve':
-        // Use LLM-generated post-approval message if available
-        if (pendingEntry?.postApprovalMessage) {
-          return withPrefix(pendingEntry.postApprovalMessage);
+      case 'approve': {
+        // Speak the tool reason so the user hears what's about to happen
+        const toolReason =
+          typeof pendingEntry?.arguments?.x_aglit_ai_tool_reason === 'string'
+            ? pendingEntry.arguments.x_aglit_ai_tool_reason.trim()
+            : '';
+        if (toolReason) {
+          return withPrefix(toolReason);
         }
         return withPrefix('Thanks! Proceeding now.');
+      }
 
       case 'reject':
         return withPrefix("Got it. I won't do that.");

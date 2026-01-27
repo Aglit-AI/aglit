@@ -9,7 +9,15 @@ import { SpreadsheetsTool } from './spreadsheets-tool';
 import { TranscribeSpeechTool } from './transcribe-speech-tool';
 
 type OfficeTarget = 'slides' | 'spreadsheets' | 'plot' | 'app' | 'transcribe';
-type AppTarget = 'calendar' | 'reminders' | 'notes' | 'mail' | 'contacts' | 'photos' | 'call';
+type AppTarget =
+  | 'calendar'
+  | 'reminders'
+  | 'notes'
+  | 'mail'
+  | 'contacts'
+  | 'photos'
+  | 'call'
+  | 'find_my_friends';
 
 /**
  * Consolidated office tool for slides, spreadsheets, and plots.
@@ -92,6 +100,7 @@ export class OfficeTool extends BaseTool {
       contacts: 'office_app_contacts',
       photos: 'office_app_photos',
       call: 'office_app_call',
+      find_my_friends: 'office_app_find_my_friends',
     };
 
     const toolId = toolIdMap[appTarget];

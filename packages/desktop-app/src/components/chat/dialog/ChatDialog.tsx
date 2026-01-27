@@ -441,6 +441,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     skipAutoOverlay = false,
     skipIntroPhrase = false,
     summonMessage,
+    summonedViaWakeWord = false,
     wakeWords: wakeWordsProp,
     onModeChange,
     initialActiveStreamId = null,
@@ -778,9 +779,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const [showAvatarApprovalDialog, setShowAvatarApprovalDialog] = useState(false);
 
+  const normalizeChatSessionId = useCallback((value?: string | null): string | null => {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'hidden') {
+      return null;
+    }
+    return trimmed;
+  }, []);
+
   const sessionIdForStreams = useMemo(
-    () => currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
-    [currentSession?.id, initialSession?.id, sessionId]
+    () =>
+      normalizeChatSessionId(currentSession?.id) ??
+      normalizeChatSessionId(sessionId) ??
+      normalizeChatSessionId(initialSession?.id) ??
+      null,
+    [currentSession?.id, initialSession?.id, normalizeChatSessionId, sessionId]
   );
 
   const updateLastAssistantMessage = useSessionConversationStore(
@@ -1085,7 +1101,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Effective session ID for voice recording
   // Include initialSession?.id for windowed chat where only initialSession is passed
-  const voiceSessionId = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
+  const voiceSessionId =
+    normalizeChatSessionId(currentSession?.id) ??
+    normalizeChatSessionId(sessionId) ??
+    normalizeChatSessionId(initialSession?.id) ??
+    null;
   const voiceServerLoopEnabled = ENABLE_VOICE_SERVER_LOOP;
 
   // Resolve wake words: prefer prop (from overlay init) over agent config
@@ -1120,6 +1140,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isTTSPlaying, // Pause audio capture while TTS is playing to avoid echo
     serverLoop: voiceServerLoopEnabled,
     wakeWords: resolvedWakeWords, // Prefer prop (from overlay init) over agent config
+    summonedViaWakeWord,
     onTranscription: text => {
       const trimmed = text.trim();
       // Ignore empty or very short transcriptions (likely noise/silence)
@@ -1174,7 +1195,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
       }
       if (voiceServerLoopEnabled) {
-        const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
+        const activeSessionId = sessionIdForStreams ?? voiceSessionId ?? null;
         if (activeSessionId) {
           markSessionActive(activeSessionId, {
             agentId,
@@ -1277,9 +1298,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         // Clear pending approval UI immediately so chips disappear in voice mode
         setPendingToolApproval(null);
-        if (voiceSessionId) {
-          setPendingApproval(voiceSessionId, null);
-          setApprovalLoading(voiceSessionId, false, false);
+        const approvalSessionId = sessionId ?? voiceSessionId ?? currentSession?.id ?? null;
+        if (approvalSessionId) {
+          setPendingApproval(approvalSessionId, null);
+          setApprovalLoading(approvalSessionId, false, false);
         }
         // Refresh pending approvals since they may have changed
         // The approval service will emit events that update the UI
@@ -1321,9 +1343,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
           // Clear any stale approval UI while waiting for user input
           setPendingToolApproval(null);
-          if (voiceSessionId) {
-            setPendingApproval(voiceSessionId, null);
-            setApprovalLoading(voiceSessionId, false, false);
+          const approvalSessionId = sessionId ?? voiceSessionId ?? currentSession?.id ?? null;
+          if (approvalSessionId) {
+            setPendingApproval(approvalSessionId, null);
+            setApprovalLoading(approvalSessionId, false, false);
           }
           return;
         }
@@ -1337,9 +1360,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             pausedData.id
           );
           setPendingToolApproval(pausedData);
-          if (voiceSessionId) {
-            setPendingApproval(voiceSessionId, pausedData);
-            setApprovalLoading(voiceSessionId, false, false);
+          const approvalSessionId =
+            pausedData.sessionId ?? sessionId ?? voiceSessionId ?? currentSession?.id ?? null;
+          if (approvalSessionId) {
+            setPendingApproval(approvalSessionId, pausedData);
+            setApprovalLoading(approvalSessionId, false, false);
           }
         } else {
           // Fallback: show message only when provided
@@ -1545,9 +1570,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Sync pending approval
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setPendingApproval(voiceSessionId, pendingToolApproval ?? null);
-  }, [voiceSessionId, pendingToolApproval, setPendingApproval]);
+    const approvalSessionId =
+      pendingToolApproval?.sessionId ?? sessionId ?? voiceSessionId ?? currentSession?.id ?? null;
+    if (!approvalSessionId) return;
+    setPendingApproval(approvalSessionId, pendingToolApproval ?? null);
+  }, [pendingToolApproval, sessionId, voiceSessionId, currentSession?.id, setPendingApproval]);
 
   // NOTE: Approval loading state sync is done later in the component,
   // after avatarApprovalLoadingState is declared (around line 3501)
@@ -1668,7 +1695,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const lastPersistedVoiceModeRef = useRef<{ sessionId: string; voiceMode: boolean } | null>(null);
   useEffect(() => {
     // Only persist if we have a valid session
-    const targetSessionId = currentSession?.id ?? sessionId ?? null;
+    const targetSessionId =
+      normalizeChatSessionId(currentSession?.id) ?? normalizeChatSessionId(sessionId) ?? null;
     if (!targetSessionId || !agentId) {
       return;
     }
@@ -2881,18 +2909,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Register approval handlers for voice session
   // These handlers are called from VoiceChatContainer via useApprovalHandlers hook
   useEffect(() => {
-    if (!voiceSessionId) return;
-    registerApprovalHandlers(voiceSessionId, {
+    const approvalSessionId =
+      pendingToolApproval?.sessionId ?? sessionId ?? voiceSessionId ?? currentSession?.id ?? null;
+    if (!approvalSessionId) return;
+    registerApprovalHandlers(approvalSessionId, {
       onApproveTool: handleAvatarApproveTool,
       onRejectTool: handleAvatarRejectTool,
       onApproveAllTools: handleAvatarApproveAllTools,
       onViewApprovalDetails: handleAvatarViewApprovalDetails,
     });
     return () => {
-      unregisterApprovalHandlers(voiceSessionId);
+      unregisterApprovalHandlers(approvalSessionId);
     };
   }, [
+    pendingToolApproval?.sessionId,
+    sessionId,
     voiceSessionId,
+    currentSession?.id,
     handleAvatarApproveTool,
     handleAvatarRejectTool,
     handleAvatarApproveAllTools,
@@ -3818,7 +3851,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   className={`flex ${windowed || isPublicLayout ? 'flex-1' : 'flex-none'} w-full ${windowed || isPublicLayout ? '' : 'min-h-[320px] max-h-[420px]'}`}
                 >
                   <VoiceChatContainer
-                    sessionId={sessionIdForStreams ?? sessionId ?? voiceSessionId ?? ''}
+                    sessionId={sessionIdForStreams ?? voiceSessionId ?? ''}
                     voiceSessionId={voiceSessionId ?? undefined}
                     agentId={agentId}
                     agentConfigOverride={agent}

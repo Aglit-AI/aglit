@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { P1AvatarInput, P1SystemInput } from '@aglit-ai/types';
+import type { P1AvatarInput, P1SystemInput, ToolExecutionRecord } from '@aglit-ai/types';
 import type {
   AvatarActionEvent,
   AvatarAnimation,
@@ -17,6 +17,8 @@ import type {
   ToolExecutionAnimationState,
   UseAvatarControllerResult,
 } from '@aglit-ai/types';
+
+import { resolveToolReason } from '../utils/toolReason';
 
 export type {
   AvatarAnimation,
@@ -513,6 +515,10 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           setIsAnyToolActive(true);
           // Reset accumulated text (tool reason will replace it)
           currentToolReasonRef.current = '';
+          // Clear stale speaking text so currentToolReason can display in the
+          // dialog priority chain. For speech tools (avatar speak), the
+          // speak_text event that follows will re-set speakingText immediately.
+          setSpeakingText(null);
 
           // Check if this is a computer-related tool
           const toolName = detail.data?.toolName || detail.data?.name || '';
@@ -546,7 +552,17 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           }
           // Fall back to tool_reason for other tools
           if (!reason) {
-            reason = args.x_aglit_ai_tool_reason || detail.data?.x_aglit_ai_tool_reason;
+            const toolExecution = {
+              toolName,
+              displayName: detail.data?.displayName,
+              arguments: args,
+              metadata: detail.data?.metadata,
+              result: detail.data?.result,
+            } as ToolExecutionRecord;
+            reason =
+              resolveToolReason(toolExecution) ||
+              args.x_aglit_ai_tool_reason ||
+              detail.data?.x_aglit_ai_tool_reason;
           }
 
           // Generate a natural-sounding default reason if none provided

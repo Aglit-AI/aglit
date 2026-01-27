@@ -100,6 +100,10 @@ export type ChatDialogProps = {
    */
   summonMessage?: string;
   /**
+   * True when the session is opened via wake word summon (avoid prewarm greeting).
+   */
+  summonedViaWakeWord?: boolean;
+  /**
    * Stream ID to expand when dialog opens.
    * Used when opening from overlay stream click.
    */

@@ -38,6 +38,7 @@ export class ConversationSearchService {
   private dbPath: string;
   private indexingInProgress = false;
   private lastIndexTime: Date | null = null;
+  private dbInitFailed: { error: unknown; loggedAt: number } | null = null;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     this.dbPath = path.join(this.storageManager.userDataPath, 'search-index.db');
@@ -46,9 +47,12 @@ export class ConversationSearchService {
   /**
    * Initialize the database and create tables if needed
    */
-  private ensureDatabase(): DatabaseType {
+  private ensureDatabase(): DatabaseType | null {
     if (this.db) {
       return this.db;
+    }
+    if (this.dbInitFailed) {
+      return null;
     }
 
     try {
@@ -82,8 +86,17 @@ export class ConversationSearchService {
       verboseLog('🔍 [ConversationSearchService] Database initialized at:', this.dbPath);
       return this.db;
     } catch (error) {
-      console.error('❌ [ConversationSearchService] Failed to initialize database:', error);
-      throw error;
+      if (!this.dbInitFailed) {
+        this.dbInitFailed = { error, loggedAt: Date.now() };
+        console.error(
+          '❌ [ConversationSearchService] Failed to initialize database (disabling search):',
+          error
+        );
+        console.error(
+          '⚠️ [ConversationSearchService] Run "pnpm --filter @aglit-ai/desktop-app run rebuild" to rebuild native modules.'
+        );
+      }
+      return null;
     }
   }
 
@@ -96,6 +109,9 @@ export class ConversationSearchService {
     }
 
     const db = this.ensureDatabase();
+    if (!db) {
+      return [];
+    }
     const searchQuery = this.sanitizeQuery(query);
 
     if (!searchQuery) {
@@ -176,6 +192,9 @@ export class ConversationSearchService {
 
     try {
       const db = this.ensureDatabase();
+      if (!db) {
+        return stats;
+      }
       const agentsPath = this.storageManager.getFullFilePath(['agents']);
 
       if (!fs.existsSync(agentsPath)) {
@@ -394,7 +413,11 @@ export class ConversationSearchService {
           try {
             const entry = JSON.parse(line);
             if (entry.role === 'user' && entry.content && typeof entry.content === 'string') {
-              const preview = stripPastedTags(entry.content).trim().split(/\s+/).slice(0, 6).join(' ');
+              const preview = stripPastedTags(entry.content)
+                .trim()
+                .split(/\s+/)
+                .slice(0, 6)
+                .join(' ');
               if (preview.length > 0) {
                 title = preview.length > 50 ? preview.substring(0, 50) + '...' : preview;
               }
@@ -417,6 +440,9 @@ export class ConversationSearchService {
    */
   async removeSession(sessionId: string): Promise<void> {
     const db = this.ensureDatabase();
+    if (!db) {
+      return;
+    }
     db.prepare('DELETE FROM conversations_fts WHERE session_id = ?').run(sessionId);
     db.prepare('DELETE FROM indexed_sessions WHERE session_id = ?').run(sessionId);
     verboseLog(`🔍 [ConversationSearchService] Removed session from index: ${sessionId}`);
@@ -427,6 +453,9 @@ export class ConversationSearchService {
    */
   async clearIndex(): Promise<void> {
     const db = this.ensureDatabase();
+    if (!db) {
+      return;
+    }
     db.exec('DELETE FROM conversations_fts');
     db.exec('DELETE FROM indexed_sessions');
     verboseLog('🔍 [ConversationSearchService] Search index cleared');
@@ -437,6 +466,13 @@ export class ConversationSearchService {
    */
   getStats(): { totalIndexed: number; lastIndexTime: Date | null; dbPath: string } {
     const db = this.ensureDatabase();
+    if (!db) {
+      return {
+        totalIndexed: 0,
+        lastIndexTime: this.lastIndexTime,
+        dbPath: this.dbPath,
+      };
+    }
     const count = db.prepare('SELECT COUNT(*) as count FROM indexed_sessions').get() as {
       count: number;
     };

@@ -192,6 +192,17 @@ packages/public-api/chat-dist/
 dist-dev/
 coverage/
 
+# Generated action-tool artifacts (now output to dist/tools/ by sync-action-tools)
+packages/app-tools/src/tools/custom_*/main.js
+packages/app-tools/src/tools/custom_*/metadata.json
+packages/app-tools/src/tools/custom_*/shared/
+packages/web-tools/src/tools/custom_*/main.js
+packages/web-tools/src/tools/custom_*/metadata.json
+packages/web-tools/src/tools/custom_*/shared/
+packages/device-tools/src/tools/custom_*/main.js
+packages/device-tools/src/tools/custom_*/metadata.json
+packages/device-tools/src/tools/custom_*/shared/
+
 .gemini/
 gha-creds-*.json
 

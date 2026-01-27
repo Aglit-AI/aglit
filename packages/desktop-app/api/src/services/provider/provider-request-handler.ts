@@ -223,11 +223,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             appName: win.ownerName || appId,
             windowId: win.id,
             windowTitle: win.title,
+            zOrderIndex: win.zOrderIndex,
           });
         }
       }
 
-      return filteredApps;
+      // Sort by z-order (frontmost first) and return top 10 so the agent
+      // knows which windows the user is currently looking at.
+      filteredApps.sort((a, b) => (a.zOrderIndex ?? Infinity) - (b.zOrderIndex ?? Infinity));
+      return filteredApps.slice(0, 10);
     } catch (error) {
       console.warn('⚠️ [ProviderRequestHandler] Failed to get filtered open apps:', error);
       return [];
@@ -708,12 +712,52 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       const reader = queueResponse.body.getReader();
-      // Drain the SSE stream; actual events will be handled by the SSE endpoint.
-      // We just need to consume it so the request completes.
-      // eslint-disable-next-line no-constant-condition
-      while (true) {
-        const { done } = await reader.read();
+      // Drain the SSE stream; stop once the session returns to a waiting state.
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let stopped = false;
+
+      // eslint-disable-next-line no-labels
+      drainLoop: while (true) {
+        const { done, value } = await reader.read();
         if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) {
+            continue;
+          }
+          let event: Record<string, unknown> | null = null;
+          try {
+            event = JSON.parse(line.slice(6)) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+          const type = typeof event?.type === 'string' ? event.type : null;
+          if (type === 'session_stop' || type === 'session_finalized') {
+            stopped = true;
+            // eslint-disable-next-line no-labels
+            break drainLoop;
+          }
+          if (type === 'session_paused') {
+            const reason = typeof event.reason === 'string' ? event.reason : null;
+            if (reason === 'awaiting_user_message') {
+              stopped = true;
+              // eslint-disable-next-line no-labels
+              break drainLoop;
+            }
+          }
+        }
+      }
+
+      if (stopped) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore cancel errors (connection may already be closed).
+        }
       }
 
       await sessionTodoService.markCompleted(agentId, sessionId, claimed.id);
@@ -808,6 +852,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             context: null,
           });
           setSessionHiddenUntilUserMessage(targetSessionId, false);
+          clearFinalizedFlag(targetSessionId);
           return true;
         }
 
@@ -845,6 +890,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             context: null,
           });
           setSessionHiddenUntilUserMessage(targetSessionId, false);
+          clearFinalizedFlag(targetSessionId);
           return true;
         }
 
@@ -1042,6 +1088,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             verboseLog(
               `✅ [ProviderInvocationRouter] Prewarmed session ${sessionId} received message, reconnecting`
             );
+            const resumeResult = resumePausedSession(sessionId);
+            if (resumeResult.resumed) {
+              verboseLog(
+                `✅ [ProviderInvocationRouter] Resumed paused prewarm session ${sessionId} before reconnect`
+              );
+            }
             if (await handleReconnection({ req, res, sessionId, agentId })) {
               return;
             }
@@ -1056,6 +1108,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (trimmedQuery) {
           const resumeResult = resumePausedSession(sessionId, trimmedQuery);
           if (resumeResult.resumed) {
+            try {
+              const sessionPath = storageManager.getFullFilePath(
+                ['agents', agentId, 'sessions', sessionId],
+                { ensureParent: false }
+              );
+              await updateSessionPrewarmState(sessionPath, {
+                hiddenUntilUserMessage: false,
+                awaitingUserMessage: false,
+                context: null,
+              });
+              setSessionHiddenUntilUserMessage(sessionId, false);
+            } catch (error) {
+              console.warn(
+                '⚠️ [ProviderInvocationRouter] Failed to clear prewarm state on resume:',
+                error
+              );
+            }
             if (resumeResult.usedStdin) {
               if (!suppressUserMessageLog) {
                 try {
