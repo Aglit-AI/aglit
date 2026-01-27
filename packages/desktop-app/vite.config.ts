@@ -31,7 +31,7 @@ export default defineConfig(async ({ mode }) => {
 
   // Use bundled env vars for production builds
   const isBundledBuild = mode === 'production';
-  const serverPort = env.SERVER_PORT || '49217';
+  const serverPort = env.SERVER_PORT || '49117';
   const apiBaseUrl = env.VITE_API_BASE_URL || `http://localhost:${serverPort}`;
   const desktopPort = env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
 
