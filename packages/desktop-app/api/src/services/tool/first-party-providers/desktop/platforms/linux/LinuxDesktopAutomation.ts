@@ -66,7 +66,9 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   ): Promise<string | null> {
     const windows = await this.enumerateLinuxWindows(appIdentifier, processName);
     if (typeof windowId === 'number') {
-      const match = windows.find(entry => entry.window.numericId === windowId || entry.window.id === windowId);
+      const match = windows.find(
+        entry => entry.window.numericId === windowId || entry.window.id === windowId
+      );
       if (match) {
         return match.rawId;
       }
@@ -254,7 +256,10 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       await execFileAsync('wmctrl', ['-i', '-r', resolvedId, '-e', geometry], { timeout: 2000 });
       return true;
     } catch (error) {
-      console.warn('⚠️ [LinuxAutomation] wmctrl failed to set window bounds:', (error as Error).message);
+      console.warn(
+        '⚠️ [LinuxAutomation] wmctrl failed to set window bounds:',
+        (error as Error).message
+      );
       return false;
     }
   }
@@ -321,9 +326,7 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       const lines = stdout.split('\n');
       for (const line of lines) {
         if (!line.includes(' connected')) continue;
-        const match = line.match(
-          /^(\S+)\s+connected\s+(primary\s+)?(\d+)x(\d+)\+(-?\d+)\+(-?\d+)/
-        );
+        const match = line.match(/^(\S+)\s+connected\s+(primary\s+)?(\d+)x(\d+)\+(-?\d+)\+(-?\d+)/);
         if (!match) continue;
         const [, name, primaryFlag, widthStr, heightStr, xStr, yStr] = match;
         const width = Number(widthStr);
@@ -377,6 +380,27 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
   getAppIdentifierFromWindow(window: DesktopWindow): string {
     // Linux uses WM_CLASS or process names
     return window.ownerName || window.ownerPath || '';
+  }
+
+  async openUrl(
+    url: string,
+    options?: { browserAppId?: string; background?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { exec } = await import('child_process');
+      const { promisify } = await import('util');
+      const execAsync = promisify(exec);
+
+      if (options?.browserAppId) {
+        const sanitizedBrowser = options.browserAppId.replace(/"/g, '');
+        await execAsync(`"${sanitizedBrowser}" "${url}" &`, { timeout: 10000 });
+      } else {
+        await execAsync(`xdg-open "${url}"`, { timeout: 10000 });
+      }
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error.message || String(error) };
+    }
   }
 
   private normalizeAppName(wmClass: string): string {
@@ -454,7 +478,10 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
 
       return entries;
     } catch (error) {
-      console.warn('⚠️ [LinuxAutomation] Failed to enumerate Linux windows via wmctrl:', (error as Error).message);
+      console.warn(
+        '⚠️ [LinuxAutomation] Failed to enumerate Linux windows via wmctrl:',
+        (error as Error).message
+      );
       return [];
     }
   }

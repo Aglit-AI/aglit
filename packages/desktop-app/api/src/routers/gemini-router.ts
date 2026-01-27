@@ -118,7 +118,8 @@ export function createGeminiRouter(): Router {
       // Get the full path to gemini to ensure it works in new Terminal windows
       let geminiPath = 'gemini';
       try {
-        const { stdout } = await execAsync('which gemini');
+        const whichCmd = process.platform === 'win32' ? 'where gemini' : 'which gemini';
+        const { stdout } = await execAsync(whichCmd);
         geminiPath = stdout.trim();
       } catch (error) {
         console.warn('Could not determine gemini path, using fallback');

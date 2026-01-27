@@ -975,6 +975,36 @@ end tell`;
     }
   }
 
+  async openUrl(
+    url: string,
+    options?: { browserAppId?: string; background?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { execFile } = await import('child_process');
+      const { promisify } = await import('util');
+      const execFileAsync = promisify(execFile);
+
+      const args: string[] = [];
+      if (options?.background) {
+        args.push('-g'); // open in background on macOS
+      }
+      if (options?.browserAppId) {
+        // Treat as bundle ID first (e.g. com.google.Chrome), app name as fallback
+        if (options.browserAppId.includes('.')) {
+          args.push('-b', options.browserAppId);
+        } else {
+          args.push('-a', options.browserAppId);
+        }
+      }
+      args.push(url);
+
+      await execFileAsync('open', args, { timeout: 10000 });
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error.message || String(error) };
+    }
+  }
+
   async listRunningApplications(): Promise<RunningApplicationInfo[]> {
     this.ensureMacPlatform();
     // Note: We don't call prewarm() here because NSWorkspace doesn't require accessibility permissions

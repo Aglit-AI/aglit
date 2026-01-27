@@ -37,6 +37,7 @@ const DEFAULT_LOG_RETENTION_DAYS = 7;
 let proactiveUserActivityListenerRegistered = false;
 let systemSuspendListenerRegistered = false;
 let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
+let prewarmRefreshInterval: NodeJS.Timeout | null = null;
 let proactiveIdleLastValue: number | null = null;
 let proactiveIdleLastSentAt = 0;
 // Get user data path with tilde expansion (env may not be loaded yet)
@@ -2305,6 +2306,7 @@ protectConsoleFromEPIPE();
 let mcpRouter: any = null;
 let expressApp: any = null;
 let httpServer: any = null;
+let electronBridgeServer: any = null;
 let sessionAssetProtocolRegistered = false;
 
 function registerSessionAssetProtocol(storageManager: StorageManager): void {
@@ -3138,6 +3140,10 @@ async function initializeServices() {
           clearInterval(proactiveIdlePollInterval);
           proactiveIdlePollInterval = null;
         }
+        if (prewarmRefreshInterval) {
+          clearInterval(prewarmRefreshInterval);
+          prewarmRefreshInterval = null;
+        }
         console.log('🛑 [App] Shutting down services...');
         taskScheduler.stop();
         try {
@@ -3903,6 +3909,33 @@ async function initializeServices() {
             // STT warmup is handled by the API server startup to avoid duplicate prewarm calls.
           } catch (wsError) {
             console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);
+          }
+
+          // Prewarm sessions so smart summons can grab a ready, pending session.
+          try {
+            const {
+              prewarmAgentSessions,
+            } = require('../api/src/services/chat/prewarm-session-service');
+            prewarmAgentSessions({
+              agentManagementService,
+              storageManager,
+            }).catch((error: any) => {
+              console.warn('⚠️ [Main] Prewarm sessions failed:', error);
+            });
+
+            if (!prewarmRefreshInterval) {
+              const PREWARM_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+              prewarmRefreshInterval = setInterval(() => {
+                prewarmAgentSessions({
+                  agentManagementService,
+                  storageManager,
+                }).catch((error: any) => {
+                  console.warn('⚠️ [Main] Prewarm refresh failed:', error);
+                });
+              }, PREWARM_REFRESH_INTERVAL_MS);
+            }
+          } catch (prewarmError) {
+            console.warn('⚠️ [Main] Failed to start prewarm sessions:', prewarmError);
           }
 
           // Production startup validation
@@ -4806,6 +4839,23 @@ async function primeGeminiModel(_serverPort: number): Promise<void> {
   }
 }
 
+function getWindowsIconPath(): string | undefined {
+  if (process.platform !== 'win32') return undefined;
+  // In packaged builds, extraResources puts assets under process.resourcesPath/assets/
+  // In dev, the ico is at <repo>/assets/icons/icon.ico
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'assets', 'icons', 'icon.ico') : '',
+    path.join(__dirname, '..', '..', '..', '..', 'assets', 'icons', 'icon.ico'),
+    path.join(__dirname, '..', '..', '..', 'assets', 'icons', 'icon.ico'),
+    path.join(__dirname, '..', '..', 'assets', 'icons', 'icon.ico'),
+    path.join(__dirname, '..', 'assets', 'icons', 'icon.ico'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, 'preload.js');
@@ -4815,8 +4865,22 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     height: 900,
     backgroundColor: '#f1f5f9',
     title: 'Aglit AI',
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 4, y: 4 } as any,
+    // On Windows, use hidden title bar with native overlay controls for a modern look.
+    // On macOS, use hiddenInset with traffic light positioning.
+    ...(process.platform === 'win32'
+      ? {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: {
+            color: '#f1f5f9',
+            symbolColor: '#1e293b',
+            height: 36,
+          },
+          icon: getWindowsIconPath(),
+        }
+      : {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 4, y: 4 } as any,
+        }),
     resizable: true,
     minimizable: true,
     maximizable: true,
@@ -5343,6 +5407,19 @@ if (isElectronContext) {
       // Create window AFTER Express server is ready
       if (!isMCPOnly) {
         await createWindow({ mode: 'local' });
+        try {
+          const { startElectronBridgeServer } = require('./electron-bridge-server');
+          electronBridgeServer = await startElectronBridgeServer({
+            host: '127.0.0.1',
+            mainWindow,
+            autoUpdaterService,
+          });
+          console.log(
+            `✅ Electron bridge server running on port ${electronBridgeServer?.port ?? 'unknown'}`
+          );
+        } catch (bridgeError) {
+          console.warn('⚠️ [Bridge] Failed to start Electron bridge server:', bridgeError);
+        }
       } else {
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }

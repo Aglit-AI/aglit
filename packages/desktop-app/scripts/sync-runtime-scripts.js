@@ -21,6 +21,10 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'whisper_server.py'),
   },
   {
+    source: path.join(packageDir, 'api', 'scripts', 'audio_preprocessing.py'),
+    target: path.join(runtimeScriptsDir, 'audio_preprocessing.py'),
+  },
+  {
     source: path.join(packageDir, 'api', 'scripts', 'whisper_transcribe.py'),
     target: path.join(runtimeScriptsDir, 'whisper_transcribe.py'),
   },

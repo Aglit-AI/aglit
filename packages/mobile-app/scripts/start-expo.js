@@ -6,6 +6,8 @@
  * - Unsets EXPO_IOS_DEVICE unless explicitly provided so Xcode chooses the active booted sim.
  * - Loads environment from .env.development (default) or .env.production (with --prod flag)
  * - Automatically builds iOS dev client if not installed on simulator
+ * - Pass --android to target Android emulator instead of iOS simulator
+ * - Pass --no-metro to boot emulator and build only (skip starting Metro bundler)
  */
 
 const { spawn, execSync } = require('node:child_process');
@@ -13,6 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const crypto = require('node:crypto');
+const { ensureJavaHome } = require('./resolve-java');
 
 const projectRoot = path.resolve(__dirname, '..');
 const expoDir = path.join(projectRoot, '.expo');
@@ -21,14 +24,16 @@ const virtualEntry = path.join(expoDir, '.virtual-metro-entry');
 const virtualEntryJs = `${virtualEntry}.js`;
 const nativeDepsHashFile = path.join(expoDir, '.native-deps-hash');
 
-// Read bundle ID from app.json
+// Read bundle ID / package name from app.json
 const appJsonPath = path.join(projectRoot, 'app.json');
-let bundleId = 'ai.aglit.mobile'; // default
+let bundleId = 'ai.aglit.mobile'; // iOS bundle identifier
+let androidPackage = 'ai.aglit.mobile'; // Android package name
 try {
   const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
   bundleId = appJson.expo?.ios?.bundleIdentifier || bundleId;
+  androidPackage = appJson.expo?.android?.package || androidPackage;
 } catch {
-  // Use default
+  // Use defaults
 }
 
 /**
@@ -44,6 +49,9 @@ function computeNativeDepsHash() {
     // iOS-specific files that affect native builds
     path.join(projectRoot, 'ios/AglitAI/AglitAI.entitlements'),
     path.join(projectRoot, 'ios/AglitAI/Info.plist'),
+    // Android-specific files that affect native builds
+    path.join(projectRoot, 'android/app/build.gradle'),
+    path.join(projectRoot, 'android/gradle.properties'),
   ];
 
   const hash = crypto.createHash('sha256');
@@ -242,6 +250,178 @@ function buildIosDev(simulatorName, reason = 'not found') {
   }
 }
 
+// ─── Android emulator helpers ───
+
+/**
+ * Resolve ANDROID_HOME from env, falling back to common locations.
+ */
+function resolveAndroidHome() {
+  if (process.env.ANDROID_HOME) return process.env.ANDROID_HOME;
+  if (process.env.ANDROID_SDK_ROOT) return process.env.ANDROID_SDK_ROOT;
+  const defaultPath = path.join(require('node:os').homedir(), 'Library/Android/sdk');
+  if (fs.existsSync(defaultPath)) return defaultPath;
+  return null;
+}
+
+/**
+ * Get the first running Android emulator device ID via adb.
+ * Returns { id, name } or null.
+ */
+function getRunningAndroidEmulator() {
+  try {
+    const output = execSync('adb devices', { encoding: 'utf8' });
+    for (const line of output.split('\n')) {
+      const match = line.match(/^(emulator-\d+)\s+device$/);
+      if (match) {
+        // Try to get a friendly name
+        let name = match[1];
+        try {
+          name =
+            execSync(`adb -s ${match[1]} emu avd name`, {
+              encoding: 'utf8',
+              timeout: 3000,
+            })
+              .split('\n')[0]
+              .trim() || name;
+        } catch {
+          // Use raw device id
+        }
+        return { id: match[1], name };
+      }
+    }
+  } catch {
+    // adb not available
+  }
+  return null;
+}
+
+/**
+ * Boot the first available Android emulator AVD if none is running.
+ */
+function bootAndroidEmulatorIfNeeded() {
+  const running = getRunningAndroidEmulator();
+  if (running) return running;
+
+  const androidHome = resolveAndroidHome();
+  if (!androidHome) {
+    console.error('[mobile-app] ANDROID_HOME not set and SDK not found at default location.');
+    console.error('[mobile-app] Install Android SDK or set ANDROID_HOME.');
+    return null;
+  }
+
+  const emulatorBin = path.join(androidHome, 'emulator', 'emulator');
+  if (!fs.existsSync(emulatorBin)) {
+    console.error(`[mobile-app] emulator binary not found at ${emulatorBin}`);
+    return null;
+  }
+
+  // List available AVDs
+  let avds = [];
+  try {
+    const output = execSync(`"${emulatorBin}" -list-avds`, { encoding: 'utf8' });
+    avds = output
+      .split('\n')
+      .map(l => l.trim())
+      .filter(Boolean);
+  } catch {
+    // No AVDs
+  }
+
+  if (avds.length === 0) {
+    console.error(
+      '[mobile-app] No Android AVDs found. Create one with Android Studio or avdmanager.'
+    );
+    return null;
+  }
+
+  const avdName = avds[0];
+  console.log(`[mobile-app] No Android emulator running, booting AVD: ${avdName}`);
+
+  // Start emulator in background (detached)
+  const child = spawn(emulatorBin, ['-avd', avdName, '-no-snapshot-load'], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+
+  // Wait for emulator to come online (up to 60s)
+  console.log('[mobile-app] Waiting for emulator to boot...');
+  const deadline = Date.now() + 60000;
+  while (Date.now() < deadline) {
+    try {
+      execSync('sleep 2');
+      const result = execSync('adb devices', { encoding: 'utf8' });
+      const match = result.match(/^(emulator-\d+)\s+device$/m);
+      if (match) {
+        console.log(`[mobile-app] Emulator booted: ${avdName} (${match[1]})`);
+        return { id: match[1], name: avdName };
+      }
+    } catch {
+      // Keep waiting
+    }
+  }
+
+  console.error('[mobile-app] Timed out waiting for Android emulator to boot.');
+  return null;
+}
+
+/**
+ * Check if the dev build is installed on an Android device/emulator.
+ */
+function isAndroidDevBuildInstalled(deviceId) {
+  try {
+    const output = execSync(`adb -s "${deviceId}" shell pm list packages "${androidPackage}"`, {
+      encoding: 'utf8',
+    });
+    return output.includes(`package:${androidPackage}`);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Build and install the Android development build.
+ */
+function buildAndroidDev(reason = 'not found') {
+  console.log(`[mobile-app] Android development build ${reason}, building Android app...`);
+  console.log('[mobile-app] This may take several minutes for the first build.\n');
+
+  try {
+    execSync('npx expo run:android', {
+      cwd: projectRoot,
+      stdio: 'inherit',
+      env: { ...process.env, ANDROID_HOME: resolveAndroidHome() || process.env.ANDROID_HOME },
+    });
+    saveNativeDepsHash();
+    return true;
+  } catch (err) {
+    // Build can fail during launch even if APK was installed
+    const emulator = getRunningAndroidEmulator();
+    if (emulator && isAndroidDevBuildInstalled(emulator.id)) {
+      console.warn('[mobile-app] Build succeeded but app launch may have failed.');
+      console.log('[mobile-app] App is installed and will connect to Metro when launched.');
+
+      try {
+        console.log(`[mobile-app] Manually launching ${androidPackage}...`);
+        execSync(
+          `adb -s "${emulator.id}" shell monkey -p "${androidPackage}" -c android.intent.category.LAUNCHER 1`,
+          { stdio: 'inherit' }
+        );
+        console.log('[mobile-app] App launched successfully.');
+      } catch {
+        console.warn('[mobile-app] Manual launch failed, but app is installed.');
+        console.log('[mobile-app] You can open the app manually from the emulator.');
+      }
+
+      saveNativeDepsHash();
+      return true;
+    }
+
+    console.error('[mobile-app] Failed to build Android app:', err.message);
+    return false;
+  }
+}
+
 /**
  * Map short env var names to EXPO_PUBLIC_ prefixed versions
  * Expo requires the EXPO_PUBLIC_ prefix to expose vars to the app
@@ -317,6 +497,8 @@ const rawArgs = process.argv.slice(2);
 const filteredArgs = [];
 let useDevClient = true;
 let useProdEnv = false;
+let targetAndroid = false;
+let noMetro = false;
 
 for (const arg of rawArgs) {
   if (arg === '--expo-go' || arg === '--use-expo-go') {
@@ -329,6 +511,14 @@ for (const arg of rawArgs) {
   }
   if (arg === '--prod' || arg === '--production') {
     useProdEnv = true;
+    continue;
+  }
+  if (arg === '--android') {
+    targetAndroid = true;
+    continue;
+  }
+  if (arg === '--no-metro') {
+    noMetro = true;
     continue;
   }
   filteredArgs.push(arg);
@@ -353,15 +543,56 @@ if (useDevClient) {
   filteredArgs.push('--dev-client');
 }
 
-// Check if iOS dev build is installed (only for dev-client mode on macOS)
-if (useDevClient && process.platform === 'darwin') {
-  // Boot simulator if needed
+// Check and build dev client for the target platform (dev-client mode only)
+if (useDevClient && targetAndroid) {
+  // ── Android emulator flow ──
+  console.log('[mobile-app] Targeting Android emulator...');
+
+  // Ensure the correct JDK is selected (reads .java-version lock file)
+  ensureJavaHome();
+
+  // Ensure ANDROID_HOME is in the process env for Gradle/adb
+  const androidHome = resolveAndroidHome();
+  if (androidHome) {
+    process.env.ANDROID_HOME = androidHome;
+    process.env.ANDROID_SDK_ROOT = androidHome;
+  }
+
+  const emulator = bootAndroidEmulatorIfNeeded();
+  if (emulator) {
+    console.log(`[mobile-app] Using emulator: ${emulator.name} (${emulator.id})`);
+
+    const isInstalled = isAndroidDevBuildInstalled(emulator.id);
+    const nativeDepsChanged = hasNativeDepsChanged();
+
+    if (!isInstalled) {
+      console.log(`[mobile-app] App "${androidPackage}" not found on emulator.`);
+      const built = buildAndroidDev('not found');
+      if (!built) {
+        console.error('[mobile-app] Failed to build Android app. Exiting.');
+        process.exit(1);
+      }
+      console.log('\n[mobile-app] Build complete! Starting Metro bundler...\n');
+    } else if (nativeDepsChanged) {
+      console.log('[mobile-app] Native dependencies changed since last build.');
+      console.log('[mobile-app] Detected changes in package.json, app.json, or lockfile.');
+      const built = buildAndroidDev('outdated (native deps changed)');
+      if (!built) {
+        console.error('[mobile-app] Failed to rebuild Android app. Exiting.');
+        process.exit(1);
+      }
+      console.log('\n[mobile-app] Rebuild complete! Starting Metro bundler...\n');
+    } else {
+      console.log('[mobile-app] Dev build found on emulator (native deps unchanged).');
+    }
+  }
+} else if (useDevClient && process.platform === 'darwin') {
+  // ── iOS simulator flow (default on macOS) ──
   const simulator = bootSimulatorIfNeeded();
 
   if (simulator) {
     console.log(`[mobile-app] Using simulator: ${simulator.name} (${simulator.udid})`);
 
-    // Check if dev build is installed
     const isInstalled = isDevBuildInstalled(simulator.udid);
     const nativeDepsChanged = hasNativeDepsChanged();
 
@@ -374,8 +605,8 @@ if (useDevClient && process.platform === 'darwin') {
       }
       console.log('\n[mobile-app] Build complete! Starting Metro bundler...\n');
     } else if (nativeDepsChanged) {
-      console.log(`[mobile-app] Native dependencies changed since last build.`);
-      console.log(`[mobile-app] Detected changes in package.json, app.json, or lockfile.`);
+      console.log('[mobile-app] Native dependencies changed since last build.');
+      console.log('[mobile-app] Detected changes in package.json, app.json, or lockfile.');
       const built = buildIosDev(simulator.name, 'outdated (native deps changed)');
       if (!built) {
         console.error('[mobile-app] Failed to rebuild iOS app. Exiting.');
@@ -383,17 +614,37 @@ if (useDevClient && process.platform === 'darwin') {
       }
       console.log('\n[mobile-app] Rebuild complete! Starting Metro bundler...\n');
     } else {
-      console.log(`[mobile-app] Dev build found on simulator (native deps unchanged).`);
+      console.log('[mobile-app] Dev build found on simulator (native deps unchanged).');
     }
   }
 }
 
+// --no-metro: exit after emulator/simulator boot + build (used by tmux to avoid
+// starting a second Metro instance when the iOS pane already runs one).
+if (noMetro) {
+  console.log('[mobile-app] --no-metro: emulator setup complete, skipping Metro.');
+  console.log('[mobile-app] Metro is expected to run in the iOS pane.');
+  process.exit(0);
+}
+
 const expoArgs = ['expo', 'start', ...filteredArgs];
+
+// Tell Expo which platform to auto-open
+if (targetAndroid) {
+  expoArgs.push('--android');
+}
 
 const env = { ...process.env };
 env.EXPO_USE_DEV_CLIENT = useDevClient ? '1' : '0';
 
-if (useDevClient) {
+if (targetAndroid) {
+  // Ensure ANDROID_HOME is propagated to Metro/Expo
+  const androidHome = resolveAndroidHome();
+  if (androidHome) {
+    env.ANDROID_HOME = androidHome;
+    env.ANDROID_SDK_ROOT = androidHome;
+  }
+} else if (useDevClient) {
   // Let Expo pick the currently booted simulator automatically.
   delete env.EXPO_IOS_DEVICE;
 } else if (env.EXPO_IOS_DEVICE && env.EXPO_IOS_DEVICE.trim() === '') {

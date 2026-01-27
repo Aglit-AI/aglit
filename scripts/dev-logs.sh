@@ -33,12 +33,13 @@ while [[ $# -gt 0 ]]; do
       # Capture current tmux pane contents (live snapshot)
       echo "=== LIVE TMUX SNAPSHOT ==="
       echo ""
-      for pane in 0 1 2 3; do
+      for pane in 0 1 2 3 4; do
         case $pane in
           0) name="DESKTOP" ;;
           1) name="PUBLIC-API" ;;
           2) name="WEB" ;;
-          3) name="MOBILE" ;;
+          3) name="MOBILE (iOS)" ;;
+          4) name="MOBILE (Android)" ;;
         esac
         echo "### $name (pane $pane) ###"
         tmux capture-pane -t "aglit-dev:0.$pane" -p -S -100 2>/dev/null || echo "(pane not available)"
@@ -52,7 +53,7 @@ while [[ $# -gt 0 ]]; do
       echo "Options:"
       echo "  --tail, -n N     Show last N lines per log (default: 200)"
       echo "  --errors, -e     Show only error lines"
-      echo "  --pane, -p NAME  Show only specific pane (desktop|api|web|mobile)"
+      echo "  --pane, -p NAME  Show only specific pane (desktop|api|web|mobile|android)"
       echo "  --snapshot, -s   Live snapshot of current tmux panes"
       echo "  --help, -h       Show this help"
       exit 0
@@ -104,5 +105,6 @@ print_log "KOKORO-TTS-HELPER" "$LOG_DIR/kokoro-tts-helper.log"
 print_log "PUBLIC-API" "$LOG_DIR/dev-public-api.log"
 print_log "WEB" "$LOG_DIR/dev-web.log"
 print_log "MOBILE" "$LOG_DIR/dev-mobile.log"
+print_log "MOBILE-ANDROID" "$LOG_DIR/dev-mobile-android.log"
 print_log "SDK" "$LOG_DIR/dev-sdk.log"
 print_log "PUBLISHED-AGENTS" "$LOG_DIR/dev-published-agents.log"

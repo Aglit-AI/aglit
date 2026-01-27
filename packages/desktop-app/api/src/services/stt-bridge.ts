@@ -1716,7 +1716,7 @@ let preprocessingDepsPromise: Promise<void> | null = null;
 
 /**
  * Check if audio preprocessing dependencies are available.
- * Returns true if noisereduce can be imported.
+ * Returns true if onnxruntime (for Silero VAD) can be imported.
  */
 async function isPreprocessingAvailable(): Promise<boolean> {
   if (!fs.existsSync(getVenvPython())) {
@@ -1724,7 +1724,7 @@ async function isPreprocessingAvailable(): Promise<boolean> {
   }
 
   return new Promise(resolve => {
-    const proc = spawn(getVenvPython(), ['-c', 'import noisereduce; print("ok")'], {
+    const proc = spawn(getVenvPython(), ['-c', 'import onnxruntime; print("ok")'], {
       timeout: 5000,
       env: getPythonEnv(),
     });
@@ -1744,8 +1744,8 @@ async function isPreprocessingAvailable(): Promise<boolean> {
 }
 
 /**
- * Install audio preprocessing dependencies (scipy, noisereduce) in background.
- * These improve STT quality with high-pass filtering and spectral denoising.
+ * Install audio preprocessing dependencies (scipy, onnxruntime) in background.
+ * These improve STT quality with high-pass filtering and Silero VAD.
  * Safe to call multiple times - will only install once.
  */
 export async function ensurePreprocessingDeps(): Promise<void> {
@@ -1767,10 +1767,9 @@ export async function ensurePreprocessingDeps(): Promise<void> {
   }
 
   preprocessingDepsPromise = (async () => {
-    sttLog('📥 [STTBridge] Installing audio preprocessing deps (scipy, noisereduce)...');
+    sttLog('📥 [STTBridge] Installing audio preprocessing deps (scipy, onnxruntime)...');
 
-    const packages =
-      STT_BACKEND === 'whisper' ? ['scipy', 'noisereduce', 'librosa'] : ['scipy', 'noisereduce'];
+    const packages = ['scipy', 'onnxruntime'];
 
     return new Promise<void>((resolve, reject) => {
       const proc = spawn(

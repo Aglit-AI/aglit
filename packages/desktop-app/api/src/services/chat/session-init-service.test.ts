@@ -11,19 +11,9 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { initializeAgentSession } from './session-init-service';
-import { getActiveProviderInvocations } from './chat-orchestrator-service';
-
 jest.mock('./prewarm-session-service', () => ({
   ensurePrewarmPoolForAgent: jest.fn().mockResolvedValue(undefined),
 }));
-
-jest.mock('./chat-orchestrator-service', () => ({
-  getActiveProviderInvocations: jest.fn(() => []),
-}));
-
-const getActiveProviderInvocationsMock = getActiveProviderInvocations as jest.MockedFunction<
-  typeof getActiveProviderInvocations
->;
 
 type StorageManagerStub = {
   getFullFilePath: (
@@ -82,8 +72,6 @@ describe('initializeAgentSession', () => {
 
   beforeEach(async () => {
     root = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'aglit-session-init-'));
-    getActiveProviderInvocationsMock.mockReset();
-    getActiveProviderInvocationsMock.mockReturnValue([]);
   });
 
   afterEach(async () => {
@@ -130,7 +118,7 @@ describe('initializeAgentSession', () => {
     expect(result.body.agentVersion).toBe(12);
   });
 
-  it('waits for an in-flight prewarm to finalize when it becomes ready', async () => {
+  it('ignores an in-flight prewarm without a waiter', async () => {
     const agentId = 'agent-prewarm-inflight';
     const prewarmSessionId = 'prewarm-session-inflight';
     const now = new Date().toISOString();
@@ -143,48 +131,64 @@ describe('initializeAgentSession', () => {
       providerSettings: { chatProvider: 'gemini', chatModel: 'gemini-1.5-pro' },
     });
 
-    const pendingUserMessageService = {
-      hasWaiter: jest.fn().mockReturnValue(false),
-    };
-
-    getActiveProviderInvocationsMock.mockReturnValue([{ sessionId: prewarmSessionId } as any]);
-
     const deps = {
       agentManagementService: {
         getAgent: jest.fn().mockResolvedValue({
           id: agentId,
           providerSettings: { chatProvider: 'claude', chatModel: 'claude-3-sonnet' },
+          toolIds: ['p1_system'],
         }),
       },
       storageManager: createStorageManager(root),
       warmSessionManager: { reserveWarmSession: jest.fn().mockResolvedValue(null) },
       systemSettingsService: { getSettings: jest.fn().mockResolvedValue(null) },
-      pendingUserMessageService,
+      pendingUserMessageService: {
+        hasWaiter: jest.fn().mockReturnValue(false),
+      },
     };
 
-    const finalizePrewarm = async () => {
-      await new Promise(resolve => setTimeout(resolve, 300));
-      pendingUserMessageService.hasWaiter.mockImplementation(
-        (id: string) => id === prewarmSessionId
-      );
-      await writeSessionConfig(root, agentId, prewarmSessionId, {
-        hiddenUntilUserMessage: true,
-        awaitingUserMessage: true,
-        createdAt: now,
-        updatedAt: new Date().toISOString(),
-        providerSettings: { chatProvider: 'gemini', chatModel: 'gemini-1.5-pro' },
-      });
-    };
-
-    const [result] = await Promise.all([
-      initializeAgentSession({ agentId }, deps),
-      finalizePrewarm(),
-    ]);
+    const result = await initializeAgentSession({ agentId }, deps);
 
     expect(result.status).toBe(200);
-    expect(result.body.sessionId).toBe(prewarmSessionId);
-    expect(result.body.provider).toBe('gemini');
-    expect(result.body.model).toBe('gemini-1.5-pro');
+    expect(result.body.sessionId).not.toBe(prewarmSessionId);
+    expect(result.body.prewarmed).toBeUndefined();
+  });
+
+  it('ignores a stale prewarm when no waiter or active invocation exists', async () => {
+    const agentId = 'agent-prewarm-stale';
+    const prewarmSessionId = 'prewarm-session-stale';
+    const now = new Date().toISOString();
+
+    await writeSessionConfig(root, agentId, prewarmSessionId, {
+      hiddenUntilUserMessage: true,
+      awaitingUserMessage: true,
+      createdAt: now,
+      updatedAt: now,
+      providerSettings: { chatProvider: 'codex', chatModel: 'gpt-4o-mini' },
+      providerSource: 'agent',
+    });
+
+    const deps = {
+      agentManagementService: {
+        getAgent: jest.fn().mockResolvedValue({
+          id: agentId,
+          providerSettings: { chatProvider: 'codex', chatModel: 'gpt-4o-mini' },
+        }),
+      },
+      storageManager: createStorageManager(root),
+      warmSessionManager: { reserveWarmSession: jest.fn().mockResolvedValue(null) },
+      systemSettingsService: { getSettings: jest.fn().mockResolvedValue(null) },
+      pendingUserMessageService: { hasWaiter: jest.fn().mockReturnValue(false) },
+    };
+
+    const result = await initializeAgentSession({ agentId }, deps);
+
+    expect(result.status).toBe(200);
+    expect(result.body.sessionId).not.toBe(prewarmSessionId);
+    expect(result.body.prewarmed).toBeUndefined();
+
+    const sessionConfig = await readSessionConfig(root, agentId, prewarmSessionId);
+    expect(sessionConfig.prewarmClaimedAt).toBeUndefined();
   });
 
   it('creates a new session when no usable prewarm is available', async () => {

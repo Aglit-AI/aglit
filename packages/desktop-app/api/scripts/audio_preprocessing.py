@@ -4,20 +4,24 @@ Audio preprocessing for STT (Speech-to-Text).
 
 Applies signal processing to improve transcription quality:
 1. High-pass filter (removes rumble from fans, HVAC, etc.)
-2. Spectral denoising (removes background noise)
-3. Pre-emphasis (reduces reverb, improves clarity)
+2. Pre-emphasis (reduces reverb, improves clarity)
+3. Silero VAD filtering (strips non-speech segments)
 
-These techniques are safe for Whisper STT.
-and provide significant quality improvements for small/fast models.
+Note: Spectral denoising via noisereduce is DISABLED by default.
+The DENOASR paper (Neuraz et al.) showed spectral gating increases
+Whisper WER from 9.58% to 14.20%. The high-pass filter and pre-emphasis
+are safe and beneficial for Whisper.
 """
 
+import os
 import sys
 import numpy as np
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 # Track available preprocessing features
 SCIPY_AVAILABLE = False
 NOISEREDUCE_AVAILABLE = False
+SILERO_VAD_AVAILABLE = False
 
 try:
     import scipy.signal
@@ -28,6 +32,12 @@ except ImportError:
 try:
     import noisereduce as nr
     NOISEREDUCE_AVAILABLE = True
+except ImportError:
+    pass
+
+try:
+    import onnxruntime
+    SILERO_VAD_AVAILABLE = True
 except ImportError:
     pass
 
@@ -160,12 +170,181 @@ def pre_emphasis(
         return audio
 
 
+# Silero VAD model cache (loaded once, reused across calls)
+_silero_vad_session: Optional[Any] = None
+_silero_vad_state: Optional[np.ndarray] = None
+_silero_vad_sr: Optional[np.ndarray] = None
+
+
+def _get_silero_vad_model_path() -> Optional[str]:
+    """Find the Silero VAD ONNX model, downloading if needed."""
+    # Check common cache locations
+    cache_dirs = [
+        os.path.join(os.path.expanduser("~"), ".cache", "silero-vad"),
+        os.path.join(os.path.dirname(__file__), ".silero-vad"),
+    ]
+
+    model_filename = "silero_vad.onnx"
+
+    for cache_dir in cache_dirs:
+        model_path = os.path.join(cache_dir, model_filename)
+        if os.path.exists(model_path):
+            return model_path
+
+    # Download from GitHub release
+    try:
+        import urllib.request
+        download_url = "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx"
+        dest_dir = cache_dirs[0]
+        os.makedirs(dest_dir, exist_ok=True)
+        dest_path = os.path.join(dest_dir, model_filename)
+        log(f"Downloading Silero VAD model to {dest_path}...")
+        urllib.request.urlretrieve(download_url, dest_path)
+        log("Silero VAD model downloaded successfully")
+        return dest_path
+    except Exception as e:
+        log(f"Failed to download Silero VAD model: {e}")
+        return None
+
+
+def _ensure_silero_vad():
+    """Load the Silero VAD ONNX model (cached after first call)."""
+    global _silero_vad_session, _silero_vad_state, _silero_vad_sr
+
+    if _silero_vad_session is not None:
+        return _silero_vad_session, _silero_vad_state, _silero_vad_sr
+
+    model_path = _get_silero_vad_model_path()
+    if model_path is None:
+        return None, None, None
+
+    try:
+        opts = onnxruntime.SessionOptions()
+        opts.inter_op_num_threads = 1
+        opts.intra_op_num_threads = 1
+        session = onnxruntime.InferenceSession(model_path, sess_options=opts)
+        # Initialize hidden state (2, 1, 64) for LSTM and sample rate tensor
+        state = np.zeros((2, 1, 64), dtype=np.float32)
+        sr_tensor = np.array([16000], dtype=np.int64)
+        _silero_vad_session = session
+        _silero_vad_state = state
+        _silero_vad_sr = sr_tensor
+        log("Silero VAD model loaded (ONNX)")
+        return session, state, sr_tensor
+    except Exception as e:
+        log(f"Failed to load Silero VAD model: {e}")
+        return None, None, None
+
+
+def silero_vad_filter(
+    audio: np.ndarray,
+    sr: int = 16000,
+    threshold: float = 0.5,
+    min_speech_duration_ms: int = 250,
+    window_size_ms: int = 32,
+    padding_ms: int = 30,
+) -> np.ndarray:
+    """
+    Filter audio using Silero VAD to keep only speech segments.
+
+    Uses the Silero VAD ONNX model to detect speech regions and strips
+    non-speech segments. This is more accurate than energy-based VAD
+    and catches noise that RMS-based detection misses.
+
+    Args:
+        audio: Audio samples as float32 numpy array (mono, 16kHz)
+        sr: Sample rate in Hz (must be 16000 for Silero VAD)
+        threshold: Speech probability threshold (0-1, default 0.5)
+        min_speech_duration_ms: Minimum speech segment duration in ms
+        window_size_ms: VAD window size in ms (must be 32, 64, or 96)
+        padding_ms: Padding around speech segments in ms
+
+    Returns:
+        Audio with only speech segments (concatenated), or original if VAD unavailable
+    """
+    if not SILERO_VAD_AVAILABLE:
+        return audio
+
+    if len(audio) < sr * 0.1:  # Too short (< 0.1s)
+        return audio
+
+    try:
+        session, state, sr_tensor = _ensure_silero_vad()
+        if session is None:
+            return audio
+
+        # Reset state for each new audio clip
+        state = np.zeros((2, 1, 64), dtype=np.float32)
+
+        window_size = int(sr * window_size_ms / 1000)
+        num_windows = len(audio) // window_size
+
+        if num_windows == 0:
+            return audio
+
+        # Run VAD on each window
+        speech_probs = []
+        for i in range(num_windows):
+            chunk = audio[i * window_size: (i + 1) * window_size]
+            chunk_input = chunk.reshape(1, -1).astype(np.float32)
+
+            ort_inputs = {
+                'input': chunk_input,
+                'state': state,
+                'sr': sr_tensor,
+            }
+            ort_outputs = session.run(None, ort_inputs)
+            prob = ort_outputs[0].item()
+            state = ort_outputs[1]
+            speech_probs.append(prob)
+
+        # Find speech segments
+        padding_windows = max(1, int(padding_ms / window_size_ms))
+        min_speech_windows = max(1, int(min_speech_duration_ms / window_size_ms))
+
+        is_speech = [p >= threshold for p in speech_probs]
+
+        # Merge nearby speech segments and apply minimum duration
+        speech_segments = []
+        seg_start = None
+        for i, s in enumerate(is_speech):
+            if s and seg_start is None:
+                seg_start = i
+            elif not s and seg_start is not None:
+                if (i - seg_start) >= min_speech_windows:
+                    speech_segments.append((seg_start, i))
+                seg_start = None
+        if seg_start is not None and (num_windows - seg_start) >= min_speech_windows:
+            speech_segments.append((seg_start, num_windows))
+
+        if not speech_segments:
+            # No speech detected - return empty-ish audio to avoid hallucination
+            return np.zeros(int(sr * 0.01), dtype=np.float32)
+
+        # Add padding and extract speech audio
+        speech_audio_parts = []
+        for start_win, end_win in speech_segments:
+            start_sample = max(0, (start_win - padding_windows) * window_size)
+            end_sample = min(len(audio), (end_win + padding_windows) * window_size)
+            speech_audio_parts.append(audio[start_sample:end_sample])
+
+        if not speech_audio_parts:
+            return audio
+
+        return np.concatenate(speech_audio_parts).astype(np.float32)
+
+    except Exception as e:
+        log(f"Silero VAD filter failed: {e}")
+        return audio
+
+
 def preprocess_audio(
     audio: np.ndarray,
     sr: int = 16000,
     enable_highpass: bool = True,
-    enable_denoise: bool = True,
+    enable_denoise: bool = False,  # Disabled: DENOASR paper showed spectral gating increases Whisper WER
     enable_preemphasis: bool = True,
+    enable_silero_vad: bool = True,
     highpass_cutoff: int = 80,
     denoise_strength: float = 0.75,
     preemphasis_coef: float = 0.97,
@@ -176,8 +355,9 @@ def preprocess_audio(
 
     Applies (in order):
     1. High-pass filter (remove rumble)
-    2. Spectral denoising (remove background noise)
+    2. Spectral denoising (remove background noise) - DISABLED by default
     3. Pre-emphasis (reduce reverb, boost clarity)
+    4. Silero VAD filtering (strip non-speech segments)
 
     All steps are optional and gracefully degrade if dependencies are missing.
 
@@ -185,8 +365,9 @@ def preprocess_audio(
         audio: Audio samples as float32 numpy array (mono, any sample rate)
         sr: Sample rate in Hz (default 16000)
         enable_highpass: Apply high-pass filter (default True)
-        enable_denoise: Apply spectral denoising (default True)
+        enable_denoise: Apply spectral denoising (default False, harms Whisper accuracy)
         enable_preemphasis: Apply pre-emphasis (default True)
+        enable_silero_vad: Apply Silero VAD to strip non-speech (default True)
         highpass_cutoff: High-pass cutoff frequency in Hz (default 80)
         denoise_strength: Noise reduction strength 0-1 (default 0.75)
         preemphasis_coef: Pre-emphasis coefficient (default 0.97)
@@ -222,6 +403,13 @@ def preprocess_audio(
         if verbose:
             log(f"Applied pre-emphasis (coef={preemphasis_coef})")
 
+    # 4. Silero VAD - strip non-speech segments
+    if enable_silero_vad and SILERO_VAD_AVAILABLE:
+        pre_vad_len = len(audio)
+        audio = silero_vad_filter(audio, sr)
+        if verbose:
+            log(f"Applied Silero VAD filter ({pre_vad_len} -> {len(audio)} samples)")
+
     # Normalize to maintain similar loudness
     processed_rms = np.sqrt(np.mean(audio ** 2))
     if processed_rms > 1e-6 and original_rms > 1e-6:
@@ -245,7 +433,9 @@ def get_preprocessing_status() -> dict:
         "noisereduce_available": NOISEREDUCE_AVAILABLE,
         "highpass_available": SCIPY_AVAILABLE,
         "denoise_available": NOISEREDUCE_AVAILABLE,
+        "denoise_enabled": False,  # Disabled by default (DENOASR paper)
         "preemphasis_available": True,  # Pure numpy, always available
+        "silero_vad_available": SILERO_VAD_AVAILABLE,
     }
 
 

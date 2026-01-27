@@ -399,7 +399,7 @@
       ]
     },
     "win": {
-      "icon": "../../assets/icons/icon-256x256.png",
+      "icon": "../../assets/icons/icon.ico",
       "target": [
         {
           "target": "nsis",

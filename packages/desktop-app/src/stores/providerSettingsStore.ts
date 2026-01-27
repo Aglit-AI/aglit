@@ -58,6 +58,9 @@ interface ProviderSettingsState {
   // Biometric authentication for tool approvals (default: true)
   biometricToolApprovalEnabled: boolean;
 
+  // Speak reasoning aloud via TTS (default: false)
+  speakReasoningEnabled: boolean;
+
   // Preferred UI mode (text or voice) - persisted preference
   preferredUIMode: 'text' | 'voice';
 
@@ -97,6 +100,8 @@ interface ProviderSettingsState {
   setShowHiddenChats: (enabled: boolean) => Promise<void>;
   /** Update biometric tool approval setting */
   setBiometricToolApprovalEnabled: (enabled: boolean) => Promise<void>;
+  /** Update speak reasoning setting */
+  setSpeakReasoningEnabled: (enabled: boolean) => Promise<void>;
 
   /** Update preferred UI mode setting */
   setPreferredUIMode: (mode: 'text' | 'voice') => Promise<void>;
@@ -117,6 +122,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'setInteractiveLearningDiarizationEnabled',
       'setShowHiddenChats',
       'setBiometricToolApprovalEnabled',
+      'setSpeakReasoningEnabled',
       'setPreferredUIMode',
       'isLoading',
       'error',
@@ -171,6 +177,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // Biometric tool approval - default on
     biometricToolApprovalEnabled: true,
 
+    // Speak reasoning - default off
+    speakReasoningEnabled: false,
+
     // Preferred UI mode - default to voice mode
     preferredUIMode: 'voice',
 
@@ -223,6 +232,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
             (settings as any).interactiveLearningDiarizationEnabled ?? false,
           showHiddenChats: (settings as any).showHiddenChats ?? false,
           biometricToolApprovalEnabled: (settings as any).biometricToolApprovalEnabled !== false,
+          speakReasoningEnabled: (settings as any).speakReasoningEnabled === true,
           // Preferred UI mode setting (migrate old values)
           preferredUIMode: (() => {
             const stored = (settings as any).preferredUIMode ?? (settings as any).preferredChatMode;
@@ -413,6 +423,21 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           err
         );
         set({ biometricToolApprovalEnabled: !enabled });
+      }
+    },
+
+    setSpeakReasoningEnabled: async (enabled: boolean) => {
+      try {
+        set({ speakReasoningEnabled: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          speakReasoningEnabled: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save speak reasoning setting');
+        }
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update speak reasoning setting:', err);
+        set({ speakReasoningEnabled: !enabled });
       }
     },
 

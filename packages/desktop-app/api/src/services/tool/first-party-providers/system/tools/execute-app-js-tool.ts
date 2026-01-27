@@ -5,8 +5,8 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_TIMEOUT_MS = 60000;
-// In dev mode (separate API), bridge runs on 49221. In prod (embedded API), it runs on 49119.
-const DEFAULT_BRIDGE_PORT = process.env.NODE_ENV === 'production' ? 49119 : 49221;
+// Bridge server port (defaults to 49119, override with ELECTRON_BRIDGE_PORT).
+const DEFAULT_BRIDGE_PORT = 49119;
 const BRIDGE_PORT = Number(process.env.ELECTRON_BRIDGE_PORT || DEFAULT_BRIDGE_PORT);
 const BRIDGE_HOST = '127.0.0.1';
 

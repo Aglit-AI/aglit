@@ -85,10 +85,53 @@ describe('VoiceIntentHandler fallback', () => {
     expect(result.followupMessage).toBe('I want you to use the actual image');
   });
 
-  it('defaults to reject on ambiguous approvals', async () => {
+  it('rejects via LLM when user suggests an alternative action', async () => {
     const agentService = new FakeAgentManagementService();
     const pausedService = new FakePausedToolService();
     const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    jest.spyOn(handler as any, 'classifyWithLLMInternal').mockResolvedValue({
+      intent: 'reject',
+      confidence: 'high',
+      handled: false,
+      transcription: "Lucas, why don't you use the read tool",
+      reason: 'use the read tool',
+    });
+
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Rejected tool: Demo' }],
+    } as any);
+
+    const result = await handler.classifyIntent(
+      "Lucas, why don't you use the read tool",
+      'session-1',
+      'agent-1',
+      { execute: true }
+    );
+
+    expect(approvalsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'reject',
+        reason: 'use the read tool',
+      }),
+      expect.anything()
+    );
+    expect(result.intent).toBe('reject');
+    expect(result.followupMessage).toBe('use the read tool');
+  });
+
+  it('defaults to reject on ambiguous approvals via LLM fallback', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    jest.spyOn(handler as any, 'classifyWithLLMInternal').mockResolvedValue({
+      intent: 'message',
+      confidence: 'low',
+      handled: false,
+      transcription: 'you',
+    });
 
     const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
       isError: false,

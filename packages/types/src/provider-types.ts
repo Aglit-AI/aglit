@@ -262,8 +262,9 @@ export interface STTModelInfo {
 
 export const STT_MODELS: Record<Exclude<STTProvider, 'custom'>, STTModelInfo[]> = {
   whisper: [
-    { id: 'base', name: 'Whisper Base', isDefault: true },
-    { id: 'small', name: 'Whisper Small' },
+    { id: 'turbo', name: 'Whisper Turbo' },
+    { id: 'base', name: 'Whisper Base' },
+    { id: 'small', name: 'Whisper Small', isDefault: true },
     { id: 'medium', name: 'Whisper Medium' },
     { id: 'large-v3', name: 'Whisper Large v3' },
   ],

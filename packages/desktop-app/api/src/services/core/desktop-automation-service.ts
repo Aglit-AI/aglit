@@ -2714,6 +2714,36 @@ export class DesktopService {
   }
 
   /**
+   * Open a URL in the default or specified browser.
+   * Delegates to the platform automation backend (open/start/xdg-open).
+   */
+  async openUrl(
+    url: string,
+    options?: { browserAppId?: string; background?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    if (automationHasMethod(this.automation, 'openUrl')) {
+      return await this.automation.openUrl(url, options);
+    }
+    // Fallback: use child_process for the current platform
+    try {
+      const { exec } = await import('child_process');
+      const { promisify } = await import('util');
+      const execAsync = promisify(exec);
+
+      if (process.platform === 'darwin') {
+        await execAsync(`open "${url}"`, { timeout: 10000 });
+      } else if (process.platform === 'win32') {
+        await execAsync(`start "" "${url.replace(/"/g, '%22')}"`, { timeout: 10000 });
+      } else {
+        await execAsync(`xdg-open "${url}"`, { timeout: 10000 });
+      }
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error.message || String(error) };
+    }
+  }
+
+  /**
    * Close a specific window by ID within an application
    */
   async closeWindow(appId: string, windowId: number | string): Promise<void> {

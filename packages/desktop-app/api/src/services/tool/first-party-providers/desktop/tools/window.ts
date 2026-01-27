@@ -340,7 +340,24 @@ export class DesktopWindowTool extends BaseDesktopTool {
       'restart_capture_helper',
     ];
     if (!actionsWithoutAppId.includes(action) && !normalizeAppId(args?.appId)) {
-      throw new Error('appId is required');
+      // focus and open also accept appName (and focus accepts windowTitle/windowId)
+      const hasAppName = typeof args?.appName === 'string' && args.appName.trim().length > 0;
+      if (action === 'focus') {
+        const hasWindowTitle =
+          typeof args?.windowTitle === 'string' && args.windowTitle.trim().length > 0;
+        const hasWindowId = normalizeWindowId(args?.windowId) !== undefined;
+        if (!hasAppName && !hasWindowTitle && !hasWindowId) {
+          throw new Error(
+            'Provide at least one selector (appId, appName, windowTitle, or windowId) to focus a window.'
+          );
+        }
+      } else if (action === 'open') {
+        if (!hasAppName) {
+          throw new Error('appId or appName is required');
+        }
+      } else {
+        throw new Error('appId is required');
+      }
     }
   }
 

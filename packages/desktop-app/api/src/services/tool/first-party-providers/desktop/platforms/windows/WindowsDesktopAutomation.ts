@@ -579,7 +579,10 @@ try {
 }
 $Result | ConvertTo-Json -Compress
 `;
-    const response = await this.runUiAutomationJson<{ success: boolean; error?: string }>(script, 8000);
+    const response = await this.runUiAutomationJson<{ success: boolean; error?: string }>(
+      script,
+      8000
+    );
     if (!response?.success) {
       if (response?.error) {
         console.warn('⚠️ [WindowsAutomation] Menu selection failed:', response.error);
@@ -809,6 +812,34 @@ foreach ($proc in $processes) {
 }
 `;
     await this.runPowerShellUser32Script(script);
+  }
+
+  async openUrl(
+    url: string,
+    options?: { browserAppId?: string; background?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    if (process.platform !== 'win32') {
+      return { success: false, error: 'Not on Windows' };
+    }
+    try {
+      const { exec } = await import('child_process');
+      const { promisify } = await import('util');
+      const execAsync = promisify(exec);
+
+      if (options?.browserAppId) {
+        // Launch specific browser executable with the URL
+        const sanitizedBrowser = options.browserAppId.replace(/"/g, '');
+        const sanitizedUrl = url.replace(/"/g, '%22');
+        await execAsync(`start "" "${sanitizedBrowser}" "${sanitizedUrl}"`, { timeout: 10000 });
+      } else {
+        // Use 'start' with empty title to open URL in default browser
+        const sanitizedUrl = url.replace(/"/g, '%22');
+        await execAsync(`start "" "${sanitizedUrl}"`, { timeout: 10000 });
+      }
+      return { success: true };
+    } catch (error: any) {
+      return { success: false, error: error.message || String(error) };
+    }
   }
 
   async listRunningApplications(): Promise<RunningApplicationInfo[]> {

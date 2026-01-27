@@ -40,6 +40,9 @@ ipcRenderer.on('session-overlay:user-message', (_event, data) => {
 
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
+  // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
+  platform: process.platform,
+
   // Generic IPC invoke method for UnifiedAPIService
   invoke: (channel: string, data: any) => ipcRenderer.invoke(channel, data),
 

@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 
-export type SettingsTab = 'account' | 'preferences' | 'ai' | 'system' | 'developer';
+export type SettingsTab =
+  | 'account'
+  | 'preferences'
+  | 'accessibility'
+  | 'ai'
+  | 'system'
+  | 'developer';
 
 interface SettingsState {
   isOpen: boolean;

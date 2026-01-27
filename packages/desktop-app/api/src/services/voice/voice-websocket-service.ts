@@ -262,6 +262,8 @@ export interface VoiceWebSocketConfig {
   summonedViaWakeWord?: boolean;
   /** Disable wake word gating for this session (used by offline tools/tests). */
   disableWakeWord?: boolean;
+  /** Whether to speak reasoning text aloud via TTS (default: false) */
+  speakReasoningEnabled?: boolean;
 }
 
 /** Speaker segment from transcription */
@@ -333,8 +335,6 @@ interface VoiceSession {
   ttsQueue?: string[];
   /** TTS worker active flag */
   ttsActive?: boolean;
-  /** Disable TTS for the current response (tool use, etc.) */
-  ttsDisabled?: boolean;
   /** Incrementing token to cancel queued TTS */
   ttsGenerationId?: number;
   /** Mic is muted - skip audio processing */
@@ -904,7 +904,6 @@ class VoiceWebSocketService {
       ttsBuffer: '',
       ttsQueue: [],
       ttsActive: false,
-      ttsDisabled: false,
       ttsGenerationId: 0,
       utteranceBuffer: [],
       utteranceStartTime: null,
@@ -1254,6 +1253,7 @@ class VoiceWebSocketService {
           ttsVoice,
           ttsSpeed,
           summonedViaWakeWord,
+          speakReasoningEnabled: msg.speakReasoningEnabled === true,
         };
 
         voiceLog('🎤 [VoiceWS] Config updated:', {
@@ -1349,7 +1349,7 @@ class VoiceWebSocketService {
               startStream: (format: string) => this.startTTSStream(ttsSessionId, format),
               sendChunk: (chunk: Buffer) => this.sendTTSChunk(ttsSessionId, chunk),
               endStream: (format: string) => this.endTTSStream(ttsSessionId, format),
-              isDisabled: () => session.ttsDisabled ?? false,
+              isDisabled: () => false,
               sendText: (text: string) => this.sendTextToDialog(ttsSessionId, text),
             },
             {
@@ -1484,7 +1484,7 @@ class VoiceWebSocketService {
                 text: approvalMessage,
                 timestamp: Date.now(),
               });
-              // Speak it via TTS with typing animation (don't set ttsDisabled so this can play)
+              // Speak it via TTS with typing animation
               void this.speakFiller(
                 session,
                 approvalMessageWithAnimation,
@@ -1616,6 +1616,7 @@ class VoiceWebSocketService {
               this.sendJson(session.ws, {
                 type: 'reasoning_text',
                 text: toolReason,
+                spoken: false,
                 timestamp: Date.now(),
               });
             }
@@ -1635,6 +1636,7 @@ class VoiceWebSocketService {
               this.sendJson(session.ws, {
                 type: 'llm_chunk',
                 text: speakText,
+                spoken: true,
                 timestamp: Date.now(),
               });
               // Queue TTS for avatar speak — without a stream subscriber (e.g. prewarm-resume),
@@ -1728,11 +1730,17 @@ class VoiceWebSocketService {
             if (message?.content) {
               // Send reasoning text for thought bubble display (don't trigger llm_end for reasoning)
               if (message.isReasoning) {
+                const speakReasoning = session.config.speakReasoningEnabled === true;
                 this.sendJson(session.ws, {
                   type: 'reasoning_text',
                   text: message.content,
+                  spoken: speakReasoning,
                   timestamp: Date.now(),
                 });
+                // Queue TTS for reasoning text when speak reasoning is enabled
+                if (speakReasoning && chatSessionId && message.content) {
+                  this.queueTTSSegment(session, message.content);
+                }
                 return;
               }
               this.sendJson(session.ws, {
@@ -1775,7 +1783,7 @@ class VoiceWebSocketService {
             });
 
             // Speak the error message
-            if (chatSessionId && !session.ttsDisabled) {
+            if (chatSessionId) {
               voiceLog(`⚠️ [VoiceWS] Global: Provider error; speaking: "${spokenMessage}"`);
               void this.queueSpeech(chatSessionId, spokenMessage);
             }
@@ -2297,7 +2305,6 @@ class VoiceWebSocketService {
     this.sendJson(session.ws, { type: 'interrupt', timestamp: Date.now() });
     this.sendJson(session.ws, { type: 'tts_stop', timestamp: Date.now() });
     session.ttsPlaying = false;
-    session.ttsDisabled = true;
     session.ttsBuffer = '';
     session.ttsQueue = [];
     this.clearSpeechQueue(session);
@@ -2548,7 +2555,7 @@ class VoiceWebSocketService {
         }
 
         const intentHandler = this.getVoiceIntentHandler();
-        if (intentHandler && mightBeApproval) {
+        if (intentHandler) {
           try {
             const intentResult = await intentHandler.classifyIntent(
               transcription,
@@ -2583,7 +2590,6 @@ class VoiceWebSocketService {
                 session.ttsBuffer = '';
                 session.ttsQueue = [];
                 session.ttsPlaying = false;
-                session.ttsDisabled = false;
                 // Always emit a voice_approval_result so the UI advances, even if handled=false
                 this.sendJson(session.ws, {
                   type: 'voice_approval_result',
@@ -2642,6 +2648,11 @@ class VoiceWebSocketService {
 
               case 'message':
               default:
+                if (!mightBeApproval) {
+                  voiceLog(
+                    `🔍 [VoiceWS] Pending approvals and no approval keywords detected - LLM classified as ${intentResult.intent}`
+                  );
+                }
                 // When awaiting wake word, ignore regular messages UNLESS we're in conversation grace period
                 // Grace period allows follow-up questions without wake word for 10 seconds after TTS ends
                 const inGracePeriod = session.conversationGraceUntil > Date.now();
@@ -3250,7 +3261,6 @@ class VoiceWebSocketService {
     session.streamSubscriber = undefined;
     session.ttsBuffer = '';
     session.ttsQueue = [];
-    session.ttsDisabled = false;
     session.finalMessageSpoken = false;
     session.ttsGenerationId = (session.ttsGenerationId ?? 0) + 1;
   }
@@ -3291,7 +3301,7 @@ class VoiceWebSocketService {
    */
   private queueTTSSegment(session: VoiceSession, segment: string): void {
     const cleaned = segment.trim();
-    if (!cleaned || session.ttsDisabled) {
+    if (!cleaned) {
       return;
     }
 
@@ -3367,7 +3377,7 @@ class VoiceWebSocketService {
     session.currentTTSText = text;
 
     // Use 'speak_text' type for 1:1 sync - replaces dialog text with current sentence being spoken
-    this.sendJson(session.ws, { type: 'speak_text', text, timestamp: Date.now() });
+    this.sendJson(session.ws, { type: 'speak_text', text, spoken: true, timestamp: Date.now() });
     return true;
   }
 
@@ -3853,7 +3863,7 @@ class VoiceWebSocketService {
             // Queue TTS synthesis for the speak text (TTS will also process variables)
             // Use execution ID to prevent duplicate TTS when event is delivered multiple times
             const ttsKey = executionId || speakText;
-            if (!session.ttsDisabled && !ttsQueuedForExecution.has(ttsKey)) {
+            if (!ttsQueuedForExecution.has(ttsKey)) {
               ttsQueuedForExecution.add(ttsKey);
               voiceLog(`🔊 [VoiceWS] TTS queued for speak tool: "${speakText.slice(0, 50)}..."`);
               this.queueTTSSegment(session, speakText);
@@ -3863,7 +3873,7 @@ class VoiceWebSocketService {
           }
 
           // Clear pending text buffer on tool_start (the tool will generate its own output)
-          // NOTE: Do NOT set ttsDisabled here - let queued audio (filler phrases) play to completion
+          // NOTE: Don't clear queued audio here - let filler phrases play to completion
           // Only barge-in (user interrupt) should stop currently playing audio
           if (type === 'tool_start') {
             session.ttsBuffer = '';
@@ -3879,7 +3889,6 @@ class VoiceWebSocketService {
             voiceLog(`⏱️ [VoiceWS] LLM FIRST TOKEN: +${Date.now() - invocationStartTime}ms`);
             this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
           }
-          session.ttsDisabled = false;
           session.ttsBuffer = '';
           // NOTE: Do NOT clear ttsQueue or increment ttsGenerationId here!
           // Filler phrases and other queued audio should continue playing to completion.
@@ -3893,9 +3902,14 @@ class VoiceWebSocketService {
               llmStarted = true;
               this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
             }
-            // Send delta to thought bubble instead of speaking
-            // Streaming text is shown in thought bubble; only avatar speak/respond_to_user/approvals are spoken
-            this.sendJson(ws, { type: 'reasoning_text', text: delta, timestamp: Date.now() });
+            // text_delta = LLM streaming text (tool reasons, thinking) — never spoken.
+            // Only explicit isReasoning messages and avatar speak are spoken.
+            this.sendJson(ws, {
+              type: 'reasoning_text',
+              text: delta,
+              spoken: false,
+              timestamp: Date.now(),
+            });
           }
           return;
         }
@@ -3903,15 +3917,22 @@ class VoiceWebSocketService {
           const message = (event as { message?: { content?: string; isReasoning?: boolean } })
             .message;
           if (message?.content) {
-            // Send all message content to thought bubble (reasoning and regular text)
-            // Only avatar speak/respond_to_user/approval prompts are spoken aloud
+            // Only speak explicit reasoning (isReasoning) when speakReasoningEnabled.
+            // Regular message text is thinking/tool output — not spoken here.
+            const isReasoning = message.isReasoning === true;
+            const speakReasoning = isReasoning && session.config.speakReasoningEnabled === true;
             this.sendJson(ws, {
               type: 'reasoning_text',
               text: message.content,
+              spoken: speakReasoning,
               timestamp: Date.now(),
             });
             llmCompleted = true;
-            session.ttsBuffer = ''; // Clear buffer (no TTS for streaming text)
+            // Queue TTS for reasoning messages when speak reasoning is enabled
+            if (speakReasoning && chatSessionId) {
+              this.queueTTSSegment(session, message.content);
+            }
+            session.ttsBuffer = '';
             this.startConversationGracePeriod(session);
           }
           return;
@@ -3958,14 +3979,12 @@ class VoiceWebSocketService {
           }
 
           session.ttsBuffer = '';
-          if (!session.ttsDisabled) {
-            if (isUnexpectedCrash) {
-              voiceLog(`🛑 [VoiceWS] Provider crash; speaking fallback message`);
-            } else {
-              voiceLog(`⚠️ [VoiceWS] Provider error; speaking fallback message`);
-            }
-            void this.queueSpeech(chatSessionId, spokenMessage);
+          if (isUnexpectedCrash) {
+            voiceLog(`🛑 [VoiceWS] Provider crash; speaking fallback message`);
+          } else {
+            voiceLog(`⚠️ [VoiceWS] Provider error; speaking fallback message`);
           }
+          void this.queueSpeech(chatSessionId, spokenMessage);
 
           this.startConversationGracePeriod(session);
           return;
@@ -5018,7 +5037,7 @@ class VoiceWebSocketService {
       startStream: (format: string) => this.startTTSStream(chatSessionId, format),
       sendChunk: (chunk: Buffer) => this.sendTTSChunk(chatSessionId, chunk),
       endStream: (format: string) => this.endTTSStream(chatSessionId, format),
-      isDisabled: () => session.ttsDisabled ?? false,
+      isDisabled: () => false,
       sendText: (text: string) => this.sendTextToDialog(chatSessionId, text),
     };
 
@@ -5360,7 +5379,6 @@ class VoiceWebSocketService {
                     session.ttsBuffer = '';
                     session.ttsQueue = [];
                     session.ttsPlaying = false;
-                    session.ttsDisabled = false;
                     this.sendJson(session.ws, {
                       type: 'voice_approval_result',
                       action: intentResult.intent,
@@ -5539,7 +5557,6 @@ class VoiceWebSocketService {
         session.ttsBuffer = '';
         session.ttsQueue = [];
         session.ttsPlaying = false;
-        session.ttsDisabled = false;
 
         // Send approval result to client
         this.sendJson(session.ws, {

@@ -571,7 +571,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     sceneState,
     toolExecutionState,
     currentToolReason,
-    isAnyToolActive,
     setAnimation,
     setEmotion,
     restoreSceneState,
@@ -941,32 +940,34 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     prevApprovalStatusRef.current = currentStatus;
   }, [effectivePendingApproval?.status]);
 
-  // Dialog text should only reflect spoken content (current sentence being said).
-  // Prefer speakingText (server-loop speak_text), then local dialogText (p1_avatar speech).
-  // Approval prompt text should show in the dialog when waiting for approval.
-  // Fall back to lastMessageRef to always show the last message when others are null.
-  // In voice server-loop mode, tool reasons arrive via WebSocket as reasoning_text messages
-  // stored in voiceSessionStore.reasoningText. The SSE-based currentToolReason may not be set.
+  // Dialog text + italic flag computed together as a single source of truth.
+  // Each text source is tagged as spoken (normal) or unspoken (italic).
+  // The backend tags each event with `spoken: boolean` via reasoningTextSpoken.
+  // During active tool execution, tool reasons take priority and render italic.
+  // After execution, spoken content wins so stale tool reasons don't re-italicize.
   const storeReasoningText = storeState.reasoningText ?? null;
-  const rawDialogText =
-    speakingText ||
-    pendingToolReasonText ||
-    currentToolReason ||
-    storeReasoningText ||
-    fallbackToolReasonText ||
-    dialogText ||
-    voiceAssistantResponse ||
-    lastMessageRef.current ||
-    '';
-  // Thought text and auto-approved tool reasons should render in italics
-  // to distinguish from spoken content in the dialog box.
-  // Only apply italic when a tool is actively executing — stale tool reasons
-  // that persist after speech should not re-italicize the dialog.
-  const isItalicDialogText =
-    !speakingText &&
-    !pendingToolReasonText &&
-    isAnyToolActive &&
-    !!(currentToolReason || storeReasoningText || fallbackToolReasonText);
+  const reasoningTextSpoken = storeState.reasoningTextSpoken;
+  const { rawDialogText, isItalicDialogText } = (() => {
+    // 1. Active speech — always normal
+    if (speakingText) return { rawDialogText: speakingText, isItalicDialogText: false };
+    // 2. Approval prompt — normal (active UI prompt)
+    if (pendingToolReasonText)
+      return { rawDialogText: pendingToolReasonText, isItalicDialogText: false };
+    // 3. Spoken content — always beats thinking text.
+    //    dialogText = speech queue text (set during TTS, cleared when done).
+    //    voiceAssistantResponse = last spoken text from backend (persists until user speaks).
+    if (dialogText) return { rawDialogText: dialogText, isItalicDialogText: false };
+    if (voiceAssistantResponse)
+      return { rawDialogText: voiceAssistantResponse, isItalicDialogText: false };
+    // 4. Thinking text — italic (unspoken tool reasons / reasoning)
+    if (currentToolReason) return { rawDialogText: currentToolReason, isItalicDialogText: true };
+    if (storeReasoningText)
+      return { rawDialogText: storeReasoningText, isItalicDialogText: !reasoningTextSpoken };
+    if (fallbackToolReasonText)
+      return { rawDialogText: fallbackToolReasonText, isItalicDialogText: true };
+    // 5. Last spoken message — normal
+    return { rawDialogText: lastMessageRef.current || '', isItalicDialogText: false };
+  })();
   const displayDialogText = stripAllTTSFormatting(rawDialogText, userInfoForSubstitution);
   const [dialogHasOverflow, setDialogHasOverflow] = useState(false);
   const [dialogCanScrollUp, setDialogCanScrollUp] = useState(false);
@@ -1530,6 +1531,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
     wasStreamingRef.current = isStreaming;
   }, [streamingText, queueSpeech, disableSpeechQueue]);
+
+  // Reasoning TTS is now handled server-side in voice-websocket-service.ts.
+  // When speakReasoningEnabled is true, the backend queues TTS for reasoning text
+  // and tags events with spoken:true so the frontend can derive italic state.
 
   // =========== BARGE-IN SUPPORT ===========
   // Barge-in is now handled server-side via the voice intent handler.

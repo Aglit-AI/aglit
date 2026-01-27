@@ -175,10 +175,7 @@ export interface IDesktopAutomation {
    * @param text - Text to type
    * @param options - Typing options (charDelayMs, pressEnter)
    */
-  typeToProcess?(
-    pid: number,
-    text: string,
-  ): Promise<{ success: boolean; error?: string }>;
+  typeToProcess?(pid: number, text: string): Promise<{ success: boolean; error?: string }>;
 
   /**
    * Optional: Click at coordinates in a background application by PID.
@@ -230,6 +227,27 @@ export interface IDesktopAutomation {
    * @param bundleId - The bundle identifier (e.g., 'com.apple.Terminal')
    */
   getPidByBundleId?(appId: string): Promise<number | null>;
+
+  // -------------------------------------------------------------------------
+  // URL / Browser Opening
+  // -------------------------------------------------------------------------
+
+  /**
+   * Optional: open a URL in the default system browser or a specified browser.
+   * macOS: `open`, Windows: `start`, Linux: `xdg-open`
+   *
+   * @param url - The URL to open
+   * @param options - Optional: specify a browser or open in background
+   */
+  openUrl?(
+    url: string,
+    options?: {
+      /** Platform-specific browser identifier (bundle ID on macOS, exe name on Windows) */
+      browserAppId?: string;
+      /** Open without bringing the browser to the foreground */
+      background?: boolean;
+    }
+  ): Promise<{ success: boolean; error?: string }>;
 }
 
 /**

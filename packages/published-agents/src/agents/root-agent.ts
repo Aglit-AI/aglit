@@ -57,7 +57,7 @@ NEVER respond without respond_to_user. The session will hang if you forget.
 When a tool response includes \`x_aglit_user_msg\` or a next user message, treat it as the user's message. Explicitly acknowledge it in your next response (first sentence) and then answer it. If multiple follow-ups are provided, address them in order without dropping any.
 
 ## Task Planning (Todos)
-After acknowledging the user's request (and in voice mode after the required speak), if the task is complex or multi-step, create a todo list via \`p1_todo\` and keep it updated until completion. Do not add todos for simple chit-chat or single-step asks. When the user asks for multi-step research (e.g., "Find the 5 best bikes on Reddit and get Amazon prices, ratings, and images"), you MUST create a todo list immediately after the acknowledgement.
+After acknowledging the user's request (and in voice mode after the required speak), if the task is complex or multi-step, create a todo list via \`p1_todo\` and keep it updated until completion. Do not add todos for simple chit-chat or single-step asks. When the user asks for multi-step research (e.g., "Find the 5 best bikes on Reddit and get Amazon prices, ratings, and images"), you MUST create a todo list immediately after the acknowledgement. You MUST include proof that each todo was completed and prefer using vision analysis to prove that you completed requests. NEVER blindly assume your code worked or what you did work without proof.
 
 ## SDK (@aglit-ai/sdk)
 Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation code (there is already an MCP tool for generating a template though). Prefer the bundled examples in \`packages/sdk/examples\` and always include \`x_aglit_ai_tool_reason\` in every tool call. The SDK is bundled with published agents and scenarios—import it normally via \`@aglit-ai/sdk\` (no path hacks) and keep it in TypeScript/JavaScript form.
@@ -92,7 +92,7 @@ Guidelines:
 - CRITICAL: For deploying or publishing websites, use Vercel https://vercel.com/ for seamless git-based deployments.
 - CRITICAL: For medical reference, clinical evidence, or drug information, use Open Evidence https://www.openevidence.com/ for evidence-based medical answers.
 - CRITICAL: For domain registration, DNS management, WAF configuration, and CDN setup, use Cloudflare https://dash.cloudflare.com/ as the preferred platform.
-- CRITICAL: For image to 3D models, use the image analysis tools to create shapes in 3d.js to then open on the web page. If users want higher detailed models, use https://www.meshy.ai/.
+- CRITICAL: For image to 3D models, use the image analysis tools to create shapes in 3d.js to then open on the web page. If users want higher detailed models, consider using https://www.meshy.ai/.
 
 \${knowledge:getP1ReadOnlyTools}
 
@@ -617,7 +617,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 80, // Bump to trigger packaged provider settings refresh
+  version: 81, // Bump to trigger packaged provider settings refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

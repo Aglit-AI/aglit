@@ -706,9 +706,37 @@ export class TerminalService {
    */
   private getDefaultShell(): string {
     if (process.platform === 'win32') {
+      // Prefer PowerShell for a modern Windows experience; fall back to cmd.exe
       return process.env.COMSPEC || 'cmd.exe';
     }
     return process.env.SHELL || '/bin/bash';
+  }
+
+  /**
+   * Get the appropriate login-shell argument for the current platform.
+   * Unix shells accept `-l` for login mode; cmd.exe has no equivalent.
+   */
+  private getShellLoginArgs(): string[] {
+    if (process.platform === 'win32') {
+      return []; // cmd.exe and powershell don't have a login-shell flag
+    }
+    return ['-l'];
+  }
+
+  /**
+   * Get shell args to execute a single command and exit.
+   * Unix: ['-c', command], cmd.exe: ['/d', '/s', '/c', command],
+   * PowerShell: ['-Command', command]
+   */
+  private getShellExecArgs(command: string): string[] {
+    if (process.platform === 'win32') {
+      const shell = this.getDefaultShell().toLowerCase();
+      if (shell.includes('powershell') || shell.includes('pwsh')) {
+        return ['-Command', command];
+      }
+      return ['/d', '/s', '/c', command];
+    }
+    return ['-c', command];
   }
 
   /**
@@ -2252,7 +2280,7 @@ This README is generated once per session and provides guidance for analyzing te
       createdAt: new Date(),
       lastActivity: new Date(),
       isActive: true,
-      shell: process.env.SHELL || '/bin/bash',
+      shell: this.getDefaultShell(),
       headless: true,
       allowedReadDirectories: [workingDirectory, os.homedir()],
       allowedWriteDirectories: [workingDirectory, os.homedir()],
@@ -2470,8 +2498,8 @@ This README is generated once per session and provides guidance for analyzing te
 
         const { spawn } = require('child_process');
 
-        const spawnCommand = session.shell || '/bin/bash';
-        const spawnArgs = ['-l'];
+        const spawnCommand = session.shell || this.getDefaultShell();
+        const spawnArgs = this.getShellLoginArgs();
 
         // Use non-interactive shell for better output capture
         const shellProcess = spawn(spawnCommand, spawnArgs, {
@@ -2779,10 +2807,7 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     const shellBinary =
-      (options?.autoRunCommand && session.shell) ||
-      session.shell ||
-      process.env.SHELL ||
-      '/bin/bash';
+      (options?.autoRunCommand && session.shell) || session.shell || this.getDefaultShell();
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -2801,9 +2826,9 @@ This README is generated once per session and provides guidance for analyzing te
       env.AGLIT_ALLOWED_COMMANDS = session.allowedCommands.join(',');
     }
 
-    const initialArgs: string[] = ['-l'];
+    const initialArgs: string[] = [...this.getShellLoginArgs()];
     if (options?.autoRunCommand) {
-      initialArgs.push('-c', options.autoRunCommand);
+      initialArgs.push(...this.getShellExecArgs(options.autoRunCommand));
     }
 
     const pty = ptyModule.spawn(shellBinary, initialArgs, {

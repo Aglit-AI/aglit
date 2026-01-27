@@ -931,13 +931,12 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         return;
       }
 
-      const envPath = [
-        nodeBinaryDir,
-        path.join(PathManager.getUserDataPath(), 'bin'),
-        path.join(os.homedir(), '.local', 'bin'),
-        '/usr/local/bin',
-        process.env.PATH ?? '',
-      ].join(path.delimiter);
+      const pathEntries = [nodeBinaryDir, path.join(PathManager.getUserDataPath(), 'bin')];
+      if (process.platform !== 'win32') {
+        pathEntries.push(path.join(os.homedir(), '.local', 'bin'), '/usr/local/bin');
+      }
+      pathEntries.push(process.env.PATH ?? '');
+      const envPath = pathEntries.join(path.delimiter);
 
       const nodePathEntries = new Set<string>();
       const addNodePath = (candidate?: string | null) => {
@@ -969,12 +968,24 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
       const environmentVars: Record<string, string> = {
         PATH: envPath,
-        // Force the `open` npm package to use the system browser on macOS.
-        // Without this, OAuth flows may spawn new Electron windows instead.
-        BROWSER: process.platform === 'darwin' ? 'open' : '',
       };
+      // Force the `open` npm package to use the system browser on macOS.
+      // Without this, OAuth flows may spawn new Electron windows instead.
+      // On Windows, do NOT set BROWSER — an empty BROWSER env var breaks the
+      // `open` package and prevents the OAuth browser from launching.
+      if (process.platform === 'darwin') {
+        environmentVars.BROWSER = 'open';
+      }
       if (nodePathEntries.size > 0) {
         environmentVars.NODE_PATH = Array.from(nodePathEntries).join(path.delimiter);
+      }
+      // On Windows, ensure HOME is set for CLIs that expect it (Gemini uses
+      // ~/.gemini for credential storage). Node.js doesn't always set HOME on
+      // Windows, so fall back to USERPROFILE.
+      if (process.platform === 'win32') {
+        if (!process.env.HOME && process.env.USERPROFILE) {
+          environmentVars.HOME = process.env.USERPROFILE;
+        }
       }
 
       // Don't pass the command - let it start an interactive shell

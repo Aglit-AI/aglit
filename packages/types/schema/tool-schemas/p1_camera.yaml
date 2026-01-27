@@ -4,14 +4,14 @@
 
 p1_camera:
   displayName: Camera
-  description: "Create, update, delete, or list camera streams and devices."
+  description: "Access the user's camera to see their physical environment — objects they are holding, their surroundings, or anything in the real world. Use 'create' to start a camera feed. Use this tool when the user asks about something physical (e.g. 'what is this?', 'look at this', 'what am I holding?')."
   inputSchema:
     type: object
     properties:
       action:
         type: string
         enum: [ list, get, create, update, delete ]
-        description: "CRUD action to perform."
+        description: "Action to perform. Use 'create' to start a camera stream to see the user's physical environment. Use 'list' to check active streams or available devices."
       source:
         type: string
         enum: [ desktop, remote ]

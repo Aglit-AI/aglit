@@ -730,9 +730,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Whisper speech-to-text transcription")
     parser.add_argument("audio_path", nargs="?", help="Path to audio file")
     parser.add_argument(
-        "--model", default="base",
+        "--model", default="small",
         choices=["tiny", "base", "small", "medium", "large-v2", "large-v3", "turbo"],
-        help="Whisper model to use (default: base)"
+        help="Whisper model to use (default: small)"
     )
     parser.add_argument("--language", help="Language code (e.g., en, es, fr)")
     parser.add_argument(

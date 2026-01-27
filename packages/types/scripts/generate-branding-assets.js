@@ -74,6 +74,7 @@ function hasFreshOutputs(minMtimeMs) {
     ...requiredGenerated,
     ...requiredIcons,
     path.join(repoRoot, 'assets', 'icons', 'icon.png'),
+    path.join(repoRoot, 'assets', 'icons', 'icon.ico'),
     path.join(repoRoot, 'assets', 'icons', 'icon.ico.png'),
     path.join(repoRoot, 'assets', 'icons', 'linux-icon.png'),
     path.join(repoRoot, 'packages', 'mobile-app', 'assets', 'icon.png'),
@@ -250,6 +251,16 @@ function generateIcns() {
   fs.rmSync(iconsetDir, { recursive: true, force: true });
 }
 
+function generateIco() {
+  // Generate Windows .ico file containing multiple sizes using ImageMagick
+  const icoTarget = path.join(repoRoot, 'assets', 'icons', 'icon.ico');
+  const icoSizes = [16, 32, 48, 64, 128, 256];
+  const icoInputs = icoSizes
+    .map(size => `"${path.join(generatedDir, `icon-${size}x${size}.png`)}"`)
+    .join(' ');
+  run(`magick ${icoInputs} "${icoTarget}"`);
+}
+
 function copyOutputs() {
   const assetsDir = path.join(repoRoot, 'assets', 'icons');
   const logoSource = path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`);
@@ -323,6 +334,15 @@ function copyOutputs() {
     logoIconTarget,
     path.join(repoRoot, 'packages', 'web-app', 'public-store', 'logo-icon.png')
   );
+
+  // Copy Windows .ico to desktop-app resources so extraResources includes it in packaged builds
+  const icoSource = path.join(repoRoot, 'assets', 'icons', 'icon.ico');
+  if (fs.existsSync(icoSource)) {
+    copyFile(
+      icoSource,
+      path.join(repoRoot, 'packages', 'desktop-app', 'resources', 'assets', 'icons', 'icon.ico')
+    );
+  }
 }
 
 function main() {
@@ -361,6 +381,7 @@ function main() {
     } else {
       console.warn('⚠️  Skipping icon.icns generation (iconutil not available).');
     }
+    generateIco();
     copyOutputs();
 
     fs.writeFileSync(cacheStamp, JSON.stringify({ updatedAt: new Date().toISOString() }));

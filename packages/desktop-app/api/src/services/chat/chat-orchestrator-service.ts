@@ -1958,6 +1958,7 @@ const drainSseStream = async (
   options: {
     stopOnEventTypes?: string[];
     stopOnPauseReasons?: string[];
+    onPause?: (reason: string) => void;
   } = {}
 ): Promise<{ stopped: boolean }> => {
   const decoder = new TextDecoder();
@@ -1965,6 +1966,7 @@ const drainSseStream = async (
 
   const stopOnEventTypes = new Set(options.stopOnEventTypes ?? []);
   const stopOnPauseReasons = new Set(options.stopOnPauseReasons ?? []);
+  const onPause = typeof options.onPause === 'function' ? options.onPause : null;
 
   let stopped = false;
 
@@ -1994,6 +1996,13 @@ const drainSseStream = async (
       }
       if (type === 'session_paused') {
         const reason = typeof event.reason === 'string' ? event.reason : null;
+        if (reason && onPause) {
+          try {
+            onPause(reason);
+          } catch {
+            // Ignore callback errors to keep draining the stream.
+          }
+        }
         if (reason && stopOnPauseReasons.has(reason)) {
           stopped = true;
           // eslint-disable-next-line no-labels
@@ -2071,6 +2080,59 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
 
     // Drain the SSE stream - events are handled by the SSE endpoint
     const reader = response.body.getReader();
+
+    if (prewarm) {
+      // For prewarm, keep the SSE stream alive after the session pauses so the
+      // provider process stays warm and waiting for the next user message.
+      const pauseReasons = new Set(['awaiting_user_message']);
+      let readyResolved = false;
+      let readyResolve: ((value: boolean) => void) | null = null;
+
+      const readyPromise = new Promise<boolean>(resolve => {
+        readyResolve = resolve;
+      });
+
+      const drainPromise = drainSseStream(reader, {
+        stopOnEventTypes: ['session_stop', 'session_finalized'],
+        onPause: reason => {
+          if (!readyResolved && pauseReasons.has(reason)) {
+            readyResolved = true;
+            readyResolve?.(true);
+          }
+        },
+      })
+        .then(() => {
+          if (!readyResolved) {
+            readyResolved = true;
+            readyResolve?.(false);
+          }
+        })
+        .catch(error => {
+          if (!readyResolved) {
+            readyResolved = true;
+            readyResolve?.(false);
+          }
+          throw error;
+        });
+
+      const ready = await readyPromise;
+      if (!ready) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore cancel errors (connection may already be closed).
+        }
+        return false;
+      }
+
+      // Keep draining in the background until the session ends.
+      void drainPromise.catch(error => {
+        console.warn('[invokeSession] Prewarm stream ended with error:', error);
+      });
+
+      return true;
+    }
+
     const drainResult = await drainSseStream(reader, {
       stopOnEventTypes: ['session_stop', 'session_finalized'],
       stopOnPauseReasons: ['awaiting_user_message'],

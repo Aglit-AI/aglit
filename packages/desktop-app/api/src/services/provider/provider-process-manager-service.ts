@@ -123,6 +123,17 @@ export class ProviderProcessManagerService {
           PATH: process.env.PATH,
           // Keep HOME for config file resolution
           HOME: process.env.HOME,
+          // On Windows, HOME is not always set; providers need USERPROFILE and
+          // HOMEDRIVE/HOMEPATH for config file resolution (e.g. ~/.claude.json)
+          ...(process.platform === 'win32'
+            ? {
+                USERPROFILE: process.env.USERPROFILE,
+                HOMEDRIVE: process.env.HOMEDRIVE,
+                HOMEPATH: process.env.HOMEPATH,
+                APPDATA: process.env.APPDATA,
+                LOCALAPPDATA: process.env.LOCALAPPDATA,
+              }
+            : {}),
           // Add provider-specific env vars
           ...env,
         },

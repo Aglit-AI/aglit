@@ -3,7 +3,7 @@
 ## Overview
 
 - **iOS** - Builds locally with Xcode (unlimited, no EAS quota)
-- **Android** - Builds with EAS cloud (15 builds/month free)
+- **Android** - Builds locally with Gradle (unlimited, no EAS quota). EAS cloud available as fallback.
 
 ## Quick Start
 
@@ -13,7 +13,7 @@ cd packages/mobile-app
 # Deploy iOS (builds locally with Xcode)
 pnpm run deploy:ios
 
-# Deploy Android (uses EAS cloud)
+# Deploy Android (builds locally with Gradle)
 pnpm run deploy:android
 
 # Deploy both platforms
@@ -22,6 +22,10 @@ pnpm run deploy
 # Version bumps (works with any command above)
 pnpm run deploy:ios minor   # 0.1.0 → 0.2.0
 pnpm run deploy:ios major   # 0.1.0 → 1.0.0
+
+# Local development
+pnpm run dev              # iOS simulator (default)
+pnpm run dev:android      # Android emulator
 ```
 
 ## Prerequisites
@@ -45,6 +49,56 @@ pnpm run deploy:ios major   # 0.1.0 → 1.0.0
 4. Ensure "Automatically manage signing" is checked
 5. Select Team: 8DVJD3J343
 6. Verify bundle identifier: `ai.aglit.mobile`
+
+### For Android Builds
+
+**Required:**
+- Android SDK installed (`ANDROID_HOME` set)
+- JDK 17 (version locked in `.java-version`)
+- NDK 27.1 (installed via `sdkmanager`)
+
+**JDK Setup:**
+
+The project uses a `.java-version` lock file to ensure all developers use the same JDK version.
+The build scripts (`start-expo.js`, `deploy-android.js`) automatically resolve the correct JDK
+and set `JAVA_HOME` + `android/local.properties`. You just need to install JDK 17:
+
+```bash
+# Option 1: Homebrew (recommended)
+brew install --cask temurin@17
+
+# Option 2: Manual install
+# Download from https://adoptium.net/temurin/releases/?version=17
+# Place in ~/Library/Java/JavaVirtualMachines/
+```
+
+The scripts search in this order:
+1. `/usr/libexec/java_home -v 17` (Homebrew / system installs)
+2. `~/Library/Java/JavaVirtualMachines/jdk-17*` (manual installs)
+3. `JAVA_HOME` env var (if it points to JDK 17)
+
+**SDK Setup (macOS):**
+```bash
+# Install command-line tools
+brew install --cask android-commandlinetools
+
+# Install required SDK components
+sdkmanager --sdk_root="$HOME/Library/Android/sdk" \
+  "platforms;android-36" "build-tools;36.0.0" \
+  "ndk;27.1.12297006" "cmdline-tools;latest"
+
+# Add to ~/.zshrc:
+export ANDROID_HOME=$HOME/Library/Android/sdk
+export ANDROID_SDK_ROOT=$ANDROID_HOME
+export PATH=$PATH:$ANDROID_HOME/emulator
+export PATH=$PATH:$ANDROID_HOME/platform-tools
+export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin
+```
+
+**Release Signing:**
+- A release keystore is auto-generated on first deploy at `android/app/release.keystore`
+- Save the generated credentials in `.env.local` (printed during first deploy)
+- Back up `release.keystore` securely - you cannot replace it once uploaded to Google Play
 
 ### For EAS Cloud Builds (Optional)
 
@@ -135,6 +189,11 @@ ASC_APP_ID=1234567890  # Get from App Store Connect
 # Google Play Configuration
 GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH=./google-play-key.json
 
+# Android Release Keystore (auto-generated on first deploy if missing)
+ANDROID_KEYSTORE_PASSWORD=your-keystore-password
+ANDROID_KEY_ALIAS=aglit-ai
+ANDROID_KEY_PASSWORD=your-key-password
+
 # Google OAuth Clients
 GOOGLE_WEB_CLIENT_ID=457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com
 GOOGLE_IOS_CLIENT_ID=457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com
@@ -197,22 +256,37 @@ Configuration (env vars):
 
 `App has been submitted`
 
-### Android Deployment (EAS Cloud Build)
+### Android Deployment (Local Gradle Build)
 
 ```bash
-# Full deployment (build + upload to Google Play)
+# Full deployment (build AAB locally + upload to Google Play)
 pnpm run deploy:android
 
 # Version bumps
-pnpm run deploy:android patch
-pnpm run deploy:android minor
-pnpm run deploy:android major
+pnpm run deploy:android patch   # 0.1.0 → 0.1.1 (default)
+pnpm run deploy:android minor   # 0.1.0 → 0.2.0
+pnpm run deploy:android major   # 0.1.0 → 1.0.0
+
+# Build only (skip Google Play upload)
+pnpm run deploy:android -- --build-only
+
+# Build APK instead of AAB (for direct install/testing)
+pnpm run deploy:android -- --apk
+
+# Use EAS cloud build instead of local Gradle
+pnpm run deploy:android -- --eas
+
+# Submit latest build without rebuilding
+pnpm run deploy:android -- --submit-only
+
+# Dry run (test without changes)
+pnpm run deploy:android -- --dry-run
 ```
 
 ### Deploy Both Platforms
 
 ```bash
-# iOS (local) + Android (EAS cloud)
+# iOS (local Xcode) + Android (local Gradle)
 pnpm run deploy
 
 # With version bumps
@@ -229,9 +303,11 @@ pnpm run deploy:android -- --build-only
 
 # Upload only (use existing build)
 pnpm run deploy:ios -- --upload-only
+pnpm run deploy:android -- --submit-only
 
 # Dry run (test without changes)
 pnpm run deploy:ios -- --dry-run
+pnpm run deploy:android -- --dry-run
 ```
 
 ## Deployment Process
@@ -255,21 +331,29 @@ pnpm run deploy:ios -- --dry-run
 
 ### Android Deployment (`pnpm run deploy:android`)
 
-**Method**: EAS cloud build (15 builds/month free)
+**Method**: Local Gradle build (default) or EAS cloud build (with `--eas`)
 
-1. **Bump Version**: Update version in `package.json` and `app.json`
-2. **Build Android**: Submit build to EAS (~10-20 minutes)
-3. **Submit**: Upload to Google Play Console (Internal Testing)
-4. **Git Tag**: Create and push git tag `mobile-v{version}`
+1. **Bump Version**: Update version in `package.json`, `app.json`, and `build.gradle`
+2. **Increment Version Code**: Auto-increment `versionCode` in `build.gradle`
+3. **Generate Keystore**: Auto-generate release keystore if missing (first deploy only)
+4. **Clean Build**: Clean previous Gradle builds
+5. **Build AAB**: Build release AAB with `./gradlew bundleRelease`
+6. **Submit**: Upload to Google Play Console (internal track) via `eas submit`
+7. **Git Tag**: Create and push git tag `mobile-android-v{version}`
 
-**Benefits:**
-- 🤖 No local Android SDK setup needed
-- ☁️ Consistent build environment
-- 🔄 Automated dependency management
+**Benefits (local build):**
+- Unlimited builds (no EAS quota)
+- Faster (no cloud queue wait)
+- Full control over build process
+- Works offline (except upload)
+
+**EAS cloud fallback** (`--eas`):
+- No local Android SDK needed
+- Consistent build environment
 
 ### Both Platforms (`pnpm run deploy`)
 
-Runs both iOS (local) + Android (EAS) deployments sequentially.
+Runs both iOS (local Xcode) + Android (local Gradle) deployments sequentially.
 
 ## Monitoring Builds
 
@@ -306,13 +390,12 @@ After submission:
 
 ## Build Methods
 
-| Feature | iOS (`deploy:ios`) | Android (`deploy:android`) |
-|---------|-------------------|---------------------------|
-| **Build Method** | Local Xcode | EAS Cloud |
-| **Cost** | Free (unlimited) | 15 builds/month free |
-| **Speed** | ~5-10 min | ~10-20 min |
-| **Setup Required** | Xcode installed | EAS account |
-| **Works Offline** | ✅ (except upload) | ❌ |
+| Feature | iOS (`deploy:ios`) | Android (`deploy:android`) | Android (`--eas`) |
+|---------|-------------------|---------------------------|-------------------|
+| **Build Method** | Local Xcode | Local Gradle | EAS Cloud |
+| **Cost** | Free (unlimited) | Free (unlimited) | 15 builds/month free |
+| **Setup Required** | Xcode installed | Android SDK + JDK | EAS account |
+| **Works Offline** | Yes (except upload) | Yes (except upload) | No |
 
 ## Troubleshooting
 
@@ -338,9 +421,34 @@ xcode-select --install
 - Check for unnecessary assets in `assets/` folder
 - Remove unused dependencies from `package.json`
 
-### EAS Build Issues
+### Android Local Build Issues
 
-### Build Fails
+**"ANDROID_HOME not set"**
+```bash
+# Add to ~/.zshrc:
+export ANDROID_HOME=$HOME/Library/Android/sdk
+export ANDROID_SDK_ROOT=$ANDROID_HOME
+```
+
+**"SDK not found" or missing platform/build-tools**
+```bash
+# Install required SDK components:
+sdkmanager --sdk_root="$ANDROID_HOME" \
+  "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"
+```
+
+**"Gradle wrapper not found"**
+```bash
+# Regenerate Android project:
+npx expo prebuild --platform android
+```
+
+**"Keystore was tampered with, or password was incorrect"**
+- Check ANDROID_KEYSTORE_PASSWORD in `.env.local` matches the keystore
+- If lost, delete `android/app/release.keystore` and redeploy (generates new one)
+- Note: a new keystore means you cannot update existing Play Store app
+
+### EAS Build Issues (cloud fallback)
 
 ```bash
 # Clear EAS cache
@@ -384,17 +492,28 @@ cat app.json | grep version
 
 ## Initial Setup Checklist
 
-- [ ] Create Expo account and login: `npx eas login`
-- [ ] Get Expo token: `npx eas whoami --show-token`
+### iOS
+- [ ] Install Xcode and command line tools
+- [ ] Set up signing in Xcode (Team 8DVJD3J343)
 - [ ] Create app in App Store Connect
 - [ ] Get App Store Connect App ID (ASC_APP_ID)
+- [ ] Add Apple credentials to `.env.local`
+
+### Android
+- [ ] Install JDK 17: `brew install --cask temurin@17` (version locked in `.java-version`)
+- [ ] Install Android SDK: `brew install --cask android-commandlinetools`
+- [ ] Install SDK components: `sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006"`
+- [ ] Set `ANDROID_HOME` in `~/.zshrc`
 - [ ] Create app in Google Play Console
-- [ ] Create Google Cloud service account
-- [ ] Download google-play-key.json
+- [ ] Create Google Cloud service account for Play Store uploads
+- [ ] Download `google-play-key.json` to `packages/mobile-app/`
 - [ ] Grant service account access in Play Console
-- [ ] Fill in all values in `.env.local`
-- [ ] Test build: `pnpm run build:ios` or `pnpm run build:android`
-- [ ] Test deploy: `pnpm run deploy:ios -- --dry-run`
+
+### Common
+- [ ] Fill in all values in `.env.local` (copy from `.env.local.example`)
+- [ ] Test iOS deploy: `pnpm run deploy:ios -- --dry-run`
+- [ ] Test Android deploy: `pnpm run deploy:android -- --dry-run`
+- [ ] (Optional) Create Expo account for EAS cloud builds: `npx eas login`
 
 ## Resources
 

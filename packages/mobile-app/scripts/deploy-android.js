@@ -2,50 +2,20 @@
 
 /**
  * Android deployment script
- * Builds and submits Android app using EAS cloud
- * Note: For iOS, use deploy-ios.js instead
+ * Builds Android app locally with Gradle and optionally submits to Google Play.
+ * Defaults to local Gradle builds (unlimited, no EAS quota).
+ * Pass --eas to use EAS cloud builds instead.
  */
 
 const { execSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { ensureJavaHome } = require('./resolve-java');
 
-// Configuration
-const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
-const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
-
-function log(message) {
-  console.log(`📱 [Mobile Deploy] ${message}`);
-}
-
-function error(message) {
-  console.error(`❌ [Mobile Deploy] ${message}`);
-}
-
-function success(message) {
-  console.log(`✅ [Mobile Deploy] ${message}`);
-}
-
-function run(command, options = {}) {
-  log(`Running: ${command}`);
-  try {
-    const result = execSync(command, {
-      stdio: options.silent ? 'pipe' : 'inherit',
-      cwd: options.cwd || process.cwd(),
-      encoding: 'utf8',
-      env: { ...process.env, ...options.env },
-    });
-    return result;
-  } catch (err) {
-    error(`Command failed: ${command}`);
-    error(err.message);
-    process.exit(1);
-  }
-}
-
-// Load environment variables from root .env.development
-function loadEnvFile() {
-  const envPath = path.join(__dirname, '..', '..', '..', '.env.development');
+// Load environment variables from env files
+function loadEnvFile(envPath) {
   if (fs.existsSync(envPath)) {
     const envContent = fs.readFileSync(envPath, 'utf8');
     envContent.split('\n').forEach(line => {
@@ -58,10 +28,66 @@ function loadEnvFile() {
         }
       }
     });
-    log('Loaded environment from .env.development');
-  } else {
-    log('No .env.development file found - using environment variables');
   }
+}
+
+// Load env from root .env.development then .env.local
+loadEnvFile(path.join(__dirname, '..', '..', '..', '.env.development'));
+loadEnvFile(path.join(__dirname, '..', '.env.local'));
+
+// Configuration
+const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
+const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
+const ANDROID_PROJECT_PATH = path.join(__dirname, '..', 'android');
+const BUILD_GRADLE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'build.gradle');
+const RELEASE_KEYSTORE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'release.keystore');
+
+function log(message) {
+  console.log(`📱 [Android Deploy] ${message}`);
+}
+
+function error(message) {
+  console.error(`❌ [Android Deploy] ${message}`);
+}
+
+function success(message) {
+  console.log(`✅ [Android Deploy] ${message}`);
+}
+
+function run(command, options = {}) {
+  if (!options.silent) {
+    const sanitizedCommand = options.sanitize
+      ? command.replace(/--storepass\s+"[^"]+"/g, '--storepass "***"')
+      : command;
+    log(`Running: ${sanitizedCommand}`);
+  }
+  try {
+    const result = execSync(command, {
+      stdio: options.silent ? 'pipe' : 'inherit',
+      cwd: options.cwd || process.cwd(),
+      encoding: 'utf8',
+      env: { ...process.env, ...options.env },
+    });
+    return result;
+  } catch (err) {
+    if (!options.allowFail) {
+      const sanitizedCommand = options.sanitize
+        ? command.replace(/--storepass\s+"[^"]+"/g, '--storepass "***"')
+        : command;
+      error(`Command failed: ${sanitizedCommand}`);
+      error(err.message);
+      process.exit(1);
+    }
+    return null;
+  }
+}
+
+function resolveAndroidHome() {
+  if (process.env.ANDROID_HOME) return process.env.ANDROID_HOME;
+  if (process.env.ANDROID_SDK_ROOT) return process.env.ANDROID_SDK_ROOT;
+  const defaultPath = path.join(os.homedir(), 'Library/Android/sdk');
+  if (fs.existsSync(defaultPath)) return defaultPath;
+  return null;
 }
 
 function getCurrentVersion() {
@@ -76,7 +102,6 @@ function bumpVersion(type = 'patch') {
   const appJson = JSON.parse(fs.readFileSync(APP_JSON_PATH, 'utf8'));
   const currentVersion = packageJson.version;
 
-  // Parse current version
   const [major, minor, patch] = currentVersion.split('.').map(Number);
 
   let newVersion;
@@ -105,70 +130,218 @@ function bumpVersion(type = 'patch') {
   return newVersion;
 }
 
-function buildIOS() {
-  log('Building iOS app with EAS...');
-  run('npx eas-cli build --platform ios --profile production --non-interactive');
-  success('iOS build submitted to EAS');
+function getCurrentVersionCode() {
+  const buildGradle = fs.readFileSync(BUILD_GRADLE_PATH, 'utf8');
+  // Match the Gradle property default: Integer.parseInt(findProperty('ANDROID_VERSION_CODE') ?: '1')
+  const match = buildGradle.match(/findProperty\('ANDROID_VERSION_CODE'\)\s*\?:\s*'(\d+)'/);
+  if (match) return parseInt(match[1], 10);
+  // Fallback: look for hardcoded versionCode
+  const fallback = buildGradle.match(/versionCode\s+(\d+)/);
+  return fallback ? parseInt(fallback[1], 10) : 1;
 }
 
-function buildAndroid() {
-  log('Building Android app with EAS...');
+function incrementVersionCode() {
+  const currentCode = getCurrentVersionCode();
+  const newCode = currentCode + 1;
+
+  log(`Incrementing version code: ${currentCode} → ${newCode}`);
+
+  let buildGradle = fs.readFileSync(BUILD_GRADLE_PATH, 'utf8');
+  buildGradle = buildGradle.replace(
+    /findProperty\('ANDROID_VERSION_CODE'\)\s*\?:\s*'\d+'/,
+    `findProperty('ANDROID_VERSION_CODE') ?: '${newCode}'`
+  );
+  fs.writeFileSync(BUILD_GRADLE_PATH, buildGradle);
+
+  success(`Version code incremented to ${newCode}`);
+  return newCode;
+}
+
+function updateGradleVersionName(version) {
+  log(`Updating versionName in build.gradle to ${version}...`);
+
+  let buildGradle = fs.readFileSync(BUILD_GRADLE_PATH, 'utf8');
+  buildGradle = buildGradle.replace(
+    /findProperty\('ANDROID_VERSION_NAME'\)\s*\?:\s*'[^']+'/,
+    `findProperty('ANDROID_VERSION_NAME') ?: '${version}'`
+  );
+  fs.writeFileSync(BUILD_GRADLE_PATH, buildGradle);
+
+  success(`versionName updated to ${version}`);
+}
+
+function ensureReleaseKeystore() {
+  if (fs.existsSync(RELEASE_KEYSTORE_PATH)) {
+    log('Release keystore found.');
+    return true;
+  }
+
+  log('Release keystore not found. Generating one...');
+
+  const password = process.env.ANDROID_KEYSTORE_PASSWORD || crypto.randomBytes(16).toString('hex');
+  const alias = process.env.ANDROID_KEY_ALIAS || 'aglit-ai';
+
+  run(
+    `keytool -genkeypair -v ` +
+      `-storetype PKCS12 ` +
+      `-keystore "${RELEASE_KEYSTORE_PATH}" ` +
+      `-alias "${alias}" ` +
+      `-keyalg RSA -keysize 2048 -validity 10000 ` +
+      `-storepass "${password}" ` +
+      `-keypass "${password}" ` +
+      `-dname "CN=Aglit AI, O=Aglit AI, L=Unknown, ST=Unknown, C=US"`,
+    { sanitize: true }
+  );
+
+  success('Release keystore generated at android/app/release.keystore');
+  log('');
+  log('IMPORTANT: Save these credentials in your .env.local:');
+  log(`  ANDROID_KEYSTORE_PASSWORD=${password}`);
+  log(`  ANDROID_KEY_ALIAS=${alias}`);
+  log(`  ANDROID_KEY_PASSWORD=${password}`);
+  log('');
+  log('Back up the release.keystore file securely. You cannot replace it');
+  log('once uploaded to Google Play.');
+
+  // Set in process env for this run
+  process.env.ANDROID_KEYSTORE_PASSWORD = password;
+  process.env.ANDROID_KEY_ALIAS = alias;
+  process.env.ANDROID_KEY_PASSWORD = password;
+
+  return true;
+}
+
+function cleanBuild() {
+  log('Cleaning previous builds...');
+  run('./gradlew clean', { cwd: ANDROID_PROJECT_PATH });
+}
+
+function buildAAB() {
+  log('Building Android App Bundle (AAB)...');
+  log('This may take several minutes...');
+
+  const env = {};
+  const androidHome = resolveAndroidHome();
+  if (androidHome) {
+    env.ANDROID_HOME = androidHome;
+    env.ANDROID_SDK_ROOT = androidHome;
+  }
+  if (process.env.ANDROID_KEYSTORE_PASSWORD) {
+    env.ANDROID_KEYSTORE_PASSWORD = process.env.ANDROID_KEYSTORE_PASSWORD;
+    env.ANDROID_KEY_ALIAS = process.env.ANDROID_KEY_ALIAS;
+    env.ANDROID_KEY_PASSWORD = process.env.ANDROID_KEY_PASSWORD;
+  }
+
+  run('./gradlew bundleRelease', { cwd: ANDROID_PROJECT_PATH, env });
+
+  const aabPath = path.join(
+    ANDROID_PROJECT_PATH,
+    'app',
+    'build',
+    'outputs',
+    'bundle',
+    'release',
+    'app-release.aab'
+  );
+
+  if (!fs.existsSync(aabPath)) {
+    error(`AAB not found at expected location: ${aabPath}`);
+    process.exit(1);
+  }
+
+  success(`AAB built: ${aabPath}`);
+  return aabPath;
+}
+
+function buildAPK() {
+  log('Building Android APK...');
+  log('This may take several minutes...');
+
+  const env = {};
+  const androidHome = resolveAndroidHome();
+  if (androidHome) {
+    env.ANDROID_HOME = androidHome;
+    env.ANDROID_SDK_ROOT = androidHome;
+  }
+  if (process.env.ANDROID_KEYSTORE_PASSWORD) {
+    env.ANDROID_KEYSTORE_PASSWORD = process.env.ANDROID_KEYSTORE_PASSWORD;
+    env.ANDROID_KEY_ALIAS = process.env.ANDROID_KEY_ALIAS;
+    env.ANDROID_KEY_PASSWORD = process.env.ANDROID_KEY_PASSWORD;
+  }
+
+  run('./gradlew assembleRelease', { cwd: ANDROID_PROJECT_PATH, env });
+
+  const apkPath = path.join(
+    ANDROID_PROJECT_PATH,
+    'app',
+    'build',
+    'outputs',
+    'apk',
+    'release',
+    'app-release.apk'
+  );
+
+  if (!fs.existsSync(apkPath)) {
+    error(`APK not found at expected location: ${apkPath}`);
+    process.exit(1);
+  }
+
+  success(`APK built: ${apkPath}`);
+  return apkPath;
+}
+
+function buildEAS() {
+  log('Building Android app with EAS cloud...');
   run('npx eas-cli build --platform android --profile production --non-interactive');
   success('Android build submitted to EAS');
 }
 
-function submitIOS() {
-  log('Submitting iOS app to App Store...');
-
-  if (!process.env.ASC_APP_ID) {
-    error('ASC_APP_ID not set in .env.development - skipping iOS submission');
-    error('Create your app in App Store Connect first, then add ASC_APP_ID to .env.development');
-    return;
-  }
-
-  run('npx eas-cli submit --platform ios --latest --profile production');
-  success('iOS app submitted to App Store Connect');
-}
-
-function submitAndroid() {
+function submitToGooglePlay(artifactPath) {
   log('Submitting Android app to Google Play...');
 
   if (!process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH) {
-    error('GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH not set - skipping Android submission');
-    error('Set up Google Play service account and add the key path to .env.development');
+    error('GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH not set - skipping Google Play submission');
+    error('Set up Google Play service account and add the key path to .env.local');
+    log('See MOBILE_DEPLOYMENT.md for setup instructions.');
     return;
   }
 
-  const keyPath = path.join(__dirname, '..', process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH);
+  const keyPath = path.resolve(__dirname, '..', process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH);
   if (!fs.existsSync(keyPath)) {
     error(`Google Play service account key not found at: ${keyPath}`);
     return;
   }
 
-  run('npx eas-cli submit --platform android --latest --profile production');
-  success('Android app submitted to Google Play Console');
+  // Use EAS submit with the local artifact
+  if (artifactPath) {
+    run(`npx eas-cli submit --platform android --path "${artifactPath}" --profile production`);
+  } else {
+    run('npx eas-cli submit --platform android --latest --profile production');
+  }
+  success('Android app submitted to Google Play Console (internal track)');
 }
 
-function commitAndPush(version) {
+function commitAndTag(version, versionCode) {
   log('Committing version bump...');
 
   const packageDir = path.join(__dirname, '..');
 
-  // Commit the version bump
-  run(`git add package.json app.json`, { cwd: packageDir });
-  run(`git commit -m "chore(mobile): bump version to ${version} [skip ci]"`, { cwd: packageDir });
+  run('git add package.json app.json android/app/build.gradle', { cwd: packageDir });
+  run(
+    `git commit -m "chore(mobile): bump Android version to ${version} (code ${versionCode}) [skip ci]"`,
+    { cwd: packageDir }
+  );
 
-  // Create and push tag
-  run(`git tag mobile-v${version}`, { cwd: packageDir });
+  run(`git tag mobile-android-v${version}`, { cwd: packageDir });
   run('git push origin master', { cwd: packageDir });
-  run(`git push origin mobile-v${version}`, { cwd: packageDir });
+  run(`git push origin mobile-android-v${version}`, { cwd: packageDir });
 
   success('Version committed and pushed');
 }
 
 function showHelp() {
   console.log(`
-📱 Android Deployment
+📱 Android Deployment (Local Gradle Build)
 
 Usage: pnpm run deploy:android [version-type] [options]
 
@@ -179,27 +352,32 @@ Version Types:
 
 Options:
   --dry-run, -n      - Show what would happen without making changes
-  --android-only     - Android only mode
-  --build-only       - Build without submitting to stores
-  --submit-only      - Submit latest builds without building
+  --build-only       - Build without submitting to Google Play
+  --submit-only      - Submit latest build without rebuilding
+  --apk              - Build APK instead of AAB (for direct install)
+  --eas              - Use EAS cloud build instead of local Gradle
+  --android-only     - (Legacy) Android only mode (default behavior)
 
 Examples:
-  pnpm run deploy:android                # Build and submit to Google Play
-  pnpm run deploy:android minor          # Minor version bump
-  pnpm run deploy:android -- --build-only # Build without store submission
-  pnpm run deploy:android -- --dry-run   # Test without changes
+  pnpm run deploy:android                  # Build AAB locally + submit
+  pnpm run deploy:android minor            # Minor version bump
+  pnpm run deploy:android -- --build-only  # Build without store submission
+  pnpm run deploy:android -- --apk         # Build APK for direct install
+  pnpm run deploy:android -- --eas         # Use EAS cloud build
+  pnpm run deploy:android -- --dry-run     # Test without changes
 
 This command will:
-1. Bump the version in package.json and app.json
-2. Build Android app with EAS
-3. Submit build to Google Play Console
-4. Commit and push the version bump
+1. Bump version in package.json, app.json, and build.gradle
+2. Increment Android versionCode
+3. Build AAB locally with ./gradlew bundleRelease
+4. Submit build to Google Play Console (internal track)
+5. Commit and push the version bump with git tag
 
 Requirements:
-- EAS CLI installed (npx eas-cli)
-- Expo account configured (npx eas login)
-- .env with credentials
-- App created in Google Play Console
+- Android SDK (ANDROID_HOME set)
+- JDK matching .java-version (currently JDK 17)
+- Release keystore at android/app/release.keystore (auto-generated if missing)
+- For Google Play submission: GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH in .env.local
 `);
 }
 
@@ -212,10 +390,10 @@ function main() {
   }
 
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
-  const iosOnly = args.includes('--ios-only');
-  const androidOnly = args.includes('--android-only');
   const buildOnly = args.includes('--build-only');
   const submitOnly = args.includes('--submit-only');
+  const buildAPKFlag = args.includes('--apk');
+  const useEAS = args.includes('--eas');
   const versionType =
     args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
 
@@ -226,15 +404,13 @@ function main() {
     process.exit(1);
   }
 
-  log('Starting mobile app deployment...');
+  log('Starting Android deployment...');
   log(`Version bump type: ${versionType}`);
-  if (isDryRun) {
-    log('🧪 DRY RUN MODE - No files will be modified or pushed');
-  }
-  if (iosOnly) log('📱 iOS only mode');
-  if (androidOnly) log('🤖 Android only mode');
-  if (buildOnly) log('🔨 Build only - skipping store submission');
-  if (submitOnly) log('📤 Submit only - skipping build');
+  if (isDryRun) log('DRY RUN MODE - No files will be modified');
+  if (buildOnly) log('Build only - skipping Google Play submission');
+  if (submitOnly) log('Submit only - using latest build');
+  if (buildAPKFlag) log('Building APK (instead of AAB)');
+  if (useEAS) log('Using EAS cloud build (instead of local Gradle)');
 
   // Check if we're in the right directory
   if (!fs.existsSync(PACKAGE_JSON_PATH)) {
@@ -242,83 +418,108 @@ function main() {
     process.exit(1);
   }
 
-  // Load environment variables
-  loadEnvFile();
+  // Check prerequisites for local builds
+  if (!useEAS && !submitOnly) {
+    const androidHome = resolveAndroidHome();
+    if (!androidHome) {
+      error('ANDROID_HOME not set and SDK not found at ~/Library/Android/sdk');
+      error('Set ANDROID_HOME or install Android SDK. See MOBILE_DEPLOYMENT.md.');
+      process.exit(1);
+    }
+    log(`Using Android SDK: ${androidHome}`);
+    process.env.ANDROID_HOME = androidHome;
+    process.env.ANDROID_SDK_ROOT = androidHome;
 
-  // Check if EAS CLI is available
-  try {
-    run('npx eas-cli --version', { silent: true });
-  } catch (err) {
-    error('EAS CLI is required. It will be installed via npx on first run.');
+    // Ensure the correct JDK is selected (reads .java-version lock file)
+    ensureJavaHome();
+
+    // Check Gradle wrapper
+    const gradlewPath = path.join(ANDROID_PROJECT_PATH, 'gradlew');
+    if (!fs.existsSync(gradlewPath)) {
+      error('Gradle wrapper not found at android/gradlew');
+      error('Run "npx expo prebuild" to generate Android project');
+      process.exit(1);
+    }
   }
 
   try {
     if (isDryRun) {
-      // Dry run - just show what would happen
       const currentVersion = getCurrentVersion();
-      const newVersion = bumpVersion(versionType);
-      log(`Would bump version: ${currentVersion} → ${newVersion}`);
+      const currentCode = getCurrentVersionCode();
+      log(`Current version: ${currentVersion} (code ${currentCode})`);
 
+      // Compute new version without writing
+      const [major, minor, patchNum] = currentVersion.split('.').map(Number);
+      let newVersion;
+      switch (versionType) {
+        case 'major':
+          newVersion = `${major + 1}.0.0`;
+          break;
+        case 'minor':
+          newVersion = `${major}.${minor + 1}.0`;
+          break;
+        default:
+          newVersion = `${major}.${minor}.${patchNum + 1}`;
+          break;
+      }
+
+      log(`Would bump to: ${newVersion} (code ${currentCode + 1})`);
       if (!submitOnly) {
-        if (!androidOnly) log('Would build iOS app');
-        if (!iosOnly) log('Would build Android app');
+        log(
+          useEAS
+            ? 'Would build with EAS cloud'
+            : `Would build ${buildAPKFlag ? 'APK' : 'AAB'} locally`
+        );
       }
-
       if (!buildOnly) {
-        if (!androidOnly) log('Would submit iOS to App Store');
-        if (!iosOnly) log('Would submit Android to Google Play');
+        log('Would submit to Google Play (internal track)');
       }
-
       log('Would commit and push changes');
-
-      // Revert version change
-      const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
-      const appJson = JSON.parse(fs.readFileSync(APP_JSON_PATH, 'utf8'));
-      packageJson.version = currentVersion;
-      appJson.expo.version = currentVersion;
-      fs.writeFileSync(PACKAGE_JSON_PATH, JSON.stringify(packageJson, null, 2) + '\n');
-      fs.writeFileSync(APP_JSON_PATH, JSON.stringify(appJson, null, 2) + '\n');
-
       success('Dry run completed - no changes made');
       return;
     }
 
-    // 1. Bump version (unless submit-only)
+    // 1. Bump version and version code (unless submit-only)
     let newVersion = getCurrentVersion();
+    let newVersionCode;
     if (!submitOnly) {
       newVersion = bumpVersion(versionType);
+      updateGradleVersionName(newVersion);
+      newVersionCode = incrementVersionCode();
+    } else {
+      newVersionCode = getCurrentVersionCode();
     }
 
-    // 2. Build apps (unless submit-only)
+    // 2. Build (unless submit-only)
+    let artifactPath;
     if (!submitOnly) {
-      if (!androidOnly) {
-        buildIOS();
-      }
-      if (!iosOnly) {
-        buildAndroid();
+      if (useEAS) {
+        buildEAS();
+      } else {
+        // Ensure release keystore exists for local builds
+        ensureReleaseKeystore();
+        cleanBuild();
+        artifactPath = buildAPKFlag ? buildAPK() : buildAAB();
       }
     }
 
-    // 3. Submit to stores (unless build-only)
+    // 3. Submit to Google Play (unless build-only)
     if (!buildOnly) {
-      log('Waiting a moment for builds to be processed...');
-      run('sleep 30'); // Give EAS a moment to process
-
-      if (!androidOnly) {
-        submitIOS();
-      }
-      if (!iosOnly) {
-        submitAndroid();
-      }
+      submitToGooglePlay(artifactPath);
+    } else {
+      success(`Build complete! Artifact: ${artifactPath || '(EAS cloud)'}`);
+      log('To submit later, run with --submit-only');
     }
 
     // 4. Commit and push (unless submit-only)
     if (!submitOnly) {
-      commitAndPush(newVersion);
+      commitAndTag(newVersion, newVersionCode);
     }
 
-    success(`Mobile deployment complete! Version ${newVersion}`);
-    success('Check build status: npx eas-cli build:list');
+    success(`Android deployment complete! Version ${newVersion} (code ${newVersionCode})`);
+    if (!buildOnly) {
+      success('Check status: https://play.google.com/console');
+    }
   } catch (err) {
     error(`Deployment failed: ${err.message}`);
     process.exit(1);
@@ -329,4 +530,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { main, bumpVersion, buildIOS, buildAndroid, submitIOS, submitAndroid };
+module.exports = { main, bumpVersion, buildAAB, buildAPK, submitToGooglePlay };

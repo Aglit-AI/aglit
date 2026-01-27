@@ -5,6 +5,9 @@
  * Extracted from dev-server.ts to keep files under the line limit.
  */
 
+/** Normalize a path to forward slashes for consistent matching across platforms. */
+const normalizePath = (p: string): string => p.replace(/\\/g, '/');
+
 const HMR_PERSISTENT_MODULE_MATCHES = [
   '/api/src/services/stt-bridge',
   '/api/src/services/tool/first-party-providers/system/tools/kokoro-bridge',
@@ -12,7 +15,7 @@ const HMR_PERSISTENT_MODULE_MATCHES = [
 ];
 
 const shouldPersistModule = (modulePath: string): boolean =>
-  HMR_PERSISTENT_MODULE_MATCHES.some(match => modulePath.includes(match));
+  HMR_PERSISTENT_MODULE_MATCHES.some(match => normalizePath(modulePath).includes(match));
 
 /**
  * Clear require cache for all API source files.
@@ -22,10 +25,11 @@ export function clearApiCache(): number {
   const toDelete: string[] = [];
 
   for (const key of Object.keys(require.cache)) {
-    if (key.includes('/api/src/') && !key.includes('node_modules') && !shouldPersistModule(key)) {
+    const nk = normalizePath(key);
+    if (nk.includes('/api/src/') && !nk.includes('node_modules') && !shouldPersistModule(key)) {
       toDelete.push(key);
     }
-    if (key.includes('/routers/') && !shouldPersistModule(key)) {
+    if (nk.includes('/routers/') && !shouldPersistModule(key)) {
       toDelete.push(key);
     }
   }
@@ -46,11 +50,12 @@ export function clearApiCacheForPaths(paths: string[]): number {
   const toDelete: string[] = [];
 
   for (const key of Object.keys(require.cache)) {
-    if (!key.includes('/api/src/')) {
+    const nk = normalizePath(key);
+    if (!nk.includes('/api/src/')) {
       continue;
     }
 
-    if (normalized.some(entry => key.includes(entry)) && !shouldPersistModule(key)) {
+    if (normalized.some(entry => nk.includes(entry)) && !shouldPersistModule(key)) {
       toDelete.push(key);
     }
   }
@@ -71,18 +76,19 @@ export function clearPublishedAgentsCache(): number {
   const toDelete: string[] = [];
 
   for (const key of Object.keys(require.cache)) {
+    const nk = normalizePath(key);
     if (
-      key.includes('@aglit-ai/published-agents') ||
-      key.includes('published-agents/dist') ||
-      key.includes('published-agents/src') ||
-      key.includes('/packages/published-agents/')
+      nk.includes('@aglit-ai/published-agents') ||
+      nk.includes('published-agents/dist') ||
+      nk.includes('published-agents/src') ||
+      nk.includes('/packages/published-agents/')
     ) {
       toDelete.push(key);
     }
-    if (key.includes('/api/src/services/agent/')) {
+    if (nk.includes('/api/src/services/agent/')) {
       toDelete.push(key);
     }
-    if (key.includes('default-agent') || key.includes('root-agent')) {
+    if (nk.includes('default-agent') || nk.includes('root-agent')) {
       toDelete.push(key);
     }
   }
@@ -111,12 +117,12 @@ export function clearApiCacheForProviderDirs(patterns: string[]): number {
   const toDelete: string[] = [];
 
   for (const key of Object.keys(require.cache)) {
-    if (!key.includes('/api/src/')) {
+    const nk = normalizePath(key);
+    if (!nk.includes('/api/src/')) {
       continue;
     }
 
-    const normalizedKey = key.replace(/\\/g, '/');
-    if (patterns.some(pattern => normalizedKey.includes(pattern))) {
+    if (patterns.some(pattern => nk.includes(pattern))) {
       toDelete.push(key);
     }
   }

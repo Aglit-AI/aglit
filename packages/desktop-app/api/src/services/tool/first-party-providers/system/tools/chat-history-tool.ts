@@ -265,6 +265,14 @@ export class ChatHistoryTool extends BaseTool {
     const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
     const includeHidden = args.includeHidden === true;
 
+    const shouldHidePrewarm = (conversation: SessionConversation): boolean => {
+      if (!conversation.sessionContext?.hiddenUntilUserMessage) {
+        return false;
+      }
+      const hasUserMessage = (conversation.messages ?? []).some(message => message.role === 'user');
+      return !hasUserMessage;
+    };
+
     // Filter function - remove truly empty sessions
     const shouldIncludeSession = (summary: any): boolean => {
       return summary.messageCount > 0 || summary.toolExecutionCount > 0;
@@ -319,6 +327,10 @@ export class ChatHistoryTool extends BaseTool {
           continue;
         }
         seenIds.add(id);
+
+        if (shouldHidePrewarm(conversation as SessionConversation)) {
+          continue;
+        }
 
         const summary = normalizeSummary(
           conversation as SessionConversation,

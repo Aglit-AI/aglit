@@ -24,9 +24,8 @@ import numpy as np
 # Suppress warnings
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
-# Use offline mode for HuggingFace to avoid network checks after model download
-# This prevents 401 errors and speeds up startup by skipping model update checks
-os.environ['HF_HUB_OFFLINE'] = '1'
+# HF_HUB_OFFLINE is set AFTER the first successful model load (in main())
+# to allow initial downloads while avoiding network checks on subsequent runs
 
 # Import audio preprocessing (gracefully degrades if dependencies missing)
 try:
@@ -176,9 +175,18 @@ def transcribe_buffer(
                 import librosa
                 audio_array = librosa.resample(audio_array, orig_sr=sample_rate, target_sr=16000)
 
-        # Apply audio preprocessing ONLY for English
-        if PREPROCESSING_AVAILABLE and language == 'en':
-            audio_array = preprocess_audio(audio_array, sr=16000, verbose=False)
+        # Apply audio preprocessing
+        if PREPROCESSING_AVAILABLE:
+            # High-pass, pre-emphasis, and Silero VAD apply to all languages.
+            # Spectral denoising is disabled by default (harms Whisper accuracy).
+            audio_array = preprocess_audio(
+                audio_array, sr=16000, verbose=False,
+                # Only enable high-pass/pre-emphasis for English (can corrupt tonal languages)
+                enable_highpass=(language == 'en'),
+                enable_preemphasis=(language == 'en'),
+                # Silero VAD is safe for all languages
+                enable_silero_vad=True,
+            )
 
         # mlx-whisper requires a file path, so write to temp file
         # TODO: Check if mlx-whisper supports numpy arrays directly in future versions
@@ -258,12 +266,17 @@ def transcribe(audio_path: str, model_size: str = "base", language: Optional[str
         audio_array, sr = fast_load_audio(audio_path, target_sr=16000)
         duration = len(audio_array) / sr
 
-        # Apply audio preprocessing ONLY for English
-        # Preprocessing (high-pass, denoise, pre-emphasis) can corrupt tonal languages
-        # like Chinese, Korean, and Japanese, causing Whisper to hallucinate English
+        # Apply audio preprocessing
+        # High-pass and pre-emphasis can corrupt tonal languages (Chinese, Korean, Japanese),
+        # so they are only enabled for English. Silero VAD is safe for all languages.
         preprocessed_path = None
-        if PREPROCESSING_AVAILABLE and language == 'en':
-            audio_array = preprocess_audio(audio_array, sr=16000, verbose=False)
+        if PREPROCESSING_AVAILABLE:
+            audio_array = preprocess_audio(
+                audio_array, sr=16000, verbose=False,
+                enable_highpass=(language == 'en'),
+                enable_preemphasis=(language == 'en'),
+                enable_silero_vad=True,
+            )
             # Write preprocessed audio to temp file
             import tempfile
             with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f:
@@ -340,8 +353,9 @@ def main() -> int:
     if PREPROCESSING_AVAILABLE:
         status = get_preprocessing_status()
         log(f"Audio preprocessing: highpass={status.get('highpass_available', False)}, "
-            f"denoise={status.get('denoise_available', False)}, "
-            f"preemphasis={status.get('preemphasis_available', False)}")
+            f"denoise={status.get('denoise_available', False)} (enabled={status.get('denoise_enabled', False)}), "
+            f"preemphasis={status.get('preemphasis_available', False)}, "
+            f"silero_vad={status.get('silero_vad_available', False)}")
     else:
         log("Audio preprocessing: not available")
 
@@ -378,6 +392,9 @@ def main() -> int:
     finally:
         if os.path.exists(preload_path):
             os.remove(preload_path)
+
+    # Now enable offline mode to skip network checks on subsequent loads
+    os.environ['HF_HUB_OFFLINE'] = '1'
 
     # Signal ready
     print(json.dumps({"ready": True, "preload_time": time.time() - preload_start}), flush=True)

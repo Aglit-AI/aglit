@@ -10,6 +10,7 @@
     "dev:prod": "node ./scripts/start-expo.js --prod",
     "dev:client": "node ./scripts/start-expo.js",
     "dev:go": "node ./scripts/start-expo.js --expo-go",
+    "dev:android": "node ./scripts/start-expo.js --android",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "ios:device": "bash -lc 'nvm use 2>/dev/null; node ./scripts/run-ios-device.js'",

@@ -180,6 +180,7 @@ const resolvePrewarmAgents = (agents: AgentConfig[]): AgentConfig[] =>
 // Max age for prewarmed sessions before they're considered stale and replaced.
 // Keep these warm longer to avoid cold starts when the pool refreshes on demand.
 const PREWARM_MAX_AGE_MS = 60 * 60 * 1000;
+const PREWARM_STALE_GRACE_MS = 2 * 60 * 1000;
 
 const deleteStaleSession = async (sessionsRoot: string, sessionId: string): Promise<void> => {
   try {
@@ -230,15 +231,31 @@ const countAwaitingPrewarmSessions = async (
         };
         if (parsed.hiddenUntilUserMessage === true && !parsed.prewarmClaimedAt) {
           const isActiveInvocation = activeSessionIds.has(entry.name);
+          const updatedAt = parsed?.updatedAt ? Date.parse(parsed.updatedAt) : NaN;
+          const createdAt = parsed?.createdAt ? Date.parse(parsed.createdAt) : NaN;
+          const timestamp = Number.isFinite(updatedAt)
+            ? updatedAt
+            : Number.isFinite(createdAt)
+              ? createdAt
+              : 0;
 
           // Delete prewarmed sessions older than PREWARM_MAX_AGE_MS so they get
           // replaced with fresh ones that have up-to-date frontmost app context.
           if (isSessionTooOld(parsed.createdAt) && !isActiveInvocation) {
+            pendingUserMessageService.cancelWaiters(entry.name);
             void deleteStaleSession(sessionsRoot, entry.name);
             continue;
           }
 
           const hasWaiter = pendingUserMessageService.hasWaiter(entry.name);
+          if (!hasWaiter && !isActiveInvocation) {
+            const ageMs = timestamp > 0 ? Date.now() - timestamp : 0;
+            if (ageMs > PREWARM_STALE_GRACE_MS) {
+              pendingUserMessageService.cancelWaiters(entry.name);
+              void deleteStaleSession(sessionsRoot, entry.name);
+            }
+            continue;
+          }
           if (hasWaiter || isActiveInvocation) {
             count += 1;
           }
@@ -363,7 +380,12 @@ const resolvePrewarmContext = async (): Promise<PrewarmContext | undefined> => {
   }
 };
 
-const startPrewarmInvocation = async (agent: AgentConfig, sessionId: string): Promise<boolean> => {
+type PrewarmInvocationResult = 'ready' | 'claimed' | 'failed';
+
+const startPrewarmInvocation = async (
+  agent: AgentConfig,
+  sessionId: string
+): Promise<PrewarmInvocationResult> => {
   const phrases = await getPrewarmPhrases(agent);
   const prewarmContext = await resolvePrewarmContext();
   const prewarmQuery = buildPrewarmQuery(phrases, prewarmContext);
@@ -384,7 +406,7 @@ const startPrewarmInvocation = async (agent: AgentConfig, sessionId: string): Pr
 
     if (!invoked) {
       console.warn(`⚠️ [Prewarm] Failed to invoke prewarm session for ${agent.id}`);
-      return false;
+      return 'failed';
     }
 
     try {
@@ -400,25 +422,30 @@ const startPrewarmInvocation = async (agent: AgentConfig, sessionId: string): Pr
         hiddenUntilUserMessage?: boolean;
       };
       if (parsed.hiddenUntilUserMessage === false) {
-        return true;
+        console.warn(
+          `⚠️ [Prewarm] Session ${sessionId} was claimed before prewarm finalized for ${agent.id}`
+        );
+        return 'claimed';
       }
       if (parsed.awaitingUserMessage !== true) {
         // Don't retry - just log. Retrying can cause runaway loops on rate limits.
         console.warn(
           `⚠️ [Prewarm] Session ${sessionId} did not respond for ${agent.id} (not retrying)`
         );
+        return 'failed';
       }
     } catch (error) {
       console.warn(`⚠️ [Prewarm] Failed to verify prewarm response for ${agent.id}:`, error);
+      return 'failed';
     }
 
-    return true;
+    return 'ready';
   } catch (error) {
     console.warn(
       `⚠️ [Prewarm] Failed to invoke prewarm session for ${agent.id}:`,
       error instanceof Error ? error.message : error
     );
-    return false;
+    return 'failed';
   }
 };
 
@@ -444,6 +471,14 @@ export async function createPrewarmSession(options: {
   const minCount = Math.max(1, options.minCount ?? 1);
 
   try {
+    const backoff = getPrewarmBackoff(agentId);
+    if (backoff) {
+      console.warn(
+        `⚠️ [Prewarm] Skipping ${agentId} - backoff active (${backoff.reason}, ${Math.max(0, backoff.until - Date.now())}ms remaining)`
+      );
+      return null;
+    }
+
     const agent = await agentManagementService.getAgent(agentId);
     if (!agent) {
       console.warn(`⚠️ [Prewarm] Agent not found: ${agentId}`);
@@ -466,9 +501,13 @@ export async function createPrewarmSession(options: {
       return null;
     }
 
-    const success = await startPrewarmInvocation(agent, sessionId);
-    if (!success) {
+    const result = await startPrewarmInvocation(agent, sessionId);
+    if (result === 'failed') {
       console.warn(`⚠️ [Prewarm] Failed to invoke prewarm session for ${agentId}`);
+      setPrewarmBackoff(agentId, 'prewarm invocation failed');
+      return null;
+    }
+    if (result === 'claimed') {
       return null;
     }
 
@@ -508,6 +547,14 @@ export async function ensurePrewarmPoolForAgent(options: {
   ENSURE_POOL_INFLIGHT.add(agentId);
 
   try {
+    const backoff = getPrewarmBackoff(agentId);
+    if (backoff) {
+      console.warn(
+        `⚠️ [Prewarm] Skipping ensurePrewarmPoolForAgent for ${agentId} - backoff active (${backoff.reason}, ${Math.max(0, backoff.until - Date.now())}ms remaining)`
+      );
+      return;
+    }
+
     // Brief delay to let the user session settle before replenishing the pool.
     // The prewarm is a lightweight greeting call that can run alongside user sessions.
     await new Promise(resolve => setTimeout(resolve, PREWARM_REPLENISH_DELAY_MS));
@@ -560,4 +607,73 @@ export async function prewarmAgentSessions(options: {
       });
     })
   );
+}
+
+export async function clearPrewarmSessions(options: {
+  storageManager: FileStorageManager;
+  reason?: string;
+}): Promise<number> {
+  const { storageManager, reason } = options;
+  const pendingUserMessageService = container.resolve(PendingUserMessageService);
+  const activeSessionIds = new Set(
+    getActiveProviderInvocations(true).map(invocation => invocation.sessionId)
+  );
+  const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
+  let cleared = 0;
+
+  let agentEntries = [] as Array<import('fs').Dirent>;
+  try {
+    agentEntries = await fs.readdir(agentsRoot, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+
+  for (const agentEntry of agentEntries) {
+    if (!agentEntry.isDirectory()) {
+      continue;
+    }
+    const sessionsRoot = path.join(agentsRoot, agentEntry.name, 'sessions');
+    let sessionEntries = [] as Array<import('fs').Dirent>;
+    try {
+      sessionEntries = await fs.readdir(sessionsRoot, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const sessionEntry of sessionEntries) {
+      if (!sessionEntry.isDirectory()) {
+        continue;
+      }
+      const sessionId = sessionEntry.name;
+      if (activeSessionIds.has(sessionId)) {
+        continue;
+      }
+      const sessionPath = path.join(sessionsRoot, sessionId);
+      const configPath = path.join(sessionPath, 'session-config.json');
+      try {
+        const rawConfig = await fs.readFile(configPath, 'utf-8');
+        const parsed = JSON.parse(rawConfig) as {
+          hiddenUntilUserMessage?: boolean;
+          prewarmClaimedAt?: string | null;
+        };
+        if (parsed.hiddenUntilUserMessage !== true || parsed.prewarmClaimedAt) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
+
+      pendingUserMessageService.cancelWaiters(sessionId);
+      await fs.rm(sessionPath, { recursive: true, force: true });
+      cleared += 1;
+    }
+  }
+
+  if (cleared > 0) {
+    console.log(
+      `🧹 [Prewarm] Cleared ${cleared} prewarmed session(s)${reason ? ` (${reason})` : ''}`
+    );
+  }
+
+  return cleared;
 }

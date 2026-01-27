@@ -49,8 +49,8 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
   }
 
   validateArgs(args: any): void {
-    if (!args.appId) {
-      throw new Error('appId must be provided');
+    if (!args.appId && !args.appName) {
+      throw new Error('appId or appName must be provided');
     }
   }
 

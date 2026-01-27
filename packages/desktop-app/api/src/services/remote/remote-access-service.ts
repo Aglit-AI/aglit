@@ -1833,7 +1833,7 @@ export class RemoteAccessService extends EventEmitter {
         subdomainHash: mapping.subdomainHash,
         allowedPlatforms: ['desktop', 'web'],
       });
-      // Status is verified via tunnel reachability checks, no separate API call needed
+      // Status is verified via tunnel reachability checks, no extra API call needed
       this.evaluateAgentTimeout(agentId);
       return { ...status };
     }

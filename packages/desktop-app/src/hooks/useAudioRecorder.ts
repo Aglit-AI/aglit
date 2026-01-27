@@ -96,13 +96,10 @@ const syncServerEncryptionKey = async (): Promise<boolean> => {
         if (serverStoredClientKey) {
           const clientKeyInfo = await getEncryptionKeyInfo();
           if (clientKeyInfo && clientKeyInfo.publicKeyBase64 !== serverStoredClientKey) {
-            console.warn(
-              '🎤 [AudioRecorder] Client public key mismatch - re-auth required',
-              {
-                clientKeyPrefix: clientKeyInfo.publicKeyBase64.slice(0, 20),
-                serverStoredPrefix: serverStoredClientKey.slice(0, 20),
-              }
-            );
+            console.warn('🎤 [AudioRecorder] Client public key mismatch - re-auth required', {
+              clientKeyPrefix: clientKeyInfo.publicKeyBase64.slice(0, 20),
+              serverStoredPrefix: serverStoredClientKey.slice(0, 20),
+            });
             if (typeof window !== 'undefined') {
               window.dispatchEvent(
                 new CustomEvent('remoteSessionAuthRequired', {
@@ -211,6 +208,8 @@ export interface VoiceEvent {
   wakeWords?: string[];
   /** Wake word that was detected (for wake_word_detected) */
   wakeWord?: string;
+  /** Whether this text is spoken aloud via TTS (false = thought/italic) */
+  spoken?: boolean;
 }
 
 interface UseAudioRecorderOptions {

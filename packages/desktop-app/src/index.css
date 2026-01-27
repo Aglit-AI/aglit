@@ -1171,6 +1171,17 @@ textarea:focus {
   }
 }
 
+/* Windows title bar overlay — reserve space for the native window controls overlay.
+   The titleBarOverlay height is 36px; content must not render behind it. */
+.platform-win32 #root {
+  padding-top: 36px;
+}
+
+/* On Windows, the startup screen also needs top padding for the overlay */
+.platform-win32 .startup-screen {
+  padding-top: 36px;
+}
+
 /* Truncate from start (left side) utility - useful for file paths */
 .truncate-start {
   direction: rtl;

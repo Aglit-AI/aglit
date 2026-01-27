@@ -36,6 +36,7 @@ import {
   getStoredServerPublicKey,
   getEncryptionKeyInfo,
 } from '../utils/requestEncryption';
+import { useProviderSettingsStore } from './providerSettingsStore';
 
 // Re-export types for consumers
 export type { VoiceEvent, SpeakerSegment } from '../hooks/useAudioRecorder';
@@ -210,6 +211,7 @@ const buildConfigPayload = (
     primarySub.agentId === 'wake-word-summon-listener'
       ? undefined
       : (primarySub.ttsSpeed ?? DEFAULT_TTS_SPEED),
+  speakReasoningEnabled: useProviderSettingsStore.getState().speakReasoningEnabled,
 });
 
 const normalizeVoiceSessionId = (sessionId?: string | null): string => {

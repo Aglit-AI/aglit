@@ -1439,7 +1439,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           const newText = currentReasoning ? `${currentReasoning}${event.text}` : event.text;
           // Truncate to last 500 chars to keep manageable
           const truncated = newText.length > 500 ? newText.slice(-500) : newText;
-          setReasoningText(voiceSessionId, truncated);
+          setReasoningText(voiceSessionId, truncated, event.spoken === true);
         }
       }
 

@@ -234,7 +234,7 @@ export class VoiceIntentHandler {
       /\b(a?h?,? ?proved?|the prove|a prove)\b/.test(lower);
     const isReject =
       bypassIntent === 'reject' ||
-      /\b(no|nah|nope|stop|cancel|reject|don['']t do (it|that)|avoid)\b/.test(lower);
+      /\b(no|nah|nope|stop|cancel|reject|don['’]t do (it|that)|avoid)\b/.test(lower);
 
     // Debug logging for approval intent classification
     console.log(`🎯 [VoiceIntent] Classification debug:`, {
@@ -299,14 +299,6 @@ export class VoiceIntentHandler {
         return this.executeIntent(result, chatSessionId, agentId);
       }
       return result;
-    }
-
-    if (hasPending && this.shouldClarifyApprovalIntent(strippedText)) {
-      return this.resolveUnclearApproval(transcription, chatSessionId, agentId, {
-        execute,
-        wakeWordDetected,
-        strippedTranscription: strippedText,
-      });
     }
 
     // Use LLM to classify intent with timeout
@@ -687,7 +679,8 @@ Respond with ONLY a JSON object:
 }
 
 IMPORTANT:
-- Only return approve/reject if the user explicitly says approve/approved/yes or reject/no/cancel.
+- Return reject when the user discourages the pending tool or suggests a different action (e.g., "why don't you use the read tool", "use the read tool instead").
+- Only return approve if the user explicitly says approve/approved/yes.
 - If the approval intent is unclear or the wake word is missing, return "reject" with a reason that asks the user to confirm.
 - If the speech is conversational or unrelated, return "message".
 - "ignore" = noise, echo, incomplete fragments. "message" = coherent user speech.

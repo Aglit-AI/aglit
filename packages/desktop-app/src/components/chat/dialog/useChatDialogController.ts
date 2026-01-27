@@ -3181,7 +3181,7 @@ export function useChatDialogController({
 
     try {
       const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
-      let init: { success?: boolean; sessionId?: string };
+      let init: { success?: boolean; sessionId?: string; prewarmed?: boolean };
 
       if (isRemoteChat) {
         init = await chatAPI.initSession({
@@ -3209,16 +3209,20 @@ export function useChatDialogController({
       sessionIdRef.current = newSessionId;
       setSessionId(newSessionId);
 
-      // Immediately mark session active so sidebar shows it without waiting for SSE
-      markSessionActive(newSessionId, {
-        agentId,
-        agentName: resolvedAgent?.name ?? agentId,
-        title: resolvedAgent?.name || agentId,
-        provider:
-          normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
-        lastActivity: Date.now(),
-        isStreaming: true,
-      });
+      // For prewarmed sessions, don't mark active yet — the backend keeps them
+      // hidden (hiddenUntilUserMessage) until the first user message is sent.
+      // SSE will surface the session once the message is processed.
+      if (!init.prewarmed) {
+        markSessionActive(newSessionId, {
+          agentId,
+          agentName: resolvedAgent?.name ?? agentId,
+          title: resolvedAgent?.name || agentId,
+          provider:
+            normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
+          lastActivity: Date.now(),
+          isStreaming: true,
+        });
+      }
 
       // Clear any stale cached conversation data for this session ID
       // (warm sessions may reuse IDs, so the store might have old data)
@@ -5521,6 +5525,7 @@ export function useChatDialogController({
             sessionId?: string;
             provider?: string;
             model?: string | null;
+            prewarmed?: boolean;
           };
 
           const initStart = performance.now();
@@ -5579,15 +5584,20 @@ export function useChatDialogController({
           sessionIdRef.current = resolvedSessionId;
           setSessionId(resolvedSessionId);
 
-          // Immediately mark session active so sidebar shows it without waiting for SSE
-          markSessionActive(resolvedSessionId, {
-            agentId,
-            agentName: resolvedAgent?.name ?? agentId,
-            title: messageWithSystemPrompt || resolvedAgent?.name || agentId,
-            provider: sessionProvider,
-            lastActivity: Date.now(),
-            isStreaming: true,
-          });
+          // For prewarmed sessions, skip marking active here — the backend keeps them
+          // hidden (hiddenUntilUserMessage) until the first message is processed.
+          // The general markSessionActive below (outside the init block) handles
+          // making the session visible when the user sends their first message.
+          if (!init.prewarmed) {
+            markSessionActive(resolvedSessionId, {
+              agentId,
+              agentName: resolvedAgent?.name ?? agentId,
+              title: messageWithSystemPrompt || resolvedAgent?.name || agentId,
+              provider: sessionProvider,
+              lastActivity: Date.now(),
+              isStreaming: true,
+            });
+          }
 
           // Immediately subscribe to SSE events for the new session
           // Don't wait for useEffect - ensures events flow for windowed mode

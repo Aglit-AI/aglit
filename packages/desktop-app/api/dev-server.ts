@@ -180,9 +180,15 @@ async function startDevServer() {
   await loadApp(true);
 
   // Watch for changes in API src and published-agents
+  const isWindows = process.platform === 'win32';
   const watcher = chokidar.watch([API_SRC_DIR, PUBLISHED_AGENTS_SRC_DIR], {
     ignored: [/node_modules/, /\.test\.ts$/, /\.e2e\.test\.ts$/, /dist\//, /generated\//],
     persistent: true,
+    // Native file watching is unreliable on Windows; fall back to polling
+    usePolling: isWindows,
+    interval: isWindows ? 250 : undefined,
+    // Windows file writes can be slower; wait for writes to stabilize
+    ...(isWindows && { awaitWriteFinish: { stabilityThreshold: 150, pollInterval: 100 } }),
   });
 
   let reloadTimeout: NodeJS.Timeout | null = null;

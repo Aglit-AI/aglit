@@ -86,8 +86,8 @@ export default defineConfig(async ({ mode }) => {
         overlay: true,
       },
       watch: {
-        // Use native file watching for better performance
-        usePolling: false,
+        // Native file watching (FSEvents/inotify) is fast on macOS/Linux but unreliable on Windows
+        usePolling: process.platform === 'win32',
         ignored: [
           '**/__tests__/**',
           '**/*.test.*',

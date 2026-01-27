@@ -122,6 +122,14 @@ export default function App() {
   const trafficLightRef = useRef<HTMLDivElement>(null);
   const loadTvs = useTvStore(state => state.loadTvs);
 
+  // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
+  useEffect(() => {
+    const platform = (window as any).electronAPI?.platform;
+    if (platform) {
+      document.documentElement.classList.add(`platform-${platform}`);
+    }
+  }, []);
+
   const hasUnsavedChanges = useUnsavedChangesStore(state => state.hasUnsavedChanges());
   const unsavedChangesMessage = useUnsavedChangesStore(state => state.getWarningMessage());
   const [pendingNavigationView, setPendingNavigationView] = useState<View | null>(null);
