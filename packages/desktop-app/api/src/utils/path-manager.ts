@@ -626,10 +626,11 @@ export class PathManager {
       for (const binary of config.binaryNames) {
         const resolved = resolveCommandPath(binary);
         if (resolved && fs.existsSync(resolved)) {
-          // On Windows, `where` may return a .cmd shebang wrapper (e.g. gemini.cmd).
-          // These cannot be executed as JS files via `node <path>`, so skip them
-          // and fall through to the bundled node_modules .js resolution below.
-          if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolved)) {
+          // On Windows, `where` may return a .cmd wrapper, a .ps1 wrapper, or an
+          // extensionless bash shebang script (e.g. node_modules/.bin/gemini).
+          // None of these can be executed via `node <path>`, so skip anything
+          // that isn't a .js/.mjs file and fall through to bundled resolution.
+          if (process.platform === 'win32' && !/\.(m?js)$/i.test(resolved)) {
             continue;
           }
           return resolved;
@@ -638,7 +639,7 @@ export class PathManager {
       for (const binary of config.binaryNames) {
         const resolved = resolveUserBinaryPath(binary);
         if (resolved && fs.existsSync(resolved)) {
-          if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolved)) {
+          if (process.platform === 'win32' && !/\.(m?js)$/i.test(resolved)) {
             continue;
           }
           return resolved;
