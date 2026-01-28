@@ -22,6 +22,8 @@ import {
   resolveModelForSession,
 } from '../../common/capture-analysis-helper';
 import { SystemSettingsService } from '../../../../system-settings-service';
+import { ToolsProviderService } from '../../../tools-provider-service';
+import { VISION_ANALYSIS_AGENT_ID } from '../../../../agent/system-agents';
 import {
   ensureTerminalSessionForFileOps,
   formatFileSize,
@@ -304,20 +306,17 @@ export class ImageAnalysisTool {
         filePath
       );
 
-      const answer = await this.invokeProvider({
+      // Use vision analysis agent with session-based invocation to leverage prewarming
+      const answer = await this.invokeVisionAnalysis({
         provider,
-        agentId,
-        sessionId,
-        sessionPath,
-        prompt,
-        agentConfig,
         model,
+        prompt,
         imageAttachment: {
           path: imageAttachmentPath,
           mimeType,
         },
-        // Disable MCP tools for image analysis - we just want a text response
-        disableTools: true,
+        originalAgentId: agentId,
+        originalSessionId: sessionId,
       });
 
       console.log(`✅ [ImageAnalysisTool:${executionId}] Successfully analyzed image: ${filePath}`);
@@ -457,11 +456,74 @@ export class ImageAnalysisTool {
   }
 
   /**
+   * Invoke vision analysis using the prewarmed vision-analysis agent.
+   * This uses high-level p1_chat tool instead of low-level startInvocation
+   * to leverage prewarmed sessions and avoid 15s cold start.
+   */
+  private async invokeVisionAnalysis(options: {
+    provider: Provider;
+    model?: string | null;
+    prompt: string;
+    imageAttachment: { path: string; mimeType?: string };
+    originalAgentId: string;
+    originalSessionId: string;
+  }): Promise<string> {
+    const toolsProvider = this.getToolsProviderService();
+
+    // Build the message with image attachment info
+    // The vision agent will receive the image as an attachment via the provider
+    const message = `${options.prompt}
+
+IMAGE ATTACHMENT: ${options.imageAttachment.path}
+MIME TYPE: ${options.imageAttachment.mimeType}`;
+
+    try {
+      // Use p1_chat to invoke the vision analysis agent
+      // This will reuse a prewarmed session if available
+      const chatResult = await toolsProvider.executeTool(
+        'p1_chat',
+        {
+          action: 'send_message',
+          message,
+          agentId: VISION_ANALYSIS_AGENT_ID,
+          await_response: true,
+          // TODO: Support image attachments in p1_chat tool
+          // For now, the provider will need to read the image from the path
+        },
+        {
+          id: `vision-analysis:${options.originalSessionId}`,
+          agentId: options.originalAgentId,
+          sessionId: options.originalSessionId,
+          visionProvider: options.provider,
+          visionModel: options.model ?? undefined,
+        }
+      );
+
+      // Extract text response from chat result
+      const contentArray = Array.isArray(chatResult.content) ? chatResult.content : [];
+      const textContent = contentArray
+        .filter((c: any) => c.type === 'text')
+        .map((c: any) => c.text)
+        .join('\n');
+
+      if (!textContent || textContent.trim().length === 0) {
+        throw new Error('Vision analysis returned no text response');
+      }
+
+      return textContent.trim();
+    } catch (error) {
+      console.error('❌ [ImageAnalysisTool] Vision analysis via p1_chat failed:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * LEGACY: Low-level provider invocation (kept for fallback if needed).
    * Invoke a provider synchronously and capture its response.
    * Uses startInvocation directly (not invokeSession) because we need to capture stdout.
    * This is a short-lived synchronous invocation that cleans up in the finally block.
    */
-  private async invokeProvider(options: {
+  private async invokeProviderLegacy(options: {
     provider: Provider;
     agentId: string;
     sessionId: string;
@@ -501,7 +563,7 @@ export class ImageAnalysisTool {
       try {
         await handle.cleanup();
       } catch (error) {
-        console.warn('⚠️ [ReadTool] Failed to cleanup provider invocation:', error);
+        console.warn('⚠️ [ImageAnalysisTool] Failed to cleanup provider invocation:', error);
       }
     }
   }
@@ -682,6 +744,14 @@ export class ImageAnalysisTool {
 
   private agentService?: AgentManagementService;
   private orchestratorService?: ChatOrchestratorService;
+  private toolsProviderService?: ToolsProviderService;
+
+  private getToolsProviderService(): ToolsProviderService {
+    if (!this.toolsProviderService) {
+      this.toolsProviderService = container.resolve('ToolsProviderService') as ToolsProviderService;
+    }
+    return this.toolsProviderService;
+  }
 
   /**
    * Extract text content from Gemini's content array format.

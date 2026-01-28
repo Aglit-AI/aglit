@@ -499,6 +499,7 @@ let useDevClient = true;
 let useProdEnv = false;
 let targetAndroid = false;
 let noMetro = false;
+let skipBuild = false;
 
 for (const arg of rawArgs) {
   if (arg === '--expo-go' || arg === '--use-expo-go') {
@@ -519,6 +520,10 @@ for (const arg of rawArgs) {
   }
   if (arg === '--no-metro') {
     noMetro = true;
+    continue;
+  }
+  if (arg === '--skip-build') {
+    skipBuild = true;
     continue;
   }
   filteredArgs.push(arg);
@@ -596,7 +601,10 @@ if (useDevClient && targetAndroid) {
     const isInstalled = isDevBuildInstalled(simulator.udid);
     const nativeDepsChanged = hasNativeDepsChanged();
 
-    if (!isInstalled) {
+    if (skipBuild) {
+      console.log('[mobile-app] --skip-build: Starting Metro immediately without building iOS.');
+      console.log('[mobile-app] Build iOS manually with: cd packages/mobile-app && pnpm run ios');
+    } else if (!isInstalled) {
       console.log(`[mobile-app] App "${bundleId}" not found on simulator.`);
       const built = buildIosDev(simulator.name, 'not found');
       if (!built) {

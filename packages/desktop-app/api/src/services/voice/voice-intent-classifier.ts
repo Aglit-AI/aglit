@@ -22,9 +22,7 @@ import type { AgentConfig, CallToolResult } from '@aglit-ai/types';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
 import type { ChatHistoryEntry } from '../tool/first-party-providers/system/tools/chat-history-service';
-
-const INTENT_CLASSIFIER_AGENT_PREFIX = 'voice-intent-classifier';
-const INTENT_CLASSIFIER_TTL_MS = 30_000; // 30 seconds TTL
+import { VOICE_INTENT_CLASSIFIER_AGENT_ID } from '../agent/system-agents';
 
 // ============================================================
 // FAST PATH: Keyword-based classification (no LLM needed)
@@ -442,32 +440,20 @@ export class VoiceIntentClassifier {
     }
 
     // SLOW PATH: Use LLM for ambiguous cases
-    const intentClassifierId = `${INTENT_CLASSIFIER_AGENT_PREFIX}-${sessionId}-${Date.now()}`;
+    // Use stable prewarmed agent instead of creating ephemeral agents
+    const intentClassifierId = VOICE_INTENT_CLASSIFIER_AGENT_ID;
 
     // Build the classification prompt with conversation history
     const historyText = formatHistoryForClassifier(conversationHistory);
-    const systemPrompt = buildClassifierPrompt(agentName, noisyEnvironment);
-
-    const intentClassifierConfig: AgentConfig = {
-      id: intentClassifierId,
-      name: 'Voice Intent Classifier',
-      hidden: true,
-      toolIds: [], // No tools needed - just classification
-      systemPrompt,
-      // Use configured provider settings (will inherit from parent or use defaults)
-      providerSettings: {
-        chatProvider: 'gemini',
-        chatModel: 'gemini-2.0-flash', // Fast model for classification
-      },
-    };
-
-    let hiddenAgent: AgentConfig | null = null;
 
     try {
-      // Register ephemeral agent
-      hiddenAgent = this.agentManagementService.registerEphemeralAgent(intentClassifierConfig, {
-        ttlMs: INTENT_CLASSIFIER_TTL_MS,
-      });
+      // Verify the agent exists
+      const intentAgent = await this.agentManagementService.getAgent(intentClassifierId);
+      if (!intentAgent) {
+        throw new Error(
+          'Voice intent classifier agent not found. System agents may not be initialized.'
+        );
+      }
 
       // Build the classification request
       const classificationRequest = `CONVERSATION HISTORY:
@@ -479,18 +465,19 @@ NEW TRANSCRIPTION TO CLASSIFY:
 Classify this transcription.`;
 
       // Execute classification (await_response: true = synchronous, waits for LLM response)
+      // This will reuse a prewarmed session if available, avoiding the 15s cold start
       const chatResult = await this.toolsProviderService.executeTool(
         'p1_chat',
         {
           action: 'send_message',
           message: classificationRequest,
-          agentId: hiddenAgent.id,
+          agentId: intentClassifierId,
           await_response: true, // Wait for the response instead of fire-and-forget
         },
         {
           id: `voice-intent:${sessionId}`,
-          agentId: hiddenAgent.id,
-          sessionId: '', // No session - will create a new hidden one
+          agentId: intentClassifierId,
+          sessionId: '', // Will use prewarmed session or create new one
         }
       );
 
@@ -523,12 +510,8 @@ Classify this transcription.`;
         reason: 'Classification error - defaulting to process',
         completeness: checkCompleteness(transcription),
       };
-    } finally {
-      // Cleanup ephemeral agent
-      if (hiddenAgent) {
-        this.agentManagementService.unregisterEphemeralAgent(hiddenAgent.id);
-      }
     }
+    // Note: No cleanup needed - we're using a persistent system agent
   }
 
   /**

@@ -2016,11 +2016,16 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               hasPendingApproval,
               status,
               sessionContext: sanitizedSessionContext,
+              hiddenUntilUserMessage: sessionContext?.hiddenUntilUserMessage === true,
               ...(preview ? { preview } : {}),
             };
           })
-          // Filter out empty sessions
-          .filter(summary => summary.messageCount > 0 || summary.toolExecutionCount > 0);
+          // Filter out empty sessions and prewarmed sessions (hidden until user message)
+          .filter(
+            summary =>
+              (summary.messageCount > 0 || summary.toolExecutionCount > 0) &&
+              !summary.hiddenUntilUserMessage
+          );
 
         res.json({
           success: true,

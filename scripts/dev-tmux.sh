@@ -165,8 +165,8 @@ tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC AP
 # Pane 2 (bottom-left): Web App
 tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && pnpm --filter @aglit-ai/web-app run dev" C-m
 
-# Pane 3 (bottom-right top): Mobile iOS
-tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (iOS) ===' && pnpm --filter @aglit-ai/mobile-app run dev" C-m
+# Pane 3 (bottom-right top): Mobile iOS (Metro only, skip iOS build for parallel startup)
+tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (iOS) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --skip-build" C-m
 
 # Pane 4 (bottom-right bottom): Mobile Android (no Metro — shares Metro from iOS pane)
 tmux send-keys -t "$SESSION_NAME:0.4" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Android) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --android --no-metro" C-m

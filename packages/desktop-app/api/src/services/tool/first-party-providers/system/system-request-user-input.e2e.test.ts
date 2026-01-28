@@ -1,5 +1,5 @@
 /**
- * E2E tests for request user input flow (p1_system action: request_user_input)
+ * E2E tests for wait_for_message with action choices (p1_system action: wait_for_message)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
@@ -23,7 +23,7 @@ const VOICE_LOG_CANDIDATES = [
 ];
 const TOOL_WAIT_TIMEOUT_MS = 60000;
 
-describe('System request user input (p1_system request_user_input) E2E', () => {
+describe('System request user input (p1_system wait_for_message) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -67,7 +67,7 @@ describe('System request user input (p1_system request_user_input) E2E', () => {
           model: 'gemini-2.5-flash',
           toolIds: ['p1_system', 'p1_approvals', 'p1_chat'],
           systemPrompt:
-            'If the user message appears truncated or cut off, immediately call p1_system with action "view_speech" and windowSeconds ~60 to inspect recent transcripts. If view_speech still leaves ambiguity, call p1_system request_user_input to ask for clarification. Keep responses concise.',
+            'If the user message appears truncated or cut off, immediately call p1_system with action "view_speech" and windowSeconds ~60 to inspect recent transcripts. If view_speech still leaves ambiguity, call p1_system wait_for_message to ask for clarification. Keep responses concise.',
         }),
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('Timed out creating agent')), 12000)
@@ -195,11 +195,11 @@ describe('System request user input (p1_system request_user_input) E2E', () => {
 
     const sessionId =
       (await startChatSession('i want you to vue')) || `system-request-${Date.now().toString(36)}`;
-    // Kick off request_user_input (will wait for resolution)
+    // Kick off wait_for_message (will wait for resolution)
     const requestPromise = harness.executeTool(
       'p1_system',
       {
-        action: 'request_user_input',
+        action: 'wait_for_message',
         summary: 'Need user to enter password',
         actions: [
           { id: 'done', label: 'Done' },
@@ -232,14 +232,14 @@ describe('System request user input (p1_system request_user_input) E2E', () => {
     await harness.approvePendingTool({
       agentId,
       toolExecutionId: pendingId,
-      toolName: 'p1_system_request_user_input',
+      toolName: 'p1_system_wait_for_message',
       sessionId,
       manualActionId: 'done',
     });
 
     const requestResult = await requestPromise;
     if (!requestResult.success) {
-      console.log(`⚠️ request_user_input failed: ${requestResult.error || requestResult.response}`);
+      console.log(`⚠️ wait_for_message failed: ${requestResult.error || requestResult.response}`);
       return;
     }
     const meta = requestResult.rawResult?._meta?.result ?? requestResult.rawResult;
@@ -263,7 +263,7 @@ describe('System request user input (p1_system request_user_input) E2E', () => {
     const requestPromise = harness.executeTool(
       'p1_system',
       {
-        action: 'request_user_input',
+        action: 'wait_for_message',
         summary: 'Need clarification on truncated request',
         details: 'User message may have been cut off',
       },
@@ -291,14 +291,14 @@ describe('System request user input (p1_system request_user_input) E2E', () => {
     await harness.approvePendingTool({
       agentId,
       toolExecutionId: pendingId,
-      toolName: 'p1_system_request_user_input',
+      toolName: 'p1_system_wait_for_message',
       sessionId,
       manualActionId: 'done',
     });
 
     const requestResult = await requestPromise;
     if (!requestResult.success) {
-      console.log(`⚠️ request_user_input failed: ${requestResult.error || requestResult.response}`);
+      console.log(`⚠️ wait_for_message failed: ${requestResult.error || requestResult.response}`);
       return;
     }
     const meta = requestResult.rawResult?._meta?.result ?? requestResult.rawResult;
@@ -350,7 +350,7 @@ describe('System request user input (p1_system request_user_input) E2E', () => {
             const name = (exec.toolName || '').toLowerCase();
             const action = (exec.arguments as any)?.action;
             return (
-              name === 'p1_system' && (action === 'view_speech' || action === 'request_user_input')
+              name === 'p1_system' && (action === 'view_speech' || action === 'wait_for_message')
             );
           }) || null;
         if (toolExec) {

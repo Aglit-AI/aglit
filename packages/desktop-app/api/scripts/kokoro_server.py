@@ -39,6 +39,17 @@ try:
 except ImportError:
     pass
 
+# Monkey-patch numpy to allow pickle loading for kokoro voice files.
+# kokoro_onnx calls np.load() on .bin/.npz voice files that contain pickled
+# object arrays. Newer numpy (1.16.3+) defaults allow_pickle=False, causing:
+#   "ValueError: Object arrays cannot be loaded when allow_pickle=False"
+import numpy as _np
+_np_load_original = _np.load
+def _np_load_allow_pickle(*args, **kwargs):
+    kwargs.setdefault('allow_pickle', True)
+    return _np_load_original(*args, **kwargs)
+_np.load = _np_load_allow_pickle
+
 # Check for kokoro
 try:
     from kokoro_onnx import Kokoro

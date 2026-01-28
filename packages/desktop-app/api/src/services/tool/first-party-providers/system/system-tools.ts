@@ -216,7 +216,7 @@ export class SystemToolsProvider {
     // speakTool removed - speak is handled by avatarTool
     this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
-    this.waitForMessageTool = new WaitForMessageTool();
+    this.waitForMessageTool = new WaitForMessageTool(this.sessionManager, this.sessionTodoService);
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.emitLiveStreamTool = new EmitLiveStreamTool(this.liveStreamService);
     this.updateSystemTool = new UpdateSystemTool();
@@ -406,8 +406,8 @@ export class SystemToolsProvider {
             return this.handlePlayAudio(args, context);
           case 'play_video':
             return this.handlePlayVideo(args, context);
-          case 'request_user_input':
-            return this.handleRequestUserInput(args, context);
+          case 'request_clarification':
+            return this.handleRequestClarification(args, context);
           case 'execute_app_js':
             return this.executeAppJsTool.execute(args, context);
           case 'view_app_logs':
@@ -2747,171 +2747,6 @@ export class SystemToolsProvider {
     }
   }
 
-  private normalizeManualActions(actionsInput: any): ManualActionChoice[] {
-    const DEFAULT_ACTIONS: ManualActionChoice[] = [
-      { id: 'done', label: 'Done' },
-      { id: 'find_alternative', label: 'Find alternative' },
-    ];
-
-    if (!Array.isArray(actionsInput)) {
-      return DEFAULT_ACTIONS;
-    }
-
-    const normalized: ManualActionChoice[] = [];
-    for (const raw of actionsInput.slice(0, 2)) {
-      if (!raw || typeof raw !== 'object') continue;
-      const labelRaw =
-        typeof (raw as any).label === 'string' ? (raw as any).label.trim() : undefined;
-      if (!labelRaw) continue;
-      const wordLimit = labelRaw.split(/\s+/).slice(0, 3).join(' ');
-      const id =
-        typeof (raw as any).id === 'string' && (raw as any).id.trim()
-          ? (raw as any).id.trim()
-          : randomUUID();
-      normalized.push({
-        id,
-        label: wordLimit,
-        payload:
-          (raw as any).payload && typeof (raw as any).payload === 'object'
-            ? ((raw as any).payload as Record<string, any>)
-            : undefined,
-      });
-    }
-
-    return normalized.length > 0 ? normalized : DEFAULT_ACTIONS;
-  }
-
-  private async handleRequestUserInput(
-    args: Record<string, any>,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const detectCutoff = args.detect_cutoff !== false;
-    const sessionId =
-      (typeof args.sessionId === 'string' && args.sessionId.trim()) ||
-      (context?.sessionId ?? '').trim();
-
-    if (!sessionId) {
-      return {
-        content: [{ type: 'text', text: 'request_user_input requires an active sessionId' }],
-        isError: true,
-      };
-    }
-
-    const summary =
-      typeof args.summary === 'string' && args.summary.trim().length > 0
-        ? args.summary.trim()
-        : null;
-    const details =
-      typeof args.details === 'string' && args.details.trim().length > 0 ? args.details.trim() : '';
-
-    if (!summary) {
-      return {
-        content: [{ type: 'text', text: 'request_user_input requires a summary description' }],
-        isError: true,
-      };
-    }
-
-    const manualActions = this.normalizeManualActions(args.actions);
-    const cutoffSignal = detectCutoff
-      ? this.detectRecentSpeechCutoff()
-      : { suspected: false, entries: [] };
-    const nowIso = new Date().toISOString();
-    const manualEntry: PendingApprovalEntry = {
-      id: randomUUID(),
-      agentId: context?.agentId || 'root-agent',
-      toolName: 'p1_system_request_user_input',
-      displayName: 'Request user input',
-      resolvedToolId: 'p1_system_request_user_input',
-      arguments: {
-        ...args,
-        action: 'request_user_input',
-        summary,
-        ...(detectCutoff ? { detect_cutoff: true } : {}),
-        ...(details ? { details } : {}),
-        x_aglit_ai_tool_reason: summary,
-      },
-      sessionId,
-      requestedAt: nowIso,
-      status: 'pending',
-      message: details || summary,
-      pausedType: 'manual',
-      manualActions,
-      windowId: context?.windowId,
-      windowName: context?.toolId,
-    };
-
-    setSessionPendingApproval(sessionId, true);
-    this.toolApprovalService.registerUserInputRequest(manualEntry);
-
-    const pausedAction = toSessionPausedAction(manualEntry);
-    emitEventToSession(sessionId, {
-      type: 'paused_action_created',
-      data: pausedAction,
-    });
-    try {
-      await stopRecordingForSessionFromRegistry(sessionId);
-      await this.desktopService.stopRecordingForSession(sessionId);
-    } catch {
-      // Desktop service may not be available
-    }
-
-    const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
-      manualEntry.id,
-      {
-        pollIntervalMs: 500,
-      }
-    );
-
-    if (approvalResult.status === 'aborted') {
-      return {
-        content: [{ type: 'text', text: 'User input request aborted' }],
-        isError: true,
-        _meta: { result: { action: 'request_user_input', success: false } },
-      };
-    }
-
-    if (approvalResult.status === 'rejected') {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: approvalResult.entry?.message || 'User input request was rejected',
-          },
-        ],
-        isError: true,
-        _meta: { result: { action: 'request_user_input', success: false } },
-      };
-    }
-
-    const chosenId =
-      approvalResult.entry?.chosenActionId || approvalResult.entry?.manualActions?.[0]?.id || null;
-    const chosenLabel =
-      approvalResult.entry?.manualActions?.find(action => action.id === chosenId)?.label ||
-      approvalResult.entry?.manualActions?.[0]?.label ||
-      null;
-
-    const successResult = {
-      action: 'request_user_input',
-      success: true,
-      selectedActionId: chosenId,
-      selectedActionLabel: chosenLabel,
-      cutoffSuspected: cutoffSignal.suspected,
-      cutoffSnippets: cutoffSignal.entries,
-      message: chosenLabel ? `User selected: ${chosenLabel}` : 'User input received.',
-    };
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: successResult.message,
-        },
-      ],
-      isError: false,
-      _meta: { result: successResult },
-    };
-  }
-
   // ────────────────────────────────────────────
   // ENTITY MEMORY HANDLERS
   // ────────────────────────────────────────────
@@ -3367,6 +3202,171 @@ export class SystemToolsProvider {
         isError: true,
       };
     }
+  }
+
+  private async handleRequestClarification(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const detectCutoff = args.detect_cutoff !== false;
+    const sessionId =
+      (typeof args.sessionId === 'string' && args.sessionId.trim()) ||
+      (context?.sessionId ?? '').trim();
+
+    if (!sessionId) {
+      return {
+        content: [{ type: 'text', text: 'request_clarification requires an active sessionId' }],
+        isError: true,
+      };
+    }
+
+    const summary =
+      typeof args.summary === 'string' && args.summary.trim().length > 0
+        ? args.summary.trim()
+        : null;
+    const details =
+      typeof args.details === 'string' && args.details.trim().length > 0 ? args.details.trim() : '';
+
+    if (!summary) {
+      return {
+        content: [{ type: 'text', text: 'request_clarification requires a summary description' }],
+        isError: true,
+      };
+    }
+
+    const manualActions = this.normalizeManualActions(args.actions);
+    const cutoffSignal = detectCutoff
+      ? this.detectRecentSpeechCutoff()
+      : { suspected: false, entries: [] };
+    const nowIso = new Date().toISOString();
+    const manualEntry: PendingApprovalEntry = {
+      id: randomUUID(),
+      agentId: context?.agentId || 'root-agent',
+      toolName: 'p1_system',
+      displayName: 'Request clarification',
+      resolvedToolId: 'p1_system',
+      arguments: {
+        ...args,
+        action: 'request_clarification',
+        summary,
+        ...(detectCutoff ? { detect_cutoff: true } : {}),
+        ...(details ? { details } : {}),
+        x_aglit_ai_tool_reason: summary,
+      },
+      sessionId,
+      requestedAt: nowIso,
+      status: 'pending',
+      message: details || summary,
+      pausedType: 'manual',
+      manualActions,
+      windowId: context?.windowId,
+      windowName: context?.toolId,
+    };
+
+    setSessionPendingApproval(sessionId, true);
+    this.toolApprovalService.registerUserInputRequest(manualEntry);
+
+    const pausedAction = toSessionPausedAction(manualEntry);
+    emitEventToSession(sessionId, {
+      type: 'paused_action_created',
+      data: pausedAction,
+    });
+    try {
+      await stopRecordingForSessionFromRegistry(sessionId);
+      await this.desktopService.stopRecordingForSession(sessionId);
+    } catch {
+      // Desktop service may not be available
+    }
+
+    const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
+      manualEntry.id,
+      {
+        pollIntervalMs: 500,
+      }
+    );
+
+    if (approvalResult.status === 'aborted') {
+      return {
+        content: [{ type: 'text', text: 'Clarification request aborted' }],
+        isError: true,
+        _meta: { result: { action: 'request_clarification', success: false } },
+      };
+    }
+
+    if (approvalResult.status === 'rejected') {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: approvalResult.entry?.message || 'Clarification request was rejected',
+          },
+        ],
+        isError: true,
+        _meta: { result: { action: 'request_clarification', success: false } },
+      };
+    }
+
+    const chosenId =
+      approvalResult.entry?.chosenActionId || approvalResult.entry?.manualActions?.[0]?.id || null;
+    const chosenLabel =
+      approvalResult.entry?.manualActions?.find(action => action.id === chosenId)?.label ||
+      approvalResult.entry?.manualActions?.[0]?.label ||
+      null;
+
+    const successResult = {
+      action: 'request_clarification',
+      success: true,
+      selectedActionId: chosenId,
+      selectedActionLabel: chosenLabel,
+      cutoffSuspected: cutoffSignal.suspected,
+      cutoffSnippets: cutoffSignal.entries,
+      message: chosenLabel ? `User selected: ${chosenLabel}` : 'User input received.',
+    };
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: successResult.message,
+        },
+      ],
+      isError: false,
+      _meta: { result: successResult },
+    };
+  }
+
+  private normalizeManualActions(actionsInput: any): ManualActionChoice[] {
+    const DEFAULT_ACTIONS: ManualActionChoice[] = [
+      { id: 'done', label: 'Done' },
+      { id: 'find_alternative', label: 'Find alternative' },
+    ];
+
+    if (!Array.isArray(actionsInput)) {
+      return DEFAULT_ACTIONS;
+    }
+
+    const normalized: ManualActionChoice[] = [];
+    for (const raw of actionsInput.slice(0, 2)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const labelRaw =
+        typeof (raw as any).label === 'string' ? (raw as any).label.trim() : undefined;
+      if (!labelRaw) continue;
+      const wordLimit = labelRaw.split(/\s+/).slice(0, 3).join(' ');
+      const id =
+        typeof (raw as any).id === 'string' && (raw as any).id.trim()
+          ? (raw as any).id.trim()
+          : randomUUID();
+      normalized.push({
+        id,
+        label: wordLimit,
+        payload:
+          (raw as any).payload && typeof (raw as any).payload === 'object'
+            ? ((raw as any).payload as Record<string, any>)
+            : undefined,
+      });
+    }
+
+    return normalized.length > 0 ? normalized : DEFAULT_ACTIONS;
   }
 
   // System tools don't need setup - no setup methods implemented

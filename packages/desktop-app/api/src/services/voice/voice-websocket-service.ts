@@ -1579,11 +1579,13 @@ class VoiceWebSocketService {
               return false;
             })();
 
-            // Check for request_user_input - keeps mic active for user response
+            // Check for wait_for_message with actions - keeps mic active for user response
             const isRequestUserInput = (() => {
               if (toolName === 'p1_system') {
                 const systemArgs = args as Partial<P1SystemInput> | undefined;
-                return systemArgs?.action === 'request_user_input';
+                return (
+                  systemArgs?.action === 'wait_for_message' && Array.isArray(systemArgs?.actions)
+                );
               }
               return false;
             })();
@@ -1681,7 +1683,7 @@ class VoiceWebSocketService {
               }
             }
 
-            // Handle request_user_input - speak the summary and keep mic active
+            // Handle wait_for_message with actions - speak the summary and keep mic active
             if (isRequestUserInput && chatSessionId) {
               const summary = (args as Record<string, unknown>)?.summary;
               if (typeof summary === 'string' && summary.trim().length > 0) {
@@ -3606,7 +3608,7 @@ class VoiceWebSocketService {
 
     if (normalized === 'p1_system' || normalized.startsWith('p1_system')) {
       if (action === 'respond_to_user') return 'Wrap up the response';
-      if (action === 'request_user_input') return 'Ask for input';
+      if (action === 'wait_for_message') return 'Wait for user message';
       return 'Use system tools';
     }
 

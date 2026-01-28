@@ -349,12 +349,50 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
   });
 
   if (!skipWarmup) {
-    prewarmAgentSessions({
-      agentManagementService: services.agentManagementService,
-      storageManager: services.storageManager,
-      minCount: 2,
-    }).catch(error => {
-      console.warn('[API Server] Prewarm sessions failed:', error);
+    // Staggered prewarming: root-agent → vision-analysis (2s) → voice-intent-classifier (2s)
+    const prewarmSequence = async () => {
+      const { ensurePrewarmPoolForAgent } = await import('./services/chat/prewarm-session-service');
+      const { VISION_ANALYSIS_AGENT_ID, VOICE_INTENT_CLASSIFIER_AGENT_ID } =
+        await import('./services/agent/system-agents');
+
+      // Step 1: Prewarm root-agent
+      console.log('[API Server] Prewarming root-agent...');
+      await ensurePrewarmPoolForAgent({
+        agentManagementService: services.agentManagementService,
+        storageManager: services.storageManager,
+        agentId: 'root-agent',
+        minCount: 1,
+      }).catch(err => console.warn('⚠️ [Prewarm] root-agent failed:', err));
+
+      // Step 2: Wait 2s, then prewarm vision-analysis
+      console.log('[API Server] Waiting 2s before prewarming vision-analysis...');
+      await new Promise(resolve => setTimeout(resolve, 2000));
+
+      console.log('[API Server] Prewarming vision-analysis agent...');
+      await ensurePrewarmPoolForAgent({
+        agentManagementService: services.agentManagementService,
+        storageManager: services.storageManager,
+        agentId: VISION_ANALYSIS_AGENT_ID,
+        minCount: 1,
+      }).catch(err => console.warn('⚠️ [Prewarm] vision-analysis failed:', err));
+
+      // Step 3: Wait 2s, then prewarm voice-intent-classifier
+      console.log('[API Server] Waiting 2s before prewarming voice-intent-classifier...');
+      await new Promise(resolve => setTimeout(resolve, 2000));
+
+      console.log('[API Server] Prewarming voice-intent-classifier agent...');
+      await ensurePrewarmPoolForAgent({
+        agentManagementService: services.agentManagementService,
+        storageManager: services.storageManager,
+        agentId: VOICE_INTENT_CLASSIFIER_AGENT_ID,
+        minCount: 1,
+      }).catch(err => console.warn('⚠️ [Prewarm] voice-intent-classifier failed:', err));
+
+      console.log('[API Server] ✅ Staggered prewarming complete');
+    };
+
+    prewarmSequence().catch(error => {
+      console.warn('[API Server] Prewarm sequence failed:', error);
     });
   }
 

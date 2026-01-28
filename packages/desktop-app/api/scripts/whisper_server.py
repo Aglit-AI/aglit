@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """
-Persistent Whisper STT server (using mlx-whisper for Apple Silicon GPU acceleration).
+Persistent Whisper STT server.
+
+Uses mlx-whisper on macOS (Apple Silicon GPU acceleration) or openai-whisper
+on Windows/Linux (PyTorch with optional CUDA GPU acceleration).
 
 Keeps the model loaded in memory and processes transcription requests via stdin/stdout.
 This avoids the ~1.5-2.5s model loading time on each transcription.
@@ -96,19 +99,39 @@ def fast_load_audio(audio_path: str, target_sr: int = 16000) -> Tuple[np.ndarray
     return librosa.load(audio_path, sr=target_sr)
 
 
-# Check for mlx-whisper (Apple Silicon GPU acceleration)
+# ============================================================================
+# Backend selection: mlx-whisper (macOS Apple Silicon) or openai-whisper (cross-platform)
+# ============================================================================
+BACKEND = None  # 'mlx' or 'openai'
+
 try:
     import mlx_whisper
-    WHISPER_AVAILABLE = True
+    BACKEND = 'mlx'
     log("Using mlx-whisper (Apple Silicon GPU)")
 except ImportError:
-    WHISPER_AVAILABLE = False
-    print(json.dumps({"error": "mlx-whisper not installed", "fatal": True}), flush=True)
+    pass
+
+if BACKEND is None:
+    try:
+        import whisper as openai_whisper
+        BACKEND = 'openai'
+        _device = "cuda" if hasattr(openai_whisper, 'available_models') else "cpu"
+        try:
+            import torch
+            _device = "cuda" if torch.cuda.is_available() else "cpu"
+        except ImportError:
+            _device = "cpu"
+        log(f"Using openai-whisper (device={_device})")
+    except ImportError:
+        pass
+
+if BACKEND is None:
+    print(json.dumps({"error": "No whisper backend found. Install mlx-whisper (macOS) or openai-whisper.", "fatal": True}), flush=True)
     sys.exit(1)
 
 
-# Model name mapping: size -> HuggingFace repo
-MODEL_REPOS = {
+# Model name mapping: size -> HuggingFace repo (for mlx-whisper)
+MLX_MODEL_REPOS = {
     "tiny": "mlx-community/whisper-tiny-mlx",
     "base": "mlx-community/whisper-base-mlx",
     "small": "mlx-community/whisper-small-mlx",
@@ -119,25 +142,45 @@ MODEL_REPOS = {
     "turbo": "mlx-community/whisper-large-v3-turbo",
 }
 
-# Track which model is currently loaded (mlx-whisper caches internally)
+# OpenAI whisper model names (direct model size strings)
+OPENAI_MODEL_NAMES = {
+    "tiny": "tiny",
+    "base": "base",
+    "small": "small",
+    "medium": "medium",
+    "large": "large",
+    "large-v2": "large",
+    "large-v3": "large",
+    "turbo": "turbo",
+}
+
+# Track which model is currently loaded
 _current_model: Optional[str] = None
+_openai_model = None  # Cached openai-whisper model instance
 
 
 def get_model_repo(model_size: str) -> str:
-    """Get HuggingFace repo for model size."""
-    return MODEL_REPOS.get(model_size, MODEL_REPOS["small"])
+    """Get HuggingFace repo for model size (mlx-whisper)."""
+    return MLX_MODEL_REPOS.get(model_size, MLX_MODEL_REPOS["small"])
 
 
 def ensure_model_loaded(model_size: str) -> str:
-    """Ensure the model is loaded and return the repo path."""
-    global _current_model
-    repo = get_model_repo(model_size)
+    """Ensure the model is loaded and return the repo path or model name."""
+    global _current_model, _openai_model
 
-    if _current_model != repo:
-        log(f"Loading model: {model_size} ({repo})")
-        _current_model = repo
-
-    return repo
+    if BACKEND == 'mlx':
+        repo = get_model_repo(model_size)
+        if _current_model != repo:
+            log(f"Loading model: {model_size} ({repo})")
+            _current_model = repo
+        return repo
+    else:
+        model_name = OPENAI_MODEL_NAMES.get(model_size, "small")
+        if _current_model != model_name:
+            log(f"Loading model: {model_size} ({model_name})")
+            _openai_model = openai_whisper.load_model(model_name, device=_device)
+            _current_model = model_name
+        return model_name
 
 
 def transcribe_buffer(
@@ -200,19 +243,28 @@ def transcribe_buffer(
                 wf.writeframes((audio_array * 32767).astype(np.int16).tobytes())
 
         try:
-            repo = ensure_model_loaded(model_size)
+            model_id = ensure_model_loaded(model_size)
 
-            # Transcribe with mlx-whisper (optimized for speed)
-            # - temperature=0.0: Use greedy decoding only (no fallback attempts)
-            # - condition_on_previous_text=False: Faster for short segments
-            result = mlx_whisper.transcribe(
-                temp_path,
-                path_or_hf_repo=repo,
-                language=language,
-                word_timestamps=False,
-                temperature=0.0,
-                condition_on_previous_text=False,
-            )
+            if BACKEND == 'mlx':
+                # Transcribe with mlx-whisper (optimized for Apple Silicon)
+                result = mlx_whisper.transcribe(
+                    temp_path,
+                    path_or_hf_repo=model_id,
+                    language=language,
+                    word_timestamps=False,
+                    temperature=0.0,
+                    condition_on_previous_text=False,
+                )
+            else:
+                # Transcribe with openai-whisper (PyTorch, cross-platform)
+                result = _openai_model.transcribe(
+                    temp_path,
+                    language=language,
+                    word_timestamps=False,
+                    temperature=0.0,
+                    condition_on_previous_text=False,
+                    fp16=(_device == "cuda"),
+                )
         finally:
             # Clean up temp file
             if os.path.exists(temp_path):
@@ -289,19 +341,28 @@ def transcribe(audio_path: str, model_size: str = "base", language: Optional[str
             audio_path = preprocessed_path
 
         try:
-            repo = ensure_model_loaded(model_size)
+            model_id = ensure_model_loaded(model_size)
 
-            # Transcribe with mlx-whisper (optimized for speed)
-            # - temperature=0.0: Use greedy decoding only (no fallback attempts)
-            # - condition_on_previous_text=False: Faster for short segments
-            result = mlx_whisper.transcribe(
-                audio_path,
-                path_or_hf_repo=repo,
-                language=language,
-                word_timestamps=False,
-                temperature=0.0,
-                condition_on_previous_text=False,
-            )
+            if BACKEND == 'mlx':
+                # Transcribe with mlx-whisper (optimized for Apple Silicon)
+                result = mlx_whisper.transcribe(
+                    audio_path,
+                    path_or_hf_repo=model_id,
+                    language=language,
+                    word_timestamps=False,
+                    temperature=0.0,
+                    condition_on_previous_text=False,
+                )
+            else:
+                # Transcribe with openai-whisper (PyTorch, cross-platform)
+                result = _openai_model.transcribe(
+                    audio_path,
+                    language=language,
+                    word_timestamps=False,
+                    temperature=0.0,
+                    condition_on_previous_text=False,
+                    fp16=(_device == "cuda"),
+                )
         finally:
             # Clean up preprocessed temp file
             if preprocessed_path and os.path.exists(preprocessed_path):
@@ -347,7 +408,8 @@ def transcribe(audio_path: str, model_size: str = "base", language: Optional[str
 
 
 def main() -> int:
-    log("Starting persistent Whisper server (mlx-whisper, Apple Silicon GPU)...")
+    backend_label = "mlx-whisper, Apple Silicon GPU" if BACKEND == 'mlx' else f"openai-whisper, device={_device}"
+    log(f"Starting persistent Whisper server ({backend_label})...")
 
     # Log preprocessing capabilities
     if PREPROCESSING_AVAILABLE:

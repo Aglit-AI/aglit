@@ -88,13 +88,31 @@ function isPidRunning(pid: number): boolean {
 
 function killOtherServerProcesses(serverScript: string, keepPid?: number): void {
   try {
-    const { spawnSync } = require('child_process');
-    const result = spawnSync('pgrep', ['-f', serverScript], { encoding: 'utf8' });
-    if (result.status !== 0 || !result.stdout) return;
-    const pids = result.stdout
-      .split(/\s+/)
-      .map((value: string) => Number(value))
-      .filter((value: number) => Number.isFinite(value) && value > 0 && value !== keepPid);
+    const { spawnSync: spawnSyncLocal } = require('child_process');
+    let pids: number[] = [];
+
+    if (process.platform === 'win32') {
+      // On Windows, use WMIC to find Python processes running the server script
+      const result = spawnSyncLocal(
+        'wmic',
+        ['process', 'where', `CommandLine like '%${serverScript}%'`, 'get', 'ProcessId'],
+        { encoding: 'utf8', shell: true }
+      );
+      if (result.status === 0 && result.stdout) {
+        pids = result.stdout
+          .split(/\s+/)
+          .map((value: string) => Number(value))
+          .filter((value: number) => Number.isFinite(value) && value > 0 && value !== keepPid);
+      }
+    } else {
+      const result = spawnSyncLocal('pgrep', ['-f', serverScript], { encoding: 'utf8' });
+      if (result.status !== 0 || !result.stdout) return;
+      pids = result.stdout
+        .split(/\s+/)
+        .map((value: string) => Number(value))
+        .filter((value: number) => Number.isFinite(value) && value > 0 && value !== keepPid);
+    }
+
     if (pids.length === 0) return;
     for (const pid of pids) {
       try {
@@ -115,7 +133,9 @@ function getVenvDir(): string {
   return path.join(PathManager.getPythonVenvsPath(), 'whisper');
 }
 function getVenvPython(): string {
-  return path.join(getVenvDir(), 'bin', 'python3');
+  const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+  const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
+  return path.join(getVenvDir(), binDir, pythonBin);
 }
 
 /**
@@ -124,14 +144,30 @@ function getVenvPython(): string {
  * Returns undefined if using system Python (dev mode).
  */
 function getBundledPythonHome(): string | undefined {
-  const appPath = PathManager.getAppInstallationPath();
-  const bundledPythonPath = path.join(appPath, 'python-standalone', 'python');
+  const checkBin = process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python3.11');
 
-  // Only set PYTHONHOME if bundled Python exists
-  // This allows dev mode to use system Python without interference
-  if (fs.existsSync(path.join(bundledPythonPath, 'bin', 'python3.11'))) {
-    return bundledPythonPath;
+  const checkExists = (basePath: string): string | undefined => {
+    const pythonHome = path.join(basePath, 'python-standalone', 'python');
+    if (fs.existsSync(path.join(pythonHome, checkBin))) {
+      return pythonHome;
+    }
+    return undefined;
+  };
+
+  // Primary: check app installation path
+  const appPath = PathManager.getAppInstallationPath();
+  const primary = checkExists(appPath);
+  if (primary) return primary;
+
+  // Fallback: check workspace root's packages/desktop-app
+  // (handles case where getAppInstallationPath() returns wrong path in dev,
+  // e.g. when NODE_ENV is not set on macOS and the Electron.app path is detected)
+  const workspaceRoot = PathManager.findWorkspaceRoot();
+  if (workspaceRoot) {
+    const devPath = checkExists(path.join(workspaceRoot, 'packages', 'desktop-app'));
+    if (devPath) return devPath;
   }
+
   return undefined;
 }
 
@@ -160,10 +196,16 @@ function isDiarizeVenvReady(pythonPath: string): boolean {
   }
 }
 
+function getDiarizePythonPath(): string {
+  const diarizeDir = path.join(PathManager.getPythonVenvsPath(), 'whisper-diarize-local');
+  const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+  const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
+  return path.join(diarizeDir, binDir, pythonBin);
+}
+
 function getVenvPythonForInvocation(args: string[]): string {
   if (STT_BACKEND === 'whisper' && args.includes('--diarize-local')) {
-    const diarizeDir = path.join(PathManager.getPythonVenvsPath(), 'whisper-diarize-local');
-    const diarizePython = path.join(diarizeDir, 'bin', 'python3');
+    const diarizePython = getDiarizePythonPath();
     if (fsExists(diarizePython) && isDiarizeVenvReady(diarizePython)) {
       return diarizePython;
     }
@@ -172,8 +214,7 @@ function getVenvPythonForInvocation(args: string[]): string {
 }
 
 function getDiarizeLocalPython(): string | null {
-  const diarizeDir = path.join(PathManager.getPythonVenvsPath(), 'whisper-diarize-local');
-  const diarizePython = path.join(diarizeDir, 'bin', 'python3');
+  const diarizePython = getDiarizePythonPath();
   if (!fsExists(diarizePython)) {
     return null;
   }
@@ -291,9 +332,16 @@ class WhisperServer {
 
     // Kill any orphaned server processes from previous runs
     try {
-      const { execSync } = require('child_process');
+      const { execSync: execSyncLocal } = require('child_process');
       const serverScript = 'whisper_server.py';
-      execSync(`pkill -f "${serverScript}" 2>/dev/null || true`, { stdio: 'ignore' });
+      if (process.platform === 'win32') {
+        execSyncLocal(`wmic process where "CommandLine like '%${serverScript}%'" call terminate`, {
+          stdio: 'ignore',
+          shell: true,
+        });
+      } else {
+        execSyncLocal(`pkill -f "${serverScript}" 2>/dev/null || true`, { stdio: 'ignore' });
+      }
     } catch {
       // Ignore errors - no orphans to kill
     }
@@ -815,7 +863,11 @@ async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
     return false;
   }
 
-  const checkCommand = 'import mlx_whisper; print("ok")';
+  // On macOS use mlx_whisper (Apple Silicon GPU), on Windows/Linux use openai-whisper
+  const checkCommand =
+    process.platform === 'darwin'
+      ? 'import mlx_whisper; print("ok")'
+      : 'import whisper; print("ok")';
 
   const effectiveTimeoutMs = typeof timeoutMs === 'number' ? timeoutMs : 15000;
 
@@ -842,10 +894,94 @@ async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
 }
 
 /**
- * Verify that the bundled Python environment is ready.
- * Waits for venv to be available (up to maxWaitMs) since venv extraction runs in background.
- * Throws if the venv is missing after waiting or mlx_whisper is not installed.
- * No runtime installation - venvs must be pre-built and bundled.
+ * Find a working Python 3.11+ command for creating venvs on Windows/Linux.
+ */
+async function findSystemPython(): Promise<{ executable: string; args: string[] } | null> {
+  const candidates: Array<{ executable: string; args: string[] }> = [];
+
+  if (process.platform === 'win32') {
+    candidates.push({ executable: 'py', args: ['-3.12'] });
+    candidates.push({ executable: 'py', args: ['-3.11'] });
+    candidates.push({ executable: 'python3', args: [] });
+    candidates.push({ executable: 'python', args: [] });
+  } else {
+    candidates.push({ executable: 'python3.12', args: [] });
+    candidates.push({ executable: 'python3.11', args: [] });
+    candidates.push({ executable: 'python3', args: [] });
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const result = spawnSync(candidate.executable, [...candidate.args, '--version'], {
+        encoding: 'utf8',
+        timeout: 10000,
+      });
+      if (result.status === 0 && result.stdout) {
+        const version = result.stdout.trim();
+        sttLog(
+          `🐍 [STTBridge] Found Python: ${candidate.executable} ${candidate.args.join(' ')} → ${version}`
+        );
+        return candidate;
+      }
+    } catch {
+      // Not found, try next
+    }
+  }
+  return null;
+}
+
+/**
+ * Create the Whisper venv on Windows/Linux with openai-whisper.
+ * On macOS, venvs are pre-bundled with mlx-whisper.
+ */
+async function createWhisperVenv(): Promise<void> {
+  const venvDir = getVenvDir();
+  const python = await findSystemPython();
+  if (!python) {
+    throw new Error('Python 3.11+ not found. Please install Python 3.11 or 3.12 for Whisper STT.');
+  }
+
+  console.log(`🎤 [STTBridge] Creating Whisper venv at ${venvDir}...`);
+  fs.mkdirSync(venvDir, { recursive: true });
+
+  // Create virtual environment
+  const venvResult = spawnSync(python.executable, [...python.args, '-m', 'venv', venvDir], {
+    encoding: 'utf8',
+    timeout: 120000,
+  });
+  if (venvResult.status !== 0) {
+    throw new Error(`Failed to create venv: ${venvResult.stderr || venvResult.error}`);
+  }
+
+  // Install openai-whisper and dependencies
+  console.log(`📥 [STTBridge] Installing openai-whisper (this may take a few minutes)...`);
+  const pipResult = spawnSync(getVenvPython(), ['-m', 'pip', 'install', '--upgrade', 'pip'], {
+    encoding: 'utf8',
+    timeout: 120000,
+    env: getPythonEnv(),
+  });
+  if (pipResult.status !== 0) {
+    console.warn(`⚠️ [STTBridge] pip upgrade warning: ${pipResult.stderr}`);
+  }
+
+  const installResult = spawnSync(
+    getVenvPython(),
+    ['-m', 'pip', 'install', 'openai-whisper', 'numpy', 'scipy'],
+    { encoding: 'utf8', timeout: 600000, env: getPythonEnv() }
+  );
+  if (installResult.status !== 0) {
+    throw new Error(
+      `Failed to install openai-whisper: ${installResult.stderr || installResult.error}`
+    );
+  }
+
+  console.log(`✅ [STTBridge] Whisper venv created successfully`);
+}
+
+/**
+ * Verify that the Python environment is ready.
+ * On macOS: waits for pre-bundled venv with mlx-whisper.
+ * On Windows/Linux: auto-creates venv with openai-whisper if missing.
  */
 async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
   if (await isPythonEnvReady()) {
@@ -855,7 +991,18 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
   const venvPath = getVenvDir();
   const pythonPath = getVenvPython();
 
-  // If venv doesn't exist, wait for extraction to complete (runs in background on startup)
+  // On non-macOS platforms, auto-create the venv if it doesn't exist
+  if (process.platform !== 'darwin' && !fs.existsSync(pythonPath)) {
+    await createWhisperVenv();
+    if (await isPythonEnvReady()) {
+      return;
+    }
+    throw new Error(
+      `Whisper venv was created at ${venvPath} but whisper package verification failed.`
+    );
+  }
+
+  // On macOS: wait for bundled venv extraction (runs in background on startup)
   if (!fs.existsSync(pythonPath)) {
     const startWait = Date.now();
     const checkIntervalMs = 2000;
@@ -869,16 +1016,13 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
         sttLog(
           `✅ [STTBridge] Whisper venv available after ${Math.round((Date.now() - startWait) / 1000)}s`
         );
-        // Check if fully ready with mlx_whisper
         if (await isPythonEnvReady()) {
           return;
         }
-        // Python exists but still waiting for full extraction
         continue;
       }
     }
 
-    // Still not found after waiting
     throw new Error(
       `Whisper Python environment not found at ${venvPath}. ` +
         `The venv should be pre-built and bundled with the app. ` +
@@ -886,7 +1030,8 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
     );
   }
 
-  // Python exists but mlx_whisper not installed - also wait and retry
+  // Python exists but whisper package not installed - wait and retry
+  const backendName = process.platform === 'darwin' ? 'mlx_whisper' : 'whisper';
   const startWait = Date.now();
   while (Date.now() - startWait < maxWaitMs) {
     await new Promise(resolve => setTimeout(resolve, 2000));
@@ -899,8 +1044,10 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
   }
 
   throw new Error(
-    `Whisper Python environment at ${venvPath} is incomplete (mlx_whisper not found). ` +
-      `The venv should be pre-built with mlx_whisper installed.`
+    `Whisper Python environment at ${venvPath} is incomplete (${backendName} not found). ` +
+      (process.platform === 'darwin'
+        ? `The venv should be pre-built with mlx_whisper installed.`
+        : `Try deleting ${venvPath} and restarting the app to re-create it.`)
   );
 }
 

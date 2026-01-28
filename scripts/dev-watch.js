@@ -32,7 +32,7 @@ const binDirs = [
 ];
 const existingPath = process.env.PATH || process.env.Path || '';
 const devEnvPath = [...binDirs, existingPath].join(path.delimiter);
-const devEnv = { ...process.env, PATH: devEnvPath, Path: devEnvPath };
+const devEnv = { ...process.env, PATH: devEnvPath, Path: devEnvPath, NODE_ENV: process.env.NODE_ENV || 'development' };
 
 
 // Color codes for console output

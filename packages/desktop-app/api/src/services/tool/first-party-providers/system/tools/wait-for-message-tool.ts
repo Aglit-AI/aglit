@@ -1,17 +1,36 @@
 import type { CallToolResult } from '@aglit-ai/types';
-import { container } from 'tsyringe';
+import { container, inject } from 'tsyringe';
+import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import { ToolsProviderService } from '../../../tools-provider-service';
-import { DesktopService } from '../../../../core/desktop-automation-service';
+import {
+  DesktopService,
+  stopRecordingForSessionFromRegistry,
+} from '../../../../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
 import { buildWaitForMessageMacroContext } from '../../../../agent/system-macro-service';
 import { updateSessionPrewarmState } from '../../../../chat/chat-history-service';
 import { readSuggestedPhrases } from '../../../../agent/agent-suggested-phrases-storage';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
+import {
+  PausedToolService,
+  type PendingApprovalEntry,
+  type ManualActionChoice,
+  toSessionPausedAction,
+} from '../../../../agent/paused-tool-service';
+import {
+  emitEventToSession,
+  setSessionPendingApproval,
+} from '../../../../chat/chat-orchestrator-service';
+import { PathManager } from '../../../../../utils/path-manager';
+import { SessionTodoService } from '../../../../chat/session-todo-service';
+import { SessionManager } from '../../../../core/session-manager';
 
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
 
@@ -35,6 +54,13 @@ export class WaitForMessageTool extends BaseTool {
     return ['System'];
   }
 
+  constructor(
+    @inject('SessionManager') private sessionManager: SessionManager,
+    @inject('SessionTodoService') private todoService: SessionTodoService
+  ) {
+    super();
+  }
+
   async execute(
     args: Record<string, unknown>,
     context?: ToolExecutionContext
@@ -48,6 +74,49 @@ export class WaitForMessageTool extends BaseTool {
       return this.createErrorResult('wait_for_message requires an active sessionId.');
     }
 
+    // Check if todos are pending - must be resolved before waiting for message
+    if (agentId) {
+      try {
+        const todoSummary = await this.todoService.getSummary(agentId, sessionId);
+        if (!todoSummary.allResolved && todoSummary.unresolvedItems.length > 0) {
+          const unresolvedList = todoSummary.unresolvedItems
+            .map(i => i.content)
+            .slice(0, 3)
+            .join(', ');
+          const remaining = todoSummary.unresolvedItems.length - 3;
+          return this.createErrorResult(
+            'Cannot use wait_for_message while todos are pending. ' +
+              'Use p1_system with action: request_clarification to get user input while todos are incomplete, ' +
+              'or complete/cancel all todos first.\n\n' +
+              `Unresolved todos (${todoSummary.unresolvedItems.length}): ${unresolvedList}` +
+              (remaining > 0 ? ` and ${remaining} more` : '')
+          );
+        }
+      } catch (error) {
+        // If we can't check todos, log warning but continue
+        console.warn('⚠️ [WaitForMessage] Failed to check todos:', error);
+      }
+    }
+
+    // Check if this is a paused request with actions
+    const actions = Array.isArray(args.actions) ? args.actions : null;
+    const hasPausedUI = actions && actions.length > 0;
+
+    if (hasPausedUI) {
+      // Use paused UI flow with action choices
+      return this.executeWithPausedUI(args, context, sessionId, agentId, actions);
+    }
+
+    // Standard wait for message flow
+    return this.executeSimpleWait(args, context, sessionId, agentId);
+  }
+
+  private async executeSimpleWait(
+    args: Record<string, unknown>,
+    context: ToolExecutionContext | undefined,
+    sessionId: string,
+    agentId: string
+  ): Promise<CallToolResult> {
     // Mark session as awaiting user message so it can be found by session-init
     if (agentId) {
       try {
@@ -121,6 +190,134 @@ export class WaitForMessageTool extends BaseTool {
     );
   }
 
+  private async executeWithPausedUI(
+    args: Record<string, unknown>,
+    context: ToolExecutionContext | undefined,
+    sessionId: string,
+    agentId: string,
+    actions: any[]
+  ): Promise<CallToolResult> {
+    const summary =
+      typeof args.summary === 'string' && args.summary.trim().length > 0
+        ? args.summary.trim()
+        : 'Waiting for your input';
+    const details =
+      typeof args.details === 'string' && args.details.trim().length > 0 ? args.details.trim() : '';
+    const detectCutoff = args.detect_cutoff === true;
+
+    // Normalize action choices
+    const manualActions = this.normalizeManualActions(actions);
+
+    // Detect cutoff if requested
+    const cutoffSignal = detectCutoff
+      ? await this.detectRecentSpeechCutoff()
+      : { suspected: false, entries: [] };
+
+    // Create pending approval entry
+    const nowIso = new Date().toISOString();
+    const manualEntry: PendingApprovalEntry = {
+      id: randomUUID(),
+      agentId: agentId || 'root-agent',
+      toolName: 'p1_system_wait_for_message',
+      displayName: 'Wait for message',
+      resolvedToolId: 'p1_system_wait_for_message',
+      arguments: {
+        ...args,
+        action: 'wait_for_message',
+        summary,
+        ...(details ? { details } : {}),
+        x_aglit_ai_tool_reason: summary,
+      },
+      sessionId,
+      requestedAt: nowIso,
+      status: 'pending',
+      message: details || summary,
+      pausedType: 'manual',
+      manualActions,
+      windowId: context?.windowId,
+      windowName: context?.toolId,
+    };
+
+    // Register with approval service
+    setSessionPendingApproval(sessionId, true);
+    const toolApprovalService = container.resolve(PausedToolService);
+    toolApprovalService.registerUserInputRequest(manualEntry);
+
+    // Emit paused action event
+    const pausedAction = toSessionPausedAction(manualEntry);
+    emitEventToSession(sessionId, {
+      type: 'paused_action_created',
+      data: pausedAction,
+    });
+
+    // Stop recording
+    try {
+      await stopRecordingForSessionFromRegistry(sessionId);
+      const desktopService = container.resolve(DesktopService);
+      await desktopService.stopRecordingForSession(sessionId);
+    } catch {
+      // Desktop service may not be available
+    }
+
+    // Wait for approval resolution
+    const approvalResult = await toolApprovalService.waitForApprovalResolution(manualEntry.id, {
+      pollIntervalMs: 500,
+    });
+
+    // Handle resolution
+    if (approvalResult.status === 'aborted') {
+      return this.createErrorResult('User input request aborted');
+    }
+
+    if (approvalResult.status === 'rejected') {
+      return this.createErrorResult(
+        approvalResult.entry?.message || 'User input request was rejected'
+      );
+    }
+
+    // Get chosen action
+    const chosenId =
+      approvalResult.entry?.chosenActionId || approvalResult.entry?.manualActions?.[0]?.id || null;
+    const chosenLabel =
+      approvalResult.entry?.manualActions?.find(a => a.id === chosenId)?.label ||
+      approvalResult.entry?.manualActions?.[0]?.label ||
+      null;
+
+    // Get contextual info (like simple wait)
+    const recommendedCustomTools = await this.getRecommendedTools(chosenLabel || '');
+    let frontMostApps: FrontmostAppInfo | null = null;
+    try {
+      const settingsService = container.resolve(SystemSettingsService);
+      const proactiveEnabled = await settingsService.isProactiveAgentModeEnabled();
+      if (proactiveEnabled) {
+        frontMostApps = await this.getFrontmostApps();
+      }
+    } catch {
+      frontMostApps = await this.getFrontmostApps();
+    }
+    const macroContext = buildWaitForMessageMacroContext();
+    const examplePhrases = agentId ? await this.getExamplePhrases(agentId) : [];
+
+    return this.createSuccessResult(
+      {
+        action: 'wait_for_message',
+        success: true,
+        message: chosenLabel || 'User input received',
+        selectedActionId: chosenId,
+        selectedActionLabel: chosenLabel,
+        cutoffSuspected: cutoffSignal.suspected,
+        cutoffSnippets: cutoffSignal.entries,
+        recommendedCustomTools,
+        frontMostApps: frontMostApps?.label ?? undefined,
+        frontMostAppTitle: frontMostApps?.title ?? undefined,
+        macroContext,
+        examplePhrases,
+      },
+      'system',
+      chosenLabel ? `User selected: ${chosenLabel}` : 'User input received.'
+    );
+  }
+
   private async getRecommendedTools(message: string): Promise<RecommendedTool[]> {
     try {
       const toolsProvider = container.resolve(ToolsProviderService);
@@ -166,5 +363,98 @@ export class WaitForMessageTool extends BaseTool {
     } catch {
       return [];
     }
+  }
+
+  private normalizeManualActions(actionsInput: any): ManualActionChoice[] {
+    const DEFAULT_ACTIONS: ManualActionChoice[] = [
+      { id: 'done', label: 'Done' },
+      { id: 'find_alternative', label: 'Find alternative' },
+    ];
+
+    if (!Array.isArray(actionsInput)) {
+      return DEFAULT_ACTIONS;
+    }
+
+    const normalized: ManualActionChoice[] = [];
+    for (const raw of actionsInput.slice(0, 2)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const labelRaw =
+        typeof (raw as any).label === 'string' ? (raw as any).label.trim() : undefined;
+      if (!labelRaw) continue;
+      const wordLimit = labelRaw.split(/\s+/).slice(0, 3).join(' ');
+      const id =
+        typeof (raw as any).id === 'string' && (raw as any).id.trim()
+          ? (raw as any).id.trim()
+          : randomUUID();
+      normalized.push({
+        id,
+        label: wordLimit,
+        payload:
+          (raw as any).payload && typeof (raw as any).payload === 'object'
+            ? ((raw as any).payload as Record<string, any>)
+            : undefined,
+      });
+    }
+
+    return normalized.length > 0 ? normalized : DEFAULT_ACTIONS;
+  }
+
+  private async detectRecentSpeechCutoff(): Promise<{ suspected: boolean; entries: string[] }> {
+    const endMs = Date.now();
+    const startMs = endMs - 20_000;
+    const entries = this.readVoiceLogEntries(startMs, endMs);
+    const cutoffEntries = entries.filter(e =>
+      /Empty transcription|no_speech_prob|audio energy too low|skipping transcription/i.test(e.text)
+    );
+    return {
+      suspected: cutoffEntries.length > 0,
+      entries: cutoffEntries.slice(-5).map(e => `${e.timestamp} ${e.text}`),
+    };
+  }
+
+  private readVoiceLogEntries(
+    startMs: number,
+    endMs: number
+  ): Array<{ timestamp: string; text: string }> {
+    const logPath = this.getVoiceLogPath();
+    if (!logPath) return [];
+    let data: string;
+    try {
+      data = fs.readFileSync(logPath, 'utf-8');
+    } catch (err) {
+      console.warn('⚠️ [WaitForMessage] Failed to read voice-ws log:', err);
+      return [];
+    }
+    const lines = data.split('\n');
+    const entries: Array<{ timestamp: string; text: string }> = [];
+    for (const line of lines) {
+      const tsMatch = line.match(/^\[([^\]]+)\]/);
+      if (!tsMatch) continue;
+      const ts = Date.parse(tsMatch[1]);
+      if (Number.isNaN(ts)) continue;
+      if (ts < startMs || ts > endMs) continue;
+      entries.push({ timestamp: new Date(ts).toISOString(), text: this.extractVoiceText(line) });
+    }
+    return entries;
+  }
+
+  private getVoiceLogPath(): string | null {
+    const logPath = path.join(PathManager.getUserDataPath(), 'logs', 'voice-ws.log');
+    if (fs.existsSync(logPath)) {
+      return logPath;
+    }
+    return null;
+  }
+
+  private extractVoiceText(line: string): string {
+    const textMatch = line.match(/\"text\":\"(.*?)\"/);
+    if (textMatch && textMatch[1]) {
+      return textMatch[1];
+    }
+    const resultMatch = line.match(/Direct buffer result: (.+)$/);
+    if (resultMatch && resultMatch[1]) {
+      return resultMatch[1];
+    }
+    return line.replace(/^\[[^\]]+\]\s*/, '').trim();
   }
 }

@@ -835,6 +835,9 @@ export const en = {
       },
       todoSummary:
         '{{total}} total • {{resolved}} resolved ({{completed}} done, {{cancelled}} cancelled) • {{remaining}} remaining',
+      addTodo: 'Add todo',
+      addTodoPlaceholder: 'Enter a new todo...',
+      adding: 'Adding...',
       // App picker
       failedToFetchApps: 'Failed to fetch running applications',
       failedToCapture: 'Failed to capture screenshot',

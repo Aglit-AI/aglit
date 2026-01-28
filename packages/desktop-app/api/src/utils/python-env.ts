@@ -23,7 +23,11 @@ export function getBundledPythonHome(): string | undefined {
 
   // Only set PYTHONHOME if bundled Python exists
   // This allows dev mode to use system Python without interference
-  if (fs.existsSync(path.join(bundledPythonPath, 'bin', 'python3.11'))) {
+  const checkPath =
+    process.platform === 'win32'
+      ? path.join(bundledPythonPath, 'python.exe')
+      : path.join(bundledPythonPath, 'bin', 'python3.11');
+  if (fs.existsSync(checkPath)) {
     return bundledPythonPath;
   }
   return undefined;
@@ -48,12 +52,7 @@ export function getPythonEnv(): NodeJS.ProcessEnv {
 export function getVenvPythonPath(venvName: string): string {
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
   const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
-  return path.join(
-    PathManager.getPythonVenvsPath(),
-    venvName,
-    binDir,
-    pythonBin
-  );
+  return path.join(PathManager.getPythonVenvsPath(), venvName, binDir, pythonBin);
 }
 
 /**

@@ -553,7 +553,7 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     '',
     'CRITICAL: Call p1_avatar speak FIRST for every response. For tasks, acknowledge briefly ("On it!") then work.',
     'CRITICAL: Issue exactly one p1_avatar speak per user message. Do not repeat or send multiple acknowledgements.',
-    'If unclear, use p1_system view_speech or request_user_input.',
+    'If unclear, use p1_system view_speech or wait_for_message with action choices.',
     '',
     `PERSONALITY: ${personality.toUpperCase()} — ${personalityGuidance[personality] || personalityGuidance.casual}`,
     '',
@@ -665,9 +665,9 @@ Skip approval messages when x_aglit_ai_autopilot is true in tool response.`;
     : 'App tools appear only when installed.';
   const agentModeGuidance =
     autoApproveTools === true
-      ? 'AUTOPILOT: On. Use p1_system request_user_input for passwords, risky actions, or presenting choices.'
+      ? 'AUTOPILOT: On. Use p1_system wait_for_message with action choices for passwords, risky actions, or presenting choices.'
       : autoApproveTools === false
-        ? 'AUTOPILOT: Off. Use p1_system request_user_input for approvals and choices.'
+        ? 'AUTOPILOT: Off. Use p1_system wait_for_message with action choices for approvals and choices.'
         : null;
   const sessionCompletionGuidance = isRootAgent
     ? 'When done, call p1_system respond_to_user and ensure todos are complete.'

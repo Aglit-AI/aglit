@@ -19,7 +19,9 @@ function getVenvDir(): string {
   return path.join(PathManager.getPythonVenvsPath(), 'kokoro-tts');
 }
 function getVenvPython(): string {
-  return path.join(getVenvDir(), 'bin', 'python3');
+  const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+  const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
+  return path.join(getVenvDir(), binDir, pythonBin);
 }
 function getModelDir(): string {
   return path.join(getVenvDir(), 'models');
@@ -1841,12 +1843,18 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
     }
 
     // Create Python script to generate speech
+    const venvDir = getVenvDir().replace(/\\/g, '/');
     const pythonScript = `
 import sys
 import os
-sys.path.insert(0, '${getVenvDir()}/lib/python3.11/site-packages')
-sys.path.insert(0, '${getVenvDir()}/lib/python3.12/site-packages')
-sys.path.insert(0, '${getVenvDir()}/lib/python3.13/site-packages')
+# Cross-platform site-packages resolution
+_venv = '${venvDir}'
+if sys.platform == 'win32':
+    sys.path.insert(0, os.path.join(_venv, 'Lib', 'site-packages'))
+else:
+    sys.path.insert(0, _venv + '/lib/python3.11/site-packages')
+    sys.path.insert(0, _venv + '/lib/python3.12/site-packages')
+    sys.path.insert(0, _venv + '/lib/python3.13/site-packages')
 
 # Set up espeakng-loader environment BEFORE importing kokoro (for multilingual support)
 # ESPEAK_DATA_PATH overrides the hardcoded path in the dylib at runtime
@@ -2082,13 +2090,19 @@ export async function speakStreaming(
       return { error: 'Kokoro model files not found' };
     }
 
+    const venvDirForScript = getVenvDir().replace(/\\/g, '/');
     const pythonScript = `
 import sys
 import os
 import io
-sys.path.insert(0, '${getVenvDir()}/lib/python3.11/site-packages')
-sys.path.insert(0, '${getVenvDir()}/lib/python3.12/site-packages')
-sys.path.insert(0, '${getVenvDir()}/lib/python3.13/site-packages')
+# Cross-platform site-packages resolution
+_venv = '${venvDirForScript}'
+if sys.platform == 'win32':
+    sys.path.insert(0, os.path.join(_venv, 'Lib', 'site-packages'))
+else:
+    sys.path.insert(0, _venv + '/lib/python3.11/site-packages')
+    sys.path.insert(0, _venv + '/lib/python3.12/site-packages')
+    sys.path.insert(0, _venv + '/lib/python3.13/site-packages')
 
 try:
     import espeakng_loader

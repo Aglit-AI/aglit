@@ -23,7 +23,16 @@ import type {
   SessionTodoProof,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { CheckCircle2, Circle, CircleDot, ExternalLink, Loader2, X, XCircle } from 'lucide-react';
+import {
+  CheckCircle2,
+  Circle,
+  CircleDot,
+  ExternalLink,
+  Loader2,
+  Plus,
+  X,
+  XCircle,
+} from 'lucide-react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { Dialog } from '../../Dialog';
@@ -274,6 +283,8 @@ export interface TodoListDialogProps {
   onCancelTodo?: (todoId: string) => void | Promise<void>;
   /** Callback when "View live stream" is clicked */
   onViewStream?: (streamId: string, frameTimestamp?: number | null) => void;
+  /** Callback when user adds a new todo item */
+  onAddTodo?: (content: string) => void | Promise<void>;
 }
 
 export const TodoListDialog = memo(function TodoListDialog({
@@ -287,6 +298,7 @@ export const TodoListDialog = memo(function TodoListDialog({
   onViewToolExecution,
   onCancelTodo,
   onViewStream,
+  onAddTodo,
 }: TodoListDialogProps) {
   const { t } = useTypedTranslation();
 
@@ -294,6 +306,9 @@ export const TodoListDialog = memo(function TodoListDialog({
   const storeStreams = useLiveStreamStore(state => (sessionId ? state.streams[sessionId] : null));
 
   const [visibleCount, setVisibleCount] = useState(10);
+  const [newTodoContent, setNewTodoContent] = useState('');
+  const [isAddingTodo, setIsAddingTodo] = useState(false);
+  const addTodoInputRef = useRef<HTMLInputElement>(null);
   const todoListRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
@@ -456,6 +471,33 @@ export const TodoListDialog = memo(function TodoListDialog({
     return map;
   }, [visibleTodos, toolExecutions]);
 
+  // Handle adding a new todo
+  const handleAddTodo = useCallback(async () => {
+    const content = newTodoContent.trim();
+    if (!content || !onAddTodo) return;
+
+    setIsAddingTodo(true);
+    try {
+      await onAddTodo(content);
+      setNewTodoContent('');
+      // Focus back on input for easy chaining
+      addTodoInputRef.current?.focus();
+    } finally {
+      setIsAddingTodo(false);
+    }
+  }, [newTodoContent, onAddTodo]);
+
+  // Handle Enter key in the add todo input
+  const handleAddTodoKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        void handleAddTodo();
+      }
+    },
+    [handleAddTodo]
+  );
+
   // Handle clicking on a proof to open the associated stream
   const handleViewProof = useCallback(
     (proof: SessionTodoProof) => {
@@ -537,6 +579,39 @@ export const TodoListDialog = memo(function TodoListDialog({
       ) : (
         <div className="mt-4 rounded-md border border-slate-700/60 bg-slate-900/80 px-3 py-3 text-center text-[11px] text-slate-300/80">
           {t('chat.noTasksYet')}
+        </div>
+      )}
+      {/* Add Todo Input */}
+      {onAddTodo && (
+        <div className="mt-3 flex items-center gap-2">
+          <input
+            ref={addTodoInputRef}
+            type="text"
+            value={newTodoContent}
+            onChange={e => setNewTodoContent(e.target.value)}
+            onKeyDown={handleAddTodoKeyDown}
+            placeholder={t('chat.addTodoPlaceholder')}
+            disabled={isAddingTodo}
+            className="flex-1 rounded-md border border-slate-700/60 bg-slate-900/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none focus:ring-1 focus:ring-sky-500/30 disabled:opacity-50"
+          />
+          <button
+            type="button"
+            onClick={() => void handleAddTodo()}
+            disabled={isAddingTodo || !newTodoContent.trim()}
+            className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isAddingTodo ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {t('chat.adding')}
+              </>
+            ) : (
+              <>
+                <Plus className="h-3.5 w-3.5" />
+                {t('chat.addTodo')}
+              </>
+            )}
+          </button>
         </div>
       )}
     </Dialog>

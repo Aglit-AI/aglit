@@ -279,12 +279,14 @@ export class PathManager {
 
     const execPathStr = execPath || process.argv[0] || '';
 
+    // Dev Electron binary lives inside node_modules (e.g.,
+    // node_modules/electron/dist/Electron.app/Contents/MacOS/Electron).
+    // Check this BEFORE the .app bundle check to avoid false negatives
+    // on macOS where the dev binary is also inside an .app structure.
+    if (execPathStr.includes('node_modules') || execPathStr.includes('dist-electron')) return true;
+
     // If running from a bundled .app, it's production
     if (execPathStr.includes('.app/Contents/MacOS/')) return false;
-
-    // If running from dist-electron or node_modules/.bin, it's likely development
-    if (execPathStr.includes('dist-electron') || execPathStr.includes('node_modules/.bin/electron'))
-      return true;
 
     // Default to development for safety
     return true;
