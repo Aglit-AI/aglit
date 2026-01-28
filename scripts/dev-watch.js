@@ -17,6 +17,44 @@ const { execSync } = require('child_process');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const DESKTOP_APP_DIR = path.join(ROOT_DIR, 'packages', 'desktop-app');
+
+// Load environment files (cross-platform alternative to bash's "set -a && . .env")
+function loadEnvFiles() {
+  const envFiles = [
+    path.join(ROOT_DIR, '.env.shared'),
+    path.join(ROOT_DIR, '.env.development'),
+    path.join(ROOT_DIR, '.env'), // Local overrides
+  ];
+
+  for (const envFile of envFiles) {
+    if (fs.existsSync(envFile)) {
+      const content = fs.readFileSync(envFile, 'utf8');
+      for (const line of content.split('\n')) {
+        const trimmed = line.trim();
+        // Skip comments and empty lines
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        // Parse KEY=VALUE (handle quoted values)
+        const match = trimmed.match(/^([^=]+)=(.*)$/);
+        if (match) {
+          const key = match[1].trim();
+          let value = match[2].trim();
+          // Remove surrounding quotes if present
+          if ((value.startsWith('"') && value.endsWith('"')) ||
+              (value.startsWith("'") && value.endsWith("'"))) {
+            value = value.slice(1, -1);
+          }
+          // Only set if not already defined (allows overrides from shell)
+          if (process.env[key] === undefined) {
+            process.env[key] = value;
+          }
+        }
+      }
+    }
+  }
+}
+
+// Load env files before anything else
+loadEnvFiles();
 const API_DIR = path.join(DESKTOP_APP_DIR, 'api');
 const API_DIST_INDEX = path.join(API_DIR, 'dist', 'index.js');
 const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');
@@ -32,6 +70,7 @@ const binDirs = [
 ];
 const existingPath = process.env.PATH || process.env.Path || '';
 const devEnvPath = [...binDirs, existingPath].join(path.delimiter);
+// Include all loaded env vars (from loadEnvFiles above) plus PATH and NODE_ENV
 const devEnv = { ...process.env, PATH: devEnvPath, Path: devEnvPath, NODE_ENV: process.env.NODE_ENV || 'development' };
 
 
@@ -380,12 +419,13 @@ async function main() {
     );
 
     // Start mobile-app (Expo)
+    const mobileScript = process.platform === 'win32' ? 'dev:android' : 'dev';
     watchers.push(
       runCommandBackground(
         'pnpm',
-        ['--filter', '@aglit-ai/mobile-app', 'run', 'dev'],
+        ['--filter', '@aglit-ai/mobile-app', 'run', mobileScript],
         ROOT_DIR,
-        'MOBILE-APP',
+        `MOBILE-APP${process.platform === 'win32' ? '-ANDROID' : ''}`,
         { failOnExit: false }
       )
     );

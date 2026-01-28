@@ -38,13 +38,15 @@ function resolveJavaHome() {
     return null;
   }
 
+  const javaBinaryName = process.platform === 'win32' ? 'java.exe' : 'java';
+
   // 1. macOS java_home utility
   if (process.platform === 'darwin') {
     try {
       const javaHome = execSync(`/usr/libexec/java_home -v ${requiredVersion} 2>/dev/null`, {
         encoding: 'utf8',
       }).trim();
-      if (javaHome && fs.existsSync(path.join(javaHome, 'bin', 'java'))) {
+      if (javaHome && fs.existsSync(path.join(javaHome, 'bin', javaBinaryName))) {
         return javaHome;
       }
     } catch {
@@ -60,6 +62,12 @@ function resolveJavaHome() {
   } else if (process.platform === 'linux') {
     scanDirs.push('/usr/lib/jvm');
     scanDirs.push(path.join(os.homedir(), '.jdks'));
+  } else if (process.platform === 'win32') {
+    // Windows: Eclipse Adoptium/Temurin, Oracle, Microsoft OpenJDK
+    scanDirs.push('C:\\Program Files\\Eclipse Adoptium');
+    scanDirs.push('C:\\Program Files\\Java');
+    scanDirs.push('C:\\Program Files\\Microsoft');
+    scanDirs.push(path.join(os.homedir(), '.jdks'));
   }
 
   for (const dir of scanDirs) {
@@ -71,10 +79,10 @@ function resolveJavaHome() {
       // Sort descending to prefer latest patch version
       entries.sort().reverse();
       for (const entry of entries) {
-        // macOS JDKs have Contents/Home, Linux JDKs are flat
+        // macOS JDKs have Contents/Home, Linux/Windows JDKs are flat
         const candidates = [path.join(dir, entry, 'Contents', 'Home'), path.join(dir, entry)];
         for (const candidate of candidates) {
-          if (fs.existsSync(path.join(candidate, 'bin', 'java'))) {
+          if (fs.existsSync(path.join(candidate, 'bin', javaBinaryName))) {
             return candidate;
           }
         }
@@ -87,7 +95,8 @@ function resolveJavaHome() {
   // 3. Fall back to JAVA_HOME env var if it matches the required version
   if (process.env.JAVA_HOME) {
     try {
-      const versionOutput = execSync(`"${process.env.JAVA_HOME}/bin/java" -version 2>&1`, {
+      const javaBin = path.join(process.env.JAVA_HOME, 'bin', javaBinaryName);
+      const versionOutput = execSync(`"${javaBin}" -version 2>&1`, {
         encoding: 'utf8',
       });
       if (versionOutput.includes(`"${requiredVersion}.`)) {
@@ -95,6 +104,41 @@ function resolveJavaHome() {
       }
     } catch {
       // JAVA_HOME doesn't match
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Resolve ANDROID_HOME/ANDROID_SDK_ROOT from well-known locations.
+ * Returns the absolute path to the SDK directory, or null.
+ */
+function resolveAndroidHome() {
+  // Check environment variables first
+  if (process.env.ANDROID_HOME && fs.existsSync(process.env.ANDROID_HOME)) {
+    return process.env.ANDROID_HOME;
+  }
+  if (process.env.ANDROID_SDK_ROOT && fs.existsSync(process.env.ANDROID_SDK_ROOT)) {
+    return process.env.ANDROID_SDK_ROOT;
+  }
+
+  // Platform-specific default locations
+  const candidates = [];
+  if (process.platform === 'darwin') {
+    candidates.push(path.join(os.homedir(), 'Library/Android/sdk'));
+    candidates.push('/opt/android-sdk');
+  } else if (process.platform === 'win32') {
+    candidates.push(path.join(os.homedir(), 'AppData/Local/Android/Sdk'));
+    candidates.push('C:\\Android\\sdk');
+  } else if (process.platform === 'linux') {
+    candidates.push(path.join(os.homedir(), 'Android/Sdk'));
+    candidates.push('/opt/android-sdk');
+  }
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && fs.existsSync(path.join(candidate, 'platform-tools'))) {
+      return candidate;
     }
   }
 
@@ -115,11 +159,22 @@ function ensureJavaHome() {
   if (!javaHome) {
     console.error(`[resolve-java] JDK ${requiredVersion} is required but was not found.`);
     console.error(`[resolve-java] Install it with one of:`);
-    console.error(`  brew install --cask temurin@${requiredVersion}`);
-    console.error(
-      `  # Or download from https://adoptium.net/temurin/releases/?version=${requiredVersion}`
-    );
-    console.error(`  # And place in ~/Library/Java/JavaVirtualMachines/`);
+    if (process.platform === 'darwin') {
+      console.error(`  brew install --cask temurin@${requiredVersion}`);
+      console.error(
+        `  # Or download from https://adoptium.net/temurin/releases/?version=${requiredVersion}`
+      );
+      console.error(`  # And place in ~/Library/Java/JavaVirtualMachines/`);
+    } else if (process.platform === 'win32') {
+      console.error(`  winget install EclipseAdoptium.Temurin.${requiredVersion}.JDK`);
+      console.error(
+        `  # Or download from https://adoptium.net/temurin/releases/?version=${requiredVersion}`
+      );
+    } else {
+      console.error(
+        `  # Download from https://adoptium.net/temurin/releases/?version=${requiredVersion}`
+      );
+    }
     process.exit(1);
   }
 
@@ -128,14 +183,20 @@ function ensureJavaHome() {
   // Set in process env so child processes (Gradle, expo) use the correct JDK
   process.env.JAVA_HOME = javaHome;
 
+  // Resolve Android SDK path
+  const androidHome = resolveAndroidHome();
+  if (androidHome) {
+    process.env.ANDROID_HOME = androidHome;
+    process.env.ANDROID_SDK_ROOT = androidHome;
+    console.log(`[resolve-java] Using Android SDK: ${androidHome}`);
+  }
+
   // Write android/local.properties (gitignored) so Gradle also picks it up
   const androidDir = path.join(__dirname, '..', 'android');
   if (fs.existsSync(androidDir)) {
     const localPropsPath = path.join(androidDir, 'local.properties');
     const lines = [];
 
-    // Preserve sdk.dir if ANDROID_HOME is set
-    const androidHome = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
     if (androidHome) {
       // Gradle expects forward slashes even on Windows
       lines.push(`sdk.dir=${androidHome.replace(/\\/g, '/')}`);
@@ -148,4 +209,4 @@ function ensureJavaHome() {
   }
 }
 
-module.exports = { getRequiredJavaVersion, resolveJavaHome, ensureJavaHome };
+module.exports = { getRequiredJavaVersion, resolveJavaHome, resolveAndroidHome, ensureJavaHome };

@@ -8,8 +8,9 @@
   ],
   "scripts": {
     "preinstall": "node scripts/ensure-pnpm.js",
-    "dev": "sh ./scripts/dev-tmux.sh",
-    "dev:all": "sh ./scripts/dev-tmux.sh",
+    "dev": "node scripts/dev.js",
+    "dev:all": "node scripts/dev.js",
+    "dev:tmux": "sh ./scripts/dev-tmux.sh",
     "dev:logs": "sh ./scripts/dev-logs.sh",
     "dev:desktop-only": "sh ./dev.sh",
     "dev:root": "node scripts/dev-watch.js",

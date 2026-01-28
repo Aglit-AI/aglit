@@ -14,6 +14,7 @@ import type {
   InvocationStartPayload,
   ProcessExitResult,
   ProviderAdapter,
+  SanitizeArgsOptions,
   SanitizedArgs,
   StdoutChunkPayload,
   StreamEventContext,
@@ -124,7 +125,9 @@ export class ClaudeAdapter implements ProviderAdapter {
   private get cliPath(): string {
     const cache = getGlobalCache();
     if (!cache.cliPath) {
-      console.log(`⏱️ [ClaudeAdapter] CLI path cache MISS - resolving PathManager.getClaudeCliPath()`);
+      console.log(
+        `⏱️ [ClaudeAdapter] CLI path cache MISS - resolving PathManager.getClaudeCliPath()`
+      );
       cache.cliPath = PathManager.getClaudeCliPath();
     } else {
       console.log(`⏱️ [ClaudeAdapter] CLI path cache HIT`);
@@ -141,11 +144,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     const cache = getGlobalCache();
 
     // Return cached if valid
-    if (
-      cache.keychain &&
-      now - cache.keychain.fetchedAt < ClaudeAdapter.KEYCHAIN_CACHE_TTL_MS
-    ) {
-      console.log(`⏱️ [ClaudeAdapter] Keychain cache HIT (age: ${now - cache.keychain.fetchedAt}ms)`);
+    if (cache.keychain && now - cache.keychain.fetchedAt < ClaudeAdapter.KEYCHAIN_CACHE_TTL_MS) {
+      console.log(
+        `⏱️ [ClaudeAdapter] Keychain cache HIT (age: ${now - cache.keychain.fetchedAt}ms)`
+      );
       return cache.keychain.json;
     }
     console.log(`⏱️ [ClaudeAdapter] Keychain cache MISS - fetching from Keychain`);
@@ -419,7 +421,11 @@ export class ClaudeAdapter implements ProviderAdapter {
     return content.slice(0, maxLength) + '\n[... truncated ...]';
   }
 
-  sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
+  sanitizeArgs(
+    providerArgs: string[],
+    prompt?: string,
+    options?: SanitizeArgsOptions
+  ): SanitizedArgs {
     const endTotalTiming = timeStart('sanitizeArgs (total)');
     const sanitizedProviderArgs: string[] = [];
     const sessionArgumentPrefixes = ['--session', '--session-id'];
@@ -467,12 +473,15 @@ export class ClaudeAdapter implements ProviderAdapter {
         ','
       )
     );
+    let promptText: string | undefined;
     if (prompt !== undefined) {
+      const useStdinForPrompt = options?.useStdinForPrompt ?? false;
       // Truncate prompt if too long to prevent "Prompt is too long" errors
       const endTruncateTiming = timeStart('truncatePrompt');
       const truncatedPrompt = this.truncatePrompt(prompt);
       endTruncateTiming();
       console.log(`⏱️ [ClaudeAdapter:TIMING] prompt length: ${prompt.length} chars`);
+      promptText = truncatedPrompt;
 
       // Replace literal newlines with \n escape sequences for cleaner CLI argument passing
       const endEscapeTiming = timeStart('escapePrompt (newline replacement)');
@@ -504,7 +513,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         cliArgs.push('--permission-mode', 'bypassPermissions');
       }
 
-      cliArgs.push(normalizedPrompt);
+      if (!useStdinForPrompt) {
+        cliArgs.push(normalizedPrompt);
+      }
     }
 
     endTotalTiming();
@@ -512,6 +523,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       cliArgs,
       isInteractive: typeof prompt === 'undefined',
       interactivePreferred: true,
+      promptText,
     };
   }
 
@@ -576,12 +588,20 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
     }
 
-    // Debug: verify AGLIT_AGENT_CONFIG is set in MCP server env
-    if (env.AGLIT_AGENT_CONFIG) {
-      console.log(`⏱️ [ClaudeAdapter:TIMING] AGLIT_AGENT_CONFIG set in MCP config (${env.AGLIT_AGENT_CONFIG.length} chars)`);
+    // Debug: verify AGLIT_AGENT_CONFIG_FILE is set in MCP server env
+    if (env.AGLIT_AGENT_CONFIG_FILE) {
+      console.log(
+        `⏱️ [ClaudeAdapter:TIMING] AGLIT_AGENT_CONFIG_FILE set in MCP config: ${env.AGLIT_AGENT_CONFIG_FILE}`
+      );
+    } else if (env.AGLIT_AGENT_CONFIG) {
+      console.log(
+        `⏱️ [ClaudeAdapter:TIMING] AGLIT_AGENT_CONFIG set in MCP config (${env.AGLIT_AGENT_CONFIG.length} chars)`
+      );
     }
 
-    const nodeExecutable = PathManager.getNodeExecutablePath();
+    // Use short path format on Windows to avoid issues with spaces in paths
+    const nodeExecutable = PathManager.getNodeExecutablePathShort();
+    console.log(`[ClaudeAdapter] Using node executable for MCP server: ${nodeExecutable}`);
     projectEntry.mcpServers = projectEntry.mcpServers ?? {};
     projectEntry.mcpServers[serverName] = {
       type: 'stdio',

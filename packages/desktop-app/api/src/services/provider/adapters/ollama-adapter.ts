@@ -11,6 +11,7 @@ import type {
   InvocationStartPayload,
   ProcessExitResult,
   ProviderAdapter,
+  SanitizeArgsOptions,
   SanitizedArgs,
   StdoutChunkPayload,
   StreamEventContext,
@@ -36,7 +37,11 @@ export class OllamaAdapter implements ProviderAdapter {
   private endpointUrl: string = 'http://localhost:11434';
   private modelId: string = 'llama3:8b';
 
-  sanitizeArgs(providerArgs: string[]): SanitizedArgs {
+  sanitizeArgs(
+    providerArgs: string[],
+    _prompt?: string,
+    _options?: SanitizeArgsOptions
+  ): SanitizedArgs {
     return {
       cliArgs: providerArgs,
       isInteractive: false,

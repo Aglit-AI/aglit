@@ -13,6 +13,7 @@ import type {
   InvocationStartPayload,
   ProcessExitResult,
   ProviderAdapter,
+  SanitizeArgsOptions,
   SanitizedArgs,
   StdoutChunkPayload,
   StderrChunkPayload,
@@ -171,7 +172,11 @@ export class QwenAdapter implements ProviderAdapter {
     this.finalizeStreamState(context.sessionId, context);
   }
 
-  sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
+  sanitizeArgs(
+    providerArgs: string[],
+    prompt?: string,
+    options?: SanitizeArgsOptions
+  ): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     const sessionArgMatches = providerArgs.filter(arg =>
@@ -200,9 +205,12 @@ export class QwenAdapter implements ProviderAdapter {
 
     const cliArgs = [...sanitizedProviderArgs];
     const isInteractive = typeof prompt === 'undefined';
+    let promptText: string | undefined;
 
     if (!isInteractive && prompt !== undefined) {
+      const useStdinForPrompt = options?.useStdinForPrompt ?? false;
       const normalizedPrompt = this.normalizePrompt(prompt);
+      promptText = prompt;
 
       // Add flags first, then positional prompt at the end
       const hasOutputFormat = this.hasFlag(cliArgs, '-o', '--output-format');
@@ -225,7 +233,7 @@ export class QwenAdapter implements ProviderAdapter {
       // The prompt must be the LAST argument
       const hasPromptFlag = this.hasFlag(cliArgs, '-p', '--prompt');
       const hasPromptInteractive = this.hasFlag(cliArgs, '-i', '--prompt-interactive');
-      if (!hasPromptFlag && !hasPromptInteractive) {
+      if (!useStdinForPrompt && !hasPromptFlag && !hasPromptInteractive) {
         cliArgs.push(normalizedPrompt);
       }
     }
@@ -234,7 +242,7 @@ export class QwenAdapter implements ProviderAdapter {
       cliArgs,
       isInteractive,
       interactivePreferred: true,
-      promptText: prompt,
+      promptText,
     };
   }
 
@@ -273,7 +281,9 @@ export class QwenAdapter implements ProviderAdapter {
 
   buildConfig(params: ConfigParams): object {
     const serverName = this.generateServerName(params.agentId);
-    const nodeExecutable = PathManager.getNodeExecutablePath();
+    // Use short path format on Windows to avoid issues with spaces in paths
+    const nodeExecutable = PathManager.getNodeExecutablePathShort();
+    console.log(`[QwenAdapter] Using node executable for MCP server: ${nodeExecutable}`);
     const env = this.buildServerEnv(params);
     // Set timeout to ~24 days (max safe value for 32-bit signed int setTimeout)
     // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
@@ -281,7 +291,14 @@ export class QwenAdapter implements ProviderAdapter {
 
     const serverConfig = {
       command: nodeExecutable,
-      args: [params.commandPath, '--agent-id', params.agentId, '--session-id', params.sessionId, '--use-desktop-approvals'],
+      args: [
+        params.commandPath,
+        '--agent-id',
+        params.agentId,
+        '--session-id',
+        params.sessionId,
+        '--use-desktop-approvals',
+      ],
       env,
       timeout: mcpTimeoutMs,
     };

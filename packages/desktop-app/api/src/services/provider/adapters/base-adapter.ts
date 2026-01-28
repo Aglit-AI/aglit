@@ -19,6 +19,10 @@ export interface SanitizedArgs {
   };
 }
 
+export interface SanitizeArgsOptions {
+  useStdinForPrompt?: boolean;
+}
+
 export interface CommandSpec {
   commandExecutable: string;
   commandArgs: string[];
@@ -128,7 +132,11 @@ export interface ProviderAdapter {
   /**
    * Sanitize and prepare CLI arguments for the provider
    */
-  sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs;
+  sanitizeArgs(
+    providerArgs: string[],
+    prompt?: string,
+    options?: SanitizeArgsOptions
+  ): SanitizedArgs;
 
   /**
    * Get the command specification (executable + args) for running the provider

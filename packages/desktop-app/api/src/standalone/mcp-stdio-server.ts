@@ -571,8 +571,22 @@ function setupMCPHandlers(server: Server) {
       const agentConfigStart = Date.now();
       let agentResponse = cachedAgentConfig;
 
-      // Check if agent config was passed via environment variable (saves ~1 second)
+      // Check if agent config was passed via file or env var (saves ~1 second)
+      const configFilePath = process.env.AGLIT_AGENT_CONFIG_FILE;
       const envAgentConfig = process.env.AGLIT_AGENT_CONFIG;
+
+      if (!agentResponse && configFilePath) {
+        try {
+          const configContent = fs.readFileSync(configFilePath, 'utf8');
+          agentResponse = JSON.parse(configContent);
+          cachedAgentConfig = agentResponse; // Cache for subsequent calls
+          agentName = agentResponse.displayName || agentName;
+          process.stderr.write(`✅ [MCP Stdio] Using agent config from file (${agentName})\n`);
+        } catch (e) {
+          process.stderr.write(`⚠️ [MCP Stdio] Failed to read AGLIT_AGENT_CONFIG_FILE: ${e}\n`);
+        }
+      }
+
       if (!agentResponse && envAgentConfig) {
         try {
           agentResponse = JSON.parse(envAgentConfig);
@@ -931,9 +945,27 @@ async function main() {
     process.stderr.write(`🔍 [MCP Stdio] Loading agent configuration...\n`);
     agentName = agentId.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase()); // Convert agent-id to Agent Id
 
-    // Check for agent config in env var first (set by chat-orchestrator-service)
+    // Check for agent config - prefer file (avoids Windows ENAMETOOLONG), fall back to env var
+    const configFilePath = process.env.AGLIT_AGENT_CONFIG_FILE;
     const startupEnvConfig = process.env.AGLIT_AGENT_CONFIG;
-    if (startupEnvConfig) {
+
+    if (configFilePath) {
+      try {
+        const configContent = fs.readFileSync(configFilePath, 'utf8');
+        const parsed = JSON.parse(configContent);
+        cachedAgentConfig = parsed;
+        agentName = parsed.displayName || agentName;
+        process.stderr.write(
+          `✅ [MCP Stdio] Loaded agent config from file at startup (${agentName})\n`
+        );
+        // Start pre-fetching tools immediately to overlap with Claude's startup
+        startToolsPrefetch();
+      } catch (e) {
+        process.stderr.write(
+          `⚠️ [MCP Stdio] Failed to read AGLIT_AGENT_CONFIG_FILE (${configFilePath}): ${e}\n`
+        );
+      }
+    } else if (startupEnvConfig) {
       try {
         const parsed = JSON.parse(startupEnvConfig);
         cachedAgentConfig = parsed;

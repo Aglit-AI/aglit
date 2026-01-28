@@ -11,6 +11,10 @@ import './utils/console-log-filter';
 import 'reflect-metadata';
 import { container } from 'tsyringe';
 
+// Fix Python venv configs for cross-platform compatibility (macOS venvs on Windows, etc.)
+import { fixAllVenvConfigs } from './utils/python-env';
+fixAllVenvConfigs();
+
 // Service imports - using correct paths from index.ts
 import { ApiKeyService } from './services/auth/api-key-service';
 import { OAuthManager } from './services/tool/auth/oauth-manager';
@@ -48,6 +52,8 @@ import { LiveStreamControllerService } from './services/live-stream/live-stream-
 import { PausedToolService } from './services/agent/paused-tool-service';
 import { ToolsProviderService } from './services/tool/tools-provider-service';
 import { ToolMetricsService } from './services/tool/tool-metrics-service';
+import { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
+import { AgentSyncService } from './services/default/agent-sync-service';
 
 import { ProviderProcessManagerService } from './services/provider/provider-process-manager-service';
 
@@ -295,6 +301,29 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance(AgentManagementService, agentManagementService);
   console.log('[Bootstrap] Agent management service initialized');
 
+  // Register services needed by first-party tool providers BEFORE ToolsProviderService
+  // These must be available for dependency injection when providers are instantiated
+  const desktopAppSecurityService =
+    container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
+  container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
+
+  // LocalToolsProviderService is needed by CustomProvider and AgentBuilderProvider
+  const localToolsProviderService =
+    container.resolve<LocalToolsProviderService>(LocalToolsProviderService);
+  container.registerInstance('LocalToolsProviderService', localToolsProviderService);
+  container.registerInstance(LocalToolsProviderService, localToolsProviderService);
+
+  // AgentSyncService is needed by SystemToolsProvider
+  const agentSyncService = container.resolve<AgentSyncService>(AgentSyncService);
+  container.registerInstance('AgentSyncService', agentSyncService);
+  container.registerInstance(AgentSyncService, agentSyncService);
+
+  // Initialize tools provider service early (needed for system agent validation)
+  console.log('[Bootstrap] Preparing ToolsProviderService...');
+  const toolsProviderService = container.resolve<ToolsProviderService>(ToolsProviderService);
+  container.registerInstance('ToolsProviderService', toolsProviderService);
+  agentManagementService.setToolsProviderService(toolsProviderService);
+
   // Register system agents (voice intent classifier, vision analysis)
   const { getSystemAgents } = await import('./services/agent/system-agents');
   const systemAgents = getSystemAgents();
@@ -307,10 +336,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     }
   }
   console.log(`[Bootstrap] Registered ${systemAgents.length} system agent(s)`);
-
-  const desktopAppSecurityService =
-    container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
-  container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
 
   // Prewarm containers for agents (limit to 2 to conserve memory)
   const MAX_PREWARM_AGENTS = 2;
@@ -346,12 +371,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   // Initialize OAuth credential service
   const oauthCredentialService = container.resolve<OAuthCredentialService>(OAuthCredentialService);
   container.registerInstance('OAuthCredentialService', oauthCredentialService);
-
-  // Initialize tools provider service
-  console.log('[Bootstrap] Preparing ToolsProviderService...');
-  const toolsProviderService = container.resolve<ToolsProviderService>(ToolsProviderService);
-  container.registerInstance('ToolsProviderService', toolsProviderService);
-  agentManagementService.setToolsProviderService(toolsProviderService);
 
   const toolMetricsService = container.resolve<ToolMetricsService>(ToolMetricsService);
   container.registerInstance('ToolMetricsService', toolMetricsService);

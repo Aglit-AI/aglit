@@ -28,12 +28,21 @@ export function getAssetPath(fileName: string): string {
     return `${remotePrefix}/${cleanFileName}`;
   }
 
-  // In local/desktop mode, use absolute paths for reliable resolution
-  // The Vite base URL './' can cause issues when resolved against certain contexts
-  // (e.g., 'http:' protocol without host), so we normalize to '/' prefix
+  // In local/desktop mode, resolve against the current location so it works for
+  // http(s) dev servers and file:// URLs on Windows.
   if (!fileName) {
     return '/';
   }
   const cleanFileName = fileName.startsWith('/') ? fileName.slice(1) : fileName;
+  if (typeof window !== 'undefined' && window.location?.href) {
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(cleanFileName)) {
+      return cleanFileName;
+    }
+    try {
+      return new URL(cleanFileName, window.location.href).toString();
+    } catch {
+      // Fall through to path-based fallback.
+    }
+  }
   return `/${cleanFileName}`;
 }

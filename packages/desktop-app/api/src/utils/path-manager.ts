@@ -1,4 +1,4 @@
-import { spawnSync } from 'child_process';
+import { spawnSync, execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -52,6 +52,46 @@ function isUsableNodeBinary(candidatePath: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * On Windows, convert a path to its 8.3 short format to avoid issues with spaces.
+ * This is important when the path will be used by external tools (like Gemini CLI)
+ * that may not properly handle paths with spaces.
+ * Returns the original path on non-Windows platforms or if conversion fails.
+ */
+function getWindowsShortPath(longPath: string): string {
+  if (process.platform !== 'win32') {
+    return longPath;
+  }
+
+  // Only convert if path contains spaces
+  if (!longPath.includes(' ')) {
+    return longPath;
+  }
+
+  try {
+    // Use cmd /c to get the short path via Windows command
+    // "for %I in ("path") do @echo %~sI" returns the short path
+    const result = execSync(`cmd /c for %I in ("${longPath}") do @echo %~sI`, {
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+
+    const shortPath = result.trim();
+    if (shortPath && fs.existsSync(shortPath)) {
+      verboseLog(
+        `[PathManager] Converted long path to short path: "${longPath}" -> "${shortPath}"`
+      );
+      return shortPath;
+    }
+  } catch (error) {
+    verboseLog(`[PathManager] Failed to convert path to short format: ${longPath}`, error);
+  }
+
+  return longPath;
 }
 
 function resolveCommandPath(command: string): string | null {
@@ -937,5 +977,25 @@ export class PathManager {
 
   static getSdkXpcBrokerCandidates(): string[] {
     return [this.getSdkXpcBrokerPath()];
+  }
+
+  /**
+   * On Windows, convert a path to its 8.3 short format to avoid issues with spaces.
+   * This is important when the path will be used by external tools (like Gemini CLI)
+   * that may not properly handle paths with spaces.
+   * Returns the original path on non-Windows platforms or if conversion fails.
+   */
+  static getShortPath(longPath: string): string {
+    return getWindowsShortPath(longPath);
+  }
+
+  /**
+   * Get the Node executable path in short format (8.3) for Windows.
+   * This is useful when passing the path to external tools that may not
+   * handle paths with spaces correctly.
+   */
+  static getNodeExecutablePathShort(): string {
+    const nodePath = this.getNodeExecutablePath();
+    return getWindowsShortPath(nodePath);
   }
 }

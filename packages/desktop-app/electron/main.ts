@@ -671,6 +671,11 @@ import { ensureVisionRuntimeInBackground } from '../api/src/services/vision/visi
 import { getFetch } from '../api/src/utils/fetch';
 import { PathManager } from '../api/src/utils/path-manager';
 import { PermissionManager } from '../api/src/utils/permission-manager';
+import { fixAllVenvConfigs } from '../api/src/utils/python-env';
+
+// Fix Python venv configs for cross-platform compatibility (macOS venvs on Windows, etc.)
+// This must run before any venv is used
+fixAllVenvConfigs();
 
 const rawSelfAutomationId =
   process.env.AGLIT_SELF_AUTOMATION_ID ??
@@ -4843,8 +4848,11 @@ function getWindowsIconPath(): string | undefined {
   if (process.platform !== 'win32') return undefined;
   // In packaged builds, extraResources puts assets under process.resourcesPath/assets/
   // In dev, the ico is at <repo>/assets/icons/icon.ico
+  const workspaceRoot =
+    typeof PathManager.findWorkspaceRoot === 'function' ? PathManager.findWorkspaceRoot() : null;
   const candidates = [
     process.resourcesPath ? path.join(process.resourcesPath, 'assets', 'icons', 'icon.ico') : '',
+    workspaceRoot ? path.join(workspaceRoot, 'assets', 'icons', 'icon.ico') : '',
     path.join(__dirname, '..', '..', '..', '..', 'assets', 'icons', 'icon.ico'),
     path.join(__dirname, '..', '..', '..', 'assets', 'icons', 'icon.ico'),
     path.join(__dirname, '..', '..', 'assets', 'icons', 'icon.ico'),
@@ -4863,7 +4871,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
-    backgroundColor: '#f1f5f9',
+    // Use dark background to match app theme
+    backgroundColor: process.platform === 'win32' ? '#0f172a' : '#f1f5f9',
     title: 'Aglit AI',
     // On Windows, use hidden title bar with native overlay controls for a modern look.
     // On macOS, use hiddenInset with traffic light positioning.
@@ -4871,8 +4880,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       ? {
           titleBarStyle: 'hidden' as const,
           titleBarOverlay: {
-            color: '#f1f5f9',
-            symbolColor: '#1e293b',
+            // Dark theme colors to match app gradient (slate-900 background, slate-400 icons)
+            color: '#0f172a',
+            symbolColor: '#94a3b8',
             height: 36,
           },
           icon: getWindowsIconPath(),

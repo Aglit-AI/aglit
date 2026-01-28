@@ -1177,6 +1177,30 @@ textarea:focus {
   padding-top: 36px;
 }
 
+/* Windows title bar drag region - makes the top area draggable for window movement.
+   Uses a fixed position overlay that sits above the content but below the native controls. */
+.platform-win32 body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 138px; /* Leave space for the native window controls (min/max/close ~138px) */
+  height: 36px;
+  -webkit-app-region: drag;
+  z-index: 9998; /* High but below modals */
+  pointer-events: auto;
+}
+
+/* Ensure interactive elements in the title bar area are clickable */
+.platform-win32 button,
+.platform-win32 a,
+.platform-win32 input,
+.platform-win32 select,
+.platform-win32 [role='button'],
+.platform-win32 .no-drag {
+  -webkit-app-region: no-drag;
+}
+
 /* On Windows, the startup screen also needs top padding for the overlay */
 .platform-win32 .startup-screen {
   padding-top: 36px;

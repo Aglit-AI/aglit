@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../utils/path-manager';
+import { fixVenvConfig } from '../utils/python-env';
 import { randomUUID } from 'crypto';
 import * as readline from 'readline';
 
@@ -984,6 +985,10 @@ async function createWhisperVenv(): Promise<void> {
  * On Windows/Linux: auto-creates venv with openai-whisper if missing.
  */
 async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
+  // Fix pyvenv.cfg if it was created on a different platform (e.g., synced from macOS to Windows)
+  fixVenvConfig('whisper');
+  fixVenvConfig('whisper-diarize-local');
+
   if (await isPythonEnvReady()) {
     return;
   }

@@ -18,6 +18,7 @@ import type {
   ProcessExitResult,
   ProviderEventPayload,
   ProviderAdapter,
+  SanitizeArgsOptions,
   SanitizedArgs,
   StderrChunkPayload,
   StdoutChunkPayload,
@@ -634,7 +635,11 @@ export class GeminiAdapter implements ProviderAdapter {
     return '';
   }
 
-  sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
+  sanitizeArgs(
+    providerArgs: string[],
+    prompt?: string,
+    options?: SanitizeArgsOptions
+  ): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     for (let i = 0; i < providerArgs.length; i++) {
@@ -666,9 +671,12 @@ export class GeminiAdapter implements ProviderAdapter {
     // Note: --allowed-tools is NOT a valid Gemini CLI flag, so we don't add it
     // Gemini CLI uses MCP servers for tool access, not allowed-tools flag
 
+    let promptText: string | undefined;
     if (prompt !== undefined) {
+      const useStdinForPrompt = options?.useStdinForPrompt ?? false;
       const truncatedPrompt = this.truncatePrompt(prompt);
       const normalizedPrompt = this.normalizePrompt(truncatedPrompt);
+      promptText = truncatedPrompt;
 
       // Add flags first, then positional prompt at the end
       const hasOutputFormat = this.hasFlag(cliArgs, '-o', '--output-format');
@@ -685,7 +693,7 @@ export class GeminiAdapter implements ProviderAdapter {
       // The prompt must be the LAST argument
       const hasPromptFlag = this.hasFlag(cliArgs, '-p', '--prompt');
       const hasPromptInteractive = this.hasFlag(cliArgs, '-i', '--prompt-interactive');
-      if (!hasPromptFlag && !hasPromptInteractive) {
+      if (!useStdinForPrompt && !hasPromptFlag && !hasPromptInteractive) {
         cliArgs.push(normalizedPrompt);
       }
     }
@@ -694,7 +702,7 @@ export class GeminiAdapter implements ProviderAdapter {
       cliArgs,
       isInteractive: typeof prompt === 'undefined',
       interactivePreferred: true,
-      promptText: prompt,
+      promptText,
     };
   }
 
@@ -833,7 +841,10 @@ export class GeminiAdapter implements ProviderAdapter {
 
     this.cleanupOldAglitMcpServers(projectEntry, serverName, params.projectPath);
 
-    const nodeExecutable = PathManager.getNodeExecutablePath();
+    // Use short path format on Windows to avoid issues with spaces in paths
+    // (e.g., "C:\Program Files\nodejs\node.exe" -> "C:\PROGRA~1\nodejs\node.exe")
+    const nodeExecutable = PathManager.getNodeExecutablePathShort();
+    console.log(`[GeminiAdapter] Using node executable for MCP server: ${nodeExecutable}`);
     // Note: We intentionally do NOT set timeout in the JSON config.
     // Very large timeout values can cause validation errors in Gemini CLI.
     // Timeouts are set via MCP_TIMEOUT/MCP_TOOL_TIMEOUT environment variables instead.
@@ -992,7 +1003,12 @@ export class GeminiAdapter implements ProviderAdapter {
         }
       }
 
-      const nodeExecutable = PathManager.getNodeExecutablePath();
+      // Use short path format on Windows to avoid issues with spaces in paths
+      const nodeExecutable = PathManager.getNodeExecutablePathShort();
+      console.log(
+        `[GeminiAdapter] ensureMcpServerRegistration: node=${nodeExecutable}, ` +
+          `serverName=${serverName}, sessionId=${params.sessionId}`
+      );
       const env = this.buildServerEnvironment(params.sessionPath, params.env);
       // Note: We intentionally do NOT set timeout in the JSON config.
       // Very large timeout values can cause validation errors in Gemini CLI.

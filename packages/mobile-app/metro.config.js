@@ -7,6 +7,20 @@ const mobileNodeModules = path.resolve(__dirname, 'node_modules');
 
 const config = getDefaultConfig(__dirname);
 
+// Exclude problematic directories from Metro file watching (Windows symlink/permission issues)
+config.resolver.blockList = [
+  /\.venv[^/\\]*[/\\].*/, // Python virtual environments
+  /python-venvs[/\\].*/, // Python venvs in desktop-app
+  /ios[/\\]Pods[/\\].*/, // iOS CocoaPods
+  /release[/\\].*/, // Electron builds
+  /\.app[/\\].*/, // macOS app bundles
+  /\.framework[/\\].*/, // macOS frameworks
+  /\.terraform[/\\].*/, // Terraform providers
+  /cdktf\.out[/\\].*/, // CDKTF output
+  /darwin_arm64[/\\]?.*/, // macOS binaries
+  /darwin_amd64[/\\]?.*/, // macOS binaries
+];
+
 // Required for pnpm monorepos - tell Metro where to find packages
 config.watchFolders = [monorepoRoot];
 config.resolver.nodeModulesPaths = [

@@ -173,6 +173,7 @@ def pre_emphasis(
 # Silero VAD model cache (loaded once, reused across calls)
 _silero_vad_session: Optional[Any] = None
 _silero_vad_state: Optional[np.ndarray] = None
+_silero_vad_state_shape: Optional[Tuple[int, int, int]] = None
 _silero_vad_sr: Optional[np.ndarray] = None
 
 
@@ -209,7 +210,7 @@ def _get_silero_vad_model_path() -> Optional[str]:
 
 def _ensure_silero_vad():
     """Load the Silero VAD ONNX model (cached after first call)."""
-    global _silero_vad_session, _silero_vad_state, _silero_vad_sr
+    global _silero_vad_session, _silero_vad_state, _silero_vad_state_shape, _silero_vad_sr
 
     if _silero_vad_session is not None:
         return _silero_vad_session, _silero_vad_state, _silero_vad_sr
@@ -223,11 +224,31 @@ def _ensure_silero_vad():
         opts.inter_op_num_threads = 1
         opts.intra_op_num_threads = 1
         session = onnxruntime.InferenceSession(model_path, sess_options=opts)
-        # Initialize hidden state (2, 1, 64) for LSTM and sample rate tensor
-        state = np.zeros((2, 1, 64), dtype=np.float32)
+        # Initialize hidden state based on model input shape (supports 64/128)
+        state_shape = None
+        try:
+            state_input = next((inp for inp in session.get_inputs() if inp.name == "state"), None)
+            if state_input and state_input.shape:
+                # Replace dynamic dims with defaults
+                default_shape = (2, 1, 128)
+                filled = []
+                for idx, dim in enumerate(state_input.shape):
+                    if isinstance(dim, int):
+                        filled.append(dim)
+                    else:
+                        filled.append(default_shape[idx] if idx < len(default_shape) else 1)
+                state_shape = tuple(int(x) for x in filled)
+        except Exception as e:
+            log(f"Failed to read Silero VAD state shape: {e}")
+
+        if state_shape is None:
+            state_shape = (2, 1, 128)
+
+        state = np.zeros(state_shape, dtype=np.float32)
         sr_tensor = np.array([16000], dtype=np.int64)
         _silero_vad_session = session
         _silero_vad_state = state
+        _silero_vad_state_shape = state_shape
         _silero_vad_sr = sr_tensor
         log("Silero VAD model loaded (ONNX)")
         return session, state, sr_tensor
@@ -274,7 +295,8 @@ def silero_vad_filter(
             return audio
 
         # Reset state for each new audio clip
-        state = np.zeros((2, 1, 64), dtype=np.float32)
+        reset_shape = _silero_vad_state_shape or (state.shape if state is not None else (2, 1, 128))
+        state = np.zeros(reset_shape, dtype=np.float32)
 
         window_size = int(sr * window_size_ms / 1000)
         num_windows = len(audio) // window_size

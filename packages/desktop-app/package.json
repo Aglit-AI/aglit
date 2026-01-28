@@ -34,6 +34,7 @@
     "sync:runtime-scripts": "node scripts/sync-runtime-scripts.js",
     "patch:gradient-string": "node scripts/patch-gradient-string.js",
     "dev:api": "set -a && . ../../.env.development && set +a && AGLIT_API_MODE=hmr npx tsx --tsconfig api/tsconfig.json api/dev-server.ts",
+    "dev:api:cross-platform": "node -e \"require('dotenv').config({path:'../../.env.shared'});require('dotenv').config({path:'../../.env.development'});process.env.AGLIT_API_MODE='hmr';require('child_process').spawn('npx',['tsx','--tsconfig','api/tsconfig.json','api/dev-server.ts'],{stdio:'inherit',shell:true,env:process.env})\"",
     "dev:api:embedded": "AGLIT_EMBEDDED_API=1 pnpm run dev:electron",
     "dev:electron-only": "pnpm run build:ui && pnpm run dev:electron",
     "dev:update-server": "node scripts/start-local-update-server.js",

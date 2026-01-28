@@ -43,10 +43,24 @@ const sdkModule = (() => {
 })() as { executeTool: typeof import('@aglit-ai/sdk').executeTool };
 const { executeTool: sdkExecuteTool } = sdkModule;
 
+// Get platform-specific user data directory
+function getDefaultUserDataPath(): string {
+  const platform = process.platform;
+  if (platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
+  } else if (platform === 'win32') {
+    return path.join(
+      process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+      'Aglit AI (Dev)'
+    );
+  } else {
+    // Linux and others
+    return path.join(os.homedir(), '.config', 'aglit-ai-dev');
+  }
+}
+
 if (process.env.NODE_ENV !== 'production') {
-  const devUserData =
-    process.env.AGLIT_USER_DATA_PATH ??
-    path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
+  const devUserData = process.env.AGLIT_USER_DATA_PATH ?? getDefaultUserDataPath();
   process.env.AGLIT_USER_DATA_PATH = devUserData;
 
   const devIpcDir = process.env.AGLIT_SDK_IPC_DIR ?? path.join(devUserData, 'ipc');

@@ -11,6 +11,7 @@ import type {
   InvocationStartPayload,
   ProcessExitResult,
   ProviderAdapter,
+  SanitizeArgsOptions,
   SanitizedArgs,
   StdoutChunkPayload,
   StreamEventContext,
@@ -21,7 +22,11 @@ export class MockAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'mock';
   readonly displayName = 'Mock Provider';
 
-  sanitizeArgs(providerArgs: string[]): SanitizedArgs {
+  sanitizeArgs(
+    providerArgs: string[],
+    _prompt?: string,
+    _options?: SanitizeArgsOptions
+  ): SanitizedArgs {
     return {
       cliArgs: providerArgs,
       isInteractive: false,

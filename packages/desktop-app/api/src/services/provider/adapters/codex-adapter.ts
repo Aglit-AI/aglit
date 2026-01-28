@@ -14,6 +14,7 @@ import type {
   InvocationStartPayload,
   ProcessExitResult,
   ProviderAdapter,
+  SanitizeArgsOptions,
   SanitizedArgs,
   StdoutChunkPayload,
   StreamEventContext,
@@ -63,7 +64,11 @@ export class CodexAdapter implements ProviderAdapter {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   }
 
-  sanitizeArgs(providerArgs: string[], prompt?: string): SanitizedArgs {
+  sanitizeArgs(
+    providerArgs: string[],
+    prompt?: string,
+    options?: SanitizeArgsOptions
+  ): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     const sessionArgMatches = providerArgs.filter(arg =>
@@ -153,7 +158,8 @@ export class CodexAdapter implements ProviderAdapter {
       : ['exec', '--skip-git-repo-check', '--experimental-json', ...sanitizedProviderArgs];
 
     if (!isInteractive && prompt !== undefined) {
-      cliArgs.push(prompt);
+      const promptArg = options?.useStdinForPrompt ? '-' : prompt;
+      cliArgs.push(promptArg);
     }
 
     return {
@@ -161,6 +167,7 @@ export class CodexAdapter implements ProviderAdapter {
       isInteractive,
       interactivePreferred: true,
       sandboxBehavior,
+      promptText: prompt,
     };
   }
 
@@ -180,7 +187,9 @@ export class CodexAdapter implements ProviderAdapter {
     const serverName = this.generateServerName(params.agentId);
     const escapeTomlString = (value: string) => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     const escapedProject = escapeTomlString(params.projectPath);
-    const nodeExecutable = PathManager.getNodeExecutablePath();
+    // Use short path format on Windows to avoid issues with spaces in paths
+    const nodeExecutable = PathManager.getNodeExecutablePathShort();
+    console.log(`[CodexAdapter] Using node executable for MCP server: ${nodeExecutable}`);
     const escapedNodeExecutable = escapeTomlString(nodeExecutable);
     const escapedCommandPath = escapeTomlString(params.commandPath);
     const summaryComment = params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY

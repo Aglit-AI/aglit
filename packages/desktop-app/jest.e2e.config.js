@@ -8,6 +8,11 @@ module.exports = {
   },
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
+    '^@aglit-ai/testing$': '<rootDir>/../testing/src/index.ts',
+    '^@aglit-ai/types$': '<rootDir>/../types/src/index.ts',
+    '^@aglit-ai/types/(.*)$': '<rootDir>/../types/src/$1',
+    '^@aglit-ai/sdk$': '<rootDir>/../sdk/src/index.ts',
+    '^@aglit-ai/sdk/(.*)$': '<rootDir>/../sdk/src/$1',
   },
   // Resource optimization: run tests serially with low memory footprint
   maxWorkers: 1,

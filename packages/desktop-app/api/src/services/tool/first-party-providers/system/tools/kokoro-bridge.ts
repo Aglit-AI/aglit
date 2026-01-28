@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { PathManager } from '../../../../../utils/path-manager';
-import { getPythonEnv } from '../../../../../utils/python-env';
+import { getPythonEnv, fixVenvConfig } from '../../../../../utils/python-env';
 import { setTimeout as delay } from 'timers/promises';
 import { execFile } from 'child_process';
 import {
@@ -113,25 +113,52 @@ async function cleanupStaleKokoroServer(): Promise<void> {
 
 async function listKokoroServerPids(): Promise<number[]> {
   return new Promise(resolve => {
-    execFile('ps', ['-ax', '-o', 'pid=', '-o', 'command='], (err, stdout) => {
-      if (err || !stdout) {
-        resolve([]);
-        return;
-      }
-      const pids: number[] = [];
-      const lines = stdout.split('\n');
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        if (!trimmed.includes('kokoro_server.py')) continue;
-        const parts = trimmed.split(/\s+/, 2);
-        const pid = Number.parseInt(parts[0] || '', 10);
-        if (Number.isFinite(pid)) {
-          pids.push(pid);
+    if (process.platform === 'win32') {
+      // On Windows, use WMIC to find Python processes running kokoro_server.py
+      execFile(
+        'wmic',
+        ['process', 'where', "CommandLine like '%kokoro_server.py%'", 'get', 'ProcessId'],
+        { shell: true },
+        (err, stdout) => {
+          if (err || !stdout) {
+            resolve([]);
+            return;
+          }
+          const pids: number[] = [];
+          const lines = stdout.split(/\r?\n/);
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed === 'ProcessId') continue;
+            const pid = Number.parseInt(trimmed, 10);
+            if (Number.isFinite(pid) && pid > 0) {
+              pids.push(pid);
+            }
+          }
+          resolve(pids);
         }
-      }
-      resolve(pids);
-    });
+      );
+    } else {
+      // Unix: use ps command
+      execFile('ps', ['-ax', '-o', 'pid=', '-o', 'command='], (err, stdout) => {
+        if (err || !stdout) {
+          resolve([]);
+          return;
+        }
+        const pids: number[] = [];
+        const lines = stdout.split('\n');
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          if (!trimmed.includes('kokoro_server.py')) continue;
+          const parts = trimmed.split(/\s+/, 2);
+          const pid = Number.parseInt(parts[0] || '', 10);
+          if (Number.isFinite(pid)) {
+            pids.push(pid);
+          }
+        }
+        resolve(pids);
+      });
+    }
   });
 }
 
@@ -167,7 +194,9 @@ function resolveKokoroServerPath(): string {
 
   // Development paths - check first for dev mode
   const cwd = process.cwd();
-  if (cwd.endsWith('packages/desktop-app')) {
+  // Normalize path separators for cross-platform comparison
+  const normalizedCwd = cwd.replace(/\\/g, '/');
+  if (normalizedCwd.endsWith('packages/desktop-app')) {
     // Running from packages/desktop-app (electron dev mode)
     candidates.push(path.resolve(cwd, 'api/scripts/kokoro_server.py'));
   } else {
@@ -1410,6 +1439,9 @@ async function ensureKokoroEnvironment(): Promise<void> {
     environmentVerified = true;
     return;
   }
+
+  // Fix pyvenv.cfg if it was created on a different platform (e.g., synced from macOS to Windows)
+  fixVenvConfig('kokoro-tts');
 
   // Return immediately if already verified
   if (environmentVerified) {

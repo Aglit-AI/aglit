@@ -2586,7 +2586,14 @@ export class ChatOrchestratorService {
     }
 
     const endSanitizeArgs = timeStart(`adapter.sanitizeArgs (${provider})`);
-    let sanitized = adapter.sanitizeArgs(finalProviderArgs, effectivePrompt);
+    // On Windows, prefer stdin for prompt delivery to avoid the ~32KB CreateProcess limit.
+    const useStdinForPrompt =
+      process.platform === 'win32' && typeof prompt === 'string' && prompt.length > 0;
+    let sanitized = adapter.sanitizeArgs(finalProviderArgs, prompt, { useStdinForPrompt });
+    let promptStdinContent: string | null = null;
+    if (useStdinForPrompt) {
+      promptStdinContent = sanitized.promptText ?? prompt ?? null;
+    }
     endSanitizeArgs();
 
     // Handle image attachment if provided
@@ -2723,6 +2730,7 @@ export class ChatOrchestratorService {
       configEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
     }
     // Pass agent config to MCP server to skip ~1 second SDK fetch
+    // Use file-based approach to avoid Windows ENAMETOOLONG error with large env vars
     if (agentConfig) {
       try {
         const minimalConfig = {
@@ -2731,12 +2739,21 @@ export class ChatOrchestratorService {
           toolIds: agentConfig.toolIds,
           toolIdToAgentSpecificToolContext: agentConfig.toolIdToAgentSpecificToolContext,
         };
-        configEnv.AGLIT_AGENT_CONFIG = JSON.stringify(minimalConfig);
+        const configJson = JSON.stringify(minimalConfig);
+
+        // Write config to a temp file instead of passing via env var
+        // This avoids Windows' ~32KB command line limit (ENAMETOOLONG)
+        const configDir = path.join(os.tmpdir(), 'aglit-agent-configs');
+        fs.mkdirSync(configDir, { recursive: true });
+        const configFilePath = path.join(configDir, `${sessionId}.json`);
+        fs.writeFileSync(configFilePath, configJson, 'utf8');
+        configEnv.AGLIT_AGENT_CONFIG_FILE = configFilePath;
+
         console.log(
-          `⏱️ [ChatOrchestratorService:TIMING] AGLIT_AGENT_CONFIG set (${configEnv.AGLIT_AGENT_CONFIG.length} chars, ${minimalConfig.toolIds?.length ?? 0} tools)`
+          `⏱️ [ChatOrchestratorService:TIMING] AGLIT_AGENT_CONFIG_FILE set (${configJson.length} chars, ${minimalConfig.toolIds?.length ?? 0} tools) -> ${configFilePath}`
         );
       } catch (e) {
-        console.warn('⚠️ [ChatOrchestratorService] Failed to serialize agent config:', e);
+        console.warn('⚠️ [ChatOrchestratorService] Failed to write agent config file:', e);
       }
     }
     if (requestedModel) {
@@ -2824,7 +2841,7 @@ export class ChatOrchestratorService {
           ...sanitized.imageAttachment,
           prompt: sanitized.imageAttachment.prompt || effectivePrompt || undefined,
         })
-      : null;
+      : promptStdinContent;
 
     const normalizedProvider = provider.toLowerCase();
     const keepStdinOpenForProvider =
