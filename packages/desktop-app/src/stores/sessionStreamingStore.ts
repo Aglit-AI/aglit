@@ -49,6 +49,7 @@ interface ActiveSessionMetadata {
   streamingUpdatedAt?: number;
   isStreaming?: boolean;
   hasPendingApproval?: boolean;
+  prewarm?: boolean;
   pausedAction?: ActivePausedAction | null;
   status?: 'active' | 'stopped' | 'ended';
 }
@@ -112,6 +113,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     isStreaming: session.messageStreamActive ?? false,
     // Use hasPendingApproval from backend SSE data
     hasPendingApproval: session.hasPendingApproval ?? false,
+    prewarm: session.prewarm ?? false,
     // pausedAction requires more context - use hasPendingApproval for now
     pausedAction: null,
   };
@@ -170,6 +172,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           streamingUpdatedAt: now,
           isStreaming: metadata?.isStreaming ?? existing?.isStreaming ?? true,
           hasPendingApproval: metadata?.hasPendingApproval ?? existing?.hasPendingApproval ?? false,
+          prewarm: metadata?.prewarm ?? existing?.prewarm ?? false,
           pausedAction: metadata?.pausedAction ?? existing?.pausedAction ?? null,
         };
         const nextEnded = { ...state.endedSessions };

@@ -826,7 +826,12 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
           case 'reasoning_text':
             // Forward reasoning text through onEvent for display
-            onEvent?.({ type: 'reasoning_text', text: msg.text, timestamp: msg.timestamp });
+            onEvent?.({
+              type: 'reasoning_text',
+              text: msg.text,
+              timestamp: msg.timestamp,
+              spoken: msg.spoken,
+            });
             break;
 
           case 'tts_start':

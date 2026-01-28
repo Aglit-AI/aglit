@@ -305,10 +305,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () => Object.entries(activeSessionsMap),
     [activeSessionsMap]
   );
+  const visibleStreamingSessionEntries = React.useMemo(
+    () => streamingSessionEntries.filter(([, session]) => session.prewarm !== true),
+    [streamingSessionEntries]
+  );
 
   const runningSessionEntries = React.useMemo(
-    () => streamingSessionEntries.filter(([, session]) => isSessionEntryActive(session)),
-    [streamingSessionEntries]
+    () => visibleStreamingSessionEntries.filter(([, session]) => isSessionEntryActive(session)),
+    [visibleStreamingSessionEntries]
   );
   /*
   const cancelProviderSession = React.useCallback(
@@ -452,7 +456,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           : new Date(input).toISOString();
 
     if (includeActiveSessions) {
-      streamingSessionEntries.forEach(([sessionId, activeEntry]) => {
+      visibleStreamingSessionEntries.forEach(([sessionId, activeEntry]) => {
         const existing = entries.get(sessionId);
         const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
         // pausedAction and hasPendingApproval are managed by backend and reflected in conversation history
@@ -543,7 +547,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     customEntries,
     includeActiveSessions,
     includeRecentHistory,
-    streamingSessionEntries,
+    visibleStreamingSessionEntries,
     summaries,
   ]);
 

@@ -1,10 +1,7 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { Provider } from '@aglit-ai/types';
 import { typedApi } from '@/api/desktop-api';
-import {
-  ProviderSetupStatus,
-  fetchProviderSetupStatus,
-} from '@/utils/setupChecks';
+import { ProviderSetupStatus, fetchProviderSetupStatus } from '@/utils/setupChecks';
 import {
   getDefaultModelForProvider,
   getDefaultVisionModelForProvider,
@@ -14,28 +11,65 @@ import {
 
 export function useProviderSetup(initial?: ProviderSetupStatus | null) {
   const [status, setStatus] = useState<ProviderSetupStatus | null>(initial ?? null);
-  const [providerSelection, setProviderSelection] = useState<Provider | null>(
+  const [providerSelection, setProviderSelectionState] = useState<Provider | null>(
     initial?.providerSettings?.chatProvider ?? null
   );
   const [providerModelInput, setProviderModelInput] = useState(
     initial?.providerSettings?.chatModel ?? ''
   );
-  const [visionProviderSelection, setVisionProviderSelection] = useState<Provider | null>(
+  const [visionProviderSelection, setVisionProviderSelectionState] = useState<Provider | null>(
     initial?.providerSettings?.visionProvider ?? null
   );
   const [visionProviderModelInput, setVisionProviderModelInput] = useState(
     initial?.providerSettings?.visionModel ?? ''
   );
-  const [userModifiedProvider, setUserModifiedProvider] = useState(false);
-  const [userModifiedModel, setUserModifiedModel] = useState(false);
-  const [userModifiedVisionProvider, setUserModifiedVisionProvider] = useState(false);
-  const [userModifiedVisionModel, setUserModifiedVisionModel] = useState(false);
+  const [userModifiedProvider, setUserModifiedProviderState] = useState(false);
+  const [userModifiedModel, setUserModifiedModelState] = useState(false);
+  const [userModifiedVisionProvider, setUserModifiedVisionProviderState] = useState(false);
+  const [userModifiedVisionModel, setUserModifiedVisionModelState] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const providerSelectionRef = useRef<Provider | null>(providerSelection);
+  const visionProviderSelectionRef = useRef<Provider | null>(visionProviderSelection);
+  const userModifiedProviderRef = useRef(userModifiedProvider);
+  const userModifiedModelRef = useRef(userModifiedModel);
+  const userModifiedVisionProviderRef = useRef(userModifiedVisionProvider);
+  const userModifiedVisionModelRef = useRef(userModifiedVisionModel);
+
+  const setProviderSelection = useCallback((next: Provider | null) => {
+    providerSelectionRef.current = next;
+    setProviderSelectionState(next);
+  }, []);
+
+  const setVisionProviderSelection = useCallback((next: Provider | null) => {
+    visionProviderSelectionRef.current = next;
+    setVisionProviderSelectionState(next);
+  }, []);
+
+  const setUserModifiedProvider = useCallback((next: boolean) => {
+    userModifiedProviderRef.current = next;
+    setUserModifiedProviderState(next);
+  }, []);
+
+  const setUserModifiedModel = useCallback((next: boolean) => {
+    userModifiedModelRef.current = next;
+    setUserModifiedModelState(next);
+  }, []);
+
+  const setUserModifiedVisionProvider = useCallback((next: boolean) => {
+    userModifiedVisionProviderRef.current = next;
+    setUserModifiedVisionProviderState(next);
+  }, []);
+
+  const setUserModifiedVisionModel = useCallback((next: boolean) => {
+    userModifiedVisionModelRef.current = next;
+    setUserModifiedVisionModelState(next);
+  }, []);
+
   const refresh = useCallback(async () => {
-    const previousProvider = providerSelection;
-    const previousVisionProvider = visionProviderSelection;
+    const previousProvider = providerSelectionRef.current;
+    const previousVisionProvider = visionProviderSelectionRef.current;
     const next = await fetchProviderSetupStatus();
     setStatus(next);
     const providerConfigured = Boolean(next.providerConfigured);
@@ -44,36 +78,41 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
     const nextChatModel = next.providerSettings?.chatModel;
     const nextVisionProvider = next.providerSettings?.visionProvider ?? null;
     const nextVisionModel = next.providerSettings?.visionModel;
-    if (!userModifiedProvider) {
+    if (!userModifiedProviderRef.current) {
       setProviderSelection(providerConfigured ? nextChatProvider : null);
-    } else if (nextChatProvider === null && providerSelection !== null) {
+    } else if (nextChatProvider === null && providerSelectionRef.current !== null) {
       // Reset selection when backend is cleared, even if user had modified previously
       setUserModifiedProvider(false);
       setProviderSelection(null);
     }
 
-    if (!userModifiedModel) {
+    if (!userModifiedModelRef.current) {
       const providerChanged =
-        Boolean(previousProvider) && Boolean(nextChatProvider) && previousProvider !== nextChatProvider;
+        Boolean(previousProvider) &&
+        Boolean(nextChatProvider) &&
+        previousProvider !== nextChatProvider;
       const defaultModel = providerConfigured ? getDefaultModelForProvider(nextChatProvider) : '';
-      setProviderModelInput(providerChanged ? defaultModel ?? '' : nextChatModel ?? defaultModel ?? '');
-    } else if (!nextChatModel && providerSelection === null) {
+      setProviderModelInput(
+        providerChanged ? (defaultModel ?? '') : (nextChatModel ?? defaultModel ?? '')
+      );
+    } else if (!nextChatModel && providerSelectionRef.current === null) {
       setUserModifiedModel(false);
       setProviderModelInput('');
     }
 
-    if (!userModifiedVisionProvider) {
+    if (!userModifiedVisionProviderRef.current) {
       setVisionProviderSelection(
         visionConfigured
-          ? nextVisionProvider ?? (providerSupportsVision(nextChatProvider) ? nextChatProvider : null)
+          ? (nextVisionProvider ??
+              (providerSupportsVision(nextChatProvider) ? nextChatProvider : null))
           : null
       );
-    } else if (nextVisionProvider === null && visionProviderSelection !== null) {
+    } else if (nextVisionProvider === null && visionProviderSelectionRef.current !== null) {
       setUserModifiedVisionProvider(false);
       setVisionProviderSelection(null);
     }
 
-    if (!userModifiedVisionModel) {
+    if (!userModifiedVisionModelRef.current) {
       const visionProviderChanged =
         Boolean(previousVisionProvider) &&
         Boolean(nextVisionProvider) &&
@@ -81,19 +120,23 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
       const visionDefaultModel = visionConfigured
         ? getDefaultVisionModelForProvider(nextVisionProvider)
         : '';
-      setVisionProviderModelInput(visionProviderChanged ? visionDefaultModel ?? '' : nextVisionModel ?? visionDefaultModel ?? '');
-    } else if (!nextVisionModel && visionProviderSelection === null) {
+      setVisionProviderModelInput(
+        visionProviderChanged
+          ? (visionDefaultModel ?? '')
+          : (nextVisionModel ?? visionDefaultModel ?? '')
+      );
+    } else if (!nextVisionModel && visionProviderSelectionRef.current === null) {
       setUserModifiedVisionModel(false);
       setVisionProviderModelInput('');
     }
     return next;
   }, [
-    providerSelection,
-    visionProviderSelection,
-    userModifiedProvider,
-    userModifiedModel,
-    userModifiedVisionProvider,
-    userModifiedVisionModel,
+    setProviderSelection,
+    setUserModifiedModel,
+    setUserModifiedProvider,
+    setUserModifiedVisionModel,
+    setUserModifiedVisionProvider,
+    setVisionProviderSelection,
   ]);
 
   const save = useCallback(async () => {
@@ -109,14 +152,13 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
       const previousVisionModel = status?.providerSettings?.visionModel;
       const providerChanged = Boolean(previousProvider) && previousProvider !== finalProvider;
       const modelUnchangedFromPrevious =
-        trimmedModel.length === 0 ||
-        (previousModel ? previousModel.trim() : '') === trimmedModel;
+        trimmedModel.length === 0 || (previousModel ? previousModel.trim() : '') === trimmedModel;
       const modelToPersist =
         providerChanged && modelUnchangedFromPrevious
           ? undefined
           : trimmedModel.length > 0
-          ? trimmedModel
-          : undefined;
+            ? trimmedModel
+            : undefined;
       const resolvedVisionProvider =
         visionProviderSelection || (providerSupportsVision(finalProvider) ? finalProvider : null);
 
@@ -130,9 +172,9 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
       const resolvedVisionModel =
         trimmedVisionModel.length > 0
           ? trimmedVisionModel
-          : getDefaultVisionModelForProvider(resolvedVisionProvider) ??
+          : (getDefaultVisionModelForProvider(resolvedVisionProvider) ??
             resolveVisionModelRecommendation(resolvedVisionProvider, providerModelInput) ??
-            undefined;
+            undefined);
       const visionModelToPersist =
         visionChanged && visionModelUnchangedFromPrevious ? undefined : resolvedVisionModel;
 

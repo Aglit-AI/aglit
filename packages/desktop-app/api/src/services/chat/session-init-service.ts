@@ -80,6 +80,12 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   return undefined;
 };
 
+const normalizeModel = (value?: string | null): string | null => {
+  if (!value) return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
 export async function initializeAgentSession(
   params: InitSessionParams,
   deps: InitSessionDeps
@@ -143,6 +149,9 @@ export async function initializeAgentSession(
     } else {
       normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
     }
+
+    const expectedProvider = normalizedProvider;
+    const expectedModel = normalizeModel(normalizedModel);
 
     let prewarmedSessionId: string | null = null;
     let prewarmedConfig: {
@@ -246,6 +255,12 @@ export async function initializeAgentSession(
             continue;
           }
 
+          const configProvider = normalizeProvider(config?.providerSettings?.chatProvider);
+          const configModel = normalizeModel(config?.providerSettings?.chatModel ?? null);
+          if (configProvider !== expectedProvider || configModel !== expectedModel) {
+            continue;
+          }
+
           const updatedAt = config?.updatedAt ? Date.parse(config.updatedAt) : NaN;
           const createdAt = config?.createdAt ? Date.parse(config.createdAt) : NaN;
           const timestamp = Number.isFinite(updatedAt)
@@ -305,6 +320,7 @@ export async function initializeAgentSession(
         );
         await updateSessionPrewarmState(sessionPath, {
           prewarmClaimedAt: new Date().toISOString(),
+          hiddenUntilUserMessage: false,
         });
       } catch (error) {
         console.warn(

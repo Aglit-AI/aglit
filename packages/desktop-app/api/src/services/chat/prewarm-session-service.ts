@@ -5,7 +5,7 @@ import * as path from 'path';
 import { container } from 'tsyringe';
 
 import * as crypto from 'crypto';
-import type { AgentManagementService } from '../agent/agent-management-service';
+import { AgentManagementService } from '../agent/agent-management-service';
 import { readSuggestedPhrases } from '../agent/agent-suggested-phrases-storage';
 import { buildWaitForMessageMacroContext } from '../agent/system-macro-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -208,6 +208,42 @@ const isSessionTooOld = (createdAt: string | undefined): boolean => {
   }
 };
 
+const resolveProvider = (value?: string | null): Provider | null =>
+  normalizeProviderInput(value ?? undefined);
+
+const normalizeModel = (value?: string | null): string | null => {
+  if (!value) return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const resolveExpectedProviderSettings = async (
+  agentId: string
+): Promise<{
+  provider: Provider | null;
+  model: string | null;
+}> => {
+  try {
+    const agentManagementService = container.resolve(AgentManagementService);
+    const systemSettingsService = container.resolve(SystemSettingsService);
+    const [agent, systemSettings] = await Promise.all([
+      agentManagementService.getAgent(agentId).catch(() => null),
+      systemSettingsService.getSettings().catch(() => null),
+    ]);
+
+    const agentProvider = resolveProvider(agent?.providerSettings?.chatProvider);
+    const systemProvider = resolveProvider(systemSettings?.providerSettings?.chatProvider);
+    const provider = agentProvider ?? systemProvider ?? null;
+    const model = normalizeModel(
+      agent?.providerSettings?.chatModel ?? systemSettings?.providerSettings?.chatModel ?? null
+    );
+
+    return { provider, model };
+  } catch {
+    return { provider: null, model: null };
+  }
+};
+
 const countAwaitingPrewarmSessions = async (
   agentId: string,
   storageManager: FileStorageManager
@@ -217,6 +253,10 @@ const countAwaitingPrewarmSessions = async (
       getActiveProviderInvocations(true).map(invocation => invocation.sessionId)
     );
     const pendingUserMessageService = container.resolve(PendingUserMessageService);
+    const expectedSettings = await resolveExpectedProviderSettings(agentId);
+    if (!expectedSettings.provider) {
+      return 0;
+    }
     const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
       ensureParent: false,
     });
@@ -234,16 +274,25 @@ const countAwaitingPrewarmSessions = async (
           prewarmClaimedAt?: string | null;
           updatedAt?: string;
           createdAt?: string;
+          providerSettings?: { chatProvider?: string; chatModel?: string | null };
         };
         if (parsed.hiddenUntilUserMessage === true && !parsed.prewarmClaimedAt) {
           const isActiveInvocation = activeSessionIds.has(entry.name);
-          const updatedAt = parsed?.updatedAt ? Date.parse(parsed.updatedAt) : NaN;
+          const configProvider = resolveProvider(parsed?.providerSettings?.chatProvider);
+          const configModel = normalizeModel(parsed?.providerSettings?.chatModel ?? null);
+          const providerMatches = configProvider === expectedSettings.provider;
+          const modelMatches = configModel === expectedSettings.model;
+
+          if (!providerMatches || !modelMatches) {
+            if (!isActiveInvocation) {
+              pendingUserMessageService.cancelWaiters(entry.name);
+              void deleteStaleSession(sessionsRoot, entry.name);
+            }
+            continue;
+          }
+
           const createdAt = parsed?.createdAt ? Date.parse(parsed.createdAt) : NaN;
-          const timestamp = Number.isFinite(updatedAt)
-            ? updatedAt
-            : Number.isFinite(createdAt)
-              ? createdAt
-              : 0;
+          const timestamp = Number.isFinite(createdAt) ? createdAt : 0;
 
           // Delete prewarmed sessions older than PREWARM_MAX_AGE_MS so they get
           // replaced with fresh ones that have up-to-date frontmost app context.
@@ -286,9 +335,6 @@ const hasAwaitingPrewarmSession = async (
 ): Promise<boolean> => {
   return (await countAwaitingPrewarmSessions(agentId, storageManager)) > 0;
 };
-
-const resolveProvider = (value?: string | null): Provider | null =>
-  normalizeProviderInput(value ?? undefined);
 
 const initSession = async (
   agent: AgentConfig,

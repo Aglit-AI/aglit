@@ -2250,7 +2250,7 @@ Example respond_to_user call:
               : String(query || agentConfig?.name || 'Session'),
             provider: effectiveProviderForAgent,
             autoApproveTools: sessionAutoApproveTools,
-            ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true } : {}),
+            ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
             // Status left undefined until process details are available
           },
           { persist: false } // Don't persist until we have the full entry with process details
@@ -2416,7 +2416,7 @@ Example respond_to_user call:
               provider: effectiveProviderForAgent,
               autoApproveTools: sessionAutoApproveTools,
               status: 'active', // Mark as fully active now that we have process details
-              ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true } : {}),
+              ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
             });
 
             let jsonLineBuffer = '';

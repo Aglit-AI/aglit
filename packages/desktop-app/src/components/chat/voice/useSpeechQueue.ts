@@ -29,11 +29,19 @@ export interface TTSAnimation {
   duration?: number;
 }
 
+/** Phoneme timing for lip sync */
+export interface TTSPhoneme {
+  phoneme: string;
+  start: number;
+  end: number;
+}
+
 /** Result from p1_avatar speak action */
 export interface SpeakResult {
   audioPath?: string;
   streamed?: boolean;
   animations?: TTSAnimation[];
+  phonemes?: TTSPhoneme[];
   text?: string; // Processed text with variables substituted
 }
 
@@ -51,6 +59,8 @@ export interface UseSpeechQueueOptions {
   onDialogTextChange?: (text: string) => void;
   /** Callback to play TTS audio from file path */
   onPlayTTS?: (audioPath: string) => Promise<void>;
+  /** Callback to set phoneme schedule for lip sync */
+  onSetPhonemeSchedule?: (phonemes: TTSPhoneme[], audioStartTime: number) => void;
   /** Animation scheduler callback (should be deduped) */
   onScheduleAnimation?: (
     name: string,
@@ -89,6 +99,7 @@ export function useSpeechQueue(options: UseSpeechQueueOptions) {
     disabled = false,
     onDialogTextChange,
     onPlayTTS,
+    onSetPhonemeSchedule,
     onScheduleAnimation,
     onIntroPlayingChange,
   } = options;
@@ -189,6 +200,15 @@ export function useSpeechQueue(options: UseSpeechQueueOptions) {
           // Skip if already streamed via WebSocket
           if (audioPath && audioPath !== 'streamed' && !data?.streamed) {
             console.log('[SpeechQueue] Playing audio from file');
+            // Set phoneme schedule for lip sync before playing audio
+            if (data?.phonemes?.length && onSetPhonemeSchedule) {
+              console.log(
+                '[SpeechQueue] Setting phoneme schedule:',
+                data.phonemes.length,
+                'phonemes'
+              );
+              onSetPhonemeSchedule(data.phonemes, Date.now());
+            }
             await onPlayTTSRef.current?.(audioPath);
           } else if (data?.streamed) {
             console.log('[SpeechQueue] Audio already played via WebSocket');
@@ -212,6 +232,7 @@ export function useSpeechQueue(options: UseSpeechQueueOptions) {
     disabled,
     onDialogTextChange,
     onPlayTTS,
+    onSetPhonemeSchedule,
     onScheduleAnimation,
     onIntroPlayingChange,
   ]);

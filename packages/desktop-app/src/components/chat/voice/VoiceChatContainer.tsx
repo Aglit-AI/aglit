@@ -123,6 +123,17 @@ function normalizeUserQueueText(text: string): string {
     .toLowerCase();
 }
 
+function normalizeSessionId(value?: string | null): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'hidden') {
+    return null;
+  }
+  return trimmed;
+}
+
 /** Check if there are multiple unique speakers */
 function hasMultipleSpeakers(segments: SpeakerSegment[]): boolean {
   if (segments.length === 0) return false;
@@ -314,7 +325,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // - agentStore: agent config (avatar model/scene settings)
   // - sessionConversationStore: session data (messages, scene state)
   // ============================================================================
-  const resolvedVoiceSessionId = sessionId ?? voiceSessionId ?? null;
+  const resolvedVoiceSessionId =
+    normalizeSessionId(sessionId) ?? normalizeSessionId(voiceSessionId) ?? null;
   const storeState = useVoiceSession(resolvedVoiceSessionId ?? '');
   const voiceAssistantResponse = storeState.voiceAssistantResponse ?? null;
 
@@ -367,9 +379,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Read session data from sessionConversationStore
   const getConversation = useSessionConversationStore(state => state.getConversation);
+  const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
+  const updateLastAssistantMessage = useSessionConversationStore(
+    state => state.updateLastAssistantMessage
+  );
   const conversation = useMemo(
-    () => (sessionId ? getConversation(sessionId) : null),
-    [sessionId, getConversation]
+    () => (resolvedVoiceSessionId ? getConversation(resolvedVoiceSessionId) : null),
+    [resolvedVoiceSessionId, getConversation]
   );
   const hasExistingMessages = useMemo(() => {
     const msgs = conversation?.messages;
@@ -380,6 +396,60 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const initialSceneState = conversation?.sessionContext?.sceneState ?? null;
   const initialDialogContent = conversation?.sessionContext?.lastDialogContent ?? null;
   const conversationHydrated = Boolean(conversation);
+
+  const upsertReasoningMessage = useCallback(
+    (text: string, source: 'tool' | 'reasoning') => {
+      if (!resolvedVoiceSessionId) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      const store = useSessionConversationStore.getState();
+      const existingConversation = store.getConversation(resolvedVoiceSessionId);
+      const lastMessage =
+        existingConversation?.messages?.[existingConversation.messages.length - 1];
+      const lastContent =
+        typeof lastMessage?.content === 'string' ? lastMessage.content.trim() : '';
+      const lastMetadata = lastMessage?.metadata as
+        | { fromVoiceReasoning?: boolean; fromVoiceToolReason?: boolean }
+        | undefined;
+      const isSameSource =
+        lastMessage?.role === 'assistant' &&
+        lastMessage.messageType === 'thought' &&
+        (source === 'reasoning'
+          ? lastMetadata?.fromVoiceReasoning === true
+          : lastMetadata?.fromVoiceToolReason === true);
+
+      if (isSameSource) {
+        if (lastContent === trimmed) {
+          return;
+        }
+        updateLastAssistantMessage(resolvedVoiceSessionId, trimmed);
+        return;
+      }
+
+      if (
+        lastMessage?.role === 'assistant' &&
+        lastMessage.messageType === 'thought' &&
+        lastContent === trimmed
+      ) {
+        return;
+      }
+
+      appendConversationMessage(resolvedVoiceSessionId, {
+        role: 'assistant',
+        content: trimmed,
+        timestamp: new Date(),
+        messageType: 'thought',
+        metadata: {
+          isReasoning: true,
+          ...(source === 'reasoning'
+            ? { fromVoiceReasoning: true }
+            : { fromVoiceToolReason: true }),
+        },
+      });
+    },
+    [appendConversationMessage, resolvedVoiceSessionId, updateLastAssistantMessage]
+  );
 
   const playedSpeakAudioRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -577,11 +647,21 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     sceneState,
     toolExecutionState,
     currentToolReason,
+    isAnyToolActive,
+    lastToolActivity,
     setAnimation,
     setEmotion,
     restoreSceneState,
     onAnimationComplete: baseOnAnimationComplete,
-  } = useAvatarController(sessionId ?? undefined);
+  } = useAvatarController(resolvedVoiceSessionId ?? undefined);
+
+  // Persist tool reasons to the conversation store for the reasoning dialog.
+  useEffect(() => {
+    if (!currentToolReason) return;
+    const hasRecentToolActivity = isAnyToolActive || Date.now() - lastToolActivity < 3000;
+    if (!hasRecentToolActivity) return;
+    upsertReasoningMessage(currentToolReason, 'tool');
+  }, [currentToolReason, isAnyToolActive, lastToolActivity, upsertReasoningMessage]);
 
   // Sync speakingText from controller to dialogText for immediate text display
   // This allows backend to emit text via speak_text event before TTS completes
@@ -730,6 +810,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                 audioPath?: string;
                 streamed?: boolean;
                 animations?: TTSAnimation[];
+                phonemes?: TTSPhoneme[];
                 text?: string; // Processed text with variables substituted
               }
             | undefined;
@@ -758,6 +839,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           // Skip if already streamed via WebSocket (audioPath will be 'streamed')
           if (audioPath && audioPath !== 'streamed' && !data?.streamed) {
             console.log('[SpeechQueue] Playing audio from file');
+            // Set phoneme schedule for lip sync before playing audio
+            if (data?.phonemes?.length && resolvedVoiceSessionId) {
+              console.log(
+                '[SpeechQueue] Setting phoneme schedule:',
+                data.phonemes.length,
+                'phonemes'
+              );
+              setPhonemeSchedule(resolvedVoiceSessionId, data.phonemes, Date.now());
+            }
             await onPlayTTSRef.current?.(audioPath);
           } else if (data?.streamed) {
             console.log('[SpeechQueue] Audio already played via WebSocket');
@@ -980,6 +1070,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // After execution, spoken content wins so stale tool reasons don't re-italicize.
   const storeReasoningText = storeState.reasoningText ?? null;
   const reasoningTextSpoken = storeState.reasoningTextSpoken;
+
+  // Persist reasoning text to the conversation store for the reasoning dialog.
+  useEffect(() => {
+    if (!storeReasoningText) return;
+    upsertReasoningMessage(storeReasoningText, 'reasoning');
+  }, [storeReasoningText, upsertReasoningMessage]);
+
   const { rawDialogText, isItalicDialogText } = (() => {
     // 1. Active speech — always normal
     if (speakingText) return { rawDialogText: speakingText, isItalicDialogText: false };
@@ -993,8 +1090,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     // 3. Approval prompt — normal (active UI prompt, shown after spoken text clears)
     if (pendingToolReasonText)
       return { rawDialogText: pendingToolReasonText, isItalicDialogText: false };
-    // 4. Thinking text — italic (unspoken tool reasons / reasoning)
-    if (currentToolReason) return { rawDialogText: currentToolReason, isItalicDialogText: true };
+    // 4. Thinking text — italic (while tool is executing or recently completed)
+    // Use 3-second linger to allow tool reasons to show briefly after completion
+    const hasRecentToolActivity = isAnyToolActive || Date.now() - lastToolActivity < 3000;
+    if (currentToolReason && hasRecentToolActivity)
+      return { rawDialogText: currentToolReason, isItalicDialogText: true };
     if (storeReasoningText)
       return { rawDialogText: storeReasoningText, isItalicDialogText: !reasoningTextSpoken };
     if (fallbackToolReasonText)

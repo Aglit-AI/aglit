@@ -286,6 +286,7 @@ export const AssistantReasoningTimeline = memo(
 
     const rows = useMemo<TimelineRow[]>(() => {
       const flattened: TimelineRow[] = [];
+      // Chain already contains only assistant messages from collapseAssistantTimelineItems
       messages.forEach((message, idx) => {
         const timestamp =
           message.timestamp instanceof Date

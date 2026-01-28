@@ -103,7 +103,8 @@ export function useRemoteCameraCapture({
   // Handle incoming remote camera request
   const handleCameraRequest = useCallback(
     (request: RemoteCameraRequest) => {
-      console.log('[RemoteCamera] Received camera request:', request);
+      console.log('[RemoteCamera] 📷 Received camera request:', request);
+      console.log('[RemoteCamera] 📷 Current state:', state);
       pendingRequestRef.current = request;
 
       setState(prev => ({
@@ -162,10 +163,18 @@ export function useRemoteCameraCapture({
         };
       });
 
-      // Create canvas for frame capture
+      // Create canvas for frame capture (limit resolution for performance)
       const canvas = document.createElement('canvas');
-      const actualWidth = video.videoWidth;
-      const actualHeight = video.videoHeight;
+      const videoWidth = video.videoWidth;
+      const videoHeight = video.videoHeight;
+      const maxDimension = 640; // Limit to 640px for faster uploads
+      let actualWidth = videoWidth;
+      let actualHeight = videoHeight;
+      if (videoWidth > maxDimension || videoHeight > maxDimension) {
+        const scale = maxDimension / Math.max(videoWidth, videoHeight);
+        actualWidth = Math.round(videoWidth * scale);
+        actualHeight = Math.round(videoHeight * scale);
+      }
       canvas.width = actualWidth;
       canvas.height = actualHeight;
       canvasRef.current = canvas;
@@ -198,13 +207,25 @@ export function useRemoteCameraCapture({
 
       onCameraStarted?.(request.streamId);
 
-      // Start frame capture interval
+      // Start frame capture loop using setTimeout (not setInterval)
+      // This ensures we wait for each frame to finish before starting the next
       const fps = request.fps ?? 5;
       const intervalMs = Math.floor(1000 / fps);
 
-      captureIntervalRef.current = window.setInterval(async () => {
+      const captureLoop = async () => {
+        if (!streamRef.current) return; // Stop if camera was stopped
+
+        const startTime = Date.now();
         await captureAndSendFrame(request.streamId);
-      }, intervalMs);
+        const elapsed = Date.now() - startTime;
+
+        // Schedule next capture, accounting for time already spent
+        const nextDelay = Math.max(0, intervalMs - elapsed);
+        captureIntervalRef.current = window.setTimeout(captureLoop, nextDelay);
+      };
+
+      // Start the capture loop
+      captureLoop();
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to access camera';
       console.error('[RemoteCamera] Error starting capture:', errorMessage);
@@ -300,7 +321,7 @@ export function useRemoteCameraCapture({
     async (reason: 'user_stopped' | 'error' = 'user_stopped') => {
       // Clear capture interval
       if (captureIntervalRef.current) {
-        clearInterval(captureIntervalRef.current);
+        clearTimeout(captureIntervalRef.current);
         captureIntervalRef.current = null;
       }
 
@@ -352,17 +373,55 @@ export function useRemoteCameraCapture({
     [sessionId, state.streamId, chatAPI, onCameraStopped]
   );
 
-  // Cleanup on unmount
+  // Store current state in refs for cleanup
+  const sessionIdRef = useRef(sessionId);
+  const stateRef = useRef(state);
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  // Cleanup on unmount - stop camera and notify server
   useEffect(() => {
     return () => {
+      // Clear capture interval
       if (captureIntervalRef.current) {
-        clearInterval(captureIntervalRef.current);
+        clearTimeout(captureIntervalRef.current);
+        captureIntervalRef.current = null;
       }
+
+      // Stop media stream
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(track => track.stop());
+        streamRef.current = null;
+      }
+
+      // Notify server that camera stopped (fire and forget)
+      const currentSessionId = sessionIdRef.current;
+      const currentStreamId = stateRef.current.streamId;
+      if (currentSessionId && currentStreamId) {
+        const stopEndpoint =
+          chatAPI.getContext() === 'public-remote'
+            ? ChatApiEndpoint.STOP_REMOTE_CAMERA_PUBLIC
+            : ChatApiEndpoint.STOP_REMOTE_CAMERA;
+        chatAPI
+          .requestEndpoint(stopEndpoint, {
+            method: 'POST',
+            params: { sessionId: currentSessionId },
+            body: {
+              streamId: currentStreamId,
+              reason: 'user_stopped',
+            },
+            sessionId: currentSessionId,
+          })
+          .catch(() => {
+            // Ignore errors during cleanup
+          });
       }
     };
-  }, []);
+  }, [chatAPI]);
 
   return {
     state,
@@ -385,51 +444,133 @@ export function RemoteCameraProvider({
   sessionId: string | null;
   children?: React.ReactNode;
 }) {
-  const { handleCameraRequest, startCapture, state, isPending } = useRemoteCameraCapture({
-    sessionId,
-  });
+  const { handleCameraRequest, startCapture, stopCapture, state, isPending } =
+    useRemoteCameraCapture({
+      sessionId,
+    });
+
+  // Store the latest sessionId in a ref so the global handler can access it
+  const sessionIdRef = useRef<string | null>(sessionId);
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
 
   // Listen for remote_camera_request events via session-specific custom event
   useEffect(() => {
-    if (!sessionId) {
-      return;
-    }
+    console.log('[RemoteCamera] 📷 Setting up event listeners, sessionId:', sessionId);
 
-    const handleEvent = (e: CustomEvent<{ type: string; data?: unknown }>) => {
+    const handleSessionEvent = (e: CustomEvent<{ type: string; data?: unknown }>) => {
+      console.log('[RemoteCamera] 📷 Received session event:', e.detail?.type, e.detail);
       if (e.detail?.type === 'remote_camera_request') {
         const data = e.detail.data as RemoteCameraRequest | undefined;
+        console.log('[RemoteCamera] 📷 Camera request data:', data);
         if (data?.streamId) {
           handleCameraRequest(data);
         }
       }
     };
 
-    // Listen for session-specific events (matching avatar controller pattern)
-    const eventName = `aglit-session-event-${sessionId}`;
-    window.addEventListener(eventName as any, handleEvent as any);
-
-    // Also listen for global remote camera events
-    window.addEventListener('aglit-remote-camera-request' as any, handleEvent as any);
+    // Session-specific listener (only if sessionId is known)
+    let sessionEventName: string | null = null;
+    if (sessionId) {
+      sessionEventName = `aglit-session-event-${sessionId}`;
+      window.addEventListener(sessionEventName as any, handleSessionEvent as any);
+      console.log('[RemoteCamera] 📷 Listening on:', sessionEventName);
+    }
 
     return () => {
-      window.removeEventListener(eventName as any, handleEvent as any);
-      window.removeEventListener('aglit-remote-camera-request' as any, handleEvent as any);
+      if (sessionEventName) {
+        console.log('[RemoteCamera] 📷 Removing session listener:', sessionEventName);
+        window.removeEventListener(sessionEventName as any, handleSessionEvent as any);
+      }
     };
   }, [sessionId, handleCameraRequest]);
 
-  // Auto-start capture when permission is requested (can be customized)
+  // Always listen for global events (catches events even before sessionId state updates)
   useEffect(() => {
-    if (isPending) {
-      startCapture();
-    }
-  }, [isPending, startCapture]);
+    const handleGlobalEvent = (
+      e: CustomEvent<{ type: string; data?: unknown; sessionId?: string }>
+    ) => {
+      console.log('[RemoteCamera] 📷 Received global event:', e.detail?.type, e.detail);
+      if (e.detail?.type === 'remote_camera_request') {
+        const data = e.detail.data as RemoteCameraRequest | undefined;
+        console.log('[RemoteCamera] 📷 Global camera request data:', data);
+        if (data?.streamId) {
+          handleCameraRequest(data);
+        }
+      }
+    };
+
+    window.addEventListener('aglit-remote-camera-request' as any, handleGlobalEvent as any);
+    console.log('[RemoteCamera] 📷 Listening on global: aglit-remote-camera-request');
+
+    return () => {
+      console.log('[RemoteCamera] 📷 Removing global listener');
+      window.removeEventListener('aglit-remote-camera-request' as any, handleGlobalEvent as any);
+    };
+  }, [handleCameraRequest]);
+
+  // Handle user approval/denial
+  const handleApprove = () => {
+    startCapture();
+  };
+
+  const handleDeny = () => {
+    stopCapture('user_stopped');
+  };
 
   return (
     <>
       {children}
-      {/* Camera permission dialog could be rendered here */}
+      {/* Camera permission approval dialog */}
+      {isPending && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm">
+          <div className="mx-4 w-full max-w-sm rounded-2xl border border-slate-700/50 bg-slate-900 p-6 shadow-2xl">
+            <div className="mb-4 flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-500/20">
+                <svg
+                  className="h-5 w-5 text-blue-400"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"
+                  />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-lg font-semibold text-white">Camera Access</h3>
+                <p className="text-sm text-slate-400">Agent requests camera</p>
+              </div>
+            </div>
+            <p className="mb-6 text-sm text-slate-300">
+              The agent wants to access your camera to see what you&apos;re showing. Allow access?
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={handleDeny}
+                className="flex-1 rounded-lg border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700"
+              >
+                Deny
+              </button>
+              <button
+                onClick={handleApprove}
+                className="flex-1 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500"
+              >
+                Allow
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {state.status === 'error' && (
-        <div className="remote-camera-error">Camera access error: {state.error}</div>
+        <div className="fixed bottom-4 right-4 z-[9999] rounded-lg border border-red-500/30 bg-red-900/90 px-4 py-3 text-sm text-red-200 shadow-lg">
+          Camera error: {state.error}
+        </div>
       )}
     </>
   );

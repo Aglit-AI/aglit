@@ -1065,6 +1065,7 @@ export const collapseAssistantTimelineItems = (
   };
 
   timelineItems.forEach(item => {
+    // All items from buildTimelineItems are type: 'message', but guard anyway
     if (item.type !== 'message') {
       flushAssistantChain();
       collapsed.push(item);
@@ -1086,6 +1087,7 @@ export const collapseAssistantTimelineItems = (
       return;
     }
 
+    // User or system message - flush the assistant chain
     flushAssistantChain();
     collapsed.push(item);
   });

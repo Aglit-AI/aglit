@@ -59,8 +59,8 @@ $defs:
         description: "Additional notes about the todo."
       cancelledType:
         type: string
-        enum: [ not_possible, no_longer_needed, blocked, error, other ]
-        description: "Type of cancellation if cancelled."
+        enum: [ not_possible, no_longer_needed, error, other ]
+        description: "Type of cancellation. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_user_input to pause and ask the user."
       cancelledReason:
         type: string
         description: "Reason for cancellation."
@@ -104,8 +104,8 @@ $defs:
         description: "Mark as completed by user without proof."
       cancelledType:
         type: string
-        enum: [ not_possible, no_longer_needed, blocked, error, other ]
-        description: "Type of cancellation if cancelled."
+        enum: [ not_possible, no_longer_needed, error, other ]
+        description: "Type of cancellation. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_user_input to pause and ask the user."
       cancelledReason:
         type: string
         description: "Reason for cancellation."

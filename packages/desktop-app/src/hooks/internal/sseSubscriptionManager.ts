@@ -57,6 +57,7 @@ export interface ActiveSession {
   provider?: string;
   messageStreamActive?: boolean; // True when model is actively generating text
   hasPendingApproval?: boolean; // True when session is waiting for user approval
+  prewarm?: boolean; // True when this is a prewarmed session awaiting first message
 }
 
 function generateStreamId(): string {
@@ -611,7 +612,9 @@ class SSESubscriptionManager {
       return;
     }
 
-    const eventType = event.type as string;
+    const rawEventType = event.type as string;
+    const eventType = rawEventType === 'tool_started' ? 'tool_start' : rawEventType;
+    const normalizedEvent = eventType === rawEventType ? event : { ...event, type: eventType };
     debugLog(`📣 [SSEManager] Global session event: ${eventType} for session ${sessionId}`);
     // If live stream events arrive via global channel, forward them for diagnostics
     if (eventType === 'live_stream_event' || eventType === 'live_stream_snapshot') {
@@ -656,7 +659,7 @@ class SSESubscriptionManager {
           queryClient.invalidateQueries({ queryKey: ['memories'] });
         }
       }
-      sessionEventsManager.injectEvent(sessionId, event);
+      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       this.notifyListeners(true);
       return;
     }
@@ -677,7 +680,7 @@ class SSESubscriptionManager {
         this.notifyListeners(true);
       }
       if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, event);
+        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       }
       return;
     }
@@ -693,7 +696,7 @@ class SSESubscriptionManager {
         }
       }
       if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, event);
+        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       }
       // Notify with immediate=true to bypass debounce for stop events
       this.notifyListeners(true);
@@ -721,7 +724,7 @@ class SSESubscriptionManager {
         }
       }
       if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, event);
+        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       }
       this.notifyListeners(true);
     } else if (eventType === 'session_resumed') {
@@ -738,7 +741,7 @@ class SSESubscriptionManager {
         void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
       }
       if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, event);
+        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       }
       this.notifyListeners(true);
     } else if (eventType === 'paused_action_created') {
@@ -751,7 +754,7 @@ class SSESubscriptionManager {
       // This is critical: the per-session SSE might not be ready yet, but the global
       // stream is always active. By forwarding, we ensure the event is processed.
       if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, event);
+        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       }
     } else if (eventType === 'paused_action_resolved') {
       // Tool approval resolved
@@ -761,11 +764,11 @@ class SSESubscriptionManager {
       }
       // Forward to sessionEventsManager
       if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, event);
+        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       }
     } else if (!hasSessionSubscription) {
       // Forward other events only if no per-session SSE subscription exists.
-      sessionEventsManager.injectEvent(sessionId, event);
+      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
     }
   }
 
@@ -868,6 +871,7 @@ class SSESubscriptionManager {
         title: snapshot.title,
         provider: snapshot.provider,
         hasPendingApproval: snapshot.hasPendingApproval ?? false,
+        prewarm: snapshot.prewarm ?? false,
       };
       this.sessions.set(sessionId, session);
 

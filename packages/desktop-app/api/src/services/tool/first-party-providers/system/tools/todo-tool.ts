@@ -139,7 +139,15 @@ export class TodoTool extends BaseTool {
     sessionId: string,
     args: TodoMarkDoneInput
   ): Promise<CallToolResult> {
-    const { todoId, toolExecutionId, userCompleted, windowId, cancelledType, cancelledReason, notes } = args;
+    const {
+      todoId,
+      toolExecutionId,
+      userCompleted,
+      windowId,
+      cancelledType,
+      cancelledReason,
+      notes,
+    } = args;
 
     if (typeof todoId !== 'string' || !todoId.trim()) {
       return this.createErrorResult('todoId is required', { windowId: 'system' });
@@ -159,9 +167,12 @@ export class TodoTool extends BaseTool {
     }
 
     if (actionCount > 1) {
-      return this.createErrorResult('Provide only ONE of: toolExecutionId, userCompleted, or cancelledType', {
-        windowId: 'system',
-      });
+      return this.createErrorResult(
+        'Provide only ONE of: toolExecutionId, userCompleted, or cancelledType',
+        {
+          windowId: 'system',
+        }
+      );
     }
 
     if (hasCancellation && (!cancelledReason || cancelledReason.trim().length === 0)) {
@@ -185,13 +196,7 @@ export class TodoTool extends BaseTool {
 
       // Handle cancellation
       if (hasCancellation) {
-        const validTypes = [
-          'not_possible',
-          'no_longer_needed',
-          'blocked',
-          'error',
-          'other',
-        ] as const;
+        const validTypes = ['not_possible', 'no_longer_needed', 'error', 'other'] as const;
         const typedCancelledType = validTypes.includes(cancelledType as (typeof validTypes)[number])
           ? (cancelledType as (typeof validTypes)[number])
           : 'other';
@@ -214,7 +219,6 @@ export class TodoTool extends BaseTool {
         const typeLabel = {
           not_possible: 'not possible',
           no_longer_needed: 'no longer needed',
-          blocked: 'blocked',
           error: 'error',
           other: 'cancelled',
         }[typedCancelledType];

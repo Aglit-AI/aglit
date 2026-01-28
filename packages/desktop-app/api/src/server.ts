@@ -396,14 +396,14 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
   }
 
   if (!skipWarmup) {
-    // Refresh interval must be shorter than PREWARM_MAX_AGE_MS (15 min) so
+    // Refresh interval must be shorter than PREWARM_MAX_AGE_MS (1 hour) so
     // stale sessions are replaced before a user request hits an empty pool.
     const PREWARM_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
     setInterval(() => {
       prewarmAgentSessions({
         agentManagementService: services.agentManagementService,
         storageManager: services.storageManager,
-        minCount: 2,
+        minCount: 1,
       }).catch(error => {
         console.warn('[API Server] Prewarm refresh failed:', error);
       });

@@ -319,13 +319,7 @@ export class SessionTodoService {
     agentId: string,
     sessionId: string,
     itemId: string,
-    cancelledType:
-      | 'not_possible'
-      | 'no_longer_needed'
-      | 'user_cancelled'
-      | 'blocked'
-      | 'error'
-      | 'other',
+    cancelledType: 'not_possible' | 'no_longer_needed' | 'user_cancelled' | 'error' | 'other',
     reason: string,
     notes?: string
   ): Promise<SessionTodoItem | null> {
@@ -454,5 +448,4 @@ export class SessionTodoService {
       unresolvedMessage: `The following todos must be completed or marked as not possible before finalizing:\n\n${unresolvedList}\n\nUse p1_todo with action: "mark_done" to mark each todo as completed (with proof via tool execution) or provide a reason why it cannot be done.`,
     };
   }
-
 }

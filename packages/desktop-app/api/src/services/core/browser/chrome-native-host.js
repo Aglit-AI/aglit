@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/Users/allen/.nvm/versions/node/v22.20.0/bin/node
 /**
  * Chrome Native Messaging Host
  *
@@ -336,10 +336,11 @@ function handleMessage(message) {
 
   switch (message.type) {
     case 'ping':
+      // Forward ping request to extension
       sendMessage({
-        ok: true,
-        message: 'pong',
-        auth: createMessageAuth('pong'),
+        type: 'ping',
+        requestId: message.requestId,
+        auth: createMessageAuth('ping'),
       });
       break;
 

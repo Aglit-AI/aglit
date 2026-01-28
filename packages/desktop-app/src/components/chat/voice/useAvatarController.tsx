@@ -106,6 +106,8 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
   // Track if ANY tool is currently executing
   // This is separate from toolExecutionState which only tracks computer tools
   const [isAnyToolActive, setIsAnyToolActive] = useState(false);
+  // Track last tool activity time for "linger" effect - allows tool reason to show briefly after completion
+  const lastToolActivityRef = useRef<number>(0);
 
   // Mimic state - use ref for high-frequency updates (30fps)
   const [mimicRequest, setMimicRequest] = useState<MimicRequest | null>(null);
@@ -513,6 +515,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
         case 'tool_start': {
           // Mark that a tool is executing
           setIsAnyToolActive(true);
+          lastToolActivityRef.current = Date.now();
           // Reset accumulated text (tool reason will replace it)
           currentToolReasonRef.current = '';
           // Clear stale speaking text so currentToolReason can display in the
@@ -620,6 +623,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
         case 'tool_error': {
           // Mark that tool execution finished
           setIsAnyToolActive(false);
+          lastToolActivityRef.current = Date.now();
 
           // End animation if we were in tool execution mode
           if (toolExecutionState.isActive) {
@@ -730,6 +734,8 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
     currentToolReason,
     // Whether any tool is currently executing
     isAnyToolActive,
+    // Last tool activity timestamp (for linger effect)
+    lastToolActivity: lastToolActivityRef.current,
     // Mimic state
     mimicRequest,
     isMimicking,

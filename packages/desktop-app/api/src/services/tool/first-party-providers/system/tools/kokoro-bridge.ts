@@ -2330,11 +2330,18 @@ export async function synthesizeToFile(
     }
     // Try MLX first (5x faster on Apple Silicon)
     if (isMLXAvailable()) {
+      const mlxStart = Date.now();
       const mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
       if (mlxResult) {
+        console.log(
+          `🔊 [KokoroBridge] MLX TTS: ${mlxResult.duration?.toFixed(2)}s audio in ${Date.now() - mlxStart}ms`
+        );
         return { success: true };
       }
       // MLX failed, fall through to Python/ONNX
+      console.log(
+        `⚠️ [KokoroBridge] MLX TTS failed after ${Date.now() - mlxStart}ms, falling back to ONNX`
+      );
     } else if (!mlxUnavailableLogged) {
       const availability = getMLXAvailabilityDetails();
       mlxUnavailableLogged = true;

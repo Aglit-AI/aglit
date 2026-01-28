@@ -67,6 +67,7 @@ const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 const AVATAR_OVERLAY_EVENT_TYPES = new Set([
   'text_delta',
   'message_added',
+  'tool_started',
   'tool_start',
   'tool_complete',
   'tool_error',
@@ -179,8 +180,9 @@ const forwardEventToAvatarOverlay = (
   eventType: string,
   payload: unknown
 ): void => {
+  const normalizedEventType = eventType === 'tool_started' ? 'tool_start' : eventType;
   // Only forward relevant event types
-  if (!AVATAR_OVERLAY_EVENT_TYPES.has(eventType)) {
+  if (!AVATAR_OVERLAY_EVENT_TYPES.has(normalizedEventType)) {
     return;
   }
 
@@ -192,11 +194,11 @@ const forwardEventToAvatarOverlay = (
 
   // Forward the event to the avatar overlay
   if (electronAPI.avatarMode.forwardSessionEvent) {
-    electronAPI.avatarMode.forwardSessionEvent(sessionId, eventType, payload);
+    electronAPI.avatarMode.forwardSessionEvent(sessionId, normalizedEventType, payload);
   }
 
   // Draw borders for tool_start events with coordinate data
-  if (eventType === 'tool_start' && electronAPI.avatarMode.drawBorder) {
+  if (normalizedEventType === 'tool_start' && electronAPI.avatarMode.drawBorder) {
     const event = payload as {
       data?: { toolName?: string; name?: string; arguments?: Record<string, any> };
     };
@@ -216,7 +218,7 @@ const forwardEventToAvatarOverlay = (
 
   // Clear borders on session stop
   if (
-    (eventType === 'session_stop' || eventType === 'turn_complete') &&
+    (normalizedEventType === 'session_stop' || normalizedEventType === 'turn_complete') &&
     electronAPI.avatarMode.clearBorders
   ) {
     electronAPI.avatarMode.clearBorders();
@@ -3815,11 +3817,12 @@ export function useChatDialogController({
       if (!trackedSessionId) {
         return;
       }
+      const normalizedEventType = event.type === 'tool_started' ? 'tool_start' : event.type;
 
       recordServerTiming(event, trackedSessionId);
 
       // Forward relevant events to avatar overlay if active
-      forwardEventToAvatarOverlay(trackedSessionId, event.type, event);
+      forwardEventToAvatarOverlay(trackedSessionId, normalizedEventType, event);
 
       if (event.type === 'follow_up_received') {
         const now = performance.now();
@@ -3836,7 +3839,7 @@ export function useChatDialogController({
       }
 
       if (
-        event.type === 'tool_start' ||
+        normalizedEventType === 'tool_start' ||
         event.type === 'message_start' ||
         event.type === 'text_delta'
       ) {
@@ -4051,11 +4054,11 @@ export function useChatDialogController({
             };
           });
         }
+        // Set loading to false since the current turn is complete, but do NOT mark
+        // session as ended. The backend is waiting for a follow-up message and will
+        // emit session_paused (awaiting_user_message). The session only truly ends
+        // on explicit stop, error, or timeout.
         setLoading(false);
-        sessionEndedRef.current = true;
-        if (trackedSessionId) {
-          markSessionEnded(trackedSessionId);
-        }
         return;
       }
 
@@ -4313,7 +4316,7 @@ export function useChatDialogController({
       // Always update session active state on tool_start, even when hideToolEvents
       // is true (e.g. remote chat with hideToolUse). This ensures the stop/send button
       // reflects the correct state regardless of whether tool pills are visible.
-      if (event.type === 'tool_start' && event.data && typeof event.data === 'object') {
+      if (normalizedEventType === 'tool_start' && event.data && typeof event.data === 'object') {
         const toolStartArgs = (event.data as any)?.arguments;
         const toolStartName = (event.data as any)?.toolName || (event.data as any)?.name;
         const isRespondToUser =
@@ -4335,7 +4338,7 @@ export function useChatDialogController({
 
       if (
         hideToolEvents &&
-        event.type === 'tool_start' &&
+        normalizedEventType === 'tool_start' &&
         event.data &&
         typeof event.data === 'object'
       ) {
@@ -4349,7 +4352,7 @@ export function useChatDialogController({
         );
       }
 
-      if (!hideToolEvents && event.type === 'tool_start') {
+      if (!hideToolEvents && normalizedEventType === 'tool_start') {
         if (!event.data || typeof event.data !== 'object') {
           return;
         }
@@ -4803,6 +4806,7 @@ export function useChatDialogController({
           if (resolvedStatus === 'approved') {
             setLoading(true);
             sessionEndedRef.current = false;
+            markSessionActive(trackedSessionId);
           }
 
           // Update the pending approval status before clearing it.
@@ -4860,6 +4864,10 @@ export function useChatDialogController({
         }
         sessionEndedRef.current = false;
         setLocallyAborted(false);
+        // Ensure session is marked active in the store (in case it was marked ended
+        // due to a race condition or other events)
+        markSessionActive(trackedSessionId);
+        setLoading(true);
         return;
       }
 
@@ -5055,8 +5063,20 @@ export function useChatDialogController({
 
       // Handle remote camera request event - dispatch to UI component
       if (event.type === 'remote_camera_request') {
+        console.log(
+          '[ChatController] 📷 Received remote_camera_request event:',
+          event,
+          'trackedSessionId:',
+          trackedSessionId
+        );
         const eventData = (event as Record<string, any>)?.data ?? event;
         if (eventData?.streamId) {
+          console.log(
+            '[ChatController] 📷 Dispatching remote_camera_request to session:',
+            trackedSessionId,
+            'data:',
+            eventData
+          );
           // Dispatch session-specific event for the remote camera component
           window.dispatchEvent(
             new CustomEvent(`aglit-session-event-${trackedSessionId}`, {
@@ -5076,6 +5096,7 @@ export function useChatDialogController({
               },
             })
           );
+          console.log('[ChatController] 📷 Events dispatched successfully');
         }
       }
 

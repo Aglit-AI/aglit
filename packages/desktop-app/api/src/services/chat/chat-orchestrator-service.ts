@@ -140,6 +140,8 @@ interface ProviderInvocationRegistryEntry {
   toolsUsedCount?: number;
   /** Hide from active session listings until a user message is received */
   hiddenUntilUserMessage?: boolean;
+  /** Prewarm invocation awaiting its first user message */
+  prewarm?: boolean;
   /** Session paused by user stop action */
   pausedByUser?: boolean;
   /** Pause reason for session (e.g. awaiting_user_message) */
@@ -1205,6 +1207,7 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
       agentName: entry.agentName,
       title: entry.title,
       provider: entry.provider,
+      prewarm: entry.prewarm,
       hasPendingApproval: entry.hasPendingApproval ?? false,
     });
   }
@@ -1232,10 +1235,14 @@ export function setSessionHiddenUntilUserMessage(sessionId: string, hidden: bool
       continue;
     }
     updated = true;
-    if (entry.hiddenUntilUserMessage === hidden) {
+    const shouldClearPrewarm = !hidden && entry.prewarm === true;
+    if (entry.hiddenUntilUserMessage === hidden && !shouldClearPrewarm) {
       continue;
     }
     entry.hiddenUntilUserMessage = hidden;
+    if (shouldClearPrewarm) {
+      entry.prewarm = false;
+    }
     changed = true;
   }
 
@@ -1690,7 +1697,13 @@ export function emitEventToSession(
   if (directEntry) {
     // Also broadcast to global subscribers (active sessions stream)
     broadcastSessionEventGlobally(sessionId, directEntry.agentId, event);
-    return emitEventToProcess(sessionId, event);
+    const result = emitEventToProcess(sessionId, event);
+    if (event.type === 'remote_camera_request') {
+      console.log(
+        `📷 [emitEventToSession] Direct lookup found for ${sessionId}, emitEventToProcess returned: ${result}`
+      );
+    }
+    return result;
   }
 
   // Fallback: search by entry.sessionId field
@@ -1700,8 +1713,19 @@ export function emitEventToSession(
     if (entry.sessionId === sessionId) {
       // Also broadcast to global subscribers (active sessions stream)
       broadcastSessionEventGlobally(sessionId, entry.agentId, event);
-      return emitEventToProcess(streamId, event);
+      const result = emitEventToProcess(streamId, event);
+      if (event.type === 'remote_camera_request') {
+        console.log(
+          `📷 [emitEventToSession] Fallback lookup found for ${sessionId} (streamId=${streamId}), emitEventToProcess returned: ${result}`
+        );
+      }
+      return result;
     }
+  }
+  if (event.type === 'remote_camera_request') {
+    console.log(
+      `📷 [emitEventToSession] No active invocation found for session ${sessionId}, event not emitted`
+    );
   }
 
   // Debug: log registered sessions when lookup fails (throttled to once per 60s per session)

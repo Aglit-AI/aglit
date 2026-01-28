@@ -217,6 +217,8 @@ export interface UseAvatarControllerResult {
   currentToolReason: string | null;
   /** Whether any tool is currently executing (for thought bubble display) */
   isAnyToolActive: boolean;
+  /** Last tool activity timestamp in ms (for linger effect after tool completes) */
+  lastToolActivity: number;
   mimicRequest: MimicRequest | null;
   isMimicking: boolean;
   mimicFrameRef: React.RefObject<MotionFrame | null>;

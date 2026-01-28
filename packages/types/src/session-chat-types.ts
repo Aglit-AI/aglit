@@ -142,6 +142,8 @@ export interface ActiveSessionSnapshot {
   hasPendingApproval?: boolean;
   /** Whether the session has encountered errors */
   hasErrors?: boolean;
+  /** Prewarm invocation awaiting its first user message */
+  prewarm?: boolean;
 }
 
 type AttachmentIdentity = Partial<

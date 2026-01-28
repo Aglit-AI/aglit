@@ -10,9 +10,12 @@ export interface ActiveSession {
   provider?: string;
   messageStreamActive?: boolean;
   hasPendingApproval?: boolean;
+  prewarm?: boolean;
 }
 
-type ConnectionListener = (state: 'disconnected' | 'connecting' | 'connected' | 'reconnecting') => void;
+type ConnectionListener = (
+  state: 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
+) => void;
 
 class MockSseSubscriptionManager {
   private sessions: Map<string, ActiveSession> = new Map();
@@ -26,10 +29,7 @@ class MockSseSubscriptionManager {
     return this.sessions.get(sessionId);
   }
 
-  markSessionStoppedLocally(
-    sessionId: string,
-    _options?: { suppressEnded?: boolean }
-  ): void {
+  markSessionStoppedLocally(sessionId: string, _options?: { suppressEnded?: boolean }): void {
     const session = this.sessions.get(sessionId);
     if (session) {
       session.status = 'stopped';

@@ -243,6 +243,9 @@ export class CameraTool extends BaseTool {
         });
 
         // Emit event to client requesting camera access
+        console.log(
+          `📷 [CameraTool] Emitting remote_camera_request event for session ${context.sessionId}, stream ${stream.streamId}`
+        );
         const eventEmitted = emitEventToSession(context.sessionId, {
           type: 'remote_camera_request',
           sessionId: context.sessionId,
@@ -255,6 +258,7 @@ export class CameraTool extends BaseTool {
             facingMode: stream.facingMode,
           },
         });
+        console.log(`📷 [CameraTool] Event emitted: ${eventEmitted}`);
 
         if (!eventEmitted) {
           // Clean up the pending stream if we couldn't notify the client

@@ -807,6 +807,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const updateLastAssistantMessage = useSessionConversationStore(
     state => state.updateLastAssistantMessage
   );
+  const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
+  const upsertVoiceAssistantMessage = useCallback(
+    (targetSessionId: string, content: string) => {
+      const store = useSessionConversationStore.getState();
+      const conversation = store.getConversation(targetSessionId);
+      const lastMessage = conversation?.messages?.[conversation.messages.length - 1];
+      const lastWasThought =
+        lastMessage?.role === 'assistant' && lastMessage.messageType === 'thought';
+      if (lastWasThought) {
+        appendConversationMessage(targetSessionId, {
+          role: 'assistant',
+          content,
+          timestamp: new Date(),
+        });
+        return;
+      }
+      updateLastAssistantMessage(targetSessionId, content);
+    },
+    [appendConversationMessage, updateLastAssistantMessage]
+  );
   // Select conversations map from store, then extract specific conversation in useMemo
   // This pattern ensures stable Zustand subscription while still being reactive to changes
   const allConversations = useSessionConversationStore(state => state.conversations);
@@ -1419,7 +1439,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           setVoiceAssistantResponse(event.text);
           const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
           if (activeSessionId && voiceServerLoopEnabled) {
-            updateLastAssistantMessage(activeSessionId, event.text);
+            upsertVoiceAssistantMessage(activeSessionId, event.text);
           }
         }
       }
@@ -1449,6 +1469,33 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           // Truncate to last 500 chars to keep manageable
           const truncated = newText.length > 500 ? newText.slice(-500) : newText;
           setReasoningText(voiceSessionId, truncated, event.spoken === true);
+          const trimmedReasoning = event.text.trim();
+          const targetSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
+          if (targetSessionId && trimmedReasoning) {
+            const store = useSessionConversationStore.getState();
+            const conversation = store.getConversation(targetSessionId);
+            const lastMessage = conversation?.messages?.[conversation.messages.length - 1];
+            const lastContent =
+              typeof lastMessage?.content === 'string' ? lastMessage.content.trim() : '';
+            const isDuplicate =
+              lastMessage?.role === 'assistant' &&
+              lastMessage.messageType === 'thought' &&
+              (lastMessage.metadata as { fromVoiceReasoning?: boolean } | undefined)
+                ?.fromVoiceReasoning === true &&
+              lastContent === trimmedReasoning;
+            if (!isDuplicate) {
+              appendConversationMessage(targetSessionId, {
+                role: 'assistant',
+                content: trimmedReasoning,
+                timestamp: new Date(event.timestamp ?? Date.now()),
+                messageType: 'thought',
+                metadata: {
+                  isReasoning: true,
+                  fromVoiceReasoning: true,
+                },
+              });
+            }
+          }
         }
       }
 
@@ -1965,7 +2012,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Sync to session store for real-time cross-mode visibility
       const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
       if (activeSessionId && voiceServerLoopEnabled) {
-        updateLastAssistantMessage(activeSessionId, llmResponse);
+        upsertVoiceAssistantMessage(activeSessionId, llmResponse);
       }
     }
   }, [
@@ -1975,7 +2022,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId,
     voiceSessionId,
     voiceServerLoopEnabled,
-    updateLastAssistantMessage,
+    upsertVoiceAssistantMessage,
   ]);
 
   // Performance monitoring
@@ -2847,15 +2894,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [settingsSessionId, updateSettingsSession]
   );
 
-  const { handleCancelTodo, handleAddTodo, handleMarkTodoDone, handleCloseResources } = useSessionActions({
-    currentSession: currentSession ?? null,
-    agentId,
-    sessionId,
-    sessionProfileIds,
-    abortStreaming,
-    showError,
-    setCloseResourcesLoading,
-  });
+  const { handleCancelTodo, handleAddTodo, handleMarkTodoDone, handleCloseResources } =
+    useSessionActions({
+      currentSession: currentSession ?? null,
+      agentId,
+      sessionId,
+      sessionProfileIds,
+      abortStreaming,
+      showError,
+      setCloseResourcesLoading,
+    });
 
   const loadPublishAgent = useCallback(async (): Promise<ApiAgent | null> => {
     if (!currentSession?.agentId && !agentId) {
