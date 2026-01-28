@@ -295,6 +295,19 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance(AgentManagementService, agentManagementService);
   console.log('[Bootstrap] Agent management service initialized');
 
+  // Register system agents (voice intent classifier, vision analysis)
+  const { getSystemAgents } = await import('./services/agent/system-agents');
+  const systemAgents = getSystemAgents();
+  for (const agent of systemAgents) {
+    const existing = await agentManagementService.getAgent(agent.id);
+    if (existing) {
+      await agentManagementService.updateAgent(agent.id, agent);
+    } else {
+      await agentManagementService.createAgent(agent);
+    }
+  }
+  console.log(`[Bootstrap] Registered ${systemAgents.length} system agent(s)`);
+
   const desktopAppSecurityService =
     container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
   container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
@@ -442,6 +455,21 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     } catch (error) {
       console.warn('[Bootstrap] Failed to initialize STT corrections:', error);
     }
+  }
+
+  // Install Chrome native messaging host manifest (always install, idempotent)
+  try {
+    const { ChromeExtensionService } =
+      await import('./services/core/browser/chrome-extension-service');
+    const chromeExtensionService = container.resolve(ChromeExtensionService);
+    const result = await chromeExtensionService.installNativeMessagingHost();
+    if (result.success) {
+      console.log('[Bootstrap] Chrome native messaging host manifest installed');
+    } else if (result.error && !result.error.includes('only supported on macOS')) {
+      console.warn('[Bootstrap] Failed to install native messaging host:', result.error);
+    }
+  } catch (error) {
+    console.warn('[Bootstrap] Failed to install native messaging host:', error);
   }
 
   const elapsed = Date.now() - startTime;
