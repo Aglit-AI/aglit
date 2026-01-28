@@ -75,7 +75,19 @@ const isBlenderAvailable = (): boolean => {
   if (process.platform === 'darwin') {
     return fs.existsSync('/Applications/Blender.app/Contents/MacOS/Blender');
   }
-  return true;
+  if (process.platform === 'win32') {
+    const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+    const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const candidates = [
+      path.join(programFiles, 'Blender Foundation', 'Blender', 'blender.exe'),
+      path.join(programFiles, 'Blender Foundation', 'Blender 4.0', 'blender.exe'),
+      path.join(programFiles, 'Blender Foundation', 'Blender 3.6', 'blender.exe'),
+      path.join(programFilesX86, 'Blender Foundation', 'Blender', 'blender.exe'),
+    ];
+    return candidates.some(candidate => fs.existsSync(candidate));
+  }
+  const linuxCandidates = ['/usr/bin/blender', '/usr/local/bin/blender', '/snap/bin/blender'];
+  return linuxCandidates.some(candidate => fs.existsSync(candidate));
 };
 
 const run = async (): Promise<void> => {
