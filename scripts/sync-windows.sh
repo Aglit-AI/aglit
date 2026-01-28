@@ -48,16 +48,17 @@ RSYNC_EXCLUDES=(
   --exclude='coverage/'
   --exclude='cdktf.out/'
 
-  # Native macOS builds (not useful on Windows)
-  --exclude='native/camera-capture-helper/.build/'
-  --exclude='native/audio-capture-helper/.build/'
-  --exclude='native/kokoro-tts-helper/.build/'
-  --exclude='native/kokoro-tts-helper/.swiftpm/'
-  --exclude='native/screen-capture-helper/.build/'
+  # Native macOS builds (Swift packages, not useful on Windows)
+  --exclude='packages/desktop-app/native/'
   --exclude='*.xcodeproj/'
   --exclude='*.xcworkspace/'
   --exclude='*.icns'
   --exclude='packages/desktop-app/resources/playwright-browsers/'
+
+  # Large ML model files (macOS-specific MLX format)
+  --exclude='*.safetensors'
+  --exclude='*.gguf'
+  --exclude='.ollama/'
 
   # Environment and secrets
   --exclude='.env.development'
