@@ -27,6 +27,7 @@ const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const TEST_AGENT_ID = 'test-gemini-blender';
+const IS_DARWIN = process.platform === 'darwin';
 const providerFilterEnv =
   process.env.DESKTOP_TEST_PROVIDERS ||
   process.env.GEMINI_DESKTOP_PROVIDERS ||
@@ -43,7 +44,10 @@ if (shouldSkipForProviderFilter) {
     `⏭️ Skipping Gemini Blender test because provider filter excludes gemini (filter=${providerFilterEnv})`
   );
 }
-const describeGemini = shouldSkipForProviderFilter ? describe.skip : describe;
+if (!IS_DARWIN) {
+  console.log('⏭️ Skipping Gemini Blender test because macOS is required');
+}
+const describeGemini = shouldSkipForProviderFilter || !IS_DARWIN ? describe.skip : describe;
 
 const REQUIRED_TOOL_SEQUENCE = [
   'p1_desktop',

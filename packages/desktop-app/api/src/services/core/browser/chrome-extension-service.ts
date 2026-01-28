@@ -153,7 +153,7 @@ export class ChromeExtensionService {
       if (this.extensionAvailable) {
         console.log('✅ [ChromeExtensionService] Extension is available');
       } else {
-        console.log('⚠️ [ChromeExtensionService] Extension ping failed');
+        console.log('⚠️ [ChromeExtensionService] Extension ping failed:', result);
       }
 
       return this.extensionAvailable;
@@ -378,6 +378,7 @@ export class ChromeExtensionService {
 
         if (!fs.existsSync(portFile)) {
           clearTimeout(timer);
+          console.warn('⚠️ [ChromeExtensionService] Native host port file missing:', portFile);
           reject(
             new Error(
               'Native host not running - Chrome extension must be running to use this feature'
@@ -389,6 +390,7 @@ export class ChromeExtensionService {
         const port = parseInt(fs.readFileSync(portFile, 'utf-8').trim(), 10);
         if (isNaN(port) || port < 1024 || port > 65535) {
           clearTimeout(timer);
+          console.warn('⚠️ [ChromeExtensionService] Invalid native host port:', port);
           reject(new Error('Invalid native host port'));
           return;
         }
@@ -420,6 +422,10 @@ export class ChromeExtensionService {
                 const response = JSON.parse(body);
                 resolve(response);
               } catch (error) {
+                console.warn(
+                  '⚠️ [ChromeExtensionService] Invalid JSON response from native host:',
+                  body
+                );
                 reject(new Error(`Invalid JSON response from native host: ${body}`));
               }
             });
@@ -428,12 +434,14 @@ export class ChromeExtensionService {
 
         req.on('error', (error: Error) => {
           clearTimeout(timer);
+          console.warn('⚠️ [ChromeExtensionService] Native host connection failed:', error.message);
           reject(new Error(`Native host connection failed: ${error.message}`));
         });
 
         req.on('timeout', () => {
           req.destroy();
           clearTimeout(timer);
+          console.warn('⚠️ [ChromeExtensionService] Native host request timeout');
           reject(new Error('Native host request timeout'));
         });
 

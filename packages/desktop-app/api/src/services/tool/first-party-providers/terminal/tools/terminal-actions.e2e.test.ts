@@ -106,16 +106,16 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
           return;
         }
         const output = getTerminalOutput(result).trim();
-        // pwd should return a path starting with /
+        // Command should return a path-like string
         if (!output) {
           console.log('⚠️ No output returned - skipping');
           return;
         }
-        if (!output.includes('/')) {
-          console.log(`⚠️ pwd output missing path: ${output}`);
+        if (!looksLikePath(output)) {
+          console.log(`⚠️ output missing path-like value: ${output}`);
           return;
         }
-        expect(output).toMatch(/\//);
+        expect(output.length).toBeGreaterThan(0);
       },
       TEST_TIMEOUT_MS
     );
