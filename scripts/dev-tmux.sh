@@ -137,23 +137,26 @@ tmux split-window -v -t "$SESSION_NAME:0.1"
 # Make all panes equal size
 tmux select-layout -t "$SESSION_NAME" tiled
 
-# Split the mobile pane (0.3) to add Android pane below iOS
-# Layout becomes:
-#   ┌─────────────────┬─────────────────┐
-#   │    DESKTOP      │   PUBLIC API    │
-#   ├─────────────────┼─────────────────┤
-#   │                 │  MOBILE (iOS)   │
-#   │    WEB APP      ├─────────────────┤
-#   │                 │ MOBILE (Android)│
-#   └─────────────────┴─────────────────┘
-tmux split-window -v -t "$SESSION_NAME:0.3"
+# Platform detection for mobile simulator
+# Mac: iOS only, Windows: Android only
+if [[ "$OSTYPE" == "darwin"* ]]; then
+  MOBILE_PLATFORM="ios"
+elif [[ "$OSTYPE" == "msys" || "$OSTYPE" == "win32" ]]; then
+  MOBILE_PLATFORM="android"
+else
+  # Linux: default to Android
+  MOBILE_PLATFORM="android"
+fi
 
 # Enable logging for each pane (pipe-pane writes to file while showing in terminal)
 tmux pipe-pane -t "$SESSION_NAME:0.0" -o "cat >> '$LOG_DIR/dev-desktop.log'"
 tmux pipe-pane -t "$SESSION_NAME:0.1" -o "cat >> '$LOG_DIR/dev-public-api.log'"
 tmux pipe-pane -t "$SESSION_NAME:0.2" -o "cat >> '$LOG_DIR/dev-web.log'"
-tmux pipe-pane -t "$SESSION_NAME:0.3" -o "cat >> '$LOG_DIR/dev-mobile.log'"
-tmux pipe-pane -t "$SESSION_NAME:0.4" -o "cat >> '$LOG_DIR/dev-mobile-android.log'"
+if [[ "$MOBILE_PLATFORM" == "ios" ]]; then
+  tmux pipe-pane -t "$SESSION_NAME:0.3" -o "cat >> '$LOG_DIR/dev-mobile.log'"
+else
+  tmux pipe-pane -t "$SESSION_NAME:0.3" -o "cat >> '$LOG_DIR/dev-mobile-android.log'"
+fi
 
 # Send commands to each pane
 # Pane 0 (top-left): Desktop (Electron + API + UI)
@@ -165,11 +168,14 @@ tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC AP
 # Pane 2 (bottom-left): Web App
 tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && pnpm --filter @aglit-ai/web-app run dev" C-m
 
-# Pane 3 (bottom-right top): Mobile iOS (Metro only, skip iOS build for parallel startup)
-tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (iOS) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --skip-build" C-m
-
-# Pane 4 (bottom-right bottom): Mobile Android (no Metro — shares Metro from iOS pane)
-tmux send-keys -t "$SESSION_NAME:0.4" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Android) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --android --no-metro" C-m
+# Pane 3 (bottom-right): Mobile (platform-specific)
+if [[ "$MOBILE_PLATFORM" == "ios" ]]; then
+  # iOS on Mac: Metro + iOS simulator
+  tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (iOS) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --skip-build" C-m
+else
+  # Android on Windows/Linux: Metro + Android emulator
+  tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Android) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --android" C-m
+fi
 
 # Select pane 0 (desktop) as the active pane
 tmux select-pane -t "$SESSION_NAME:0.0"
@@ -178,8 +184,11 @@ echo "Logs are being written to:"
 echo "  $LOG_DIR/dev-desktop.log"
 echo "  $LOG_DIR/dev-public-api.log"
 echo "  $LOG_DIR/dev-web.log"
-echo "  $LOG_DIR/dev-mobile.log"
-echo "  $LOG_DIR/dev-mobile-android.log"
+if [[ "$MOBILE_PLATFORM" == "ios" ]]; then
+  echo "  $LOG_DIR/dev-mobile.log"
+else
+  echo "  $LOG_DIR/dev-mobile-android.log"
+fi
 echo ""
 echo "Use 'pnpm run dev:logs' to dump logs for LLM analysis"
 echo ""

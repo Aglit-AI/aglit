@@ -291,16 +291,21 @@ function buildApp() {
 }
 
 function packageInstallers({ noSign = false } = {}) {
-  log(`Packaging installers for Mac${noSign ? ' (signing/notarization skipped)' : ''}...`);
+  // Determine target based on platform
+  const platform = process.platform;
+  const targets =
+    platform === 'darwin' ? ['--mac'] : platform === 'win32' ? ['--win'] : ['--linux'];
+  const platformName = platform === 'darwin' ? 'Mac' : platform === 'win32' ? 'Windows' : 'Linux';
+
+  log(
+    `Packaging installers for ${platformName}${noSign ? ' (signing/notarization skipped)' : ''}...`
+  );
 
   // Clean release directory
   const releaseDir = path.join(__dirname, '../../../release');
   if (fs.existsSync(releaseDir)) {
     run(`rm -rf ${releaseDir}`);
   }
-
-  // Package for macOS only (temporarily disabled Windows and Linux)
-  const targets = ['--mac'];
 
   const env = { ...process.env };
   if (noSign) {
