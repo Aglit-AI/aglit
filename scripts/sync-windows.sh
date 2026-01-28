@@ -5,7 +5,8 @@
 # Only syncs source files (excludes node_modules, dist, .git, native Swift builds, etc.).
 #
 # Usage:
-#   pnpm run sync:windows                          # Uses defaults
+#   pnpm run sync:windows                          # Watch only (no initial sync)
+#   pnpm run sync:windows -- --rsync               # Run initial rsync then watch
 #   WINDOWS_HOST=192.168.1.50 pnpm run sync:windows  # Custom IP
 #   WINDOWS_DEST='D:\Projects\aglit-ai' pnpm run sync:windows  # Custom dest
 #
@@ -18,12 +19,21 @@
 
 set -euo pipefail
 
+# Parse command line arguments
+INITIAL_SYNC="${INITIAL_SYNC:-0}"
+for arg in "$@"; do
+  case $arg in
+    --rsync)
+      INITIAL_SYNC=1
+      ;;
+  esac
+done
+
 WINDOWS_HOST="${WINDOWS_HOST:-aglits-virtual-machine.local}"
 WINDOWS_USER="${WINDOWS_USER:-allen}"
 WINDOWS_DEST="${WINDOWS_DEST:-Projects/aglit-ai}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEBOUNCE_SECS="${DEBOUNCE_SECS:-0.5}"
-INITIAL_SYNC="${INITIAL_SYNC:-1}"
 
 # rsync destination — works with OpenSSH on Windows (ships with Windows 10+)
 # The path uses forward slashes which rsync/OpenSSH handle correctly.
