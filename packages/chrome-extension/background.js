@@ -252,6 +252,9 @@ async function handleGetDownloadProgress(message) {
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  // Ensure native host connection on any message (MV3 service workers get suspended)
+  connectToNativeHost();
+
   const handler = (async () => {
     switch (message?.type) {
       case 'attach':
