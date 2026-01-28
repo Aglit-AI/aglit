@@ -18,6 +18,9 @@ import { PathManager } from './path-manager';
  * Returns undefined if using system Python (dev mode).
  */
 export function getBundledPythonHome(): string | undefined {
+  if (PathManager.isDevMode()) {
+    return undefined;
+  }
   const appPath = PathManager.getAppInstallationPath();
   const bundledPythonPath = path.join(appPath, 'python-standalone', 'python');
 

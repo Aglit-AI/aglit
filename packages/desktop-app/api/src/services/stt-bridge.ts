@@ -145,6 +145,9 @@ function getVenvPython(): string {
  * Returns undefined if using system Python (dev mode).
  */
 function getBundledPythonHome(): string | undefined {
+  if (PathManager.isDevMode()) {
+    return undefined;
+  }
   const checkBin = process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python3.11');
 
   const checkExists = (basePath: string): string | undefined => {

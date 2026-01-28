@@ -22,6 +22,7 @@ import {
 
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
+import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { stripPastedTags } from './chat/PastedContentInput';
@@ -301,13 +302,24 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     [loadRecentConversations]
   );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
+  const conversations = useSessionConversationStore(state => state.conversations);
   const streamingSessionEntries = React.useMemo(
     () => Object.entries(activeSessionsMap),
     [activeSessionsMap]
   );
   const visibleStreamingSessionEntries = React.useMemo(
-    () => streamingSessionEntries.filter(([, session]) => session.prewarm !== true),
-    [streamingSessionEntries]
+    () =>
+      streamingSessionEntries.filter(([sessionId, session]) => {
+        if (session.prewarm === true) {
+          return false;
+        }
+        const conversation = conversations[sessionId];
+        const hasUserMessage = Boolean(
+          conversation?.messages?.some(message => message.role === 'user')
+        );
+        return hasUserMessage;
+      }),
+    [streamingSessionEntries, conversations]
   );
 
   const runningSessionEntries = React.useMemo(
