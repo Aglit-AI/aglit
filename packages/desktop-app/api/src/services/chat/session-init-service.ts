@@ -14,6 +14,40 @@ import { PendingUserMessageService } from './pending-user-message-service';
 import { updateSessionPrewarmState } from './chat-history-service';
 import { writeSessionConfigFile } from './session-config-utils';
 
+/**
+ * In-memory cache for prewarmed session configs to reduce disk I/O latency.
+ * Key: sessionId, Value: { config, mtime, path }
+ */
+interface CachedSessionConfig {
+  config: {
+    awaitingUserMessage?: boolean;
+    hiddenUntilUserMessage?: boolean;
+    prewarmClaimedAt?: string | null;
+    updatedAt?: string;
+    createdAt?: string;
+    providerSettings?: { chatProvider?: string; chatModel?: string | null };
+    providerSource?: 'session' | 'agent' | 'system';
+    agentVersion?: number | null;
+  };
+  mtime: number;
+  path: string;
+}
+
+const prewarmSessionCache = new Map<string, CachedSessionConfig>();
+
+/**
+ * Clear the in-memory cache for a specific session or all sessions.
+ * Call this when sessions are created, deleted, or modified to ensure
+ * cache consistency.
+ */
+export function clearPrewarmSessionCache(sessionId?: string): void {
+  if (sessionId) {
+    prewarmSessionCache.delete(sessionId);
+  } else {
+    prewarmSessionCache.clear();
+  }
+}
+
 export interface InitSessionDeps {
   agentManagementService: AgentManagementService;
   storageManager: FileStorageManager;
@@ -128,62 +162,107 @@ export async function initializeAgentSession(
           ensureParent: false,
         });
         const entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
-        let bestCandidate: { id: string; updatedAt: number } | null = null;
 
-        for (const entry of entries) {
-          if (!entry.isDirectory()) {
-            continue;
-          }
-          const configPath = path.join(sessionsRoot, entry.name, 'session-config.json');
-          if (!fsSync.existsSync(configPath)) {
-            continue;
-          }
-          let parsed: any = null;
-          try {
-            const rawConfig = await fs.readFile(configPath, 'utf-8');
-            parsed = JSON.parse(rawConfig) as {
-              awaitingUserMessage?: boolean;
-              hiddenUntilUserMessage?: boolean;
-              prewarmClaimedAt?: string | null;
-              updatedAt?: string;
-              createdAt?: string;
-              providerSettings?: { chatProvider?: string; chatModel?: string | null };
-              providerSource?: 'session' | 'agent' | 'system';
-              agentVersion?: number | null;
-            };
-          } catch {
+        // Step 1: Parallelize config file reads for all session directories
+        const configReadTasks = entries
+          .filter(entry => entry.isDirectory())
+          .map(async entry => {
+            const configPath = path.join(sessionsRoot, entry.name, 'session-config.json');
+            if (!fsSync.existsSync(configPath)) {
+              return null;
+            }
+
+            // Check cache first
+            const cached = prewarmSessionCache.get(entry.name);
+            if (cached) {
+              try {
+                const stats = await fs.stat(cached.path);
+                const currentMtime = stats.mtimeMs;
+                // Use cached config if file hasn't changed
+                if (currentMtime === cached.mtime) {
+                  return { sessionId: entry.name, config: cached.config, mtime: currentMtime };
+                }
+              } catch {
+                // Cache miss or stat failed, fall through to read from disk
+              }
+            }
+
+            // Read from disk and update cache
+            try {
+              const [rawConfig, stats] = await Promise.all([
+                fs.readFile(configPath, 'utf-8'),
+                fs.stat(configPath),
+              ]);
+              const parsed = JSON.parse(rawConfig) as {
+                awaitingUserMessage?: boolean;
+                hiddenUntilUserMessage?: boolean;
+                prewarmClaimedAt?: string | null;
+                updatedAt?: string;
+                createdAt?: string;
+                providerSettings?: { chatProvider?: string; chatModel?: string | null };
+                providerSource?: 'session' | 'agent' | 'system';
+                agentVersion?: number | null;
+              };
+
+              const mtime = stats.mtimeMs;
+              // Update cache
+              prewarmSessionCache.set(entry.name, {
+                config: parsed,
+                mtime,
+                path: configPath,
+              });
+
+              return { sessionId: entry.name, config: parsed, mtime };
+            } catch {
+              return null;
+            }
+          });
+
+        const configResults = await Promise.all(configReadTasks);
+
+        // Step 2: Filter in-memory for eligible prewarmed sessions
+        let bestCandidate: { id: string; updatedAt: number; config: any } | null = null;
+
+        for (const result of configResults) {
+          if (!result) {
             continue;
           }
 
-          if (!parsed?.hiddenUntilUserMessage || parsed?.prewarmClaimedAt) {
+          const { sessionId, config } = result;
+
+          // Session must be hidden until user message and not already claimed
+          if (!config?.hiddenUntilUserMessage || config?.prewarmClaimedAt) {
             continue;
           }
 
           // Session must be FULLY prewarmed: finalized and waiting for user message
           // awaitingUserMessage is set when finalize completes with waitForFollowUp
-          if (!parsed?.awaitingUserMessage) {
+          if (!config?.awaitingUserMessage) {
             continue;
           }
 
-          const hasWaiter = pendingUserMessageService.hasWaiter(entry.name);
+          const hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
+          if (!hasWaiter) {
+            continue;
+          }
 
-          const updatedAt = parsed?.updatedAt ? Date.parse(parsed.updatedAt) : NaN;
-          const createdAt = parsed?.createdAt ? Date.parse(parsed.createdAt) : NaN;
+          const updatedAt = config?.updatedAt ? Date.parse(config.updatedAt) : NaN;
+          const createdAt = config?.createdAt ? Date.parse(config.createdAt) : NaN;
           const timestamp = Number.isFinite(updatedAt)
             ? updatedAt
             : Number.isFinite(createdAt)
               ? createdAt
               : 0;
 
-          if (hasWaiter) {
-            if (!bestCandidate || timestamp > bestCandidate.updatedAt) {
-              bestCandidate = { id: entry.name, updatedAt: timestamp };
-              resolvedConfig = parsed;
-            }
+          if (!bestCandidate || timestamp > bestCandidate.updatedAt) {
+            bestCandidate = { id: sessionId, updatedAt: timestamp, config };
           }
         }
 
-        resolvedId = bestCandidate?.id ?? null;
+        if (bestCandidate) {
+          resolvedId = bestCandidate.id;
+          resolvedConfig = bestCandidate.config;
+        }
 
         return { id: resolvedId, config: resolvedConfig };
       };

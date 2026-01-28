@@ -1212,6 +1212,14 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
   return result;
 }
 
+/**
+ * Set the hiddenUntilUserMessage flag for a session.
+ *
+ * CRITICAL: This operation must be atomic with the broadcast to ensure session
+ * visibility timing is correct. When unhiding a prewarmed session (hidden=false),
+ * the flag is cleared and broadcast happens immediately so the session appears
+ * in the UI at the right moment. This is essential for sub-20ms session init latency.
+ */
 export function setSessionHiddenUntilUserMessage(sessionId: string, hidden: boolean): boolean {
   if (!sessionId) {
     return false;
@@ -1231,6 +1239,8 @@ export function setSessionHiddenUntilUserMessage(sessionId: string, hidden: bool
     changed = true;
   }
 
+  // Atomic broadcast: flag is updated and broadcast happens synchronously
+  // to ensure UI receives the session visibility change immediately
   if (changed) {
     notifyActiveSessionsChanged('session-refresh');
   }
