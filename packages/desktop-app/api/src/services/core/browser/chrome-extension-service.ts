@@ -15,7 +15,10 @@ import { FileStorageManager } from '../file-storage-manager';
 
 const execAsync = promisify(exec);
 
-const EXTENSION_ID_DEV = 'aglit-ai-chrome-extension'; // Will be assigned by Chrome on install
+// Chrome Web Store extension ID
+const EXTENSION_ID_WEBSTORE = 'bbobmchijgohbkajmidhccpdgmdfinno';
+// Dev unpacked extension ID (changes each time it's loaded)
+const EXTENSION_ID_DEV = 'eachkimkigjndnpfnaonddkfhpmahpkf';
 const NATIVE_HOST_NAME = 'com.aglit.ai.chrome_bridge';
 const SECRET_FILE_NAME = '.extension-secret';
 
@@ -470,16 +473,16 @@ export class ChromeExtensionService {
       await execAsync(`chmod +x "${hostScriptPath}"`);
 
       // Create the native messaging host manifest
-      // Note: allowed_origins needs to include the actual extension ID once it's installed
+      // Include both dev and Web Store extension IDs, plus wildcard for flexibility
       const manifest = {
         name: NATIVE_HOST_NAME,
         description: 'Aglit AI Chrome Extension Bridge',
         path: hostScriptPath,
         type: 'stdio',
         allowed_origins: [
-          `chrome-extension://${EXTENSION_ID_DEV}/`,
-          // Chrome will also need the real extension ID pattern
-          'chrome-extension://*/',
+          `chrome-extension://${EXTENSION_ID_WEBSTORE}/`, // Chrome Web Store
+          `chrome-extension://${EXTENSION_ID_DEV}/`, // Dev unpacked
+          'chrome-extension://*/', // Wildcard for other dev builds
         ],
       };
 
