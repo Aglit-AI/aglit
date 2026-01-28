@@ -4,33 +4,34 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Aglit AI</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <div id="app">
-      <h1>Aglit AI</h1>
-      <p class="subheading">Chrome control bridge (dev).</p>
-
-      <div class="status" id="status">Checking status...</div>
-
-      <div class="row">
-        <button id="attach">Attach Debugger</button>
-        <button id="detach">Detach</button>
+      <div class="header">
+        <img src="icons/icon-48x48.png" alt="Aglit AI" class="logo" />
+        <div class="header-text">
+          <h1>Aglit AI</h1>
+          <p class="subtitle">Browser Extension</p>
+        </div>
       </div>
 
-      <label for="code">JavaScript</label>
-      <textarea id="code" rows="6" spellcheck="false">return document.title;</textarea>
-
-      <div class="row">
-        <button id="run">Run JS (scripting)</button>
-        <button id="runDebugger">Run JS (debugger)</button>
+      <div class="status-card">
+        <div class="status-indicator" id="statusIndicator">
+          <div class="status-dot"></div>
+          <span id="statusText">Checking connection...</span>
+        </div>
+        <p class="status-description" id="statusDescription">
+          Connecting to Aglit AI desktop app
+        </p>
       </div>
 
-      <div class="row">
-        <button id="logs">Fetch Network Logs</button>
+      <div class="info-text">
+        This extension allows the Aglit AI desktop app to control Chrome for browser automation and web interactions.
       </div>
-
-      <pre id="output"></pre>
     </div>
 
     <script src="popup.js"></script>

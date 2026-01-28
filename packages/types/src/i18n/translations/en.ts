@@ -248,7 +248,7 @@ export const en = {
         free: {
           name: 'Free Trial',
           price: '$0/month',
-          description: 'Free 1 month trial to test out features',
+          description: 'Free 1 week trial to test out features',
           features: {
             desktopAccess: 'Desktop app access',
           },
