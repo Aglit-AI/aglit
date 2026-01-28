@@ -5667,6 +5667,14 @@ export function useChatDialogController({
         isStreaming: true,
       });
 
+      // Clear awaiting-user-message state immediately so the stop button appears.
+      // Without this, stopAvailable stays false (requires !awaitingUserMessage) until
+      // the backend emits session_resumed, leaving a gap where Send shows instead of Stop.
+      if (awaitingUserMessageRef.current[resolvedSessionId]) {
+        awaitingUserMessageRef.current[resolvedSessionId] = false;
+        updateAwaitingUserMessageState(resolvedSessionId);
+      }
+
       const controller = new AbortController(); // For HTTP request cancellation only
       activeStreamControllerRef.current = controller;
 
@@ -5980,6 +5988,7 @@ export function useChatDialogController({
       resolvedApiAgent,
       markSessionActive,
       endedSessionsMap,
+      updateAwaitingUserMessageState,
     ]
   );
 

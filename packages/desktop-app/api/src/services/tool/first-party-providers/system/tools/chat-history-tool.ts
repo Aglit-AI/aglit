@@ -266,11 +266,15 @@ export class ChatHistoryTool extends BaseTool {
     const includeHidden = args.includeHidden === true;
 
     const shouldHidePrewarm = (conversation: SessionConversation): boolean => {
-      if (!conversation.sessionContext?.hiddenUntilUserMessage) {
+      const hasUserMessage = (conversation.messages ?? []).some(message => message.role === 'user');
+      if (hasUserMessage) {
         return false;
       }
-      const hasUserMessage = (conversation.messages ?? []).some(message => message.role === 'user');
-      return !hasUserMessage;
+      const sessionContext = conversation.sessionContext ?? {};
+      return (
+        sessionContext.hiddenUntilUserMessage === true ||
+        sessionContext.awaitingUserMessage === true
+      );
     };
 
     // Filter function - remove truly empty sessions

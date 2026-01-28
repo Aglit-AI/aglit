@@ -15,6 +15,7 @@
 import type { AgentConfig, CallToolResult } from '@aglit-ai/types';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { PausedToolService, PendingApprovalEntry } from '../agent/paused-tool-service';
+import { getActiveProviderInvocations } from '../chat/chat-orchestrator-service';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
 import type { SystemSettingsService } from '../system-settings-service';
 import { ApprovalsTool } from '../tool/first-party-providers/system/tools/approvals-tool';
@@ -110,6 +111,7 @@ export class VoiceIntentHandler {
   private approvalsTool: ApprovalsTool;
   private wakeWordCache = new Map<string, { words: string[]; updatedAt: number }>();
   private static readonly WAKE_WORD_CACHE_TTL_MS = 5 * 60 * 1000;
+  private static readonly BUSY_PROVIDER = 'gemini';
 
   constructor(
     private agentManagementService: AgentManagementService,
@@ -122,6 +124,15 @@ export class VoiceIntentHandler {
       toolApprovalService,
       systemSettingsService
     );
+  }
+
+  private isProviderBusy(provider: string): boolean {
+    const target = provider.toLowerCase();
+    return getActiveProviderInvocations(true).some(entry => {
+      const entryProvider = typeof entry.provider === 'string' ? entry.provider.toLowerCase() : '';
+      const status = entry.status ?? 'active';
+      return entryProvider === target && status !== 'ended';
+    });
   }
 
   /**
@@ -299,6 +310,21 @@ export class VoiceIntentHandler {
         return this.executeIntent(result, chatSessionId, agentId);
       }
       return result;
+    }
+
+    if (this.isProviderBusy(VoiceIntentHandler.BUSY_PROVIDER)) {
+      console.log(
+        `🎤 [VoiceIntentHandler] Skipping LLM intent classification (${VoiceIntentHandler.BUSY_PROVIDER} busy)`
+      );
+      const shouldIgnore = hasPending && !wakeWordDetected;
+      return {
+        intent: shouldIgnore ? 'ignore' : 'message',
+        confidence: 'low',
+        handled: shouldIgnore,
+        transcription,
+        wakeWordDetected,
+        strippedTranscription: strippedText,
+      };
     }
 
     // Use LLM to classify intent with timeout

@@ -1,15 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Aglit AI",
+  "name": "Aglit AI (Dev)",
   "version": "0.1.0",
-  "description": "Aglit AI browser control bridge.",
-  "permissions": [
-    "tabs",
-    "activeTab",
-    "scripting",
-    "storage",
-    "debugger"
-  ],
+  "description": "Aglit AI browser control bridge - DEVELOPMENT VERSION",
+  "permissions": ["tabs", "activeTab", "scripting", "storage", "debugger", "nativeMessaging"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js",

@@ -92,6 +92,23 @@ export const ToolItem: React.FC<ToolItemProps> = ({
       : stripNamespaceMarkers(rawSpeakText)
     : null;
   const isAvatarSpeak = Boolean(speakText && speakText.trim().length > 0);
+  const respondToUserText =
+    normalizedId === 'p1_system' && action === 'respond_to_user'
+      ? (() => {
+          const fromArgs =
+            typeof rawArgs?.finalMessage === 'string' ? rawArgs.finalMessage.trim() : '';
+          if (fromArgs) {
+            return fromArgs;
+          }
+          const rawResult = execution.result as Record<string, unknown> | undefined;
+          const fromResult =
+            rawResult && typeof rawResult.finalMessage === 'string'
+              ? rawResult.finalMessage.trim()
+              : '';
+          return fromResult || null;
+        })()
+      : null;
+  const isSystemRespondToUser = Boolean(respondToUserText);
   const rawToolName =
     isAvatarSpeak && speakText
       ? `"${speakText.trim()}"`
@@ -113,8 +130,12 @@ export const ToolItem: React.FC<ToolItemProps> = ({
     : ((fullToolData && typeof fullToolData === 'object'
         ? (fullToolData as any).response
         : undefined) ?? execution.result);
-  const previewText = isAvatarSpeak ? speakText : getToolResultText(rawResultData);
-  const toolContentItems = isAvatarSpeak ? [] : getToolResultContentItems(rawResultData);
+  const effectiveResultData =
+    isSystemRespondToUser && respondToUserText
+      ? { content: [{ type: 'text', text: respondToUserText }] }
+      : rawResultData;
+  const previewText = isAvatarSpeak ? speakText : getToolResultText(effectiveResultData);
+  const toolContentItems = isAvatarSpeak ? [] : getToolResultContentItems(effectiveResultData);
   const previewContentItems =
     !isToolExpanded && toolContentItems.length > 0
       ? (() => {
@@ -136,13 +157,16 @@ export const ToolItem: React.FC<ToolItemProps> = ({
   const expandedPlainText = getToolExpandedPlainText(
     toolContentItems,
     resultPreview,
-    rawResultData
+    effectiveResultData
   );
   const rawExpandedPayload =
     (fullToolData && typeof fullToolData === 'object' ? fullToolData : undefined) ??
     rawResultData ??
     execution.result;
   const rawExpandedText = (() => {
+    if (isSystemRespondToUser && respondToUserText) {
+      return respondToUserText;
+    }
     if (rawExpandedPayload === null || rawExpandedPayload === undefined) return null;
     if (typeof rawExpandedPayload === 'string') return rawExpandedPayload;
     try {
@@ -197,6 +221,11 @@ export const ToolItem: React.FC<ToolItemProps> = ({
 
   const isRejected = execution.approvalStatus === 'rejected';
   const rejectionMessage = (() => {
+    // Prefer x_aglit_ai_rejection_reason as the canonical field
+    const explicitReason = (execution as any).metadata?.x_aglit_ai_rejection_reason;
+    if (typeof explicitReason === 'string' && explicitReason.trim().length > 0) {
+      return explicitReason;
+    }
     const result = execution.result as Record<string, unknown> | undefined;
     if (result && typeof result === 'object') {
       const errorValue = 'error' in result ? result.error : undefined;
@@ -409,6 +438,13 @@ export const ToolItem: React.FC<ToolItemProps> = ({
       {isAvatarSpeak && speakText && !inDialog ? (
         <div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2">
           <p className="whitespace-pre-wrap text-sm text-slate-200 leading-relaxed">{speakText}</p>
+        </div>
+      ) : null}
+      {isSystemRespondToUser && respondToUserText && !inDialog ? (
+        <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2">
+          <p className="whitespace-pre-wrap text-sm text-slate-100 leading-relaxed">
+            {respondToUserText}
+          </p>
         </div>
       ) : null}
 

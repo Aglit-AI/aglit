@@ -210,17 +210,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const filteredApps: OpenAppInfo[] = [];
       for (const win of windows) {
         const appId = win.appId;
-        if (!appId) continue;
+        const appIdentifier = appId || win.ownerName;
+        if (!appIdentifier) continue;
 
-        // Check if this app is allowed
-        const normalizedAppId = appId.toLowerCase();
+        // Check if this app is allowed (apps without bundle IDs pass through with wildcard)
+        const normalizedAppId = (appId || '').toLowerCase();
         const isAllowed =
-          hasWildcard || allowedAppIds.some(allowed => allowed.toLowerCase() === normalizedAppId);
+          hasWildcard ||
+          (appId && allowedAppIds.some(allowed => allowed.toLowerCase() === normalizedAppId));
 
         if (isAllowed) {
           filteredApps.push({
-            appId,
-            appName: win.ownerName || appId,
+            appId: appIdentifier,
+            appName: win.ownerName || appIdentifier,
             windowId: win.id,
             windowTitle: win.title,
             zOrderIndex: win.zOrderIndex,

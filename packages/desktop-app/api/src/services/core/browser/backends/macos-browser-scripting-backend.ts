@@ -1,16 +1,25 @@
 /**
- * MacOSBrowserScriptingBackend
+ * BrowserScriptingBackend (macOS Implementation)
  *
- * Implements IBrowserScriptingBackend using AppleScript to control
- * Chrome, Safari, Firefox, and Edge on macOS.
+ * Implements IBrowserScriptingBackend using Chrome Extension (preferred) or
+ * AppleScript fallback to control Chrome, Safari, Firefox, and Edge.
+ *
+ * Execution order:
+ * 1. Chrome extension (if available and browserType is Chrome) - Cross-platform
+ * 2. AppleScript (fallback for macOS only)
+ *
+ * On Windows: Extension only, no fallback
+ * On macOS: Extension → AppleScript fallback
  *
  * Extracted from DesktopAutomationBrowserProvider to allow platform-specific
- * browser scripting backends (macOS AppleScript, Windows CDP, etc.).
+ * browser scripting backends.
  */
 
 import { exec } from 'child_process';
 import { promisify } from 'util';
+import { container } from 'tsyringe';
 import type { IBrowserScriptingBackend, SupportedBrowserType } from '../browser-scripting-backend';
+import { ChromeExtensionService } from '../chrome-extension-service';
 
 const execAsync = promisify(exec);
 
@@ -395,11 +404,23 @@ const BROWSER_BUNDLE_IDS: Record<SupportedBrowserType, string> = {
 // Re-export for use by the provider
 export { BROWSER_COMMANDS, BROWSER_APP_NAMES, BROWSER_BUNDLE_IDS };
 export type { BrowserAppleScriptCommands };
+// Also export the old name for backwards compatibility
+export { BrowserScriptingBackend as MacOSBrowserScriptingBackend };
 
 // ─── macOS AppleScript Backend Implementation ───────────────────────────────
 
-export class MacOSBrowserScriptingBackend implements IBrowserScriptingBackend {
+export class BrowserScriptingBackend implements IBrowserScriptingBackend {
   readonly platform: NodeJS.Platform = 'darwin';
+  private chromeExtensionService: ChromeExtensionService | null = null;
+
+  constructor() {
+    // Lazy-load ChromeExtensionService to avoid circular dependencies
+    try {
+      this.chromeExtensionService = container.resolve(ChromeExtensionService);
+    } catch (error) {
+      console.warn('⚠️ [BrowserScriptingBackend] ChromeExtensionService not available:', error);
+    }
+  }
 
   async isAvailable(): Promise<boolean> {
     return process.platform === 'darwin';
@@ -446,9 +467,40 @@ export class MacOSBrowserScriptingBackend implements IBrowserScriptingBackend {
     code: string,
     windowId?: number | string
   ): Promise<string> {
-    const commands = BROWSER_COMMANDS[browserType];
-    const numId = typeof windowId === 'string' ? parseInt(windowId, 10) : windowId;
-    return await this.runAppleScript(commands.executeJs(code, numId));
+    // Try Chrome extension first if this is Chrome (cross-platform)
+    if (browserType === 'chrome' && this.chromeExtensionService) {
+      try {
+        const extensionResult = await this.chromeExtensionService.executeJavaScript(code);
+        if (extensionResult.success) {
+          console.log('✅ [BrowserScriptingBackend] JavaScript executed via Chrome extension');
+          // Return result as JSON string to match AppleScript behavior
+          return typeof extensionResult.result === 'string'
+            ? extensionResult.result
+            : JSON.stringify(extensionResult.result);
+        } else {
+          console.log(
+            `⚠️ [BrowserScriptingBackend] Chrome extension execution failed: ${extensionResult.error}`
+          );
+        }
+      } catch (error) {
+        console.log(
+          `⚠️ [BrowserScriptingBackend] Chrome extension error: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+
+    // Fallback to AppleScript (macOS only)
+    if (process.platform === 'darwin') {
+      console.log(`🍎 [BrowserScriptingBackend] Using AppleScript fallback for ${browserType}`);
+      const commands = BROWSER_COMMANDS[browserType];
+      const numId = typeof windowId === 'string' ? parseInt(windowId, 10) : windowId;
+      return await this.runAppleScript(commands.executeJs(code, numId));
+    }
+
+    // No fallback on non-macOS platforms
+    throw new Error(
+      `Chrome extension not available and no fallback exists for ${process.platform}`
+    );
   }
 
   async activate(browserType: SupportedBrowserType): Promise<void> {

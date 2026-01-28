@@ -12,6 +12,7 @@
 
 import { exec, execSync, spawn } from 'child_process';
 import * as http from 'http';
+import * as path from 'path';
 import { promisify } from 'util';
 import type { IBrowserScriptingBackend, SupportedBrowserType } from '../browser-scripting-backend';
 
@@ -173,8 +174,9 @@ export class WindowsCDPBrowserScriptingBackend implements IBrowserScriptingBacke
 
   async isAvailable(): Promise<boolean> {
     if (process.platform !== 'win32') return false;
-    // Check if at least one supported browser has a debug port responding
-    for (const browser of ['chrome', 'edge'] as SupportedBrowserType[]) {
+    // Prefer Edge — it allows CDP with the default profile.
+    // Chrome 120+ blocks --remote-debugging-port with the default data directory.
+    for (const browser of ['edge', 'chrome'] as SupportedBrowserType[]) {
       try {
         await this.ensureCDPAvailable(browser);
         return true;
@@ -407,7 +409,18 @@ export class WindowsCDPBrowserScriptingBackend implements IBrowserScriptingBacke
     console.log(
       `🌐 [WindowsCDP] Launching ${this.getBrowserAppName(browserType)} with CDP on port ${port}`
     );
-    spawn(exePath, [`--remote-debugging-port=${port}`], {
+    const launchArgs = [`--remote-debugging-port=${port}`];
+
+    // Chrome 120+ requires a non-default user-data-dir for remote debugging.
+    // Edge does not have this restriction. For Chrome, use a dedicated CDP directory.
+    if (browserType === 'chrome') {
+      const localAppData =
+        process.env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local');
+      const cdpDataDir = path.join(localAppData, 'Google', 'Chrome', 'CDP Data');
+      launchArgs.push(`--user-data-dir=${cdpDataDir}`);
+    }
+
+    spawn(exePath, launchArgs, {
       detached: true,
       stdio: 'ignore',
       shell: false,

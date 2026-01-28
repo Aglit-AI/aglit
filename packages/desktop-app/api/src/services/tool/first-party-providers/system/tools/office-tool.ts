@@ -108,6 +108,12 @@ export class OfficeTool extends BaseTool {
       return this.createErrorResult(`Unsupported app: ${app}`);
     }
 
+    if (process.platform !== 'darwin') {
+      return this.createErrorResult(
+        `App tools (${app}) are only available on macOS. Calendar, Reminders, Notes, Mail, Contacts, and Photos require Apple APIs.`
+      );
+    }
+
     const provider = container.resolve(AppleProvider);
     const forwardedArgs = { action, ...nestedArgs, ...rest };
     return provider.callTool(toolId, forwardedArgs, context);

@@ -298,11 +298,12 @@ export class DesktopWindowTool extends BaseDesktopTool {
       }
 
       const nonAglitWindows = windows
-        .filter(win => win.appId && !isAglitWindow(win))
+        .filter(win => (win.appId || win.ownerName) && !isAglitWindow(win))
         .sort((a, b) => (a.zOrderIndex ?? 999) - (b.zOrderIndex ?? 999));
       const frontmost = nonAglitWindows[0] ?? null;
 
-      if (!frontmost?.appId) {
+      const appIdentifier = frontmost?.appId || frontmost?.ownerName;
+      if (!appIdentifier) {
         return null;
       }
 
@@ -313,7 +314,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
             ? frontmost.numericId
             : undefined;
 
-      return { appId: frontmost.appId, windowId };
+      return { appId: appIdentifier, windowId };
     } catch (error) {
       console.warn('⚠️ [DesktopWindow] Failed to resolve frontmost app:', error);
       return null;

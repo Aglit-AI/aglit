@@ -1649,6 +1649,15 @@ export class SystemToolsProvider {
             queuedAt: queuedAt ?? undefined,
             timestamp: new Date().toISOString(),
           });
+          // Signal the frontend that the session is active again — without this,
+          // the UI shows "inactive" between session_finalized and the next
+          // message_start / text_delta from the provider.
+          emitEventToSession(context.sessionId, {
+            type: 'session_resumed',
+            reason: 'follow_up',
+            sessionId: context.sessionId,
+            timestamp: new Date().toISOString(),
+          });
 
           const openAppsPromise =
             targetAgentId !== 'unknown'
@@ -1687,17 +1696,21 @@ export class SystemToolsProvider {
             `✅ [SystemTools] Follow-up message received for session ${context.sessionId}: "${nextMessage.substring(0, 50)}..."`
           );
 
-          // Return with next message so agent can continue
+          // Return with next message so agent can continue.
+          // Prepend speak-first instruction if the message doesn't already carry one
+          // (prewarm delivery path adds [INSTRUCTIONS] prefix; voice barge-in doesn't).
+          const speakFirstPrefix =
+            '[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I\'ll help with that."). If the task is multi-step, then call p1_todo with action: "add_todos" to create a plan. Then proceed with the work.\n\n';
+          const prefixedNextMessage = nextMessage.startsWith('[INSTRUCTIONS]')
+            ? nextMessage
+            : `${speakFirstPrefix}[USER MESSAGE] ${nextMessage}`;
           const followUpPayload: Record<string, any> = {
             action: responseAction,
             success: true,
             sessionContinues: true,
-            nextUserMessage: nextMessage,
+            nextUserMessage: prefixedNextMessage,
             recommendedCustomTools: recommendedTools.length > 0 ? recommendedTools : undefined,
             openApps: openApps.length > 0 ? openApps : undefined,
-            // Always remind agent to speak first before taking other actions
-            speakFirstHint:
-              'IMPORTANT: Your FIRST action must be p1_avatar with action "speak" to acknowledge the user\'s request before doing anything else. Example: {"action": "speak", "text": "Sure, I\'ll help with that."}',
           };
           return {
             content: [

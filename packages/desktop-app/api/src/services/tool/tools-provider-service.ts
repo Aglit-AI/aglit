@@ -297,8 +297,9 @@ export class ToolsProviderService {
         if (pendingMessages.length > 0) {
           const pendingMessageText = pendingMessages.join('\n\n');
           const pendingMessageNotice = [
-            'User follow-up received while the tool was running:',
-            pendingMessageText,
+            '[INSTRUCTIONS] User follow-up received while the tool was running. Your FIRST action must be p1_avatar with action: "speak" to briefly acknowledge their message before continuing.',
+            '',
+            '[USER MESSAGE] ' + pendingMessageText,
           ].join('\n');
           const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
           finalResult = {

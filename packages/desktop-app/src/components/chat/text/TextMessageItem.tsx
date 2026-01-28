@@ -12,7 +12,7 @@ import { Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { stripPastedTags } from '../PastedContentInput';
-import { resolveToolExecutionKey } from '../toolIdentifiers';
+import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import {
   doesExecutionMatchPendingApproval,
   resolveToolAppIcon,
@@ -356,6 +356,29 @@ export const MessageItem = memo(function MessageItem({
     return tools.filter((tool, toolIdx) => {
       if (!tool) {
         return false;
+      }
+      const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+      const toolArgs = tool.arguments as Record<string, unknown> | undefined;
+      const toolAction =
+        typeof toolArgs?.action === 'string'
+          ? toolArgs.action
+          : typeof (tool.metadata as Record<string, unknown> | undefined)?.action === 'string'
+            ? ((tool.metadata as Record<string, unknown>)?.action as string)
+            : '';
+      if (normalizedToolId === 'p1_system' && toolAction === 'respond_to_user') {
+        const finalMessage =
+          typeof toolArgs?.finalMessage === 'string'
+            ? toolArgs.finalMessage.trim()
+            : typeof (tool.result as Record<string, unknown> | undefined)?.finalMessage === 'string'
+              ? ((tool.result as Record<string, unknown>)?.finalMessage as string).trim()
+              : '';
+        if (
+          finalMessage &&
+          typeof message.content === 'string' &&
+          message.content.trim() === finalMessage
+        ) {
+          return false;
+        }
       }
       const key = resolveToolExecutionKey(
         tool,

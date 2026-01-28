@@ -2498,9 +2498,22 @@ class VoiceWebSocketService {
         }
       }
 
+      // Apply STT corrections for common mishearings
+      const { sttCorrectionsService } = await import('./stt-corrections-service');
+      const correctionResult = await sttCorrectionsService.applyCorrections(
+        normalizedTranscription,
+        agentId || 'root-agent'
+      );
+      if (correctionResult.corrected) {
+        voiceLog(
+          `🔧 [VoiceWS] Applied STT corrections: "${normalizedTranscription}" -> "${correctionResult.text}"`,
+          correctionResult.corrections
+        );
+      }
+
       // The main LLM handles transcription interpretation with full context.
       // We use the unified voice intent handler for approvals, interrupts, and other commands.
-      const effectiveTranscription = normalizedTranscription;
+      const effectiveTranscription = correctionResult.text;
 
       // Check if this transcription came from an interrupt
       const wasFromInterrupt = session.isFromInterrupt;

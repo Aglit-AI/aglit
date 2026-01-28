@@ -552,11 +552,17 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const [dialogText, setDialogText] = useState<string | null>(initialDialogContent ?? null);
   // Store last non-null message to show when dialogText is cleared
   const lastMessageRef = useRef<string | null>(initialDialogContent ?? null);
+  // Timer for delayed dialogText clearing (handles TTS gaps between sentences)
+  const clearDialogTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Helper to update dialog text
+  // Helper to update dialog text — cancels any pending delayed clear
   // Note: Dialog content persistence has been removed as part of prop reduction
   const updateDialogText = useCallback((text: string) => {
     console.log('[VoiceChat] updateDialogText called:', text?.slice(0, 50));
+    if (clearDialogTimerRef.current) {
+      clearTimeout(clearDialogTimerRef.current);
+      clearDialogTimerRef.current = null;
+    }
     setDialogText(text);
     if (text) {
       lastMessageRef.current = text;
@@ -581,6 +587,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // This allows backend to emit text via speak_text event before TTS completes
   useEffect(() => {
     if (speakingText) {
+      // Cancel any pending delayed clear — new speech arrived
+      if (clearDialogTimerRef.current) {
+        clearTimeout(clearDialogTimerRef.current);
+        clearDialogTimerRef.current = null;
+      }
       setDialogText(speakingText);
       lastMessageRef.current = speakingText;
     }
@@ -774,16 +785,22 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     scheduleAnimationDeduped,
   ]);
 
-  // Clear isPlayingIntro and dialogText when TTS playback actually finishes
-  // This is separate from the speech queue processor because onPlayTTS returns
-  // after queuing audio, not after playback completes
+  // Clear isPlayingIntro and dialogText when TTS playback actually finishes.
+  // Uses a delayed clear (2s) to handle gaps between TTS sentences — isTTSPlaying
+  // can briefly go false between chunks, and an immediate clear would flash away
+  // the spoken text mid-sentence. The timer is cancelled if TTS resumes.
   const wasTTSPlayingRef = useRef(false);
   useEffect(() => {
     if (effectiveIsTTSPlaying) {
       wasTTSPlayingRef.current = true;
+      // TTS resumed — cancel any pending clear
+      if (clearDialogTimerRef.current) {
+        clearTimeout(clearDialogTimerRef.current);
+        clearDialogTimerRef.current = null;
+      }
     } else if (wasTTSPlayingRef.current) {
-      // TTS just finished playing
-      console.log('[VoiceChat] TTS finished, clearing dialog', {
+      // TTS just stopped (may be a gap or truly finished)
+      console.log('[VoiceChat] TTS stopped, scheduling delayed clear', {
         isPlayingIntro,
         queueLength: speechQueue.length,
       });
@@ -791,14 +808,26 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         setIsPlayingIntro(false);
       }
       wasTTSPlayingRef.current = false;
-      // Clear dialogText when speech finishes AND queue is empty
-      // lastMessageRef preserves the text for display when dialogText is null
-      if (speechQueue.length === 0) {
-        console.log('[VoiceChat] Clearing dialogText (queue empty)');
-        setDialogText(null);
+      // Delay clearing dialogText to handle gaps between TTS sentences.
+      // If TTS resumes within 2s the timer is cancelled above.
+      if (speechQueue.length === 0 && !clearDialogTimerRef.current) {
+        clearDialogTimerRef.current = setTimeout(() => {
+          clearDialogTimerRef.current = null;
+          console.log('[VoiceChat] Clearing dialogText (delayed, queue empty)');
+          setDialogText(null);
+        }, 2000);
       }
     }
   }, [effectiveIsTTSPlaying, isPlayingIntro, speechQueue.length]);
+
+  // Cleanup timer on unmount
+  useEffect(() => {
+    return () => {
+      if (clearDialogTimerRef.current) {
+        clearTimeout(clearDialogTimerRef.current);
+      }
+    };
+  }, []);
 
   // Restore persisted scene state when opening a saved session
   const hasRestoredSceneRef = useRef<string | null>(null);
@@ -931,6 +960,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
     // If status changed from 'pending' to something else (approved/rejected/null)
     if (prevStatus === 'pending' && currentStatus !== 'pending') {
+      if (clearDialogTimerRef.current) {
+        clearTimeout(clearDialogTimerRef.current);
+        clearDialogTimerRef.current = null;
+      }
       setDialogText(null);
       setSpeechQueue([]);
       prevApprovalStatusRef.current = currentStatus;
@@ -950,15 +983,16 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const { rawDialogText, isItalicDialogText } = (() => {
     // 1. Active speech — always normal
     if (speakingText) return { rawDialogText: speakingText, isItalicDialogText: false };
-    // 2. Approval prompt — normal (active UI prompt)
-    if (pendingToolReasonText)
-      return { rawDialogText: pendingToolReasonText, isItalicDialogText: false };
-    // 3. Spoken content — always beats thinking text.
-    //    dialogText = speech queue text (set during TTS, cleared when done).
+    // 2. Spoken content — beats approval prompts and thinking text.
+    //    dialogText = speech queue text (set during TTS, cleared 2s after TTS stops).
     //    voiceAssistantResponse = last spoken text from backend (persists until user speaks).
+    //    These sit above approval text so the spoken message stays visible while TTS plays.
     if (dialogText) return { rawDialogText: dialogText, isItalicDialogText: false };
     if (voiceAssistantResponse)
       return { rawDialogText: voiceAssistantResponse, isItalicDialogText: false };
+    // 3. Approval prompt — normal (active UI prompt, shown after spoken text clears)
+    if (pendingToolReasonText)
+      return { rawDialogText: pendingToolReasonText, isItalicDialogText: false };
     // 4. Thinking text — italic (unspoken tool reasons / reasoning)
     if (currentToolReason) return { rawDialogText: currentToolReason, isItalicDialogText: true };
     if (storeReasoningText)
@@ -1759,7 +1793,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
       {/* Bottom UI panel - absolute positioned at bottom */}
       {(showFollowUpList || shouldRenderDialog || showApprovalActions) && (
-        <div className="absolute bottom-0 left-0 right-0 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
+        <div className="absolute bottom-0 left-0 right-0 z-30 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
           {/* Game-style choices panel - right side, above dialog */}
           {showFollowUpList && (
             <div className="mx-2 mb-2 flex justify-end">

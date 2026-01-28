@@ -156,7 +156,9 @@ export const formatFrontmostWindowSummary = (
     return null;
   }
 
-  const candidates = windows.filter(win => win.appId && !shouldExcludeFromFrontmost(win));
+  const candidates = windows.filter(
+    win => (win.appId || win.ownerName) && !shouldExcludeFromFrontmost(win)
+  );
   if (candidates.length === 0) {
     return null;
   }

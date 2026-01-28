@@ -68,8 +68,13 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     {
       key: 'apple',
       matchPaths: ['app/apple'],
-      loader: async () =>
-        (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider,
+      // Apple tools (Calendar, Reminders, Notes, etc.) are macOS-only; skip on other platforms
+      // to avoid loading osascript/JXA dependencies that don't exist on Windows/Linux.
+      loader:
+        process.platform === 'darwin'
+          ? async () =>
+              (await import('./first-party-providers/app/apple/apple-provider')).AppleProvider
+          : async () => null as any,
     },
     {
       key: 'desktop',

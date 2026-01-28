@@ -725,7 +725,11 @@ class SSESubscriptionManager {
       this.clearLocalStoppedSession(sessionId);
       if (session) {
         session.status = 'active';
-        session.messageStreamActive = false;
+        // Mark stream as active so isActive() returns true immediately.
+        // The session is resuming (e.g., follow-up received) and the provider
+        // is about to start processing. Without this, there's a visible gap
+        // where the UI shows the session as inactive.
+        session.messageStreamActive = true;
       }
       if (!hasSessionSubscription && session?.agentId) {
         void sessionEventsManager.subscribeToSession(sessionId, session.agentId);

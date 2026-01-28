@@ -231,3 +231,85 @@ chrome.debugger.onDetach.addListener(source => {
     state.attachedTabId = null;
   }
 });
+
+// ─── Native Messaging Support ────────────────────────────────────────────────
+// Listen for messages from the desktop app via native messaging
+
+let nativePort = null;
+
+function connectToNativeHost() {
+  if (nativePort) {
+    return;
+  }
+
+  try {
+    nativePort = chrome.runtime.connectNative('com.aglit.ai.chrome_bridge');
+
+    nativePort.onMessage.addListener(async message => {
+      try {
+        const response = await handleNativeMessage(message);
+        nativePort.postMessage(response);
+      } catch (error) {
+        nativePort.postMessage({ ok: false, error: error.message });
+      }
+    });
+
+    nativePort.onDisconnect.addListener(() => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        console.warn('[Aglit] Native host disconnected:', err.message);
+      }
+      nativePort = null;
+    });
+
+    console.log('[Aglit] Connected to native messaging host');
+  } catch (error) {
+    console.warn('[Aglit] Failed to connect to native host:', error.message);
+    nativePort = null;
+  }
+}
+
+async function handleNativeMessage(message) {
+  switch (message?.type) {
+    case 'ping':
+      return { ok: true, message: 'pong' };
+
+    case 'executeScript': {
+      const tab = await getActiveTab();
+      if (!tab || !tab.id) {
+        return { ok: false, error: 'No active tab found.' };
+      }
+      const results = await executeScriptInTab(tab.id, message.code);
+      const first = Array.isArray(results) ? results[0] : null;
+      return { ok: true, tabId: tab.id, result: first ? first.result : null };
+    }
+
+    case 'evalRuntime': {
+      const tab = await getActiveTab();
+      if (!tab || !tab.id) {
+        return { ok: false, error: 'No active tab found.' };
+      }
+      await ensureDebugger(tab.id);
+      const result = await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+        expression: message.expression || '',
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      return { ok: true, tabId: tab.id, result };
+    }
+
+    case 'getPageInfo': {
+      const tab = await getActiveTab();
+      if (!tab) {
+        return { ok: false, error: 'No active tab found.' };
+      }
+      return { ok: true, title: tab.title, url: tab.url };
+    }
+
+    default:
+      return { ok: false, error: 'Unknown native message type.' };
+  }
+}
+
+// Auto-connect on startup
+connectToNativeHost();

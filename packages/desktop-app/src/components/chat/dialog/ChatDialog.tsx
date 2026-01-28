@@ -447,6 +447,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialActiveStreamId = null,
   } = props;
   const isPublicLayout = layout === 'public';
+  const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
 
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
@@ -1342,7 +1343,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             setSkipIntroFromPrewarm(true);
           }
           // Show prewarmed greeting text in voice dialog if available
-          if (greetingText) {
+          if (greetingText && !hidePrewarmGreeting) {
             setVoiceAssistantResponse(greetingText);
           }
           // Clear any stale approval UI while waiting for user input
@@ -1998,8 +1999,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () =>
       buildTimelineItems(sessionForReasoningItems, {
         includeHiddenMessages: showHiddenMessages,
+        hidePrewarmGreeting,
       }),
-    [sessionForReasoningItems, showHiddenMessages]
+    [sessionForReasoningItems, showHiddenMessages, hidePrewarmGreeting]
   );
 
   const collapsedReasoningItems = useMemo(
@@ -3900,6 +3902,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       showExampleChipsInEmptyState={exampleChipsVisible}
                       exampleCarouselVariant={exampleCarouselVariant}
                       isDialogOpen={isOpen}
+                      hidePrewarmGreeting={hidePrewarmGreeting}
                       onOpenApprovalDialog={
                         pendingToolApproval && dismissedApprovalId === pendingToolApproval.id
                           ? () => setDismissedApprovalId(null)
@@ -3942,6 +3945,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   showExampleChipsInEmptyState={exampleChipsVisible}
                   exampleCarouselVariant={exampleCarouselVariant}
                   isDialogOpen={isOpen}
+                  hidePrewarmGreeting={hidePrewarmGreeting}
                   onOpenApprovalDialog={
                     pendingToolApproval && dismissedApprovalId === pendingToolApproval.id
                       ? () => setDismissedApprovalId(null)

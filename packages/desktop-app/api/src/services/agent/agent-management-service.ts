@@ -5526,6 +5526,7 @@ export class AgentManagementService {
           approvalStatus: 'rejected',
           reason: rejectionReason,
           errorMessage: rejectionReason,
+          x_aglit_ai_rejection_reason: rejectionReason,
           ...(rejection.displayName
             ? {
                 displayName: rejection.displayName,
@@ -5552,6 +5553,7 @@ export class AgentManagementService {
             source: 'tool_rejection_reason',
             toolExecutionId: rejection.toolExecutionId,
             toolName,
+            x_aglit_ai_rejection_reason: rejection.reason.trim(),
             ...hiddenFlags,
           },
           ...hiddenFlags,

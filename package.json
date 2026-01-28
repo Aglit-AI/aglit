@@ -67,7 +67,8 @@
     "knip:fix:all": "knip --fix --allow-remove-files",
     "knip:files": "knip --include files",
     "knip:deps": "knip --include dependencies",
-    "knip:exports": "knip --include exports,types"
+    "knip:exports": "knip --include exports,types",
+    "sync:windows": "bash scripts/sync-windows.sh"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.8.1",

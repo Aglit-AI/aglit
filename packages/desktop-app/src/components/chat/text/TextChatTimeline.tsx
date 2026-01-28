@@ -129,6 +129,8 @@ const parseToolTimestampFromFileName = (fileName: string | null | undefined): nu
   return Number.isFinite(ms) ? ms : null;
 };
 
+const MAX_TOOL_START_SKEW_MS = 2 * 60 * 1000;
+
 const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): number => {
   if (!tool) {
     return 0;
@@ -155,13 +157,19 @@ const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): nu
       : typeof fileNameMs === 'number'
         ? fileNameMs
         : null;
-  if (typeof startMs === 'number' && typeof completedMs === 'number') {
-    return Math.min(startMs, completedMs);
+  if (typeof completedMs === 'number') {
+    if (typeof startMs === 'number') {
+      const skew = Math.abs(completedMs - startMs);
+      if (skew <= MAX_TOOL_START_SKEW_MS) {
+        return Math.min(startMs, completedMs);
+      }
+    }
+    return completedMs;
   }
   if (typeof startMs === 'number') {
     return startMs;
   }
-  return typeof completedMs === 'number' ? completedMs : 0;
+  return 0;
 };
 
 // ==================== Timeline Building ====================
@@ -172,12 +180,13 @@ const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): nu
  */
 export function buildTimelineItems(
   session: SessionConversation | null,
-  options?: { includeHiddenMessages?: boolean }
+  options?: { includeHiddenMessages?: boolean; hidePrewarmGreeting?: boolean }
 ): TextChatTimelineItem[] {
   if (!session) return [];
 
   const items: TextChatTimelineItem[] = [];
   const includeHiddenMessages = options?.includeHiddenMessages === true;
+  const hidePrewarmGreeting = options?.hidePrewarmGreeting === true;
   const sourceMessages = includeHiddenMessages
     ? (session.messages ?? [])
     : (session.messages ?? []).filter(message => message.hidden !== true);
@@ -188,6 +197,31 @@ export function buildTimelineItems(
     !hasVisibleUserMessage;
   const resolveToolTimestamp = (tool: ToolExecutionRecord): number =>
     resolveToolTimelineTimestamp(tool);
+  const firstUserMessageTimestamp = hidePrewarmGreeting
+    ? sourceMessages.reduce<number | null>((earliest, message) => {
+        if (message.role !== 'user') {
+          return earliest;
+        }
+        const timestamp = toTimestampValue(message.timestamp);
+        if (timestamp === null) {
+          return earliest;
+        }
+        return earliest === null ? timestamp : Math.min(earliest, timestamp);
+      }, null)
+    : null;
+  const shouldSuppressPrewarmTool = (tool: ToolExecutionRecord): boolean => {
+    if (!hidePrewarmGreeting) {
+      return false;
+    }
+    if (firstUserMessageTimestamp === null) {
+      return true;
+    }
+    const toolTimestamp = resolveToolTimestamp(tool);
+    if (!Number.isFinite(toolTimestamp) || toolTimestamp <= 0) {
+      return false;
+    }
+    return toolTimestamp < firstUserMessageTimestamp;
+  };
   const resolveContentText = (content: unknown): string => {
     if (typeof content === 'string') {
       return content;
@@ -245,6 +279,22 @@ export function buildTimelineItems(
       return null;
     }
     return stripNamespaceMarkers(candidate);
+  };
+  const resolveRespondToUserText = (tool: ToolExecutionRecord): string | null => {
+    const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+    const action = resolveToolAction(tool).toLowerCase();
+    if (normalizedToolId !== 'p1_system' || action !== 'respond_to_user') {
+      return null;
+    }
+    const rawArgs = tool.arguments as Record<string, unknown> | undefined;
+    const fromArgs = typeof rawArgs?.finalMessage === 'string' ? rawArgs.finalMessage.trim() : '';
+    if (fromArgs) {
+      return fromArgs;
+    }
+    const result = tool.result as Record<string, unknown> | undefined;
+    const fromResult =
+      result && typeof result.finalMessage === 'string' ? result.finalMessage.trim() : '';
+    return fromResult || null;
   };
   const shouldSkipReason = (tool: ToolExecutionRecord, reason: string): boolean => {
     const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
@@ -339,6 +389,7 @@ export function buildTimelineItems(
 
   // Track assistant message content for deduplication
   const seenAssistantContent: string[] = [];
+  const seenUserSignatures = new Set<string>();
 
   // Process messages
   if (sourceMessages.length > 0) {
@@ -354,7 +405,30 @@ export function buildTimelineItems(
           displayMessage = { ...message, content: sanitized };
         }
       }
+      if (hidePrewarmGreeting && displayMessage.role === 'assistant') {
+        const messageTimestamp = toTimestampValue(displayMessage.timestamp);
+        if (firstUserMessageTimestamp === null) {
+          return;
+        }
+        if (messageTimestamp !== null && messageTimestamp < firstUserMessageTimestamp) {
+          return;
+        }
+      }
       const messageText = resolveContentText(displayMessage.content).trim();
+      if (displayMessage.role === 'user') {
+        const clientMessageId =
+          typeof (displayMessage as { clientMessageId?: string }).clientMessageId === 'string'
+            ? (displayMessage as { clientMessageId?: string }).clientMessageId!
+            : '';
+        const timestampMs = toTimestampValue(displayMessage.timestamp) ?? 0;
+        const signatureKey = clientMessageId
+          ? `client:${clientMessageId}`
+          : `user:${messageText}:${Math.floor(timestampMs / 1000)}`;
+        if (seenUserSignatures.has(signatureKey)) {
+          return;
+        }
+        seenUserSignatures.add(signatureKey);
+      }
       if (displayMessage.role === 'assistant' && messageText.length === 0) {
         const fallbackMessage = resolveFallbackToolReason(displayMessage);
         if (fallbackMessage) {
@@ -396,13 +470,20 @@ export function buildTimelineItems(
     const visibleTools = includeHiddenMessages
       ? session.toolExecutions
       : session.toolExecutions.filter(tool => !tool.hiddenFromConversation);
-    visibleTools.forEach(tool => {
+    const filteredTools = hidePrewarmGreeting
+      ? visibleTools.filter(tool => !shouldSuppressPrewarmTool(tool))
+      : visibleTools;
+    filteredTools.forEach(tool => {
       const speakText = resolveSpeakText(tool);
-      if (!speakText) {
+      const respondToUserText = resolveRespondToUserText(tool);
+      const messageText = speakText || respondToUserText;
+      if (!messageText) {
         return;
       }
       const isDuplicate = seenAssistantContent.some(existing =>
-        hasOverlappingContent(existing, speakText)
+        respondToUserText
+          ? existing.trim() === messageText.trim()
+          : hasOverlappingContent(existing, messageText)
       );
       if (isDuplicate) {
         return;
@@ -413,14 +494,16 @@ export function buildTimelineItems(
         : new Date(session.lastActivity);
       const assistantMessage = {
         role: 'assistant' as const,
-        content: speakText,
+        content: messageText,
         timestamp: messageTimestamp,
+        ...(respondToUserText ? { messageType: 'message' as const } : {}),
         metadata: {
           ...(tool.metadata ?? {}),
-          fromSpeakTool: true,
+          ...(speakText ? { fromSpeakTool: true } : {}),
+          ...(respondToUserText ? { fromRespondToUserTool: true } : {}),
         },
       };
-      seenAssistantContent.push(speakText);
+      seenAssistantContent.push(messageText);
       items.push({
         type: 'message',
         timestamp: messageTimestamp,
@@ -429,7 +512,7 @@ export function buildTimelineItems(
     });
   }
 
-  const hasAssistantMessage = items.some(
+  let hasAssistantMessage = items.some(
     item => item.type === 'message' && item.data?.role === 'assistant'
   );
   const visibleTools = session.toolExecutions?.length
@@ -437,6 +520,76 @@ export function buildTimelineItems(
       ? session.toolExecutions
       : session.toolExecutions.filter(tool => !tool.hiddenFromConversation)
     : [];
+  const filteredTools = hidePrewarmGreeting
+    ? visibleTools.filter(tool => !shouldSuppressPrewarmTool(tool))
+    : visibleTools;
+  const userItems = items
+    .filter(
+      item =>
+        item.type === 'message' && item.data?.role === 'user' && item.timestamp instanceof Date
+    )
+    .map(item => item as TextChatTimelineItem);
+  const sortedUserItems = [...userItems].sort(
+    (a, b) => a.timestamp.getTime() - b.timestamp.getTime()
+  );
+  if (!hasAssistantMessage && filteredTools.length > 0 && sortedUserItems.length > 0) {
+    const sortedTools = [...filteredTools].sort(
+      (a, b) => resolveToolTimestamp(a) - resolveToolTimestamp(b)
+    );
+    let toolCursor = 0;
+    let lastAssistantMs = Number.NEGATIVE_INFINITY;
+    let addedSynthetic = false;
+    sortedUserItems.forEach((userItem, userIndex) => {
+      const startMs = userItem.timestamp.getTime();
+      const endMs =
+        userIndex + 1 < sortedUserItems.length
+          ? sortedUserItems[userIndex + 1].timestamp.getTime()
+          : Number.POSITIVE_INFINITY;
+      const bucketTools: ToolExecutionRecord[] = [];
+      while (toolCursor < sortedTools.length) {
+        const tool = sortedTools[toolCursor];
+        const toolTime = resolveToolTimestamp(tool);
+        if (toolTime < startMs) {
+          toolCursor += 1;
+          continue;
+        }
+        if (toolTime >= endMs) {
+          break;
+        }
+        bucketTools.push(tool);
+        toolCursor += 1;
+      }
+      if (bucketTools.length === 0) {
+        return;
+      }
+      const fallbackThought = resolveFallbackToolThought(bucketTools);
+      const maxToolTimestamp = bucketTools.reduce((latest, tool) => {
+        const toolTime = resolveToolTimestamp(tool);
+        return toolTime > latest ? toolTime : latest;
+      }, startMs + 1);
+      let messageMs = Math.max(startMs + 1, maxToolTimestamp);
+      if (messageMs <= lastAssistantMs) {
+        messageMs = lastAssistantMs + 1;
+      }
+      lastAssistantMs = messageMs;
+      items.push({
+        type: 'message',
+        timestamp: new Date(messageMs),
+        data: {
+          role: 'assistant',
+          content: fallbackThought?.text ?? '',
+          timestamp: new Date(messageMs),
+          messageType: fallbackThought?.isReasoning ? 'thought' : undefined,
+          metadata: fallbackThought?.isReasoning ? { isReasoning: true } : undefined,
+          tools: bucketTools,
+        },
+      });
+      addedSynthetic = true;
+    });
+    if (addedSynthetic) {
+      hasAssistantMessage = true;
+    }
+  }
   const lastUserTimestamp =
     items.reduce<number | null>((latest, item) => {
       if (item.type !== 'message' || item.data?.role !== 'user') {
@@ -453,18 +606,36 @@ export function buildTimelineItems(
       const ms = item.timestamp.getTime();
       return latest === null || ms > latest ? ms : latest;
     }, null) ?? null;
+  const pendingTools = filteredTools.filter(tool => {
+    const status = tool.toolExecutionContext?.status;
+    return status === 'pending' || status === 'executing' || tool.approvalStatus === 'pending';
+  });
+  const pendingToolsAfterLastAssistant =
+    lastAssistantTimestamp !== null
+      ? pendingTools.filter(tool => resolveToolTimestamp(tool) > lastAssistantTimestamp)
+      : pendingTools;
   const toolsAfterLastUser =
     lastUserTimestamp !== null
-      ? visibleTools.filter(tool => resolveToolTimestamp(tool) > lastUserTimestamp)
-      : visibleTools;
+      ? filteredTools.filter(tool => resolveToolTimestamp(tool) > lastUserTimestamp)
+      : filteredTools;
+  const shouldShowPendingToolThought =
+    pendingToolsAfterLastAssistant.length > 0 && !hidePrewarmAssistant;
   const needsFollowUpAssistant =
-    visibleTools.length > 0 &&
+    filteredTools.length > 0 &&
     !hidePrewarmAssistant &&
     lastUserTimestamp !== null &&
     (lastAssistantTimestamp === null || lastAssistantTimestamp < lastUserTimestamp) &&
     toolsAfterLastUser.length > 0;
-  if (needsFollowUpAssistant || (!hasAssistantMessage && visibleTools.length > 0)) {
-    const fallbackTools = needsFollowUpAssistant ? toolsAfterLastUser : visibleTools;
+  if (
+    needsFollowUpAssistant ||
+    shouldShowPendingToolThought ||
+    (!hasAssistantMessage && filteredTools.length > 0)
+  ) {
+    const fallbackTools = shouldShowPendingToolThought
+      ? pendingToolsAfterLastAssistant
+      : needsFollowUpAssistant
+        ? toolsAfterLastUser
+        : filteredTools;
     const fallbackThought = resolveFallbackToolThought(fallbackTools);
     if (fallbackThought) {
       const maxToolTimestamp = fallbackTools.reduce((latest, tool) => {
@@ -572,6 +743,8 @@ interface TextChatTimelineProps {
   onOpenApprovalDialog?: () => void;
   onAssistantDialogOpen?: () => void;
   onOpenTodoDialog?: () => void;
+  /** Hide prewarm greeting messages (e.g., smart summons). */
+  hidePrewarmGreeting?: boolean;
 }
 
 export type AssistantChainMessage = SessionConversation['messages'][number] & {
@@ -782,10 +955,10 @@ const sanitizeAssistantToolAssignments = (
         return true;
       }
       const toolTime = normalizeToolTimestamp(tool);
-      if (Number.isFinite(startTime) && Number.isFinite(toolTime) && toolTime <= startTime) {
+      if (Number.isFinite(startTime) && Number.isFinite(toolTime) && toolTime < startTime) {
         return false;
       }
-      if (Number.isFinite(endTime) && Number.isFinite(toolTime) && toolTime > endTime) {
+      if (Number.isFinite(endTime) && Number.isFinite(toolTime) && toolTime >= endTime) {
         return false;
       }
       return true;
@@ -815,9 +988,9 @@ const sanitizeAssistantToolAssignments = (
       aggregatedTools.length > 0 ? aggregatedTools : toolExecutions || [];
 
     groupEntries.forEach(entry => {
-      const previousEntry = assistantEntries[entry.assistantIndex - 1];
-      const startTime = previousEntry ? previousEntry.timestamp : Number.NEGATIVE_INFINITY;
-      const endTime = entry.timestamp;
+      const nextEntry = assistantEntries[entry.assistantIndex + 1];
+      const startTime = entry.assistantIndex === 0 ? Number.NEGATIVE_INFINITY : entry.timestamp;
+      const endTime = nextEntry ? nextEntry.timestamp : Number.POSITIVE_INFINITY;
       const sourceTools = entry.rawTools.length > 0 ? entry.rawTools : effectiveAggregatedTools;
 
       if (!sourceTools.length) {
@@ -930,6 +1103,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   onOpenApprovalDialog,
   onAssistantDialogOpen,
   onOpenTodoDialog,
+  hidePrewarmGreeting = false,
 }: TextChatTimelineProps) {
   // ============================================================================
   // Store reads - session data
@@ -1037,13 +1211,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
 
   // Build timeline items internally from session
-  const items = useMemo(
-    () =>
-      buildTimelineItems(session, {
-        includeHiddenMessages: showHiddenMessages,
-      }),
-    [session, showHiddenMessages]
-  );
+  const items = buildTimelineItems(session, {
+    includeHiddenMessages: showHiddenMessages,
+    hidePrewarmGreeting,
+  });
 
   // Derive latest assistant message from timeline items
   const latestAssistantMessage = useMemo(() => {
@@ -1073,10 +1244,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   } = controller;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
-  const displayItems = useMemo(
-    () => collapseAssistantTimelineItems(items, session.toolExecutions ?? []),
-    [items, session.toolExecutions]
-  );
+  const displayItems = useMemo(() => {
+    if (!items.length) {
+      return items;
+    }
+    if (session.toolExecutions && session.toolExecutions.length > 0) {
+      sanitizeAssistantToolAssignments(items, session.toolExecutions ?? []);
+    }
+    return items;
+  }, [items, session.toolExecutions]);
   const autoApproveTools = session.sessionContext?.autoApproveTools === true;
   const shouldShowPendingApprovalBanner =
     Boolean(pendingToolApproval) && (!autoApproveTools || pendingToolApproval?.type === 'manual');

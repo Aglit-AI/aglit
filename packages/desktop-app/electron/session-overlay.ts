@@ -1153,6 +1153,8 @@ export function showDialogOverlay(
     });
     // Use showInactive() to prevent stealing focus from other windows
     windowState.dialogPanelWindow.showInactive();
+    // Make interactive now that content is visible
+    windowState.dialogPanelWindow.setIgnoreMouseEvents(false);
     console.log(`[SessionOverlay] Updated dialog panel: ${dialogType}`);
     return { success: true };
   }
@@ -1180,6 +1182,9 @@ export function showDialogOverlay(
   });
 
   dialogPanel.setAlwaysOnTop(true, 'floating');
+
+  // Enable click-through by default - renderer will toggle based on content visibility
+  dialogPanel.setIgnoreMouseEvents(true, { forward: true });
 
   // Flag to prevent circular updates during synchronized dragging
   let isDraggingFromPanel = false;
@@ -1259,6 +1264,10 @@ export function showDialogOverlay(
       dialogType,
       dialogProps,
     });
+    // Make interactive now that content is visible
+    if (!dialogPanel.isDestroyed()) {
+      dialogPanel.setIgnoreMouseEvents(false);
+    }
   });
 
   windowState.dialogPanelWindow = dialogPanel;
@@ -1275,6 +1284,9 @@ export function hideDialogOverlay(sessionIdOrKey?: string): { success: boolean }
   if (sessionIdOrKey) {
     const windowState = findWindowState(sessionIdOrKey);
     if (windowState?.dialogPanelWindow && !windowState.dialogPanelWindow.isDestroyed()) {
+      // Restore click-through before hiding so the window doesn't block events
+      // if it's re-shown without content
+      windowState.dialogPanelWindow.setIgnoreMouseEvents(true, { forward: true });
       windowState.dialogPanelWindow.hide();
       windowState.dialogPanelWindow.webContents.send('dialog-overlay:hide');
       console.log('[SessionOverlay] Hidden dialog panel');
@@ -1285,6 +1297,7 @@ export function hideDialogOverlay(sessionIdOrKey?: string): { success: boolean }
   // Otherwise hide all dialog panels
   for (const [_key, ws] of state.windows) {
     if (ws.dialogPanelWindow && !ws.dialogPanelWindow.isDestroyed()) {
+      ws.dialogPanelWindow.setIgnoreMouseEvents(true, { forward: true });
       ws.dialogPanelWindow.hide();
       ws.dialogPanelWindow.webContents.send('dialog-overlay:hide');
     }
@@ -2099,6 +2112,32 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       return { success: false };
     } catch (error) {
       console.error('[SessionOverlay] IPC session-overlay:set-ignore-mouse error:', error);
+      return { success: false };
+    }
+  });
+
+  // Toggle click-through for dialog panel (called from renderer on mouse enter/leave)
+  ipcMain.handle('dialog-panel:set-ignore-mouse', (_event, ignore: boolean) => {
+    try {
+      const sender = findSenderWindowState(_event.sender);
+      if (sender?.dialogPanelWindow && !sender.dialogPanelWindow.isDestroyed()) {
+        sender.dialogPanelWindow.setIgnoreMouseEvents(ignore, { forward: true });
+        return { success: true };
+      }
+      // Also check if sender IS the dialog panel window
+      for (const ws of state.windows.values()) {
+        if (
+          ws.dialogPanelWindow &&
+          !ws.dialogPanelWindow.isDestroyed() &&
+          ws.dialogPanelWindow.webContents === _event.sender
+        ) {
+          ws.dialogPanelWindow.setIgnoreMouseEvents(ignore, { forward: true });
+          return { success: true };
+        }
+      }
+      return { success: false };
+    } catch (error) {
+      console.error('[SessionOverlay] IPC dialog-panel:set-ignore-mouse error:', error);
       return { success: false };
     }
   });

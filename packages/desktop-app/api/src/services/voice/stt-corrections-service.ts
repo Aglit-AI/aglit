@@ -65,6 +65,19 @@ export const DEFAULT_ROOT_AGENT_CORRECTIONS: SttCorrectionsMap = {
   'lillie, guess': 'lucas',
   'look, guess': 'lucas',
   'look guess': 'lucas',
+  // Aglit AI corrections
+  aquadi: 'Aglit AI',
+  accquadi: 'Aglit AI',
+  acuadi: 'Aglit AI',
+  'aqua di': 'Aglit AI',
+  'accua di': 'Aglit AI',
+  'acua di': 'Aglit AI',
+  aquati: 'Aglit AI',
+  aglitai: 'Aglit AI',
+  'aglit a i': 'Aglit AI',
+  'a glit ai': 'Aglit AI',
+  aglet: 'Aglit',
+  aglit: 'Aglit',
 };
 
 class SttCorrectionsService {
@@ -193,12 +206,28 @@ class SttCorrectionsService {
   /**
    * Initialize default corrections for built-in agents.
    * Called on startup to ensure defaults exist.
+   * Merges new defaults with existing corrections (user corrections take precedence).
    */
   async initializeDefaults(): Promise<void> {
     const existing = await this.getCorrections('root-agent');
+
+    // Merge defaults with existing: defaults first, then existing (so user overrides win)
+    const merged = {
+      ...DEFAULT_ROOT_AGENT_CORRECTIONS,
+      ...existing,
+    };
+
+    // Only update if there are new corrections to add
+    const hasNewCorrections = Object.keys(DEFAULT_ROOT_AGENT_CORRECTIONS).some(
+      key => !(key in existing)
+    );
+
     if (Object.keys(existing).length === 0) {
       await this.setCorrections('root-agent', DEFAULT_ROOT_AGENT_CORRECTIONS);
       console.log('[SttCorrectionsService] Initialized default corrections for root-agent');
+    } else if (hasNewCorrections) {
+      await this.setCorrections('root-agent', merged);
+      console.log('[SttCorrectionsService] Merged new default corrections for root-agent');
     }
   }
 

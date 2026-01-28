@@ -1,0 +1,364 @@
+/**
+ * ChromeExtensionService
+ *
+ * Service for detecting and communicating with the Aglit AI Chrome extension.
+ * Provides methods to execute JavaScript via the extension with fallback to AppleScript.
+ */
+
+import { exec } from 'child_process';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { promisify } from 'util';
+import { singleton } from 'tsyringe';
+import { FileStorageManager } from '../file-storage-manager';
+
+const execAsync = promisify(exec);
+
+const EXTENSION_ID_DEV = 'aglit-ai-chrome-extension'; // Will be assigned by Chrome on install
+const NATIVE_HOST_NAME = 'com.aglit.ai.chrome_bridge';
+const SECRET_FILE_NAME = '.extension-secret';
+
+interface ExtensionExecuteResult {
+  success: boolean;
+  result?: any;
+  error?: string;
+}
+
+@singleton()
+export class ChromeExtensionService {
+  private storageManager: FileStorageManager;
+  private extensionAvailable: boolean | null = null;
+  private lastCheckTime: number = 0;
+  private readonly checkCacheDurationMs = 5000; // Cache extension availability for 5 seconds
+  private sharedSecret: string | null = null;
+
+  constructor() {
+    this.storageManager = new FileStorageManager();
+    console.log('🔌 [ChromeExtensionService] Initialized');
+    // Load or generate shared secret on initialization
+    this.ensureSharedSecret();
+  }
+
+  /**
+   * Get the path to the shared secret file
+   */
+  private getSecretFilePath(): string {
+    return this.storageManager.getFullFilePath([SECRET_FILE_NAME], {
+      ensureDirectory: false,
+    });
+  }
+
+  /**
+   * Load or generate the shared secret
+   */
+  private ensureSharedSecret(): string {
+    if (this.sharedSecret) {
+      return this.sharedSecret;
+    }
+
+    const secretPath = this.getSecretFilePath();
+
+    try {
+      // Try to load existing secret
+      if (fs.existsSync(secretPath)) {
+        this.sharedSecret = fs.readFileSync(secretPath, 'utf-8').trim();
+        console.log('🔑 [ChromeExtensionService] Loaded existing shared secret');
+      } else {
+        // Generate new secret
+        this.sharedSecret = crypto.randomBytes(32).toString('hex');
+
+        // Ensure parent directory exists
+        const parentDir = path.dirname(secretPath);
+        if (!fs.existsSync(parentDir)) {
+          fs.mkdirSync(parentDir, { recursive: true });
+        }
+
+        // Write with secure permissions
+        fs.writeFileSync(secretPath, this.sharedSecret, { mode: 0o600 });
+        console.log('🔑 [ChromeExtensionService] Generated new shared secret');
+      }
+    } catch (error) {
+      console.error('❌ [ChromeExtensionService] Failed to load/generate secret:', error);
+      // Fallback to environment variable or temporary secret
+      this.sharedSecret =
+        process.env.AGLIT_EXTENSION_SECRET || crypto.randomBytes(32).toString('hex');
+    }
+
+    return this.sharedSecret;
+  }
+
+  /**
+   * Get the shared secret
+   */
+  getSharedSecret(): string {
+    return this.ensureSharedSecret();
+  }
+
+  /**
+   * Distribute the shared secret to the Chrome extension via Chrome storage
+   */
+  async distributeSecretToExtension(extensionId?: string): Promise<boolean> {
+    try {
+      const secret = this.getSharedSecret();
+
+      // Use AppleScript to inject the secret into Chrome's extension storage
+      // This requires Chrome to be running and the extension to be installed
+      const script = `
+        tell application "Google Chrome"
+          set extensionUrl to "chrome-extension://${extensionId || '*'}/popup.html"
+
+          -- Execute JavaScript in extension context to set storage
+          tell active tab of front window to execute javascript "
+            chrome.storage.local.set({extensionSecret: '${secret}'}, function() {
+              console.log('[Aglit] Shared secret distributed');
+            });
+          "
+        end tell
+      `;
+
+      // Note: This approach has limitations - we can't directly access extension storage
+      // A better approach is to have the extension request the secret via native messaging
+      console.log(
+        '⚠️ [ChromeExtensionService] Secret distribution requires native messaging handshake'
+      );
+
+      return false; // Not yet implemented - extension will request via native messaging
+    } catch (error) {
+      console.error('❌ [ChromeExtensionService] Failed to distribute secret:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Check if the Chrome extension is installed and available
+   */
+  async isExtensionAvailable(): Promise<boolean> {
+    // Use cached result if recent
+    const now = Date.now();
+    if (this.extensionAvailable !== null && now - this.lastCheckTime < this.checkCacheDurationMs) {
+      return this.extensionAvailable;
+    }
+
+    try {
+      // Try to ping the extension via native messaging
+      const result = await this.sendNativeMessage({ type: 'ping' }, 1000);
+      this.extensionAvailable = result.ok === true && result.message === 'pong';
+      this.lastCheckTime = now;
+
+      if (this.extensionAvailable) {
+        console.log('✅ [ChromeExtensionService] Extension is available');
+      } else {
+        console.log('⚠️ [ChromeExtensionService] Extension ping failed');
+      }
+
+      return this.extensionAvailable;
+    } catch (error) {
+      this.extensionAvailable = false;
+      this.lastCheckTime = now;
+      console.log(
+        '⚠️ [ChromeExtensionService] Extension not available:',
+        error instanceof Error ? error.message : String(error)
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Force refresh the extension availability check
+   */
+  refreshAvailability(): void {
+    this.extensionAvailable = null;
+    this.lastCheckTime = 0;
+  }
+
+  /**
+   * Execute JavaScript in the active Chrome tab via the extension
+   */
+  async executeJavaScript(code: string): Promise<ExtensionExecuteResult> {
+    try {
+      // Check if extension is available first
+      const available = await this.isExtensionAvailable();
+      if (!available) {
+        return {
+          success: false,
+          error: 'Chrome extension not available',
+        };
+      }
+
+      // Send execution request via native messaging
+      const response = await this.sendNativeMessage(
+        {
+          type: 'executeScript',
+          code,
+        },
+        10000
+      );
+
+      if (response.ok) {
+        return {
+          success: true,
+          result: response.result,
+        };
+      } else {
+        return {
+          success: false,
+          error: response.error || 'Extension execution failed',
+        };
+      }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
+   * Get current page info (title, URL) from the active tab
+   */
+  async getPageInfo(): Promise<{ title?: string; url?: string } | null> {
+    try {
+      const available = await this.isExtensionAvailable();
+      if (!available) {
+        return null;
+      }
+
+      const response = await this.sendNativeMessage({ type: 'getPageInfo' }, 5000);
+      if (response.ok) {
+        return {
+          title: response.title,
+          url: response.url,
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Send a message to the Chrome extension via native messaging
+   * This uses Chrome's native messaging protocol which communicates via stdin/stdout
+   */
+  private async sendNativeMessage(message: any, timeoutMs: number = 5000): Promise<any> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error('Native messaging timeout'));
+      }, timeoutMs);
+
+      try {
+        // For now, we'll use a simple approach: check if Chrome is running
+        // In a full implementation, this would use the native messaging host
+        // For the initial version, we'll return a simulated response
+
+        // TODO: Implement actual native messaging host communication
+        // This requires:
+        // 1. Installing the native messaging host manifest
+        // 2. Creating a Node.js script that Chrome can invoke
+        // 3. Setting up stdin/stdout communication
+
+        clearTimeout(timer);
+        reject(new Error('Native messaging not yet implemented - use AppleScript fallback'));
+      } catch (error) {
+        clearTimeout(timer);
+        reject(error);
+      }
+    });
+  }
+
+  /**
+   * Install the native messaging host manifest
+   * This manifest tells Chrome where to find the native messaging host executable
+   */
+  async installNativeMessagingHost(): Promise<{ success: boolean; path?: string; error?: string }> {
+    try {
+      if (process.platform !== 'darwin') {
+        return {
+          success: false,
+          error: 'Native messaging host installation only supported on macOS',
+        };
+      }
+
+      // Path to the native messaging host script
+      const hostScriptPath = path.join(__dirname, 'chrome-native-host.js');
+
+      // Verify the script exists
+      if (!fs.existsSync(hostScriptPath)) {
+        return {
+          success: false,
+          error: `Native messaging host script not found at ${hostScriptPath}`,
+        };
+      }
+
+      // Make sure the script is executable
+      await execAsync(`chmod +x "${hostScriptPath}"`);
+
+      // Create the native messaging host manifest
+      // Note: allowed_origins needs to include the actual extension ID once it's installed
+      const manifest = {
+        name: NATIVE_HOST_NAME,
+        description: 'Aglit AI Chrome Extension Bridge',
+        path: hostScriptPath,
+        type: 'stdio',
+        allowed_origins: [
+          `chrome-extension://${EXTENSION_ID_DEV}/`,
+          // Chrome will also need the real extension ID pattern
+          'chrome-extension://*/',
+        ],
+      };
+
+      // Install location for native messaging host manifest (macOS)
+      const manifestDir = path.join(
+        process.env.HOME || '',
+        'Library/Application Support/Google/Chrome/NativeMessagingHosts'
+      );
+
+      const manifestPath = path.join(manifestDir, `${NATIVE_HOST_NAME}.json`);
+
+      // Ensure directory exists
+      await fs.promises.mkdir(manifestDir, { recursive: true });
+
+      // Write manifest file
+      await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+
+      console.log(
+        `✅ [ChromeExtensionService] Native messaging host manifest installed at ${manifestPath}`
+      );
+      console.log(`   Host script: ${hostScriptPath}`);
+
+      return { success: true, path: manifestPath };
+    } catch (error) {
+      console.error('❌ [ChromeExtensionService] Failed to install native messaging host:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
+   * Check if Chrome is installed
+   */
+  async isChromeInstalled(): Promise<boolean> {
+    if (process.platform === 'darwin') {
+      return fs.existsSync('/Applications/Google Chrome.app');
+    } else if (process.platform === 'win32') {
+      const paths = [
+        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+      ];
+      return paths.some(p => fs.existsSync(p));
+    }
+    return false;
+  }
+
+  /**
+   * Get the path where the extension should be installed
+   */
+  getExtensionInstallPath(): string {
+    return this.storageManager.getFullFilePath(['chrome-extension'], {
+      ensureDirectory: true,
+    });
+  }
+}

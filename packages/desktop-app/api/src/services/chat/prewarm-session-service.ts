@@ -24,10 +24,7 @@ interface PrewarmPhrases {
   examplePhrases: string[];
 }
 
-const DEFAULT_PREWARM_POOL_SIZE = Math.max(
-  1,
-  Number.parseInt(process.env.AGLIT_PREWARM_POOL_SIZE ?? '1', 10) || 1
-);
+const DEFAULT_PREWARM_POOL_SIZE = 1;
 const PREWARM_BACKOFF_MS = Math.max(
   30_000,
   Number.parseInt(process.env.AGLIT_PREWARM_BACKOFF_MS ?? '300000', 10) || 300_000
@@ -76,6 +73,15 @@ const getPrewarmBackoff = (agentId: string): { until: number; reason: string } |
 const setPrewarmBackoff = (agentId: string, reason: string, ms = PREWARM_BACKOFF_MS): void => {
   PREWARM_BACKOFF.set(agentId, { until: Date.now() + ms, reason });
   console.warn(`⚠️ [Prewarm] Backing off ${agentId} for ${ms}ms (${reason})`);
+};
+
+const isProviderBusy = (provider: string): boolean => {
+  const target = provider.toLowerCase();
+  return getActiveProviderInvocations(true).some(entry => {
+    const entryProvider = typeof entry.provider === 'string' ? entry.provider.toLowerCase() : '';
+    const status = entry.status ?? 'active';
+    return entryProvider === target && status !== 'ended';
+  });
 };
 
 interface PrewarmContext {
@@ -468,7 +474,7 @@ export async function createPrewarmSession(options: {
   PREWARM_INFLIGHT.add(inflightKey);
 
   const { agentManagementService, storageManager, agentId } = options;
-  const minCount = Math.max(1, options.minCount ?? 1);
+  const minCount = Math.min(1, Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE));
 
   try {
     const backoff = getPrewarmBackoff(agentId);
@@ -554,12 +560,16 @@ export async function ensurePrewarmPoolForAgent(options: {
       );
       return;
     }
+    if (isProviderBusy('gemini')) {
+      console.warn(`⚠️ [Prewarm] Skipping prewarm for ${agentId} - gemini invocation active`);
+      return;
+    }
 
     // Brief delay to let the user session settle before replenishing the pool.
     // The prewarm is a lightweight greeting call that can run alongside user sessions.
     await new Promise(resolve => setTimeout(resolve, PREWARM_REPLENISH_DELAY_MS));
 
-    const minCount = Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE);
+    const minCount = Math.min(1, Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE));
     let awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
     let attempts = 0;
 
@@ -587,7 +597,7 @@ export async function prewarmAgentSessions(options: {
   minCount?: number;
 }): Promise<void> {
   const { agentManagementService, storageManager } = options;
-  const minCount = Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE);
+  const minCount = Math.min(1, Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE));
   const agents = await agentManagementService.getAllAgents(true);
   const targets = resolvePrewarmAgents(agents);
 
