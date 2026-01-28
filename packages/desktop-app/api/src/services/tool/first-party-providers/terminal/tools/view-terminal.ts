@@ -9,6 +9,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../../../tools-provider-service';
 import type { TerminalEvent } from '../terminal-events';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
+import { sanitizeTerminalPreview } from '../terminal-output-service';
 import {
   annotateTerminalToolResult,
   applyTerminalReasonMetadata,
@@ -488,17 +489,18 @@ The headless stream remains the source of truth. Please recreate the session wit
 
     if (!hasNewOutput && history.length === 0) {
       const backlogSnapshot = (await loadBacklogSnapshot())?.trimEnd() ?? '';
+      const sanitizedBacklog = sanitizeTerminalPreview(backlogSnapshot);
       const backlogHasMeaningfulOutput =
-        backlogSnapshot.length > 0 &&
-        (backlogSnapshot.includes('\n') || backlogSnapshot.length > 120);
+        sanitizedBacklog.length > 0 &&
+        (sanitizedBacklog.includes('\n') || sanitizedBacklog.length > 120);
 
       if (backlogHasMeaningfulOutput) {
         const maxChars = getMaxTerminalOutputChars(context);
         const terminalBuffer =
-          backlogSnapshot.length > maxChars
-            ? '...\n' + backlogSnapshot.slice(-maxChars)
-            : backlogSnapshot;
-        const isTruncated = backlogSnapshot.length > maxChars;
+          sanitizedBacklog.length > maxChars
+            ? '...\n' + sanitizedBacklog.slice(-maxChars)
+            : sanitizedBacklog;
+        const isTruncated = sanitizedBacklog.length > maxChars;
 
         session.lastDeliveredEventIndex = events.length;
         session.lastDeliveredCommandIndex = history.length;
@@ -533,7 +535,7 @@ _Source: persisted backlog_
             headless: true,
             bufferEntries: 0,
             eventCount: events.length,
-            bufferSize: backlogSnapshot.length,
+            bufferSize: sanitizedBacklog.length,
             truncated: isTruncated,
             bufferSource: 'backlog',
             delta: false,

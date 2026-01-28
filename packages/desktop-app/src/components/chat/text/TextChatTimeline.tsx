@@ -1022,6 +1022,26 @@ export const collapseAssistantTimelineItems = (
     chainEntries: AssistantChainMessage[];
     lastItem: TextChatTimelineItem;
   } | null = null;
+  const mergeChainTools = (chainEntries: AssistantChainMessage[]): ToolExecutionRecord[] => {
+    const merged: ToolExecutionRecord[] = [];
+    const seen = new Set<string>();
+    chainEntries.forEach((entry, entryIndex) => {
+      const tools = Array.isArray(entry.tools)
+        ? (entry.tools as ToolExecutionRecord[]).filter((tool): tool is ToolExecutionRecord =>
+            Boolean(tool)
+          )
+        : [];
+      tools.forEach((tool, toolIndex) => {
+        const key = resolveToolExecutionKey(tool, `assistant-chain-${entryIndex}-${toolIndex}`);
+        if (seen.has(key)) {
+          return;
+        }
+        seen.add(key);
+        merged.push(tool);
+      });
+    });
+    return merged;
+  };
 
   const flushAssistantChain = () => {
     if (!activeAssistant) {
@@ -1030,8 +1050,10 @@ export const collapseAssistantTimelineItems = (
     const chainSnapshots = cloneAssistantChainMessages(activeAssistant.chainEntries);
     const latestSnapshot = chainSnapshots[chainSnapshots.length - 1];
     if (latestSnapshot) {
+      const mergedTools = mergeChainTools(chainSnapshots);
       const decoratedMessage: AssistantMessageWithChain = {
         ...latestSnapshot,
+        tools: mergedTools,
         __assistantChain: chainSnapshots,
       };
       collapsed[activeAssistant.startIndex] = {
@@ -1248,10 +1270,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (!items.length) {
       return items;
     }
-    if (session.toolExecutions && session.toolExecutions.length > 0) {
-      sanitizeAssistantToolAssignments(items, session.toolExecutions ?? []);
-    }
-    return items;
+    return collapseAssistantTimelineItems(items, session.toolExecutions ?? []);
   }, [items, session.toolExecutions]);
   const autoApproveTools = session.sessionContext?.autoApproveTools === true;
   const shouldShowPendingApprovalBanner =

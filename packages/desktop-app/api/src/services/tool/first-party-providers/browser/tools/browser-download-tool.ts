@@ -5,6 +5,7 @@ import * as http from 'http';
 import * as https from 'https';
 import type { APIResponse, Download as PlaywrightDownload, Page } from 'playwright';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
+import { ChromeExtensionService } from '../../../../core/browser/chrome-extension-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 import { BrowserDownloadManager } from '../browser-download-manager';
@@ -13,7 +14,8 @@ import { BrowserDownloadManager } from '../browser-download-manager';
 export class BrowserDownloadTool extends BaseBrowserTool {
   constructor(
     @inject('BrowserService') browserService: BrowserService,
-    @inject(BrowserDownloadManager) private downloadManager: BrowserDownloadManager
+    @inject(BrowserDownloadManager) private downloadManager: BrowserDownloadManager,
+    @inject(ChromeExtensionService) private extensionService: ChromeExtensionService
   ) {
     super(browserService);
   }
@@ -105,14 +107,30 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     try {
       let savedFile: { filePath: string; fileName: string; size: number } | null = null;
 
-      if (page) {
+      // Try Chrome extension first for Chrome browsers
+      if (browserType === 'chrome' && !page) {
+        const extensionAvailable = await this.extensionService.isExtensionAvailable();
+        if (extensionAvailable) {
+          console.log(`[BrowserDownload] Using Chrome extension for download: ${args.url}`);
+          const extensionResult = await this.downloadViaExtension(
+            streamId,
+            args.url,
+            expectedFileName
+          );
+          if (extensionResult) {
+            savedFile = extensionResult;
+          }
+        }
+      }
+
+      if (!savedFile && page) {
         savedFile = await this.processPlaywrightDownload(
           page,
           args.url,
           streamId,
           expectedFileName
         );
-      } else {
+      } else if (!savedFile) {
         // Try browser fetch first (preserves cookies/auth), fall back for CORS-blocked resources
         try {
           savedFile = await this.downloadViaBrowserFetch(
@@ -465,6 +483,94 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     }
 
     return fallback;
+  }
+
+  /**
+   * Download via Chrome extension using chrome.downloads API
+   * This eliminates CORS issues and provides real-time progress tracking
+   */
+  private async downloadViaExtension(
+    streamId: string,
+    url: string,
+    expectedFileName: string
+  ): Promise<{ filePath: string; fileName: string; size: number } | null> {
+    try {
+      // Request download from extension
+      const result = await this.extensionService.requestDownload(url, expectedFileName, streamId);
+
+      if (!result.success || !result.downloadId) {
+        throw new Error(result.error || 'Extension download request failed');
+      }
+
+      const downloadId = result.downloadId;
+      console.log(`[BrowserDownload] Extension download started: ${downloadId}`);
+
+      // Poll for completion (Chrome manages the download)
+      const maxWaitMs = 120000; // 2 minutes max
+      const pollIntervalMs = 500;
+      const startTime = Date.now();
+
+      let downloadComplete = false;
+      let finalFileName = expectedFileName;
+      let downloadError: string | null = null;
+
+      while (Date.now() - startTime < maxWaitMs && !downloadComplete) {
+        await new Promise(r => setTimeout(r, pollIntervalMs));
+
+        const progress = await this.extensionService.getDownloadProgress(downloadId);
+
+        if (!progress.success) {
+          throw new Error(progress.error || 'Failed to get download progress');
+        }
+
+        if (progress.state === 'complete') {
+          downloadComplete = true;
+          finalFileName = progress.fileName || expectedFileName;
+          break;
+        } else if (progress.state === 'interrupted') {
+          downloadError = progress.error || 'Download interrupted';
+          break;
+        }
+
+        // Progress is tracked by Chrome's downloads API
+        // We could emit live stream updates here if needed
+      }
+
+      if (downloadError) {
+        throw new Error(downloadError);
+      }
+
+      if (!downloadComplete) {
+        throw new Error('Download did not complete within timeout period');
+      }
+
+      // Find the downloaded file in Chrome's download directory
+      const downloadsDir = path.join(process.env.HOME || '', 'Downloads');
+      const downloadedPath = path.join(downloadsDir, finalFileName);
+
+      if (!fs.existsSync(downloadedPath)) {
+        throw new Error(`Downloaded file not found at ${downloadedPath}`);
+      }
+
+      const stats = await fs.promises.stat(downloadedPath);
+
+      // Move file to our session folder
+      const sessionPath = this.downloadManager.prepareSessionFilePath(streamId, finalFileName);
+      await fs.promises.mkdir(path.dirname(sessionPath), { recursive: true });
+      await fs.promises.rename(downloadedPath, sessionPath);
+
+      console.log(`[BrowserDownload] Extension download complete: ${sessionPath}`);
+
+      return {
+        filePath: sessionPath,
+        fileName: path.basename(sessionPath),
+        size: stats.size,
+      };
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      console.log(`[BrowserDownload] Extension download failed: ${errorMsg}`);
+      return null; // Let caller fall back to other methods
+    }
   }
 
   private async probeContentLength(url: string): Promise<number | null> {

@@ -203,23 +203,136 @@ function createMessageAuth(messageType) {
   return { signature, timestamp };
 }
 
+// ─── HTTP Server for Desktop App ───────────────────────────────────────────────
+
+const http = require('http');
+
+// Pending requests waiting for extension responses
+const pendingRequests = new Map();
+let requestIdCounter = 0;
+
 /**
- * Handle incoming messages from the Chrome extension
+ * Start HTTP server for desktop app to send requests
  */
-function handleMessage(message) {
-  // Verify authentication
-  const authResult = verifyMessageAuth(message);
-  if (!authResult.valid) {
-    log(`Authentication failed: ${authResult.error}`);
-    sendMessage({
-      ok: false,
-      error: 'Unauthorized: ' + authResult.error,
-      code: 'AUTH_FAILED',
+function startHttpServer() {
+  const server = http.createServer((req, res) => {
+    // Enable CORS
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(200);
+      res.end();
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      res.writeHead(405, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+      return;
+    }
+
+    let body = '';
+    req.on('data', chunk => {
+      body += chunk.toString();
     });
+
+    req.on('end', () => {
+      try {
+        const message = JSON.parse(body);
+        const requestId = `req_${++requestIdCounter}`;
+
+        // Store pending request with response callback
+        pendingRequests.set(requestId, { res, timestamp: Date.now() });
+
+        // Forward to extension via native messaging
+        message.requestId = requestId;
+        handleMessage(message);
+
+        // Set timeout for request (30 seconds)
+        setTimeout(() => {
+          if (pendingRequests.has(requestId)) {
+            pendingRequests.delete(requestId);
+            if (!res.headersSent) {
+              res.writeHead(504, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'Request timeout' }));
+            }
+          }
+        }, 30000);
+      } catch (error) {
+        log(`HTTP request error: ${error.message}`);
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: error.message }));
+      }
+    });
+  });
+
+  // Try ports 49300-49310 in case one is in use
+  let port = 49300;
+  const maxPort = 49310;
+
+  const tryListen = () => {
+    server.listen(port, '127.0.0.1', () => {
+      log(`HTTP server listening on http://127.0.0.1:${port}`);
+      // Write port to file so desktop app can find it
+      const portFile = path.join(logDir, 'chrome-native-host.port');
+      fs.writeFileSync(portFile, port.toString());
+    });
+  };
+
+  server.on('error', err => {
+    if (err.code === 'EADDRINUSE' && port < maxPort) {
+      port++;
+      tryListen();
+    } else {
+      log(`HTTP server error: ${err.message}`);
+    }
+  });
+
+  tryListen();
+}
+
+/**
+ * Handle response from extension and send back to HTTP client
+ */
+function handleExtensionResponse(response) {
+  const requestId = response.requestId;
+  if (!requestId || !pendingRequests.has(requestId)) {
+    log(`Received response for unknown request: ${requestId}`);
     return;
   }
 
-  log(`Authenticated message: ${message.type}`);
+  const { res } = pendingRequests.get(requestId);
+  pendingRequests.delete(requestId);
+
+  if (!res.headersSent) {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(response));
+  }
+}
+
+/**
+ * Handle incoming messages from the Chrome extension via stdin
+ */
+function handleExtensionMessage(message) {
+  // Check if this is a response to a pending HTTP request
+  if (message.requestId && pendingRequests.has(message.requestId)) {
+    handleExtensionResponse(message);
+    return;
+  }
+
+  // Otherwise, handle as a normal message
+  log(`Received message from extension: ${JSON.stringify(message)}`);
+}
+
+/**
+ * Handle incoming messages from the desktop app (via HTTP server)
+ * and forward them to the Chrome extension
+ */
+function handleMessage(message) {
+  // Don't verify auth for messages from HTTP server - they'll be forwarded with auth
+  log(`Forwarding message to extension: ${message.type}`);
 
   switch (message.type) {
     case 'ping':
@@ -242,11 +355,35 @@ function handleMessage(message) {
       break;
 
     case 'executeScript':
-      // TODO: Integrate with desktop app backend via HTTP
+      // Forward to extension
       sendMessage({
-        ok: false,
-        error: 'Not yet implemented',
+        type: 'executeScript',
+        code: message.code,
+        requestId: message.requestId,
         auth: createMessageAuth('executeScript'),
+      });
+      break;
+
+    case 'download':
+      // Forward download request to extension
+      sendMessage({
+        type: 'download',
+        url: message.url,
+        fileName: message.fileName,
+        streamId: message.streamId,
+        saveAs: message.saveAs,
+        requestId: message.requestId,
+        auth: createMessageAuth('download'),
+      });
+      break;
+
+    case 'getDownloadProgress':
+      // Forward download progress request to extension
+      sendMessage({
+        type: 'getDownloadProgress',
+        downloadId: message.downloadId,
+        requestId: message.requestId,
+        auth: createMessageAuth('getDownloadProgress'),
       });
       break;
 
@@ -266,11 +403,14 @@ log('Native messaging host started');
 // Load shared secret
 loadOrGenerateSecret();
 
+// Start HTTP server for desktop app communication
+startHttpServer();
+
 // Set stdin to binary mode
 process.stdin.setEncoding(null);
 
-// Start reading messages
-readMessage(handleMessage);
+// Start reading messages from extension
+readMessage(handleExtensionMessage);
 
 // Handle process termination
 process.on('SIGTERM', () => {

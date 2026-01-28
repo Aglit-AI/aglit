@@ -2406,9 +2406,22 @@ This README is generated once per session and provides guidance for analyzing te
           output = session.ptyBacklog.slice(previousLength).trimEnd();
         }
 
-        // PTY path: onData handler already captures all output and broadcasts to frontend
-        // No need to call addToTerminalBuffer here as PTY automatically handles everything
-        // Just flush the backlog for persistence after tool execution
+        const shouldRecordCommand = waitForOutput || input.includes('\n') || input.includes('\r');
+        if (shouldRecordCommand) {
+          const entry = await this.addToTerminalBuffer(windowId, input, output);
+          if (entry) {
+            await this.processTerminalChunk(session, output, entry.id);
+            const flushEvents = session.streamParser.flush(entry.id);
+            if (flushEvents.length) {
+              await this.recordTerminalEvents(session, flushEvents);
+            }
+            session.activeCommandEntryId = undefined;
+            session.streamParser.setLastCommand(undefined);
+          }
+        }
+
+        // PTY path: onData handler already captures all output and broadcasts to frontend.
+        // Flush the backlog for persistence after tool execution.
         await this.flushSessionBacklog(session);
 
         return {

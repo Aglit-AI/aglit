@@ -2,6 +2,7 @@ const state = {
   attachedTabId: null,
   networkLogs: [],
   maxNetworkLogs: 500,
+  downloads: new Map(), // Map<downloadId, {streamId, url, fileName, startTime, status}>
 };
 
 function pushNetworkLog(entry) {
@@ -164,7 +165,90 @@ async function handleStatus() {
     ok: true,
     attachedTabId: state.attachedTabId,
     networkLogCount: state.networkLogs.length,
+    activeDownloads: state.downloads.size,
   };
+}
+
+async function handleDownload(message) {
+  const { url, fileName, streamId, saveAs } = message;
+
+  if (!url) {
+    return { ok: false, error: 'url is required' };
+  }
+
+  try {
+    // Start the download using Chrome's native downloads API
+    const downloadId = await new Promise((resolve, reject) => {
+      chrome.downloads.download(
+        {
+          url,
+          filename: fileName, // Chrome will auto-determine if not provided
+          saveAs: saveAs || false, // Show save dialog
+        },
+        id => {
+          const err = chrome.runtime.lastError;
+          if (err) {
+            reject(new Error(err.message));
+            return;
+          }
+          resolve(id);
+        }
+      );
+    });
+
+    // Track the download
+    state.downloads.set(downloadId, {
+      streamId,
+      url,
+      fileName,
+      startTime: Date.now(),
+      status: 'in_progress',
+    });
+
+    return { ok: true, downloadId, streamId };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+async function handleGetDownloadProgress(message) {
+  const { downloadId } = message;
+
+  if (!downloadId) {
+    return { ok: false, error: 'downloadId is required' };
+  }
+
+  return new Promise((resolve, reject) => {
+    chrome.downloads.search({ id: downloadId }, results => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        resolve({ ok: false, error: err.message });
+        return;
+      }
+
+      if (!results || results.length === 0) {
+        resolve({ ok: false, error: 'Download not found' });
+        return;
+      }
+
+      const download = results[0];
+      const trackingInfo = state.downloads.get(downloadId);
+
+      resolve({
+        ok: true,
+        downloadId,
+        streamId: trackingInfo?.streamId,
+        state: download.state,
+        bytesReceived: download.bytesReceived,
+        totalBytes: download.totalBytes,
+        fileName: download.filename,
+        url: download.url,
+        paused: download.paused,
+        canResume: download.canResume,
+        error: download.error,
+      });
+    });
+  });
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -180,6 +264,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return handleEvaluateRuntime(message);
       case 'getNetworkLogs':
         return handleGetNetworkLogs();
+      case 'download':
+        return handleDownload(message);
+      case 'getDownloadProgress':
+        return handleGetDownloadProgress(message);
       case 'status':
         return handleStatus();
       default:
@@ -232,6 +320,75 @@ chrome.debugger.onDetach.addListener(source => {
   }
 });
 
+// ─── Download Progress Tracking ───────────────────────────────────────────────
+
+chrome.downloads.onChanged.addListener(delta => {
+  const downloadId = delta.id;
+  const trackingInfo = state.downloads.get(downloadId);
+
+  if (!trackingInfo) {
+    return; // Not tracking this download
+  }
+
+  // Send progress updates via native messaging
+  if (nativePort) {
+    const progressUpdate = {
+      type: 'downloadProgress',
+      downloadId,
+      streamId: trackingInfo.streamId,
+      delta,
+    };
+
+    // State change (in_progress, interrupted, complete)
+    if (delta.state) {
+      progressUpdate.state = delta.state.current;
+      trackingInfo.status = delta.state.current;
+
+      if (delta.state.current === 'complete') {
+        progressUpdate.completedAt = Date.now();
+        progressUpdate.duration = Date.now() - trackingInfo.startTime;
+      }
+    }
+
+    // Progress update (bytes received)
+    if (delta.bytesReceived) {
+      progressUpdate.bytesReceived = delta.bytesReceived.current;
+    }
+
+    if (delta.totalBytes) {
+      progressUpdate.totalBytes = delta.totalBytes.current;
+    }
+
+    // File path available (only on completion)
+    if (delta.filename) {
+      progressUpdate.fileName = delta.filename.current;
+    }
+
+    // Error
+    if (delta.error) {
+      progressUpdate.error = delta.error.current;
+    }
+
+    // Pause/resume state
+    if (delta.paused !== undefined) {
+      progressUpdate.paused = delta.paused.current;
+    }
+
+    try {
+      nativePort.postMessage(progressUpdate);
+    } catch (error) {
+      console.warn('[Aglit] Failed to send download progress:', error.message);
+    }
+  }
+
+  // Clean up completed/failed downloads after a delay
+  if (delta.state?.current === 'complete' || delta.state?.current === 'interrupted') {
+    setTimeout(() => {
+      state.downloads.delete(downloadId);
+    }, 60000); // Keep for 1 minute after completion
+  }
+});
+
 // ─── Native Messaging Support ────────────────────────────────────────────────
 // Listen for messages from the desktop app via native messaging
 
@@ -248,9 +405,17 @@ function connectToNativeHost() {
     nativePort.onMessage.addListener(async message => {
       try {
         const response = await handleNativeMessage(message);
+        // Include requestId in response for request routing
+        if (message.requestId) {
+          response.requestId = message.requestId;
+        }
         nativePort.postMessage(response);
       } catch (error) {
-        nativePort.postMessage({ ok: false, error: error.message });
+        nativePort.postMessage({
+          ok: false,
+          error: error.message,
+          requestId: message.requestId,
+        });
       }
     });
 
@@ -305,6 +470,15 @@ async function handleNativeMessage(message) {
       }
       return { ok: true, title: tab.title, url: tab.url };
     }
+
+    case 'download':
+      return handleDownload(message);
+
+    case 'getDownloadProgress':
+      return handleGetDownloadProgress(message);
+
+    case 'getNetworkLogs':
+      return handleGetNetworkLogs();
 
     default:
       return { ok: false, error: 'Unknown native message type.' };

@@ -238,8 +238,127 @@ export class ChromeExtensionService {
   }
 
   /**
+   * Request a download via the Chrome extension
+   * This uses Chrome's native downloads API which handles:
+   * - Authentication (preserves cookies)
+   * - No CORS restrictions
+   * - Real-time progress tracking
+   * - Automatic file naming
+   */
+  async requestDownload(
+    url: string,
+    fileName?: string,
+    streamId?: string,
+    saveAs?: boolean
+  ): Promise<{
+    success: boolean;
+    downloadId?: number;
+    streamId?: string;
+    error?: string;
+  }> {
+    try {
+      const available = await this.isExtensionAvailable();
+      if (!available) {
+        return {
+          success: false,
+          error: 'Chrome extension not available',
+        };
+      }
+
+      const response = await this.sendNativeMessage(
+        {
+          type: 'download',
+          url,
+          fileName,
+          streamId,
+          saveAs: saveAs || false,
+        },
+        30000 // 30 second timeout for download to start
+      );
+
+      if (response.ok) {
+        return {
+          success: true,
+          downloadId: response.downloadId,
+          streamId: response.streamId,
+        };
+      } else {
+        return {
+          success: false,
+          error: response.error || 'Download request failed',
+        };
+      }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
+   * Get download progress from the Chrome extension
+   */
+  async getDownloadProgress(downloadId: number): Promise<{
+    success: boolean;
+    downloadId?: number;
+    streamId?: string;
+    state?: string;
+    bytesReceived?: number;
+    totalBytes?: number;
+    fileName?: string;
+    url?: string;
+    paused?: boolean;
+    canResume?: boolean;
+    error?: string;
+  }> {
+    try {
+      const available = await this.isExtensionAvailable();
+      if (!available) {
+        return {
+          success: false,
+          error: 'Chrome extension not available',
+        };
+      }
+
+      const response = await this.sendNativeMessage(
+        {
+          type: 'getDownloadProgress',
+          downloadId,
+        },
+        5000
+      );
+
+      if (response.ok) {
+        return {
+          success: true,
+          downloadId: response.downloadId,
+          streamId: response.streamId,
+          state: response.state,
+          bytesReceived: response.bytesReceived,
+          totalBytes: response.totalBytes,
+          fileName: response.fileName,
+          url: response.url,
+          paused: response.paused,
+          canResume: response.canResume,
+        };
+      } else {
+        return {
+          success: false,
+          error: response.error || 'Failed to get download progress',
+        };
+      }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
    * Send a message to the Chrome extension via native messaging
-   * This uses Chrome's native messaging protocol which communicates via stdin/stdout
+   * This connects to the native host's HTTP server which forwards messages to the extension
    */
   private async sendNativeMessage(message: any, timeoutMs: number = 5000): Promise<any> {
     return new Promise((resolve, reject) => {
@@ -248,18 +367,74 @@ export class ChromeExtensionService {
       }, timeoutMs);
 
       try {
-        // For now, we'll use a simple approach: check if Chrome is running
-        // In a full implementation, this would use the native messaging host
-        // For the initial version, we'll return a simulated response
+        // Read the port file to find which port the native host is listening on
+        const portFile = this.storageManager.getFullFilePath(['logs', 'chrome-native-host.port'], {
+          ensureDirectory: false,
+        });
 
-        // TODO: Implement actual native messaging host communication
-        // This requires:
-        // 1. Installing the native messaging host manifest
-        // 2. Creating a Node.js script that Chrome can invoke
-        // 3. Setting up stdin/stdout communication
+        if (!fs.existsSync(portFile)) {
+          clearTimeout(timer);
+          reject(
+            new Error(
+              'Native host not running - Chrome extension must be running to use this feature'
+            )
+          );
+          return;
+        }
 
-        clearTimeout(timer);
-        reject(new Error('Native messaging not yet implemented - use AppleScript fallback'));
+        const port = parseInt(fs.readFileSync(portFile, 'utf-8').trim(), 10);
+        if (isNaN(port) || port < 1024 || port > 65535) {
+          clearTimeout(timer);
+          reject(new Error('Invalid native host port'));
+          return;
+        }
+
+        // Send HTTP POST to native host
+        const http = require('http');
+        const postData = JSON.stringify(message);
+
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port,
+            path: '/',
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(postData),
+            },
+            timeout: timeoutMs,
+          },
+          (res: any) => {
+            let body = '';
+            res.on('data', (chunk: Buffer) => {
+              body += chunk.toString();
+            });
+            res.on('end', () => {
+              clearTimeout(timer);
+              try {
+                const response = JSON.parse(body);
+                resolve(response);
+              } catch (error) {
+                reject(new Error(`Invalid JSON response from native host: ${body}`));
+              }
+            });
+          }
+        );
+
+        req.on('error', (error: Error) => {
+          clearTimeout(timer);
+          reject(new Error(`Native host connection failed: ${error.message}`));
+        });
+
+        req.on('timeout', () => {
+          req.destroy();
+          clearTimeout(timer);
+          reject(new Error('Native host request timeout'));
+        });
+
+        req.write(postData);
+        req.end();
       } catch (error) {
         clearTimeout(timer);
         reject(error);
