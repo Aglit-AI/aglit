@@ -193,7 +193,7 @@ class SessionEventsManager {
   private isElectron = false;
   private notifyTimers: Map<string, number> = new Map();
   private retryTimers: Map<string, number> = new Map();
-  private readonly NOTIFY_THROTTLE_MS = 100; // Throttle notifications to max 10/sec per session
+  private readonly NOTIFY_THROTTLE_MS = 50; // Throttle notifications to max 20/sec per session (reduced from 100ms)
   private readonly MAX_EVENTS_PER_SESSION = 2500;
   private recentHistoryRefreshTimer: number | null = null;
   private recentEventSignatures: Map<string, { order: string[]; set: Set<string> }> = new Map();

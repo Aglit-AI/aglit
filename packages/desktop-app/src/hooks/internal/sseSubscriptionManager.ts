@@ -887,6 +887,7 @@ class SSESubscriptionManager {
         void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
         this.requestRecentHistoryRefresh();
         // Trigger immediate UI update so stop button shows up right away on Safari/iOS
+        // Mark as new session so notifyListeners bypasses debounce
         hasStopOrEndTransition = true;
       }
       // Handle status transitions - unsubscribe when session completes/stops
@@ -1061,11 +1062,16 @@ class SSESubscriptionManager {
 
   /**
    * Notify all listeners that data has changed
+   * @param immediate - Skip 16ms debounce for critical events (stop/end/new sessions)
+   * @param newSessionId - If provided, marks this as a brand new session notification
    */
-  private notifyListeners(immediate: boolean = false): void {
+  private notifyListeners(immediate: boolean = false, newSessionId?: string): void {
+    // Bypass debounce for new sessions so UI shows "thinking" state immediately
+    const shouldBypassDebounce = immediate || Boolean(newSessionId);
+
     for (const listener of this.listeners) {
       try {
-        listener(immediate);
+        listener(shouldBypassDebounce);
       } catch (error) {
         debugWarn('⚠️ [SSEManager] Listener error:', error);
       }

@@ -3209,20 +3209,18 @@ export function useChatDialogController({
       sessionIdRef.current = newSessionId;
       setSessionId(newSessionId);
 
-      // For prewarmed sessions, don't mark active yet — the backend keeps them
-      // hidden (hiddenUntilUserMessage) until the first user message is sent.
-      // SSE will surface the session once the message is processed.
-      if (!init.prewarmed) {
-        markSessionActive(newSessionId, {
-          agentId,
-          agentName: resolvedAgent?.name ?? agentId,
-          title: resolvedAgent?.name || agentId,
-          provider:
-            normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
-          lastActivity: Date.now(),
-          isStreaming: true,
-        });
-      }
+      // Mark prewarmed sessions active eagerly (even though backend hides them via hiddenUntilUserMessage).
+      // This ensures the UI shows "thinking" state immediately when the first message is sent.
+      // The session will be filtered by the backend but ready to appear instantly once unhidden.
+      markSessionActive(newSessionId, {
+        agentId,
+        agentName: resolvedAgent?.name ?? agentId,
+        title: resolvedAgent?.name || agentId,
+        provider:
+          normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
+        lastActivity: Date.now(),
+        isStreaming: true,
+      });
 
       // Clear any stale cached conversation data for this session ID
       // (warm sessions may reuse IDs, so the store might have old data)
@@ -5584,23 +5582,9 @@ export function useChatDialogController({
           sessionIdRef.current = resolvedSessionId;
           setSessionId(resolvedSessionId);
 
-          // For prewarmed sessions, skip marking active here — the backend keeps them
-          // hidden (hiddenUntilUserMessage) until the first message is processed.
-          // The general markSessionActive below (outside the init block) handles
-          // making the session visible when the user sends their first message.
-          if (!init.prewarmed) {
-            markSessionActive(resolvedSessionId, {
-              agentId,
-              agentName: resolvedAgent?.name ?? agentId,
-              title: messageWithSystemPrompt || resolvedAgent?.name || agentId,
-              provider: sessionProvider,
-              lastActivity: Date.now(),
-              isStreaming: true,
-            });
-          }
-
-          // Immediately subscribe to SSE events for the new session
-          // Don't wait for useEffect - ensures events flow for windowed mode
+          // Immediately subscribe to SSE events BEFORE marking active.
+          // This ensures the subscription is established before /chats/stream starts sending events,
+          // preventing race conditions where events arrive before the subscription is ready.
           if (!sessionEventsManager.isSubscribed(resolvedSessionId)) {
             sessionEventsManager.subscribeToSession(resolvedSessionId, agentId).catch(error => {
               console.warn('[handleStream] Failed to subscribe to new session events', {
@@ -5610,6 +5594,18 @@ export function useChatDialogController({
               });
             });
           }
+
+          // Mark prewarmed sessions active eagerly (even though backend hides them via hiddenUntilUserMessage).
+          // This ensures the UI shows "thinking" state immediately when the first message is sent.
+          // The session will be filtered by the backend but ready to appear instantly once unhidden.
+          markSessionActive(resolvedSessionId, {
+            agentId,
+            agentName: resolvedAgent?.name ?? agentId,
+            title: messageWithSystemPrompt || resolvedAgent?.name || agentId,
+            provider: sessionProvider,
+            lastActivity: Date.now(),
+            isStreaming: true,
+          });
 
           if (!sourceSession) {
             sourceSession = {
