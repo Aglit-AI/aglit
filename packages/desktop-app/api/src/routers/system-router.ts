@@ -21,6 +21,7 @@ import { PathManager } from '../utils/path-manager';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { clearPrewarmSessions } from '../services/chat/prewarm-session-service';
+import { ChromeExtensionService } from '../services/core/browser/chrome-extension-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
 import {
@@ -3356,13 +3357,13 @@ export function createSystemRouter(
     handler: chromeJsAccessSetupHandler,
   });
 
-  // Chrome Extension status check (macOS only, best-effort)
+  // Chrome Extension status check - uses native messaging ping to verify extension is actually connected
   const chromeExtensionStatusHandler = async (_req: Request, res: Response) => {
     if (process.platform !== 'darwin') {
       return res.json({
         chromeInstalled: false,
         extensionInstalled: false,
-        extensionEnabled: false,
+        connected: false,
         status: 'not_applicable',
       });
     }
@@ -3372,51 +3373,36 @@ export function createSystemRouter(
       return res.json({
         chromeInstalled: false,
         extensionInstalled: false,
-        extensionEnabled: false,
+        connected: false,
         status: 'not_installed',
       });
     }
 
+    // Use ChromeExtensionService to ping the extension via native messaging
+    // This verifies the extension is actually installed AND the native messaging host is working
+    const chromeExtensionService = container.resolve(ChromeExtensionService);
+    const isAvailable = await chromeExtensionService.isExtensionAvailable();
+
     const extensionPath = fs.existsSync(CHROME_EXTENSION_TARGET_PATH)
       ? CHROME_EXTENSION_TARGET_PATH
       : resolveChromeExtensionPath();
-    let match: { id: string; enabled: boolean; path?: string } | null = null;
 
-    for (const prefsPath of getChromePreferencesPaths()) {
-      if (!fs.existsSync(prefsPath)) {
-        continue;
-      }
-      try {
-        const raw = fs.readFileSync(prefsPath, 'utf8');
-        const sanitized = stripJsonComments(raw);
-        const preferences = JSON.parse(sanitized);
-        const result = findExtensionInPreferences(preferences);
-        if (result) {
-          match = result;
-          break;
-        }
-      } catch (error) {
-        console.warn('⚠️ [SystemRouter] Failed to read Chrome preferences:', error);
-      }
-    }
-
-    if (match) {
+    if (isAvailable) {
       return res.json({
         chromeInstalled: true,
         extensionInstalled: true,
-        extensionEnabled: match.enabled,
-        extensionId: match.id,
-        extensionPath: match.path ?? extensionPath,
-        status: match.enabled ? 'installed' : 'disabled',
+        connected: true,
+        extensionPath,
+        status: 'connected',
       });
     }
 
     return res.json({
       chromeInstalled: true,
       extensionInstalled: false,
-      extensionEnabled: false,
+      connected: false,
       extensionPath,
-      status: 'not_installed',
+      status: 'not_connected',
     });
   };
 
