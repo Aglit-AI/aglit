@@ -41,11 +41,10 @@ async function checkConnection() {
       return;
     }
 
-    // Check if native messaging is connected by trying to get page info
-    // This will fail if native host isn't connected
-    const nativeTest = await sendMessage({ type: 'getPageInfo' });
+    // Check if native messaging is connected
+    const nativeStatus = await sendMessage({ type: 'getNativeStatus' });
 
-    if (nativeTest && nativeTest.ok) {
+    if (nativeStatus && nativeStatus.ok && nativeStatus.connected) {
       updateStatus('connected', 'Connected', 'Desktop app can control this browser');
     } else {
       updateStatus(

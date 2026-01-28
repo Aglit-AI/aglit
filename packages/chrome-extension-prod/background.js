@@ -471,6 +471,10 @@ async function handleNativeMessage(message) {
       return { ok: true, title: tab.title, url: tab.url };
     }
 
+    case 'getNativeStatus': {
+      return { ok: true, connected: nativePort !== null };
+    }
+
     case 'download':
       return handleDownload(message);
 
