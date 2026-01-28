@@ -1268,6 +1268,18 @@ class VoiceWebSocketService {
           summonedViaWakeWord: session.config.summonedViaWakeWord,
         });
 
+        // Emit session_created for wake word summons with existing session ID
+        // (the initializeAgentSession path already emits this for new sessions)
+        if (summonedViaWakeWord && newSessionId && msg.sessionId) {
+          this.sendJson(session.ws, {
+            type: 'session_created',
+            sessionId: newSessionId,
+            agentId: msg.agentId,
+            timestamp: Date.now(),
+            prewarmed: true,
+          });
+        }
+
         // Prime the voice in the background to reduce first-utterance latency
         // Only prime if voice is set, this is a voice session (serverLoop=true), and not already primed
         if (ttsVoice && session.config.serverLoop && !this.primedVoices.has(ttsVoice)) {
@@ -3749,7 +3761,9 @@ class VoiceWebSocketService {
       return false;
     }
 
-    const existing = getActiveProviderInvocations().find(
+    // Include hidden sessions (prewarm sessions have hiddenUntilUserMessage: true)
+    // so we can queue messages to them via PendingUserMessageService
+    const existing = getActiveProviderInvocations(true).find(
       entry => entry.sessionId === chatSessionId && entry.status === 'active'
     );
     if (existing) {

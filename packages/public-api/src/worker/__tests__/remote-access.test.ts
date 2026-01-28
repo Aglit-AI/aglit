@@ -141,6 +141,396 @@ describe('Remote access tunnel registration', () => {
   });
 });
 
+describe('Multi-device remote access', () => {
+  let userRegistry: InMemoryKV;
+  let tunnelRegistry: InMemoryKV;
+  let subscriptionRegistry: InMemoryKV;
+  let emailToUserIdRegistry: InMemoryKV;
+  let agentStore: InMemoryKV;
+
+  const baseHeaders = {
+    'Content-Type': 'application/json',
+    Cookie: 'aglit_session_id=session-123; aglit_csrf_token=csrf-token',
+    'X-AGLIT-CSRF': 'csrf-token',
+  };
+
+  const createEnv = () => ({
+    USER_REGISTRY: userRegistry,
+    USER_TUNNELS: tunnelRegistry,
+    USER_SESSIONS: createInMemoryKV(),
+    SUBSCRIPTION_REGISTRY: subscriptionRegistry,
+    EMAIL_TO_USER_ID: emailToUserIdRegistry,
+    ENTERPRISE_SEATS: createInMemoryKV(),
+    AGENT_STORE: agentStore,
+    ENVIRONMENT: 'test',
+    GOOGLE_CLIENT_ID: 'client',
+    GOOGLE_CLIENT_SECRET: 'secret',
+    DOMAIN_NAME: 'example.aglit.ai',
+    STRIPE_SECRET_KEY: 'sk_test_dummy',
+  });
+
+  beforeEach(() => {
+    userRegistry = createInMemoryKV();
+    tunnelRegistry = createInMemoryKV();
+    subscriptionRegistry = createInMemoryKV();
+    emailToUserIdRegistry = createInMemoryKV();
+    agentStore = createInMemoryKV();
+    currentUserId = 'user-123';
+    jest.clearAllMocks();
+  });
+
+  it('registers a new device via POST /me/devices', async () => {
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-abc123',
+          deviceName: 'MacBook-Pro',
+          tunnelUrl: 'https://abc123.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { success: boolean; deviceId: string; totalDevices: number };
+    expect(json.success).toBe(true);
+    expect(json.deviceId).toBe('device-abc123');
+    expect(json.totalDevices).toBe(1);
+
+    // Verify stored data
+    const stored = await tunnelRegistry.get(currentUserId);
+    expect(stored).not.toBeNull();
+    const record = JSON.parse(stored as string);
+    expect(record.devices).toHaveLength(1);
+    expect(record.devices[0].deviceId).toBe('device-abc123');
+    expect(record.devices[0].deviceName).toBe('MacBook-Pro');
+    expect(record.devices[0].tunnelUrl).toBe('https://abc123.trycloudflare.com');
+    expect(record.devices[0].enabled).toBe(true);
+  });
+
+  it('updates an existing device when re-registering with same deviceId', async () => {
+    // Register first device
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-abc123',
+          deviceName: 'MacBook-Pro',
+          tunnelUrl: 'https://abc123.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      createEnv()
+    );
+
+    // Update the same device with new tunnel URL
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-abc123',
+          deviceName: 'MacBook-Pro-Updated',
+          tunnelUrl: 'https://xyz789.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { success: boolean; totalDevices: number };
+    expect(json.success).toBe(true);
+    expect(json.totalDevices).toBe(1); // Still only 1 device
+
+    // Verify updated data
+    const stored = await tunnelRegistry.get(currentUserId);
+    const record = JSON.parse(stored as string);
+    expect(record.devices).toHaveLength(1);
+    expect(record.devices[0].deviceName).toBe('MacBook-Pro-Updated');
+    expect(record.devices[0].tunnelUrl).toBe('https://xyz789.trycloudflare.com');
+  });
+
+  it('registers multiple devices for the same user', async () => {
+    // Register first device (MacBook)
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-mac',
+          deviceName: 'MacBook-Pro',
+          tunnelUrl: 'https://mac.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      createEnv()
+    );
+
+    // Register second device (Windows)
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-win',
+          deviceName: 'Windows-Desktop',
+          tunnelUrl: 'https://win.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { totalDevices: number };
+    expect(json.totalDevices).toBe(2);
+
+    // Verify both devices are stored
+    const stored = await tunnelRegistry.get(currentUserId);
+    const record = JSON.parse(stored as string);
+    expect(record.devices).toHaveLength(2);
+    expect(record.devices.map((d: { deviceId: string }) => d.deviceId)).toContain('device-mac');
+    expect(record.devices.map((d: { deviceId: string }) => d.deviceId)).toContain('device-win');
+  });
+
+  it('deletes a specific device via DELETE /me/devices/:deviceId', async () => {
+    // Register two devices
+    const env = createEnv();
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-mac',
+          deviceName: 'MacBook-Pro',
+          tunnelUrl: 'https://mac.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      env
+    );
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-win',
+          deviceName: 'Windows-Desktop',
+          tunnelUrl: 'https://win.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      env
+    );
+
+    // Delete the MacBook
+    const response = await app.request(
+      '/me/devices/device-mac',
+      {
+        method: 'DELETE',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { success: boolean; remainingDevices: number };
+    expect(json.success).toBe(true);
+    expect(json.remainingDevices).toBe(1);
+
+    // Verify only Windows device remains
+    const stored = await tunnelRegistry.get(currentUserId);
+    const record = JSON.parse(stored as string);
+    expect(record.devices).toHaveLength(1);
+    expect(record.devices[0].deviceId).toBe('device-win');
+  });
+
+  it('returns 404 when deleting non-existent device', async () => {
+    // Register a device first
+    const env = createEnv();
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-mac',
+          deviceName: 'MacBook-Pro',
+          tunnelUrl: 'https://mac.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      env
+    );
+
+    // Try to delete non-existent device
+    const response = await app.request(
+      '/me/devices/device-nonexistent',
+      {
+        method: 'DELETE',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(404);
+    const json = (await response.json()) as { error: string };
+    expect(json.error).toBe('Not Found');
+  });
+
+  it('lists all registered devices via GET /me/devices', async () => {
+    // Register two devices
+    const env = createEnv();
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-mac',
+          deviceName: 'MacBook-Pro',
+          tunnelUrl: 'https://mac.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      env
+    );
+    await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-win',
+          deviceName: 'Windows-Desktop',
+          tunnelUrl: 'https://win.trycloudflare.com',
+          enabled: false, // Disabled device
+        }),
+      },
+      env
+    );
+
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      success: boolean;
+      devices: Array<{ deviceId: string; deviceName: string; enabled: boolean }>;
+      totalDevices: number;
+    };
+    expect(json.success).toBe(true);
+    expect(json.totalDevices).toBe(2);
+    // Note: GET /me/devices returns only enabled devices via getEnabledDevices
+    expect(json.devices.length).toBeGreaterThanOrEqual(1);
+    // Tunnel URLs should not be exposed in the response
+    expect(json.devices.every((d: any) => !d.tunnelUrl)).toBe(true);
+  });
+
+  it('migrates legacy single-device record to multi-device format', async () => {
+    // Set up legacy single-device record
+    await tunnelRegistry.put(
+      currentUserId,
+      JSON.stringify({
+        userId: currentUserId,
+        tunnelUrl: 'https://legacy.trycloudflare.com',
+        enabled: true,
+        registeredAt: '2024-01-01T00:00:00.000Z',
+      })
+    );
+
+    // Register a new device - should migrate legacy record
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-new',
+          deviceName: 'New-MacBook',
+          tunnelUrl: 'https://new.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+
+    // Verify both legacy and new devices exist
+    const stored = await tunnelRegistry.get(currentUserId);
+    const record = JSON.parse(stored as string);
+    expect(record.devices).toHaveLength(2);
+    expect(record.devices.map((d: { deviceId: string }) => d.deviceId)).toContain('legacy');
+    expect(record.devices.map((d: { deviceId: string }) => d.deviceId)).toContain('device-new');
+  });
+
+  it('validates required fields for device registration', async () => {
+    // Missing deviceId
+    let response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceName: 'MacBook-Pro',
+          tunnelUrl: 'https://test.trycloudflare.com',
+        }),
+      },
+      createEnv()
+    );
+    expect(response.status).toBe(400);
+
+    // Missing deviceName
+    response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-123',
+          tunnelUrl: 'https://test.trycloudflare.com',
+        }),
+      },
+      createEnv()
+    );
+    expect(response.status).toBe(400);
+
+    // Missing tunnelUrl
+    response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-123',
+          deviceName: 'MacBook-Pro',
+        }),
+      },
+      createEnv()
+    );
+    expect(response.status).toBe(400);
+  });
+});
+
 describe('Agent archive publishing', () => {
   let userRegistry: InMemoryKV;
   let agentStore: InMemoryKV;

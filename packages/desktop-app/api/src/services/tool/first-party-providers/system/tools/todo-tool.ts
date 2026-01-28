@@ -139,26 +139,27 @@ export class TodoTool extends BaseTool {
     sessionId: string,
     args: TodoMarkDoneInput
   ): Promise<CallToolResult> {
-    const { todoId, toolExecutionId, windowId, cancelledType, cancelledReason, notes } = args;
+    const { todoId, toolExecutionId, userCompleted, windowId, cancelledType, cancelledReason, notes } = args;
 
     if (typeof todoId !== 'string' || !todoId.trim()) {
       return this.createErrorResult('todoId is required', { windowId: 'system' });
     }
 
     const hasToolProof = Boolean(toolExecutionId && toolExecutionId.trim().length > 0);
+    const hasUserCompleted = userCompleted === true;
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
 
-    const actionCount = [hasToolProof, hasCancellation].filter(Boolean).length;
+    const actionCount = [hasToolProof, hasUserCompleted, hasCancellation].filter(Boolean).length;
 
     if (actionCount === 0) {
       return this.createErrorResult(
-        'Must provide either toolExecutionId (for completion) or cancelledType (for cancellation)',
+        'Must provide toolExecutionId (for completion with proof), userCompleted: true (for manual completion), or cancelledType (for cancellation)',
         { windowId: 'system' }
       );
     }
 
     if (actionCount > 1) {
-      return this.createErrorResult('Provide only ONE of: toolExecutionId or cancelledType', {
+      return this.createErrorResult('Provide only ONE of: toolExecutionId, userCompleted, or cancelledType', {
         windowId: 'system',
       });
     }
@@ -228,6 +229,43 @@ export class TodoTool extends BaseTool {
           },
           'system',
           `Marked todo as ${typeLabel}: "${updatedItem.content}"\nReason: ${updatedItem.cancelledReason}`
+        );
+      }
+
+      // Handle user-completed (no proof required)
+      if (hasUserCompleted) {
+        const userProof: SessionTodoProof = {
+          id: `user-completed-${Date.now()}`,
+          toolName: 'user_action',
+          displayName: 'Manually completed by user',
+          timestamp: Date.now(),
+          description: notes || 'Marked as done by user',
+          success: true,
+        };
+
+        const updatedItem = await this.todoService.markTodoDone(
+          agentId,
+          sessionId,
+          todoId,
+          userProof,
+          notes
+        );
+
+        if (!updatedItem) {
+          return this.createErrorResult(`Failed to update todo '${todoId}'`, {
+            windowId: 'system',
+          });
+        }
+
+        return this.createSuccessResult(
+          {
+            todoId: updatedItem.id,
+            content: updatedItem.content,
+            status: updatedItem.status,
+            userCompleted: true,
+          },
+          'system',
+          `Marked todo as completed by user: "${updatedItem.content}"`
         );
       }
 

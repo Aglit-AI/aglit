@@ -206,6 +206,7 @@ import {
   ViewTodosResponse,
   WaitRequest,
   WaitResponse,
+  CameraResponse,
 } from './tools';
 import { KeyValueGrid } from './tools/browserPreviewUtils';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
@@ -2092,6 +2093,22 @@ function FormattedToolRequestAndResponseComponent({
         return <SpeakRequest args={args} />;
       }
       return showResponse ? fallbackResponse : fallbackRequest;
+    }
+
+    // Camera tool (remote and desktop camera capture)
+    case 'p1_camera': {
+      if (showResponse) {
+        return (
+          <CameraResponse
+            args={args}
+            result={result}
+            isError={execution.isError}
+            _meta={previewMeta}
+          />
+        );
+      }
+      // No custom request preview - use fallback
+      return fallbackRequest;
     }
 
     default:

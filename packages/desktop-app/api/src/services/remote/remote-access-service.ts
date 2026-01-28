@@ -5,6 +5,7 @@ import { ChildProcess } from 'child_process';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
 import * as fs from 'fs';
+import * as os from 'os';
 import { promises as fsPromises } from 'fs';
 import type { Server } from 'http';
 import { inject, singleton } from 'tsyringe';
@@ -65,6 +66,40 @@ export class RegistrationError extends Error {
     super(message);
     this.name = 'RegistrationError';
   }
+}
+
+// =============================================================================
+// MULTI-DEVICE IDENTIFICATION HELPERS
+// =============================================================================
+
+/**
+ * Generate a stable device ID for this machine.
+ * Uses hostname, platform, and arch to create a consistent identifier
+ * that persists across app restarts but is unique per machine.
+ */
+export function getDeviceId(): string {
+  const parts = [os.hostname(), os.platform(), os.arch()];
+  return crypto.createHash('sha256').update(parts.join(':')).digest('hex').slice(0, 16);
+}
+
+/**
+ * Get a human-readable device name for this machine.
+ * Uses the OS hostname, with common domain suffixes stripped.
+ */
+export function getDeviceName(): string {
+  const hostname = os.hostname();
+  // Remove common domain suffixes for cleaner display
+  return hostname.replace(/\.(local|localdomain|lan|home)$/i, '');
+}
+
+/**
+ * Get full device info for registration.
+ */
+export function getDeviceInfo(): { deviceId: string; deviceName: string } {
+  return {
+    deviceId: getDeviceId(),
+    deviceName: getDeviceName(),
+  };
 }
 
 export interface ChatStreamPreferences {
@@ -5919,19 +5954,50 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Register user's remote access URLs with the public API
+   * Register user's remote access URLs with the public API.
+   * Uses the multi-device endpoint (/users/me/devices) for new registrations,
+   * with fallback to legacy endpoint (/users/me/remote-access) for compatibility.
    */
   private async registerUserRemoteAccessWithAPI(_userId: string, tunnelUrl: string): Promise<void> {
+    // Ensure tunnel URL has https:// protocol
+    const normalizedTunnelUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
+
+    // Get device identification for multi-device support
+    const { deviceId, deviceName } = getDeviceInfo();
+
+    this.log(
+      `📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}, tunnelUrl=${normalizedTunnelUrl}`
+    );
+
     try {
-      const managementServiceUrl = this.managementServiceUrl;
-      // Prefer REST-style path handled by public API worker
-      const registrationUrl = `${managementServiceUrl}/users/me/remote-access`;
+      // Try new multi-device endpoint first
+      const response = await this.callManagementService<{
+        success: boolean;
+        deviceId?: string;
+        totalDevices?: number;
+      }>('users/me/devices', {
+        deviceId,
+        deviceName,
+        tunnelUrl: normalizedTunnelUrl,
+        enabled: true,
+      });
 
-      // Ensure tunnel URL has https:// protocol
-      const normalizedTunnelUrl = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
+      if (response.success) {
+        this.log(
+          `✅ Successfully registered device with public API (total devices: ${response.totalDevices ?? 'unknown'})`
+        );
+        this.userRemoteAccessRegistrationAt = Date.now();
+        return;
+      }
+    } catch (error) {
+      // If the new endpoint fails, fall back to legacy endpoint
+      this.log(
+        `⚠️ New device endpoint failed, trying legacy endpoint: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
 
-      this.log(`📡 Registering user remote access with API: ${registrationUrl}`);
-
+    // Fallback to legacy single-device endpoint
+    try {
       const response = await this.callManagementService<{ success: boolean }>(
         `users/me/remote-access`,
         {
@@ -5941,7 +6007,7 @@ export class RemoteAccessService extends EventEmitter {
       );
 
       if (response.success) {
-        this.log(`✅ Successfully registered user remote access with public API`);
+        this.log(`✅ Successfully registered user remote access with public API (legacy)`);
         this.userRemoteAccessRegistrationAt = Date.now();
       }
     } catch (error) {
@@ -5953,13 +6019,36 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Deregister user's remote access from the public API
+   * Deregister user's remote access from the public API.
+   * Uses the multi-device endpoint to remove this specific device,
+   * with fallback to legacy endpoint for compatibility.
    */
   private async deregisterUserRemoteAccessFromAPI(_userId: string): Promise<void> {
-    try {
-      this.log(`📡 Deregistering user remote access from API`);
+    const { deviceId, deviceName } = getDeviceInfo();
 
-      // Use callManagementService with DELETE method to include auth headers
+    this.log(`📡 Deregistering device from API: deviceId=${deviceId}, deviceName=${deviceName}`);
+
+    try {
+      // Try new multi-device endpoint first
+      await this.callManagementService<{ success: boolean }>(
+        `users/me/devices/${deviceId}`,
+        {},
+        0,
+        'DELETE'
+      );
+
+      this.log(`✅ Successfully deregistered device from public API`);
+      this.userRemoteAccessRegistrationAt = null;
+      return;
+    } catch (error) {
+      // If the new endpoint fails, fall back to legacy endpoint
+      this.log(
+        `⚠️ New device endpoint failed, trying legacy endpoint: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+
+    // Fallback to legacy single-device endpoint
+    try {
       await this.callManagementService<{ success: boolean }>(
         `users/me/remote-access`,
         { enabled: false },
@@ -5967,7 +6056,7 @@ export class RemoteAccessService extends EventEmitter {
         'DELETE'
       );
 
-      this.log(`✅ Successfully deregistered user remote access from public API`);
+      this.log(`✅ Successfully deregistered user remote access from public API (legacy)`);
       this.userRemoteAccessRegistrationAt = null;
     } catch (error) {
       this.log(

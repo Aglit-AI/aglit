@@ -41,6 +41,7 @@ export { MarkTodoDoneResponse } from './MarkTodoDoneResponse';
 export { TodoListSnapshot, type TodoItem } from './TodoListSnapshot';
 export { WaitResponse } from './WaitResponse';
 export { CustomToolResponse } from './CustomToolResponse';
+export { CameraResponse } from './CameraResponse';
 
 const truncateText = (value: string, maxLength: number) =>
   value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;

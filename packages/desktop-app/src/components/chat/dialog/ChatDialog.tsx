@@ -1403,6 +1403,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (trimmed) {
           console.log('[ChatDialog] Voice session_created received:', trimmed);
           syncSessionId(trimmed);
+          // Mark session active immediately so UI shows Stop button during voice summons
+          const eventAgentId = (event as { agentId?: string }).agentId ?? agentId;
+          markSessionActive(trimmed, {
+            agentId: eventAgentId,
+            agentName: agent?.name ?? eventAgentId,
+            lastActivity: Date.now(),
+            isStreaming: true,
+          });
         }
       }
 
@@ -2839,7 +2847,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [settingsSessionId, updateSettingsSession]
   );
 
-  const { handleCancelTodo, handleCloseResources } = useSessionActions({
+  const { handleCancelTodo, handleAddTodo, handleMarkTodoDone, handleCloseResources } = useSessionActions({
     currentSession: currentSession ?? null,
     agentId,
     sessionId,
@@ -4004,6 +4012,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               onViewStream: handleReasoningStreamPreview,
               onViewToolExecution: handleViewToolExecution,
               onCancelTodo: handleCancelTodo,
+              onMarkTodoDone: handleMarkTodoDone,
+              onAddTodo: handleAddTodo,
             },
           }}
         />

@@ -270,6 +270,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return handleGetDownloadProgress(message);
       case 'status':
         return handleStatus();
+      case 'getNativeStatus':
+        return { ok: true, connected: nativePort !== null };
       default:
         return { ok: false, error: 'Unknown message type.' };
     }
@@ -469,10 +471,6 @@ async function handleNativeMessage(message) {
         return { ok: false, error: 'No active tab found.' };
       }
       return { ok: true, title: tab.title, url: tab.url };
-    }
-
-    case 'getNativeStatus': {
-      return { ok: true, connected: nativePort !== null };
     }
 
     case 'download':

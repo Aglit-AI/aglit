@@ -13,10 +13,94 @@ import { AuthorizationService } from '../services/authorization-service';
 
 type HonoRequestContext = Context;
 
+/**
+ * Single device registration for multi-device support.
+ */
+type DeviceRegistration = {
+  deviceId: string;
+  deviceName: string;
+  tunnelUrl: string;
+  enabled: boolean;
+  registeredAt: string;
+  lastUpdated: string;
+  lastSeen?: string;
+};
+
+/**
+ * User tunnel registration from KV.
+ * Supports both legacy single-tunnel and new multi-device formats.
+ */
 type TunnelRegistration = {
   userId: string;
-  tunnelUrl: string;
+  // Legacy single-device fields
+  tunnelUrl?: string;
   enabled?: boolean;
+  // Multi-device support
+  devices?: DeviceRegistration[];
+};
+
+/**
+ * Parse a composite agent ID in the format "agentId@deviceId".
+ * Returns { agentId, deviceId } or { agentId: input, deviceId: undefined } if no @ found.
+ */
+const parseCompositeAgentId = (
+  compositeId: string
+): { agentId: string; deviceId: string | undefined } => {
+  const atIndex = compositeId.lastIndexOf('@');
+  if (atIndex === -1 || atIndex === compositeId.length - 1) {
+    return { agentId: compositeId, deviceId: undefined };
+  }
+  return {
+    agentId: compositeId.slice(0, atIndex),
+    deviceId: compositeId.slice(atIndex + 1),
+  };
+};
+
+/**
+ * Get all enabled devices from a TunnelRegistration.
+ * Handles both legacy single-device and new multi-device formats.
+ */
+const getEnabledDevices = (record: TunnelRegistration): DeviceRegistration[] => {
+  if (record.devices && record.devices.length > 0) {
+    return record.devices.filter(d => d.enabled);
+  }
+  if (record.tunnelUrl && record.enabled !== false) {
+    return [
+      {
+        deviceId: 'legacy',
+        deviceName: 'Default',
+        tunnelUrl: record.tunnelUrl,
+        enabled: true,
+        registeredAt: new Date().toISOString(),
+        lastUpdated: new Date().toISOString(),
+      },
+    ];
+  }
+  return [];
+};
+
+/**
+ * Find a specific device by ID from a TunnelRegistration.
+ */
+const findDeviceById = (
+  record: TunnelRegistration,
+  deviceId: string
+): DeviceRegistration | undefined => {
+  if (record.devices) {
+    return record.devices.find(d => d.deviceId === deviceId && d.enabled);
+  }
+  // Legacy format: treat as single device with ID 'legacy'
+  if (deviceId === 'legacy' && record.tunnelUrl && record.enabled !== false) {
+    return {
+      deviceId: 'legacy',
+      deviceName: 'Default',
+      tunnelUrl: record.tunnelUrl,
+      enabled: true,
+      registeredAt: new Date().toISOString(),
+      lastUpdated: new Date().toISOString(),
+    };
+  }
+  return undefined;
 };
 
 type AuthenticatedUser = {
@@ -1612,9 +1696,21 @@ const resolveAgentBaseUrl = async (
   agentId: string | null,
   nonce: string
 ): Promise<string | Response> => {
+  // Parse composite agentId to extract deviceId for multi-device routing
+  let originalAgentId = agentId;
+  let deviceId: string | undefined;
+
+  if (agentId) {
+    const parsed = parseCompositeAgentId(agentId);
+    originalAgentId = parsed.agentId;
+    deviceId = parsed.deviceId;
+  }
+
   console.log('[RemoteChatProxy] resolveAgentBaseUrl called:', {
     userId: user.id,
     agentId,
+    originalAgentId,
+    deviceId,
     userEmail: authenticatedUser.email,
   });
 
@@ -1625,17 +1721,11 @@ const resolveAgentBaseUrl = async (
     hasTunnelInfo: !!tunnelInfo,
     tunnelUrl: tunnelInfo?.tunnelUrl ?? null,
     enabled: tunnelInfo?.enabled ?? null,
+    deviceCount: tunnelInfo?.devices?.length ?? 0,
   });
 
-  if (!tunnelInfo?.tunnelUrl || tunnelInfo.enabled === false) {
-    console.warn('[RemoteChatProxy] Tunnel not available:', {
-      userId: user.id,
-      reason: !tunnelInfo
-        ? 'no_tunnel_record'
-        : !tunnelInfo.tunnelUrl
-          ? 'empty_tunnel_url'
-          : 'tunnel_disabled',
-    });
+  if (!tunnelInfo) {
+    console.warn('[RemoteChatProxy] No tunnel record found for user:', user.id);
     return respondWithError(
       c,
       {
@@ -1650,11 +1740,68 @@ const resolveAgentBaseUrl = async (
     );
   }
 
-  const tunnelOrigin = normalizeBaseUrl(tunnelInfo.tunnelUrl);
+  // Determine the tunnel URL based on device routing
+  let targetTunnelUrl: string | undefined;
+  let targetDeviceName: string | undefined;
+
+  if (deviceId) {
+    // Multi-device routing: find the specific device
+    const device = findDeviceById(tunnelInfo, deviceId);
+    if (!device) {
+      console.warn('[RemoteChatProxy] Device not found:', {
+        userId: user.id,
+        deviceId,
+        availableDevices: tunnelInfo.devices?.map(d => d.deviceId) ?? [],
+      });
+      return respondWithError(
+        c,
+        {
+          status: 404,
+          code: 'device_not_found',
+          title: 'Device not found',
+          message: `The device "${deviceId}" is not registered or is offline.`,
+          hint: 'The device may have been disconnected. Try refreshing your agent list.',
+          actions: [{ label: 'Refresh', href: c.req.url }],
+        },
+        nonce
+      );
+    }
+    targetTunnelUrl = device.tunnelUrl;
+    targetDeviceName = device.deviceName;
+    console.log('[RemoteChatProxy] Multi-device routing to:', {
+      deviceId,
+      deviceName: targetDeviceName,
+      tunnelUrl: targetTunnelUrl,
+    });
+  } else {
+    // Legacy single-device mode or no device specified
+    const enabledDevices = getEnabledDevices(tunnelInfo);
+    if (enabledDevices.length === 0) {
+      console.warn('[RemoteChatProxy] No enabled devices found:', { userId: user.id });
+      return respondWithError(
+        c,
+        {
+          status: 404,
+          code: 'anywhere_access_disabled',
+          title: 'Anywhere Access is disabled',
+          message: 'No devices have Anywhere Access enabled.',
+          hint: 'Open the Aglit desktop app, enable Anywhere Access, then reload this page.',
+          actions: [{ label: 'Try again', href: c.req.url }],
+        },
+        nonce
+      );
+    }
+    // Use first enabled device (for backward compatibility)
+    targetTunnelUrl = enabledDevices[0].tunnelUrl;
+    targetDeviceName = enabledDevices[0].deviceName;
+  }
+
+  const tunnelOrigin = normalizeBaseUrl(targetTunnelUrl);
   if (!tunnelOrigin) {
     console.warn('[RemoteChatProxy] Failed to normalize tunnel URL:', {
       userId: user.id,
-      tunnelUrl: tunnelInfo.tunnelUrl,
+      tunnelUrl: targetTunnelUrl,
+      deviceName: targetDeviceName,
     });
     return respondWithError(
       c,
@@ -1670,9 +1817,12 @@ const resolveAgentBaseUrl = async (
     );
   }
 
-  if (!agentId) {
+  if (!originalAgentId) {
     return tunnelOrigin;
   }
+
+  // Use originalAgentId (without device suffix) for agent verification
+  const agentIdForVerification = originalAgentId;
 
   const cachedAgents = agentListCache.get(tunnelOrigin);
   const cacheFresh =
@@ -1680,7 +1830,7 @@ const resolveAgentBaseUrl = async (
 
   let agentVerified = false;
 
-  if (cacheFresh && cachedAgents.agentIds.includes(agentId)) {
+  if (cacheFresh && cachedAgents.agentIds.includes(agentIdForVerification)) {
     agentVerified = true;
   } else {
     if (!cacheFresh) {
@@ -1721,6 +1871,8 @@ const resolveAgentBaseUrl = async (
       const hasSessionToken = !!(remoteSessionHeader || remoteSessionCookie);
       console.debug('[RemoteChatProxy] Fetching remote agent list', {
         agentId,
+        originalAgentId: agentIdForVerification,
+        deviceId,
         agentsUrl,
         userEmail: authenticatedUser.email,
         hasSessionToken,
@@ -1738,7 +1890,7 @@ const resolveAgentBaseUrl = async (
         console.warn('[RemoteChatProxy] Failed to load agent metadata', {
           status: agentResponse.status,
           statusText: agentResponse.statusText,
-          agentId,
+          agentId: agentIdForVerification,
         });
         agentVerified = true;
       } else {
@@ -1749,10 +1901,12 @@ const resolveAgentBaseUrl = async (
         };
         const agentIds = (payload.agents ?? []).map(agent => agent.id);
         agentListCache.set(tunnelOrigin, { agentIds, timestamp: Date.now() });
-        const targetAgent = agentIds.includes(agentId);
+        // Use originalAgentId for verification (without device suffix)
+        const targetAgent = agentIds.includes(agentIdForVerification);
         if (!targetAgent) {
           console.warn('[RemoteChatProxy] Agent not found in metadata response', {
-            requestedAgentId: agentId,
+            requestedAgentId: agentIdForVerification,
+            compositeAgentId: agentId,
             availableAgentIds: agentIds.slice(0, 25),
             totalRemoteAgents: agentIds.length,
           });
@@ -2045,7 +2199,19 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
   const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
-  const agentId = agentIdFromQuery || agentIdFromCookie;
+  const compositeAgentId = agentIdFromQuery || agentIdFromCookie;
+
+  // Parse composite agent ID to extract original agentId and deviceId for multi-device routing
+  // Note: deviceId is parsed here for logging but actual routing is done in resolveAgentBaseUrl
+  const { agentId: originalAgentId, deviceId: _targetDeviceId } = compositeAgentId
+    ? parseCompositeAgentId(compositeAgentId)
+    : { agentId: null, deviceId: undefined };
+  void _targetDeviceId; // Suppress unused variable warning (routing happens in resolveAgentBaseUrl)
+
+  // Use compositeAgentId for routing (passed to resolveAgentBaseUrl to determine tunnel)
+  // Use originalAgentId when forwarding to desktop (desktop expects plain agentId)
+  const agentId = compositeAgentId; // Used for tunnel resolution
+  const agentIdForDesktop = originalAgentId; // Used when proxying to desktop
   const env = getRemoteEnv(c);
   const requestOrigin = c.req.header('Origin');
   const agentOptionalPaths = new Set([
@@ -2293,8 +2459,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const target = new URL(`${proxyAgentOrigin}${forwardedPath}${url.search}`);
-    if (agentId && !target.searchParams.has('agentId')) {
-      target.searchParams.set('agentId', agentId);
+    if (agentIdForDesktop && !target.searchParams.has('agentId')) {
+      // Use original agentId (without device suffix) when proxying to desktop
+      target.searchParams.set('agentId', agentIdForDesktop);
     }
     const targetUrl = target.toString();
 
@@ -2604,8 +2771,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const allowTunnelRefreshRetry = !tunnelRefreshAttempted;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const target = new URL(`${proxyAgentOrigin}${forwardedPath}${url.search}`);
-    if (agentId && !target.searchParams.has('agentId')) {
-      target.searchParams.set('agentId', agentId);
+    if (agentIdForDesktop && !target.searchParams.has('agentId')) {
+      // Use original agentId (without device suffix) when proxying to desktop
+      target.searchParams.set('agentId', agentIdForDesktop);
     }
     const targetUrl = target.toString();
     console.log('[RemoteChatProxy] Forwarding to agent URL', {

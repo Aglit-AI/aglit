@@ -838,6 +838,7 @@ export const en = {
       addTodo: 'Add todo',
       addTodoPlaceholder: 'Enter a new todo...',
       adding: 'Adding...',
+      markTodoDone: 'Mark as done',
       // App picker
       failedToFetchApps: 'Failed to fetch running applications',
       failedToCapture: 'Failed to capture screenshot',

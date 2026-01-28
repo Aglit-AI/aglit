@@ -1676,9 +1676,10 @@ export class SystemToolsProvider {
             timestamp: new Date().toISOString(),
           });
 
+          // Use short timeout for openApps to avoid blocking follow-up response
           const openAppsPromise =
             targetAgentId !== 'unknown'
-              ? this.getOpenAppsSnapshot(targetAgentId, 3000)
+              ? this.getOpenAppsSnapshot(targetAgentId, 1500)
               : Promise.resolve<OpenAppInfo[]>([]);
 
           // Get recommended tools based on the new message (timeboxed to keep warm follow-ups fast)

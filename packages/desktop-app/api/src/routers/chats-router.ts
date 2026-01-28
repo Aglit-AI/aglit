@@ -43,6 +43,7 @@ import { initializeAgentSession } from '../services/chat/session-init-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
+import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -982,6 +983,162 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/pending-message',
       method: 'POST',
       handler: queuePendingUserMessageHandler,
+    },
+  ]);
+
+  // Remote camera routes (for desktop UI camera capture)
+  const remoteCameraService = container.resolve(RemoteCameraService);
+
+  const startRemoteCameraHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const agentId = req.query.agentId as string | undefined;
+
+      if (!sessionId) {
+        return res.status(400).json({ success: false, error: 'Session ID is required' });
+      }
+
+      const { streamId, deviceLabel, fps, width, height } = req.body ?? {};
+
+      if (!streamId) {
+        return res.status(400).json({ success: false, error: 'streamId is required' });
+      }
+
+      const stream = await remoteCameraService.confirmStreamStarted({
+        streamId,
+        deviceLabel,
+        fps,
+        width,
+        height,
+      });
+
+      if (!stream) {
+        return res.status(404).json({
+          success: false,
+          error: 'Stream not found. The remote camera request may have expired.',
+        });
+      }
+
+      console.log(`📷 [DesktopChat] Remote camera started: ${streamId} for session ${sessionId}`);
+      res.json({ success: true, streamId: stream.streamId });
+    } catch (error: any) {
+      console.error('❌ [DesktopChat] Failed to start remote camera:', error);
+      res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to start remote camera',
+      });
+    }
+  };
+
+  const uploadRemoteCameraFrameHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+
+      if (!sessionId) {
+        return res.status(400).json({ success: false, error: 'Session ID is required' });
+      }
+
+      let streamId: string | undefined;
+      let frameData: Buffer | undefined;
+      let timestamp: number | undefined;
+      let width: number | undefined;
+      let height: number | undefined;
+
+      // Handle JSON with base64-encoded frame
+      if (req.body?.frame && typeof req.body.frame === 'string') {
+        streamId = req.body.streamId;
+        let base64Data = req.body.frame;
+        if (base64Data.startsWith('data:')) {
+          const commaIndex = base64Data.indexOf(',');
+          if (commaIndex > 0) {
+            base64Data = base64Data.substring(commaIndex + 1);
+          }
+        }
+        try {
+          frameData = Buffer.from(base64Data, 'base64');
+        } catch {
+          return res.status(400).json({ success: false, error: 'Invalid base64 frame data' });
+        }
+        timestamp = req.body.timestamp;
+        width = req.body.width;
+        height = req.body.height;
+      }
+
+      if (!streamId) {
+        return res.status(400).json({ success: false, error: 'streamId is required' });
+      }
+
+      if (!frameData || frameData.length === 0) {
+        return res.status(400).json({ success: false, error: 'frame data is required' });
+      }
+
+      const result = await remoteCameraService.processFrame(
+        streamId,
+        frameData,
+        timestamp,
+        width,
+        height
+      );
+
+      if (!result.success) {
+        const statusCode = result.error?.includes('too large') ? 413 : 400;
+        return res.status(statusCode).json({ success: false, error: result.error });
+      }
+
+      res.json({ success: true, frameId: result.frameId });
+    } catch (error: any) {
+      console.error('❌ [DesktopChat] Failed to process remote camera frame:', error);
+      res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to process frame',
+      });
+    }
+  };
+
+  const stopRemoteCameraHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+
+      if (!sessionId) {
+        return res.status(400).json({ success: false, error: 'Session ID is required' });
+      }
+
+      const { streamId, reason } = req.body ?? {};
+
+      if (!streamId) {
+        return res.status(400).json({ success: false, error: 'streamId is required' });
+      }
+
+      const stopped = await remoteCameraService.stopStream(streamId, reason || 'user_stopped');
+
+      console.log(
+        `📷 [DesktopChat] Remote camera stopped: ${streamId} (reason: ${reason || 'user_stopped'})`
+      );
+      res.json({ success: stopped });
+    } catch (error: any) {
+      console.error('❌ [DesktopChat] Failed to stop remote camera:', error);
+      res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to stop remote camera',
+      });
+    }
+  };
+
+  baseRouter.registerRoutes([
+    {
+      path: '/:sessionId/remote-camera/start',
+      method: 'POST',
+      handler: startRemoteCameraHandler,
+    },
+    {
+      path: '/:sessionId/remote-camera/frames',
+      method: 'POST',
+      handler: uploadRemoteCameraFrameHandler,
+    },
+    {
+      path: '/:sessionId/remote-camera/stop',
+      method: 'POST',
+      handler: stopRemoteCameraHandler,
     },
   ]);
 

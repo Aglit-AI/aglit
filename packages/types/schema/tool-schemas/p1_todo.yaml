@@ -92,13 +92,16 @@ $defs:
       action:
         type: string
         const: mark_done
-        description: "Mark a todo as done or."
+        description: "Mark a todo as done or cancelled."
       todoId:
         type: string
         description: "ID of the todo to mark."
       toolExecutionId:
         type: string
-        description: "Tool execution ID for proof of."
+        description: "Tool execution ID for proof of completion."
+      userCompleted:
+        type: boolean
+        description: "Mark as completed by user without proof."
       cancelledType:
         type: string
         enum: [ not_possible, no_longer_needed, blocked, error, other ]

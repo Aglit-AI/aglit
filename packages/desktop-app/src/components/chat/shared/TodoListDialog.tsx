@@ -24,6 +24,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import {
+  Check,
   CheckCircle2,
   Circle,
   CircleDot,
@@ -105,6 +106,7 @@ interface TodoItemProps {
   onViewProof?: (proof: SessionTodoProof) => void;
   onViewToolExecution?: (executionId: string) => void;
   onCancelTodo?: (todoId: string) => void | Promise<void>;
+  onMarkTodoDone?: (todoId: string) => void | Promise<void>;
   onViewStream?: (streamId: string, frameTimestamp?: number | null) => void;
 }
 
@@ -116,6 +118,7 @@ const TodoItemCard = memo(function TodoItemCard({
   onViewProof,
   onViewToolExecution,
   onCancelTodo,
+  onMarkTodoDone,
   onViewStream,
 }: TodoItemProps) {
   const { t } = useTypedTranslation();
@@ -194,16 +197,31 @@ const TodoItemCard = memo(function TodoItemCard({
               )}
             </div>
           </div>
-          {onCancelTodo && item.status !== 'completed' && item.status !== 'cancelled' && (
-            <button
-              type="button"
-              onClick={() => onCancelTodo(item.id)}
-              className="flex-shrink-0 rounded-full p-1 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
-              aria-label={t('chat.cancelTask')}
-              title={t('chat.cancelTask')}
-            >
-              <X size={12} />
-            </button>
+          {item.status !== 'completed' && item.status !== 'cancelled' && (
+            <div className="flex items-center gap-0.5 flex-shrink-0">
+              {onMarkTodoDone && (
+                <button
+                  type="button"
+                  onClick={() => onMarkTodoDone(item.id)}
+                  className="rounded-full p-1 text-slate-400/60 transition-colors hover:bg-emerald-500/20 hover:text-emerald-300"
+                  aria-label={t('chat.markTodoDone')}
+                  title={t('chat.markTodoDone')}
+                >
+                  <Check size={12} />
+                </button>
+              )}
+              {onCancelTodo && (
+                <button
+                  type="button"
+                  onClick={() => onCancelTodo(item.id)}
+                  className="rounded-full p-1 text-slate-400/60 transition-colors hover:bg-rose-500/20 hover:text-rose-300"
+                  aria-label={t('chat.cancelTask')}
+                  title={t('chat.cancelTask')}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
           )}
         </div>
         {item.status === 'completed' && item.proof && proofExecution && (
@@ -281,6 +299,8 @@ export interface TodoListDialogProps {
   onViewToolExecution?: (executionId: string) => void;
   /** Callback when user clicks to cancel a todo */
   onCancelTodo?: (todoId: string) => void | Promise<void>;
+  /** Callback when user clicks to mark a todo as done */
+  onMarkTodoDone?: (todoId: string) => void | Promise<void>;
   /** Callback when "View live stream" is clicked */
   onViewStream?: (streamId: string, frameTimestamp?: number | null) => void;
   /** Callback when user adds a new todo item */
@@ -297,6 +317,7 @@ export const TodoListDialog = memo(function TodoListDialog({
   sessionId,
   onViewToolExecution,
   onCancelTodo,
+  onMarkTodoDone,
   onViewStream,
   onAddTodo,
 }: TodoListDialogProps) {
@@ -559,6 +580,7 @@ export const TodoListDialog = memo(function TodoListDialog({
                   onViewProof={handleViewProof}
                   onViewToolExecution={onViewToolExecution}
                   onCancelTodo={onCancelTodo}
+                  onMarkTodoDone={onMarkTodoDone}
                   onViewStream={onViewStream}
                 />
               ))}
