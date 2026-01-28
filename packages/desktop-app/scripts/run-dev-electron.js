@@ -10,8 +10,20 @@ if (process.env.NODE_ENV !== 'production' && fs.existsSync(envFile)) {
   dotenv.config({ path: envFile });
 }
 
+// Ensure node_modules/.bin is in PATH so that tools like `tsc` are available
+// to child processes (nodemon, cmd.exe) that don't inherit pnpm's PATH setup.
+const workspaceRoot = path.resolve(__dirname, '..', '..', '..');
+const binDirs = [
+  path.join(workspaceRoot, 'node_modules', '.bin'),
+  path.join(__dirname, '..', 'node_modules', '.bin'),
+];
+const existingPath = process.env.PATH || process.env.Path || '';
+const pathWithBins = [...binDirs, existingPath].join(path.delimiter);
+
 const env = {
   ...process.env,
+  PATH: pathWithBins,
+  Path: pathWithBins,
   AGLIT_DESKTOP_DIST_DIR: 'packages/desktop-app/dist-dev',
   AGLIT_DISABLE_DIST_CACHE: '1',
 };

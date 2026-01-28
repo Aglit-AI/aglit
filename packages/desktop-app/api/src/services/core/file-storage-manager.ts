@@ -6,6 +6,30 @@ import * as path from 'path';
 import { singleton } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
 
+/**
+ * Rename with retry for Windows, where EPERM errors occur transiently due to
+ * antivirus scanners or file-system locking semantics.
+ */
+async function renameWithRetry(
+  src: string,
+  dest: string,
+  retries = 3,
+  delayMs = 100
+): Promise<void> {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      await fsPromises.rename(src, dest);
+      return;
+    } catch (err: any) {
+      if (attempt < retries && process.platform === 'win32' && err?.code === 'EPERM') {
+        await new Promise(r => setTimeout(r, delayMs * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 @singleton()
 export class FileStorageManager implements StorageInterface {
   private userDataRoot: string;
@@ -169,7 +193,7 @@ export class FileStorageManager implements StorageInterface {
 
       try {
         await fsPromises.writeFile(tempPath, serialized, 'utf8');
-        await fsPromises.rename(tempPath, dbPath);
+        await renameWithRetry(tempPath, dbPath);
       } catch (writeError) {
         await fsPromises.rm(tempPath, { force: true }).catch(() => {
           // Ignore cleanup errors
@@ -228,7 +252,7 @@ export class FileStorageManager implements StorageInterface {
 
       try {
         await fsPromises.writeFile(tempPath, serialized, 'utf8');
-        await fsPromises.rename(tempPath, dbPath);
+        await renameWithRetry(tempPath, dbPath);
       } catch (writeError) {
         await fsPromises.rm(tempPath, { force: true }).catch(() => {
           // Ignore cleanup errors

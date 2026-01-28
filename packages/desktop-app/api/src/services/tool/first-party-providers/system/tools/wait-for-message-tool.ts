@@ -75,6 +75,21 @@ export class WaitForMessageTool extends BaseTool {
         timeoutMs: WAIT_FOR_MESSAGE_TIMEOUT_MS,
       });
     }
+    if (agentId) {
+      try {
+        const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+        const sessionPath = storageManager.getFullFilePath(
+          ['agents', agentId, 'sessions', sessionId],
+          { ensureParent: false }
+        );
+        await updateSessionPrewarmState(sessionPath, {
+          awaitingUserMessage: false,
+          hiddenUntilUserMessage: false,
+        });
+      } catch (error) {
+        console.warn(`⚠️ [WaitForMessage] Failed to clear awaiting user state:`, error);
+      }
+    }
 
     const recommendedCustomTools = await this.getRecommendedTools(message);
     let frontMostApps: FrontmostAppInfo | null = null;

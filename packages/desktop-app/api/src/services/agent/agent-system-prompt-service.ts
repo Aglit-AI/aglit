@@ -294,14 +294,17 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
 
   const trimmed = memories.trim();
   const maxChars = 4000;
+  const header =
+    'Stored Memories (verified from past sessions — always check these first before searching):';
+
   if (trimmed.length <= maxChars) {
-    return `Stored Memories:\n${trimmed}`;
+    return `${header}\n${trimmed}`;
   }
 
   const truncated = trimmed.slice(0, maxChars);
   const lastNewline = truncated.lastIndexOf('\n');
   const sliced = lastNewline > 0 ? truncated.slice(0, lastNewline) : truncated;
-  return `Stored Memories:\n${sliced}\n\n(More memories available — use p1_system action "respond_to_user" to rewrite or revisit the full memory.)`;
+  return `${header}\n${sliced}\n\n(More memories available — use p1_system action "respond_to_user" to rewrite or revisit the full memory.)`;
 }
 
 /**

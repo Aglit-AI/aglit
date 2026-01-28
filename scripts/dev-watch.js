@@ -24,6 +24,16 @@ const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');
 // Ports used by dev servers that should be cleaned up before starting
 const DEV_PORTS = [5174, 6173, 49117, 8787, 8788];
 
+// Ensure node_modules/.bin is in PATH so child processes (tsc, vite, etc.)
+// are available when running outside of pnpm's script context (e.g. Windows).
+const binDirs = [
+  path.join(ROOT_DIR, 'node_modules', '.bin'),
+  path.join(DESKTOP_APP_DIR, 'node_modules', '.bin'),
+];
+const existingPath = process.env.PATH || process.env.Path || '';
+const devEnvPath = [...binDirs, existingPath].join(path.delimiter);
+const devEnv = { ...process.env, PATH: devEnvPath, Path: devEnvPath };
+
 
 // Color codes for console output
 const colors = {
@@ -49,7 +59,8 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
     const process = spawn(command, args, {
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
-      shell: true
+      shell: true,
+      env: devEnv,
     });
 
     let stdout = '';
@@ -115,7 +126,8 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options
   const childProcess = spawn(command, args, {
     cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
-    shell: true
+    shell: true,
+    env: devEnv
   });
 
   childProcess.stdout.on('data', (data) => {

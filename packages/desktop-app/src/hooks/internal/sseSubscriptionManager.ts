@@ -702,6 +702,9 @@ class SSESubscriptionManager {
       if (session) {
         session.messageStreamActive = false;
         session.status = 'stopped';
+        if (!hasSessionSubscription && session.agentId) {
+          void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
+        }
       }
       this.notifyListeners(true);
     } else if (eventType === 'session_paused') {
@@ -997,6 +1000,19 @@ class SSESubscriptionManager {
     ) {
       if (session.messageStreamActive) {
         session.messageStreamActive = false;
+        this.notifyListeners();
+      }
+    } else if (lastEvent.type === 'session_resumed' || lastEvent.type === 'follow_up_received') {
+      let changed = false;
+      if (!session.messageStreamActive) {
+        session.messageStreamActive = true;
+        changed = true;
+      }
+      if (session.status !== 'active') {
+        session.status = 'active';
+        changed = true;
+      }
+      if (changed) {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'session_finalized') {

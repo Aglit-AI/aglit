@@ -524,6 +524,13 @@ export class PathManager {
     const userRuntimePath = path.join(this.getUserDataPath(), 'runtime', executableName);
     candidates.push(userRuntimePath);
 
+    // System PATH fallback – essential for dev mode on Windows where there is
+    // no bundled runtime directory.
+    const systemNode = resolveCommandPath(executableName);
+    if (systemNode) {
+      candidates.push(systemNode);
+    }
+
     // As a last resort, you *could* use execPath (Electron) if you want:
     candidates.push(execPath);
 

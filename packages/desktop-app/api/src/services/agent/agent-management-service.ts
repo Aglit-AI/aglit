@@ -3954,33 +3954,30 @@ export class AgentManagementService {
     if (isContactsSearch) {
       return false;
     }
-    if (toolApprovalMode === 'all') {
-      return true;
-    }
-    if (toolApprovalMode === 'none') {
-      return false;
-    }
+
+    // Check agent-specific and tool-specific auto-execute configuration FIRST
+    // This ensures x_aglit_ai_autoexecute in schemas takes precedence over global approval mode
     const contexts: Record<string, AgentToolContext | undefined> =
       agentConfig.toolIdToAgentSpecificToolContext || {};
 
     const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
     const defaultOverride = contexts.__default__;
+
+    // Explicit agent-level overrides take highest precedence
     if (override?.requires_approval === true) {
       return true;
     }
-
     if (override?.requires_approval === false) {
       return false;
     }
-
     if (defaultOverride?.requires_approval === true) {
       return true;
     }
-
     if (defaultOverride?.requires_approval === false) {
       return false;
     }
 
+    // Check auto-execute configuration from schema (x_aglit_ai_autoexecute)
     const overrideAutoExecute = this.resolveAutoExecuteSetting(override?.isReadOnly, operation);
     if (overrideAutoExecute !== undefined) {
       return overrideAutoExecute === false;
@@ -3988,9 +3985,19 @@ export class AgentManagementService {
 
     const toolAutoExecute = this.resolveAutoExecuteSetting(tool?.isReadOnly, operation);
     if (toolAutoExecute !== undefined) {
+      // Tool is configured for auto-execute - don't require approval
       return toolAutoExecute === false;
     }
 
+    // Now apply global approval mode settings as fallback
+    if (toolApprovalMode === 'none') {
+      return false;
+    }
+    if (toolApprovalMode === 'all') {
+      return true;
+    }
+
+    // toolApprovalMode === 'read_only' - already handled by auto-execute checks above
     return false;
   }
 

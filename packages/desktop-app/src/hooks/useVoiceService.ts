@@ -287,7 +287,7 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
               callbacksRef.current.onBargeIn?.();
               break;
             case 'processing':
-              setLocalRecordingState('processing');
+              // Ignore processing for UI state to avoid sticky "loading" when no end event is sent.
               break;
           }
           callbacksRef.current.onEvent?.(event);

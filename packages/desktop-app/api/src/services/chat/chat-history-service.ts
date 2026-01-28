@@ -653,7 +653,66 @@ export class ChatHistoryService {
     }
 
     const hasUserMessages = allMessages.some(message => message.role === 'user');
-    const shouldHideUntilUserMessage = extractedInfo.hiddenUntilUserMessage && !hasUserMessages;
+    const lastActivityTimestamp = (() => {
+      let latest: number | null = null;
+      for (const tool of allToolExecutions) {
+        const toolTime = tool.timestamp instanceof Date ? tool.timestamp.getTime() : null;
+        if (toolTime !== null && (latest === null || toolTime > latest)) {
+          latest = toolTime;
+        }
+      }
+      for (const msg of allMessages) {
+        const msgTime = msg.timestamp instanceof Date ? msg.timestamp.getTime() : null;
+        if (msgTime !== null && (latest === null || msgTime > latest)) {
+          latest = msgTime;
+        }
+      }
+      return latest;
+    })();
+    const lastRespondToUserTimestamp = (() => {
+      let latest: number | null = null;
+      for (const execution of allToolExecutions) {
+        const toolId = execution.toolId || execution.toolName || '';
+        if (toolId !== 'p1_system') {
+          continue;
+        }
+        const args = execution.arguments as Record<string, unknown> | undefined;
+        const action = typeof args?.action === 'string' ? args.action : '';
+        const hasFinalMessage = typeof args?.finalMessage === 'string';
+        if (action !== 'respond_to_user' && !hasFinalMessage) {
+          continue;
+        }
+        const timestamp =
+          execution.timestamp instanceof Date ? execution.timestamp.getTime() : null;
+        if (timestamp !== null && (latest === null || timestamp > latest)) {
+          latest = timestamp;
+        }
+      }
+      return latest;
+    })();
+    let effectiveHiddenUntilUserMessage = extractedInfo.hiddenUntilUserMessage === true;
+    let effectiveAwaitingUserMessage = extractedInfo.awaitingUserMessage === true;
+    if (effectiveHiddenUntilUserMessage && hasUserMessages) {
+      effectiveHiddenUntilUserMessage = false;
+    }
+    if (
+      effectiveAwaitingUserMessage &&
+      lastRespondToUserTimestamp !== null &&
+      lastActivityTimestamp !== null &&
+      lastActivityTimestamp > lastRespondToUserTimestamp
+    ) {
+      effectiveAwaitingUserMessage = false;
+    }
+    if (
+      effectiveHiddenUntilUserMessage !== extractedInfo.hiddenUntilUserMessage ||
+      effectiveAwaitingUserMessage !== extractedInfo.awaitingUserMessage
+    ) {
+      void updateSessionPrewarmState(sessionPath, {
+        hiddenUntilUserMessage: effectiveHiddenUntilUserMessage,
+        awaitingUserMessage: effectiveAwaitingUserMessage,
+      });
+    }
+    const shouldHideUntilUserMessage = effectiveHiddenUntilUserMessage && !hasUserMessages;
     if (shouldHideUntilUserMessage && !options.includeMessages && !options.includeToolExecutions) {
       return null;
     }
@@ -840,8 +899,8 @@ ${toolsList}
       ...(voiceMode !== undefined ? { voiceMode } : {}),
       ...(sceneState ? { sceneState } : {}),
       ...(lastDialogContent ? { lastDialogContent } : {}),
-      ...(extractedInfo.hiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
-      ...(extractedInfo.awaitingUserMessage ? { awaitingUserMessage: true } : {}),
+      ...(effectiveHiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
+      ...(effectiveAwaitingUserMessage ? { awaitingUserMessage: true } : {}),
     };
 
     const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);

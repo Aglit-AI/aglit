@@ -680,7 +680,7 @@ export class SystemToolsProvider {
         '',
         `${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.`,
         '',
-        '**Stored Memories:**',
+        '**Stored Memories (verified from past sessions — always check these first):**',
         '',
         memorySection,
         '',
@@ -1642,6 +1642,23 @@ export class SystemToolsProvider {
         if (nextMessage) {
           // Clear finalized flag so agent can respond again on next turn
           clearFinalizedFlag(context.sessionId);
+          try {
+            if (targetAgentId !== 'unknown') {
+              const sessionPath = path.join(
+                PathManager.getUserDataPath(),
+                'agents',
+                targetAgentId,
+                'sessions',
+                context.sessionId
+              );
+              await updateSessionPrewarmState(sessionPath, {
+                awaitingUserMessage: false,
+                hiddenUntilUserMessage: false,
+              });
+            }
+          } catch (error) {
+            console.warn('⚠️ [SystemTools] Failed to clear awaiting user state:', error);
+          }
 
           const queuedAt = pendingService.takeLastQueuedAt(context.sessionId);
           emitEventToSession(context.sessionId, {

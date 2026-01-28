@@ -78,7 +78,8 @@ async function ensureVenv(prefix) {
     return ensurePip(prefix);
   }
 
-  const pythonExec = process.env.AGLIT_VISION_PYTHON || 'python3';
+  const pythonExec =
+    process.env.AGLIT_VISION_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   log(`Creating virtual environment at ${venvDir}`, prefix);
   fs.mkdirSync(path.dirname(venvDir), { recursive: true });
 
@@ -126,7 +127,8 @@ async function ensurePip(prefix) {
 
 function getVenvPython() {
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
-  return path.join(venvDir, binDir, 'python');
+  const exe = process.platform === 'win32' ? 'python.exe' : 'python';
+  return path.join(venvDir, binDir, exe);
 }
 
 async function installPythonDeps(prefix) {
