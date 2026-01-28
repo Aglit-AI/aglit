@@ -57,19 +57,27 @@ interface CDPTarget {
   devtoolsFrontendUrl?: string;
 }
 
-function cdpRequest<T = any>(port: number, path: string, timeoutMs = 5000): Promise<T> {
+function cdpRequest<T = any>(
+  port: number,
+  path: string,
+  timeoutMs = 5000,
+  method: 'GET' | 'PUT' = 'GET'
+): Promise<T> {
   return new Promise((resolve, reject) => {
-    const req = http.get({ hostname: '127.0.0.1', port, path, timeout: timeoutMs }, res => {
-      let body = '';
-      res.on('data', chunk => (body += chunk));
-      res.on('end', () => {
-        try {
-          resolve(JSON.parse(body) as T);
-        } catch {
-          reject(new Error(`CDP: invalid JSON from ${path}: ${body.slice(0, 200)}`));
-        }
-      });
-    });
+    const req = http.request(
+      { hostname: '127.0.0.1', port, path, method, timeout: timeoutMs },
+      res => {
+        let body = '';
+        res.on('data', chunk => (body += chunk));
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(body) as T);
+          } catch {
+            reject(new Error(`CDP: invalid JSON from ${path}: ${body.slice(0, 200)}`));
+          }
+        });
+      }
+    );
     req.on('error', err =>
       reject(new Error(`CDP: connection to port ${port} failed: ${err.message}`))
     );
@@ -77,6 +85,7 @@ function cdpRequest<T = any>(port: number, path: string, timeoutMs = 5000): Prom
       req.destroy();
       reject(new Error(`CDP: request to port ${port}${path} timed out`));
     });
+    req.end();
   });
 }
 
@@ -191,7 +200,8 @@ export class WindowsCDPBrowserScriptingBackend implements IBrowserScriptingBacke
     const port = await this.ensureCDPAvailable(browserType);
 
     // Open a new tab (CDP doesn't distinguish windows; new tabs are targets)
-    const target = await cdpRequest<CDPTarget>(port, `/json/new?${encodeURI(url)}`);
+    // Chrome 120+ requires PUT for /json/new
+    const target = await cdpRequest<CDPTarget>(port, `/json/new?${encodeURI(url)}`, 5000, 'PUT');
     return target.id;
   }
 
@@ -313,9 +323,12 @@ export class WindowsCDPBrowserScriptingBackend implements IBrowserScriptingBacke
   ): Promise<string> {
     this.assertSupported(browserType);
     const port = await this.ensureCDPAvailable(browserType);
+    // Chrome 120+ requires PUT for /json/new
     const target = await cdpRequest<CDPTarget>(
       port,
-      url ? `/json/new?${encodeURI(url)}` : '/json/new'
+      url ? `/json/new?${encodeURI(url)}` : '/json/new',
+      5000,
+      'PUT'
     );
     return target.id;
   }
