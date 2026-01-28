@@ -9,7 +9,7 @@
 
 p1_desktop:
   displayName: Desktop
-  description: "Desktop automation, window management, and input."
+  description: "Desktop automation for window management and native app control. For browser interactions, prefer p1_browser execute_javascript instead (faster and more reliable)."
   x_aglit_ai_autoexecute:
     - list
     - view

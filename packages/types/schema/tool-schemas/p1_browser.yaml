@@ -68,7 +68,7 @@ p1_browser:
       # JavaScript execution params
       code:
         type: string
-        description: "JavaScript to run in page."
+        description: "JavaScript code to execute in the browser page. PREFERRED over p1_desktop clicks/typing for web interactions (faster and more reliable)."
       context:
         type: object
         description: "Variables available to code."
