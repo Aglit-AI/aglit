@@ -2,7 +2,7 @@
  * Factory for creating platform-specific browser scripting backends.
  *
  * macOS: AppleScript backend (Chrome, Safari, Firefox, Edge)
- * Windows: CDP backend (Chrome, Edge) — loaded lazily
+ * Windows: Chrome Extension (TBA - native scripting disabled for now)
  * Linux: Not yet supported (falls back to Playwright)
  */
 
@@ -15,20 +15,10 @@ export function createBrowserScriptingBackend(): IBrowserScriptingBackend | null
       const { MacOSBrowserScriptingBackend } = require('./macos-browser-scripting-backend');
       return new MacOSBrowserScriptingBackend();
     }
-    case 'win32': {
-      // Lazy require to avoid loading CDP module on non-Windows platforms
-      try {
-        const {
-          WindowsCDPBrowserScriptingBackend,
-        } = require('./windows-cdp-browser-scripting-backend');
-        return new WindowsCDPBrowserScriptingBackend();
-      } catch {
-        console.warn(
-          '\u26a0\ufe0f [BrowserScripting] Windows CDP backend not available, native browser automation disabled'
-        );
-        return null;
-      }
-    }
+    case 'win32':
+      // Windows will use Chrome extension for browser automation
+      // Native scripting backend disabled for now
+      return null;
     case 'linux':
       // Linux native browser scripting not yet implemented
       return null;
