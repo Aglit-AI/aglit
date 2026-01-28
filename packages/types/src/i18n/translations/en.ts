@@ -2346,8 +2346,14 @@ export const en = {
         title: 'Chrome Extension Setup',
         instructions:
           'Install the Aglit AI Chrome extension to enable in-browser automation and network capture.',
-        pressSetup:
-          'Press "Install Extension" to open Chrome Extensions and the extension folder. Then click "Load unpacked" and select the folder.',
+        step1:
+          'Click "Install Extension" below to open the extension folder and Chrome Extensions page.',
+        step2: 'In Chrome, enable "Developer mode" (toggle in top-right corner).',
+        step3: 'Click "Load unpacked" and select the Aglit AI extension folder that opened.',
+        step4: 'Refresh this page or restart the app to complete setup.',
+        troubleshootTitle: 'Troubleshooting:',
+        troubleshootText:
+          'If the extension loads but still shows this dialog, try reloading the extension in Chrome (click the refresh icon). The extension needs to connect to the native host on first load.',
         waiting: 'Waiting for extension to be enabled...',
         install: 'Install Extension',
       },
