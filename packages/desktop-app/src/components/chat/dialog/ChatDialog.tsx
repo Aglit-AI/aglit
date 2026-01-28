@@ -810,6 +810,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
   const upsertVoiceAssistantMessage = useCallback(
     (targetSessionId: string, content: string) => {
+      const trimmed = content.trim();
+      if (!trimmed) {
+        return;
+      }
       const store = useSessionConversationStore.getState();
       const conversation = store.getConversation(targetSessionId);
       const lastMessage = conversation?.messages?.[conversation.messages.length - 1];
@@ -818,12 +822,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (lastWasThought) {
         appendConversationMessage(targetSessionId, {
           role: 'assistant',
-          content,
+          content: trimmed,
           timestamp: new Date(),
+          metadata: {
+            fromVoiceAssistant: true,
+          },
         });
         return;
       }
-      updateLastAssistantMessage(targetSessionId, content);
+      if (!lastMessage || lastMessage.role !== 'assistant') {
+        appendConversationMessage(targetSessionId, {
+          role: 'assistant',
+          content: trimmed,
+          timestamp: new Date(),
+          metadata: {
+            fromVoiceAssistant: true,
+          },
+        });
+        return;
+      }
+      updateLastAssistantMessage(targetSessionId, trimmed);
     },
     [appendConversationMessage, updateLastAssistantMessage]
   );
@@ -1227,6 +1245,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             agentName: agent?.name ?? agentId,
             lastActivity: Date.now(),
             isStreaming: true,
+            prewarm: false,
           });
           updateLocalSessionContext(activeSessionId, {
             awaitingUserMessage: false,
@@ -1437,7 +1456,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (event.type === 'speak_text') {
         if (event.text && isVoiceModeRef.current) {
           setVoiceAssistantResponse(event.text);
-          const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
+          const activeSessionId =
+            sessionIdForStreams ?? currentSession?.id ?? sessionId ?? voiceSessionId;
           if (activeSessionId && voiceServerLoopEnabled) {
             upsertVoiceAssistantMessage(activeSessionId, event.text);
           }
@@ -1470,7 +1490,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           const truncated = newText.length > 500 ? newText.slice(-500) : newText;
           setReasoningText(voiceSessionId, truncated, event.spoken === true);
           const trimmedReasoning = event.text.trim();
-          const targetSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
+          const targetSessionId =
+            sessionIdForStreams ?? currentSession?.id ?? sessionId ?? voiceSessionId;
           if (targetSessionId && trimmedReasoning) {
             const store = useSessionConversationStore.getState();
             const conversation = store.getConversation(targetSessionId);
@@ -2010,7 +2031,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (llmResponse && isVoiceMode) {
       setVoiceAssistantResponse(llmResponse);
       // Sync to session store for real-time cross-mode visibility
-      const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
+      const activeSessionId =
+        sessionIdForStreams ?? currentSession?.id ?? sessionId ?? voiceSessionId;
       if (activeSessionId && voiceServerLoopEnabled) {
         upsertVoiceAssistantMessage(activeSessionId, llmResponse);
       }
@@ -2019,6 +2041,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     llmResponse,
     isVoiceMode,
     currentSession?.id,
+    sessionIdForStreams,
     sessionId,
     voiceSessionId,
     voiceServerLoopEnabled,
@@ -2827,6 +2850,41 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [findAssistantReasoningTarget]
   );
 
+  const collectVoiceReasoningMessages = useCallback((): AssistantChainMessage[] => {
+    if (!collapsedReasoningItems.length) {
+      return [];
+    }
+    const results: AssistantChainMessage[] = [];
+    const seen = new Set<string>();
+    collapsedReasoningItems.forEach(entry => {
+      if (entry.type !== 'message') {
+        return;
+      }
+      const data = entry.data as AssistantChainMessage;
+      if (!data || data.role !== 'assistant') {
+        return;
+      }
+      const chain = Array.isArray(
+        (data as { __assistantChain?: AssistantChainMessage[] }).__assistantChain
+      )
+        ? ((data as { __assistantChain?: AssistantChainMessage[] })
+            .__assistantChain as AssistantChainMessage[])
+        : [data];
+      chain.forEach(message => {
+        if (!message || message.role !== 'assistant') {
+          return;
+        }
+        const key = buildAssistantMessageKey(message);
+        if (seen.has(key)) {
+          return;
+        }
+        seen.add(key);
+        results.push(message);
+      });
+    });
+    return results;
+  }, [collapsedReasoningItems]);
+
   const voiceReasoningDialogOpen = voiceSessionState.showReasoningDialog;
 
   useEffect(() => {
@@ -2854,6 +2912,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Reasoning dialog trigger from VoiceChatContainer (via voiceSessionStore)
   useEffect(() => {
     if (!voiceReasoningDialogOpen) return;
+    if (isVoiceMode) {
+      const allMessages = collectVoiceReasoningMessages();
+      setAssistantReasoningMessages(allMessages.length > 0 ? allMessages : []);
+      setAssistantReasoningTargetKey(
+        allMessages.length > 0
+          ? buildAssistantMessageKey(allMessages[allMessages.length - 1])
+          : null
+      );
+      setIsAssistantReasoningOpen(true);
+      requestAnimationFrame(() => {
+        const node = assistantReasoningScrollRef.current;
+        if (node) {
+          node.scrollTop = node.scrollHeight;
+        }
+      });
+      return;
+    }
     const target = refreshAssistantReasoningMessages(assistantReasoningTargetKey);
     if (!target) {
       setAssistantReasoningMessages([]);
@@ -2865,7 +2940,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         node.scrollTop = node.scrollHeight;
       }
     });
-  }, [assistantReasoningTargetKey, refreshAssistantReasoningMessages, voiceReasoningDialogOpen]);
+  }, [
+    assistantReasoningTargetKey,
+    collectVoiceReasoningMessages,
+    isVoiceMode,
+    refreshAssistantReasoningMessages,
+    voiceReasoningDialogOpen,
+  ]);
 
   useEffect(() => {
     if (!isVoiceMode && isAssistantReasoningOpen) {

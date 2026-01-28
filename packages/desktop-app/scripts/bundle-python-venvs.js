@@ -8,6 +8,7 @@
  * 3. Compresses specified venvs into tar.gz archives
  * 4. Places them in resources/python-venvs/ for Electron to bundle
  * 5. Skips platform-specific venvs (e.g., kokoro-tts only on Windows)
+ * 6. Expects source venvs under python-venvs/<platform>/
  *
  * Usage:
  *   node scripts/bundle-python-venvs.js [--platform darwin|win32|linux]
@@ -23,7 +24,7 @@ const os = require('os');
 const { bundlePython } = require('./bundle-python');
 
 const ROOT = path.resolve(__dirname, '..');
-const VENV_SOURCE = path.join(ROOT, 'python-venvs');
+const VENV_BASE = path.join(ROOT, 'python-venvs');
 const BUNDLE_DEST = path.join(ROOT, 'resources', 'python-venvs');
 const CACHE_VERSION = '4'; // Bump this to invalidate all caches (v4: fix BSD find -perm syntax)
 
@@ -41,6 +42,70 @@ const VENV_CONFIGS = {
 
 function log(msg) {
   console.log(`[bundle-venvs] ${msg}`);
+}
+
+const venvLayoutErrors = [];
+
+function getVenvPythonCandidates(venvPath, platform) {
+  if (platform === 'win32') {
+    return [path.join(venvPath, 'Scripts', 'python.exe')];
+  }
+  return [path.join(venvPath, 'bin', 'python3'), path.join(venvPath, 'bin', 'python')];
+}
+
+function validateVenvLayout(venvPath, platform) {
+  const expectedCandidates = getVenvPythonCandidates(venvPath, platform);
+  const hasExpected = expectedCandidates.some(candidate => fs.existsSync(candidate));
+  if (hasExpected) {
+    return { ok: true };
+  }
+
+  const altPlatform = platform === 'win32' ? 'unix' : 'win32';
+  const altCandidates = getVenvPythonCandidates(
+    venvPath,
+    platform === 'win32' ? 'darwin' : 'win32'
+  );
+  const hasAlt = altCandidates.some(candidate => fs.existsSync(candidate));
+  if (hasAlt) {
+    return {
+      ok: false,
+      reason: `venv appears to be ${altPlatform}-style (${altCandidates.join(', ')})`,
+    };
+  }
+
+  return {
+    ok: false,
+    reason: `missing expected Python (${expectedCandidates.join(', ')})`,
+  };
+}
+
+function recordVenvLayoutError(venvName, reason) {
+  venvLayoutErrors.push(`${venvName}: ${reason}`);
+  log(`❌ ${venvName}: ${reason}`);
+}
+
+function ensureBundleDestForPlatform(platform) {
+  const manifestPath = path.join(BUNDLE_DEST, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    return;
+  }
+
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (manifest.platform && manifest.platform !== platform) {
+      log(
+        `🧹 Clearing stale venv bundles (manifest platform=${manifest.platform}, current=${platform})`
+      );
+      fs.rmSync(BUNDLE_DEST, { recursive: true, force: true });
+    }
+  } catch (error) {
+    log(`🧹 Clearing stale venv bundles (invalid manifest: ${error.message})`);
+    fs.rmSync(BUNDLE_DEST, { recursive: true, force: true });
+  }
+}
+
+function getVenvSource(platform) {
+  return path.join(VENV_BASE, platform);
 }
 
 /**
@@ -320,9 +385,14 @@ function shouldBundleVenv(venvName, platform) {
 }
 
 async function compressVenvAsync(venvName, platform) {
-  const venvPath = path.join(VENV_SOURCE, venvName);
+  const venvPath = path.join(getVenvSource(platform), venvName);
   if (!fs.existsSync(venvPath)) {
     log(`⚠️  Skipping ${venvName} - not found at ${venvPath}`);
+    return null;
+  }
+  const layoutCheck = validateVenvLayout(venvPath, platform);
+  if (!layoutCheck.ok) {
+    recordVenvLayoutError(venvName, layoutCheck.reason);
     return null;
   }
 
@@ -422,8 +492,11 @@ function createManifest(bundles, platform) {
 async function main() {
   const platform = getPlatform();
   log(`🎯 Bundling venvs for platform: ${platform}`);
+  const venvSource = getVenvSource(platform);
+  log(`📂 Venv source: ${venvSource}`);
 
   // Ensure destination directory exists
+  ensureBundleDestForPlatform(platform);
   fs.mkdirSync(BUNDLE_DEST, { recursive: true });
 
   // Bundle standalone Python first
@@ -448,8 +521,16 @@ async function main() {
     return;
   }
 
+  if (venvLayoutErrors.length > 0) {
+    log('❌ Venv layout mismatch detected. Fix the source venvs and retry.');
+    for (const error of venvLayoutErrors) {
+      log(`   - ${error}`);
+    }
+    process.exit(1);
+  }
+
   // Create manifest
-  const manifest = createManifest(bundles, platform);
+  createManifest(bundles, platform);
 
   // Summary
   const totalSize = bundles.reduce((sum, b) => sum + b.size, 0);

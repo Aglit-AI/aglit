@@ -11,7 +11,7 @@ const path = require('path');
 
 /**
  * Get the Electron app directory where Python venvs should be installed.
- * In development: packages/desktop-app/python-venvs/
+ * In development: packages/desktop-app/python-venvs/<platform>/
  * In production: Inside the app bundle resources
  */
 function getAppDirectory() {
@@ -20,7 +20,9 @@ function getAppDirectory() {
   return path.resolve(__dirname, '..', '..');
 }
 
-const VENV_BASE = path.join(getAppDirectory(), 'python-venvs');
+const PLATFORM_SEGMENT = process.platform;
+const VENV_BASE = path.join(getAppDirectory(), 'python-venvs', PLATFORM_SEGMENT);
+const LEGACY_VENV_BASE = path.join(getAppDirectory(), 'python-venvs');
 const STATUS_DIR = path.join(getAppDirectory(), 'status');
 
 function writeStatusMarker(name) {
@@ -38,9 +40,43 @@ function writeStatusMarker(name) {
   }
 }
 
+function getVenvPythonPath(venvDir) {
+  const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+  const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
+  return path.join(venvDir, binDir, pythonBin);
+}
+
+const ENV_ALIASES = {
+  kokoro: 'kokoro-tts',
+};
+
+function resolveEnvName(name) {
+  return ENV_ALIASES[name] || name;
+}
+
+function maybeMigrateLegacyEnv(name) {
+  const legacyDir = path.join(LEGACY_VENV_BASE, name);
+  const targetDir = path.join(VENV_BASE, name);
+  if (!fs.existsSync(legacyDir) || fs.existsSync(targetDir)) {
+    return;
+  }
+  const legacyPython = getVenvPythonPath(legacyDir);
+  if (!fs.existsSync(legacyPython)) {
+    console.warn(
+      `⚠️  Legacy ${name} venv exists but is not compatible with ${PLATFORM_SEGMENT}; ` +
+        `recreate it under ${VENV_BASE}.`
+    );
+    return;
+  }
+  fs.mkdirSync(VENV_BASE, { recursive: true });
+  fs.renameSync(legacyDir, targetDir);
+  console.log(`🔁 Moved legacy ${name} venv to ${targetDir}`);
+}
+
 const ENVIRONMENTS = [
   {
     name: 'whisper',
+    platforms: ['darwin'],
     packages: ['mlx-whisper'],
     testImport: 'import mlx_whisper',
     description: 'Speech-to-text with MLX Whisper (Apple Silicon GPU, 99 languages)',
@@ -58,9 +94,27 @@ const ENVIRONMENTS = [
   },
   {
     name: 'eventkit',
+    platforms: ['darwin'],
     packages: ['pyobjc-framework-EventKit', 'pyobjc-framework-Contacts'],
     testImport: 'from EventKit import EKEventStore',
     description: 'Apple Calendar/Contacts integration',
+  },
+  {
+    name: 'kokoro-tts',
+    platforms: ['win32', 'linux'],
+    packages: ['kokoro-onnx', 'soundfile', 'espeakng-loader', 'misaki[en]', 'num2words', 'spacy'],
+    testImport: 'import kokoro_onnx',
+    description: 'Kokoro TTS (ONNX runtime)',
+    postInstall: async venvPython => {
+      console.log('📥 Installing spacy English model...');
+      const spacyResult = spawnSync(venvPython, ['-m', 'spacy', 'download', 'en_core_web_sm'], {
+        stdio: 'inherit',
+        timeout: 180000,
+      });
+      if (spacyResult.status !== 0) {
+        console.warn('⚠️  Failed to install spacy model, pronunciation control may not work');
+      }
+    },
   },
   {
     name: 'home-assistant',
@@ -145,7 +199,7 @@ for (let i = 0; i < args.length; i++) {
       .split(',')
       .map(name => name.trim())
       .filter(Boolean);
-    names.forEach(name => selectedEnvs.add(name));
+    names.forEach(name => selectedEnvs.add(resolveEnvName(name)));
   } else if (arg === '--list') {
     showList = true;
   } else {
@@ -206,8 +260,10 @@ async function setupEnvironment(env, retryCount = 0) {
 
   console.log(`\n🔧 Setting up ${name} environment (${description})...`);
 
+  maybeMigrateLegacyEnv(name);
+
   const venvDir = path.join(VENV_BASE, name);
-  const venvPython = path.join(venvDir, 'bin', 'python3');
+  const venvPython = getVenvPythonPath(venvDir);
 
   // Check if already set up and fully functional
   if (fs.existsSync(venvPython)) {
@@ -365,6 +421,10 @@ async function setupEnvironment(env, retryCount = 0) {
   return true;
 }
 
+function isEnvSupported(env) {
+  return !env.platforms || env.platforms.includes(process.platform);
+}
+
 async function main() {
   console.log('🐍 Setting up Python environments for Aglit AI...\n');
 
@@ -373,13 +433,23 @@ async function main() {
 
   const environments =
     selectedEnvs.size > 0 ? ENVIRONMENTS.filter(env => selectedEnvs.has(env.name)) : ENVIRONMENTS;
+  const supportedEnvs = environments.filter(env => isEnvSupported(env));
+  const skippedEnvs = environments.filter(env => !isEnvSupported(env));
 
-  if (environments.length === 0) {
+  if (skippedEnvs.length > 0) {
+    console.warn(
+      `⚠️  Skipping unsupported environments on ${process.platform}: ${skippedEnvs
+        .map(env => env.name)
+        .join(', ')}`
+    );
+  }
+
+  if (supportedEnvs.length === 0) {
     console.log('No environments selected.');
     return;
   }
 
-  for (const env of environments) {
+  for (const env of supportedEnvs) {
     const success = await setupEnvironment(env);
     if (success) {
       successCount++;

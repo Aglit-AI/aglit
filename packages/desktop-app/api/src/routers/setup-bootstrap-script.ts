@@ -33,6 +33,10 @@ function getShellUserDataPath(): string {
   return '$HOME/.aglit-ai';
 }
 
+function getShellPythonVenvsPath(): string {
+  return `${getShellUserDataPath()}/python-venvs/${process.platform}`;
+}
+
 const DEFAULT_BIN_CANDIDATES = [
   '/usr/local/bin',
   '/opt/podman/bin',
@@ -111,7 +115,7 @@ export const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
       PathManager.getAppInstallationPath(),
       'status',
       'whisper-installed.json'
-    )}" ] || [ -x "${getShellUserDataPath()}/python-venvs/whisper/bin/python3" ]`,
+    )}" ] || [ -x "${getShellPythonVenvsPath()}/whisper/bin/python3" ]`,
     installerScript: 'install-whisper.js',
     required: true,
   },
@@ -191,7 +195,7 @@ else
 fi`;
     case 'whisper':
       return `section "Ensuring OpenAI Whisper"
-WHISPER_BIN="${getShellUserDataPath()}/python-venvs/whisper/bin/python3"
+WHISPER_BIN="${getShellPythonVenvsPath()}/whisper/bin/python3"
 WHISPER_ARGS=("--model" "base")
 
 verify_whisper() {
@@ -220,7 +224,7 @@ fi`;
       return `section "Ensuring Piper TTS"
 if [[ -n "$PIPER_INSTALLER" && -f "$PIPER_INSTALLER" && -n "$NODE_BIN" ]]; then
   run_command "Installing Piper TTS environment" "$NODE_BIN" "$PIPER_INSTALLER" "--env" "piper-tts"
-  if [[ -x "${getShellUserDataPath()}/python-venvs/piper-tts/bin/python3" ]]; then
+  if [[ -x "${getShellPythonVenvsPath()}/piper-tts/bin/python3" ]]; then
     success "Piper TTS environment ready"
   else
     warn "Piper installation may have failed. Run Settings → Dependencies → Piper."

@@ -5,7 +5,7 @@
  * then feeds the transcript into a chat stream to verify shortcut execution.
  *
  * Prerequisites:
- *   - Kokoro TTS environment: node scripts/setup-python-deps.js --env kokoro
+ *   - Kokoro TTS environment: node scripts/setup-python-deps.js --env kokoro-tts
  *   - Whisper environment: node scripts/setup-python-deps.js --env whisper
  *
  * Run with:
@@ -64,8 +64,21 @@ function getUserDataPath(): string {
   return path.join(os.homedir(), '.aglit-ai');
 }
 
+function getVenvPythonPath(venvName: string): string {
+  const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+  const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
+  return path.join(
+    getUserDataPath(),
+    'python-venvs',
+    process.platform,
+    venvName,
+    binDir,
+    pythonBin
+  );
+}
+
 function isWhisperAvailable(): boolean {
-  const pythonPath = path.join(getUserDataPath(), 'python-venvs', 'whisper', 'bin', 'python3');
+  const pythonPath = getVenvPythonPath('whisper');
   if (!fs.existsSync(pythonPath)) {
     return false;
   }

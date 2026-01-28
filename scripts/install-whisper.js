@@ -58,7 +58,13 @@ if (typeof ensureFFmpeg !== 'function') {
   ensureFFmpeg = null;
 }
 
-const VENV_DIR = path.join(os.homedir(), '.aglit-ai', 'python-venvs', 'whisper');
+const VENV_DIR = path.join(
+  os.homedir(),
+  '.aglit-ai',
+  'python-venvs',
+  process.platform,
+  'whisper'
+);
 const VENV_PYTHON = path.join(VENV_DIR, 'bin', 'python3');
 const VENV_PYTHON_WIN = path.join(VENV_DIR, 'Scripts', 'python.exe');
 

@@ -466,6 +466,51 @@ export function buildTimelineItems(
     });
   }
 
+  const assistantResponseTimestamps = sourceMessages
+    .filter(message => message.role === 'assistant' && message.messageType !== 'thought')
+    .map(message => toTimestampValue(message.timestamp))
+    .filter((timestamp): timestamp is number => timestamp !== null)
+    .sort((a, b) => a - b);
+  const userMessageTimestamps = sourceMessages
+    .filter(message => message.role === 'user')
+    .map(message => toTimestampValue(message.timestamp))
+    .filter((timestamp): timestamp is number => timestamp !== null)
+    .sort((a, b) => a - b);
+  const findMessageWindow = (timestamp: number): { startMs: number; endMs: number } => {
+    if (userMessageTimestamps.length === 0) {
+      return { startMs: Number.NEGATIVE_INFINITY, endMs: Number.POSITIVE_INFINITY };
+    }
+    let startMs = Number.NEGATIVE_INFINITY;
+    let endMs = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < userMessageTimestamps.length; i += 1) {
+      const userTimestamp = userMessageTimestamps[i];
+      if (timestamp >= userTimestamp) {
+        startMs = userTimestamp;
+        endMs = userMessageTimestamps[i + 1] ?? Number.POSITIVE_INFINITY;
+      } else {
+        endMs = userTimestamp;
+        break;
+      }
+    }
+    return { startMs, endMs };
+  };
+  const hasAssistantResponseInWindow = (startMs: number, endMs: number): boolean =>
+    assistantResponseTimestamps.some(timestamp => timestamp > startMs && timestamp < endMs);
+  const shouldInsertToolMessage = (toolTimestamp: number): boolean => {
+    if (assistantResponseTimestamps.length === 0) {
+      return true;
+    }
+    if (userMessageTimestamps.length === 0) {
+      return true;
+    }
+    const effectiveTimestamp =
+      Number.isFinite(toolTimestamp) && toolTimestamp > 0
+        ? toolTimestamp
+        : Number.POSITIVE_INFINITY;
+    const { startMs, endMs } = findMessageWindow(effectiveTimestamp);
+    return !hasAssistantResponseInWindow(startMs, endMs);
+  };
+
   if (session.toolExecutions?.length) {
     const visibleTools = includeHiddenMessages
       ? session.toolExecutions
@@ -480,6 +525,10 @@ export function buildTimelineItems(
       if (!messageText) {
         return;
       }
+      const toolTimestamp = resolveToolTimestamp(tool);
+      if (!shouldInsertToolMessage(toolTimestamp)) {
+        return;
+      }
       const isDuplicate = seenAssistantContent.some(existing =>
         respondToUserText
           ? existing.trim() === messageText.trim()
@@ -488,7 +537,6 @@ export function buildTimelineItems(
       if (isDuplicate) {
         return;
       }
-      const toolTimestamp = resolveToolTimestamp(tool);
       const messageTimestamp = toolTimestamp
         ? new Date(toolTimestamp)
         : new Date(session.lastActivity);
@@ -2120,12 +2168,24 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     !hasVisibleUserMessage;
 
   // Check if we have meaningful streaming text to display
+  const lastUserIndex = displayItems.reduce<number>(
+    (lastIndex, item, index) =>
+      item.type === 'message' && item.data?.role === 'user' ? index : lastIndex,
+    -1
+  );
+  const lastAssistantIndex = displayItems.reduce<number>(
+    (lastIndex, item, index) =>
+      item.type === 'message' && item.data?.role === 'assistant' ? index : lastIndex,
+    -1
+  );
+  const hasAssistantAfterLastUser = lastAssistantIndex > lastUserIndex;
   const hasStreamingText = Boolean(
     streamingText &&
     streamingText.trim().length > 0 &&
     !streamingText.trim().startsWith('{') &&
     !streamingText.trim().startsWith('[') &&
-    !hidePrewarmStreaming
+    !hidePrewarmStreaming &&
+    !hasAssistantAfterLastUser
   );
 
   // Streaming text element - styled to match regular assistant messages

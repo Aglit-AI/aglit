@@ -3222,6 +3222,7 @@ export function useChatDialogController({
           normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
         lastActivity: Date.now(),
         isStreaming: true,
+        prewarm: init?.prewarmed === true,
       });
 
       // Clear any stale cached conversation data for this session ID
@@ -5626,6 +5627,7 @@ export function useChatDialogController({
             provider: sessionProvider,
             lastActivity: Date.now(),
             isStreaming: true,
+            prewarm: init?.prewarmed === true,
           });
 
           if (!sourceSession) {
@@ -5682,6 +5684,7 @@ export function useChatDialogController({
         agentName: resolvedAgent?.name ?? agentId,
         lastActivity: Date.now(),
         isStreaming: true,
+        prewarm: false,
       });
 
       // Clear awaiting-user-message state immediately so the stop button appears.

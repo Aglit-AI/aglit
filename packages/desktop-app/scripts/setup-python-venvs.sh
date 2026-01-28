@@ -16,7 +16,14 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENVS_DIR="$SCRIPT_DIR/../python-venvs"
+PLATFORM_RAW="$(uname -s | tr '[:upper:]' '[:lower:]')"
+case "$PLATFORM_RAW" in
+  darwin*) PLATFORM="darwin" ;;
+  linux*) PLATFORM="linux" ;;
+  msys*|mingw*|cygwin*) PLATFORM="win32" ;;
+  *) PLATFORM="$PLATFORM_RAW" ;;
+esac
+VENVS_DIR="$SCRIPT_DIR/../python-venvs/$PLATFORM"
 
 # CRITICAL: Must match PYTHON_VERSION in bundle-python.js
 REQUIRED_PYTHON_VERSION="3.11"

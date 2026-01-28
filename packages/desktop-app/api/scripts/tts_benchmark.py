@@ -19,6 +19,14 @@ import argparse
 import tempfile
 from pathlib import Path
 
+PLATFORM = sys.platform
+VENV_ROOT = os.path.expanduser(f"~/.aglit-ai/python-venvs/{PLATFORM}")
+
+def get_venv_python(env_name: str) -> str:
+    bin_dir = "Scripts" if PLATFORM == "win32" else "bin"
+    python_bin = "python.exe" if PLATFORM == "win32" else "python3"
+    return os.path.join(VENV_ROOT, env_name, bin_dir, python_bin)
+
 # Test phrases of varying lengths
 TEST_PHRASES = [
     "Hello, how are you today?",  # Short
@@ -32,8 +40,8 @@ def benchmark_kokoro_onnx(text: str, output_path: str) -> dict:
     """Benchmark kokoro_onnx (our current production TTS)."""
     try:
         # Use the existing kokoro venv
-        kokoro_python = os.path.expanduser("~/.aglit-ai/python-venvs/kokoro-tts/bin/python3")
-        model_dir = os.path.expanduser("~/.aglit-ai/python-venvs/kokoro-tts/models")
+        kokoro_python = get_venv_python("kokoro-tts")
+        model_dir = os.path.join(VENV_ROOT, "kokoro-tts", "models")
 
         if not os.path.exists(kokoro_python):
             return {"error": "kokoro-tts venv not found", "latency_ms": None}
@@ -128,8 +136,8 @@ print(f"duration_s:{{duration:.2f}}")
 def benchmark_mlx_bark(text: str, output_path: str) -> dict:
     """Benchmark mlx_bark (Bark ported to MLX)."""
     try:
-        mlx_bark_python = os.path.expanduser("~/.aglit-ai/python-venvs/mlx-bark/bin/python3")
-        mlx_bark_dir = os.path.expanduser("~/.aglit-ai/python-venvs/mlx-bark/mlx_bark")
+        mlx_bark_python = get_venv_python("mlx-bark")
+        mlx_bark_dir = os.path.join(VENV_ROOT, "mlx-bark", "mlx_bark")
         weights_dir = os.path.join(mlx_bark_dir, "weights")
 
         if not os.path.exists(mlx_bark_python):
@@ -208,7 +216,7 @@ print(f"duration_s:{duration:.2f}")
 def benchmark_mlx_audio_kokoro(text: str, output_path: str) -> dict:
     """Benchmark mlx-audio Kokoro (MLX-accelerated Kokoro)."""
     try:
-        mlx_audio_python = os.path.expanduser("~/.aglit-ai/python-venvs/mlx-audio/bin/python3")
+        mlx_audio_python = get_venv_python("mlx-audio")
 
         if not os.path.exists(mlx_audio_python):
             return {"error": "mlx-audio venv not found", "latency_ms": None}

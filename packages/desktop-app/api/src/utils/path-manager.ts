@@ -161,6 +161,8 @@ type ProviderCliConfig = {
 };
 
 export class PathManager {
+  private static legacyVenvPathLogged = false;
+
   // ───────────────────────────────────────────────────────────────
   // Workspace / app install roots
   // ───────────────────────────────────────────────────────────────
@@ -223,7 +225,7 @@ export class PathManager {
     if (process.env.NODE_ENV === 'development') {
       const workspaceRoot = this.findWorkspaceRoot();
       if (workspaceRoot) {
-        // In dev mode, return the desktop-app package path (where python-venvs live)
+        // In dev mode, return the desktop-app package path (where python-venvs/<platform> live)
         const desktopAppPath = path.join(workspaceRoot, 'packages', 'desktop-app');
         if (fs.existsSync(desktopAppPath)) {
           return desktopAppPath;
@@ -299,10 +301,49 @@ export class PathManager {
    * In development, venvs are in the package root.
    */
   static getPythonVenvsPath(): string {
-    if (this.isDevMode()) {
-      return path.join(this.getAppInstallationPath(), 'python-venvs');
+    const basePath = this.isDevMode() ? this.getAppInstallationPath() : this.getUserDataPath();
+    const platformPath = path.join(basePath, 'python-venvs', process.platform);
+    if (fs.existsSync(platformPath)) {
+      return platformPath;
     }
-    return path.join(this.getUserDataPath(), 'python-venvs');
+
+    const legacyPath = path.join(basePath, 'python-venvs');
+    if (this.isLegacyVenvPathUsable(legacyPath)) {
+      if (!this.legacyVenvPathLogged && process.env.AGLIT_SUPPRESS_STDIO_LOGS !== '1') {
+        console.warn(
+          `⚠️ [PathManager] Using legacy venv path at ${legacyPath}. ` +
+            `Move venvs to ${platformPath} for per-OS isolation.`
+        );
+        this.legacyVenvPathLogged = true;
+      }
+      return legacyPath;
+    }
+
+    return platformPath;
+  }
+
+  private static isLegacyVenvPathUsable(legacyPath: string): boolean {
+    if (!fs.existsSync(legacyPath)) {
+      return false;
+    }
+
+    const entries = fs.readdirSync(legacyPath, { withFileTypes: true });
+    const expectedSubdir = process.platform === 'win32' ? 'Scripts' : 'bin';
+    const expectedBins = process.platform === 'win32' ? ['python.exe'] : ['python3', 'python'];
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      const binDir = path.join(legacyPath, entry.name, expectedSubdir);
+      for (const bin of expectedBins) {
+        if (fs.existsSync(path.join(binDir, bin))) {
+          return true;
+        }
+      }
+    }
+
+    return false;
   }
 
   // ───────────────────────────────────────────────────────────────

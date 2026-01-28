@@ -48,7 +48,7 @@ const defaultModelName = 'yolov8n.pt';
 const defaultModelUrl =
   process.env.AGLIT_VISION_MODEL_URL ||
   'https://github.com/ultralytics/assets/releases/download/v0.0.0/yolov8n.pt';
-const venvDir = path.join(getAppDirectory(), 'python-venvs', 'vision');
+const venvDir = path.join(getAppDirectory(), 'python-venvs', process.platform, 'vision');
 const MAX_REDIRECTS = 5;
 
 function log(msg, prefix = '[setup-vision-assets]') {

@@ -397,6 +397,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const initialDialogContent = conversation?.sessionContext?.lastDialogContent ?? null;
   const conversationHydrated = Boolean(conversation);
 
+  const lastPersistedAssistantRef = useRef<string | null>(null);
+
   const upsertReasoningMessage = useCallback(
     (text: string, source: 'tool' | 'reasoning') => {
       if (!resolvedVoiceSessionId) return;
@@ -447,6 +449,61 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
             : { fromVoiceToolReason: true }),
         },
       });
+    },
+    [appendConversationMessage, resolvedVoiceSessionId, updateLastAssistantMessage]
+  );
+
+  const upsertAssistantMessage = useCallback(
+    (text: string) => {
+      if (!resolvedVoiceSessionId) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      if (lastPersistedAssistantRef.current === trimmed) {
+        return;
+      }
+      lastPersistedAssistantRef.current = trimmed;
+
+      const store = useSessionConversationStore.getState();
+      const existingConversation = store.getConversation(resolvedVoiceSessionId);
+      const lastMessage =
+        existingConversation?.messages?.[existingConversation.messages.length - 1];
+      const lastContent =
+        typeof lastMessage?.content === 'string' ? lastMessage.content.trim() : '';
+      const lastIsThought =
+        lastMessage?.role === 'assistant' && lastMessage.messageType === 'thought';
+
+      if (lastIsThought) {
+        if (lastContent === trimmed) {
+          return;
+        }
+        appendConversationMessage(resolvedVoiceSessionId, {
+          role: 'assistant',
+          content: trimmed,
+          timestamp: new Date(),
+          metadata: {
+            fromVoiceAssistant: true,
+          },
+        });
+        return;
+      }
+
+      if (lastMessage?.role === 'assistant' && lastContent === trimmed) {
+        return;
+      }
+
+      if (!lastMessage || lastMessage.role !== 'assistant') {
+        appendConversationMessage(resolvedVoiceSessionId, {
+          role: 'assistant',
+          content: trimmed,
+          timestamp: new Date(),
+          metadata: {
+            fromVoiceAssistant: true,
+          },
+        });
+        return;
+      }
+
+      updateLastAssistantMessage(resolvedVoiceSessionId, trimmed);
     },
     [appendConversationMessage, resolvedVoiceSessionId, updateLastAssistantMessage]
   );
@@ -655,12 +712,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     onAnimationComplete: baseOnAnimationComplete,
   } = useAvatarController(resolvedVoiceSessionId ?? undefined);
 
-  // Persist tool reasons to the conversation store for the reasoning dialog.
+  // Persist tool reasons and model reasoning to the conversation store for the reasoning dialog.
   useEffect(() => {
     if (!currentToolReason) return;
     const hasRecentToolActivity = isAnyToolActive || Date.now() - lastToolActivity < 3000;
-    if (!hasRecentToolActivity) return;
-    upsertReasoningMessage(currentToolReason, 'tool');
+    if (hasRecentToolActivity) {
+      upsertReasoningMessage(currentToolReason, 'tool');
+      return;
+    }
+    upsertReasoningMessage(currentToolReason, 'reasoning');
   }, [currentToolReason, isAnyToolActive, lastToolActivity, upsertReasoningMessage]);
 
   // Sync speakingText from controller to dialogText for immediate text display
@@ -1071,6 +1131,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const storeReasoningText = storeState.reasoningText ?? null;
   const reasoningTextSpoken = storeState.reasoningTextSpoken;
 
+  useEffect(() => {
+    if (voiceAssistantResponse) {
+      upsertAssistantMessage(voiceAssistantResponse);
+    }
+  }, [upsertAssistantMessage, voiceAssistantResponse]);
+
   // Persist reasoning text to the conversation store for the reasoning dialog.
   useEffect(() => {
     if (!storeReasoningText) return;
@@ -1108,6 +1174,16 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const [dialogCanScrollDown, setDialogCanScrollDown] = useState(false);
 
   const effectiveDialogText = displayDialogText || '';
+
+  useEffect(() => {
+    if (voiceAssistantResponse) {
+      return;
+    }
+    if (!dialogText || isItalicDialogText) {
+      return;
+    }
+    upsertAssistantMessage(dialogText);
+  }, [dialogText, isItalicDialogText, upsertAssistantMessage, voiceAssistantResponse]);
 
   // Debug: trace dialog text state
   useEffect(() => {

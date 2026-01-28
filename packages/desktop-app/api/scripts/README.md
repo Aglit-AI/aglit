@@ -8,12 +8,12 @@ Aglit AI tools that require Python dependencies (like Apple Calendar integration
 
 - **Zero manual setup** - Dependencies are installed automatically on first use
 - **Isolation** - Each tool set has its own venv to prevent conflicts
-- **Persistence** - Environments are stored in `~/.aglit-ai/python-venvs/` and reused across sessions
+- **Persistence** - Environments are stored in `~/.aglit-ai/python-venvs/<platform>/` and reused across sessions
 - **Fast subsequent runs** - After initial setup, tools start immediately
 
 ## Environments
 
-### 1. EventKit (`~/.aglit-ai/python-venvs/eventkit/`)
+### 1. EventKit (`~/.aglit-ai/python-venvs/<platform>/eventkit/`)
 
 **Purpose:** Apple Calendar and Contacts integration
 
@@ -26,7 +26,7 @@ Aglit AI tools that require Python dependencies (like Apple Calendar integration
 
 **Setup:** Automatically created on first calendar tool use
 
-### 2. Piper TTS (`~/.aglit-ai/python-venvs/piper-tts/`)
+### 2. Piper TTS (`~/.aglit-ai/python-venvs/<platform>/piper-tts/`)
 
 **Purpose:** High-quality neural text-to-speech
 
@@ -67,8 +67,8 @@ This is automatically run during `pnpm run build` for the @aglit-ai/api package.
 Each virtual environment contains:
 
 ```
-~/.aglit-ai/python-venvs/<env-name>/
-├── bin/
+~/.aglit-ai/python-venvs/<platform>/<env-name>/
+├── bin/               # (Scripts/ on Windows)
 │   ├── python3          # Python interpreter
 │   ├── pip              # Package installer
 │   └── ...
@@ -110,6 +110,7 @@ const VENV_PYTHON = path.join(
   os.homedir(),
   '.aglit-ai',
   'python-venvs',
+  process.platform,
   'my-tool',
   'bin',
   'python3'
@@ -134,7 +135,7 @@ export async function myToolFunction(args: any): Promise<Result> {
 Delete the environment and it will be recreated:
 
 ```bash
-rm -rf ~/.aglit-ai/python-venvs/<env-name>
+rm -rf ~/.aglit-ai/python-venvs/<platform>/<env-name>
 ```
 
 ### Python not found

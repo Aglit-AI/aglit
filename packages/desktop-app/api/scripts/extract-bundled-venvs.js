@@ -4,7 +4,7 @@
  *
  * This script:
  * 1. Checks if bundled venvs exist in resources/python-venvs/
- * 2. Extracts any that aren't already in the app's python-venvs/ directory
+ * 2. Extracts any that aren't already in the app's python-venvs/<platform>/ directory
  * 3. Validates extraction by checking for the Python binary
  *
  * Called from the app startup sequence before any Python-dependent features.
@@ -57,12 +57,13 @@ function getUserDataPath() {
  */
 function getVenvDestPath() {
   const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
+  const platformSegment = process.platform;
   if (isPackaged) {
     // Production: extract to user data directory (writable)
-    return path.join(getUserDataPath(), 'python-venvs');
+    return path.join(getUserDataPath(), 'python-venvs', platformSegment);
   }
   // Development: use package root
-  return path.join(getAppInstallationPath(), 'python-venvs');
+  return path.join(getAppInstallationPath(), 'python-venvs', platformSegment);
 }
 
 function log(msg) {
@@ -75,7 +76,9 @@ function log(msg) {
  */
 function getBundledPythonPath() {
   const appPath = getAppInstallationPath();
-  return path.join(appPath, 'python-standalone', 'python', 'bin', 'python3.11');
+  return process.platform === 'win32'
+    ? path.join(appPath, 'python-standalone', 'python', 'python.exe')
+    : path.join(appPath, 'python-standalone', 'python', 'bin', 'python3.11');
 }
 
 /**
@@ -84,6 +87,10 @@ function getBundledPythonPath() {
  * to relink them to the absolute path of python-standalone in the app bundle.
  */
 function fixPythonSymlinks(venvPath) {
+  if (process.platform === 'win32') {
+    return false;
+  }
+
   const binDir = path.join(venvPath, 'bin');
   if (!fs.existsSync(binDir)) {
     return false;
@@ -122,6 +129,9 @@ function fixPythonSymlinks(venvPath) {
  */
 function isUsingBundledPython(pythonPath, destDir) {
   try {
+    if (process.platform === 'win32') {
+      return fs.existsSync(pythonPath);
+    }
     const stats = fs.lstatSync(pythonPath);
     if (!stats.isSymbolicLink()) {
       return false;
@@ -150,7 +160,9 @@ function isUsingBundledPython(pythonPath, destDir) {
  */
 async function extractVenvAsync(archivePath, destDir, venvName) {
   const venvPath = path.join(destDir, venvName);
-  const pythonPath = path.join(venvPath, 'bin', 'python3');
+  const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+  const pythonBinary = process.platform === 'win32' ? 'python.exe' : 'python3';
+  const pythonPath = path.join(venvPath, binDir, pythonBinary);
 
   // Skip if already extracted and valid with bundled Python
   if (fs.existsSync(pythonPath)) {
@@ -257,6 +269,15 @@ async function main() {
 
   // Read manifest
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  if (manifest.platform && manifest.platform !== process.platform) {
+    const bundleCount = Array.isArray(manifest.bundles) ? manifest.bundles.length : 0;
+    log(
+      `⚠️  Bundled venvs are for ${manifest.platform}, but current platform is ${process.platform}. ` +
+        'Skipping extraction.'
+    );
+    return { extracted: 0, skipped: 0, failed: bundleCount };
+  }
+
   log(`Found ${manifest.bundles.length} bundled venv(s) for ${manifest.platform}`);
 
   // Ensure destination exists

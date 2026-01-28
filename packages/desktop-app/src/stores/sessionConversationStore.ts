@@ -68,9 +68,32 @@ export const useSessionConversationStore = create<SessionConversationState>()(
           }
         });
 
+        const shouldPreserveVoiceAssistant = (message: SessionMessage): boolean => {
+          if (message.role !== 'assistant') {
+            return false;
+          }
+          if (message.status === 'queued') {
+            return false;
+          }
+          const metadata = message.metadata as Record<string, unknown> | undefined;
+          const fromVoice =
+            metadata?.fromVoiceAssistant === true ||
+            metadata?.fromVoiceReasoning === true ||
+            metadata?.fromVoiceToolReason === true;
+          if (!fromVoice) {
+            return false;
+          }
+          const content = typeof message.content === 'string' ? message.content.trim() : '';
+          const signature = `${message.role}:${content}`;
+          return !existingSignatures.has(signature);
+        };
+
         // Preserve queued messages and optimistic user messages not yet in server payload.
         const preservedMessages = existingMessages.filter(message => {
           if (message.status === 'queued') {
+            return true;
+          }
+          if (shouldPreserveVoiceAssistant(message)) {
             return true;
           }
           if (message.role !== 'user' || !message.clientMessageId) {
