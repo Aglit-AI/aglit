@@ -2088,6 +2088,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [timelineItems, sessionForReasoningItems?.toolExecutions]
   );
 
+  const voiceReasoningTimelineItems = useMemo(
+    () =>
+      buildTimelineItems(sessionForReasoningItems, {
+        includeHiddenMessages: true,
+        hidePrewarmGreeting: false,
+      }),
+    [sessionForReasoningItems]
+  );
+
+  const collapsedVoiceReasoningItems = useMemo(
+    () =>
+      collapseAssistantTimelineItems(
+        voiceReasoningTimelineItems,
+        sessionForReasoningItems?.toolExecutions ?? []
+      ),
+    [voiceReasoningTimelineItems, sessionForReasoningItems?.toolExecutions]
+  );
+
   const exampleChipsVisible = useMemo(() => {
     // Hide while session is being hydrated (prevents flicker on reopen)
     if (hydratingSession) {
@@ -2851,12 +2869,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const collectVoiceReasoningMessages = useCallback((): AssistantChainMessage[] => {
-    if (!collapsedReasoningItems.length) {
+    if (!collapsedVoiceReasoningItems.length) {
       return [];
     }
     const results: AssistantChainMessage[] = [];
     const seen = new Set<string>();
-    collapsedReasoningItems.forEach(entry => {
+    collapsedVoiceReasoningItems.forEach(entry => {
       if (entry.type !== 'message') {
         return;
       }
@@ -2883,7 +2901,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       });
     });
     return results;
-  }, [collapsedReasoningItems]);
+  }, [collapsedVoiceReasoningItems]);
 
   const voiceReasoningDialogOpen = voiceSessionState.showReasoningDialog;
 

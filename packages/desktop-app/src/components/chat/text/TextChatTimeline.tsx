@@ -501,7 +501,7 @@ export function buildTimelineItems(
       return true;
     }
     if (userMessageTimestamps.length === 0) {
-      return true;
+      return false;
     }
     const effectiveTimestamp =
       Number.isFinite(toolTimestamp) && toolTimestamp > 0
