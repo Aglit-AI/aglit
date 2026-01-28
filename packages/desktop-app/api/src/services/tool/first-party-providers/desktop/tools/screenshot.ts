@@ -43,8 +43,8 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
     if (!args?.appId || typeof args.appId !== 'string') {
       throw new Error('appId is required and must be a string');
     }
-    if (args.format && !['png', 'jpg'].includes(args.format)) {
-      throw new Error('format must be one of: png, jpg');
+    if (args.format && !['png', 'jpg', 'webp'].includes(args.format)) {
+      throw new Error('format must be one of: png, jpg, webp');
     }
     if (args.filename && typeof args.filename !== 'string') {
       throw new Error('filename must be a string when provided');
@@ -57,12 +57,12 @@ export class DesktopScreenshotTool extends BaseDesktopTool {
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      this.checkMacOS();
+      this.desktopService.checkPlatformSupported();
       this.validateArgs(args);
 
       const appId: string = args.appId.trim();
       const reason: string = extractReasonFromArgs(args, 'Screenshot requested');
-      const format: 'png' | 'jpg' = args.format || 'png';
+      const format: 'png' | 'jpg' | 'webp' = args.format || 'png';
       const filename: string | undefined = args.filename;
       const appName = await this.getAppNameFromBundleId(appId);
       const normalizedWindowId = this.normalizeWindowId(args.windowId);

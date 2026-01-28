@@ -45,16 +45,18 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
     _context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
-      this.checkMacOS();
+      this.desktopService.checkPlatformSupported();
 
       const running = await this.desktopService.listRunningApplications();
       const applications = running ?? [];
+      const apps = applications;
 
       if (applications.length === 0) {
         return this.formatSuccessResult(
           'No foreground applications detected. Launch an app first, then re-run this tool.',
           {
             applications: [],
+            apps: [],
             timestamp: new Date().toISOString(),
           }
         );
@@ -81,6 +83,7 @@ export class ListOpenApplicationsTool extends BaseDesktopTool {
 
       const result = this.formatSuccessResult(message, {
         applications,
+        apps,
         timestamp: new Date().toISOString(),
       });
 

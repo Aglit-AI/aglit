@@ -12,10 +12,22 @@
  *     packages/desktop-app/api/src/services/tool/first-party-providers/system/tools/chat-tool.test.ts --runInBand
  */
 
+import * as os from 'os';
+import * as path from 'path';
+
+const TEST_APP_DATA_PATH = path.join(os.tmpdir(), 'test-app-data');
+const TEST_USER_DATA_PATH = path.join(os.tmpdir(), 'test-user-data');
+const TEST_SESSIONS_PATH = path.join(os.tmpdir(), 'test-sessions');
+const TEST_AGENTS_PATH = path.join(os.tmpdir(), 'test-agents');
+const TEST_LOGS_PATH = path.join(os.tmpdir(), 'test-logs');
+const TEST_TOOLS_PATH = path.join(os.tmpdir(), 'test-tools');
+const TEST_SESSION_PATH = path.join(TEST_SESSIONS_PATH, 'test-session-123');
+const TEST_AUDIO_PATH = path.join(os.tmpdir(), 'test-audio.wav');
+
 // Mock electron before any imports that might need it
 jest.mock('electron', () => ({
   app: {
-    getPath: jest.fn(() => '/tmp/test-app-data'),
+    getPath: jest.fn(() => TEST_APP_DATA_PATH),
     getVersion: jest.fn(() => '1.0.0'),
     getName: jest.fn(() => 'test-app'),
     isPackaged: false,
@@ -96,11 +108,11 @@ jest.mock('../../../../system-settings-service', () => ({
 // Mock PathManager
 jest.mock('../../../../../utils/path-manager', () => ({
   PathManager: {
-    getUserDataPath: jest.fn(() => '/tmp/test-user-data'),
-    getSessionsPath: jest.fn(() => '/tmp/test-sessions'),
-    getAgentsPath: jest.fn(() => '/tmp/test-agents'),
-    getLogsPath: jest.fn(() => '/tmp/test-logs'),
-    getToolsPath: jest.fn(() => '/tmp/test-tools'),
+    getUserDataPath: jest.fn(() => TEST_USER_DATA_PATH),
+    getSessionsPath: jest.fn(() => TEST_SESSIONS_PATH),
+    getAgentsPath: jest.fn(() => TEST_AGENTS_PATH),
+    getLogsPath: jest.fn(() => TEST_LOGS_PATH),
+    getToolsPath: jest.fn(() => TEST_TOOLS_PATH),
   },
 }));
 
@@ -299,9 +311,9 @@ describe('ChatTool', () => {
     mockSessionManager = {
       createSession: jest.fn().mockResolvedValue({
         sessionId: 'test-session-123',
-        sessionPath: '/tmp/test-sessions/test-session-123',
+        sessionPath: TEST_SESSION_PATH,
       }),
-      initializeSession: jest.fn().mockResolvedValue('/tmp/test-sessions/test-session-123'),
+      initializeSession: jest.fn().mockResolvedValue(TEST_SESSION_PATH),
       getSession: jest.fn().mockResolvedValue(null),
       assertSessionExists: jest.fn().mockResolvedValue(undefined),
     };
@@ -461,7 +473,7 @@ describe('ChatTool', () => {
   describe('audio send_message', () => {
     it('should run audio through voice pipeline and return stitched audio', async () => {
       const fsModule = jest.requireMock('fs') as typeof import('fs');
-      const audioPath = '/tmp/test-audio.wav';
+      const audioPath = TEST_AUDIO_PATH;
       const pcm = Buffer.alloc(2);
       pcm.writeInt16LE(0, 0);
       const wavHeader = Buffer.alloc(44);

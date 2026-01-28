@@ -26,10 +26,8 @@ os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['OMP_NUM_THREADS'] = '1'
 os.environ['OMP_WAIT_POLICY'] = 'PASSIVE'  # Reduce CPU spin-wait
 
-# CoreML disabled - testing shows only ~5% speedup but 6x slower model loading (12s vs 2s).
-# The partition overhead (129 switches between CoreML and CPU) negates potential benefits.
-# Pure CPU inference is more predictable for this model.
-USE_COREML = False
+# CoreML can accelerate inference on Apple Silicon. Enable by default on macOS unless overridden.
+USE_COREML = os.environ.get("AGLIT_KOKORO_USE_COREML", "1" if sys.platform == "darwin" else "0") == "1"
 
 # Try to load espeakng-loader for multilingual support
 try:

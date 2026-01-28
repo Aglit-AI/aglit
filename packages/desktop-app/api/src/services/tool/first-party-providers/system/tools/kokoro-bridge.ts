@@ -432,6 +432,8 @@ class KokoroServer {
       const env = {
         ...getPythonEnv(),
         KOKORO_MODEL_DIR: getModelDir(),
+        AGLIT_KOKORO_USE_COREML:
+          process.env.AGLIT_KOKORO_USE_COREML ?? (process.platform === 'darwin' ? '1' : '0'),
       };
 
       this.process = spawn(getVenvPython(), [serverPath], {

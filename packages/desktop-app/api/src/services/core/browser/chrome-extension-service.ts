@@ -12,6 +12,7 @@ import * as path from 'path';
 import { promisify } from 'util';
 import { singleton } from 'tsyringe';
 import { FileStorageManager } from '../file-storage-manager';
+import { PathManager } from '../../../utils/path-manager';
 
 const execAsync = promisify(exec);
 
@@ -451,12 +452,7 @@ export class ChromeExtensionService {
    */
   async installNativeMessagingHost(): Promise<{ success: boolean; path?: string; error?: string }> {
     try {
-      if (process.platform !== 'darwin') {
-        return {
-          success: false,
-          error: 'Native messaging host installation only supported on macOS',
-        };
-      }
+      const platform = process.platform;
 
       // Path to the native messaging host script
       const hostScriptPath = path.join(__dirname, 'chrome-native-host.js');
@@ -469,15 +465,29 @@ export class ChromeExtensionService {
         };
       }
 
-      // Make sure the script is executable
-      await execAsync(`chmod +x "${hostScriptPath}"`);
+      let hostExecutablePath = hostScriptPath;
+
+      if (platform === 'darwin') {
+        // Make sure the script is executable
+        await execAsync(`chmod +x "${hostScriptPath}"`);
+      } else if (platform === 'win32') {
+        const hostDir = this.storageManager.getFullFilePath(['chrome-native-host'], {
+          ensureDirectory: true,
+        });
+        const nodeShort = PathManager.getNodeExecutablePathShort();
+        const scriptShort = PathManager.getShortPath(hostScriptPath);
+        const hostCmdPath = path.join(hostDir, 'chrome-native-host.cmd');
+        const cmdContents = `@echo off\r\n\"${nodeShort}\" \"${scriptShort}\"\r\n`;
+        fs.writeFileSync(hostCmdPath, cmdContents);
+        hostExecutablePath = hostCmdPath;
+      }
 
       // Create the native messaging host manifest
       // Include both dev and Web Store extension IDs, plus wildcard for flexibility
       const manifest = {
         name: NATIVE_HOST_NAME,
         description: 'Aglit AI Chrome Extension Bridge',
-        path: hostScriptPath,
+        path: hostExecutablePath,
         type: 'stdio',
         allowed_origins: [
           `chrome-extension://${EXTENSION_ID_WEBSTORE}/`, // Chrome Web Store
@@ -486,13 +496,27 @@ export class ChromeExtensionService {
         ],
       };
 
-      // Install location for native messaging host manifest (macOS)
-      const manifestDir = path.join(
-        process.env.HOME || '',
-        'Library/Application Support/Google/Chrome/NativeMessagingHosts'
-      );
+      let manifestDir: string;
+      let manifestPath: string;
 
-      const manifestPath = path.join(manifestDir, `${NATIVE_HOST_NAME}.json`);
+      if (platform === 'darwin') {
+        // Install location for native messaging host manifest (macOS)
+        manifestDir = path.join(
+          process.env.HOME || '',
+          'Library/Application Support/Google/Chrome/NativeMessagingHosts'
+        );
+        manifestPath = path.join(manifestDir, `${NATIVE_HOST_NAME}.json`);
+      } else if (platform === 'win32') {
+        manifestDir = this.storageManager.getFullFilePath(['chrome-native-host'], {
+          ensureDirectory: true,
+        });
+        manifestPath = path.join(manifestDir, `${NATIVE_HOST_NAME}.json`);
+      } else {
+        return {
+          success: false,
+          error: 'Native messaging host installation not supported on this platform',
+        };
+      }
 
       // Ensure directory exists
       await fs.promises.mkdir(manifestDir, { recursive: true });
@@ -500,10 +524,16 @@ export class ChromeExtensionService {
       // Write manifest file
       await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
 
+      if (platform === 'win32') {
+        const regPath = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NATIVE_HOST_NAME}`;
+        const command = `reg add \"${regPath}\" /ve /t REG_SZ /d \"${manifestPath}\" /f`;
+        await execAsync(command);
+      }
+
       console.log(
         `✅ [ChromeExtensionService] Native messaging host manifest installed at ${manifestPath}`
       );
-      console.log(`   Host script: ${hostScriptPath}`);
+      console.log(`   Host script: ${hostExecutablePath}`);
 
       return { success: true, path: manifestPath };
     } catch (error) {

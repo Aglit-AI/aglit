@@ -72,6 +72,11 @@ printf "SAY: %s\\n" "$text"
 
 describe('Custom tool create + execute E2E', () => {
   beforeAll(async () => {
+    if (process.platform !== 'darwin') {
+      console.log('âš ï¸ Skipping tool create/execute setup - macOS required for say');
+      serverAvailable = false;
+      return;
+    }
     harness = new TestHarness();
     try {
       serverAvailable = await Promise.race([

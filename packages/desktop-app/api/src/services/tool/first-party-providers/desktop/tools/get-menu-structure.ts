@@ -26,7 +26,7 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Inspect the macOS menu bar for a target process and return structured information about available menu items.';
+    return 'Inspect the menu bar for a target process and return structured information about available menu items.';
   }
 
   get shortDescription(): string {
@@ -63,7 +63,7 @@ export class DesktopMenuStructureTool extends BaseDesktopTool {
 
   async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      this.checkMacOS();
+      this.desktopService.checkPlatformSupported();
       this.validateArgs(args);
 
       const appId: string | undefined = args.appId;

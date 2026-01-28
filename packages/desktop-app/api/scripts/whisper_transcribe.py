@@ -41,6 +41,27 @@ except ModuleNotFoundError as exc:
     sys.stdout.flush()
     sys.exit(1)
 
+# Optional MLX Whisper (Apple Silicon)
+MLX_AVAILABLE = False
+MLX_MODEL_REPOS = {
+    "tiny": "mlx-community/whisper-tiny-mlx",
+    "base": "mlx-community/whisper-base-mlx",
+    "small": "mlx-community/whisper-small-mlx",
+    "medium": "mlx-community/whisper-medium-mlx",
+    "large": "mlx-community/whisper-large-v3-mlx",
+    "large-v2": "mlx-community/whisper-large-v2-mlx",
+    "large-v3": "mlx-community/whisper-large-v3-mlx",
+    "turbo": "mlx-community/whisper-large-v3-turbo",
+}
+
+try:
+    import mlx_whisper
+    MLX_AVAILABLE = True
+except Exception:
+    MLX_AVAILABLE = False
+
+USE_MLX = os.environ.get("AGLIT_WHISPER_USE_MLX", "1" if sys.platform == "darwin" else "0") == "1"
+
 # Decode tuning (quality vs speed). Defaults are left to faster-whisper unless env overrides.
 def get_decode_options() -> dict:
     options = {}
@@ -217,6 +238,46 @@ def get_model(model_name: str = "base", device: str = "auto", compute_type: str 
         )
 
     return _model_cache[cache_key]
+
+
+def mlx_transcribe(audio_path: str, model_name: str, language: Optional[str], word_timestamps: bool) -> dict:
+    """Transcribe using mlx-whisper (Apple Silicon)."""
+    repo = MLX_MODEL_REPOS.get(model_name, MLX_MODEL_REPOS["small"])
+    result = mlx_whisper.transcribe(
+        audio_path,
+        path_or_hf_repo=repo,
+        language=language,
+        word_timestamps=word_timestamps,
+        temperature=0.0,
+        condition_on_previous_text=False,
+    )
+
+    segments = []
+    for segment in result.get("segments", []):
+        seg_data = {
+            "start": segment.get("start"),
+            "end": segment.get("end"),
+            "text": (segment.get("text") or "").strip(),
+        }
+        if word_timestamps and segment.get("words"):
+            seg_data["words"] = [
+                {
+                    "start": w.get("start"),
+                    "end": w.get("end"),
+                    "word": w.get("word"),
+                    "probability": w.get("probability"),
+                }
+                for w in segment.get("words", [])
+            ]
+        segments.append(seg_data)
+
+    return {
+        "text": (result.get("text") or "").strip(),
+        "language": result.get("language"),
+        "language_probability": result.get("language_probability"),
+        "duration": result.get("duration"),
+        "segments": segments,
+    }
 
 
 def get_diarize_pipeline(hf_token: Optional[str] = None):
@@ -527,6 +588,9 @@ def transcribe_audio(
     word_timestamps: bool = False,
 ) -> dict:
     """Transcribe audio file using faster-whisper."""
+    if USE_MLX and MLX_AVAILABLE and sys.platform == "darwin" and task == "transcribe":
+        return mlx_transcribe(audio_path, model_name, language, word_timestamps)
+
     model = get_model(model_name)
 
     # Load and preprocess audio (or use path directly if librosa unavailable)
@@ -597,8 +661,11 @@ def transcribe_with_diarization(
         raise RuntimeError("whisperx is required for diarization. Install with: pip install whisperx")
 
     import torch
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    compute_type = "float16" if device == "cuda" else "int8"
+    if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
+        device = "mps"
+    else:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    compute_type = "float16" if device in ("cuda", "mps") else "int8"
 
     # Load audio
     audio = whisperx.load_audio(audio_path)

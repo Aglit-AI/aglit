@@ -48,6 +48,8 @@ def get_best_device() -> str:
     """Detect the best available device for inference (MPS > CUDA > CPU)."""
     if torch is None:
         return 'cpu'
+    if sys.platform == 'darwin':
+        os.environ.setdefault('PYTORCH_ENABLE_MPS_FALLBACK', '1')
     # Apple Silicon MPS
     if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
         return 'mps'
@@ -125,13 +127,18 @@ def load_ocr(lang: str) -> Optional[Any]:
         return None
     try:
         device = get_best_device()
-        # EasyOCR uses gpu=True for CUDA, but MPS requires special handling
+        if device == 'mps':
+            try:
+                return easyocr.Reader([lang], gpu=True)
+            except Exception:
+                return easyocr.Reader([lang], gpu=False)
+        # EasyOCR uses gpu=True for CUDA
         use_gpu = device == 'cuda'
-        # Note: EasyOCR doesn't natively support MPS yet, falls back to CPU for Apple Silicon
         return easyocr.Reader([lang], gpu=use_gpu)
     except Exception as exc:  # pragma: no cover
         print(f"⚠️ Failed to initialize EasyOCR ({lang}): {exc}", file=sys.stderr)
         return None
+
 
 
 def run_detector(detector: Any, image_path: str, conf: float) -> List[Detection]:

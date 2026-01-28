@@ -98,10 +98,26 @@ const logResolvedOAuthUser = (userId: string, email?: string | null) => {
 
 const getChromeExtensionPathCandidates = (): string[] => {
   const installRoot = PathManager.getAppInstallationPath();
+  const prodFolder = path.join(installRoot, 'packages', 'chrome-extension-prod');
+  const prodDesktopFolder = path.join(
+    installRoot,
+    'packages',
+    'desktop-app',
+    'chrome-extension-prod'
+  );
+  const workspaceRoot = PathManager.findWorkspaceRoot();
+  const workspaceCandidates = workspaceRoot
+    ? [
+        path.join(workspaceRoot, 'packages', 'chrome-extension-prod'),
+        path.join(workspaceRoot, 'packages', CHROME_EXTENSION_FOLDER_NAME),
+      ]
+    : [];
   return [
+    ...(process.platform === 'win32' ? [prodFolder, prodDesktopFolder] : []),
     path.join(installRoot, 'packages', CHROME_EXTENSION_FOLDER_NAME),
     path.join(installRoot, 'packages', 'desktop-app', CHROME_EXTENSION_FOLDER_NAME),
     path.join(installRoot, CHROME_EXTENSION_FOLDER_NAME),
+    ...workspaceCandidates,
   ];
 };
 
@@ -3359,16 +3375,12 @@ export function createSystemRouter(
 
   // Chrome Extension status check - uses native messaging ping to verify extension is actually connected
   const chromeExtensionStatusHandler = async (_req: Request, res: Response) => {
-    if (process.platform !== 'darwin') {
-      return res.json({
-        chromeInstalled: false,
-        extensionInstalled: false,
-        connected: false,
-        status: 'not_applicable',
-      });
-    }
+    const chromeExtensionService = container.resolve(ChromeExtensionService);
+    const chromeInstalled =
+      process.platform === 'darwin'
+        ? fs.existsSync(CHROME_APP_PATH)
+        : await chromeExtensionService.isChromeInstalled();
 
-    const chromeInstalled = fs.existsSync(CHROME_APP_PATH);
     if (!chromeInstalled) {
       return res.json({
         chromeInstalled: false,
@@ -3380,7 +3392,6 @@ export function createSystemRouter(
 
     // Use ChromeExtensionService to ping the extension via native messaging
     // This verifies the extension is actually installed AND the native messaging host is working
-    const chromeExtensionService = container.resolve(ChromeExtensionService);
     const isAvailable = await chromeExtensionService.isExtensionAvailable();
 
     const extensionPath = fs.existsSync(CHROME_EXTENSION_TARGET_PATH)
@@ -3413,10 +3424,6 @@ export function createSystemRouter(
   });
 
   const chromeExtensionEnsureHandler = async (_req: Request, res: Response) => {
-    if (process.platform !== 'darwin') {
-      return res.json({ success: false, error: 'macOS only' });
-    }
-
     const result = ensureChromeExtensionBundle();
     if (!result.success) {
       return res.json({ success: false, error: 'Extension bundle not found' });
@@ -3436,10 +3443,6 @@ export function createSystemRouter(
 
   // Chrome Extension install helper (opens extensions page + extension folder)
   const chromeExtensionInstallHandler = async (_req: Request, res: Response) => {
-    if (process.platform !== 'darwin') {
-      return res.json({ success: false, error: 'macOS only' });
-    }
-
     const bundleResult = ensureChromeExtensionBundle();
     const extensionPath = bundleResult.path;
     if (!bundleResult.success || !extensionPath) {
@@ -3450,8 +3453,16 @@ export function createSystemRouter(
     }
 
     try {
-      execSync(`open -a "Google Chrome" "chrome://extensions"`, { timeout: 10000 });
-      execSync(`open "${extensionPath.replace(/"/g, '\\"')}"`, { timeout: 5000 });
+      if (process.platform === 'win32') {
+        execSync(`cmd /c start "" "chrome://extensions"`, { timeout: 10000, windowsHide: true });
+        execSync(`cmd /c start "" "${extensionPath.replace(/"/g, '\\"')}"`, {
+          timeout: 5000,
+          windowsHide: true,
+        });
+      } else {
+        execSync(`open -a "Google Chrome" "chrome://extensions"`, { timeout: 10000 });
+        execSync(`open "${extensionPath.replace(/"/g, '\\"')}"`, { timeout: 5000 });
+      }
       return res.json({ success: true });
     } catch (error) {
       console.warn('⚠️ [SystemRouter] Chrome extension install helper failed:', error);

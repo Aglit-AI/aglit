@@ -11,6 +11,8 @@
  *   packages/desktop-app/tests/e2e/avatar-scene-e2e.test.ts
  */
 
+import * as os from 'os';
+import * as path from 'path';
 import { AvatarTool } from './avatar-tool';
 
 // Mock dependencies
@@ -57,7 +59,7 @@ jest.mock('../../../utils/session-desktop-artifacts', () => ({
 
 jest.mock('../../../../../utils/path-manager', () => ({
   PathManager: {
-    getUserDataPath: jest.fn().mockReturnValue('/tmp/test-user-data'),
+    getUserDataPath: jest.fn().mockReturnValue(path.join(os.tmpdir(), 'test-user-data')),
   },
 }));
 

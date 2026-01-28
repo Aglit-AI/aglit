@@ -1,6 +1,7 @@
 import { ALWAYS_ENABLED_TOOL_IDS, CallToolResult } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { enforceReasonRequirementOnSchema } from '../../../../../utils/tool-reason-schema';
+import { filterSchemaActionsForOs } from '../../../../../utils/tool-schema-os-filter';
 import { BaseAgentBuilderTool } from '../base-agent-builder-tool';
 
 /**
@@ -139,7 +140,8 @@ export class ListToolNamesTool extends BaseAgentBuilderTool {
       // Create full tool info including schemas
       const toolsWithSchemas = filteredTools.map(tool => {
         // Enforce reason on the input schema
-        const enhancedInputSchema = enforceReasonRequirementOnSchema(tool.inputSchema);
+        const osFilteredSchema = filterSchemaActionsForOs(tool.inputSchema, process.platform);
+        const enhancedInputSchema = enforceReasonRequirementOnSchema(osFilteredSchema);
         return {
           name: tool.id,
           displayName: tool.displayName || tool.name,

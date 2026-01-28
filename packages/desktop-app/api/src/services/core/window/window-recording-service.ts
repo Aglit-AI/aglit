@@ -1822,17 +1822,16 @@ export class WindowRecordingService {
       scaleFactor: captureSize.scaleFactor,
     });
 
-    const worker = this.getScreenCaptureKitWorker();
-    if (!worker) {
-      throw new Error('ScreenCaptureKit helper not available');
-    }
-
     const numericId = this.resolveNumericWindowIdFromAny(windowInfo.id, windowInfo.numericId);
     if (!numericId) {
       throw new Error('Unable to resolve numeric window identifier for screenshot');
     }
 
-    const sessionKey = `screenshot-window-${numericId}`;
+    const appKey =
+      windowInfo.appId && typeof windowInfo.appId === 'string'
+        ? windowInfo.appId.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 80)
+        : 'unknown-app';
+    const sessionKey = `screenshot-window-${numericId}-${appKey}`;
 
     // Track which sessionId owns this screenshot session for cleanup
     if (options?.sessionId) {
@@ -1841,7 +1840,12 @@ export class WindowRecordingService {
       this.screenshotSessionOwners.set(sessionKey, owners);
     }
 
-    const attemptCapture = async (timeoutMs: number): Promise<void> => {
+    const attemptCaptureViaScreenCaptureKit = async (timeoutMs: number): Promise<void> => {
+      const worker = this.getScreenCaptureKitWorker();
+      if (!worker) {
+        throw new Error('ScreenCaptureKit helper not available');
+      }
+
       const captureStart = Date.now();
       const result = await worker.capture({
         target: 'window',
@@ -1881,14 +1885,36 @@ export class WindowRecordingService {
     };
 
     try {
-      await attemptCapture(5000);
+      if (!this.getScreenCaptureKitWorker()) {
+        await this.captureWindowScreenshotViaDesktopCapturer(
+          windowInfo,
+          outputPath,
+          format,
+          quality,
+          width,
+          height
+        );
+        return;
+      }
+      await attemptCaptureViaScreenCaptureKit(5000);
     } catch (error) {
       this.throwPermissionAwareCaptureError('window screenshot', error);
       console.warn(
         '⚠️ [WindowRecordingService] Retrying window screenshot after helper restart...'
       );
-      await this.restartScreenCaptureHelper();
-      await attemptCapture(15000);
+      if (this.getScreenCaptureKitWorker()) {
+        await this.restartScreenCaptureHelper();
+        await attemptCaptureViaScreenCaptureKit(15000);
+      } else {
+        await this.captureWindowScreenshotViaDesktopCapturer(
+          windowInfo,
+          outputPath,
+          format,
+          quality,
+          width,
+          height
+        );
+      }
     }
   }
 
@@ -1927,10 +1953,6 @@ export class WindowRecordingService {
       `📸 [WindowRecordingService] Capturing screenshot of display ${logDisplayLabel} to ${outputPath}`
     );
 
-    const worker = this.getScreenCaptureKitWorker();
-    if (!worker) {
-      throw new Error('ScreenCaptureKit helper not available');
-    }
     const normalizedDisplayId = this.resolveDisplayIndex(displayId);
     if (!normalizedDisplayId) {
       throw new Error(`Invalid display identifier: ${String(displayId)}`);
@@ -1945,7 +1967,11 @@ export class WindowRecordingService {
       this.screenshotSessionOwners.set(sessionKey, owners);
     }
 
-    const attemptCapture = async (timeoutMs: number): Promise<void> => {
+    const attemptCaptureViaScreenCaptureKit = async (timeoutMs: number): Promise<void> => {
+      const worker = this.getScreenCaptureKitWorker();
+      if (!worker) {
+        throw new Error('ScreenCaptureKit helper not available');
+      }
       const captureStart = Date.now();
       const result = await worker.capture({
         target: 'display',
@@ -1978,14 +2004,180 @@ export class WindowRecordingService {
     };
 
     try {
-      await attemptCapture(5000);
+      if (!this.getScreenCaptureKitWorker()) {
+        await this.captureDisplayScreenshotViaDesktopCapturer(
+          displayId,
+          outputPath,
+          format,
+          quality,
+          width,
+          height
+        );
+        return;
+      }
+      await attemptCaptureViaScreenCaptureKit(5000);
     } catch (error) {
       this.throwPermissionAwareCaptureError('display screenshot', error);
       console.warn(
         '⚠️ [WindowRecordingService] Retrying display screenshot after helper restart...'
       );
-      await this.restartScreenCaptureHelper();
-      await attemptCapture(20000);
+      if (this.getScreenCaptureKitWorker()) {
+        await this.restartScreenCaptureHelper();
+        await attemptCaptureViaScreenCaptureKit(20000);
+      } else {
+        await this.captureDisplayScreenshotViaDesktopCapturer(
+          displayId,
+          outputPath,
+          format,
+          quality,
+          width,
+          height
+        );
+      }
+    }
+  }
+
+  private async captureWindowScreenshotViaDesktopCapturer(
+    windowInfo: WindowCaptureRequest,
+    outputPath: string,
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number,
+    width: number,
+    height: number
+  ): Promise<void> {
+    if (!this.desktopCapturer) {
+      throw new Error('desktopCapturer not available');
+    }
+
+    const sources = await this.queueGetSources(
+      {
+        types: ['window'],
+        thumbnailSize: { width, height },
+        fetchWindowIcons: false,
+      },
+      { disableCache: true }
+    );
+
+    const targetNumericId = this.resolveNumericWindowIdFromAny(windowInfo.id, windowInfo.numericId);
+    const targetTitle = (windowInfo.title ?? windowInfo.name ?? '').toLowerCase();
+    const targetAppName = (windowInfo.appName ?? '').toLowerCase();
+    const targetAppId = (windowInfo.appId ?? '').toLowerCase();
+    const appIdSuffix = targetAppId.split('.').filter(Boolean).pop() ?? '';
+
+    const match = sources.find(source => {
+      const sourceId = source.id ?? '';
+      const sourceName = (source.name ?? '').toLowerCase();
+      const sourceNumericId = parseWindowIdentifier(sourceId);
+      if (targetNumericId && sourceNumericId && sourceNumericId === targetNumericId) {
+        return true;
+      }
+      if (targetTitle && sourceName.includes(targetTitle)) {
+        return true;
+      }
+      if (targetAppName && sourceName.includes(targetAppName)) {
+        return true;
+      }
+      if (appIdSuffix && sourceName.includes(appIdSuffix)) {
+        return true;
+      }
+      return false;
+    });
+
+    if (!match) {
+      throw new Error(`Window not found in desktopCapturer sources (${windowInfo.title ?? ''})`);
+    }
+
+    const thumbnail = match.thumbnail;
+    if (!thumbnail || thumbnail.isEmpty()) {
+      throw new Error('desktopCapturer thumbnail is empty');
+    }
+
+    let buffer: Buffer;
+    if (format === 'jpeg') {
+      buffer = thumbnail.toJPEG(Math.max(1, Math.min(quality, 100)));
+    } else {
+      buffer = thumbnail.toPNG();
+    }
+
+    if (format === 'webp') {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const sharp = require('sharp');
+      buffer = await sharp(buffer).webp({ quality }).toBuffer();
+    }
+
+    const fileHandle = await fs.open(outputPath, 'w');
+    try {
+      await fileHandle.writeFile(buffer);
+      await fileHandle.sync();
+    } finally {
+      await fileHandle.close();
+    }
+  }
+
+  private async captureDisplayScreenshotViaDesktopCapturer(
+    displayId: number | string,
+    outputPath: string,
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number,
+    width?: number,
+    height?: number
+  ): Promise<void> {
+    if (!this.desktopCapturer) {
+      throw new Error('desktopCapturer not available');
+    }
+
+    const sources = await this.queueGetSources(
+      {
+        types: ['screen'],
+        thumbnailSize: {
+          width: width && width > 0 ? width : 1280,
+          height: height && height > 0 ? height : 720,
+        },
+        fetchWindowIcons: false,
+      },
+      { disableCache: true }
+    );
+
+    const normalizedDisplayId =
+      typeof displayId === 'number' ? String(Math.trunc(displayId)) : String(displayId).trim();
+    const match =
+      sources.find(source => {
+        const sourceDisplayId =
+          (source as { display_id?: string }).display_id ?? (source as any).displayId;
+        if (sourceDisplayId && String(sourceDisplayId) === normalizedDisplayId) {
+          return true;
+        }
+        return source.id === normalizedDisplayId || source.name === normalizedDisplayId;
+      }) ?? sources[0];
+
+    if (!match) {
+      throw new Error('No display sources available for capture');
+    }
+
+    const thumbnail = match.thumbnail;
+    if (!thumbnail || thumbnail.isEmpty()) {
+      throw new Error('desktopCapturer display thumbnail is empty');
+    }
+
+    let buffer: Buffer;
+    if (format === 'jpeg') {
+      buffer = thumbnail.toJPEG(Math.max(1, Math.min(quality, 100)));
+    } else {
+      buffer = thumbnail.toPNG();
+    }
+
+    if (format === 'webp') {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const sharp = require('sharp');
+      buffer = await sharp(buffer).webp({ quality }).toBuffer();
+    }
+
+    const fileHandle = await fs.open(outputPath, 'w');
+    try {
+      await fileHandle.writeFile(buffer);
+      await fileHandle.sync();
+    } finally {
+      await fileHandle.close();
     }
   }
 

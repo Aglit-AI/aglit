@@ -188,6 +188,7 @@ const attachResult = (result: CallToolResult, payload: Record<string, any>): Cal
     ...result,
     _meta: {
       ...meta,
+      ...payload,
       result: payload,
     },
   };
@@ -372,8 +373,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
 
     if (
       !appId &&
-      (action === 'list' ||
-        action === 'view' ||
+      (action === 'view' ||
         action === 'screenshot' ||
         action === 'get_menu' ||
         action === 'accessibility')
@@ -392,7 +392,18 @@ export class DesktopWindowTool extends BaseDesktopTool {
 
     switch (action) {
       case 'list': {
-        if (!appId || appId === 'desktop') {
+        if (!appId) {
+          const listResult = await this.listAppsTool.execute({}, context);
+          const meta = extractMetaPayload(listResult);
+          const apps = (meta.apps ?? meta.applications) as unknown[] | undefined;
+          return attachResult(listResult, {
+            success: !listResult.isError,
+            operation: 'listed',
+            apps,
+            count: Array.isArray(apps) ? apps.length : undefined,
+          });
+        }
+        if (appId === 'desktop') {
           return this.createErrorResult('appId is required for list action');
         }
         const windows = await this.desktopService.getWindows(appId);
@@ -620,7 +631,14 @@ export class DesktopWindowTool extends BaseDesktopTool {
       }
 
       case 'get_cursor_position': {
-        return this.cursorPositionTool.execute(args);
+        const cursorResult = await this.cursorPositionTool.execute(args);
+        const meta = extractMetaPayload(cursorResult);
+        return attachResult(cursorResult, {
+          success: !cursorResult.isError,
+          operation: 'cursor_position',
+          x: meta.x ?? undefined,
+          y: meta.y ?? undefined,
+        });
       }
 
       // App actions (merged from p1_desktop_app)

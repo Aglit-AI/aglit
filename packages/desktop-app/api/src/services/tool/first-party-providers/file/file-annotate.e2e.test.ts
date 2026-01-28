@@ -18,6 +18,7 @@ import * as path from 'path';
 
 import { SESSION_ASSET_SCHEME } from '../../../../config/app-scheme';
 import { TestHarness } from '@aglit-ai/testing';
+import type { P1ChatInput } from '@aglit-ai/types';
 
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
@@ -758,7 +759,7 @@ async function createChatSession(
   if (!harnessInstance) {
     throw new Error('Test harness unavailable');
   }
-  const payload = {
+  const payload: P1ChatInput = {
     action: 'send_message',
     message: initialText,
     agent_id: agentId,

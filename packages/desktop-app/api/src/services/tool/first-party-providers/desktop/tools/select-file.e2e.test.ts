@@ -13,6 +13,8 @@
  */
 
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 import { TestHarness } from '@aglit-ai/testing';
 
@@ -21,7 +23,8 @@ const TEST_UPLOAD_URL = 'https://the-internet.herokuapp.com/upload';
 
 // Test file to upload
 const TEST_FILE_NAME = 'test.txt';
-const TEST_FILE_PATH = '/tmp/test.txt';
+const TEST_FILE_PATH = path.join(os.tmpdir(), 'test.txt');
+const IS_DARWIN = process.platform === 'darwin';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -111,22 +114,27 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       }
 
       const sessionId = generateSessionId();
-      const CHROME_BUNDLE_ID = 'com.google.Chrome';
+      const CHROME_BUNDLE_ID = IS_DARWIN ? 'com.google.Chrome' : undefined;
+      const browserArgs = IS_DARWIN
+        ? { browserBundleId: CHROME_BUNDLE_ID }
+        : { browserType: 'chrome' };
 
-      console.log('   Step 1: Opening Chrome...');
-      const openResult = await harness.executeTool(
-        'p1_desktop',
-        {
-          action: 'open',
-          appId: CHROME_BUNDLE_ID,
-        },
-        agentId,
-        { sessionId }
-      );
-      if (!openResult.success) {
-        console.log(`   ⚠️ Failed to open Chrome: ${openResult.error}`);
+      if (IS_DARWIN && CHROME_BUNDLE_ID) {
+        console.log('   Step 1: Opening Chrome...');
+        const openResult = await harness.executeTool(
+          'p1_desktop',
+          {
+            action: 'open',
+            appId: CHROME_BUNDLE_ID,
+          },
+          agentId,
+          { sessionId }
+        );
+        if (!openResult.success) {
+          console.log(`   ⚠️ Failed to open Chrome: ${openResult.error}`);
+        }
+        await sleep(2000);
       }
-      await sleep(2000);
 
       console.log('   Step 2: Navigating to upload test page...');
       const navResult = await harness.executeCustomTool(
@@ -134,7 +142,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
         {
           action: 'navigate',
           url: TEST_UPLOAD_URL,
-          browserBundleId: CHROME_BUNDLE_ID,
+          ...browserArgs,
         },
         agentId,
         { sessionId }
@@ -207,16 +215,18 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       console.log(`   Verification: ${verifyResult.response}`);
 
       // Take a screenshot for visual verification
-      console.log('   Step 5: Taking screenshot for verification...');
-      await harness.executeTool(
-        'p1_desktop',
-        {
-          action: 'view',
-          appId: CHROME_BUNDLE_ID,
-        },
-        agentId,
-        { sessionId }
-      );
+      if (IS_DARWIN && CHROME_BUNDLE_ID) {
+        console.log('   Step 5: Taking screenshot for verification...');
+        await harness.executeTool(
+          'p1_desktop',
+          {
+            action: 'view',
+            appId: CHROME_BUNDLE_ID,
+          },
+          agentId,
+          { sessionId }
+        );
+      }
 
       console.log('   ✅ Select file test completed');
     },
@@ -234,11 +244,12 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       const sessionId = generateSessionId();
 
       console.log('   Testing with non-existent file...');
+      const missingPath = path.join(os.tmpdir(), `nonexistent-${Date.now().toString(36)}.txt`);
       const selectResult = await harness.executeTool(
         'p1_browser',
         {
           action: 'select_file',
-          filePath: '/Users/nonexistent/fake-file.txt',
+          filePath: missingPath,
           windowId: 'test-window-123',
         },
         agentId,
@@ -306,7 +317,10 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
       }
 
       const sessionId = generateSessionId();
-      const CHROME_BUNDLE_ID = 'com.google.Chrome';
+      const CHROME_BUNDLE_ID = IS_DARWIN ? 'com.google.Chrome' : undefined;
+      const browserArgs = IS_DARWIN
+        ? { browserBundleId: CHROME_BUNDLE_ID }
+        : { browserType: 'chrome' };
 
       console.log('   Step 1: Navigating to upload test page...');
       const navResult = await harness.executeCustomTool(
@@ -314,7 +328,7 @@ describe('Browser Select File Tool (p1_browser select_file) E2E', () => {
         {
           action: 'navigate',
           url: TEST_UPLOAD_URL,
-          browserBundleId: CHROME_BUNDLE_ID,
+          ...browserArgs,
         },
         agentId,
         { sessionId }

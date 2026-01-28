@@ -16,7 +16,10 @@ import * as os from 'os';
 import { execSync } from 'child_process';
 import { TestHarness } from '@aglit-ai/testing';
 
-describe('Tool Template Tests', () => {
+const IS_WINDOWS = process.platform === 'win32';
+const describeIfUnix = IS_WINDOWS ? describe.skip : describe;
+
+describeIfUnix('Tool Template Tests', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   const createdToolIds: string[] = [];

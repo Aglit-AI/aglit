@@ -29,6 +29,7 @@ import {
   type SimilarSession,
   type UserInfo,
   type VoicePersonality,
+  resolveOsLabel,
 } from '../agent/agent-system-prompt-service';
 import type { PausedToolService } from '../agent/paused-tool-service';
 import type { ApiKeyService } from '../auth/api-key-service';
@@ -271,6 +272,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       } catch {
         // Ignore errors
       }
+      userInfo.os = resolveOsLabel();
 
       // Try to get user info from storage (OAuth sessions have user info)
       // OAuth sessions are stored under 'oauth' namespace with 'sessions' key

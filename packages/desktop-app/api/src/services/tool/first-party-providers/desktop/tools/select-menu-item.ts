@@ -6,7 +6,7 @@ import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { MenuBarTarget, MenuSelectionRequest } from '../../desktop/types';
 
 /**
- * SelectMenuItemTool - invokes a menu item on the macOS menu bar
+ * SelectMenuItemTool - invokes a menu item on the app or system menu bar
  */
 export class DesktopSelectMenuItemTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
@@ -76,7 +76,7 @@ export class DesktopSelectMenuItemTool extends BaseDesktopTool {
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      this.checkMacOS();
+      this.desktopService.checkPlatformSupported();
       this.validateArgs(args);
 
       if (!context?.agentId || !context?.sessionId) {

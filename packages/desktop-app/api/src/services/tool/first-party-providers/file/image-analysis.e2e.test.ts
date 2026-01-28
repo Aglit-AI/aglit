@@ -13,10 +13,12 @@
 
 import { spawn } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 import { TestHarness } from '@aglit-ai/testing';
 
-const TEST_IMAGE_PATH = '/tmp/aglit-test-image-analysis.png';
+const TEST_IMAGE_PATH = path.join(os.tmpdir(), 'aglit-test-image-analysis.png');
 const PROVIDERS = ['gemini', 'claude', 'codex', 'qwen'] as const;
 type Provider = (typeof PROVIDERS)[number];
 
@@ -113,7 +115,7 @@ async function createFallbackTestImage(): Promise<void> {
   // Try using sips (macOS built-in) to create a simple image
   try {
     // Create a small placeholder first, then resize
-    const tempPath = '/tmp/aglit-test-temp.png';
+    const tempPath = path.join(os.tmpdir(), 'aglit-test-temp.png');
 
     // Create a minimal PNG, then use sips to resize
     const minimalPng = createMinimalPng(100, 100, [255, 0, 0]); // Red 100x100

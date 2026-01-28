@@ -111,6 +111,31 @@ p1_office:
                 end,
                 find_my_friend
               ]
+            x_aglit_ai_action_os:
+              list: [darwin, win32]
+              list_all: [darwin, win32]
+              list_folders: [darwin, win32]
+              list_lists: [darwin, win32]
+              list_albums: [darwin, win32]
+              get_recent_photos: [darwin, win32]
+              get_photo_info: [darwin, win32]
+              search: [darwin, win32]
+              search_photos: [darwin, win32]
+              create: [darwin, win32]
+              create_list: [darwin, win32]
+              create_album: [darwin, win32]
+              update: [darwin, win32]
+              delete: [darwin, win32]
+              complete: [darwin, win32]
+              read: [darwin, win32]
+              send: [darwin, win32]
+              add_to_album: [darwin, win32]
+              export_photo: [darwin, win32]
+              get_details: [darwin, win32]
+              start: [darwin]
+              view: [darwin]
+              end: [darwin]
+              find_my_friend: [darwin]
             description: "App action."
           args:
             type: object

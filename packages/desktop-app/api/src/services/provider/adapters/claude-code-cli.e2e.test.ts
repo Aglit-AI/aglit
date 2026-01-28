@@ -2,6 +2,7 @@ import fetch from 'node-fetch';
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
+import { exec } from 'child_process';
 import { executeTool } from '@aglit-ai/sdk';
 
 /**
@@ -110,6 +111,21 @@ describe('Claude Code CLI Integration', () => {
     });
   };
 
+  const tryFreePort = (port: number): Promise<void> =>
+    new Promise(resolve => {
+      if (process.platform === 'win32') {
+        const cmd = [
+          'powershell -NoProfile -Command',
+          `"Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue |`,
+          'Select-Object -First 1 -ExpandProperty OwningProcess |',
+          'ForEach-Object { Stop-Process -Id $_ -Force }"',
+        ].join(' ');
+        exec(cmd, () => resolve());
+      } else {
+        exec(`lsof -ti :${port} | xargs kill -9`, () => resolve());
+      }
+    });
+
   // Start local server serving the test HTML page
   const startTestServer = (): Promise<void> => {
     return new Promise((resolve, reject) => {
@@ -148,7 +164,7 @@ describe('Claude Code CLI Integration', () => {
           if (error.code === 'EADDRINUSE') {
             console.log(`⚠️ Port ${TEST_PAGE_PORT} is in use, trying to close existing server...`);
             // Try to kill any process using the port
-            require('child_process').exec(`lsof -ti :${TEST_PAGE_PORT} | xargs kill -9`, () => {
+            void tryFreePort(TEST_PAGE_PORT).finally(() => {
               setTimeout(() => {
                 testServer.listen(TEST_PAGE_PORT, 'localhost', () => {
                   testPageUrl = `http://localhost:${TEST_PAGE_PORT}/test-page.html`;

@@ -9,6 +9,7 @@ import 'reflect-metadata';
 import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 120000;
+const IS_WINDOWS = process.platform === 'win32';
 
 describe('System test tools (p1_system_test_agent, p1_system_test_tool)', () => {
   let harness: TestHarness;
@@ -97,6 +98,10 @@ describe('System test tools (p1_system_test_agent, p1_system_test_tool)', () => 
     async () => {
       if (!serverAvailable) {
         console.log('⏭️ Skipping - server not available');
+        return;
+      }
+      if (IS_WINDOWS) {
+        console.log('⏭️ Skipping - bash tool execution not supported on Windows');
         return;
       }
 

@@ -16,10 +16,16 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/terminal/tools/terminal-actions.e2e.test.ts --runInBand
  */
 
+import * as os from 'os';
+import * as path from 'path';
+
 import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const TEMP_DIR = os.tmpdir();
+const normalizePath = (value: string): string => value.replace(/\\/g, '/').toLowerCase();
+const looksLikePath = (value: string): boolean => /[\\/]/.test(value) || /^[a-z]:\\/i.test(value);
 const getTerminalOutput = (result: any): string => {
   const output = result?.rawResult?._meta?.result?.output;
   if (typeof output === 'string') {
@@ -91,7 +97,7 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
 
         const result = await harness.executeTool(
           'p1_terminal',
-          { action: 'query', command: 'pwd' },
+          { action: 'query', command: 'node -e "console.log(process.cwd())"' },
           testAgentId
         );
 
@@ -121,7 +127,11 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
 
         const result = await harness.executeTool(
           'p1_terminal',
-          { action: 'query', command: 'ls -la' },
+          {
+            action: 'query',
+            command:
+              "node -e \"console.log(require('fs').readdirSync(process.cwd()).join('\\\\n'))\"",
+          },
           testAgentId
         );
 
@@ -173,7 +183,7 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
 
         const result = await harness.executeTool(
           'p1_terminal',
-          { action: 'query', command: 'echo "hello world" | wc -w' },
+          { action: 'query', command: "node -e \"console.log('hello world'.split(' ').length)\"" },
           testAgentId
         );
 
@@ -203,7 +213,7 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
 
         const result = await harness.executeTool(
           'p1_terminal',
-          { action: 'query', command: 'git status --short 2>/dev/null' },
+          { action: 'query', command: 'git status --short' },
           testAgentId
         );
 
@@ -223,7 +233,7 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
 
         const result = await harness.executeTool(
           'p1_terminal',
-          { action: 'query', command: 'nonexistent_command_xyz_12345 2>&1 || true' },
+          { action: 'query', command: 'nonexistent_command_xyz_12345' },
           testAgentId
         );
 
@@ -380,10 +390,10 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
         expect(openResult.success).toBe(true);
         const windowId = openResult.rawResult?._meta?.windowId;
 
-        // Change to /tmp
+        // Change to temp dir
         const cdResult = await harness.executeTool(
           'p1_terminal',
-          { action: 'change_directory', path: '/tmp', windowId },
+          { action: 'change_directory', path: TEMP_DIR, windowId },
           testAgentId,
           { sessionId }
         );
@@ -420,8 +430,9 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
           console.log('⚠️ No output returned - skipping');
           return;
         }
-        // Should contain /tmp or /private/tmp (macOS)
-        expect(output).toMatch(/\/tmp/);
+        const normalizedOutput = normalizePath(output);
+        const normalizedTemp = normalizePath(TEMP_DIR);
+        expect(normalizedOutput).toContain(normalizedTemp);
 
         // Clean up
         await harness.executeTool('p1_terminal', { action: 'close', windowId }, testAgentId, {
@@ -449,9 +460,10 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
         const windowId = openResult.rawResult?._meta?.windowId;
 
         // Try to change to non-existent directory
+        const missingDir = path.join(TEMP_DIR, `nonexistent_dir_${Date.now().toString(36)}`);
         const cdResult = await harness.executeTool(
           'p1_terminal',
-          { action: 'change_directory', path: '/nonexistent_dir_xyz_12345', windowId },
+          { action: 'change_directory', path: missingDir, windowId },
           testAgentId,
           { sessionId }
         );

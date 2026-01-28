@@ -16,6 +16,7 @@ import {
   BrowserProviderScreenshotResult,
   selectBrowserProvider,
 } from './browser-provider-interface';
+import { ChromeExtensionService } from './chrome-extension-service';
 import { DesktopAutomationBrowserProvider } from './desktop-automation-browser-provider';
 import {
   BrowserConsoleLogSnapshot,
@@ -45,6 +46,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private readonly windowManagementServiceRef: WindowManagementService;
   private readonly desktopSessions: Map<string, DesktopSessionRecord>;
   private readonly desktopSessionsByWindowId: Map<string, string>;
+  private readonly chromeExtensionService: ChromeExtensionService;
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
@@ -52,7 +54,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     @inject('SessionManager') sessionManager: SessionManager,
     @inject('LiveStreamControllerService') liveStreamControllerService: LiveStreamController,
     @inject(WindowManagementService) windowManagementService: WindowManagementService,
-    @inject(DesktopAutomationBrowserProvider) desktopProvider: DesktopAutomationBrowserProvider
+    @inject(DesktopAutomationBrowserProvider) desktopProvider: DesktopAutomationBrowserProvider,
+    @inject(ChromeExtensionService) chromeExtensionService: ChromeExtensionService
   ) {
     super(
       storageManager,
@@ -65,6 +68,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     this.desktopProvider = desktopProvider;
     this.browserProfileServiceRef = browserProfileService;
     this.windowManagementServiceRef = windowManagementService;
+    this.chromeExtensionService = chromeExtensionService;
     this.desktopSessions = new Map();
     this.desktopSessionsByWindowId = new Map();
   }
@@ -105,6 +109,58 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     windowId?: string
   ): boolean {
     return this.findDesktopSession(sessionId, agentId, windowId) !== null;
+  }
+
+  private async shouldUseChromeExtension(windowId: string): Promise<boolean> {
+    if (!this.chromeExtensionService) {
+      return false;
+    }
+
+    if (!windowId) {
+      return true;
+    }
+
+    try {
+      const windowInfo = await this.windowManagementServiceRef.getWindowById(windowId, {
+        includeOffScreen: true,
+      });
+      if (!windowInfo) {
+        const hasPlaywrightSession = !!this.getSessionByWindowIdentifier(windowId);
+        return !hasPlaywrightSession;
+      }
+
+      const appName = (windowInfo.appName || '').toLowerCase();
+      const appId = (windowInfo.appId || '').toLowerCase();
+      return appName.includes('chrome') || appId.includes('chrome');
+    } catch {
+      return false;
+    }
+  }
+
+  private async tryExecuteViaChromeExtension(
+    windowId: string,
+    code: string
+  ): Promise<BrowserProviderJavaScriptResult | null> {
+    if (!(await this.shouldUseChromeExtension(windowId))) {
+      return null;
+    }
+
+    const extensionResult = await this.chromeExtensionService.executeJavaScript(code);
+    if (extensionResult.success) {
+      return {
+        success: true,
+        returnValue: extensionResult.result,
+      };
+    }
+
+    if (extensionResult.error === 'Chrome extension not available') {
+      return null;
+    }
+
+    return {
+      success: false,
+      error: extensionResult.error || 'Chrome extension execution failed',
+    };
   }
 
   private trackDesktopSession(
@@ -902,6 +958,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     code: string
   ): Promise<BrowserProviderJavaScriptResult> {
     const trimmedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
+    const extensionResult = await this.tryExecuteViaChromeExtension(trimmedWindowId, code);
+    if (extensionResult) {
+      return extensionResult;
+    }
+
+    if (process.platform === 'darwin') {
+      try {
+        return await this.desktopProvider.executeJavaScript(windowId, code);
+      } catch {
+        // Fall through to Playwright if AppleScript fails.
+      }
+    }
+
     if (trimmedWindowId) {
       const playwrightSession = this.getSessionByWindowIdentifier(trimmedWindowId);
       if (playwrightSession) {
@@ -910,7 +979,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           const executableCode = normalized.code;
           if (normalized.addedImplicitReturn) {
             console.log(
-              'ℹ️ [BrowserAutomationService] Auto-added return statement to capture script result.'
+              '[BrowserAutomationService] Auto-added return statement to capture script result.'
             );
           }
 
@@ -939,8 +1008,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
     }
 
-    // Fall back to the desktop automation provider (OSA/AppleScript)
-    return this.desktopProvider.executeJavaScript(windowId, code);
+    return {
+      success: false,
+      error: 'No available browser automation backend to execute JavaScript.',
+    };
   }
 
   async clickAtCoordinates(

@@ -132,6 +132,31 @@ const ACTION_EMOTION_MARKER_REGEX = /\$\{(?:action|emotion):[\w]+(?::[^}|]+)?\}\
  */
 const KNOWLEDGE_MARKER_REGEX = /,?\s*\$\{knowledge:(\w+)(?:\s*\|\|\s*['"]([^'"]+)['"])?\}/g;
 
+function resolveOsLabel(): string | undefined {
+  const electronPlatform =
+    typeof window !== 'undefined' ? (window as any).electronAPI?.platform : undefined;
+  const navigatorPlatform =
+    typeof navigator !== 'undefined'
+      ? ((navigator as any).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent)
+      : undefined;
+  const rawPlatform =
+    typeof electronPlatform === 'string' && electronPlatform.trim().length > 0
+      ? electronPlatform
+      : typeof navigatorPlatform === 'string'
+        ? navigatorPlatform
+        : undefined;
+
+  if (!rawPlatform) return undefined;
+
+  const value = rawPlatform.toLowerCase();
+  if (value.includes('mac') || value.includes('darwin')) return 'macOS';
+  if (value.includes('win')) return 'Windows';
+  if (value.includes('linux')) return 'Linux';
+  if (value.includes('android')) return 'Android';
+  if (value.includes('ios') || value.includes('iphone') || value.includes('ipad')) return 'iOS';
+  return rawPlatform.trim() || undefined;
+}
+
 /**
  * User info for variable substitution (matches server-side UserInfoVariables)
  */
@@ -141,6 +166,7 @@ export interface UserInfoForSubstitution {
   name?: string;
   email?: string;
   currentTime?: string;
+  os?: string;
 }
 
 /**
@@ -173,6 +199,7 @@ export function substituteKnowledgeVariables(
       minute: '2-digit',
       hour12: true,
     }),
+    os: userInfo?.os ?? resolveOsLabel(),
   };
 
   // Reset regex state

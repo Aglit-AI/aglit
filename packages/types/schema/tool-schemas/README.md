@@ -101,6 +101,10 @@ p1_provider_tool_name:
 Use `true` to auto-execute all actions, or provide a string list of action names.
 Defaults to requiring approval when omitted.
 
+`x_aglit_ai_action_os` limits specific action enum entries to a list of supported OS
+values (e.g., darwin, win32, linux). Actions not matching the current OS are
+omitted from schemas returned by list-tools.
+
 ## Generated Files
 
 These source files are used to generate:

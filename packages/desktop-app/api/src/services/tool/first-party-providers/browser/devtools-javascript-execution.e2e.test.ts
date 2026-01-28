@@ -33,6 +33,8 @@ const execAsync = promisify(exec);
 
 const SERVER_PORT = process.env.SERVER_PORT || '49117';
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
+const IS_DARWIN = process.platform === 'darwin';
+const describeIfMac = IS_DARWIN ? describe : describe.skip;
 
 // Allow filtering by browser via environment variable
 const TARGET_BROWSER = process.env.BROWSER?.toLowerCase();
@@ -111,6 +113,7 @@ async function checkServerHealth(): Promise<boolean> {
 }
 
 async function isBrowserInstalled(browser: SupportedBrowser): Promise<boolean> {
+  if (!IS_DARWIN) return false;
   const config = BROWSER_CONFIGS[browser];
   try {
     const { stdout } = await execAsync(
@@ -329,7 +332,7 @@ function getBrowsersToTest(): SupportedBrowser[] {
   return ['chrome', 'safari', 'firefox', 'edge'];
 }
 
-describe('DevTools JavaScript Execution', () => {
+describeIfMac('DevTools JavaScript Execution', () => {
   jest.setTimeout(180000); // 3 minutes per test
 
   let serverAvailable = false;

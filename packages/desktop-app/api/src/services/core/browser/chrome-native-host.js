@@ -12,10 +12,39 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
+function expandHomeDir(candidate) {
+  if (!candidate || typeof candidate !== 'string') {
+    return candidate;
+  }
+  if (candidate.startsWith('~/')) {
+    return path.join(os.homedir(), candidate.slice(2));
+  }
+  return candidate;
+}
+
+function resolveUserDataPath() {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    return expandHomeDir(override);
+  }
+
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
+  }
+
+  if (process.platform === 'win32') {
+    const base = process.env.APPDATA || process.env.LOCALAPPDATA || os.homedir();
+    return path.join(base, 'Aglit AI (Dev)');
+  }
+
+  return path.join(os.homedir(), '.config', 'Aglit AI (Dev)');
+}
+
 // Log file for debugging (Chrome captures stdout, so we log to a file)
-const logDir = path.join(process.env.HOME || '', 'Library/Application Support/Aglit AI (Dev)/logs');
+const logDir = path.join(resolveUserDataPath(), 'logs');
 const logFile = path.join(logDir, 'chrome-native-host.log');
 
 function log(message) {
@@ -119,14 +148,10 @@ function readMessage(callback) {
 // ─── Security ──────────────────────────────────────────────────────────────────
 
 const crypto = require('crypto');
-const os = require('os');
 
 // Shared secret stored in a secure location
 // In production, this should be generated during app installation and stored securely
-const SECRET_FILE = path.join(
-  process.env.HOME || os.homedir(),
-  'Library/Application Support/Aglit AI (Dev)/.extension-secret'
-);
+const SECRET_FILE = path.join(resolveUserDataPath(), '.extension-secret');
 
 let SHARED_SECRET = null;
 

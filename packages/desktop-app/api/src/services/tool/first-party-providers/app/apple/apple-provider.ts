@@ -69,6 +69,10 @@ export class AppleProvider {
     logger.log(`🍎 [AppleProvider] Initialized with ${this.tools.size} Apple Script tools`);
   }
 
+  hasTool(toolId: string): boolean {
+    return this.tools.has(toolId);
+  }
+
   /**
    * Register Apple Script tools dynamically from tool classes
    */

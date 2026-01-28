@@ -3,6 +3,7 @@ import { container } from 'tsyringe';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AppleProvider } from '../../app/apple/apple-provider';
+import { WindowsProvider } from '../../app/windows/windows-provider';
 import { PlotTool } from './plot-tool';
 import { SlidesTool } from './slides-tool';
 import { SpreadsheetsTool } from './spreadsheets-tool';
@@ -108,14 +109,21 @@ export class OfficeTool extends BaseTool {
       return this.createErrorResult(`Unsupported app: ${app}`);
     }
 
-    if (process.platform !== 'darwin') {
-      return this.createErrorResult(
-        `App tools (${app}) are only available on macOS. Calendar, Reminders, Notes, Mail, Contacts, and Photos require Apple APIs.`
-      );
+    if (process.platform === 'darwin') {
+      const provider = container.resolve(AppleProvider);
+      const forwardedArgs = { action, ...nestedArgs, ...rest };
+      return provider.callTool(toolId, forwardedArgs, context);
     }
 
-    const provider = container.resolve(AppleProvider);
-    const forwardedArgs = { action, ...nestedArgs, ...rest };
-    return provider.callTool(toolId, forwardedArgs, context);
+    if (process.platform === 'win32') {
+      const provider = container.resolve(WindowsProvider);
+      if (!provider.hasTool(toolId)) {
+        return this.createErrorResult(`App tools (${app}) are not available on Windows.`);
+      }
+      const forwardedArgs = { action, ...nestedArgs, ...rest };
+      return provider.callTool(toolId, forwardedArgs, context);
+    }
+
+    return this.createErrorResult(`App tools (${app}) are only available on macOS or Windows.`);
   }
 }

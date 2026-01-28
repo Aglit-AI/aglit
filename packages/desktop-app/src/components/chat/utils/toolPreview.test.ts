@@ -1,4 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import * as os from 'os';
+import * as path from 'path';
 
 jest.mock('../../../stores/liveStreamStore', () => ({
   deriveStreamTargetHints: jest.fn(() => ({ streamId: null })),
@@ -32,18 +34,19 @@ describe('computeClickOverlay', () => {
 describe('resolveToolPreviewFrame', () => {
   it('uses metadata frame/path data when no stream is resolved', () => {
     // Metadata should produce a frame and label even without streams.
+    const framePath = path.join(os.tmpdir(), 'frame.png');
     const result = resolveToolPreviewFrame({
       normalizedToolId: 'p1_browser_click',
       args: {},
       metadata: {
-        latestFramePath: '/tmp/frame.png',
+        latestFramePath: framePath,
         windowTitle: 'Browser',
         streamId: 'stream-1',
       },
       streams: [],
     });
 
-    expect(result.frame?.path).toBe('/tmp/frame.png');
+    expect(result.frame?.path).toBe(framePath);
     expect(result.streamId).toBe('stream-1');
     expect(result.metadataLabel).toBe('Browser');
   });

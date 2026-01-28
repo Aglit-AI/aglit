@@ -43,6 +43,19 @@ const TOOL_REJECTION_GUIDANCE =
 const USER_FOLLOWUP_GUIDANCE =
   'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
 
+export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
+  switch (platform) {
+    case 'darwin':
+      return 'macOS';
+    case 'win32':
+      return 'Windows';
+    case 'linux':
+      return 'Linux';
+    default:
+      return platform || 'Unknown';
+  }
+};
+
 // App and website memory guidelines
 const ENTITY_MEMORY_GUIDELINES = `
 Entity Memories: Store app/site-specific learnings in appSpecificMemories or websiteSpecificMemories (not global memories).
@@ -256,6 +269,10 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
     lines.push(`  Locale: ${userInfo.locale}`);
   }
 
+  if (userInfo.os) {
+    lines.push(`  OS: ${userInfo.os}`);
+  }
+
   if (userInfo.frontMostApps) {
     const frontmostLines = userInfo.frontMostApps.split('\n').filter(Boolean);
     if (frontmostLines.length <= 1) {
@@ -404,6 +421,7 @@ export interface UserInfo {
   email?: string;
   timezone?: string;
   locale?: string;
+  os?: string;
   /** Full label with app name, window title (if available), and window ID */
   frontMostApps?: string;
   /** Just the window title (document name, page title, etc.) for more specific context */
@@ -634,6 +652,11 @@ export function buildSystemPromptWithAssets(
   if (basePrompt && basePrompt.includes('${knowledge:similarSessions}')) {
     const similarSessionsContent = formatSimilarSessionsForSystemPrompt(similarSessions) || '';
     basePrompt = basePrompt.replace(/\$\{knowledge:similarSessions\}/g, similarSessionsContent);
+  }
+
+  // Substitute ${knowledge:os} macro - provide current OS label
+  if (basePrompt && basePrompt.includes('${knowledge:os}')) {
+    basePrompt = basePrompt.replace(/\$\{knowledge:os\}/g, resolveOsLabel());
   }
 
   // Finalize tool is always available for all agents

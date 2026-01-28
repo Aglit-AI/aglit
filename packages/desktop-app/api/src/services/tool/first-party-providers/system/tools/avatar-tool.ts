@@ -19,6 +19,7 @@ import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
+import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 
 /**
  * User info for variable substitution in avatar speak text
@@ -32,6 +33,7 @@ interface UserInfoVariables {
   locale?: string;
   frontMostApps?: string;
   currentTime?: string;
+  os?: string;
 }
 
 const SUBSTITUTE_DEBUG = process.env.AGLIT_SUBSTITUTE_DEBUG === '1';
@@ -66,6 +68,7 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
   } catch {
     // Ignore errors
   }
+  vars.os = resolveOsLabel();
 
   // Try to get user info from OAuth storage
   // OAuth sessions are stored under 'oauth' namespace with 'sessions' key
@@ -141,6 +144,7 @@ const resolveFrontmostApp = async (desktopService: DesktopService): Promise<stri
  * - locale - Locale
  * - frontMostApps - Frontmost apps (up to 3) with window list
  * - currentTime - Local time (hour:minute)
+ * - os - Operating system label
  *
  * If a variable doesn't exist and no fallback is provided, it's removed from the text.
  * Handles cleanup of surrounding whitespace/punctuation gracefully.

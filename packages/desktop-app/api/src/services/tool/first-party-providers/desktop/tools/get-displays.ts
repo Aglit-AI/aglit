@@ -42,8 +42,7 @@ export class GetDisplaysTool extends BaseDesktopTool {
 
   async execute(_args: any): Promise<CallToolResult> {
     try {
-      // Check macOS compatibility
-      this.checkMacOS();
+      this.desktopService.checkPlatformSupported();
 
       console.log(`🖥️  [GetDisplays] Fetching display information`);
 
@@ -84,8 +83,8 @@ export class GetDisplaysTool extends BaseDesktopTool {
       displayInfo += `- X: ${totalBounds.minX} to ${totalBounds.maxX - 1}\n`;
       displayInfo += `- Y: ${totalBounds.minY} to ${totalBounds.maxY - 1}\n\n`;
       displayInfo +=
-        `**Note:** macOS uses a unified coordinate space across all displays. ` +
-        `The primary display starts at (0, 0) and other displays extend the coordinate space.`;
+        `**Note:** Coordinate space is unified per OS. The primary display starts at (0, 0), ` +
+        `and other displays extend the coordinate space.`;
 
       return this.formatSuccessResult(displayInfo, {
         displays,

@@ -8,11 +8,15 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/file/tests/file-basics.e2e.test.ts --runInBand
  */
 
+import * as os from 'os';
+import * as path from 'path';
+
 import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-file-basics';
-const TEST_FILE_PATH = `/tmp/aglit-e2e-file-${Date.now().toString(36)}.txt`;
+const TEMP_DIR = os.tmpdir();
+const TEST_FILE_PATH = path.join(TEMP_DIR, `aglit-e2e-file-${Date.now().toString(36)}.txt`);
 
 describe('File tools basics (write/view/update/search/delete) E2E', () => {
   let harness: TestHarness;
@@ -110,7 +114,7 @@ describe('File tools basics (write/view/update/search/delete) E2E', () => {
         {
           action: 'search',
           pattern: 'line two updated',
-          path: '/tmp',
+          path: TEMP_DIR,
           max_results: 10,
         },
         agentId,
