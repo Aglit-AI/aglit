@@ -406,8 +406,9 @@ loadOrGenerateSecret();
 // Start HTTP server for desktop app communication
 startHttpServer();
 
-// Set stdin to binary mode
-process.stdin.setEncoding(null);
+// Set stdin to binary mode (must be before reading)
+// Don't call setEncoding - leave stdin in default Buffer mode
+process.stdin.pause();
 
 // Start reading messages from extension
 readMessage(handleExtensionMessage);
