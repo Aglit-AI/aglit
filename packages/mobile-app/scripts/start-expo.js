@@ -443,7 +443,7 @@ const ENV_VAR_MAPPINGS = {
  * Load environment variables from a .env file
  * Maps short names to EXPO_PUBLIC_ prefixed versions
  */
-function loadEnvFile(envFileName) {
+function loadEnvFile(envFileName, { override = false } = {}) {
   const envPath = path.join(projectRoot, envFileName);
   if (!fs.existsSync(envPath)) {
     return false;
@@ -470,7 +470,7 @@ function loadEnvFile(envFileName) {
     const expoKey = ENV_VAR_MAPPINGS[key] || key;
 
     // Don't override existing env vars
-    if (!process.env[expoKey]) {
+    if (!process.env[expoKey] || override) {
       process.env[expoKey] = unquoted;
     }
   });
@@ -536,11 +536,19 @@ if (useProdEnv) {
   } else {
     console.log('[mobile-app] Warning: .env.production not found, using defaults');
   }
+  const platformEnv = `.env.production.${process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : process.platform}`;
+  if (loadEnvFile(platformEnv, { override: true })) {
+    console.log(`[mobile-app] Loaded environment overrides from ${platformEnv}`);
+  }
 } else {
   if (loadEnvFile('.env.development')) {
     console.log('[mobile-app] Loaded environment from .env.development');
   } else {
     console.log('[mobile-app] Warning: .env.development not found, using defaults');
+  }
+  const platformEnv = `.env.development.${process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : process.platform}`;
+  if (loadEnvFile(platformEnv, { override: true })) {
+    console.log(`[mobile-app] Loaded environment overrides from ${platformEnv}`);
   }
 }
 

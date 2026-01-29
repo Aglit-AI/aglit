@@ -1387,6 +1387,19 @@ function acquireKokoroInstallLock(maxWaitMs: number = INSTALL_LOCK_MAX_WAIT_MS):
 }
 
 async function checkKokoroEnvironment(): Promise<{ ready: boolean; needsReinstall: boolean }> {
+  const MIN_MODEL_BYTES = 5_000_000;
+  const MIN_VOICES_BYTES = 1_000_000;
+
+  const isFileTooSmall = (filePath: string, minBytes: number): boolean => {
+    try {
+      if (!fs.existsSync(filePath)) {
+        return true;
+      }
+      return fs.statSync(filePath).size < minBytes;
+    } catch {
+      return true;
+    }
+  };
   // macOS uses the bundled Swift kokoro-tts-helper, skip Python check
   if (process.platform === 'darwin') {
     return { ready: true, needsReinstall: false };
@@ -1401,11 +1414,13 @@ async function checkKokoroEnvironment(): Promise<{ ready: boolean; needsReinstal
     return { ready: false, needsReinstall: false };
   }
 
-  // Verify model files exist - they may have been deleted
+  // Verify model files exist - they may have been deleted or partially downloaded
   const modelPath = path.join(getModelDir(), 'kokoro-v1.0.onnx');
   const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
-  if (!fs.existsSync(modelPath) || !fs.existsSync(voicesPath)) {
-    console.log('📥 Kokoro model files missing, downloading...');
+  const modelInvalid = isFileTooSmall(modelPath, MIN_MODEL_BYTES);
+  const voicesInvalid = isFileTooSmall(voicesPath, MIN_VOICES_BYTES);
+  if (modelInvalid || voicesInvalid) {
+    console.log('?? Kokoro model files missing or invalid, downloading...');
     await downloadKokoroModels();
   }
 
@@ -1569,13 +1584,27 @@ async function ensureKokoroEnvironment(): Promise<void> {
 }
 
 async function downloadKokoroModels(): Promise<void> {
+  const MIN_MODEL_BYTES = 5_000_000;
+  const MIN_VOICES_BYTES = 1_000_000;
+
+  const isFileTooSmall = (filePath: string, minBytes: number): boolean => {
+    try {
+      if (!fs.existsSync(filePath)) {
+        return true;
+      }
+      return fs.statSync(filePath).size < minBytes;
+    } catch {
+      return true;
+    }
+  };
+
   fs.mkdirSync(getModelDir(), { recursive: true });
 
   const modelPath = path.join(getModelDir(), 'kokoro-v1.0.onnx');
   const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
 
-  // Download model if not present
-  if (!fs.existsSync(modelPath)) {
+  // Download model if missing or incomplete
+  if (isFileTooSmall(modelPath, MIN_MODEL_BYTES)) {
     console.log('📥 Downloading Kokoro model (kokoro-v1.0.onnx)...');
     const modelUrl =
       'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx';
@@ -1585,8 +1614,8 @@ async function downloadKokoroModels(): Promise<void> {
     }
   }
 
-  // Download voices if not present
-  if (!fs.existsSync(voicesPath)) {
+  // Download voices if missing or incomplete
+  if (isFileTooSmall(voicesPath, MIN_VOICES_BYTES)) {
     console.log('📥 Downloading Kokoro voices (voices-v1.0.bin)...');
     const voicesUrl =
       'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin';

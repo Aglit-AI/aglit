@@ -3,9 +3,10 @@ import { promises as fs } from 'fs';
 import * as fsSync from 'fs';
 import * as path from 'path';
 
-import { ALWAYS_ENABLED_TOOL_IDS, type Provider } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, ROOT_AGENT_ID, type Provider } from '@aglit-ai/types';
 
 import { AgentManagementService } from '../agent/agent-management-service';
+import { DefaultAgentService } from '../agent/default-agent-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { WarmSessionManager } from '../core/warm-session-manager';
 import { SystemSettingsService } from '../system-settings-service';
@@ -108,23 +109,30 @@ export async function initializeAgentSession(
       const trimmed = context.trim();
       sessionContext = trimmed.length > 0 ? trimmed : null;
     }
-
     const [agentConfig, systemSettings] = await Promise.all([
       agentManagementService.getAgent(agentId).catch((err: any) => {
-        console.warn(`⚠️ [SessionInit] Failed to resolve agent for ${agentId}:`, err);
+        console.warn(`[SessionInit] Failed to resolve agent for ${agentId}:`, err);
+        if (agentId === ROOT_AGENT_ID) {
+          return DefaultAgentService.getAgentById(ROOT_AGENT_ID);
+        }
         return null;
       }),
       systemSettingsService.getSettings().catch(() => null),
     ]);
-    let agentVersion: number | null = agentConfig?.version ?? null;
+    const resolvedAgentConfig =
+      agentConfig ??
+      (agentId === ROOT_AGENT_ID ? DefaultAgentService.getAgentById(ROOT_AGENT_ID) : null);
+    let agentVersion: number | null = resolvedAgentConfig?.version ?? null;
 
     let normalizedProvider: Provider;
     let providerSource: 'session' | 'agent' | 'system';
     if (provider) {
       normalizedProvider = normalizeProvider(provider) as Provider;
       providerSource = 'session';
-    } else if (agentConfig?.providerSettings?.chatProvider) {
-      normalizedProvider = normalizeProvider(agentConfig.providerSettings.chatProvider) as Provider;
+    } else if (resolvedAgentConfig?.providerSettings?.chatProvider) {
+      normalizedProvider = normalizeProvider(
+        resolvedAgentConfig.providerSettings.chatProvider
+      ) as Provider;
       providerSource = 'agent';
     } else if (systemSettings?.providerSettings?.chatProvider) {
       normalizedProvider = normalizeProvider(
@@ -144,8 +152,8 @@ export async function initializeAgentSession(
     let normalizedModel: string | null = null;
     if (model && model.trim()) {
       normalizedModel = model.trim();
-    } else if (agentConfig?.providerSettings?.chatModel) {
-      normalizedModel = agentConfig.providerSettings.chatModel;
+    } else if (resolvedAgentConfig?.providerSettings?.chatModel) {
+      normalizedModel = resolvedAgentConfig.providerSettings.chatModel;
     } else {
       normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
     }
@@ -343,8 +351,8 @@ export async function initializeAgentSession(
 
     if (
       !sessionContext &&
-      agentConfig?.prewarmOnStartup === true &&
-      agentConfig?.disabled !== true
+      resolvedAgentConfig?.prewarmOnStartup === true &&
+      resolvedAgentConfig?.disabled !== true
     ) {
       void ensurePrewarmPoolForAgent({
         agentManagementService,
@@ -392,10 +400,12 @@ export async function initializeAgentSession(
     const conversationPath = path.join(sessionPath, 'conversation.jsonl');
     await fs.writeFile(conversationPath, '', 'utf-8');
 
-    const toolIdsSnapshot = Array.isArray(agentConfig?.toolIds)
+    const toolIdsSnapshot = Array.isArray(resolvedAgentConfig?.toolIds)
       ? Array.from(
           new Set([
-            ...agentConfig.toolIds.filter(id => typeof id === 'string' && id.trim().length > 0),
+            ...resolvedAgentConfig.toolIds.filter(
+              id => typeof id === 'string' && id.trim().length > 0
+            ),
             ...ALWAYS_ENABLED_TOOL_IDS,
           ])
         )
