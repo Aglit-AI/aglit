@@ -169,6 +169,7 @@ scripts/vm/linux/artifacts/
 
 # Build artifacts and releases
 release/
+*.zip
 packages/desktop-app/src/generated/
 packages/desktop-app/api/src/generated/
 packages/types/src/generated/

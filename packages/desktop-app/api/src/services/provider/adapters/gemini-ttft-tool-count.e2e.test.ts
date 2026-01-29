@@ -17,7 +17,7 @@ const harness = new TestHarness();
 // Gemini 3 Flash
 const GEMINI_MODEL = 'gemini-3-flash-preview';
 
-// All available first-party tools (22 total)
+// All available first-party tools (21 total)
 const ALL_TOOLS = [
   'p1_browser',
   'p1_desktop',
@@ -36,7 +36,6 @@ const ALL_TOOLS = [
   'p1_profile',
   'p1_remote',
   'p1_system',
-  'p1_system_emit_live_stream',
   'p1_task',
   'p1_todo',
   'p1_tool',
@@ -44,7 +43,7 @@ const ALL_TOOLS = [
 ];
 
 // Tool count configurations to test
-const TOOL_COUNTS = [0, 1, 5, 10, 15, 22];
+const TOOL_COUNTS = [0, 1, 5, 10, 15, 21];
 
 // Number of runs per configuration for statistical significance
 const RUNS_PER_CONFIG = 3;

@@ -702,8 +702,9 @@ const emitLiveStream = async (
   const sessionId = parseString(input.sessionId);
 
   const response = await runTool({
-    toolName: 'p1_system_emit_live_stream',
+    toolName: 'p1_system',
     args: {
+      action: 'emit_live_stream',
       appId,
       appName,
       windowId,

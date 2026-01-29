@@ -1585,8 +1585,8 @@ class VoiceWebSocketService {
 
             const isRespondToUserMessage = (() => {
               if (toolName === 'p1_system') {
-                const systemArgs = args as Partial<P1SystemInput> | undefined;
-                return systemArgs?.action === 'respond_to_user';
+                const systemArgs = (args ?? {}) as Partial<P1SystemInput> & { action?: string };
+                return systemArgs.action === 'respond_to_user';
               }
               return false;
             })();
@@ -1594,9 +1594,12 @@ class VoiceWebSocketService {
             // Check for wait_for_message with actions - keeps mic active for user response
             const isRequestUserInput = (() => {
               if (toolName === 'p1_system') {
-                const systemArgs = args as Partial<P1SystemInput> | undefined;
+                const systemArgs = (args ?? {}) as Partial<P1SystemInput> & {
+                  action?: string;
+                  actions?: unknown;
+                };
                 return (
-                  systemArgs?.action === 'wait_for_message' && Array.isArray(systemArgs?.actions)
+                  systemArgs.action === 'wait_for_message' && Array.isArray(systemArgs.actions)
                 );
               }
               return false;

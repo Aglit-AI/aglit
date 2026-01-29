@@ -275,7 +275,6 @@ export class SystemToolsProvider {
       this.updateSystemTool,
       this.cameraTool,
       this.desktopSessionTool,
-      this.emitLiveStreamTool,
       this.avatarTool,
       this.officeTool,
       this.deviceTool,
@@ -394,6 +393,10 @@ export class SystemToolsProvider {
             return this.handleStopSession(args, context);
           case 'update':
             return this.updateSystemTool.execute(args, context);
+          case 'emit_live_stream': {
+            const { action: _action, ...emitArgs } = args ?? {};
+            return this.emitLiveStreamTool.execute(emitArgs as any, context);
+          }
           case 'expand_live_stream':
             return this.handleExpandLiveStream(args, context);
           case 'collapse_live_stream':

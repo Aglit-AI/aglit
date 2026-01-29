@@ -2,8 +2,6 @@ import { CallToolResult, getToolSchema } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { AppleProvider } from '../../app/apple/apple-provider';
-import { WindowsProvider } from '../../app/windows/windows-provider';
 import { PlotTool } from './plot-tool';
 import { SlidesTool } from './slides-tool';
 import { SpreadsheetsTool } from './spreadsheets-tool';
@@ -110,12 +108,14 @@ export class OfficeTool extends BaseTool {
     }
 
     if (process.platform === 'darwin') {
+      const { AppleProvider } = await import('../../app/apple/apple-provider');
       const provider = container.resolve(AppleProvider);
       const forwardedArgs = { action, ...nestedArgs, ...rest };
       return provider.callTool(toolId, forwardedArgs, context);
     }
 
     if (process.platform === 'win32') {
+      const { WindowsProvider } = await import('../../app/windows/windows-provider');
       const provider = container.resolve(WindowsProvider);
       if (!provider.hasTool(toolId)) {
         return this.createErrorResult(`App tools (${app}) are not available on Windows.`);

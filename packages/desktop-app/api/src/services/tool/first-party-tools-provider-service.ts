@@ -194,7 +194,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
           const ProviderClass = await spec.loader();
           return { spec, ProviderClass };
         } catch (loadError) {
-          console.warn(
+          console.error(
             `⚠️ [FirstPartyTools] Failed to load provider module ${spec.key}:`,
             loadError
           );
@@ -214,7 +214,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         await this.registerProvider(provider);
       } catch (error) {
         const providerName = ProviderClass?.name || 'UnknownProvider';
-        console.warn(`⚠️ [FirstPartyTools] Skipping provider ${providerName}:`, error);
+        console.error(`⚠️ [FirstPartyTools] Skipping provider ${providerName}:`, error);
       }
     }
 
@@ -263,7 +263,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         await this.reloadProvider(spec);
         reloaded.push(spec.key);
       } catch (error) {
-        console.warn(`⚠️ [FirstPartyTools] Failed to reload provider ${spec.key}:`, error);
+        console.error(`⚠️ [FirstPartyTools] Failed to reload provider ${spec.key}:`, error);
       }
     }
 
@@ -424,7 +424,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
                 }
               }
             } catch (error) {
-              console.warn(
+              console.error(
                 `⚠️ [FirstPartyTools] Failed to inject agent profile settings: ${error}`
               );
             }

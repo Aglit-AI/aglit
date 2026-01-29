@@ -22,7 +22,7 @@ const EXPECTED_TOOL_IDS = [
   // Model management (1)
   'p1_model', // consolidated model + provider management
 
-  // System tools (17)
+  // System tools (16)
   'p1_approvals', // approval requests
   'p1_agent', // agent management
   'p1_avatar', // avatar control and animation
@@ -36,7 +36,6 @@ const EXPECTED_TOOL_IDS = [
   'p1_profile', // profile management (browser/terminal/desktop)
   'p1_remote', // remote access management
   'p1_system', // core utilities + update
-  'p1_system_emit_live_stream', // emit live stream events
   'p1_task', // task management
   'p1_todo', // todo operations
   'p1_tool', // tool discovery/execution
@@ -56,13 +55,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 22 first-party tools', () => {
+  it('verifies the schema has exactly 21 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(22);
+    expect(firstPartyIds.length).toBe(21);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 
@@ -161,6 +160,7 @@ describe('First-party tool schema coverage', () => {
       'p1_system_speak',
       'p1_system_wait',
       'p1_system_view_live_streams',
+      'p1_system_emit_live_stream',
       'p1_system_chat_history',
       'p1_system_create_api_key',
       'p1_system_preview_agent',
