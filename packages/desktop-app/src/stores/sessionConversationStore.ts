@@ -14,6 +14,93 @@ import { create } from 'zustand';
 
 import { crossWindowSync } from './crossWindowSync';
 
+type SessionContext = SessionConversation['sessionContext'];
+type LastDialogKind = SessionContext['lastDialogKind'];
+
+const normalizeDialogTimestamp = (value: unknown): number => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (value instanceof Date) {
+    return value.getTime();
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed)) {
+      return parsed;
+    }
+  }
+  return 0;
+};
+
+const extractMessageText = (message: SessionMessage): string => {
+  if (typeof message.content === 'string') {
+    return message.content;
+  }
+  return '';
+};
+
+const resolveDialogKindFromMessage = (message: SessionMessage): LastDialogKind => {
+  if (message.messageType === 'thought') {
+    return 'reasoning';
+  }
+  const metadata = message.metadata as Record<string, unknown> | undefined;
+  if (metadata?.isReasoning === true) {
+    return 'reasoning';
+  }
+  return 'assistant';
+};
+
+export const mergeSessionContext = (
+  existing?: SessionContext | null,
+  incoming?: Partial<SessionContext> | null
+): SessionContext | undefined => {
+  if (!existing && !incoming) {
+    return undefined;
+  }
+
+  if (!existing) {
+    return incoming ? { ...incoming } : undefined;
+  }
+
+  if (!incoming) {
+    return { ...existing };
+  }
+
+  const existingUpdatedAt = normalizeDialogTimestamp(existing.lastDialogUpdatedAt);
+  const incomingUpdatedAt = normalizeDialogTimestamp(incoming.lastDialogUpdatedAt);
+  const hasIncomingDialog = typeof incoming.lastDialogContent === 'string';
+  const hasExistingDialog = typeof existing.lastDialogContent === 'string';
+
+  let resolvedDialogContent = existing.lastDialogContent;
+  let resolvedDialogKind = existing.lastDialogKind;
+  let resolvedDialogUpdatedAt = existing.lastDialogUpdatedAt;
+
+  if (hasIncomingDialog || hasExistingDialog) {
+    if (!hasExistingDialog) {
+      resolvedDialogContent = incoming.lastDialogContent ?? null;
+      resolvedDialogKind = incoming.lastDialogKind ?? undefined;
+      resolvedDialogUpdatedAt = incoming.lastDialogUpdatedAt ?? undefined;
+    } else if (!hasIncomingDialog) {
+      resolvedDialogContent = existing.lastDialogContent ?? null;
+      resolvedDialogKind = existing.lastDialogKind ?? undefined;
+      resolvedDialogUpdatedAt = existing.lastDialogUpdatedAt ?? undefined;
+    } else if (incomingUpdatedAt >= existingUpdatedAt) {
+      resolvedDialogContent = incoming.lastDialogContent ?? null;
+      resolvedDialogKind = incoming.lastDialogKind ?? undefined;
+      resolvedDialogUpdatedAt = incoming.lastDialogUpdatedAt ?? undefined;
+    }
+  }
+
+  return {
+    ...existing,
+    ...incoming,
+    ...(resolvedDialogContent !== undefined && { lastDialogContent: resolvedDialogContent }),
+    ...(resolvedDialogKind !== undefined && { lastDialogKind: resolvedDialogKind }),
+    ...(resolvedDialogUpdatedAt !== undefined && { lastDialogUpdatedAt: resolvedDialogUpdatedAt }),
+  };
+};
+
 interface SessionConversationState {
   // Map of sessionId -> conversation state
   conversations: Record<string, SessionConversation>;
@@ -22,6 +109,11 @@ interface SessionConversationState {
   updateConversation: (sessionId: string, conversation: SessionConversation) => void;
   appendMessage: (sessionId: string, message: SessionMessage) => void;
   updateLastAssistantMessage: (sessionId: string, content: string) => void;
+  setLastDialogContent: (
+    sessionId: string,
+    content: string,
+    options?: { kind?: LastDialogKind; updatedAt?: number }
+  ) => void;
   clearConversation: (sessionId: string) => void;
   getConversation: (sessionId: string) => SessionConversation | null;
   /**
@@ -54,6 +146,10 @@ export const useSessionConversationStore = create<SessionConversationState>()(
     updateConversation: (sessionId, conversation) => {
       set(state => {
         const existing = state.conversations[sessionId];
+        const mergedSessionContext = mergeSessionContext(
+          existing?.sessionContext,
+          conversation.sessionContext
+        );
 
         const nextMessages = conversation.messages ?? [];
         const existingMessages = existing?.messages ?? [];
@@ -111,7 +207,10 @@ export const useSessionConversationStore = create<SessionConversationState>()(
           return {
             conversations: {
               ...state.conversations,
-              [sessionId]: conversation,
+              [sessionId]: {
+                ...conversation,
+                ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
+              },
             },
           };
         }
@@ -126,6 +225,7 @@ export const useSessionConversationStore = create<SessionConversationState>()(
             [sessionId]: {
               ...conversation,
               messages: mergedMessages,
+              ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
             },
           },
         };
@@ -135,6 +235,16 @@ export const useSessionConversationStore = create<SessionConversationState>()(
     appendMessage: (sessionId, message) => {
       set(state => {
         const existing = state.conversations[sessionId];
+        const messageText = extractMessageText(message).trim();
+        const shouldUpdateDialog =
+          message.role === 'assistant' && messageText.length > 0 && message.hidden !== true;
+        const dialogPatch = shouldUpdateDialog
+          ? {
+              lastDialogContent: messageText,
+              lastDialogKind: resolveDialogKindFromMessage(message),
+              lastDialogUpdatedAt: normalizeDialogTimestamp(message.timestamp),
+            }
+          : null;
         if (!existing) {
           // Create a minimal conversation if none exists
           return {
@@ -150,11 +260,12 @@ export const useSessionConversationStore = create<SessionConversationState>()(
                 title: '',
                 messages: [message],
                 toolExecutions: [],
-                sessionContext: {},
+                sessionContext: mergeSessionContext({}, dialogPatch) ?? {},
               },
             },
           };
         }
+        const mergedSessionContext = mergeSessionContext(existing.sessionContext, dialogPatch);
         // Append to existing conversation
         return {
           conversations: {
@@ -163,6 +274,7 @@ export const useSessionConversationStore = create<SessionConversationState>()(
               ...existing,
               messages: [...(existing.messages ?? []), message],
               lastActivity: new Date(),
+              ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
             },
           },
         };
@@ -187,7 +299,15 @@ export const useSessionConversationStore = create<SessionConversationState>()(
                 title: '',
                 messages: [{ role: 'assistant' as const, content, timestamp: new Date() }],
                 toolExecutions: [],
-                sessionContext: {},
+                sessionContext:
+                  mergeSessionContext(
+                    {},
+                    {
+                      lastDialogContent: content,
+                      lastDialogKind: 'assistant',
+                      lastDialogUpdatedAt: Date.now(),
+                    }
+                  ) ?? {},
               },
             },
           };
@@ -195,11 +315,13 @@ export const useSessionConversationStore = create<SessionConversationState>()(
 
         const messages = [...(existing.messages ?? [])];
         const lastIdx = messages.length - 1;
+        let dialogTimestamp = Date.now();
 
         // If last message is from assistant, update it; otherwise append new assistant message.
         // Preserve the original timestamp so streaming updates don't reorder the timeline.
         if (lastIdx >= 0 && messages[lastIdx].role === 'assistant') {
           const existingTimestamp = messages[lastIdx].timestamp;
+          dialogTimestamp = normalizeDialogTimestamp(existingTimestamp);
           messages[lastIdx] = {
             ...messages[lastIdx],
             content,
@@ -208,6 +330,11 @@ export const useSessionConversationStore = create<SessionConversationState>()(
         } else {
           messages.push({ role: 'assistant' as const, content, timestamp: new Date() });
         }
+        const mergedSessionContext = mergeSessionContext(existing.sessionContext, {
+          lastDialogContent: content,
+          lastDialogKind: 'assistant',
+          lastDialogUpdatedAt: dialogTimestamp,
+        });
 
         return {
           conversations: {
@@ -216,6 +343,54 @@ export const useSessionConversationStore = create<SessionConversationState>()(
               ...existing,
               messages,
               lastActivity: new Date(),
+              ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
+            },
+          },
+        };
+      });
+    },
+
+    setLastDialogContent: (sessionId, content, options) => {
+      const trimmed = typeof content === 'string' ? content.trim() : '';
+      if (!sessionId || !trimmed) {
+        return;
+      }
+      set(state => {
+        const existing = state.conversations[sessionId];
+        const dialogPatch: Partial<SessionContext> = {
+          lastDialogContent: trimmed,
+          lastDialogKind: options?.kind ?? 'assistant',
+          lastDialogUpdatedAt: options?.updatedAt ?? Date.now(),
+        };
+
+        if (!existing) {
+          return {
+            conversations: {
+              ...state.conversations,
+              [sessionId]: {
+                id: sessionId,
+                agentId: '',
+                agentName: '',
+                sessionPath: '',
+                startTime: new Date(),
+                lastActivity: new Date(),
+                title: '',
+                messages: [],
+                toolExecutions: [],
+                sessionContext: mergeSessionContext({}, dialogPatch) ?? {},
+              },
+            },
+          };
+        }
+
+        const mergedSessionContext = mergeSessionContext(existing.sessionContext, dialogPatch);
+        return {
+          conversations: {
+            ...state.conversations,
+            [sessionId]: {
+              ...existing,
+              lastActivity: new Date(),
+              ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
             },
           },
         };

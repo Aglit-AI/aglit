@@ -10,21 +10,25 @@ const command = isWin ? 'node' : 'sh';
 const args = isWin ? [path.join('scripts', 'dev-watch.js')] : [path.join('scripts', 'dev-tmux.sh')];
 
 const shouldSetupGcp = process.env.AGLIT_SKIP_GCP_SETUP !== '1';
-if (shouldSetupGcp) {
-  spawnSync('node', ['scripts/ensure-gcloud.js'], {
-    cwd: root,
-    stdio: 'inherit',
-    shell: isWin,
-  });
-}
-
 const shouldCheckEnv = process.env.AGLIT_SKIP_GCP_CHECK !== '1';
-if (shouldCheckEnv) {
-  spawnSync('node', ['scripts/env-manager.js', 'check', 'dev'], {
-    cwd: root,
-    stdio: 'inherit',
-    shell: isWin,
-  });
+
+// On macOS/Linux, dev-tmux handles GCP preflight before tmux starts.
+if (isWin) {
+  if (shouldSetupGcp) {
+    spawnSync('node', ['scripts/ensure-gcloud.js'], {
+      cwd: root,
+      stdio: 'inherit',
+      shell: isWin,
+    });
+  }
+
+  if (shouldCheckEnv) {
+    spawnSync('node', ['scripts/env-manager.js', 'check', 'dev'], {
+      cwd: root,
+      stdio: 'inherit',
+      shell: isWin,
+    });
+  }
 }
 
 const child = spawn(command, args, {

@@ -83,6 +83,48 @@ function installGcloud() {
   return false;
 }
 
+function ensureZshPath() {
+  const zshrcPath = path.join(os.homedir(), '.zshrc');
+  const markerStart = '# >>> gcloud sdk >>>';
+  const markerEnd = '# <<< gcloud sdk <<<';
+  const snippet = [
+    '',
+    markerStart,
+    '# Google Cloud SDK',
+    'if [ -f "$HOME/google-cloud-sdk/path.zsh.inc" ]; then',
+    '  . "$HOME/google-cloud-sdk/path.zsh.inc"',
+    'elif [ -f "/opt/homebrew/share/google-cloud-sdk/path.zsh.inc" ]; then',
+    '  . "/opt/homebrew/share/google-cloud-sdk/path.zsh.inc"',
+    'fi',
+    markerEnd,
+    '',
+  ].join('\n');
+
+  let existing = '';
+  try {
+    if (fs.existsSync(zshrcPath)) {
+      existing = fs.readFileSync(zshrcPath, 'utf8');
+    }
+  } catch {
+    return;
+  }
+
+  if (
+    existing.includes(markerStart) ||
+    existing.includes('google-cloud-sdk/path.zsh.inc') ||
+    existing.includes('/opt/homebrew/share/google-cloud-sdk/path.zsh.inc')
+  ) {
+    return;
+  }
+
+  try {
+    fs.appendFileSync(zshrcPath, snippet);
+    console.log('[gcloud] Added Google Cloud SDK to ~/.zshrc PATH.');
+  } catch {
+    // Non-fatal; user may not have write permissions.
+  }
+}
+
 function ensureAuth(gcloudBin) {
   if (SKIP_AUTH) {
     return;
@@ -130,6 +172,10 @@ function main() {
   if (!gcloudBin) {
     console.warn('[gcloud] Google Cloud SDK unavailable. Skipping GCP setup.');
     return;
+  }
+
+  if (!isWin) {
+    ensureZshPath();
   }
 
   ensureAuth(gcloudBin);

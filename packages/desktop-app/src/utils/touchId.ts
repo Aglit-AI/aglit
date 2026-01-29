@@ -79,10 +79,11 @@ const storeCredentialId = (rawId: ArrayBuffer) => {
   }
 };
 
-const getRandomChallenge = (size = 32): ArrayBuffer => {
-  const challenge = new Uint8Array(size);
+const getRandomChallenge = (size = 32): Uint8Array<ArrayBuffer> => {
+  const buffer = new ArrayBuffer(size);
+  const challenge = new Uint8Array(buffer);
   crypto.getRandomValues(challenge);
-  return challenge.buffer;
+  return challenge;
 };
 
 const getRelyingPartyId = (): string | undefined => {

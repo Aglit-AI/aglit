@@ -82,7 +82,7 @@ import {
 } from '../text/TextChatTimeline';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { computeClickOverlay, deriveOverlayFromAnnotations } from '../utils/toolPreview';
-import { resolvePendingApprovalRequest } from '../utils/toolReason';
+import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
 import { VoiceChatContainer, preloadVRM } from '../voice';
 import {
   getStoredAudioDevice,
@@ -804,47 +804,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [currentSession?.id, initialSession?.id, normalizeChatSessionId, sessionId]
   );
 
-  const updateLastAssistantMessage = useSessionConversationStore(
-    state => state.updateLastAssistantMessage
-  );
-  const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
-  const upsertVoiceAssistantMessage = useCallback(
-    (targetSessionId: string, content: string) => {
-      const trimmed = content.trim();
-      if (!trimmed) {
-        return;
-      }
-      const store = useSessionConversationStore.getState();
-      const conversation = store.getConversation(targetSessionId);
-      const lastMessage = conversation?.messages?.[conversation.messages.length - 1];
-      const lastWasThought =
-        lastMessage?.role === 'assistant' && lastMessage.messageType === 'thought';
-      if (lastWasThought) {
-        appendConversationMessage(targetSessionId, {
-          role: 'assistant',
-          content: trimmed,
-          timestamp: new Date(),
-          metadata: {
-            fromVoiceAssistant: true,
-          },
-        });
-        return;
-      }
-      if (!lastMessage || lastMessage.role !== 'assistant') {
-        appendConversationMessage(targetSessionId, {
-          role: 'assistant',
-          content: trimmed,
-          timestamp: new Date(),
-          metadata: {
-            fromVoiceAssistant: true,
-          },
-        });
-        return;
-      }
-      updateLastAssistantMessage(targetSessionId, trimmed);
-    },
-    [appendConversationMessage, updateLastAssistantMessage]
-  );
   // Select conversations map from store, then extract specific conversation in useMemo
   // This pattern ensures stable Zustand subscription while still being reactive to changes
   const allConversations = useSessionConversationStore(state => state.conversations);
@@ -1005,8 +964,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Voice transcription state for displaying what user says
   const [voiceTranscription, setVoiceTranscription] = useState<string | null>(null);
-  // Voice LLM response for displaying assistant responses
-  const [voiceAssistantResponse, setVoiceAssistantResponse] = useState<string | null>(null);
   // Last user message sent via chat (shown briefly in avatar mode like transcription)
   const [lastUserMessage, setLastUserMessage] = useState<string | null>(null);
   // Wake word listening state - avatar shows "looking around" animation when waiting for wake word
@@ -1215,8 +1172,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       voiceTranscriptionTimerRef.current = setTimeout(() => {
         setVoiceTranscription(null);
       }, displayTimeMs);
-      // Clear previous assistant response when new transcription comes in
-      setVoiceAssistantResponse(null);
       const normalizedFinal = normalizeSpokenText(trimmed);
       const earlyCommit = earlyCommitRef.current;
       if (earlyCommit) {
@@ -1288,7 +1243,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           return;
         }
         earlyCommitRef.current = { text: trimmed, timestamp: Date.now() };
-        setVoiceAssistantResponse(null);
         // Only early-commit in voice mode (not text mode dictation)
         if (!voiceServerLoopEnabled && isVoiceModeRef.current) {
           sendVoiceMessageOnce(trimmed);
@@ -1299,6 +1253,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       queueTTSAudio(buffer);
     },
     onEvent: event => {
+      if (event.type === 'llm_start') {
+        const activeSessionId = sessionIdForStreams ?? null;
+        if (activeSessionId) {
+          markSessionActive(activeSessionId, {
+            agentId,
+            agentName: agent?.name ?? agentId,
+            lastActivity: Date.now(),
+            isStreaming: true,
+            prewarm: false,
+          });
+        }
+      }
       // Handle interrupt - stop TTS only, don't abort session
       // Session abort is controlled by intent validation on the backend
       // (voice-interrupt-handler.ts validates if user actually wants to stop)
@@ -1315,7 +1281,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // DON'T call abortStreaming() - session continues running
         // Backend will validate if the transcription is a real stop command
         // via intent manager before triggering session_stop
-        setVoiceAssistantResponse(null);
       }
 
       if (event.type === 'transcription' && event.intentResolved && event.text) {
@@ -1330,9 +1295,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Handle voice approval result from server
       if (event.type === 'voice_approval_result') {
         // Show the spoken response in the dialog
-        if (event.spokenResponse) {
-          setVoiceAssistantResponse(event.spokenResponse);
-        }
         // Clear pending approval UI immediately so chips disappear in voice mode
         setPendingToolApproval(null);
         const approvalSessionId = sessionIdForStreams ?? null;
@@ -1375,8 +1337,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             setSkipIntroFromPrewarm(true);
           }
           // Show prewarmed greeting text in voice dialog if available
-          if (greetingText && !hidePrewarmGreeting) {
-            setVoiceAssistantResponse(greetingText);
+          if (greetingText && !hidePrewarmGreeting && activeSessionId) {
+            updateLocalSessionContext(activeSessionId, {
+              lastDialogContent: greetingText,
+              lastDialogKind: 'assistant',
+              lastDialogUpdatedAt: Date.now(),
+            });
           }
           // Clear any stale approval UI while waiting for user input
           setPendingToolApproval(null);
@@ -1401,11 +1367,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           if (approvalSessionId) {
             setPendingApproval(approvalSessionId, pausedData);
             setApprovalLoading(approvalSessionId, false, false);
+            const approvalReason = resolvePendingToolReason(pausedData);
+            if (approvalReason) {
+              updateLocalSessionContext(approvalSessionId, {
+                lastDialogContent: approvalReason,
+                lastDialogKind: 'tool',
+                lastDialogUpdatedAt: Date.now(),
+              });
+            }
           }
         } else {
           // Fallback: show message only when provided
           if (pausedEvent.message) {
-            setVoiceAssistantResponse(pausedEvent.message);
+            const fallbackSessionId = sessionIdForStreams ?? null;
+            if (fallbackSessionId) {
+              updateLocalSessionContext(fallbackSessionId, {
+                lastDialogContent: pausedEvent.message,
+                lastDialogKind: 'assistant',
+                lastDialogUpdatedAt: Date.now(),
+              });
+            }
           }
         }
       }
@@ -1447,10 +1428,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       if (event.type === 'speak_text') {
         if (event.text && isVoiceModeRef.current) {
-          setVoiceAssistantResponse(event.text);
           const activeSessionId = sessionIdForStreams ?? null;
-          if (activeSessionId && voiceServerLoopEnabled) {
-            upsertVoiceAssistantMessage(activeSessionId, event.text);
+          if (activeSessionId) {
+            markSessionActive(activeSessionId, {
+              agentId,
+              agentName: agent?.name ?? agentId,
+              lastActivity: Date.now(),
+              isStreaming: true,
+              prewarm: false,
+            });
+            updateLocalSessionContext(activeSessionId, {
+              lastDialogContent: event.text,
+              lastDialogKind: 'spoken',
+              lastDialogUpdatedAt: event.timestamp ?? Date.now(),
+            });
           }
         }
       }
@@ -1470,50 +1461,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         stopTTSPlayback();
       }
 
-      // Handle reasoning text - accumulate streaming text showing agent's thinking process
+      // Handle reasoning text - accumulate streaming text for the dialog display
       if (event.type === 'reasoning_text') {
-        if (sessionIdForStreams && event.text) {
-          // Append to existing reasoning text for streaming accumulation
-          const currentReasoning =
-            useVoiceSessionStore.getState().sessions[sessionIdForStreams]?.reasoningText || '';
-          const newText = currentReasoning ? `${currentReasoning}${event.text}` : event.text;
-          // Truncate to last 500 chars to keep manageable
-          const truncated = newText.length > 500 ? newText.slice(-500) : newText;
-          setReasoningText(sessionIdForStreams, truncated, event.spoken === true);
-          const trimmedReasoning = event.text.trim();
-          const targetSessionId = sessionIdForStreams ?? null;
-          if (targetSessionId && trimmedReasoning) {
-            const store = useSessionConversationStore.getState();
-            const conversation = store.getConversation(targetSessionId);
-            const lastMessage = conversation?.messages?.[conversation.messages.length - 1];
-            const lastContent =
-              typeof lastMessage?.content === 'string' ? lastMessage.content.trim() : '';
-            const isDuplicate =
-              lastMessage?.role === 'assistant' &&
-              lastMessage.messageType === 'thought' &&
-              (lastMessage.metadata as { fromVoiceReasoning?: boolean } | undefined)
-                ?.fromVoiceReasoning === true &&
-              lastContent === trimmedReasoning;
-            if (!isDuplicate) {
-              appendConversationMessage(targetSessionId, {
-                role: 'assistant',
-                content: trimmedReasoning,
-                timestamp: new Date(event.timestamp ?? Date.now()),
-                messageType: 'thought',
-                metadata: {
-                  isReasoning: true,
-                  fromVoiceReasoning: true,
-                },
-              });
-            }
-          }
-        }
-      }
-
-      // Clear reasoning text when new LLM turn starts
-      if (event.type === 'llm_start') {
-        if (sessionIdForStreams) {
-          setReasoningText(sessionIdForStreams, null);
+        const targetSessionId = sessionIdForStreams ?? null;
+        if (targetSessionId && event.text) {
+          const store = useSessionConversationStore.getState();
+          const conversation = store.getConversation(targetSessionId);
+          const previous =
+            conversation?.sessionContext?.lastDialogKind === 'reasoning'
+              ? (conversation.sessionContext.lastDialogContent ?? '')
+              : '';
+          const combined = previous ? `${previous}${event.text}` : event.text;
+          const truncated = combined.length > 500 ? combined.slice(-500) : combined;
+          updateLocalSessionContext(targetSessionId, {
+            lastDialogContent: truncated.trim(),
+            lastDialogKind: 'reasoning',
+            lastDialogUpdatedAt: event.timestamp ?? Date.now(),
+          });
         }
       }
     },
@@ -1549,7 +1513,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setTTSAudioLevel,
     updateAudioStartTime,
     setVoiceTranscription: storeSetVoiceTranscription,
-    setVoiceAssistantResponse: storeSetVoiceAssistantResponse,
     setLastUserMessage: storeSetLastUserMessage,
     setSpeakerSegments,
     setVoiceError,
@@ -1569,7 +1532,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setApprovalLoading,
     clearVoiceCommand,
     setShowReasoningDialog,
-    setReasoningText,
     setDictating,
     clearDictationCommand,
   } = useVoiceSessionStore.getState();
@@ -1609,12 +1571,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!sessionIdForStreams) return;
     storeSetVoiceTranscription(sessionIdForStreams, voiceTranscription);
   }, [sessionIdForStreams, voiceTranscription, storeSetVoiceTranscription]);
-
-  // Sync assistant response
-  useEffect(() => {
-    if (!sessionIdForStreams) return;
-    storeSetVoiceAssistantResponse(sessionIdForStreams, voiceAssistantResponse);
-  }, [sessionIdForStreams, voiceAssistantResponse, storeSetVoiceAssistantResponse]);
 
   // Sync last user message
   useEffect(() => {
@@ -2014,26 +1970,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     disconnectWebSocket,
   ]);
 
-  // Sync llmResponse from voice server loop to voiceAssistantResponse for avatar display
-  // Also sync to session conversation store for cross-mode visibility
   useEffect(() => {
-    if (llmResponse && isVoiceMode) {
-      setVoiceAssistantResponse(llmResponse);
-      // Sync to session store for real-time cross-mode visibility
-      const activeSessionId = sessionIdForStreams ?? null;
-      if (activeSessionId && voiceServerLoopEnabled) {
-        upsertVoiceAssistantMessage(activeSessionId, llmResponse);
-      }
+    if (!isVoiceMode || !voiceServerLoopEnabled) {
+      return;
     }
+    if (!sessionIdForStreams || !llmResponse) {
+      return;
+    }
+    const lastKind = currentSession?.sessionContext?.lastDialogKind;
+    if (lastKind === 'spoken') {
+      return;
+    }
+    updateLocalSessionContext(sessionIdForStreams, {
+      lastDialogContent: llmResponse,
+      lastDialogKind: 'assistant',
+      lastDialogUpdatedAt: Date.now(),
+    });
   }, [
-    llmResponse,
+    currentSession?.sessionContext?.lastDialogKind,
     isVoiceMode,
-    currentSession?.id,
+    llmResponse,
     sessionIdForStreams,
-    sessionId,
-    sessionIdForStreams,
+    updateLocalSessionContext,
     voiceServerLoopEnabled,
-    upsertVoiceAssistantMessage,
   ]);
 
   // Performance monitoring
@@ -2043,8 +2002,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     windowed ? 'compact' : 'default'
   );
 
-  // For reasoning items, merge currentSession with conversationFromStore to include voice mode messages
-  // Voice mode syncs llmResponse to conversationFromStore, but currentSession may not have it yet
+  // For reasoning items, merge currentSession with conversationFromStore for the most complete view
   const sessionForReasoningItems = useMemo(() => {
     const currentMsgCount = currentSession?.messages?.length ?? 0;
     const storeMsgCount = conversationFromStore?.messages?.length ?? 0;

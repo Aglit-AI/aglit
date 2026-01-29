@@ -15,6 +15,7 @@
   "api/src/services/chat/chat-history-service.ts",
   "api/src/services/chat/chat-orchestrator-service.ts",
   "api/src/services/core/browser/browser-automation-service.ts",
+  "api/src/services/core/browser/chrome-extension-service.ts",
   "api/src/services/core/browser/desktop-automation-browser-provider.ts",
   "api/src/services/core/browser/playwright-browser-provider.ts",
   "api/src/services/core/container-service.ts",

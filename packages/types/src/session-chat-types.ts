@@ -219,6 +219,10 @@ export interface SessionContext {
   sceneState?: SessionSceneState;
   /** Last displayed dialog content in avatar mode (for persistence across session reopen) */
   lastDialogContent?: string | null;
+  /** Last dialog content classification for styling/presentation */
+  lastDialogKind?: 'assistant' | 'tool' | 'reasoning' | 'spoken' | 'system' | 'other';
+  /** Timestamp (ms) when lastDialogContent was last updated */
+  lastDialogUpdatedAt?: number;
   /** Hide session from conversation lists until a user message is logged. */
   hiddenUntilUserMessage?: boolean;
   /** Prewarm flag indicating the session is waiting for its first user message. */

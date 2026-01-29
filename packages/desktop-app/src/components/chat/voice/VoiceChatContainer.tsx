@@ -28,12 +28,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
-import {
-  formatToolReasonText,
-  resolvePendingApprovalRequest,
-  resolvePendingToolReasonOnly,
-  resolveToolReason,
-} from '../utils/toolReason';
+import { resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
@@ -324,7 +319,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // ============================================================================
   const resolvedSessionId = normalizeSessionId(sessionId) ?? null;
   const storeState = useVoiceSession(resolvedSessionId ?? '');
-  const voiceAssistantResponse = storeState.voiceAssistantResponse ?? null;
 
   // Store actions for triggering callbacks (replaces callback props)
   const triggerSuggestion = useVoiceSessionStore(s => s.triggerSuggestion);
@@ -375,10 +369,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Read session data from sessionConversationStore
   const getConversation = useSessionConversationStore(state => state.getConversation);
-  const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
-  const updateLastAssistantMessage = useSessionConversationStore(
-    state => state.updateLastAssistantMessage
-  );
   const conversation = useMemo(
     () => (resolvedSessionId ? getConversation(resolvedSessionId) : null),
     [resolvedSessionId, getConversation]
@@ -420,117 +410,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [conversation?.messages, conversation?.sessionContext?.lastDialogContent]);
   const initialDialogContent = restoredDialogContent ?? null;
   const conversationHydrated = Boolean(conversation);
-
-  const lastPersistedAssistantRef = useRef<string | null>(null);
-
-  const upsertReasoningMessage = useCallback(
-    (text: string, source: 'tool' | 'reasoning') => {
-      if (!resolvedSessionId) return;
-      const trimmed = text.trim();
-      if (!trimmed) return;
-
-      const store = useSessionConversationStore.getState();
-      const existingConversation = store.getConversation(resolvedSessionId);
-      const lastMessage =
-        existingConversation?.messages?.[existingConversation.messages.length - 1];
-      const lastContent =
-        typeof lastMessage?.content === 'string' ? lastMessage.content.trim() : '';
-      const lastMetadata = lastMessage?.metadata as
-        | { fromVoiceReasoning?: boolean; fromVoiceToolReason?: boolean }
-        | undefined;
-      const isSameSource =
-        lastMessage?.role === 'assistant' &&
-        lastMessage.messageType === 'thought' &&
-        (source === 'reasoning'
-          ? lastMetadata?.fromVoiceReasoning === true
-          : lastMetadata?.fromVoiceToolReason === true);
-
-      if (isSameSource) {
-        if (lastContent === trimmed) {
-          return;
-        }
-        updateLastAssistantMessage(resolvedSessionId, trimmed);
-        return;
-      }
-
-      if (
-        lastMessage?.role === 'assistant' &&
-        lastMessage.messageType === 'thought' &&
-        lastContent === trimmed
-      ) {
-        return;
-      }
-
-      appendConversationMessage(resolvedSessionId, {
-        role: 'assistant',
-        content: trimmed,
-        timestamp: new Date(),
-        messageType: 'thought',
-        metadata: {
-          isReasoning: true,
-          ...(source === 'reasoning'
-            ? { fromVoiceReasoning: true }
-            : { fromVoiceToolReason: true }),
-        },
-      });
-    },
-    [appendConversationMessage, resolvedSessionId, updateLastAssistantMessage]
-  );
-
-  const upsertAssistantMessage = useCallback(
-    (text: string) => {
-      if (!resolvedSessionId) return;
-      const trimmed = text.trim();
-      if (!trimmed) return;
-      if (lastPersistedAssistantRef.current === trimmed) {
-        return;
-      }
-      lastPersistedAssistantRef.current = trimmed;
-
-      const store = useSessionConversationStore.getState();
-      const existingConversation = store.getConversation(resolvedSessionId);
-      const lastMessage =
-        existingConversation?.messages?.[existingConversation.messages.length - 1];
-      const lastContent =
-        typeof lastMessage?.content === 'string' ? lastMessage.content.trim() : '';
-      const lastIsThought =
-        lastMessage?.role === 'assistant' && lastMessage.messageType === 'thought';
-
-      if (lastIsThought) {
-        if (lastContent === trimmed) {
-          return;
-        }
-        appendConversationMessage(resolvedSessionId, {
-          role: 'assistant',
-          content: trimmed,
-          timestamp: new Date(),
-          metadata: {
-            fromVoiceAssistant: true,
-          },
-        });
-        return;
-      }
-
-      if (lastMessage?.role === 'assistant' && lastContent === trimmed) {
-        return;
-      }
-
-      if (!lastMessage || lastMessage.role !== 'assistant') {
-        appendConversationMessage(resolvedSessionId, {
-          role: 'assistant',
-          content: trimmed,
-          timestamp: new Date(),
-          metadata: {
-            fromVoiceAssistant: true,
-          },
-        });
-        return;
-      }
-
-      updateLastAssistantMessage(resolvedSessionId, trimmed);
-    },
-    [appendConversationMessage, resolvedSessionId, updateLastAssistantMessage]
-  );
 
   const playedSpeakAudioRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -699,26 +578,23 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, []);
   const lastFillerQueuedAtRef = useRef(0);
   const lastFillerKeyRef = useRef<string | null>(null);
-  // Current/last spoken text for dialog display - initialize from persisted content if available
-  const [dialogText, setDialogText] = useState<string | null>(initialDialogContent ?? null);
-  // Store last non-null message to show when dialogText is cleared
-  const lastMessageRef = useRef<string | null>(initialDialogContent ?? null);
-  // Timer for delayed dialogText clearing (handles TTS gaps between sentences)
-  const clearDialogTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Helper to update dialog text — cancels any pending delayed clear
-  // Note: Dialog content persistence has been removed as part of prop reduction
-  const updateDialogText = useCallback((text: string) => {
-    console.log('[VoiceChat] updateDialogText called:', text?.slice(0, 50));
-    if (clearDialogTimerRef.current) {
-      clearTimeout(clearDialogTimerRef.current);
-      clearDialogTimerRef.current = null;
-    }
-    setDialogText(text);
-    if (text) {
-      lastMessageRef.current = text;
-    }
-  }, []);
+  const setLastDialogContent = useSessionConversationStore(state => state.setLastDialogContent);
+  const updateDialogText = useCallback(
+    (text: string) => {
+      if (!resolvedSessionId) {
+        return;
+      }
+      const trimmed = text?.trim();
+      if (!trimmed) {
+        return;
+      }
+      setLastDialogContent(resolvedSessionId, trimmed, {
+        kind: 'spoken',
+        updatedAt: Date.now(),
+      });
+    },
+    [resolvedSessionId, setLastDialogContent]
+  );
 
   const avatarController = useAvatarController(resolvedSessionId ?? undefined);
   const {
@@ -727,50 +603,21 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     isSpeaking,
     sceneState,
     toolExecutionState,
-    currentToolReason,
-    isAnyToolActive,
-    lastToolActivity,
     setAnimation,
     setEmotion,
     restoreSceneState,
     onAnimationComplete: baseOnAnimationComplete,
   } = avatarController;
-  const avatarSpeakingText = avatarController.speakingText;
 
   useEffect(() => {
     if (!restoredDialogContent) {
       return;
     }
-    if (dialogText || voiceAssistantResponse) {
+    if (conversation?.sessionContext?.lastDialogContent) {
       return;
     }
     updateDialogText(restoredDialogContent);
-  }, [dialogText, voiceAssistantResponse, restoredDialogContent, updateDialogText]);
-
-  // Persist tool reasons and model reasoning to the conversation store for the reasoning dialog.
-  useEffect(() => {
-    if (!currentToolReason) return;
-    const hasRecentToolActivity = isAnyToolActive || Date.now() - lastToolActivity < 3000;
-    if (hasRecentToolActivity) {
-      upsertReasoningMessage(currentToolReason, 'tool');
-      return;
-    }
-    upsertReasoningMessage(currentToolReason, 'reasoning');
-  }, [currentToolReason, isAnyToolActive, lastToolActivity, upsertReasoningMessage]);
-
-  // Sync speaking text from controller to dialogText for immediate text display
-  // This allows backend to emit text via speak_text event before TTS completes
-  useEffect(() => {
-    if (avatarSpeakingText) {
-      // Cancel any pending delayed clear — new speech arrived
-      if (clearDialogTimerRef.current) {
-        clearTimeout(clearDialogTimerRef.current);
-        clearDialogTimerRef.current = null;
-      }
-      setDialogText(avatarSpeakingText);
-      lastMessageRef.current = avatarSpeakingText;
-    }
-  }, [avatarSpeakingText]);
+  }, [conversation?.sessionContext?.lastDialogContent, restoredDialogContent, updateDialogText]);
 
   // Wrap onAnimationComplete to pass through to base handler
   const wrappedOnAnimationComplete = useCallback(
@@ -970,49 +817,20 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     scheduleAnimationDeduped,
   ]);
 
-  // Clear isPlayingIntro and dialogText when TTS playback actually finishes.
-  // Uses a delayed clear (2s) to handle gaps between TTS sentences — isTTSPlaying
-  // can briefly go false between chunks, and an immediate clear would flash away
-  // the spoken text mid-sentence. The timer is cancelled if TTS resumes.
+  // Clear intro flag when TTS playback finishes.
   const wasTTSPlayingRef = useRef(false);
   useEffect(() => {
     if (effectiveIsTTSPlaying) {
       wasTTSPlayingRef.current = true;
-      // TTS resumed — cancel any pending clear
-      if (clearDialogTimerRef.current) {
-        clearTimeout(clearDialogTimerRef.current);
-        clearDialogTimerRef.current = null;
-      }
-    } else if (wasTTSPlayingRef.current) {
-      // TTS just stopped (may be a gap or truly finished)
-      console.log('[VoiceChat] TTS stopped, scheduling delayed clear', {
-        isPlayingIntro,
-        queueLength: speechQueue.length,
-      });
+      return;
+    }
+    if (wasTTSPlayingRef.current) {
       if (isPlayingIntro) {
         setIsPlayingIntro(false);
       }
       wasTTSPlayingRef.current = false;
-      // Delay clearing dialogText to handle gaps between TTS sentences.
-      // If TTS resumes within 2s the timer is cancelled above.
-      if (speechQueue.length === 0 && !clearDialogTimerRef.current) {
-        clearDialogTimerRef.current = setTimeout(() => {
-          clearDialogTimerRef.current = null;
-          console.log('[VoiceChat] Clearing dialogText (delayed, queue empty)');
-          setDialogText(null);
-        }, 2000);
-      }
     }
-  }, [effectiveIsTTSPlaying, isPlayingIntro, speechQueue.length]);
-
-  // Cleanup timer on unmount
-  useEffect(() => {
-    return () => {
-      if (clearDialogTimerRef.current) {
-        clearTimeout(clearDialogTimerRef.current);
-      }
-    };
-  }, []);
+  }, [effectiveIsTTSPlaying, isPlayingIntro]);
 
   // Restore persisted scene state when opening a saved session
   const hasRestoredSceneRef = useRef<string | null>(null);
@@ -1077,51 +895,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const approvalSecondaryLabel = isManualApproval
     ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
     : 'Reject';
-  const approvalRequestText = useMemo(
-    () => resolvePendingApprovalRequest(effectivePendingApproval),
-    [effectivePendingApproval]
-  );
-  const pendingToolReasonText = useMemo(() => {
-    if (!showApprovalActions) {
-      return null;
-    }
-    const pendingReason = resolvePendingToolReasonOnly(effectivePendingApproval);
-    if (pendingReason) {
-      return formatToolReasonText(pendingReason) ?? pendingReason;
-    }
-    if (approvalRequestText) {
-      return approvalRequestText;
-    }
-    return null;
-  }, [approvalRequestText, effectivePendingApproval, showApprovalActions]);
-  const fallbackToolReasonText = useMemo(() => {
-    const executions = conversation?.toolExecutions ?? [];
-    if (executions.length === 0) {
-      return null;
-    }
-    for (let index = executions.length - 1; index >= 0; index -= 1) {
-      const execution = executions[index];
-      if (!execution) continue;
-      const reason = resolveToolReason(execution);
-      if (!reason) continue;
-      const trimmed = reason.trim();
-      if (!trimmed) continue;
-      if (trimmed.toLowerCase() === 'wrapping up') continue;
-      const normalizedToolId = normalizeToolIdentifier(
-        execution.toolId || execution.toolName || ''
-      );
-      const action =
-        typeof (execution.arguments as Record<string, unknown> | undefined)?.action === 'string'
-          ? String((execution.arguments as Record<string, unknown>).action).toLowerCase()
-          : '';
-      if (normalizedToolId === 'p1_system' && action === 'respond_to_user') {
-        continue;
-      }
-      return formatToolReasonText(trimmed) ?? trimmed;
-    }
-    return null;
-  }, [conversation?.toolExecutions]);
-
   const handleApprovePendingToolClick = useCallback(() => {
     suppressFillerAfterApproval();
     onApprovePendingTool?.();
@@ -1137,110 +910,99 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Track previous approval status to detect transitions
   const prevApprovalStatusRef = useRef<string | null>(null);
 
-  // Clear dialogText and speech queue when approval completes (prevents flash of old content)
-  // lastMessageRef preserves the text for display when dialogText is null
+  // Clear speech queue when approval completes (prevents old TTS from replaying)
   useEffect(() => {
     const currentStatus = effectivePendingApproval?.status ?? null;
     const prevStatus = prevApprovalStatusRef.current;
 
-    // If status changed from 'pending' to something else (approved/rejected/null)
     if (prevStatus === 'pending' && currentStatus !== 'pending') {
-      if (clearDialogTimerRef.current) {
-        clearTimeout(clearDialogTimerRef.current);
-        clearDialogTimerRef.current = null;
-      }
-      setDialogText(null);
       setSpeechQueue([]);
-      prevApprovalStatusRef.current = currentStatus;
-      return;
     }
 
     prevApprovalStatusRef.current = currentStatus;
   }, [effectivePendingApproval?.status]);
 
-  // Dialog text + italic flag computed together as a single source of truth.
-  // Each text source is tagged as spoken (normal) or unspoken (italic).
-  // The backend tags each event with `spoken: boolean` via reasoningTextSpoken.
-  // During active tool execution, tool reasons take priority and render italic.
-  // After execution, spoken content wins so stale tool reasons don't re-italicize.
-  const storeReasoningText = storeState.reasoningText ?? null;
-  const reasoningTextSpoken = storeState.reasoningTextSpoken;
+  type DialogKind = 'assistant' | 'tool' | 'reasoning' | 'spoken' | 'system' | 'other';
+  const fallbackDialog: { text: string; kind: DialogKind } | null = useMemo(() => {
+    let latestText: string | null = null;
+    let latestKind: DialogKind | null = null;
+    let latestTimestamp = -1;
 
-  useEffect(() => {
-    if (voiceAssistantResponse) {
-      upsertAssistantMessage(voiceAssistantResponse);
+    const consider = (text: string, kind: DialogKind, timestamp: number) => {
+      const trimmed = text.trim();
+      if (!trimmed) {
+        return;
+      }
+      if (timestamp >= latestTimestamp) {
+        latestText = trimmed;
+        latestKind = kind;
+        latestTimestamp = timestamp;
+      }
+    };
+
+    const messages = conversation?.messages ?? [];
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (!message || message.role !== 'assistant' || message.hidden) {
+        continue;
+      }
+      const content = typeof message.content === 'string' ? message.content.trim() : '';
+      if (!content) {
+        continue;
+      }
+      const metadata = message.metadata as { isReasoning?: boolean } | undefined;
+      const kind =
+        message.messageType === 'thought' || metadata?.isReasoning ? 'reasoning' : 'assistant';
+      const timestamp = new Date(message.timestamp).getTime();
+      consider(content, kind, Number.isFinite(timestamp) ? timestamp : 0);
+      break;
     }
-  }, [upsertAssistantMessage, voiceAssistantResponse]);
 
-  // Persist reasoning text to the conversation store for the reasoning dialog.
-  useEffect(() => {
-    if (!storeReasoningText) return;
-    upsertReasoningMessage(storeReasoningText, 'reasoning');
-  }, [storeReasoningText, upsertReasoningMessage]);
+    const executions = conversation?.toolExecutions ?? [];
+    for (let i = executions.length - 1; i >= 0; i -= 1) {
+      const execution = executions[i];
+      if (!execution) {
+        continue;
+      }
+      const timestamp = new Date(execution.timestamp).getTime();
+      const resolvedTimestamp = Number.isFinite(timestamp) ? timestamp : 0;
+      const args = execution.arguments ?? {};
+      if (execution.toolName === 'p1_avatar' && args.action === 'speak') {
+        const text = typeof args.text === 'string' ? args.text.trim() : '';
+        consider(text, 'spoken', resolvedTimestamp);
+        break;
+      }
+      if (execution.toolName === 'p1_system' && args.action === 'respond_to_user') {
+        const text = typeof args.finalMessage === 'string' ? args.finalMessage.trim() : '';
+        consider(text, 'assistant', resolvedTimestamp);
+        break;
+      }
+      const reason = resolveToolReason(execution as ToolExecutionRecord);
+      if (reason) {
+        consider(reason, 'tool', resolvedTimestamp);
+        break;
+      }
+    }
 
-  const { rawDialogText, isItalicDialogText } = (() => {
-    // 1. Active speech — always normal
-    if (avatarSpeakingText) return { rawDialogText: avatarSpeakingText, isItalicDialogText: false };
-    // 2. Spoken content — beats approval prompts and thinking text.
-    //    dialogText = speech queue text (set during TTS, cleared 2s after TTS stops).
-    //    voiceAssistantResponse = last spoken text from backend (persists until user speaks).
-    //    These sit above approval text so the spoken message stays visible while TTS plays.
-    if (dialogText) return { rawDialogText: dialogText, isItalicDialogText: false };
-    if (voiceAssistantResponse)
-      return { rawDialogText: voiceAssistantResponse, isItalicDialogText: false };
-    // 3. Approval prompt — normal (active UI prompt, shown after spoken text clears)
-    if (pendingToolReasonText)
-      return { rawDialogText: pendingToolReasonText, isItalicDialogText: false };
-    // 4. Thinking text — italic (while tool is executing or recently completed)
-    // Use 3-second linger to allow tool reasons to show briefly after completion
-    const hasRecentToolActivity = isAnyToolActive || Date.now() - lastToolActivity < 3000;
-    if (currentToolReason && hasRecentToolActivity)
-      return { rawDialogText: currentToolReason, isItalicDialogText: true };
-    if (storeReasoningText)
-      return { rawDialogText: storeReasoningText, isItalicDialogText: !reasoningTextSpoken };
-    if (fallbackToolReasonText)
-      return { rawDialogText: fallbackToolReasonText, isItalicDialogText: true };
-    // 5. Last spoken message — normal
-    return { rawDialogText: lastMessageRef.current || '', isItalicDialogText: false };
-  })();
-  const displayDialogText = stripAllTTSFormatting(rawDialogText, userInfoForSubstitution);
+    if (!latestText || !latestKind) {
+      return null;
+    }
+    return { text: latestText, kind: latestKind };
+  }, [conversation?.messages, conversation?.toolExecutions]);
+
+  const resolvedDialogText =
+    conversation?.sessionContext?.lastDialogContent ?? fallbackDialog?.text ?? '';
+  const resolvedDialogKind =
+    conversation?.sessionContext?.lastDialogKind ?? fallbackDialog?.kind ?? null;
+  const isItalicDialogText = resolvedDialogKind !== 'spoken';
+  const displayDialogText = stripAllTTSFormatting(resolvedDialogText, userInfoForSubstitution);
   const [dialogHasOverflow, setDialogHasOverflow] = useState(false);
   const [dialogCanScrollUp, setDialogCanScrollUp] = useState(false);
   const [dialogCanScrollDown, setDialogCanScrollDown] = useState(false);
 
   const effectiveDialogText = displayDialogText || '';
 
-  useEffect(() => {
-    if (voiceAssistantResponse) {
-      return;
-    }
-    if (!dialogText || isItalicDialogText) {
-      return;
-    }
-    upsertAssistantMessage(dialogText);
-  }, [dialogText, isItalicDialogText, upsertAssistantMessage, voiceAssistantResponse]);
-
-  // Debug: trace dialog text state
-  useEffect(() => {
-    console.log('[VoiceChat] Dialog text state:', {
-      speakingText: avatarSpeakingText?.slice(0, 50),
-      dialogText: dialogText?.slice(0, 50),
-      voiceAssistantResponse: voiceAssistantResponse?.slice(0, 50),
-      storeReasoningText: storeReasoningText?.slice(0, 50),
-      rawDialogText: rawDialogText?.slice(0, 50),
-      effectiveDialogText: effectiveDialogText?.slice(0, 50),
-    });
-  }, [
-    avatarSpeakingText,
-    dialogText,
-    voiceAssistantResponse,
-    storeReasoningText,
-    rawDialogText,
-    effectiveDialogText,
-  ]);
-
-  const hasDialogText = effectiveDialogText.trim().length > 0;
-  const shouldRenderDialog = hasDialogText;
+  const shouldRenderDialog = true;
   // Always allow dialog click to open reasoning; handler is optional but usually provided
   const dialogIsInteractive = true;
 

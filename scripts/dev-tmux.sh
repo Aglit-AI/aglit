@@ -12,6 +12,14 @@ SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export TERM="${TERM:-xterm-256color}"
 
+# Run GCP setup/check before tmux so prompts stay in the main terminal
+if [[ "${AGLIT_SKIP_GCP_SETUP}" != "1" ]]; then
+  node "$PROJECT_ROOT/scripts/ensure-gcloud.js" || true
+fi
+if [[ "${AGLIT_SKIP_GCP_CHECK}" != "1" ]]; then
+  node "$PROJECT_ROOT/scripts/env-manager.js" check dev || true
+fi
+
 # Ensure stale dev ports are cleared before boot
 kill_listening_port() {
   local port="$1"

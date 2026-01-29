@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { P1AvatarInput, P1SystemInput, ToolExecutionRecord } from '@aglit-ai/types';
+import type { ToolExecutionRecord } from '@aglit-ai/types';
 import type {
   AvatarActionEvent,
   AvatarAnimation,
@@ -543,13 +543,16 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           // This ensures the chatbox shows what's actually spoken
           let reason: string | undefined;
           if (toolName === 'p1_system') {
-            const systemArgs = args as Partial<P1SystemInput>;
-            if (systemArgs.action === 'respond_to_user' && 'finalMessage' in systemArgs) {
+            const systemArgs = args as { action?: string; finalMessage?: unknown };
+            if (
+              systemArgs.action === 'respond_to_user' &&
+              typeof systemArgs.finalMessage === 'string'
+            ) {
               reason = systemArgs.finalMessage;
             }
           } else if (toolName === 'p1_avatar') {
-            const avatarArgs = args as Partial<P1AvatarInput>;
-            if (avatarArgs.action === 'speak' && avatarArgs.text) {
+            const avatarArgs = args as { action?: string; text?: unknown };
+            if (avatarArgs.action === 'speak' && typeof avatarArgs.text === 'string') {
               reason = avatarArgs.text;
             }
           }

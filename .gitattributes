@@ -3,3 +3,4 @@
 *.safetensors filter=lfs diff=lfs merge=lfs -text
 *.npz filter=lfs diff=lfs merge=lfs -text
 packages/desktop-app/resources/python-venvs/*.tar.gz filter=lfs diff=lfs merge=lfs -text
+packages/desktop-app/python-venvs/darwin/** filter=lfs diff=lfs merge=lfs -text

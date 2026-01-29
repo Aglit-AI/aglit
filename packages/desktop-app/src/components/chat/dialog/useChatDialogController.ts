@@ -55,11 +55,15 @@ import {
 } from '../../../stores/liveStreamStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import {
+  mergeSessionContext,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
+import { resolveToolReason } from '../utils/toolReason';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 
@@ -1777,6 +1781,80 @@ export function useChatDialogController({
     );
     setAwaitingUserMessage(prev => (prev === next ? prev : next));
   }, []);
+
+  const updateLocalSessionContext = useCallback(
+    (targetSessionId: string, patch: Partial<SessionConversation['sessionContext']>) => {
+      if (!targetSessionId) {
+        return;
+      }
+      if (typeof patch.awaitingUserMessage === 'boolean') {
+        awaitingUserMessageRef.current[targetSessionId] = patch.awaitingUserMessage;
+      }
+      if (typeof patch.hiddenUntilUserMessage === 'boolean') {
+        hiddenUntilUserMessageRef.current[targetSessionId] = patch.hiddenUntilUserMessage;
+      }
+      updateAwaitingUserMessageState(targetSessionId);
+      const store = useSessionConversationStore.getState();
+      const existing = store.getConversation(targetSessionId);
+      if (existing) {
+        const nextSessionContext = mergeSessionContext(existing.sessionContext, patch) ?? {
+          ...(existing.sessionContext ?? {}),
+          ...patch,
+        };
+        const updated = { ...existing, sessionContext: nextSessionContext };
+        store.updateConversation(targetSessionId, updated);
+        const contextSnapshot = sessionContextRef.current[targetSessionId];
+        if (contextSnapshot) {
+          sessionContextRef.current[targetSessionId] = {
+            ...contextSnapshot,
+            sessionContext: nextSessionContext,
+          };
+        }
+        if (currentSession?.id === targetSessionId) {
+          setCurrentSession(prev =>
+            prev ? { ...prev, sessionContext: nextSessionContext } : prev
+          );
+        }
+        return;
+      }
+
+      if (currentSession?.id === targetSessionId) {
+        const nextSessionContext = mergeSessionContext(currentSession.sessionContext, patch) ?? {
+          ...(currentSession.sessionContext ?? {}),
+          ...patch,
+        };
+        setCurrentSession(prev => (prev ? { ...prev, sessionContext: nextSessionContext } : prev));
+        const contextSnapshot = sessionContextRef.current[targetSessionId];
+        if (contextSnapshot) {
+          sessionContextRef.current[targetSessionId] = {
+            ...contextSnapshot,
+            sessionContext: nextSessionContext,
+          };
+        }
+      }
+    },
+    [currentSession, updateAwaitingUserMessageState]
+  );
+
+  const updateLastDialogContent = useCallback(
+    (
+      targetSessionId: string,
+      content: string | null | undefined,
+      kind: SessionConversation['sessionContext']['lastDialogKind'],
+      updatedAt?: number
+    ) => {
+      const trimmed = typeof content === 'string' ? content.trim() : '';
+      if (!trimmed || !targetSessionId) {
+        return;
+      }
+      updateLocalSessionContext(targetSessionId, {
+        lastDialogContent: trimmed,
+        lastDialogKind: kind,
+        lastDialogUpdatedAt: updatedAt ?? Date.now(),
+      });
+    },
+    [updateLocalSessionContext]
+  );
 
   useEffect(() => {
     const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
@@ -4386,6 +4464,42 @@ export function useChatDialogController({
               : resolvedToolName;
 
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
+        const toolArgs = (toolData.arguments as Record<string, any>) ?? {};
+        let dialogKind: SessionConversation['sessionContext']['lastDialogKind'] = 'tool';
+        let dialogText: string | null = null;
+        if (
+          resolvedToolName === 'p1_system' &&
+          toolArgs.action === 'respond_to_user' &&
+          typeof toolArgs.finalMessage === 'string'
+        ) {
+          dialogKind = 'assistant';
+          dialogText = toolArgs.finalMessage;
+        } else if (
+          resolvedToolName === 'p1_avatar' &&
+          toolArgs.action === 'speak' &&
+          typeof toolArgs.text === 'string'
+        ) {
+          dialogKind = 'spoken';
+          dialogText = toolArgs.text;
+        } else {
+          const reason = resolveToolReason({
+            toolName: resolvedToolName,
+            arguments: toolArgs,
+            metadata: toolData.metadata as Record<string, unknown>,
+            result: toolData.result as Record<string, unknown> | null,
+          } as ToolExecutionRecord);
+          dialogText =
+            reason ||
+            (typeof toolData.displayName === 'string' ? toolData.displayName : resolvedToolName);
+        }
+        if (dialogText) {
+          updateLastDialogContent(
+            trackedSessionId,
+            dialogText,
+            dialogKind,
+            eventTimestamp.getTime()
+          );
+        }
         updateToolExecutionRecord(trackedSessionId, executionId, previous => {
           const metadata =
             (toolData.metadata && typeof toolData.metadata === 'object'
@@ -4421,7 +4535,6 @@ export function useChatDialogController({
           const hasPendingApproval = pendingToolApproval?.status === 'pending';
           const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
           if (!hasPendingApproval && !isAgentModeEnabled) {
-            const toolArgs = (toolData.arguments as Record<string, any>) ?? {};
             const approvalRequest =
               typeof toolArgs.x_aglit_ai_approval_request === 'string' &&
               toolArgs.x_aglit_ai_approval_request.trim().length > 0
@@ -5041,6 +5154,16 @@ export function useChatDialogController({
           }),
         };
 
+        if (normalizedRole === 'assistant') {
+          const kind = message.isReasoning ? 'reasoning' : 'assistant';
+          updateLastDialogContent(
+            trackedSessionId,
+            normalizedContent,
+            kind,
+            newMessage.timestamp.getTime()
+          );
+        }
+
         // Check sessionEventsRef for duplicates (more reliable than React state)
         const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
         const newSignature = buildMessageSignature(newMessage);
@@ -5138,6 +5261,7 @@ export function useChatDialogController({
       hydrateSessionLiveStreams,
       agentId,
       updateToolExecutionRecord,
+      updateLastDialogContent,
       hydrateSession,
       resolvedAgent?.id,
       markSessionEnded,
@@ -5151,54 +5275,6 @@ export function useChatDialogController({
       sessionId,
       updateAwaitingUserMessageState,
     ]
-  );
-
-  const updateLocalSessionContext = useCallback(
-    (targetSessionId: string, patch: Partial<SessionConversation['sessionContext']>) => {
-      if (!targetSessionId) {
-        return;
-      }
-      if (typeof patch.awaitingUserMessage === 'boolean') {
-        awaitingUserMessageRef.current[targetSessionId] = patch.awaitingUserMessage;
-      }
-      if (typeof patch.hiddenUntilUserMessage === 'boolean') {
-        hiddenUntilUserMessageRef.current[targetSessionId] = patch.hiddenUntilUserMessage;
-      }
-      updateAwaitingUserMessageState(targetSessionId);
-      const store = useSessionConversationStore.getState();
-      const existing = store.getConversation(targetSessionId);
-      if (existing) {
-        const nextSessionContext = { ...(existing.sessionContext ?? {}), ...patch };
-        const updated = { ...existing, sessionContext: nextSessionContext };
-        store.updateConversation(targetSessionId, updated);
-        const contextSnapshot = sessionContextRef.current[targetSessionId];
-        if (contextSnapshot) {
-          sessionContextRef.current[targetSessionId] = {
-            ...contextSnapshot,
-            sessionContext: nextSessionContext,
-          };
-        }
-        if (currentSession?.id === targetSessionId) {
-          setCurrentSession(prev =>
-            prev ? { ...prev, sessionContext: nextSessionContext } : prev
-          );
-        }
-        return;
-      }
-
-      if (currentSession?.id === targetSessionId) {
-        const nextSessionContext = { ...(currentSession.sessionContext ?? {}), ...patch };
-        setCurrentSession(prev => (prev ? { ...prev, sessionContext: nextSessionContext } : prev));
-        const contextSnapshot = sessionContextRef.current[targetSessionId];
-        if (contextSnapshot) {
-          sessionContextRef.current[targetSessionId] = {
-            ...contextSnapshot,
-            sessionContext: nextSessionContext,
-          };
-        }
-      }
-    },
-    [currentSession, updateAwaitingUserMessageState]
   );
 
   const queueMessageToSession = useCallback(

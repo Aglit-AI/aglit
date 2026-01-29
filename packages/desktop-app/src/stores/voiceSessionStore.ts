@@ -110,7 +110,6 @@ export interface VoiceSessionState {
 
   // Transcription
   voiceTranscription: string | null;
-  voiceAssistantResponse: string | null;
   lastUserMessage: string | null;
   speakerSegments: SpeakerSegment[];
   voiceError: string | null;
@@ -133,9 +132,6 @@ export interface VoiceSessionState {
   agentId: string | null;
   isLoading: boolean;
   streamingOutput: string | null;
-  reasoningText: string | null;
-  /** Whether the current reasoning text is spoken aloud (false = thought/italic) */
-  reasoningTextSpoken: boolean;
 
   // UI configuration (set by parent, read by VoiceChatContainer)
   voiceServerLoopEnabled: boolean;
@@ -179,7 +175,6 @@ interface VoiceSessionActions {
 
   // Transcription
   setVoiceTranscription: (sessionId: string, text: string | null) => void;
-  setVoiceAssistantResponse: (sessionId: string, text: string | null) => void;
   setLastUserMessage: (sessionId: string, text: string | null) => void;
   setSpeakerSegments: (sessionId: string, segments: SpeakerSegment[]) => void;
   setVoiceError: (sessionId: string, error: string | null) => void;
@@ -201,7 +196,6 @@ interface VoiceSessionActions {
   setSessionMetadata: (sessionId: string, agentId: string | null, agentName: string | null) => void;
   setLoading: (sessionId: string, loading: boolean) => void;
   setStreamingOutput: (sessionId: string, output: string | null) => void;
-  setReasoningText: (sessionId: string, text: string | null, spoken?: boolean) => void;
 
   // UI configuration
   setUIConfig: (
@@ -244,7 +238,6 @@ const DEFAULT_SESSION_STATE: VoiceSessionState = {
   phonemeSchedule: null,
   audioStartTime: null,
   voiceTranscription: null,
-  voiceAssistantResponse: null,
   lastUserMessage: null,
   speakerSegments: [],
   voiceError: null,
@@ -261,8 +254,6 @@ const DEFAULT_SESSION_STATE: VoiceSessionState = {
   agentId: null,
   isLoading: false,
   streamingOutput: null,
-  reasoningText: null,
-  reasoningTextSpoken: false,
   voiceServerLoopEnabled: false,
   isCompact: false,
   greetingTrigger: 0,
@@ -465,18 +456,6 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
       }));
     },
 
-    setVoiceAssistantResponse: (sessionId, text) => {
-      set(store => ({
-        sessions: {
-          ...store.sessions,
-          [sessionId]: {
-            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
-            voiceAssistantResponse: text,
-          },
-        },
-      }));
-    },
-
     setLastUserMessage: (sessionId, text) => {
       set(store => ({
         sessions: {
@@ -665,19 +644,6 @@ export const useVoiceSessionStore = create<VoiceSessionStore>()(
           [sessionId]: {
             ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
             streamingOutput: output,
-          },
-        },
-      }));
-    },
-
-    setReasoningText: (sessionId, text, spoken) => {
-      set(store => ({
-        sessions: {
-          ...store.sessions,
-          [sessionId]: {
-            ...(store.sessions[sessionId] ?? DEFAULT_SESSION_STATE),
-            reasoningText: text,
-            reasoningTextSpoken: spoken ?? false,
           },
         },
       }));
