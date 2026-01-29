@@ -175,7 +175,11 @@ export interface IDesktopAutomation {
    * @param text - Text to type
    * @param options - Typing options (charDelayMs, pressEnter)
    */
-  typeToProcess?(pid: number, text: string): Promise<{ success: boolean; error?: string }>;
+  typeToProcess?(
+    pid: number,
+    text: string,
+    options?: { charDelayMs?: number; pressEnter?: boolean }
+  ): Promise<{ success: boolean; error?: string }>;
 
   /**
    * Optional: Click at coordinates in a background application by PID.

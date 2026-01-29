@@ -76,9 +76,6 @@ export class DesktopTypeTool extends BaseDesktopTool {
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      // Check macOS compatibility
-      this.checkMacOS();
-
       // Validate arguments
       this.validateArgs(args);
 
@@ -266,9 +263,8 @@ export class DesktopTypeTool extends BaseDesktopTool {
       // Annotate both app and desktop live streams with the type action
       if (context?.agentId && context?.sessionId && appId) {
         try {
-          const { deriveDesktopStreamId } = await import(
-            '../../../../provider/support/tool-event-service'
-          );
+          const { deriveDesktopStreamId } =
+            await import('../../../../provider/support/tool-event-service');
           const streamControllerService = container.resolve(LiveStreamControllerService);
 
           let annotatedWindow: any = null;

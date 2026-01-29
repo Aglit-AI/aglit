@@ -1,4 +1,5 @@
 import { execFile } from 'child_process';
+import path from 'path';
 import { promisify } from 'util';
 import { IDesktopAutomation } from '../IDesktopAutomation';
 import {
@@ -11,6 +12,8 @@ import {
   DesktopApplicationLaunchOptions,
   DesktopApplicationLaunchResult,
   RunningApplicationInfo,
+  AccessibilityTreeRequest,
+  AccessibilityTreeResponse,
 } from '../../types';
 import { enumerateWindows } from '../../../../../core/window';
 
@@ -41,6 +44,21 @@ namespace NativeAutomation {
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT {
+      public int X;
+      public int Y;
+    }
   }
 }
 '@
@@ -435,9 +453,11 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
 
   async getWindows(appIdentifier?: string): Promise<DesktopWindow[]> {
     try {
+      const normalizedName = appIdentifier ? path.basename(appIdentifier) : undefined;
+      const nameWithoutExt = normalizedName ? normalizedName.replace(/\.exe$/i, '') : undefined;
       const enumerated = await enumerateWindows({
         appId: appIdentifier,
-        appName: appIdentifier,
+        appName: nameWithoutExt || normalizedName || appIdentifier,
       });
       return enumerated.map((window, index) => {
         const numericIdMatch = window.id.match(/window:(\d+):/);
@@ -639,6 +659,356 @@ $Result | ConvertTo-Json -Compress
       return [];
     }
     return response.items ?? [];
+  }
+
+  async getAccessibilityTree(
+    request: AccessibilityTreeRequest
+  ): Promise<AccessibilityTreeResponse | null> {
+    if (process.platform !== 'win32') {
+      return null;
+    }
+
+    const appId = request.appId?.trim();
+    if (!appId) {
+      return {
+        success: false,
+        message: 'appId is required to inspect the accessibility tree.',
+      };
+    }
+
+    const handle = await this.resolveWindowHandle(
+      request.windowId,
+      request.appId ?? request.processName,
+      request.processName
+    );
+    if (handle === null) {
+      return {
+        success: false,
+        appId,
+        message: 'Unable to resolve window handle for accessibility inspection.',
+      };
+    }
+
+    const maxDepth = Math.max(1, Math.min(request.maxDepth ?? 3, 6));
+    const includeAttributes = request.includeAttributes !== false;
+    const script = String.raw`
+$Result = @{ success = $false; error = $null; tree = $null; windowId = $null }
+try {
+  $handle = [IntPtr]${handle};
+  if ($handle -eq [IntPtr]::Zero) { throw "Invalid window handle" }
+  $root = Get-AutomationElementFromHandle $handle
+  if (-not $root) { throw "Failed to resolve automation root" }
+
+  function Convert-Element {
+    param($element, [int]$depth, [int]$maxDepth, [bool]$includeAttributes)
+    if (-not $element) { return $null }
+    $name = ''
+    $automationId = ''
+    $controlType = ''
+    $helpText = ''
+    $enabled = $null
+    $bounding = $null
+    $value = $null
+    try { $name = $element.Current.Name } catch { }
+    try { $automationId = $element.Current.AutomationId } catch { }
+    try { $controlType = $element.Current.ControlType.ProgrammaticName } catch { }
+    try { $helpText = $element.Current.HelpText } catch { }
+    try { $enabled = $element.Current.IsEnabled } catch { }
+    try {
+      $rect = $element.Current.BoundingRectangle
+      $bounding = @{
+        x = [int]$rect.X
+        y = [int]$rect.Y
+        width = [int]$rect.Width
+        height = [int]$rect.Height
+      }
+    } catch { }
+    if ($includeAttributes) {
+      try {
+        $pattern = $element.GetCurrentPattern([System.Windows.Automation.ValuePatternIdentifiers]::Pattern)
+        if ($pattern) { $value = $pattern.Current.Value }
+      } catch { }
+    }
+
+    $node = [PSCustomObject]@{
+      role = if ($controlType) { $controlType } else { $null }
+      subrole = $null
+      title = if ($name) { $name } else { $null }
+      description = if ($includeAttributes -and $helpText) { $helpText } else { $null }
+      help = if ($includeAttributes -and $helpText) { $helpText } else { $null }
+      identifier = if ($includeAttributes -and $automationId) { $automationId } else { $null }
+      value = if ($includeAttributes -and $value) { $value } else { $null }
+      enabled = if ($enabled -ne $null) { [bool]$enabled } else { $null }
+      frame = $bounding
+      children = @()
+    }
+
+    if ($depth -lt $maxDepth) {
+      try {
+        $children = $element.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+        for ($i = 0; $i -lt $children.Count; $i++) {
+          $child = $children.Item($i)
+          $childNode = Convert-Element $child ($depth + 1) $maxDepth $includeAttributes
+          if ($childNode) { $node.children += $childNode }
+        }
+      } catch { }
+    }
+
+    return $node
+  }
+
+  $Result.tree = Convert-Element $root 0 ${maxDepth} ${includeAttributes}
+  $Result.windowId = [Int64]$handle
+  $Result.success = $true
+} catch {
+  $Result.error = $_.Exception.Message
+}
+$Result | ConvertTo-Json -Compress
+`;
+
+    const response = await this.runUiAutomationJson<AccessibilityTreeResponse>(script, 12000);
+    if (!response?.success) {
+      return {
+        success: false,
+        appId,
+        windowId: handle ?? undefined,
+        message: response?.error ?? 'Failed to inspect accessibility tree.',
+        error: response?.error,
+      };
+    }
+    return {
+      success: true,
+      appId,
+      windowId: response.windowId ?? handle ?? undefined,
+      tree: response.tree ?? null,
+    };
+  }
+
+  async typeToProcess(
+    pid: number,
+    text: string,
+    options?: { charDelayMs?: number; pressEnter?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    if (process.platform !== 'win32') {
+      return { success: false, error: 'Windows background input not available on this platform.' };
+    }
+
+    const sanitizedText = this.escapeForPowerShellLiteral(text ?? '');
+    const charDelay = Math.max(0, Math.min(options?.charDelayMs ?? 0, 200));
+    const pressEnter = options?.pressEnter ? '$true' : '$false';
+    const script = String.raw`
+$Result = @{ success = $false; error = $null }
+try {
+  $proc = Get-Process -Id ${pid} -ErrorAction Stop
+  $handle = $proc.MainWindowHandle
+  if ($handle -eq 0) { throw "No main window handle for PID ${pid}" }
+  $WM_CHAR = 0x0102
+  $WM_KEYDOWN = 0x0100
+  $WM_KEYUP = 0x0101
+  $VK_RETURN = 0x0D
+  $chars = [char[]]'${sanitizedText}'
+  foreach ($ch in $chars) {
+    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_CHAR, [IntPtr][int][char]$ch, [IntPtr]0) | Out-Null
+    if (${charDelay} -gt 0) { Start-Sleep -Milliseconds ${charDelay} }
+  }
+  if (${pressEnter}) {
+    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYDOWN, [IntPtr]$VK_RETURN, [IntPtr]0) | Out-Null
+    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_CHAR, [IntPtr]$VK_RETURN, [IntPtr]0) | Out-Null
+    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYUP, [IntPtr]$VK_RETURN, [IntPtr]0) | Out-Null
+  }
+  $Result.success = $true
+} catch {
+  $Result.error = $_.Exception.Message
+}
+$Result | ConvertTo-Json -Compress
+`;
+
+    const response = await this.runPowerShellJson<{ success: boolean; error?: string }>(
+      script,
+      8000
+    );
+    if (!response?.success) {
+      return { success: false, error: response?.error ?? 'Failed to type in background process.' };
+    }
+    return { success: true };
+  }
+
+  async clickInProcess(
+    pid: number,
+    x: number,
+    y: number,
+    clickType: ClickType = 'left'
+  ): Promise<{ success: boolean; error?: string }> {
+    if (process.platform !== 'win32') {
+      return { success: false, error: 'Windows background input not available on this platform.' };
+    }
+
+    const safeX = Math.round(x);
+    const safeY = Math.round(y);
+    const button = clickType === 'right' ? 'right' : 'left';
+    const isDouble = clickType === 'double';
+    const script = String.raw`
+$Result = @{ success = $false; error = $null }
+try {
+  $proc = Get-Process -Id ${pid} -ErrorAction Stop
+  $handle = $proc.MainWindowHandle
+  if ($handle -eq 0) { throw "No main window handle for PID ${pid}" }
+  $WM_MOUSEMOVE = 0x0200
+  $WM_LBUTTONDOWN = 0x0201
+  $WM_LBUTTONUP = 0x0202
+  $WM_RBUTTONDOWN = 0x0204
+  $WM_RBUTTONUP = 0x0205
+  $point = New-Object NativeAutomation.User32+POINT
+  $point.X = ${safeX}
+  $point.Y = ${safeY}
+  [NativeAutomation.User32]::ScreenToClient([IntPtr]$handle, [ref]$point) | Out-Null
+  $cx = [int]$point.X
+  $cy = [int]$point.Y
+  $lParam = ([int]$cy -shl 16) -bor ($cx -band 0xFFFF)
+  $downMsg = if ('${button}' -eq 'right') { $WM_RBUTTONDOWN } else { $WM_LBUTTONDOWN }
+  $upMsg = if ('${button}' -eq 'right') { $WM_RBUTTONUP } else { $WM_LBUTTONUP }
+  [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_MOUSEMOVE, [IntPtr]0, [IntPtr]$lParam) | Out-Null
+  [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $downMsg, [IntPtr]0, [IntPtr]$lParam) | Out-Null
+  [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $upMsg, [IntPtr]0, [IntPtr]$lParam) | Out-Null
+  if (${isDouble ? '$true' : '$false'}) {
+    Start-Sleep -Milliseconds 50
+    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $downMsg, [IntPtr]0, [IntPtr]$lParam) | Out-Null
+    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $upMsg, [IntPtr]0, [IntPtr]$lParam) | Out-Null
+  }
+  $Result.success = $true
+} catch {
+  $Result.error = $_.Exception.Message
+}
+$Result | ConvertTo-Json -Compress
+`;
+
+    const response = await this.runPowerShellJson<{ success: boolean; error?: string }>(
+      script,
+      8000
+    );
+    if (!response?.success) {
+      return { success: false, error: response?.error ?? 'Failed to click in process.' };
+    }
+    return { success: true };
+  }
+
+  async scrollInProcess(
+    pid: number,
+    amount: number,
+    direction: 'up' | 'down' | 'left' | 'right'
+  ): Promise<{ success: boolean; error?: string }> {
+    if (process.platform !== 'win32') {
+      return { success: false, error: 'Windows background input not available on this platform.' };
+    }
+
+    const safeAmount = Math.max(1, Math.min(Math.abs(Math.round(amount)), 100));
+    const vertical = direction === 'up' || direction === 'down';
+    const delta = (direction === 'up' || direction === 'left' ? 1 : -1) * safeAmount * 120;
+    const script = String.raw`
+$Result = @{ success = $false; error = $null }
+try {
+  $proc = Get-Process -Id ${pid} -ErrorAction Stop
+  $handle = $proc.MainWindowHandle
+  if ($handle -eq 0) { throw "No main window handle for PID ${pid}" }
+  $WM_MOUSEWHEEL = 0x020A
+  $WM_MOUSEHWHEEL = 0x020E
+  $point = New-Object NativeAutomation.User32+POINT
+  $point.X = 0
+  $point.Y = 0
+  $lParam = ([int]$point.Y -shl 16) -bor ($point.X -band 0xFFFF)
+  $wParam = ([int]${delta} -shl 16) -bor 0
+  $msg = if (${vertical ? '$true' : '$false'}) { $WM_MOUSEWHEEL } else { $WM_MOUSEHWHEEL }
+  [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $msg, [IntPtr]$wParam, [IntPtr]$lParam) | Out-Null
+  $Result.success = $true
+} catch {
+  $Result.error = $_.Exception.Message
+}
+$Result | ConvertTo-Json -Compress
+`;
+
+    const response = await this.runPowerShellJson<{ success: boolean; error?: string }>(
+      script,
+      8000
+    );
+    if (!response?.success) {
+      return { success: false, error: response?.error ?? 'Failed to scroll in process.' };
+    }
+    return { success: true };
+  }
+
+  async sendKeyToProcess(
+    pid: number,
+    keyCode: number,
+    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    if (process.platform !== 'win32') {
+      return { success: false, error: 'Windows background input not available on this platform.' };
+    }
+
+    const vk = Math.max(0, Math.min(Number(keyCode) || 0, 255));
+    const script = String.raw`
+$Result = @{ success = $false; error = $null }
+try {
+  $proc = Get-Process -Id ${pid} -ErrorAction Stop
+  $handle = $proc.MainWindowHandle
+  if ($handle -eq 0) { throw "No main window handle for PID ${pid}" }
+  $WM_KEYDOWN = 0x0100
+  $WM_KEYUP = 0x0101
+  $modifiers = @()
+  if (${modifiers?.shift ? '$true' : '$false'}) { $modifiers += 0x10 }
+  if (${modifiers?.control ? '$true' : '$false'}) { $modifiers += 0x11 }
+  if (${modifiers?.option ? '$true' : '$false'}) { $modifiers += 0x12 }
+  if (${modifiers?.command ? '$true' : '$false'}) { $modifiers += 0x5B }
+  foreach ($mod in $modifiers) {
+    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYDOWN, [IntPtr]$mod, [IntPtr]0) | Out-Null
+  }
+  [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYDOWN, [IntPtr]${vk}, [IntPtr]0) | Out-Null
+  [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYUP, [IntPtr]${vk}, [IntPtr]0) | Out-Null
+  foreach ($mod in ($modifiers | Sort-Object -Descending)) {
+    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYUP, [IntPtr]$mod, [IntPtr]0) | Out-Null
+  }
+  $Result.success = $true
+} catch {
+  $Result.error = $_.Exception.Message
+}
+$Result | ConvertTo-Json -Compress
+`;
+
+    const response = await this.runPowerShellJson<{ success: boolean; error?: string }>(
+      script,
+      8000
+    );
+    if (!response?.success) {
+      return { success: false, error: response?.error ?? 'Failed to send key to process.' };
+    }
+    return { success: true };
+  }
+
+  async getPidByBundleId(appId: string): Promise<number | null> {
+    if (process.platform !== 'win32') {
+      return null;
+    }
+
+    const identifier = (appId || '').trim();
+    if (!identifier) {
+      return null;
+    }
+
+    const sanitized = this.escapeForPowerShellLiteral(identifier);
+    const script = String.raw`
+$Result = @{ pid = $null }
+try {
+  $targetInfo = Get-DesktopAutomationTargetInfo '${sanitized}'
+  $matches = Find-DesktopAutomationProcesses $targetInfo
+  if ($matches -and $matches.Length -gt 0) {
+    $Result.pid = $matches[0].Id
+  }
+} catch { }
+$Result | ConvertTo-Json -Compress
+`;
+    const response = await this.runPowerShellJson<{ pid?: number | null }>(script, 5000);
+    const pid = response?.pid;
+    return typeof pid === 'number' && Number.isFinite(pid) ? pid : null;
   }
 
   async getDisplays(): Promise<DisplayInfo[]> {
@@ -909,7 +1279,7 @@ $result | ConvertTo-Json -Compress
   }
 
   getAutomationMethod(): string {
-    return this.robotAvailable ? 'robotjs' : 'unavailable';
+    return 'win32';
   }
 
   getAppIdentifierFromWindow(window: DesktopWindow): string {

@@ -137,6 +137,7 @@ type DesktopKey = 'escape';
 const DESKTOP_KEY_CODE_MAP: Record<DesktopKey, Partial<Record<AutomationMethod, number>>> = {
   escape: {
     applescript: 53,
+    win32: 0x1b,
   },
 };
 
@@ -2438,9 +2439,9 @@ export class DesktopService {
   }
 
   // =============================================================================
-  // Background Input Methods (macOS only)
-  // These methods use CGEventPostToPid to send input directly to a process
-  // without bringing it to the foreground, enabling non-disruptive automation.
+  // Background Input Methods
+  // These methods send input directly to a process without bringing it to the
+  // foreground, enabling non-disruptive automation where supported.
   // =============================================================================
 
   /**
@@ -2457,11 +2458,13 @@ export class DesktopService {
     text: string,
     options?: { charDelayMs?: number; pressEnter?: boolean }
   ): Promise<{ success: boolean; error?: string }> {
-    const macAutomation = this.getMacAutomation();
-    if (!macAutomation || typeof macAutomation.typeToProcess !== 'function') {
-      return { success: false, error: 'Background typing is only supported on macOS' };
+    if (!automationHasMethod(this.automation, 'typeToProcess')) {
+      return {
+        success: false,
+        error: 'Background typing is not supported on this platform',
+      };
     }
-    return await macAutomation.typeToProcess(pid, text, options);
+    return await this.automation.typeToProcess(pid, text, options);
   }
 
   /**
@@ -2480,11 +2483,13 @@ export class DesktopService {
     y: number,
     clickType?: 'left' | 'right' | 'double'
   ): Promise<{ success: boolean; error?: string }> {
-    const macAutomation = this.getMacAutomation();
-    if (!macAutomation || typeof macAutomation.clickInProcess !== 'function') {
-      return { success: false, error: 'Background clicking is only supported on macOS' };
+    if (!automationHasMethod(this.automation, 'clickInProcess')) {
+      return {
+        success: false,
+        error: 'Background clicking is not supported on this platform',
+      };
     }
-    return await macAutomation.clickInProcess(pid, x, y, clickType);
+    return await this.automation.clickInProcess(pid, x, y, clickType);
   }
 
   /**
@@ -2501,11 +2506,13 @@ export class DesktopService {
     amount: number,
     direction: 'up' | 'down' | 'left' | 'right'
   ): Promise<{ success: boolean; error?: string }> {
-    const macAutomation = this.getMacAutomation();
-    if (!macAutomation || typeof macAutomation.scrollInProcess !== 'function') {
-      return { success: false, error: 'Background scrolling is only supported on macOS' };
+    if (!automationHasMethod(this.automation, 'scrollInProcess')) {
+      return {
+        success: false,
+        error: 'Background scrolling is not supported on this platform',
+      };
     }
-    return await macAutomation.scrollInProcess(pid, amount, direction);
+    return await this.automation.scrollInProcess(pid, amount, direction);
   }
 
   /**
@@ -2522,11 +2529,13 @@ export class DesktopService {
     keyCode: number,
     modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
   ): Promise<{ success: boolean; error?: string }> {
-    const macAutomation = this.getMacAutomation();
-    if (!macAutomation || typeof macAutomation.sendKeyToProcess !== 'function') {
-      return { success: false, error: 'Background key sending is only supported on macOS' };
+    if (!automationHasMethod(this.automation, 'sendKeyToProcess')) {
+      return {
+        success: false,
+        error: 'Background key sending is not supported on this platform',
+      };
     }
-    return await macAutomation.sendKeyToProcess(pid, keyCode, modifiers);
+    return await this.automation.sendKeyToProcess(pid, keyCode, modifiers);
   }
 
   /**
@@ -2536,11 +2545,10 @@ export class DesktopService {
    * @returns Process ID if found, null otherwise
    */
   async getPidByBundleId(appId: string): Promise<number | null> {
-    const macAutomation = this.getMacAutomation();
-    if (!macAutomation || typeof macAutomation.getPidByBundleId !== 'function') {
+    if (!automationHasMethod(this.automation, 'getPidByBundleId')) {
       return null;
     }
-    return await macAutomation.getPidByBundleId(appId);
+    return await this.automation.getPidByBundleId(appId);
   }
 
   async openTerminalWindow(options: {

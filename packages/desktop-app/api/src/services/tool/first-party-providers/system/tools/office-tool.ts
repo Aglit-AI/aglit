@@ -6,6 +6,7 @@ import { PlotTool } from './plot-tool';
 import { SlidesTool } from './slides-tool';
 import { SpreadsheetsTool } from './spreadsheets-tool';
 import { TranscribeSpeechTool } from './transcribe-speech-tool';
+import { ACTION_OS_EXTENSION } from '../../../../../utils/tool-schema-os-filter';
 
 type OfficeTarget = 'slides' | 'spreadsheets' | 'plot' | 'app' | 'transcribe';
 type AppTarget =
@@ -17,6 +18,37 @@ type AppTarget =
   | 'photos'
   | 'call'
   | 'find_my_friends';
+
+const normalizeOs = (value: string): string => value.toLowerCase();
+const normalizeAction = (value: string): string => value.trim();
+const extractAppActionOsMap = (): Record<string, string[]> | null => {
+  const schema = getToolSchema('p1_office')?.inputSchema as any;
+  const variants = Array.isArray(schema?.oneOf) ? schema.oneOf : [];
+  for (const variant of variants) {
+    if (variant?.properties?.tool?.const === 'app') {
+      const actionSchema = variant?.properties?.action;
+      const actionMap = actionSchema?.[ACTION_OS_EXTENSION];
+      if (actionMap && typeof actionMap === 'object') {
+        return actionMap as Record<string, string[]>;
+      }
+    }
+  }
+  return null;
+};
+const APP_ACTION_OS_MAP = extractAppActionOsMap();
+
+const isActionSupportedForOs = (action: string, os: string): boolean => {
+  if (!APP_ACTION_OS_MAP) {
+    return true;
+  }
+  const normalizedAction = normalizeAction(action);
+  const allowed = APP_ACTION_OS_MAP[normalizedAction];
+  if (!Array.isArray(allowed)) {
+    return true;
+  }
+  const normalizedOs = normalizeOs(os);
+  return allowed.map(normalizeOs).includes(normalizedOs);
+};
 
 /**
  * Consolidated office tool for slides, spreadsheets, and plots.
@@ -88,6 +120,12 @@ export class OfficeTool extends BaseTool {
     const app = rest.app ?? nestedArgs.app;
     if (!app) {
       return this.createErrorResult('app is required for tool=app');
+    }
+    const normalizedAction = String(action);
+    if (!isActionSupportedForOs(normalizedAction, process.platform)) {
+      return this.createErrorResult(
+        `Action "${normalizedAction}" is not supported on ${process.platform}.`
+      );
     }
 
     const appTarget = String(app) as AppTarget;
