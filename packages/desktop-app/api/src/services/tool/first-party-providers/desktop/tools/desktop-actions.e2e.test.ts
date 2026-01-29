@@ -32,6 +32,42 @@ import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const IS_MACOS = process.platform === 'darwin';
+const SUPPORTS_ACCESSIBILITY = process.platform !== 'linux';
+const SUPPORTS_RECORDING = process.platform !== 'linux';
+const TEST_APP = (() => {
+  if (process.platform === 'darwin') {
+    return { appId: 'com.apple.finder', appName: 'Finder' };
+  }
+  if (process.platform === 'win32') {
+    return { appName: 'notepad.exe' };
+  }
+  return { appName: 'xterm' };
+})();
+
+const requireReady = (condition: unknown, message: string): void => {
+  if (!condition) {
+    throw new Error(message);
+  }
+};
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+const resolveScreenshotPath = (result: {
+  rawResult?: any;
+}): string | undefined => {
+  const metaPath = result.rawResult?._meta?.screenshotPath ?? result.rawResult?.screenshotPath;
+  if (typeof metaPath === 'string' && metaPath.length > 0) {
+    return metaPath;
+  }
+  const content = Array.isArray(result.rawResult?.content) ? result.rawResult?.content : [];
+  for (const chunk of content) {
+    const resourcePath = chunk?._meta?.screenshotPath ?? chunk?.screenshotPath;
+    if (typeof resourcePath === 'string' && resourcePath.length > 0) {
+      return resourcePath;
+    }
+  }
+  return undefined;
+};
 
 // Actions that auto-execute without approval
 const AUTO_EXECUTE_ACTIONS = [
@@ -79,14 +115,13 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
       serverAvailable = await harness.ensureServerAvailable();
     } catch (error: any) {
       serverAvailable = false;
-      console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
-      console.log(`   ${error?.message || error}`);
-      return;
+      throw new Error(
+        `Server not available - start with pnpm run dev. ${error?.message || error}`
+      );
     }
 
     if (!serverAvailable) {
-      console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
-      return;
+      throw new Error('Server not available - start with pnpm run dev.');
     }
 
     try {
@@ -106,7 +141,7 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
       testAgentId = agent.id;
       console.log(`   Created test agent: ${testAgentId}`);
     } catch (error: any) {
-      console.log(`⚠️ Failed to create test agent: ${error?.message ?? error}`);
+      throw new Error(`Failed to create test agent: ${error?.message ?? error}`);
     }
   }, 30000);
 
@@ -123,19 +158,13 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: list - should list open applications',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeTool('p1_desktop', { action: 'list' }, testAgentId);
 
-        if (!result.success) {
-          console.log(`⚠️ list failed: ${result.error || result.response}`);
-          return;
-        }
+        requireReady(result.success, `list failed: ${result.error || result.response}`);
         const apps = result.rawResult?._meta?.apps ?? result.rawResult?.apps;
-        if (!Array.isArray(apps)) {
-          console.log('⚠️ apps payload missing - skipping');
-          return;
-        }
         expect(Array.isArray(apps)).toBe(true);
         console.log(`   Found ${apps?.length ?? 0} open applications`);
       },
@@ -145,7 +174,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: get_displays - should get display information',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeTool(
           'p1_desktop',
@@ -153,20 +183,10 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
           testAgentId
         );
 
-        if (!result.success) {
-          console.log(`⚠️ get_displays failed: ${result.error || result.response}`);
-          return;
-        }
+        requireReady(result.success, `get_displays failed: ${result.error || result.response}`);
         const displays = result.rawResult?._meta?.displays ?? result.rawResult?.displays;
-        if (!Array.isArray(displays)) {
-          console.log('⚠️ displays payload missing - skipping');
-          return;
-        }
         expect(Array.isArray(displays)).toBe(true);
-        if (displays.length === 0) {
-          console.log('⚠️ No displays reported - skipping');
-          return;
-        }
+        expect(displays.length).toBeGreaterThan(0);
         console.log(`   Found ${displays?.length} display(s)`);
       },
       TEST_TIMEOUT_MS
@@ -175,7 +195,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: get_cursor_position - should get cursor position',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeTool(
           'p1_desktop',
@@ -183,16 +204,12 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
           testAgentId
         );
 
-        if (!result.success) {
-          console.log(`⚠️ get_cursor_position failed: ${result.error || result.response}`);
-          return;
-        }
+        requireReady(
+          result.success,
+          `get_cursor_position failed: ${result.error || result.response}`
+        );
         const x = result.rawResult?._meta?.x ?? result.rawResult?.x;
         const y = result.rawResult?._meta?.y ?? result.rawResult?.y;
-        if (typeof x !== 'number' || typeof y !== 'number') {
-          console.log('⚠️ Cursor position missing - skipping');
-          return;
-        }
         expect(typeof x).toBe('number');
         expect(typeof y).toBe('number');
         console.log(`   Cursor at (${x}, ${y})`);
@@ -200,10 +217,11 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
       TEST_TIMEOUT_MS
     );
 
-    it(
-      'action: screenshot - should take a screenshot',
-      async () => {
-        if (!serverAvailable || !testAgentId) return;
+      it(
+        'action: screenshot - should take a screenshot',
+        async () => {
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeTool(
           'p1_desktop',
@@ -211,16 +229,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
           testAgentId
         );
 
-        if (!result.success) {
-          console.log(`⚠️ screenshot failed: ${result.error || result.response}`);
-          return;
-        }
-        const screenshotPath =
-          result.rawResult?._meta?.screenshotPath ?? result.rawResult?.screenshotPath;
-        if (typeof screenshotPath !== 'string') {
-          console.log('⚠️ Screenshot path missing - skipping');
-          return;
-        }
+        requireReady(result.success, `screenshot failed: ${result.error || result.response}`);
+        const screenshotPath = resolveScreenshotPath(result);
         expect(typeof screenshotPath).toBe('string');
         console.log(`   Screenshot saved to ${screenshotPath}`);
       },
@@ -232,18 +242,22 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
   // Application Actions
   // =============================================================================
   describe('Application Actions', () => {
-    // Use Finder on macOS as a safe test app
-    const testAppId = IS_MACOS ? 'com.apple.finder' : undefined;
-    const testAppName = IS_MACOS ? 'Finder' : undefined;
+    const testAppId = TEST_APP.appId;
+    const testAppName = TEST_APP.appName;
+    const buildAppArgs = () =>
+      testAppId ? { appId: testAppId } : testAppName ? { appName: testAppName } : null;
 
     it(
       'action: open - should open an application',
       async () => {
-        if (!serverAvailable || !testAgentId || !testAppId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
+        const appArgs = buildAppArgs();
+        requireReady(appArgs, 'No test app configured for this platform');
 
         const result = await harness.executeTool(
           'p1_desktop',
-          { action: 'open', appId: testAppId },
+          { action: 'open', ...appArgs },
           testAgentId
         );
 
@@ -255,11 +269,14 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: focus - should focus an application window',
       async () => {
-        if (!serverAvailable || !testAgentId || !testAppId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
+        const appArgs = buildAppArgs();
+        requireReady(appArgs, 'No test app configured for this platform');
 
         const result = await harness.executeTool(
           'p1_desktop',
-          { action: 'focus', appId: testAppId },
+          { action: 'focus', ...appArgs },
           testAgentId
         );
 
@@ -271,11 +288,14 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: view - should view an application window',
       async () => {
-        if (!serverAvailable || !testAgentId || !testAppId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
+        const appArgs = buildAppArgs();
+        requireReady(appArgs, 'No test app configured for this platform');
 
         const result = await harness.executeTool(
           'p1_desktop',
-          { action: 'view', appId: testAppId, visionMode: 'skip' },
+          { action: 'view', ...appArgs, visionMode: 'skip' },
           testAgentId
         );
 
@@ -289,36 +309,43 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: get_menu - should get menu structure',
       async () => {
-        if (!serverAvailable || !testAgentId || !testAppId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
+        const appArgs = buildAppArgs();
+        requireReady(appArgs, 'No test app configured for this platform');
 
         const result = await harness.executeTool(
           'p1_desktop',
-          { action: 'get_menu', appId: testAppId, maxDepth: 2 },
+          { action: 'get_menu', ...appArgs, maxDepth: 2 },
           testAgentId
         );
 
-        // get_menu may fail if app doesn't have menus - that's acceptable
-        if (result.success) {
-          const menus = result.rawResult?._meta?.menus ?? result.rawResult?.menus;
-          expect(Array.isArray(menus) || menus === undefined).toBe(true);
-        }
+        expect(result.success).toBe(true);
+        const menus = result.rawResult?._meta?.menus ?? result.rawResult?.menus;
+        expect(Array.isArray(menus) || menus === undefined).toBe(true);
       },
       TEST_TIMEOUT_MS
     );
 
-    it(
-      'action: accessibility - should get accessibility tree',
-      async () => {
-        if (!serverAvailable || !testAgentId || !testAppId) return;
+      it(
+        'action: accessibility - should get accessibility tree',
+        async () => {
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
+        const appArgs = buildAppArgs();
+        requireReady(appArgs, 'No test app configured for this platform');
 
         const result = await harness.executeTool(
           'p1_desktop',
-          { action: 'accessibility', appId: testAppId },
+          { action: 'accessibility', ...appArgs },
           testAgentId
         );
 
-        // accessibility may fail if permissions not granted - acceptable
-        expect(result !== undefined).toBe(true);
+        if (!SUPPORTS_ACCESSIBILITY) {
+          expect(result.success).toBe(false);
+          return;
+        }
+        expect(result.success).toBe(true);
       },
       TEST_TIMEOUT_MS
     );
@@ -331,7 +358,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: move_cursor - should move cursor to coordinates',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeTool(
           'p1_desktop',
@@ -347,7 +375,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: click - should perform a click',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         // Click at a safe location (top-left corner)
         const result = await harness.executeTool(
@@ -364,7 +393,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: scroll - should perform a scroll',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeTool(
           'p1_desktop',
@@ -380,7 +410,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: type - should type text (requires focused window)',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         // This test is tricky because it needs a focused text field
         // We'll just verify the action completes without crashing
@@ -390,8 +421,7 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
           testAgentId
         );
 
-        // May fail if no text field is focused - acceptable
-        expect(result !== undefined).toBe(true);
+        expect(result.success).toBe(true);
       },
       TEST_TIMEOUT_MS
     );
@@ -400,13 +430,14 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
   // =============================================================================
   // Recording Actions
   // =============================================================================
-  describe('Recording Actions', () => {
-    let recordingId: string | undefined;
+    describe('Recording Actions', () => {
+      let recordingId: string | undefined;
 
     it(
       'action: start_recording - should start screen recording',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeTool(
           'p1_desktop',
@@ -414,10 +445,13 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
           testAgentId
         );
 
-        // Recording may fail if permissions not granted - acceptable
-        if (result.success) {
-          recordingId = result.rawResult?._meta?.recordingId ?? result.rawResult?.recordingId;
+        if (!SUPPORTS_RECORDING) {
+          expect(result.success).toBe(false);
+          return;
         }
+        expect(result.success).toBe(true);
+        recordingId = result.rawResult?._meta?.recordingId ?? result.rawResult?.recordingId;
+        expect(recordingId).toBeTruthy();
       },
       TEST_TIMEOUT_MS
     );
@@ -425,7 +459,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'action: stop_recording - should stop screen recording',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeTool(
           'p1_desktop',
@@ -433,8 +468,11 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
           testAgentId
         );
 
-        // May fail if no recording was started - acceptable
-        expect(result !== undefined).toBe(true);
+        if (!SUPPORTS_RECORDING) {
+          expect(result.success).toBe(false);
+          return;
+        }
+        expect(result.success).toBe(true);
       },
       TEST_TIMEOUT_MS
     );
@@ -444,27 +482,45 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
   // Window Management Actions
   // =============================================================================
   describe('Window Management Actions', () => {
-    const testAppId = IS_MACOS ? 'com.apple.finder' : undefined;
+    const testAppId = TEST_APP.appId;
+    const testAppName = TEST_APP.appName;
+    const buildAppArgs = () =>
+      testAppId ? { appId: testAppId } : testAppName ? { appName: testAppName } : null;
 
     it(
       'action: update_bounds - should update window bounds',
       async () => {
-        if (!serverAvailable || !testAgentId || !testAppId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
+        const appArgs = buildAppArgs();
+        requireReady(appArgs, 'No test app configured for this platform');
+
+        await harness.executeTool(
+          'p1_desktop',
+          { action: 'open', ...appArgs },
+          testAgentId
+        );
+        await sleep(2000);
+        await harness.executeTool(
+          'p1_desktop',
+          { action: 'focus', ...appArgs },
+          testAgentId
+        );
 
         // First get a window ID
         const listResult = await harness.executeTool(
           'p1_desktop',
-          { action: 'view', appId: testAppId },
+          { action: 'view', ...appArgs },
           testAgentId
         );
 
-        if (!listResult.success) return;
+        requireReady(listResult.success, `view failed: ${listResult.error || listResult.response}`);
 
         const windows = listResult.rawResult?._meta?.windows ?? listResult.rawResult?.windows;
-        if (!windows || windows.length === 0) return;
+        requireReady(windows && windows.length > 0, 'No windows returned from view');
 
         const windowId = windows[0].windowId;
-        if (!windowId) return;
+        requireReady(windowId, 'Missing windowId for update_bounds');
 
         const result = await harness.executeTool(
           'p1_desktop',
@@ -480,8 +536,7 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
           testAgentId
         );
 
-        // May fail depending on window state - acceptable
-        expect(result !== undefined).toBe(true);
+        expect(result.success).toBe(true);
       },
       TEST_TIMEOUT_MS
     );
@@ -494,7 +549,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'should handle missing action parameter',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeToolUntyped('p1_desktop', {}, testAgentId);
 
@@ -511,7 +567,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'should handle invalid action',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeToolUntyped(
           'p1_desktop',
@@ -520,10 +577,7 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
         );
 
         const responseText = (result.response || result.error || '').toLowerCase();
-        if (!responseText) {
-          console.log('   ⚠️ Missing error text, skipping');
-          return;
-        }
+        expect(responseText.length > 0).toBe(true);
         expect(
           responseText.includes('invalid') ||
             responseText.includes('appid is required') ||
@@ -536,7 +590,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
     it(
       'should handle non-existent application',
       async () => {
-        if (!serverAvailable || !testAgentId) return;
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
 
         const result = await harness.executeTool(
           'p1_desktop',
@@ -544,8 +599,7 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
           testAgentId
         );
 
-        // Should fail gracefully
-        expect(result !== undefined).toBe(true);
+        expect(result.success).toBe(false);
       },
       TEST_TIMEOUT_MS
     );

@@ -122,6 +122,7 @@
     "adm-zip": "^0.5.16",
     "better-sqlite3": "^12.4.1",
     "cloudflared": "^0.7.1",
+    "classic-level": "^1.4.1",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "detect-libc": "^2.1.2",

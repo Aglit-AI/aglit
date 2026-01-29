@@ -3,6 +3,11 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import { BaseTool } from '../../../base-tool';
 import { ToolExecutionContext } from '../../../../tool-provider-types';
+import {
+  hasNewOutlookIndexedDb,
+  listNewOutlookMessages,
+  readNewOutlookMessage,
+} from './new-outlook-indexeddb';
 import { runOutlookScript } from './outlook-utils';
 
 const execAsync = promisify(exec);
@@ -110,6 +115,10 @@ export class WindowsMailTool extends BaseTool {
 
     const result = await runOutlookScript<Array<Record<string, any>>>(script, args);
     if (!result.success) {
+      const fallback = await this.tryNewOutlookList(args, result.error);
+      if (fallback) {
+        return fallback;
+      }
       return this.createErrorResult(result.error || 'Failed to list messages.');
     }
 
@@ -123,7 +132,10 @@ export class WindowsMailTool extends BaseTool {
                 `${index + 1}. ${msg.subject || '(No subject)'} — ${msg.sender || 'Unknown'}`
             )
             .join('\n')}`;
-    return this.createSuccessResult({ messages, success: true, operation: 'list' }, message);
+    return this.createSuccessResult(
+      { messages, success: true, operation: 'list', source: 'classic_outlook' },
+      message
+    );
   }
 
   private async readMessage(args: Record<string, any>): Promise<CallToolResult> {
@@ -157,6 +169,10 @@ export class WindowsMailTool extends BaseTool {
 
     const result = await runOutlookScript<Record<string, any> | null>(script, args);
     if (!result.success) {
+      const fallback = await this.tryNewOutlookRead(messageId, result.error);
+      if (fallback) {
+        return fallback;
+      }
       return this.createErrorResult(result.error || 'Failed to read message.');
     }
 
@@ -168,10 +184,78 @@ export class WindowsMailTool extends BaseTool {
     }
 
     return this.createSuccessResult(
-      { message: result.data, success: true, operation: 'read' },
+      { message: result.data, success: true, operation: 'read', source: 'classic_outlook' },
       `📧 ${result.data.subject || '(No subject)'}\nFrom: ${result.data.sender || 'Unknown'}\n\n${
         result.data.body || ''
       }`.trim()
+    );
+  }
+
+
+  private async tryNewOutlookList(
+    args: Record<string, any>,
+    errorMessage?: string
+  ): Promise<CallToolResult | null> {
+    if (!this.shouldFallbackToNewOutlook(errorMessage)) {
+      return null;
+    }
+    const available = await hasNewOutlookIndexedDb();
+    if (!available) {
+      return null;
+    }
+    const limit = typeof args?.limit === 'number' ? Math.max(1, args.limit) : 10;
+    const messages = await listNewOutlookMessages(limit);
+    const summary = messages
+      .map(
+        (msg, index) => `${index + 1}. ${msg.subject || '(No subject)'} - ${msg.sender || 'Unknown'}`
+      )
+      .join('
+');
+    const message =
+      messages.length === 0
+        ? 'No messages found.'
+        : `Inbox messages (${messages.length}):\n${summary}`;
+    return this.createSuccessResult(
+      { messages, success: true, operation: 'list', source: 'new_outlook' },
+      message
+    );
+  }
+
+  private async tryNewOutlookRead(
+    messageId: string,
+    errorMessage?: string
+  ): Promise<CallToolResult | null> {
+    if (!this.shouldFallbackToNewOutlook(errorMessage)) {
+      return null;
+    }
+    const available = await hasNewOutlookIndexedDb();
+    if (!available) {
+      return null;
+    }
+    const message = await readNewOutlookMessage(messageId);
+    if (!message) {
+      return this.createSuccessResult(
+        { message: null, success: true, operation: 'read', source: 'new_outlook' },
+        `Message not found for id ${messageId}.`
+      );
+    }
+    const body = message.body || '';
+    const detail = `${message.subject || '(No subject)'}\nFrom: ${message.sender || 'Unknown'}\n\n${body}`.trim();
+    return this.createSuccessResult(
+      { message, success: true, operation: 'read', source: 'new_outlook' },
+      detail
+    );
+  }
+
+  private shouldFallbackToNewOutlook(errorMessage?: string): boolean {
+    if (!errorMessage) {
+      return false;
+    }
+    const normalized = errorMessage.toLowerCase();
+    return (
+      normalized.includes('class not registered') ||
+      normalized.includes('80040154') ||
+      normalized.includes('outlook.application')
     );
   }
 

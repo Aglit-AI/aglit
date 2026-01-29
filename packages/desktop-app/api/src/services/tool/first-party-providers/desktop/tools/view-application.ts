@@ -189,7 +189,7 @@ export class DesktopViewTool extends BaseDesktopTool {
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     const totalStart = performance.now();
-    this.checkMacOS();
+    this.desktopService.checkPlatformSupported();
     this.validateArgs(args);
     // Default to skipFocus=true to avoid bringing the app to front when viewing
     const skipFocus = (args as { skipFocus?: boolean })?.skipFocus !== false;
@@ -229,7 +229,10 @@ export class DesktopViewTool extends BaseDesktopTool {
       const format: 'webp' | 'png' | 'jpg' = args.format || 'webp';
       const visionMode = this.resolveVisionMode(args);
       const downscaleWidth = this.resolveDownscaleWidth(args);
-      const includeScriptingInfo = this.resolveIncludeFlag(args.includeScriptingInfo, args.fast);
+      const includeScriptingInfo =
+        process.platform === 'darwin'
+          ? this.resolveIncludeFlag(args.includeScriptingInfo, args.fast)
+          : false;
       const includeMemories = this.resolveIncludeFlag(args.includeMemories, args.fast);
       const includeAppIcon = this.resolveIncludeFlag(args.includeAppIcon, args.fast);
       const targetWindowIdStr: string | undefined = args.windowId;

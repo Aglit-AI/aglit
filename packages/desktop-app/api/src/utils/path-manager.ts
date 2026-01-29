@@ -162,6 +162,10 @@ type ProviderCliConfig = {
 
 export class PathManager {
   private static legacyVenvPathLogged = false;
+  private static allowLegacyVenvs(): boolean {
+    const flag = process.env.AGLIT_ALLOW_LEGACY_VENVS;
+    return flag === '1' || flag === 'true';
+  }
 
   // ───────────────────────────────────────────────────────────────
   // Workspace / app install roots
@@ -308,7 +312,7 @@ export class PathManager {
     }
 
     const legacyPath = path.join(basePath, 'python-venvs');
-    if (this.isLegacyVenvPathUsable(legacyPath)) {
+    if (this.allowLegacyVenvs() && this.isLegacyVenvPathUsable(legacyPath)) {
       if (!this.legacyVenvPathLogged && process.env.AGLIT_SUPPRESS_STDIO_LOGS !== '1') {
         console.warn(
           `⚠️ [PathManager] Using legacy venv path at ${legacyPath}. ` +

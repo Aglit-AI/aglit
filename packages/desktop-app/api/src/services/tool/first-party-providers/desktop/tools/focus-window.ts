@@ -65,7 +65,7 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      this.checkMacOS();
+      this.desktopService.checkPlatformSupported();
       this.validateArgs(args);
 
       const normalizedWindowId = this.normalizeWindowId(args.windowId);
@@ -92,6 +92,17 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
           windowTitle,
           windowId: normalizedWindowId,
         });
+      }
+      if (appId) {
+        const targetAppId = (targetWindow.appId || '').toLowerCase();
+        if (!targetAppId.includes(appId.toLowerCase())) {
+          return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
+            appId,
+            appName,
+            windowTitle,
+            windowId: normalizedWindowId,
+          });
+        }
       }
 
       const focusSucceeded = await this.desktopService.focusWindow(
@@ -158,12 +169,19 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       return null;
     }
 
-    const filteredByAppName = this.filterByAppName(windows, filters.appName);
+    const filteredByAppId = this.filterByAppId(windows, filters.appId);
+    if (filters.appId && filteredByAppId.length === 0) {
+      throw new Error(`No windows found for application "${filters.appId}".`);
+    }
+
+    const baseWindows = filteredByAppId.length > 0 ? filteredByAppId : windows;
+
+    const filteredByAppName = this.filterByAppName(baseWindows, filters.appName);
     if (filters.appName && filteredByAppName.length === 0) {
       throw new Error(`No windows found for application "${filters.appName}".`);
     }
 
-    const resolvedWindows = filteredByAppName.length > 0 ? filteredByAppName : windows;
+    const resolvedWindows = filteredByAppName.length > 0 ? filteredByAppName : baseWindows;
 
     if (filters.windowId !== undefined) {
       const byId = resolvedWindows.find(window => window.id === filters.windowId);
@@ -207,6 +225,17 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       const owner = window.ownerName?.toLowerCase() ?? '';
       const bundle = window.appId?.toLowerCase() ?? '';
       return owner.includes(normalizedTarget) || bundle.includes(normalizedTarget);
+    });
+  }
+
+  private filterByAppId(windows: DesktopWindow[], appId?: string): DesktopWindow[] {
+    if (!appId) {
+      return windows;
+    }
+    const normalizedTarget = appId.trim().toLowerCase();
+    return windows.filter(window => {
+      const bundle = window.appId?.toLowerCase() ?? '';
+      return bundle === normalizedTarget || bundle.includes(normalizedTarget);
     });
   }
 

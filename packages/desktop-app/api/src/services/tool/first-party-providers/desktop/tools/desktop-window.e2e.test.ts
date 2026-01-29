@@ -3,7 +3,7 @@
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
- *   - macOS environment
+ *   - Desktop automation available on the host OS
  *
  * Run with:
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/desktop-window.e2e.test.ts --runInBand
@@ -14,7 +14,15 @@ import { TestHarness } from '@aglit-ai/testing';
 const TEST_TIMEOUT_MS = 60000;
 const TOOL_TIMEOUT_MS = 20000;
 const TEST_AGENT_ID = 'test-desktop-window';
-const TEXTEDIT_APP_ID = 'com.apple.TextEdit';
+const TEST_APP = (() => {
+  if (process.platform === 'darwin') {
+    return { appId: 'com.apple.TextEdit', appName: 'TextEdit' };
+  }
+  if (process.platform === 'win32') {
+    return { appName: 'notepad.exe' };
+  }
+  return { appName: 'xterm' };
+})();
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -28,15 +36,16 @@ describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
     args: { action: string; [key: string]: any }
   ) => {
     if (!agentId) {
-      return null;
+      throw new Error('Test agent unavailable');
     }
     const result = await harness.executeTool('p1_desktop', args, agentId, {
       sessionId,
       timeout: TOOL_TIMEOUT_MS,
     });
     if (!result.success) {
-      console.log(`   ⚠️ Desktop tool failed (${args.action}): ${result.error || result.response}`);
-      return null;
+      throw new Error(
+        `Desktop tool failed (${args.action}): ${result.error || result.response}`
+      );
     }
     return result;
   };
@@ -46,8 +55,7 @@ describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
     harness = new TestHarness();
     serverAvailable = await harness.ensureServerAvailable();
     if (!serverAvailable) {
-      console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
-      return;
+      throw new Error('Server not available - start with pnpm run dev.');
     }
 
     try {
@@ -61,7 +69,7 @@ describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
       });
       agentId = agent.id;
     } catch (error: any) {
-      console.log(`⚠️ Failed to create test agent: ${error?.message ?? error}`);
+      throw new Error(`Failed to create test agent: ${error?.message ?? error}`);
     }
   }, 60000);
 
@@ -72,52 +80,46 @@ describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
   });
 
   it(
-    'lists windows for TextEdit and returns displays',
+    'lists windows for a test app and returns displays',
     async () => {
-      if (!serverAvailable || !agentId) return;
+      if (!serverAvailable || !agentId) {
+        throw new Error('Server or test agent unavailable');
+      }
 
       const sessionId = `desktop-window-${Date.now().toString(36)}`;
 
+      const appArgs = TEST_APP.appId ? { appId: TEST_APP.appId } : { appName: TEST_APP.appName };
       const openResult = await executeDesktopTool(sessionId, {
         action: 'open',
-        appId: TEXTEDIT_APP_ID,
+        ...appArgs,
       });
-      if (!openResult) {
-        console.log('   ⚠️ Failed to open TextEdit, skipping');
-        return;
-      }
 
       await sleep(1500);
 
+      const resolvedAppId =
+        openResult.rawResult?._meta?.appId ?? TEST_APP.appId ?? TEST_APP.appName;
+      if (!resolvedAppId) {
+        throw new Error('Missing resolved appId after open');
+      }
       const listResult = await executeDesktopTool(sessionId, {
         action: 'list',
-        appId: TEXTEDIT_APP_ID,
+        appId: resolvedAppId,
       });
-      if (!listResult) {
-        console.log('   ⚠️ Failed to list windows, skipping');
-        return;
-      }
       const windows = listResult.rawResult?._meta?.result?.windows ?? [];
       expect(Array.isArray(windows)).toBe(true);
-      if (windows.length === 0) {
-        console.log('   ⚠️ No windows found, skipping display checks');
-        return;
-      }
+      expect(windows.length).toBeGreaterThan(0);
 
       const displaysResult = await executeDesktopTool(sessionId, {
         action: 'get_displays',
         appId: 'desktop',
       });
-      if (!displaysResult) {
-        console.log('   ⚠️ Failed to get displays, skipping');
-        return;
-      }
       const displays = displaysResult.rawResult?._meta?.result?.displays ?? [];
       expect(Array.isArray(displays)).toBe(true);
+      expect(displays.length).toBeGreaterThan(0);
 
       await executeDesktopTool(sessionId, {
         action: 'close',
-        appId: TEXTEDIT_APP_ID,
+        appId: resolvedAppId,
       });
     },
     TEST_TIMEOUT_MS

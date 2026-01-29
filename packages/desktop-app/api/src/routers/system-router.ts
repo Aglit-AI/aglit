@@ -74,6 +74,7 @@ let lastOAuthResolutionLoggedAt = 0;
 const CHROME_EXTENSION_NAME = 'Aglit AI';
 const CHROME_EXTENSION_FOLDER_NAME = 'chrome-extension';
 const CHROME_APP_PATH = '/Applications/Google Chrome.app';
+const NATIVE_HOST_NAME = 'com.aglit.ai.chrome_bridge';
 const CHROME_EXTENSION_TARGET_PATH = path.join(
   PathManager.getUserDataPath(),
   CHROME_EXTENSION_FOLDER_NAME
@@ -169,14 +170,35 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
   }
 };
 
-const getChromePreferencesPaths = (): string[] => {
-  const basePath = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
-  return [
-    path.join(basePath, 'Default', 'Preferences'),
-    path.join(basePath, 'Profile 1', 'Preferences'),
-    path.join(basePath, 'Profile 2', 'Preferences'),
-    path.join(basePath, 'Profile 3', 'Preferences'),
-  ];
+const getChromePreferencesPaths = (): Array<{ profile: string; path: string }> => {
+  const profiles = ['Default', 'Profile 1', 'Profile 2', 'Profile 3', 'Profile 4', 'Profile 5'];
+
+  if (process.platform === 'darwin') {
+    const basePath = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
+    return profiles.flatMap(profile => [
+      { profile, path: path.join(basePath, profile, 'Preferences') },
+      { profile, path: path.join(basePath, profile, 'Secure Preferences') },
+    ]);
+  }
+
+  if (process.platform === 'win32') {
+    const basePath = path.join(
+      process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+      'Google',
+      'Chrome',
+      'User Data'
+    );
+    return profiles.flatMap(profile => [
+      { profile, path: path.join(basePath, profile, 'Preferences') },
+      { profile, path: path.join(basePath, profile, 'Secure Preferences') },
+    ]);
+  }
+
+  const basePath = path.join(os.homedir(), '.config', 'google-chrome');
+  return profiles.flatMap(profile => [
+    { profile, path: path.join(basePath, profile, 'Preferences') },
+    { profile, path: path.join(basePath, profile, 'Secure Preferences') },
+  ]);
 };
 
 const findExtensionInPreferences = (
@@ -211,6 +233,35 @@ const findExtensionInPreferences = (
     };
   }
 
+  return null;
+};
+
+const findExtensionInChromeProfiles = (): {
+  id: string;
+  enabled: boolean;
+  path?: string;
+  profile?: string;
+  source?: string;
+} | null => {
+  for (const entry of getChromePreferencesPaths()) {
+    try {
+      if (!fs.existsSync(entry.path)) {
+        continue;
+      }
+      const raw = fs.readFileSync(entry.path, 'utf8');
+      const preferences = JSON.parse(raw) as Record<string, any>;
+      const match = findExtensionInPreferences(preferences);
+      if (match) {
+        return {
+          ...match,
+          profile: entry.profile,
+          source: entry.path,
+        };
+      }
+    } catch {
+      // Ignore parse errors for locked/partial preference files.
+    }
+  }
   return null;
 };
 
@@ -3398,21 +3449,41 @@ export function createSystemRouter(
       ? CHROME_EXTENSION_TARGET_PATH
       : resolveChromeExtensionPath();
 
+    const extensionRecord = findExtensionInChromeProfiles();
+    const manifestPath =
+      process.platform === 'win32'
+        ? path.join(PathManager.getUserDataPath(), 'chrome-native-host', `${NATIVE_HOST_NAME}.json`)
+        : path.join(
+            process.env.HOME || '',
+            'Library/Application Support/Google/Chrome/NativeMessagingHosts',
+            `${NATIVE_HOST_NAME}.json`
+          );
+    const nativeHostManifestExists = fs.existsSync(manifestPath);
+
     if (isAvailable) {
       return res.json({
         chromeInstalled: true,
         extensionInstalled: true,
         connected: true,
         extensionPath,
+        extensionId: extensionRecord?.id,
+        extensionProfile: extensionRecord?.profile,
+        nativeHostManifestPath: manifestPath,
+        nativeHostManifestExists,
         status: 'connected',
       });
     }
 
     return res.json({
       chromeInstalled: true,
-      extensionInstalled: false,
+      extensionInstalled: Boolean(extensionRecord),
+      extensionEnabled: extensionRecord?.enabled ?? false,
       connected: false,
       extensionPath,
+      extensionId: extensionRecord?.id,
+      extensionProfile: extensionRecord?.profile,
+      nativeHostManifestPath: manifestPath,
+      nativeHostManifestExists,
       status: 'not_connected',
     });
   };
@@ -3474,6 +3545,31 @@ export function createSystemRouter(
     path: '/chrome-extension-install',
     method: 'POST',
     handler: chromeExtensionInstallHandler,
+  });
+
+  // Chrome native messaging host install helper
+  const chromeExtensionInstallNativeHostHandler = async (_req: Request, res: Response) => {
+    try {
+      const chromeExtensionService = container.resolve(ChromeExtensionService);
+      const result = await chromeExtensionService.installNativeMessagingHost();
+      return res.json({
+        success: result.success,
+        path: result.path,
+        error: result.error,
+      });
+    } catch (error) {
+      console.warn('⚠️ [SystemRouter] Chrome native host install failed:', error);
+      return res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to install native host',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/chrome-extension-install-native-host',
+    method: 'POST',
+    handler: chromeExtensionInstallNativeHostHandler,
   });
 
   // TTS Preview - synthesize text and return audio file path

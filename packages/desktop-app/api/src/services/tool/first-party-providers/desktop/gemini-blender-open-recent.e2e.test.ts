@@ -194,58 +194,19 @@ describe('Gemini Blender Recent File Workflow', () => {
     await harness.ensureServerAvailable({ throwOnFailure: true });
 
     blenderAvailable = blenderIsInstalled();
-    if (!blenderAvailable) {
-      throw new Error('Blender not detected in /Applications.');
-    }
-
-    const agent = await harness.createTestAgent({
-      id: TEST_AGENT_ID,
-      name: 'Gemini Blender Test Agent',
-      shortDescription: 'Gemini 2.5 Flash agent for Blender live desktop tests',
-      provider: 'gemini',
-      model: GEMINI_MODEL,
-      systemPrompt: [
-        'You are a deterministic QA assistant that must exercise specific desktop tools in the requested order.',
-        'Even if a tool fails (e.g., Blender is closed or permissions are missing) you must continue to the next step,',
-        'describe what happened, and never skip or reorder the requested tooling sequence.',
-        'When a user asks to open Blender, you MUST use p1_desktop (action=open), p1_desktop (action=view),',
-        'p1_desktop (action=click), p1_desktop (action=view), p1_desktop (action=click), and finally p1_system (action=respond_to_user) -- exactly in that order.',
-        'Each p1_desktop view response includes `windows` with a pointer to the JSON index file. Use that JSON data (read it with terminal tools) to find menu entries, compute coordinates yourself, and always include the corresponding `windowId` in every p1_desktop click call. Do not call p1_file with action image_analyze.',
-      ].join(' '),
-      hidden: true,
-      toolIds: ['p1_chat', 'p1_desktop', 'p1_system'],
-    });
-    testAgentId = agent.id;
-  }, 60000);
-
-  afterAll(async () => {
-    if (harness) {
-      await harness.cleanup();
-    }
-  });
-
-  it('should execute the open-recent sequence using Gemini 2.5 Flash', async () => {
-    if (!serverAvailable) {
-      console.log('⏭️ Skipping test - dev server unavailable');
-      return;
-    }
-    if (!blenderAvailable) {
-      console.log('⏭️ Skipping test - Blender not installed');
-      return;
-    }
-    if (!agentReady) {
-      console.log('⏭️ Skipping test - unable to prepare Gemini agent');
-      return;
-    }
 
     console.log('🧠 Starting Gemini session via p1_chat send_message...');
-    const createResult = await harness.executeTool('p1_chat', {
-      action: 'send_message',
-      agent_id: testAgentId,
-      message: OPEN_RECENT_INSTRUCTIONS,
-      await_response: true,
-      enable_agent_mode: true,
-    });
+    const createResult = await harness.executeTool(
+      'p1_chat',
+      {
+        action: 'send_message',
+        agent_id: testAgentId,
+        message: OPEN_RECENT_INSTRUCTIONS,
+        await_response: true,
+        enable_agent_mode: true,
+      },
+      testAgentId
+    );
 
     if (!createResult.success) {
       const combined = `${createResult.error ?? ''} ${createResult.response ?? ''}`.toLowerCase();

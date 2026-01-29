@@ -141,6 +141,7 @@ export class StartRecordingTool extends BaseDesktopTool {
           recording: true,
           sessionId,
           pid: recordingProcess.pid,
+          recordingId: recordingProcess.pid,
           outputPath,
           display,
           startTime: new Date().toISOString(),

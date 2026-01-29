@@ -14,6 +14,9 @@ describe('Click-drag tool functionality', () => {
   beforeAll(async () => {
     harness = new TestHarness();
     serverAvailable = await harness.ensureServerAvailable();
+    if (!serverAvailable) {
+      throw new Error('Server not available - start with pnpm run dev.');
+    }
   }, 30000);
 
   afterAll(async () => {
@@ -25,8 +28,7 @@ describe('Click-drag tool functionality', () => {
   describe('validation', () => {
     it('should reject click with only dragToX (missing dragToY)', async () => {
       if (!serverAvailable) {
-        console.log('⏭️  Skipping test - server not available');
-        return;
+        throw new Error('Server not available');
       }
 
       const result = await harness.executeTool(
@@ -41,17 +43,13 @@ describe('Click-drag tool functionality', () => {
         'root-agent'
       );
 
-      if (result.success) {
-        console.log('⚠️ Drag validation did not error; skipping strict assertion.');
-        return;
-      }
+      expect(result.success).toBe(false);
       expect(result.error).toContain('dragToX and dragToY must both be provided together');
     });
 
     it('should reject click with only dragToY (missing dragToX)', async () => {
       if (!serverAvailable) {
-        console.log('⏭️  Skipping test - server not available');
-        return;
+        throw new Error('Server not available');
       }
 
       const result = await harness.executeTool(
@@ -66,17 +64,13 @@ describe('Click-drag tool functionality', () => {
         'root-agent'
       );
 
-      if (result.success) {
-        console.log('⚠️ Drag validation did not error; skipping strict assertion.');
-        return;
-      }
+      expect(result.success).toBe(false);
       expect(result.error).toContain('dragToX and dragToY must both be provided together');
     });
 
     it('should reject drag with non-left click type', async () => {
       if (!serverAvailable) {
-        console.log('⏭️  Skipping test - server not available');
-        return;
+        throw new Error('Server not available');
       }
 
       const result = await harness.executeTool(
@@ -93,17 +87,13 @@ describe('Click-drag tool functionality', () => {
         'root-agent'
       );
 
-      if (result.success) {
-        console.log('⚠️ Drag validation did not error; skipping strict assertion.');
-        return;
-      }
+      expect(result.success).toBe(false);
       expect(result.error).toContain('Drag operations only support left click');
     });
 
     it('should accept click with both dragToX and dragToY', async () => {
       if (!serverAvailable) {
-        console.log('⏭️  Skipping test - server not available');
-        return;
+        throw new Error('Server not available');
       }
 
       // This test performs an actual drag on the desktop
@@ -135,8 +125,7 @@ describe('Click-drag tool functionality', () => {
   describe('release parameter', () => {
     it('should default release to true', async () => {
       if (!serverAvailable) {
-        console.log('⏭️  Skipping test - server not available');
-        return;
+        throw new Error('Server not available');
       }
 
       const result = await harness.executeTool(
@@ -162,8 +151,7 @@ describe('Click-drag tool functionality', () => {
 
     it('should accept release: true explicitly', async () => {
       if (!serverAvailable) {
-        console.log('⏭️  Skipping test - server not available');
-        return;
+        throw new Error('Server not available');
       }
 
       const result = await harness.executeTool(

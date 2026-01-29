@@ -4881,7 +4881,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
           titleBarStyle: 'hidden' as const,
           titleBarOverlay: {
             // Dark theme colors to match app gradient (slate-900 background, slate-400 icons)
-            color: '#0f172a',
+            // Transparent overlay so only the native buttons appear, no extra bar.
+            color: '#00000000',
             symbolColor: '#94a3b8',
             height: 36,
           },

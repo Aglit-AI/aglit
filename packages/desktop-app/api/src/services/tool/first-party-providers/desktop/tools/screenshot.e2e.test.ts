@@ -3,7 +3,7 @@
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
- *   - macOS environment
+ *   - Desktop automation available on the host OS
  *
  * Run with:
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/screenshot.e2e.test.ts --runInBand
@@ -13,7 +13,15 @@ import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
 const TEST_AGENT_ID = 'test-desktop-screenshot';
-const TEXTEDIT_APP_ID = 'com.apple.TextEdit';
+const TEST_APP = (() => {
+  if (process.platform === 'darwin') {
+    return { appId: 'com.apple.TextEdit', appName: 'TextEdit' };
+  }
+  if (process.platform === 'win32') {
+    return { appName: 'notepad.exe' };
+  }
+  return { appName: 'xterm' };
+})();
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -27,8 +35,7 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
     harness = new TestHarness();
     serverAvailable = await harness.ensureServerAvailable();
     if (!serverAvailable) {
-      console.log('⚠️ Server not available - tests will be skipped (run pnpm run dev)');
-      return;
+      throw new Error('Server not available - start with pnpm run dev.');
     }
 
     try {
@@ -42,7 +49,7 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
       });
       agentId = agent.id;
     } catch (error: any) {
-      console.log(`⚠️ Failed to create test agent: ${error?.message ?? error}`);
+      throw new Error(`Failed to create test agent: ${error?.message ?? error}`);
     }
   }, 30000);
 
@@ -53,49 +60,62 @@ describe('Desktop Screenshot Tool (p1_desktop_screenshot) E2E', () => {
   });
 
   it(
-    'captures a screenshot of TextEdit',
+    'captures a screenshot of a test app',
     async () => {
-      if (!serverAvailable || !agentId) return;
+      if (!serverAvailable || !agentId) {
+        throw new Error('Server or test agent unavailable');
+      }
 
       const sessionId = `desktop-screenshot-${Date.now().toString(36)}`;
+      const appArgs = TEST_APP.appId ? { appId: TEST_APP.appId } : { appName: TEST_APP.appName };
 
-      await harness.executeTool('p1_desktop', { action: 'open', appId: TEXTEDIT_APP_ID }, agentId, {
-        sessionId,
-      });
+      const openResult = await harness.executeTool(
+        'p1_desktop',
+        { action: 'open', ...appArgs },
+        agentId,
+        { sessionId }
+      );
+      if (!openResult.success) {
+        throw new Error(`Open failed: ${openResult.error || openResult.response}`);
+      }
 
       await sleep(1500);
 
       const viewResult = await harness.executeTool(
         'p1_desktop',
-        { action: 'view', appId: TEXTEDIT_APP_ID },
+        { action: 'view', ...appArgs },
         agentId,
         { sessionId }
       );
       if (!viewResult.success) {
-        console.log(`⚠️ View failed: ${viewResult.error || viewResult.response}`);
-        return;
+        throw new Error(`View failed: ${viewResult.error || viewResult.response}`);
       }
       const windowId = harness.extractWindowId(viewResult);
       if (!windowId) {
-        console.log('⚠️ Missing windowId, skipping');
-        return;
+        throw new Error('Missing windowId');
       }
 
+      const resolvedAppId =
+        openResult.rawResult?._meta?.appId ?? TEST_APP.appId ?? TEST_APP.appName;
+      if (!resolvedAppId) {
+        throw new Error('Missing resolved appId for screenshot');
+      }
       const screenshotResult = await harness.executeTool(
         'p1_desktop',
-        { action: 'screenshot', appId: TEXTEDIT_APP_ID, windowId: Number(windowId) },
+        { action: 'screenshot', appId: resolvedAppId, windowId: Number(windowId) },
         agentId,
         { sessionId }
       );
       if (!screenshotResult.success) {
-        console.log(`⚠️ Screenshot failed: ${screenshotResult.error || screenshotResult.response}`);
-        return;
+        throw new Error(
+          `Screenshot failed: ${screenshotResult.error || screenshotResult.response}`
+        );
       }
       expect(screenshotResult.response).toContain('Captured');
 
       await harness.executeTool(
         'p1_desktop',
-        { action: 'close', appId: TEXTEDIT_APP_ID },
+        { action: 'close', appId: resolvedAppId },
         agentId,
         { sessionId }
       );

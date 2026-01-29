@@ -52,14 +52,7 @@ describe('Windows Tools E2E Tests', () => {
           name: 'Windows Tools Test Agent',
           shortDescription: 'Test agent for Windows tools',
           provider: 'claude',
-          toolIds: [
-            'office_app_contacts',
-            'office_app_notes',
-            'office_app_reminders',
-            'office_app_calendar',
-            'office_app_mail',
-            'office_app_photos',
-          ],
+          toolIds: ['p1_office'],
           systemPrompt: 'You are a test agent for Windows tools.',
         }),
         new Promise<never>((_, reject) =>
@@ -74,8 +67,8 @@ describe('Windows Tools E2E Tests', () => {
 
     if (testAgentId) {
       const availabilityCheck = await harness.executeTool(
-        'office_app_contacts',
-        { action: 'list_all' } as any,
+        'p1_office',
+        { tool: 'app', app: 'contacts', action: 'list_all' } as any,
         testAgentId
       );
       if (!availabilityCheck.success) {
@@ -109,18 +102,21 @@ describe('Windows Tools E2E Tests', () => {
   describe('office_app_contacts', () => {
     itWindows('should list contacts', async () => {
       const result = await harness.executeCustomTool(
-        'office_app_contacts',
-        { action: 'list_all', limit: 5 },
+        'p1_office',
+        { tool: 'app', app: 'contacts', action: 'list_all', limit: 5 },
         testAgentId
       );
 
       expect(result.success).toBe(true);
+      const data = result.rawResult?._meta?.result;
+      const contacts = Array.isArray(data?.contacts) ? data.contacts : [];
+      expect(contacts.length).toBeGreaterThan(0);
     });
 
     itWindows('should search contacts', async () => {
       const result = await harness.executeCustomTool(
-        'office_app_contacts',
-        { action: 'search', query: 'test', limit: 5 },
+        'p1_office',
+        { tool: 'app', app: 'contacts', action: 'search', query: 'test', limit: 5 },
         testAgentId
       );
 
@@ -133,8 +129,8 @@ describe('Windows Tools E2E Tests', () => {
 
     itWindows('should list note folders', async () => {
       const result = await harness.executeCustomTool(
-        'office_app_notes',
-        { action: 'list_folders' },
+        'p1_office',
+        { tool: 'app', app: 'notes', action: 'list_folders' },
         testAgentId
       );
 
@@ -143,29 +139,35 @@ describe('Windows Tools E2E Tests', () => {
 
     itWindows('should create/read/update/delete a note', async () => {
       const createResult = await harness.executeCustomTool(
-        'office_app_notes',
-        { action: 'create', title: testNoteTitle, content: 'Test content' },
+        'p1_office',
+        { tool: 'app', app: 'notes', action: 'create', title: testNoteTitle, content: 'Test content' },
         testAgentId
       );
       expect(createResult.success).toBe(true);
 
       const readResult = await harness.executeCustomTool(
-        'office_app_notes',
-        { action: 'read', note_name: testNoteTitle },
+        'p1_office',
+        { tool: 'app', app: 'notes', action: 'read', note_name: testNoteTitle },
         testAgentId
       );
       expect(readResult.success).toBe(true);
 
       const updateResult = await harness.executeCustomTool(
-        'office_app_notes',
-        { action: 'update', note_name: testNoteTitle, title: `${testNoteTitle} Updated` },
+        'p1_office',
+        {
+          tool: 'app',
+          app: 'notes',
+          action: 'update',
+          note_name: testNoteTitle,
+          title: `${testNoteTitle} Updated`,
+        },
         testAgentId
       );
       expect(updateResult.success).toBe(true);
 
       const deleteResult = await harness.executeCustomTool(
-        'office_app_notes',
-        { action: 'delete', note_name: `${testNoteTitle} Updated` },
+        'p1_office',
+        { tool: 'app', app: 'notes', action: 'delete', note_name: `${testNoteTitle} Updated` },
         testAgentId
       );
       expect(deleteResult.success).toBe(true);
@@ -177,8 +179,8 @@ describe('Windows Tools E2E Tests', () => {
 
     itWindows('should list reminder lists', async () => {
       const result = await harness.executeCustomTool(
-        'office_app_reminders',
-        { action: 'list_lists' },
+        'p1_office',
+        { tool: 'app', app: 'reminders', action: 'list_lists' },
         testAgentId
       );
 
@@ -187,22 +189,22 @@ describe('Windows Tools E2E Tests', () => {
 
     itWindows('should create/complete/delete a reminder', async () => {
       const createResult = await harness.executeCustomTool(
-        'office_app_reminders',
-        { action: 'create', title: testReminderTitle, notes: 'Test reminder' },
+        'p1_office',
+        { tool: 'app', app: 'reminders', action: 'create', title: testReminderTitle, notes: 'Test reminder' },
         testAgentId
       );
       expect(createResult.success).toBe(true);
 
       const completeResult = await harness.executeCustomTool(
-        'office_app_reminders',
-        { action: 'complete', reminder_name: testReminderTitle },
+        'p1_office',
+        { tool: 'app', app: 'reminders', action: 'complete', reminder_name: testReminderTitle },
         testAgentId
       );
       expect(completeResult.success).toBe(true);
 
       const deleteResult = await harness.executeCustomTool(
-        'office_app_reminders',
-        { action: 'delete', reminder_name: testReminderTitle },
+        'p1_office',
+        { tool: 'app', app: 'reminders', action: 'delete', reminder_name: testReminderTitle },
         testAgentId
       );
       expect(deleteResult.success).toBe(true);
@@ -212,8 +214,8 @@ describe('Windows Tools E2E Tests', () => {
   describe('office_app_calendar', () => {
     itWindows('should list calendar events', async () => {
       const result = await harness.executeCustomTool(
-        'office_app_calendar',
-        { action: 'list', daysAhead: 7 },
+        'p1_office',
+        { tool: 'app', app: 'calendar', action: 'list', daysAhead: 7 },
         testAgentId
       );
 
@@ -226,8 +228,10 @@ describe('Windows Tools E2E Tests', () => {
       start.setHours(13, 0, 0, 0);
 
       const result = await harness.executeCustomTool(
-        'office_app_calendar',
+        'p1_office',
         {
+          tool: 'app',
+          app: 'calendar',
           action: 'create',
           eventTitle: `Windows Test Event ${testTimestamp}`,
           startDate: start.toISOString(),
@@ -243,20 +247,23 @@ describe('Windows Tools E2E Tests', () => {
   describe('office_app_mail', () => {
     itWindows('should list inbox messages', async () => {
       const result = await harness.executeCustomTool(
-        'office_app_mail',
-        { action: 'list', limit: 5 },
+        'p1_office',
+        { tool: 'app', app: 'mail', action: 'list', limit: 5 },
         testAgentId
       );
 
       expect(result.success).toBe(true);
+      const data = result.rawResult?._meta?.result;
+      const messages = Array.isArray(data?.messages) ? data.messages : [];
+      expect(messages.length).toBeGreaterThan(0);
     });
   });
 
   describe('office_app_photos', () => {
     itWindows('should list photo albums', async () => {
       const result = await harness.executeCustomTool(
-        'office_app_photos',
-        { action: 'list_albums' },
+        'p1_office',
+        { tool: 'app', app: 'photos', action: 'list_albums' },
         testAgentId
       );
 
@@ -265,8 +272,8 @@ describe('Windows Tools E2E Tests', () => {
 
     itWindows('should list recent photos', async () => {
       const result = await harness.executeCustomTool(
-        'office_app_photos',
-        { action: 'get_recent_photos', limit: 5 },
+        'p1_office',
+        { tool: 'app', app: 'photos', action: 'get_recent_photos', limit: 5 },
         testAgentId
       );
 

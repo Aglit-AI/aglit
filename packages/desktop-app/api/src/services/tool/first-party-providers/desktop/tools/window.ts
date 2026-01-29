@@ -385,6 +385,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
         );
       }
       appId = frontmost.appId;
+      args.appId = appId;
       if (normalizedWindowId === undefined && frontmost.windowId !== undefined) {
         args.windowId = String(frontmost.windowId);
       }
@@ -502,10 +503,17 @@ export class DesktopWindowTool extends BaseDesktopTool {
           context
         );
         const meta = extractMetaPayload(screenshotResult);
+        const fallbackMeta = (screenshotResult._meta ?? {}) as Record<string, any>;
         return attachResult(screenshotResult, {
           success: !screenshotResult.isError,
           operation: 'screenshot',
-          screenshotPath: meta.screenshotPath ?? meta.path ?? undefined,
+          screenshotPath:
+            meta.screenshotPath ??
+            meta.path ??
+            fallbackMeta.screenshotPath ??
+            (fallbackMeta.result as any)?.screenshotPath ??
+            (fallbackMeta.data as any)?.screenshotPath ??
+            undefined,
           width: meta.width ?? undefined,
           height: meta.height ?? undefined,
         });
@@ -579,7 +587,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
         return attachResult(startResult, {
           success: !startResult.isError,
           operation: 'recording_started',
-          recordingId: meta.recordingId ?? undefined,
+          recordingId: meta.recordingId ?? meta.pid ?? undefined,
           filePath: meta.filePath ?? meta.outputPath ?? undefined,
         });
       }

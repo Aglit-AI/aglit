@@ -25,6 +25,11 @@ const VENV_BASE = path.join(getAppDirectory(), 'python-venvs', PLATFORM_SEGMENT)
 const LEGACY_VENV_BASE = path.join(getAppDirectory(), 'python-venvs');
 const STATUS_DIR = path.join(getAppDirectory(), 'status');
 
+function allowLegacyVenvs() {
+  const flag = process.env.AGLIT_ALLOW_LEGACY_VENVS;
+  return flag === '1' || flag === 'true';
+}
+
 function writeStatusMarker(name) {
   try {
     fs.mkdirSync(STATUS_DIR, { recursive: true });
@@ -55,6 +60,9 @@ function resolveEnvName(name) {
 }
 
 function maybeMigrateLegacyEnv(name) {
+  if (!allowLegacyVenvs()) {
+    return;
+  }
   const legacyDir = path.join(LEGACY_VENV_BASE, name);
   const targetDir = path.join(VENV_BASE, name);
   if (!fs.existsSync(legacyDir) || fs.existsSync(targetDir)) {
@@ -76,10 +84,18 @@ function maybeMigrateLegacyEnv(name) {
 const ENVIRONMENTS = [
   {
     name: 'whisper',
-    platforms: ['darwin'],
-    packages: ['mlx-whisper'],
-    testImport: 'import mlx_whisper',
-    description: 'Speech-to-text with MLX Whisper (Apple Silicon GPU, 99 languages)',
+    platforms: ['darwin', 'win32', 'linux'],
+    packagesByPlatform: {
+      darwin: ['mlx-whisper'],
+      win32: ['openai-whisper', 'torch', 'numpy', 'scipy'],
+      linux: ['openai-whisper', 'torch', 'numpy', 'scipy'],
+    },
+    testImportByPlatform: {
+      darwin: 'import mlx_whisper',
+      win32: 'import whisper',
+      linux: 'import whisper',
+    },
+    description: 'Speech-to-text with Whisper (MLX on macOS, OpenAI Whisper elsewhere)',
     // Install compatible coverage version for numba (coverage 8+ removed types.Tracer)
     postPipInstall: ['coverage<8'],
   },
@@ -255,7 +271,17 @@ function findSystemPython() {
 }
 
 async function setupEnvironment(env, retryCount = 0) {
-  const { name, packages, testImport, description, postInstall } = env;
+  const {
+    name,
+    packages,
+    packagesByPlatform,
+    testImport,
+    testImportByPlatform,
+    description,
+    postInstall,
+  } = env;
+  const resolvedPackages = packagesByPlatform?.[process.platform] || packages || [];
+  const resolvedTestImport = testImportByPlatform?.[process.platform] || testImport || '';
   const MAX_RETRIES = 1;
 
   console.log(`\n🔧 Setting up ${name} environment (${description})...`);
@@ -281,7 +307,7 @@ async function setupEnvironment(env, retryCount = 0) {
         fs.rmSync(venvDir, { recursive: true, force: true });
       } else {
         // Check if the actual package import works
-        const checkResult = spawnSync(venvPython, ['-c', testImport], { encoding: 'utf8' });
+        const checkResult = spawnSync(venvPython, ['-c', resolvedTestImport], { encoding: 'utf8' });
         if (checkResult.status === 0) {
           console.log(`✅ ${name} environment already exists and is valid`);
           writeStatusMarker(name);
@@ -331,10 +357,10 @@ async function setupEnvironment(env, retryCount = 0) {
   }
 
   // Install packages with --no-cache-dir to avoid stale cache issues
-  console.log(`📥 Installing packages: ${packages.join(', ')}...`);
+  console.log(`📥 Installing packages: ${resolvedPackages.join(', ')}...`);
   const installResult = spawnSync(
     venvPython,
-    ['-m', 'pip', 'install', '--no-cache-dir', ...packages],
+    ['-m', 'pip', 'install', '--no-cache-dir', ...resolvedPackages],
     {
       encoding: 'utf8',
       stdio: 'inherit',
@@ -389,7 +415,7 @@ async function setupEnvironment(env, retryCount = 0) {
 
   // Verify installation
   console.log('✓ Verifying installation...');
-  const verifyResult = spawnSync(venvPython, ['-c', testImport], {
+  const verifyResult = spawnSync(venvPython, ['-c', resolvedTestImport], {
     encoding: 'utf8',
   });
 

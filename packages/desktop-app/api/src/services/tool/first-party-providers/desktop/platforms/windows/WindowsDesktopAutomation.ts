@@ -19,29 +19,32 @@ const POWERSHELL_TIMEOUT_MS = 5000;
 const POWERSHELL_EXECUTABLE = process.platform === 'win32' ? 'powershell.exe' : 'powershell';
 const USER32_PRIMER = String.raw`
 if (-not ([Type]::GetType('NativeAutomation.User32'))) {
-Add-Type -Namespace NativeAutomation -Name User32 -MemberDefinition @'
+  $user32Def = @'
 using System;
 using System.Runtime.InteropServices;
-public static class User32 {
-  [DllImport("user32.dll")]
-  public static extern bool SetForegroundWindow(IntPtr hWnd);
+namespace NativeAutomation {
+  public static class User32 {
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
 
-  [DllImport("user32.dll")]
-  public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-  [DllImport("user32.dll")]
-  public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hWnd);
 
-  [DllImport("user32.dll")]
-  public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+    [DllImport("user32.dll")]
+    public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
 
-  [DllImport("user32.dll")]
-  public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
 
-  [DllImport("user32.dll")]
-  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+  }
 }
-'@ | Out-Null;
+'@
+  Add-Type -TypeDefinition $user32Def -ErrorAction SilentlyContinue | Out-Null
 }
 `;
 const POWERSHELL_HELPERS = String.raw`
