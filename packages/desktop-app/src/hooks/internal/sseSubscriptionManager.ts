@@ -987,6 +987,30 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'tool_start') {
+      const toolPayload = lastEvent as { data?: Record<string, unknown> | null };
+      const toolData = toolPayload.data ?? null;
+      const toolArgs =
+        toolData && typeof toolData === 'object'
+          ? (toolData as { arguments?: Record<string, unknown> }).arguments
+          : undefined;
+      const toolMeta =
+        toolData && typeof toolData === 'object'
+          ? (toolData as { metadata?: Record<string, unknown> }).metadata
+          : undefined;
+      const toolName =
+        toolData && typeof toolData === 'object'
+          ? ((toolData as { toolName?: string; name?: string }).toolName ??
+            (toolData as { toolName?: string; name?: string }).name ??
+            null)
+          : null;
+      const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
+      const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
+      const isHiddenFromConversation =
+        toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
+      const isWaitForMessage = toolName === 'p1_system' && toolArgs?.action === 'wait_for_message';
+      if (isUserInitiated || isHiddenFromConversation || isWaitForMessage) {
+        return;
+      }
       let changed = false;
       if (session.status !== 'active') {
         session.status = 'active';
@@ -997,6 +1021,28 @@ class SSESubscriptionManager {
         changed = true;
       }
       if (changed) {
+        this.notifyListeners(true);
+      }
+    } else if (lastEvent.type === 'tool_complete' || lastEvent.type === 'tool_error') {
+      const toolPayload = lastEvent as { data?: Record<string, unknown> | null };
+      const toolData = toolPayload.data ?? null;
+      const toolArgs =
+        toolData && typeof toolData === 'object'
+          ? (toolData as { arguments?: Record<string, unknown> }).arguments
+          : undefined;
+      const toolMeta =
+        toolData && typeof toolData === 'object'
+          ? (toolData as { metadata?: Record<string, unknown> }).metadata
+          : undefined;
+      const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
+      const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
+      const isHiddenFromConversation =
+        toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
+      if (isUserInitiated || isHiddenFromConversation) {
+        return;
+      }
+      if (session.messageStreamActive) {
+        session.messageStreamActive = false;
         this.notifyListeners(true);
       }
     } else if (

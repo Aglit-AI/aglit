@@ -103,6 +103,9 @@ type ExtractedLLMInfo = {
   voiceMode?: boolean;
   sceneState?: SessionSceneState;
   lastDialogContent?: string | null;
+  lastDialogAudioPath?: string | null;
+  lastDialogKind?: SessionConversation['sessionContext']['lastDialogKind'];
+  lastDialogUpdatedAt?: number;
   hiddenUntilUserMessage?: boolean;
   awaitingUserMessage?: boolean;
 };
@@ -349,6 +352,13 @@ export class ChatHistoryService {
           hasPendingApproval: false,
           ...(extractedInfo.lastDialogContent
             ? { lastDialogContent: extractedInfo.lastDialogContent }
+            : {}),
+          ...(extractedInfo.lastDialogAudioPath
+            ? { lastDialogAudioPath: extractedInfo.lastDialogAudioPath }
+            : {}),
+          ...(extractedInfo.lastDialogKind ? { lastDialogKind: extractedInfo.lastDialogKind } : {}),
+          ...(extractedInfo.lastDialogUpdatedAt !== undefined
+            ? { lastDialogUpdatedAt: extractedInfo.lastDialogUpdatedAt }
             : {}),
           ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
           ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
@@ -624,6 +634,9 @@ export class ChatHistoryService {
       voiceMode,
       sceneState,
       lastDialogContent,
+      lastDialogAudioPath,
+      lastDialogKind,
+      lastDialogUpdatedAt,
     } = extractedInfo;
 
     // Always load messages for title generation, even if not requested
@@ -899,6 +912,9 @@ ${toolsList}
       ...(voiceMode !== undefined ? { voiceMode } : {}),
       ...(sceneState ? { sceneState } : {}),
       ...(lastDialogContent ? { lastDialogContent } : {}),
+      ...(lastDialogAudioPath ? { lastDialogAudioPath } : {}),
+      ...(lastDialogKind ? { lastDialogKind } : {}),
+      ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
       ...(effectiveHiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
       ...(effectiveAwaitingUserMessage ? { awaitingUserMessage: true } : {}),
     };
@@ -1632,6 +1648,18 @@ ${toolsList}
     const sceneState = sessionConfig?.sceneState as SessionSceneState | undefined;
     const lastDialogContent =
       typeof sessionConfig?.lastDialogContent === 'string' ? sessionConfig.lastDialogContent : null;
+    const lastDialogAudioPath =
+      typeof sessionConfig?.lastDialogAudioPath === 'string'
+        ? sessionConfig.lastDialogAudioPath
+        : null;
+    const lastDialogKind =
+      typeof sessionConfig?.lastDialogKind === 'string'
+        ? (sessionConfig.lastDialogKind as SessionConversation['sessionContext']['lastDialogKind'])
+        : undefined;
+    const lastDialogUpdatedAt =
+      typeof sessionConfig?.lastDialogUpdatedAt === 'number'
+        ? sessionConfig.lastDialogUpdatedAt
+        : undefined;
     const hiddenUntilUserMessage = sessionConfig?.hiddenUntilUserMessage === true;
     const awaitingUserMessage = sessionConfig?.awaitingUserMessage === true;
 
@@ -1667,6 +1695,9 @@ ${toolsList}
           ...(voiceMode !== undefined ? { voiceMode } : {}),
           ...(sceneState ? { sceneState } : {}),
           ...(lastDialogContent ? { lastDialogContent } : {}),
+          ...(lastDialogAudioPath ? { lastDialogAudioPath } : {}),
+          ...(lastDialogKind ? { lastDialogKind } : {}),
+          ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
           ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
           ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
         };
@@ -1729,6 +1760,9 @@ ${toolsList}
                 ...(voiceMode !== undefined ? { voiceMode } : {}),
                 ...(sceneState ? { sceneState } : {}),
                 ...(lastDialogContent ? { lastDialogContent } : {}),
+                ...(lastDialogAudioPath ? { lastDialogAudioPath } : {}),
+                ...(lastDialogKind ? { lastDialogKind } : {}),
+                ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
                 ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
                 ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
               };
@@ -1756,6 +1790,9 @@ ${toolsList}
             ...(voiceMode !== undefined ? { voiceMode } : {}),
             ...(sceneState ? { sceneState } : {}),
             ...(lastDialogContent ? { lastDialogContent } : {}),
+            ...(lastDialogAudioPath ? { lastDialogAudioPath } : {}),
+            ...(lastDialogKind ? { lastDialogKind } : {}),
+            ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
             ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
             ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
           };
@@ -1780,6 +1817,9 @@ ${toolsList}
       ...(voiceMode !== undefined ? { voiceMode } : {}),
       ...(sceneState ? { sceneState } : {}),
       ...(lastDialogContent ? { lastDialogContent } : {}),
+      ...(lastDialogAudioPath ? { lastDialogAudioPath } : {}),
+      ...(lastDialogKind ? { lastDialogKind } : {}),
+      ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
       ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
       ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
     };
@@ -2180,6 +2220,12 @@ export interface SessionConfigPayload {
   voiceMode?: boolean;
   /** Last dialog content in avatar mode (for persistence across session reopen) */
   lastDialogContent?: string | null;
+  /** Audio path for the last spoken dialog (if available) */
+  lastDialogAudioPath?: string | null;
+  /** Last dialog content classification for styling/presentation */
+  lastDialogKind?: SessionConversation['sessionContext']['lastDialogKind'];
+  /** Timestamp (ms) when lastDialogContent was last updated */
+  lastDialogUpdatedAt?: number;
   /** Hide session from conversation lists until a user message is logged. */
   hiddenUntilUserMessage?: boolean;
   /** Prewarm flag indicating the session is waiting for its first user message. */
@@ -2708,7 +2754,12 @@ export async function updateSessionLighting(
  */
 export async function updateSessionDialogContent(
   sessionPath: string,
-  content: string | null
+  content: string | null,
+  options?: {
+    audioPath?: string | null;
+    kind?: SessionConversation['sessionContext']['lastDialogKind'];
+    updatedAt?: number;
+  }
 ): Promise<void> {
   if (!sessionPath) return;
 
@@ -2730,6 +2781,15 @@ export async function updateSessionDialogContent(
     // because this function is called when the greeting is first spoken.
 
     config.lastDialogContent = content;
+    if (options?.audioPath !== undefined) {
+      config.lastDialogAudioPath = options.audioPath;
+    }
+    if (options?.kind) {
+      config.lastDialogKind = options.kind;
+    }
+    if (typeof options?.updatedAt === 'number') {
+      config.lastDialogUpdatedAt = options.updatedAt;
+    }
     config.updatedAt = new Date().toISOString();
 
     await fs.promises.mkdir(sessionPath, { recursive: true });

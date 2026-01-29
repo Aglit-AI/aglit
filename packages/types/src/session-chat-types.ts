@@ -219,6 +219,8 @@ export interface SessionContext {
   sceneState?: SessionSceneState;
   /** Last displayed dialog content in avatar mode (for persistence across session reopen) */
   lastDialogContent?: string | null;
+  /** Audio path for the last spoken dialog (if available) */
+  lastDialogAudioPath?: string | null;
   /** Last dialog content classification for styling/presentation */
   lastDialogKind?: 'assistant' | 'tool' | 'reasoning' | 'spoken' | 'system' | 'other';
   /** Timestamp (ms) when lastDialogContent was last updated */
@@ -609,6 +611,8 @@ export interface ConversationLogEntry {
     attachments?: SessionMessageAttachment[];
     /** Message type: 'thought' for LLM output, 'message' for final answer */
     messageType?: 'thought' | 'message';
+    /** Optional audio path for spoken responses (session asset path) */
+    audioPath?: string;
   };
 }
 

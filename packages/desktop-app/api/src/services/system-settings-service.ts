@@ -1,4 +1,4 @@
-import { inject, singleton } from 'tsyringe';
+import { delay, inject, singleton } from 'tsyringe';
 import { FileStorageManager } from './core/file-storage-manager';
 import {
   Provider,
@@ -7,6 +7,7 @@ import {
   TTSProvider,
   STTProvider,
 } from '@aglit-ai/types';
+import { AgentManagementService } from './agent/agent-management-service';
 
 export interface VmExecutionConfig {
   selectedVmId?: string | null;
@@ -98,7 +99,11 @@ export interface SystemSettings {
  */
 @singleton()
 export class SystemSettingsService {
-  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
+  constructor(
+    @inject('StorageManager') private storageManager: FileStorageManager,
+    @inject(delay(() => AgentManagementService))
+    private agentManagementService?: AgentManagementService
+  ) {}
 
   /**
    * Get all system settings - always reads fresh from disk
@@ -179,7 +184,66 @@ export class SystemSettingsService {
 
     await this.storageManager.put('systemSettings', 'settings', newSettings);
 
+    void this.rewarmDefaultProviderAgents(currentSettings, newSettings);
+
     return { ...newSettings };
+  }
+
+  private async rewarmDefaultProviderAgents(
+    currentSettings: SystemSettings | null,
+    nextSettings: SystemSettings
+  ): Promise<void> {
+    const previous = currentSettings?.providerSettings ?? {};
+    const next = nextSettings.providerSettings ?? {};
+    const providerChanged =
+      previous.chatProvider !== next.chatProvider ||
+      previous.chatModel !== next.chatModel ||
+      previous.visionProvider !== next.visionProvider ||
+      previous.visionModel !== next.visionModel;
+
+    if (!providerChanged) {
+      return;
+    }
+
+    const agentManagementService = this.agentManagementService;
+    if (!agentManagementService) {
+      console.warn('[SystemSettingsService] Agent management service unavailable; skipping rewarm');
+      return;
+    }
+
+    const { ensurePrewarmPoolForAgent } = await import('./chat/prewarm-session-service');
+    const { VISION_ANALYSIS_AGENT_ID } = await import('./agent/system-agents');
+
+    const agents = await agentManagementService.getAllAgents(true);
+    const targets = agents.filter(agent => {
+      const provider = agent.providerSettings?.chatProvider;
+      const model = agent.providerSettings?.chatModel;
+      const usesDefaultProvider =
+        typeof provider !== 'string' ||
+        provider.trim().length === 0 ||
+        provider.trim().toLowerCase() === 'system';
+      const usesDefaultModel =
+        typeof model !== 'string' || model.trim().length === 0 || model.toLowerCase() === 'system';
+      if (!usesDefaultProvider && !usesDefaultModel) {
+        return false;
+      }
+      return agent.prewarmOnStartup === true || agent.id === VISION_ANALYSIS_AGENT_ID;
+    });
+
+    if (targets.length === 0) {
+      return;
+    }
+
+    await Promise.all(
+      targets.map(agent =>
+        ensurePrewarmPoolForAgent({
+          agentManagementService,
+          storageManager: this.storageManager,
+          agentId: agent.id,
+          minCount: 1,
+        })
+      )
+    );
   }
 
   /**

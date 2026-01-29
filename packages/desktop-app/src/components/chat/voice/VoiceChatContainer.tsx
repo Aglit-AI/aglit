@@ -24,13 +24,14 @@ import {
   type ToolExecutionRecord,
   getAvatarModel,
 } from '@aglit-ai/types';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 
-import MarkdownRenderer from '../../MarkdownRenderer';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
+import { VoiceChatApprovalPanel } from './VoiceChatApprovalPanel';
+import { VoiceChatDialogPanel } from './VoiceChatDialogPanel';
+import { VoiceChatFollowUpPanel } from './VoiceChatFollowUpPanel';
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
 
 // Debug logging for voice mode state transitions
@@ -368,10 +369,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   );
 
   // Read session data from sessionConversationStore
-  const getConversation = useSessionConversationStore(state => state.getConversation);
+  const conversations = useSessionConversationStore(state => state.conversations);
   const conversation = useMemo(
-    () => (resolvedSessionId ? getConversation(resolvedSessionId) : null),
-    [resolvedSessionId, getConversation]
+    () => (resolvedSessionId ? (conversations[resolvedSessionId] ?? null) : null),
+    [conversations, resolvedSessionId]
   );
   const hasExistingMessages = useMemo(() => {
     const msgs = conversation?.messages;
@@ -540,7 +541,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Unique mount ID for this component instance - used to track intro across lazy session upgrades
   const mountIdRef = useRef<string>(generateMountId());
   const containerRef = useRef<HTMLDivElement>(null);
-  const dialogScrollRef = useRef<HTMLDivElement>(null);
   const globalAvatarScene = useProviderSettingsStore(state => state.avatarScene);
   // Use agent-specific avatar if provided, otherwise use agent-appropriate default
   // Root agent gets 'aglit' avatar, other agents get 'vroid-sample-a'
@@ -551,8 +551,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [phase, setPhase] = useState<AvatarPhase>('entering');
-  const [choicePage, setChoicePage] = useState(0);
-  const CHOICES_PER_PAGE = 3;
+  const lastDialogDebugRef = useRef<{
+    sessionId: string | null;
+    text: string;
+    kind: string | null;
+  } | null>(null);
 
   // =========== USER MESSAGE QUEUE ===========
   // Queue of user messages that fade away after a delay
@@ -996,43 +999,57 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     conversation?.sessionContext?.lastDialogKind ?? fallbackDialog?.kind ?? null;
   const isItalicDialogText = resolvedDialogKind !== 'spoken';
   const displayDialogText = stripAllTTSFormatting(resolvedDialogText, userInfoForSubstitution);
-  const [dialogHasOverflow, setDialogHasOverflow] = useState(false);
-  const [dialogCanScrollUp, setDialogCanScrollUp] = useState(false);
-  const [dialogCanScrollDown, setDialogCanScrollDown] = useState(false);
-
   const effectiveDialogText = displayDialogText || '';
 
-  const shouldRenderDialog = true;
-  // Always allow dialog click to open reasoning; handler is optional but usually provided
-  const dialogIsInteractive = true;
-
-  // Measure overflow and reset scroll to top when content changes
   useEffect(() => {
-    const node = dialogScrollRef.current;
-    if (node) {
-      node.scrollTop = 0;
+    if (!VOICE_DEBUG) {
+      return;
     }
-    const checkOverflow = () => {
-      const current = dialogScrollRef.current;
-      if (!current) return;
-      const hasOverflow = current.scrollHeight - current.clientHeight > 1;
-      setDialogHasOverflow(hasOverflow);
-      setDialogCanScrollUp(current.scrollTop > 2);
-      setDialogCanScrollDown(current.scrollTop + current.clientHeight < current.scrollHeight - 2);
+    const currentKey = {
+      sessionId: resolvedSessionId,
+      text: resolvedDialogText,
+      kind: resolvedDialogKind,
     };
-    checkOverflow();
-    const timeout = setTimeout(checkOverflow, 50);
-    return () => clearTimeout(timeout);
-  }, [effectiveDialogText]);
+    const previous = lastDialogDebugRef.current;
+    if (
+      previous &&
+      previous.sessionId === currentKey.sessionId &&
+      previous.text === currentKey.text &&
+      previous.kind === currentKey.kind
+    ) {
+      return;
+    }
+    lastDialogDebugRef.current = currentKey;
+    voiceDebugLog('Dialog resolved:', {
+      sessionId: resolvedSessionId,
+      resolvedText: resolvedDialogText,
+      resolvedKind: resolvedDialogKind,
+      lastDialogContent: conversation?.sessionContext?.lastDialogContent ?? null,
+      lastDialogKind: conversation?.sessionContext?.lastDialogKind ?? null,
+      fallbackText: fallbackDialog?.text ?? null,
+      fallbackKind: fallbackDialog?.kind ?? null,
+      messageCount: conversation?.messages?.length ?? 0,
+      toolCount: conversation?.toolExecutions?.length ?? 0,
+      awaitingUserMessage: conversation?.sessionContext?.awaitingUserMessage ?? null,
+      hiddenUntilUserMessage: conversation?.sessionContext?.hiddenUntilUserMessage ?? null,
+      effectiveIsLoading,
+    });
+  }, [
+    resolvedSessionId,
+    resolvedDialogText,
+    resolvedDialogKind,
+    conversation?.sessionContext?.lastDialogContent,
+    conversation?.sessionContext?.lastDialogKind,
+    conversation?.sessionContext?.awaitingUserMessage,
+    conversation?.sessionContext?.hiddenUntilUserMessage,
+    conversation?.messages?.length,
+    conversation?.toolExecutions?.length,
+    fallbackDialog?.text,
+    fallbackDialog?.kind,
+    effectiveIsLoading,
+  ]);
 
-  const handleDialogScroll = useCallback(() => {
-    const node = dialogScrollRef.current;
-    if (!node) return;
-    setDialogCanScrollUp(node.scrollTop > 2);
-    const hasOverflow = node.scrollHeight - node.clientHeight > 1;
-    setDialogHasOverflow(hasOverflow);
-    setDialogCanScrollDown(node.scrollTop + node.clientHeight < node.scrollHeight - 2);
-  }, []);
+  const shouldRenderDialog = true;
 
   // Effective speaking state - either from avatar controller or TTS playback
   const effectivelySpeaking = isSpeaking || effectiveIsTTSPlaying;
@@ -1652,6 +1669,23 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const handleAvatarLoad = useCallback(() => {
     setIsLoaded(true);
   }, []);
+  const handleAvatarError = useCallback((error: Error) => {
+    console.error('[VoiceChatContainer] Avatar failed to load:', error);
+    setIsLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (isLoaded) {
+      return;
+    }
+    const timeoutId = window.setTimeout(() => {
+      if (!isLoaded) {
+        console.warn('[VoiceChatContainer] Avatar load timed out, continuing without it.');
+        setIsLoaded(true);
+      }
+    }, 15000);
+    return () => window.clearTimeout(timeoutId);
+  }, [isLoaded, modelPath]);
 
   return (
     <div
@@ -1675,6 +1709,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           phonemeSchedule={effectivePhonemeSchedule}
           audioStartTime={effectiveAudioStartTime}
           onLoad={handleAvatarLoad}
+          onError={handleAvatarError}
           onProgress={setLoadingProgress}
           onAnimationComplete={wrappedOnAnimationComplete}
         />
@@ -1768,197 +1803,41 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       {(showFollowUpList || shouldRenderDialog || showApprovalActions) && (
         <div className="absolute bottom-0 left-0 right-0 z-30 pointer-events-none animate-in fade-in slide-in-from-bottom-4 duration-300">
           {/* Game-style choices panel - right side, above dialog */}
-          {showFollowUpList && (
-            <div className="mx-2 mb-2 flex justify-end">
-              <div className="pointer-events-auto flex flex-col gap-1 w-44 shrink-0">
-                {(() => {
-                  const startIdx = choicePage * CHOICES_PER_PAGE;
-                  const pageItems = trimmedFollowUps.slice(startIdx, startIdx + CHOICES_PER_PAGE);
-                  const totalPages = Math.ceil(trimmedFollowUps.length / CHOICES_PER_PAGE);
-                  const hasMultiplePages = totalPages > 1;
-                  return (
-                    <div className="relative">
-                      {/* Left floating arrow */}
-                      {hasMultiplePages && choicePage > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setChoicePage(p => p - 1)}
-                          className="absolute -left-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-l-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-l border-y border-slate-600/40 transition-colors"
-                        >
-                          <ChevronLeft className="w-4 h-4 text-slate-400" />
-                        </button>
-                      )}
-
-                      {/* Choice buttons */}
-                      <div className="flex flex-col gap-1.5">
-                        {pageItems.map((phrase, index) => (
-                          <button
-                            key={`${phrase}-${index}`}
-                            type="button"
-                            onClick={() =>
-                              resolvedSessionId && triggerSuggestion(resolvedSessionId, phrase)
-                            }
-                            className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
-                            style={{ background: 'linear-gradient(135deg, #06b6d4, #0891b2)' }}
-                            title={phrase}
-                          >
-                            <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-2 text-left text-sm font-medium text-cyan-200 whitespace-normal break-words">
-                              {startIdx + index + 1}. {phrase}
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-
-                      {/* Right floating arrow */}
-                      {hasMultiplePages && choicePage < totalPages - 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setChoicePage(p => p + 1)}
-                          className="absolute -right-7 top-1/2 -translate-y-1/2 w-5 h-10 rounded-r-md bg-slate-800/70 hover:bg-slate-700/90 flex items-center justify-center border-r border-y border-slate-600/40 transition-colors"
-                        >
-                          <ChevronRight className="w-4 h-4 text-slate-400" />
-                        </button>
-                      )}
-
-                      {/* Page indicator dots */}
-                      {hasMultiplePages && (
-                        <div className="flex justify-center gap-2 mt-2">
-                          {Array.from({ length: totalPages }).map((_, i) => (
-                            <button
-                              key={i}
-                              type="button"
-                              onClick={() => setChoicePage(i)}
-                              className={`w-2.5 h-2.5 rounded-full transition-all ${
-                                i === choicePage
-                                  ? 'bg-cyan-400 scale-110 ring-2 ring-cyan-400/50'
-                                  : 'bg-slate-500 hover:bg-slate-400'
-                              }`}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-          )}
+          {showFollowUpList ? (
+            <VoiceChatFollowUpPanel
+              phrases={trimmedFollowUps}
+              onSelect={phrase => {
+                if (resolvedSessionId) {
+                  triggerSuggestion(resolvedSessionId, phrase);
+                }
+              }}
+            />
+          ) : null}
           {/* Approval buttons - stacked vertically above dialog, right-aligned */}
-          {showApprovalActions && (
-            <div className="mx-2 mb-2 flex justify-end pointer-events-auto">
-              <div className="flex flex-col gap-1.5 w-28">
-                <button
-                  type="button"
-                  onClick={handleApprovePendingToolClick}
-                  disabled={effectiveIsApproving || effectiveIsRejecting}
-                  className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                  style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                >
-                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-white/95">
-                    {effectiveIsApproving ? '...' : approvalPrimaryLabel}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRejectPendingToolClick}
-                  disabled={effectiveIsApproving || effectiveIsRejecting}
-                  className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                  style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                >
-                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-white/95">
-                    {effectiveIsRejecting ? '...' : approvalSecondaryLabel}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onViewApprovalDetails?.()}
-                  disabled={!onViewApprovalDetails}
-                  className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
-                  style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
-                >
-                  <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-white/95">
-                    Details
-                  </div>
-                </button>
-              </div>
-            </div>
-          )}
+          {showApprovalActions ? (
+            <VoiceChatApprovalPanel
+              approving={effectiveIsApproving}
+              rejecting={effectiveIsRejecting}
+              primaryLabel={approvalPrimaryLabel}
+              secondaryLabel={approvalSecondaryLabel}
+              onApprove={handleApprovePendingToolClick}
+              onReject={handleRejectPendingToolClick}
+              onViewDetails={onViewApprovalDetails}
+            />
+          ) : null}
           {/* Dialog box - full width at bottom */}
           <div className="mx-2 mb-2">
             {shouldRenderDialog && (
-              <div className="pointer-events-auto">
-                {/* Outer frame border - clickable when pending approval */}
-                <div
-                  className={`relative rounded-lg p-[2px] ${
-                    dialogIsInteractive ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''
-                  }`}
-                  style={{
-                    background: 'linear-gradient(135deg, #3b82f6, #1e40af, #3b82f6)',
-                  }}
-                  onClick={
-                    dialogIsInteractive
-                      ? () => resolvedSessionId && setShowReasoningDialog(resolvedSessionId, true)
-                      : undefined
-                  }
-                  role={dialogIsInteractive ? 'button' : undefined}
-                  tabIndex={dialogIsInteractive ? 0 : undefined}
-                  onKeyDown={
-                    dialogIsInteractive
-                      ? e => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            if (resolvedSessionId) {
-                              setShowReasoningDialog(resolvedSessionId, true);
-                            }
-                          }
-                        }
-                      : undefined
-                  }
-                >
-                  {/* Inner dialog box */}
-                  <div className="bg-slate-900/95 backdrop-blur-sm rounded-md px-5 py-3 relative">
-                    {/* Speaker name tag */}
-                    <div className="absolute -top-3 left-4">
-                      <div
-                        className="px-3 py-1 rounded text-xs font-semibold text-white"
-                        style={{
-                          background: 'linear-gradient(135deg, #3b82f6, #1e40af)',
-                          boxShadow: '0 2px 8px rgba(59, 130, 246, 0.4)',
-                        }}
-                      >
-                        {agentName}
-                      </div>
-                    </div>
-                    {/* Dialog text - assistant response only */}
-                    <div
-                      ref={dialogScrollRef}
-                      className={`text-white/95 text-sm leading-relaxed h-[68px] overflow-y-auto pr-1`}
-                      onScroll={handleDialogScroll}
-                    >
-                      <MarkdownRenderer
-                        content={effectiveDialogText}
-                        className={`prose prose-invert prose-sm max-w-none ${isItalicDialogText ? 'italic text-white/70' : 'text-white/95'}`}
-                        enableBreaks
-                      />
-                    </div>
-                    {dialogHasOverflow && dialogCanScrollUp ? (
-                      <div className="pointer-events-none absolute top-2 right-2">
-                        <div className="w-0 h-0 border-l-[5px] border-r-[5px] border-b-[7px] border-l-transparent border-r-transparent border-b-slate-200/90 drop-shadow-md animate-pulse" />
-                      </div>
-                    ) : null}
-                    {dialogHasOverflow && dialogCanScrollDown ? (
-                      <div className="pointer-events-none absolute bottom-2 right-2">
-                        <div className="w-0 h-0 border-l-[5px] border-r-[5px] border-t-[7px] border-l-transparent border-r-transparent border-t-slate-200/90 drop-shadow-md animate-pulse" />
-                      </div>
-                    ) : null}
-                    {/* Corner decorations */}
-                    <div className="absolute top-1 left-1 w-2 h-2 border-l-2 border-t-2 border-blue-500/50 rounded-tl" />
-                    <div className="absolute top-1 right-1 w-2 h-2 border-r-2 border-t-2 border-blue-500/50 rounded-tr" />
-                    <div className="absolute bottom-1 left-1 w-2 h-2 border-l-2 border-b-2 border-blue-500/50 rounded-bl" />
-                    <div className="absolute bottom-1 right-1 w-2 h-2 border-r-2 border-b-2 border-blue-500/50 rounded-br" />
-                  </div>
-                </div>
-              </div>
+              <VoiceChatDialogPanel
+                agentName={agentName}
+                text={effectiveDialogText}
+                italic={isItalicDialogText}
+                onOpenReasoning={
+                  resolvedSessionId
+                    ? () => setShowReasoningDialog(resolvedSessionId, true)
+                    : undefined
+                }
+              />
             )}
           </div>
         </div>

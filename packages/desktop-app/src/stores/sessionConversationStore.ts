@@ -75,20 +75,24 @@ export const mergeSessionContext = (
   let resolvedDialogContent = existing.lastDialogContent;
   let resolvedDialogKind = existing.lastDialogKind;
   let resolvedDialogUpdatedAt = existing.lastDialogUpdatedAt;
+  let resolvedDialogAudioPath = existing.lastDialogAudioPath;
 
   if (hasIncomingDialog || hasExistingDialog) {
     if (!hasExistingDialog) {
       resolvedDialogContent = incoming.lastDialogContent ?? null;
       resolvedDialogKind = incoming.lastDialogKind ?? undefined;
       resolvedDialogUpdatedAt = incoming.lastDialogUpdatedAt ?? undefined;
+      resolvedDialogAudioPath = incoming.lastDialogAudioPath ?? null;
     } else if (!hasIncomingDialog) {
       resolvedDialogContent = existing.lastDialogContent ?? null;
       resolvedDialogKind = existing.lastDialogKind ?? undefined;
       resolvedDialogUpdatedAt = existing.lastDialogUpdatedAt ?? undefined;
+      resolvedDialogAudioPath = existing.lastDialogAudioPath ?? null;
     } else if (incomingUpdatedAt >= existingUpdatedAt) {
       resolvedDialogContent = incoming.lastDialogContent ?? null;
       resolvedDialogKind = incoming.lastDialogKind ?? undefined;
       resolvedDialogUpdatedAt = incoming.lastDialogUpdatedAt ?? undefined;
+      resolvedDialogAudioPath = incoming.lastDialogAudioPath ?? null;
     }
   }
 
@@ -98,6 +102,7 @@ export const mergeSessionContext = (
     ...(resolvedDialogContent !== undefined && { lastDialogContent: resolvedDialogContent }),
     ...(resolvedDialogKind !== undefined && { lastDialogKind: resolvedDialogKind }),
     ...(resolvedDialogUpdatedAt !== undefined && { lastDialogUpdatedAt: resolvedDialogUpdatedAt }),
+    ...(resolvedDialogAudioPath !== undefined && { lastDialogAudioPath: resolvedDialogAudioPath }),
   };
 };
 
@@ -112,7 +117,7 @@ interface SessionConversationState {
   setLastDialogContent: (
     sessionId: string,
     content: string,
-    options?: { kind?: LastDialogKind; updatedAt?: number }
+    options?: { kind?: LastDialogKind; updatedAt?: number; audioPath?: string | null }
   ) => void;
   clearConversation: (sessionId: string) => void;
   getConversation: (sessionId: string) => SessionConversation | null;
@@ -361,6 +366,7 @@ export const useSessionConversationStore = create<SessionConversationState>()(
           lastDialogContent: trimmed,
           lastDialogKind: options?.kind ?? 'assistant',
           lastDialogUpdatedAt: options?.updatedAt ?? Date.now(),
+          ...(options?.audioPath !== undefined ? { lastDialogAudioPath: options.audioPath } : {}),
         };
 
         if (!existing) {

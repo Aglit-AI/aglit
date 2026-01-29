@@ -4385,6 +4385,12 @@ export class AgentManagementService {
       }
 
       const hiddenFlags = this.buildHiddenConversationFlags(hiddenFromConversation);
+      const resultAudioPath =
+        typeof result?._meta?.result?.audioPath === 'string'
+          ? result._meta.result.audioPath
+          : typeof result?.audioPath === 'string'
+            ? result.audioPath
+            : null;
       // Note: _meta lives in result._meta (the single source of truth for stream lookup)
       // Do NOT duplicate it in metadata - consumers should access it from result._meta
       const metadata = {
@@ -4392,6 +4398,7 @@ export class AgentManagementService {
         agentId: agentId,
         mode: 'one-shot',
         isExecuting: false,
+        ...(resultAudioPath ? { audioPath: resultAudioPath } : {}),
         ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
         ...(options?.message ? { message: options.message } : {}),
         ...(options?.displayName

@@ -3279,7 +3279,14 @@ class VoiceWebSocketService {
    */
   private sendJson(ws: WebSocket, data: any): void {
     if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(data));
+      let payload = data;
+      if (data && typeof data === 'object' && !Array.isArray(data) && data.sessionId == null) {
+        const session = Array.from(this.sessions.values()).find(item => item.ws === ws);
+        if (session?.config.sessionId) {
+          payload = { ...data, sessionId: session.config.sessionId };
+        }
+      }
+      ws.send(JSON.stringify(payload));
     }
   }
 

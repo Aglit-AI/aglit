@@ -1047,7 +1047,11 @@ export class AvatarTool extends BaseTool {
               'sessions',
               context.sessionId
             );
-            void updateSessionDialogContent(sessionPath, displayText);
+            void updateSessionDialogContent(sessionPath, displayText, {
+              audioPath: streamed ? null : audioPath,
+              kind: 'spoken',
+              updatedAt: Date.now(),
+            });
           }
           break;
         }
