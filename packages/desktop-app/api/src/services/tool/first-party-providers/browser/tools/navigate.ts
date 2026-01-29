@@ -103,6 +103,7 @@ export class NavigateTool extends BaseBrowserTool {
       forkProfile: true,
       initialCookies: Array.isArray(args.initialCookies) ? args.initialCookies : undefined,
       browserType: args.browserType, // Pass through for desktop automation
+      forcePlaywright: Boolean(args.forcePlaywright),
     };
 
     try {

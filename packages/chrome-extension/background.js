@@ -25,6 +25,19 @@ function getActiveTab() {
   });
 }
 
+function getTabById(tabId) {
+  return new Promise(resolve => {
+    chrome.tabs.get(tabId, tab => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        resolve(null);
+        return;
+      }
+      resolve(tab || null);
+    });
+  });
+}
+
 function attachDebugger(tabId) {
   return new Promise((resolve, reject) => {
     chrome.debugger.attach({ tabId }, '1.3', () => {
@@ -129,7 +142,7 @@ async function handleDetach(message) {
 }
 
 async function handleExecuteScript(message) {
-  const tab = await getActiveTab();
+  const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
   if (!tab || !tab.id) {
     return { ok: false, error: 'No active tab found.' };
   }
@@ -158,6 +171,20 @@ async function handleEvaluateRuntime(message) {
 
 async function handleGetNetworkLogs() {
   return { ok: true, logs: state.networkLogs };
+}
+
+async function handleCaptureScreenshot(message) {
+  const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+  if (!tab || !tab.windowId) {
+    return { ok: false, error: 'No active tab found.' };
+  }
+
+  try {
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    return { ok: true, dataUrl };
+  } catch (error) {
+    return { ok: false, error: error?.message || 'Failed to capture screenshot' };
+  }
 }
 
 async function handleStatus() {
@@ -267,10 +294,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return handleEvaluateRuntime(message);
       case 'getNetworkLogs':
         return handleGetNetworkLogs();
+      case 'captureScreenshot':
+        return handleCaptureScreenshot(message);
       case 'download':
         return handleDownload(message);
       case 'getDownloadProgress':
         return handleGetDownloadProgress(message);
+      case 'listTabs':
+        return handleListTabs();
+      case 'openTab':
+        return handleOpenTab(message);
+      case 'closeTab':
+        return handleCloseTab(message);
+      case 'switchTab':
+        return handleSwitchTab(message);
       case 'status':
         return handleStatus();
       case 'getNativeStatus':
@@ -445,7 +482,7 @@ async function handleNativeMessage(message) {
       return { ok: true, message: 'pong' };
 
     case 'executeScript': {
-      const tab = await getActiveTab();
+      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
       if (!tab || !tab.id) {
         return { ok: false, error: 'No active tab found.' };
       }
@@ -455,7 +492,7 @@ async function handleNativeMessage(message) {
     }
 
     case 'evalRuntime': {
-      const tab = await getActiveTab();
+      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
       if (!tab || !tab.id) {
         return { ok: false, error: 'No active tab found.' };
       }
@@ -469,7 +506,7 @@ async function handleNativeMessage(message) {
     }
 
     case 'getPageInfo': {
-      const tab = await getActiveTab();
+      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
       if (!tab) {
         return { ok: false, error: 'No active tab found.' };
       }
@@ -485,9 +522,67 @@ async function handleNativeMessage(message) {
     case 'getNetworkLogs':
       return handleGetNetworkLogs();
 
+    case 'captureScreenshot':
+      return handleCaptureScreenshot(message);
+
+    case 'listTabs':
+      return handleListTabs();
+
+    case 'openTab':
+      return handleOpenTab(message);
+
+    case 'closeTab':
+      return handleCloseTab(message);
+
+    case 'switchTab':
+      return handleSwitchTab(message);
+
     default:
       return { ok: false, error: 'Unknown native message type.' };
   }
+}
+
+async function handleListTabs() {
+  const tabs = await chrome.tabs.query({});
+  return {
+    ok: true,
+    tabs: tabs.map(tab => ({
+      id: tab.id,
+      index: tab.index,
+      url: tab.url,
+      title: tab.title,
+      active: tab.active,
+      windowId: tab.windowId,
+    })),
+  };
+}
+
+async function handleOpenTab(message) {
+  const created = await chrome.tabs.create({
+    url: message?.url || 'about:blank',
+    active: true,
+  });
+  return { ok: true, tabId: created?.id };
+}
+
+async function handleCloseTab(message) {
+  if (!message?.tabId) {
+    return { ok: false, error: 'tabId is required' };
+  }
+  await chrome.tabs.remove(message.tabId);
+  return { ok: true };
+}
+
+async function handleSwitchTab(message) {
+  if (!message?.tabId) {
+    return { ok: false, error: 'tabId is required' };
+  }
+  const tab = await chrome.tabs.get(message.tabId);
+  if (tab?.windowId) {
+    await chrome.windows.update(tab.windowId, { focused: true });
+  }
+  await chrome.tabs.update(message.tabId, { active: true });
+  return { ok: true, tabId: message.tabId };
 }
 
 // Auto-connect on startup

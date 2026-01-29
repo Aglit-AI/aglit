@@ -1,6 +1,7 @@
 import { inject, singleton } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as os from 'os';
 import * as http from 'http';
 import * as https from 'https';
 import type { APIResponse, Download as PlaywrightDownload, Page } from 'playwright';
@@ -545,8 +546,10 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       }
 
       // Find the downloaded file in Chrome's download directory
-      const downloadsDir = path.join(process.env.HOME || '', 'Downloads');
-      const downloadedPath = path.join(downloadsDir, finalFileName);
+      const downloadsDir = path.join(os.homedir(), 'Downloads');
+      const downloadedPath = path.isAbsolute(finalFileName)
+        ? finalFileName
+        : path.join(downloadsDir, finalFileName);
 
       if (!fs.existsSync(downloadedPath)) {
         throw new Error(`Downloaded file not found at ${downloadedPath}`);
@@ -606,7 +609,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     url: string,
     expectedFileName: string
   ): Promise<{ filePath: string; fileName: string; size: number }> {
-    const downloadsDir = path.join(process.env.HOME || '', 'Downloads');
+    const downloadsDir = path.join(os.homedir(), 'Downloads');
 
     // Get list of files before download
     const filesBefore = new Set(await fs.promises.readdir(downloadsDir).catch(() => []));

@@ -42,9 +42,24 @@ let harness: TestHarness;
 let serverAvailable = false;
 let testAgentId: string;
 let activeWindowId: string | undefined;
+const FORCE_PLAYWRIGHT =
+  process.env.AGLIT_E2E_FORCE_PLAYWRIGHT === '1' ||
+  process.env.AGLIT_E2E_FORCE_PLAYWRIGHT === 'true';
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function getChromeExtensionStatus(baseUrl: string): Promise<any | null> {
+  try {
+    const response = await fetch(`${baseUrl}/system/chrome-extension-status`, { method: 'GET' });
+    if (!response.ok) {
+      return null;
+    }
+    return await response.json();
+  } catch {
+    return null;
+  }
 }
 
 describe('Browser Session Tool - Exhaustive E2E Tests', () => {
@@ -109,6 +124,57 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   // Action: navigate
   // ============================================================================
   describe('action: navigate', () => {
+    it('should prefer extension when available unless forcePlaywright is set', async () => {
+      if (!serverAvailable) {
+        return;
+      }
+
+      const extensionStatus = await getChromeExtensionStatus(harness.baseUrl);
+      const extensionConnected = extensionStatus?.connected === true;
+
+      const result = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'navigate',
+          url: TARGET_URL,
+          ...(FORCE_PLAYWRIGHT ? { forcePlaywright: true } : {}),
+        },
+        testAgentId,
+        { timeout: 60000 }
+      );
+
+      if (!result.success) {
+        const errorMsg = result.error ?? result.response;
+        if (harness.looksLikeProviderMisconfiguration(result)) {
+          throw new Error(`Provider not configured: ${errorMsg}`);
+        }
+        throw new Error(`Navigate failed: ${errorMsg}`);
+      }
+
+      const windowId = harness.extractWindowId(result);
+      expect(windowId).toBeTruthy();
+
+      const listResult = await harness.executeTool('p1_browser', { action: 'list' }, testAgentId);
+      expect(listResult.success).toBe(true);
+
+      const browsers =
+        listResult.rawResult?._meta?.browsers ?? listResult.rawResult?.browsers ?? [];
+      const matching = Array.isArray(browsers)
+        ? browsers.find((browser: any) => browser?.windowId === windowId)
+        : null;
+
+      if (FORCE_PLAYWRIGHT) {
+        expect(matching?.runtime).toBe('playwright');
+        return;
+      }
+
+      if (extensionConnected) {
+        expect(matching?.runtime).toBe('chrome');
+      } else {
+        console.log('   Chrome extension not connected; skipping runtime assertion.');
+      }
+    }, 90000);
+
     it('should navigate to a URL and return windowId', async () => {
       if (!serverAvailable) {
         return;
@@ -119,6 +185,7 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
         {
           action: 'navigate',
           url: TARGET_URL,
+          ...(FORCE_PLAYWRIGHT ? { forcePlaywright: true } : {}),
         },
         testAgentId,
         { timeout: 60000 }
@@ -148,6 +215,7 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
           action: 'navigate',
           url: 'https://httpbin.org/get',
           browserType: 'chrome',
+          ...(FORCE_PLAYWRIGHT ? { forcePlaywright: true } : {}),
         },
         testAgentId,
         { timeout: 60000 }

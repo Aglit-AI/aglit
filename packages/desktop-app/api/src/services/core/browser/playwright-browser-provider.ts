@@ -183,6 +183,7 @@ export interface BrowserSecurityOptions {
   timeoutMs?: number;
   browserProfileId?: string;
   runtime?: BrowserRuntime;
+  forcePlaywright?: boolean;
   electronMainPath?: string;
   startInFocus?: boolean;
   forkProfile?: boolean; // If true, clone profile data to isolated session directory
@@ -1745,7 +1746,7 @@ export class PlaywrightBrowserProvider {
       sessionId: string;
       currentUrl: string;
       title: string;
-      runtime: 'playwright' | 'osa';
+      runtime: 'playwright' | 'osa' | 'chrome';
       createdAt?: Date;
     }>
   > {
@@ -1754,7 +1755,7 @@ export class PlaywrightBrowserProvider {
       sessionId: string;
       currentUrl: string;
       title: string;
-      runtime: 'playwright' | 'osa';
+      runtime: 'playwright' | 'osa' | 'chrome';
       createdAt?: Date;
     }> = [];
 

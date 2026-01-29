@@ -46,6 +46,9 @@ p1_browser:
         type: string
         enum: [ chrome, safari, firefox, edge ]
         description: "Browser engine."
+      forcePlaywright:
+        type: boolean
+        description: "Force Playwright instead of extension/desktop automation."
       displayNumber:
         type: number
         description: "Display index for new window."

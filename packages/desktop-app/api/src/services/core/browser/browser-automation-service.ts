@@ -36,7 +36,15 @@ interface DesktopSessionRecord {
   browserProfileId?: string;
 }
 
-type BrowserRuntimeVariant = 'playwright' | 'desktop';
+interface ExtensionSessionRecord {
+  agentId: string;
+  sessionId: string;
+  windowId: string;
+  browserProfileId?: string;
+  tabId?: number;
+}
+
+type BrowserRuntimeVariant = 'playwright' | 'desktop' | 'extension';
 
 @singleton()
 export class BrowserAutomationService extends PlaywrightBrowserProvider {
@@ -46,6 +54,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private readonly windowManagementServiceRef: WindowManagementService;
   private readonly desktopSessions: Map<string, DesktopSessionRecord>;
   private readonly desktopSessionsByWindowId: Map<string, string>;
+  private readonly extensionSessions: Map<string, ExtensionSessionRecord>;
+  private readonly extensionSessionsByWindowId: Map<string, string>;
   private readonly chromeExtensionService: ChromeExtensionService;
 
   constructor(
@@ -71,6 +81,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     this.chromeExtensionService = chromeExtensionService;
     this.desktopSessions = new Map();
     this.desktopSessionsByWindowId = new Map();
+    this.extensionSessions = new Map();
+    this.extensionSessionsByWindowId = new Map();
   }
 
   private sanitizeWindowIdForPath(windowId: string): string {
@@ -80,6 +92,32 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   private getDesktopSession(sessionId: string): DesktopSessionRecord | null {
     return this.desktopSessions.get(sessionId) ?? null;
+  }
+
+  private getExtensionSession(sessionId: string): ExtensionSessionRecord | null {
+    return this.extensionSessions.get(sessionId) ?? null;
+  }
+
+  private getExtensionSessionByWindowId(windowId: string): ExtensionSessionRecord | null {
+    const trimmed = typeof windowId === 'string' ? windowId.trim() : '';
+    if (!trimmed) {
+      return null;
+    }
+    const sessionId = this.extensionSessionsByWindowId.get(trimmed);
+    if (!sessionId) {
+      return null;
+    }
+    return this.getExtensionSession(sessionId);
+  }
+
+  private updateExtensionSessionTab(sessionId: string, tabId?: number): void {
+    if (typeof tabId !== 'number') {
+      return;
+    }
+    const record = this.extensionSessions.get(sessionId);
+    if (record) {
+      record.tabId = tabId;
+    }
   }
 
   private findDesktopSession(
@@ -111,6 +149,24 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return this.findDesktopSession(sessionId, agentId, windowId) !== null;
   }
 
+  private isExtensionAutomationSession(
+    sessionId: string,
+    agentId?: string,
+    windowId?: string
+  ): boolean {
+    const record = this.getExtensionSession(sessionId);
+    if (!record) {
+      return false;
+    }
+    if (agentId && record.agentId !== agentId) {
+      return false;
+    }
+    if (windowId && record.windowId !== windowId) {
+      return false;
+    }
+    return true;
+  }
+
   private async shouldUseChromeExtension(windowId: string): Promise<boolean> {
     if (!this.chromeExtensionService) {
       return false;
@@ -125,8 +181,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         includeOffScreen: true,
       });
       if (!windowInfo) {
-        const hasPlaywrightSession = !!this.getSessionByWindowIdentifier(windowId);
-        return !hasPlaywrightSession;
+        return true;
       }
 
       const appName = (windowInfo.appName || '').toLowerCase();
@@ -145,22 +200,25 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return null;
     }
 
-    const extensionResult = await this.chromeExtensionService.executeJavaScript(code);
+    const extensionSession = this.getExtensionSessionByWindowId(windowId);
+    const extensionResult = await this.chromeExtensionService.executeJavaScript(code, {
+      tabId: extensionSession?.tabId,
+    });
     if (extensionResult.success) {
+      if (extensionSession && extensionResult.tabId) {
+        this.updateExtensionSessionTab(extensionSession.sessionId, extensionResult.tabId);
+      }
       return {
         success: true,
         returnValue: extensionResult.result,
       };
     }
 
-    if (extensionResult.error === 'Chrome extension not available') {
-      return null;
-    }
-
-    return {
-      success: false,
-      error: extensionResult.error || 'Chrome extension execution failed',
-    };
+    console.warn(
+      '⚠️ [BrowserAutomationService] Chrome extension execution failed; falling back:',
+      extensionResult.error || 'unknown error'
+    );
+    return null;
   }
 
   private trackDesktopSession(
@@ -187,12 +245,42 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     this.desktopSessionsByWindowId.set(canonicalWindowId, sessionId);
   }
 
+  private trackExtensionSession(
+    sessionId: string,
+    agentId: string,
+    windowId: string,
+    browserProfileId?: string,
+    tabId?: number
+  ): void {
+    if (!agentId) {
+      throw new Error('Agent ID is required for extension automation sessions');
+    }
+
+    const canonicalWindowId = windowId.trim() || `chrome-extension:${sessionId}`;
+    this.extensionSessions.set(sessionId, {
+      agentId,
+      sessionId,
+      windowId: canonicalWindowId,
+      browserProfileId,
+      tabId,
+    });
+    this.extensionSessionsByWindowId.set(canonicalWindowId, sessionId);
+  }
+
   private untrackDesktopSession(sessionId: string): void {
     const record = this.desktopSessions.get(sessionId);
     if (record) {
       this.desktopSessionsByWindowId.delete(record.windowId);
     }
     this.desktopSessions.delete(sessionId);
+  }
+
+  private untrackExtensionSession(sessionId: string): void {
+    const record = this.extensionSessions.get(sessionId);
+    if (record) {
+      this.extensionSessionsByWindowId.delete(record.windowId);
+    }
+    this.extensionSessions.delete(sessionId);
   }
 
   private ensureDesktopSessionPath(sessionId: string, agentId: string, windowId: string): string {
@@ -222,6 +310,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   }
 
   private async shouldUseDesktopAutomation(options?: BrowserSecurityOptions): Promise<boolean> {
+    if (options?.forcePlaywright) {
+      return false;
+    }
     if (process.platform !== 'darwin') {
       return false;
     }
@@ -244,6 +335,30 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     );
   }
 
+  private async shouldUseExtensionAutomation(options?: BrowserSecurityOptions): Promise<boolean> {
+    if (options?.forcePlaywright) {
+      return false;
+    }
+    if (!this.chromeExtensionService) {
+      return false;
+    }
+
+    const profilePreference = await this.resolveDesktopPreferenceFromProfile(
+      options?.browserProfileId
+    );
+    if (profilePreference === false) {
+      return false;
+    }
+
+    const allowedOrigins = options?.allowedOrigins;
+    const hasSandboxRestrictions = Array.isArray(allowedOrigins) && allowedOrigins.length > 0;
+    if (hasSandboxRestrictions) {
+      return false;
+    }
+
+    return this.chromeExtensionService.isExtensionAvailable();
+  }
+
   async navigateToUrl(
     sessionId: string,
     windowId: string | undefined,
@@ -252,15 +367,36 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     agentId: string,
     retryAttempt: number = 0
   ): Promise<BrowserNavigationResult> {
+    if (options.forcePlaywright) {
+      this.untrackDesktopSession(sessionId);
+      this.untrackExtensionSession(sessionId);
+      return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
+    }
+    if (await this.shouldUseExtensionAutomation(options)) {
+      const extensionResult = await this.navigateWithChromeExtension(
+        sessionId,
+        url,
+        options,
+        agentId
+      );
+      if (extensionResult.success) {
+        return extensionResult;
+      }
+    }
+
     if (await this.shouldUseDesktopAutomation(options)) {
       return this.navigateWithDesktopAutomation(sessionId, windowId, url, options, agentId);
     }
 
     this.untrackDesktopSession(sessionId);
+    this.untrackExtensionSession(sessionId);
     return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
   }
 
   private resolveRuntime(sessionId: string): BrowserRuntimeVariant {
+    if (this.isExtensionAutomationSession(sessionId)) {
+      return 'extension';
+    }
     return this.isDesktopAutomationSession(sessionId) ? 'desktop' : 'playwright';
   }
 
@@ -293,7 +429,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     // Register desktop session with browser profile history (same as Playwright sessions)
     if (browserProfileId) {
-      await this.registerDesktopProfileSession(
+      await this.registerProfileSession(
         sessionId,
         browserProfileId,
         agentId,
@@ -310,11 +446,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   }
 
   /**
-   * Register a desktop automation session with the browser profile history.
-   * This ensures desktop browser sessions appear in the profile's session history
-   * alongside Playwright sessions.
+   * Register a browser automation session with the browser profile history.
+   * This ensures non-Playwright sessions appear in the profile's session history.
    */
-  private async registerDesktopProfileSession(
+  private async registerProfileSession(
     sessionId: string,
     browserProfileId: string,
     agentId: string,
@@ -339,7 +474,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           streamId: windowId,
         });
         console.log(
-          `📝 [BrowserAutomationService] Registered desktop session ${sessionId} with profile ${browserProfileId}`
+          `📝 [BrowserAutomationService] Registered browser session ${sessionId} with profile ${browserProfileId}`
         );
       } else {
         // Update existing record
@@ -356,7 +491,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       await this.browserProfileServiceRef.recordSessionStart(browserProfileId, now);
     } catch (error) {
       console.warn(
-        `⚠️ [BrowserAutomationService] Failed to register desktop session ${sessionId} with profile ${browserProfileId}:`,
+        `⚠️ [BrowserAutomationService] Failed to register browser session ${sessionId} with profile ${browserProfileId}:`,
         error
       );
     }
@@ -507,6 +642,86 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     );
   }
 
+  private async navigateWithChromeExtension(
+    sessionId: string,
+    url: string,
+    options: BrowserSecurityOptions,
+    agentId: string
+  ): Promise<BrowserNavigationResult> {
+    const timeoutMs = Math.min(options.timeoutMs ?? 12000, 20000);
+    const script = `(() => {
+      const targetUrl = ${JSON.stringify(url)};
+      const resolvePayload = () => ({ url: window.location.href, title: document.title });
+      return new Promise(resolve => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          resolve(resolvePayload());
+        };
+        const timer = setTimeout(finish, ${timeoutMs});
+        const onLoad = () => {
+          clearTimeout(timer);
+          setTimeout(finish, 0);
+        };
+        window.addEventListener('load', onLoad, { once: true });
+        if (window.location.href !== targetUrl) {
+          window.location.href = targetUrl;
+        }
+        if (document.readyState === 'complete') {
+          clearTimeout(timer);
+          setTimeout(finish, 0);
+        }
+      });
+    })()`;
+
+    const result = await this.chromeExtensionService.executeJavaScript(script);
+    if (!result.success) {
+      console.warn(
+        '⚠️ [BrowserAutomationService] Chrome extension navigation failed:',
+        result.error || 'unknown error'
+      );
+      return {
+        success: false,
+        sessionId,
+        error: result.error || 'Chrome extension navigation failed',
+        url,
+        title: '',
+      };
+    }
+
+    const payload = result.result ?? {};
+    const windowKey = `chrome-extension:${sessionId}`;
+    let tabId = result.tabId;
+    if (typeof tabId !== 'number') {
+      try {
+        const tabs = await this.chromeExtensionService.listTabs();
+        const active = tabs.find(tab => tab.active);
+        tabId = active?.id;
+      } catch {
+        tabId = undefined;
+      }
+    }
+    this.trackExtensionSession(sessionId, agentId, windowKey, options.browserProfileId, tabId);
+    if (options.browserProfileId) {
+      await this.registerProfileSession(
+        sessionId,
+        options.browserProfileId,
+        agentId,
+        windowKey,
+        typeof payload.url === 'string' ? payload.url : url
+      );
+    }
+
+    return {
+      success: true,
+      sessionId,
+      url: typeof payload.url === 'string' ? payload.url : url,
+      title: typeof payload.title === 'string' ? payload.title : '',
+      windowId: windowKey,
+    };
+  }
+
   async navigateWithDesktopAutomationNetworkLogs(
     sessionId: string,
     windowId: string,
@@ -546,6 +761,27 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           title: result.title,
         };
       }
+      case 'extension': {
+        const targetUrl = url ?? 'about:blank';
+        const openResult = await this.chromeExtensionService.openTab(targetUrl);
+        if (!openResult.success || !openResult.tabId) {
+          return {
+            success: false,
+            pageIndex: 0,
+            url: targetUrl,
+            title: '',
+          };
+        }
+        const tabs = await this.chromeExtensionService.listTabs();
+        const created = tabs.find(tab => tab.id === openResult.tabId);
+        this.updateExtensionSessionTab(sessionId, openResult.tabId);
+        return {
+          success: true,
+          pageIndex: created?.index ?? 0,
+          url: created?.url ?? targetUrl,
+          title: created?.title ?? '',
+        };
+      }
       case 'playwright':
         return super.createNewPage(sessionId, url);
       default:
@@ -578,6 +814,30 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           return [];
         }
       }
+      case 'extension': {
+        const tabs = await this.chromeExtensionService.listTabs();
+        if (tabs.length > 0) {
+          return tabs.map(tab => ({
+            index: tab.index,
+            url: tab.url ?? '',
+            title: tab.title ?? 'Browser Window',
+            isActive: Boolean(tab.active),
+          }));
+        }
+        try {
+          const pageInfo = await this.getPageInfo(sessionId);
+          return [
+            {
+              index: 0,
+              url: pageInfo.url ?? '',
+              title: pageInfo.title ?? 'Browser Window',
+              isActive: true,
+            },
+          ];
+        } catch {
+          return [];
+        }
+      }
       case 'playwright':
         return super.getAllPages(sessionId);
       default:
@@ -598,6 +858,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           remainingPages: result.remainingTabs,
         };
       }
+      case 'extension': {
+        const tabs = await this.chromeExtensionService.listTabs();
+        const target = tabs.find(tab => tab.index === pageIndex);
+        if (!target || typeof target.id !== 'number') {
+          return { success: false, remainingPages: tabs.length };
+        }
+        const closeResult = await this.chromeExtensionService.closeTab(target.id);
+        const remaining = tabs.length > 0 ? tabs.length - 1 : 0;
+        return { success: closeResult.success, remainingPages: remaining };
+      }
       case 'playwright':
         return super.closePage(sessionId, pageIndex);
       default:
@@ -613,6 +883,22 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     switch (runtime) {
       case 'desktop':
         return this.desktopProvider.switchToTab(sessionId, pageIndex);
+      case 'extension': {
+        const tabs = await this.chromeExtensionService.listTabs();
+        const target = tabs.find(tab => tab.index === pageIndex);
+        if (!target || typeof target.id !== 'number') {
+          return { success: false, url: '', title: '' };
+        }
+        const switchResult = await this.chromeExtensionService.activateTab(target.id);
+        if (switchResult.success) {
+          this.updateExtensionSessionTab(sessionId, target.id);
+        }
+        return {
+          success: switchResult.success,
+          url: target.url ?? '',
+          title: target.title ?? '',
+        };
+      }
       case 'playwright':
         return super.switchToPage(sessionId, pageIndex);
       default:
@@ -636,7 +922,13 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return {};
     }
 
+    if (this.isExtensionAutomationSession(sessionId, agentId, windowId)) {
+      this.untrackExtensionSession(sessionId);
+      return {};
+    }
+
     this.untrackDesktopSession(sessionId);
+    this.untrackExtensionSession(sessionId);
     return super.closeSession(sessionId, agentId, windowId);
   }
 
@@ -644,6 +936,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     await Promise.all([super.closeAllSessions(), this.desktopProvider.closeAllSessions()]);
     this.desktopSessions.clear();
     this.desktopSessionsByWindowId.clear();
+    this.extensionSessions.clear();
+    this.extensionSessionsByWindowId.clear();
   }
 
   /**
@@ -669,6 +963,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return true;
     }
 
+    const extensionSessionId = this.extensionSessionsByWindowId.get(windowId.trim());
+    if (extensionSessionId) {
+      this.untrackExtensionSession(extensionSessionId);
+      return true;
+    }
+
     const fallbackClosed = await this.desktopProvider.closeWindowById(windowId);
     if (fallbackClosed) {
       return true;
@@ -689,6 +989,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       .map(s => ({ sessionId: s.sessionId, agentId: s.agentId, windowId: s.windowId }));
 
     for (const record of this.desktopSessions.values()) {
+      if (record.browserProfileId === browserProfileId) {
+        windows.push({
+          sessionId: record.sessionId,
+          agentId: record.agentId,
+          windowId: record.windowId,
+        });
+      }
+    }
+
+    for (const record of this.extensionSessions.values()) {
       if (record.browserProfileId === browserProfileId) {
         windows.push({
           sessionId: record.sessionId,
@@ -722,11 +1032,25 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
     }
 
+    for (const record of this.extensionSessions.values()) {
+      if (record.sessionId === chatSessionId) {
+        windows.push({
+          sessionId: record.sessionId,
+          agentId: record.agentId,
+          windowId: record.windowId,
+        });
+      }
+    }
+
     return windows;
   }
 
   hasSession(sessionId: string): boolean {
-    return super.hasSession(sessionId) || this.desktopProvider.hasSession(sessionId);
+    return (
+      super.hasSession(sessionId) ||
+      this.desktopProvider.hasSession(sessionId) ||
+      this.extensionSessions.has(sessionId)
+    );
   }
 
   resolveSessionIdForAgent(
@@ -740,7 +1064,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const trimmedBrowserId = windowId.trim();
-    return this.desktopSessionsByWindowId.get(trimmedBrowserId);
+    return (
+      this.desktopSessionsByWindowId.get(trimmedBrowserId) ??
+      this.extensionSessionsByWindowId.get(trimmedBrowserId)
+    );
   }
 
   async getConsoleLogSnapshot(
@@ -754,6 +1081,29 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       includeArguments?: boolean;
     }
   ): Promise<BrowserConsoleLogSnapshot> {
+    if (this.isExtensionAutomationSession(sessionId, options?.agentId)) {
+      const page = Math.max(1, options?.page ?? 1);
+      const pageSize = Math.max(1, options?.pageSize ?? 50);
+      return {
+        sessionId,
+        page,
+        pageSize,
+        total: 0,
+        totalPages: 0,
+        hasMore: false,
+        countsByLevel: {},
+        filters: {
+          levels: options?.levels,
+          search: options?.search ?? null,
+        },
+        entries: [],
+        file: {
+          hostPath: '',
+          assetPath: undefined,
+          sharedPath: undefined,
+        },
+      };
+    }
     if (!this.isDesktopAutomationSession(sessionId, options?.agentId)) {
       return super.getConsoleLogSnapshot(sessionId, options);
     }
@@ -894,16 +1244,51 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   }
 
   getSessionInfo(sessionId: string) {
+    if (this.isExtensionAutomationSession(sessionId)) {
+      const record = this.getExtensionSession(sessionId);
+      if (record) {
+        return {
+          sessionId: record.sessionId,
+          agentId: record.agentId,
+          windowId: record.windowId,
+          isActive: true,
+          url: undefined,
+          title: undefined,
+          browserType: 'chrome',
+          createdAt: new Date(),
+        };
+      }
+    }
     return super.getSessionInfo(sessionId) ?? this.desktopProvider.getSessionInfo(sessionId);
   }
 
   async listBrowsersForAgent(agentId: string) {
     const browsers = await super.listBrowsersForAgent(agentId);
     const desktopSessions = await this.desktopProvider.listSessionsForAgent(agentId);
-    return [...browsers, ...desktopSessions];
+    const extensionSessions = Array.from(this.extensionSessions.values())
+      .filter(record => record.agentId === agentId)
+      .map(record => ({
+        windowId: record.windowId,
+        sessionId: record.sessionId,
+        currentUrl: '',
+        title: '',
+        runtime: 'chrome' as const,
+        createdAt: undefined,
+      }));
+    return [...browsers, ...desktopSessions, ...extensionSessions];
   }
 
   async getPageInfo(sessionId: string): Promise<BrowserProviderPageInfo> {
+    if (this.isExtensionAutomationSession(sessionId)) {
+      const extensionSession = this.getExtensionSession(sessionId);
+      const info = await this.chromeExtensionService.getPageInfo({
+        tabId: extensionSession?.tabId,
+      });
+      return {
+        url: info?.url ?? '',
+        title: info?.title ?? '',
+      };
+    }
     if (this.isDesktopAutomationSession(sessionId)) {
       return this.desktopProvider.getPageInfo(sessionId);
     }
@@ -914,6 +1299,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const stats = super.getSessionStats(sessionId);
     if (stats) {
       return stats;
+    }
+
+    const extensionSession = this.getExtensionSession(sessionId);
+    if (extensionSession) {
+      return {
+        sessionId,
+        agentId: extensionSession.agentId,
+        browserProfileId: undefined,
+        createdAt: undefined,
+        networkRequests: 'captured_via_extension',
+        consoleLogs: 0,
+        currentUrl: '',
+      };
     }
 
     const desktopSession = this.getDesktopSession(sessionId);
@@ -944,6 +1342,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       windowId?: string;
     }
   ): Promise<{ metadata: BrowserToolMetadata; preview: string }> {
+    if (this.isExtensionAutomationSession(sessionId)) {
+      const metadata = await this.buildExtensionToolMetadata(sessionId, options);
+      const preview = this.formatMetadataPreview(metadata);
+      return { metadata, preview };
+    }
     if (!this.isDesktopAutomationSession(sessionId)) {
       return super.getLightweightMetadata(sessionId, options);
     }
@@ -960,14 +1363,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const trimmedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
     const extensionResult = await this.tryExecuteViaChromeExtension(trimmedWindowId, code);
     if (extensionResult) {
+      console.log('✅ [BrowserAutomationService] JavaScript executed via Chrome extension');
       return extensionResult;
     }
 
     if (process.platform === 'darwin') {
       try {
+        console.log('🍎 [BrowserAutomationService] Falling back to AppleScript');
         return await this.desktopProvider.executeJavaScript(windowId, code);
       } catch {
         // Fall through to Playwright if AppleScript fails.
+        console.warn(
+          '⚠️ [BrowserAutomationService] AppleScript failed; falling back to Playwright'
+        );
       }
     }
 
@@ -975,6 +1383,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const playwrightSession = this.getSessionByWindowIdentifier(trimmedWindowId);
       if (playwrightSession) {
         try {
+          console.log('🎭 [BrowserAutomationService] Executing JavaScript via Playwright');
           const normalized = ensureFinalExpressionReturns(code);
           const executableCode = normalized.code;
           if (normalized.addedImplicitReturn) {
@@ -1020,6 +1429,32 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     y: number,
     options?: { implicitWaitMs?: number }
   ): Promise<any> {
+    if (this.isExtensionAutomationSession(sessionId)) {
+      const extensionSession = this.getExtensionSession(sessionId);
+      const code = `(() => {
+        const x = ${Math.round(x)};
+        const y = ${Math.round(y)};
+        const el = document.elementFromPoint(x, y);
+        if (!el) return { ok: false, error: 'No element at coordinates' };
+        const evtInit = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
+        el.dispatchEvent(new MouseEvent('mousemove', evtInit));
+        el.dispatchEvent(new MouseEvent('mousedown', evtInit));
+        el.dispatchEvent(new MouseEvent('mouseup', evtInit));
+        el.dispatchEvent(new MouseEvent('click', evtInit));
+        if (typeof el.click === 'function') {
+          el.click();
+        }
+        return { ok: true };
+      })()`;
+      const result = await this.chromeExtensionService.executeJavaScript(code, {
+        tabId: extensionSession?.tabId,
+      });
+      return {
+        success: result.success && result.result?.ok !== false,
+        error: result.success ? undefined : result.error,
+        clickedAt: { x, y },
+      };
+    }
     if (this.isDesktopAutomationSession(sessionId)) {
       return this.desktopProvider.click(sessionId, x, y);
     }
@@ -1035,6 +1470,51 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       clearBehavior?: 'none' | 'selectAllDelete';
     } = {}
   ): Promise<any> {
+    if (this.isExtensionAutomationSession(sessionId)) {
+      const extensionSession = this.getExtensionSession(sessionId);
+      const shouldClear = options.clearBehavior === 'selectAllDelete';
+      const shouldPressEnter = Boolean(options.pressEnter);
+      const code = `(() => {
+        const value = ${JSON.stringify(text)};
+        const clear = ${JSON.stringify(shouldClear)};
+        const pressEnter = ${JSON.stringify(shouldPressEnter)};
+        const el = document.activeElement;
+        if (!el) return { ok: false, error: 'No active element' };
+        const isEditable = el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+        if (!isEditable) return { ok: false, error: 'Active element is not editable' };
+        const dispatchInput = () => {
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        if (el.isContentEditable) {
+          if (clear) {
+            el.innerText = '';
+          }
+          el.innerText = value;
+          dispatchInput();
+        } else {
+          if (clear) {
+            el.value = '';
+          }
+          el.value = value;
+          dispatchInput();
+        }
+        if (pressEnter) {
+          const evt = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true });
+          el.dispatchEvent(evt);
+          el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+        }
+        return { ok: true };
+      })()`;
+      const result = await this.chromeExtensionService.executeJavaScript(code, {
+        tabId: extensionSession?.tabId,
+      });
+      return {
+        success: result.success && result.result?.ok !== false,
+        error: result.success ? undefined : result.error,
+        typedText: text,
+      };
+    }
     if (this.isDesktopAutomationSession(sessionId)) {
       return this.desktopProvider.type(sessionId, text, {
         pressEnter: options.pressEnter,
@@ -1045,6 +1525,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   }
 
   async scrollBy(sessionId: string, deltas: { deltaX?: number; deltaY?: number }): Promise<void> {
+    if (this.isExtensionAutomationSession(sessionId)) {
+      const extensionSession = this.getExtensionSession(sessionId);
+      const code = `window.scrollBy(${Number(deltas.deltaX ?? 0)}, ${Number(deltas.deltaY ?? 0)});`;
+      await this.chromeExtensionService.executeJavaScript(code, {
+        tabId: extensionSession?.tabId,
+      });
+      return;
+    }
     if (this.isDesktopAutomationSession(sessionId)) {
       await this.desktopProvider.scroll(sessionId, deltas.deltaX ?? 0, deltas.deltaY ?? 0);
       return;
@@ -1071,15 +1559,101 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     savePath: string,
     options?: BrowserProviderScreenshotOptions
   ): Promise<BrowserProviderScreenshotResult> {
+    if (this.isExtensionAutomationSession(sessionId)) {
+      const extensionSession = this.getExtensionSession(sessionId);
+      const result = await this.chromeExtensionService.captureScreenshot({
+        tabId: extensionSession?.tabId,
+      });
+      if (!result.success || !result.dataUrl) {
+        return {
+          success: false,
+          error: result.error || 'Failed to capture screenshot via extension',
+        };
+      }
+      const base64 = result.dataUrl.split(',')[1] ?? '';
+      await fs.promises.writeFile(savePath, Buffer.from(base64, 'base64'));
+      return {
+        success: true,
+        screenshotPath: savePath,
+        format: 'png',
+      };
+    }
     if (this.isDesktopAutomationSession(sessionId)) {
       return this.desktopProvider.screenshot(sessionId, savePath, options);
     }
     return super.screenshot(sessionId, savePath, options);
   }
 
+  private async buildExtensionToolMetadata(
+    sessionId: string,
+    options?: {
+      url?: string;
+      title?: string;
+      capturePath?: string;
+      traceZipPath?: string;
+      agentId?: string;
+      windowId?: string;
+    }
+  ): Promise<BrowserToolMetadata> {
+    const extensionSession = this.getExtensionSession(sessionId);
+    if (!extensionSession) {
+      throw new Error(`Extension session not found: ${sessionId}`);
+    }
+
+    const timestamp = new Date().toISOString();
+    let currentUrl = options?.url;
+    let title = options?.title;
+    if (!currentUrl || !title) {
+      try {
+        const pageInfo = await this.getPageInfo(sessionId);
+        currentUrl = currentUrl ?? pageInfo.url;
+        title = title ?? pageInfo.title;
+      } catch {
+        currentUrl = currentUrl ?? '';
+        title = title ?? '';
+      }
+    }
+
+    const sessionPath = this.ensureDesktopSessionPath(
+      sessionId,
+      extensionSession.agentId,
+      extensionSession.windowId
+    );
+    const sessionPaths = this.buildDesktopSessionPaths(sessionPath);
+
+    const metadata: BrowserToolMetadata = {
+      sessionId,
+      agentId: extensionSession.agentId,
+      url: currentUrl ?? '',
+      title: title ?? '',
+      timestamp,
+      pageOverview: null,
+      sessionStats: this.getSessionStats(sessionId),
+      pageMetadata: {
+        title: title ?? '',
+        url: currentUrl ?? '',
+        timestamp,
+        viewport: null,
+        sessionId,
+        agentId: extensionSession.agentId,
+      },
+      paths: {
+        session: sessionPaths,
+      },
+      capturePath: undefined,
+      screenshotPath: sessionPaths.screenshotPath,
+      indexHtmlPath: sessionPaths.pageHtmlPath,
+      networkRequestsPath: sessionPaths.networkRequestsPath,
+      consoleLogsPath: sessionPaths.consoleLogsPath,
+      traceZipPath: undefined,
+    };
+
+    return metadata;
+  }
+
   /**
-   * Override to include desktop automation sessions in the profile session history.
-   * This ensures OSA browser sessions appear alongside Playwright sessions.
+   * Override to include desktop/extension automation sessions in the profile session history.
+   * This ensures native Chrome and extension sessions appear alongside Playwright sessions.
    */
   async getSessionsForProfile(profileId: string): Promise<any[]> {
     // Get base results from parent (Playwright sessions)
@@ -1107,6 +1681,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
     }
 
+    for (const [sessionId, extensionRecord] of this.extensionSessions.entries()) {
+      const historyRecord = history.get(sessionId);
+      if (!historyRecord || historyRecord.profileId !== profileId) {
+        continue;
+      }
+
+      historyRecord.status = 'active';
+      historyRecord.endTime = undefined;
+      if (extensionRecord.windowId) {
+        historyRecord.windowId = extensionRecord.windowId;
+      }
+    }
+
     // Re-map with updated desktop session status
     return baseResults.map(result => {
       const desktopRecord = this.desktopSessions.get(result.sessionId);
@@ -1119,6 +1706,15 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           status: isActive ? 'active' : result.status,
           currentUrl: sessionInfo?.url || result.currentUrl,
           runtime: 'chrome', // OSA uses native Chrome
+        };
+      }
+      const extensionRecord = this.extensionSessions.get(result.sessionId);
+      if (extensionRecord) {
+        return {
+          ...result,
+          isActive: true,
+          status: 'active',
+          runtime: 'chrome',
         };
       }
       return result;

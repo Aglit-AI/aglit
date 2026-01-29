@@ -115,6 +115,7 @@ export class NavigateWithDebuggerTool extends BaseBrowserTool {
       runtime: 'chrome', // Force Playwright, not OSA
       forkProfile: false, // Don't fork - use fresh sandboxed profile
       startInFocus: true, // Bring to front for debugging
+      forcePlaywright: true,
     };
 
     try {

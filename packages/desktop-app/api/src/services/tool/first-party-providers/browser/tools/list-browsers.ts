@@ -75,7 +75,11 @@ No browser sessions are currently open. Use \`p1_browser\` with \`action: "navig
       const browsersList = browsers
         .map((browser, index) => {
           const browserType =
-            browser.runtime === 'osa' ? '🍎 OSA (Native macOS)' : '🎭 Playwright (Sandboxed)';
+            browser.runtime === 'osa'
+              ? '🍎 OSA (Native macOS)'
+              : browser.runtime === 'chrome'
+                ? '🧩 Chrome Extension'
+                : '🎭 Playwright (Sandboxed)';
           const url = browser.currentUrl || 'about:blank';
           const title = browser.title || 'Untitled';
 

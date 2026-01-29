@@ -385,8 +385,35 @@ function handleMessage(message) {
       sendMessage({
         type: 'executeScript',
         code: message.code,
+        tabId: message.tabId,
         requestId: message.requestId,
         auth: createMessageAuth('executeScript'),
+      });
+      break;
+
+    case 'getPageInfo':
+      sendMessage({
+        type: 'getPageInfo',
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('getPageInfo'),
+      });
+      break;
+
+    case 'getNetworkLogs':
+      sendMessage({
+        type: 'getNetworkLogs',
+        requestId: message.requestId,
+        auth: createMessageAuth('getNetworkLogs'),
+      });
+      break;
+
+    case 'captureScreenshot':
+      sendMessage({
+        type: 'captureScreenshot',
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('captureScreenshot'),
       });
       break;
 
@@ -410,6 +437,41 @@ function handleMessage(message) {
         downloadId: message.downloadId,
         requestId: message.requestId,
         auth: createMessageAuth('getDownloadProgress'),
+      });
+      break;
+
+    case 'listTabs':
+      sendMessage({
+        type: 'listTabs',
+        requestId: message.requestId,
+        auth: createMessageAuth('listTabs'),
+      });
+      break;
+
+    case 'openTab':
+      sendMessage({
+        type: 'openTab',
+        url: message.url,
+        requestId: message.requestId,
+        auth: createMessageAuth('openTab'),
+      });
+      break;
+
+    case 'closeTab':
+      sendMessage({
+        type: 'closeTab',
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('closeTab'),
+      });
+      break;
+
+    case 'switchTab':
+      sendMessage({
+        type: 'switchTab',
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('switchTab'),
       });
       break;
 

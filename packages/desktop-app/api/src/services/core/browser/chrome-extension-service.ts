@@ -8,6 +8,7 @@
 import { exec } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 import { singleton } from 'tsyringe';
@@ -22,10 +23,12 @@ const EXTENSION_ID_WEBSTORE = 'bbobmchijgohbkajmidhccpdgmdfinno';
 const EXTENSION_ID_DEV = 'eachkimkigjndnpfnaonddkfhpmahpkf';
 const NATIVE_HOST_NAME = 'com.aglit.ai.chrome_bridge';
 const SECRET_FILE_NAME = '.extension-secret';
+const EXTENSION_NAMES = ['Aglit AI', 'Aglit AI (Dev)'];
 
 interface ExtensionExecuteResult {
   success: boolean;
   result?: any;
+  tabId?: number;
   error?: string;
 }
 
@@ -179,7 +182,10 @@ export class ChromeExtensionService {
   /**
    * Execute JavaScript in the active Chrome tab via the extension
    */
-  async executeJavaScript(code: string): Promise<ExtensionExecuteResult> {
+  async executeJavaScript(
+    code: string,
+    options?: { tabId?: number }
+  ): Promise<ExtensionExecuteResult> {
     try {
       // Check if extension is available first
       const available = await this.isExtensionAvailable();
@@ -195,6 +201,7 @@ export class ChromeExtensionService {
         {
           type: 'executeScript',
           code,
+          tabId: options?.tabId,
         },
         10000
       );
@@ -203,6 +210,7 @@ export class ChromeExtensionService {
         return {
           success: true,
           result: response.result,
+          tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
         };
       } else {
         return {
@@ -221,14 +229,19 @@ export class ChromeExtensionService {
   /**
    * Get current page info (title, URL) from the active tab
    */
-  async getPageInfo(): Promise<{ title?: string; url?: string } | null> {
+  async getPageInfo(options?: {
+    tabId?: number;
+  }): Promise<{ title?: string; url?: string } | null> {
     try {
       const available = await this.isExtensionAvailable();
       if (!available) {
         return null;
       }
 
-      const response = await this.sendNativeMessage({ type: 'getPageInfo' }, 5000);
+      const response = await this.sendNativeMessage(
+        { type: 'getPageInfo', tabId: options?.tabId },
+        5000
+      );
       if (response.ok) {
         return {
           title: response.title,
@@ -463,13 +476,13 @@ export class ChromeExtensionService {
       const platform = process.platform;
 
       // Path to the native messaging host script
-      const hostScriptPath = path.join(__dirname, 'chrome-native-host.js');
+      const hostScriptPath = this.resolveNativeHostScriptPath();
 
       // Verify the script exists
-      if (!fs.existsSync(hostScriptPath)) {
+      if (!hostScriptPath || !fs.existsSync(hostScriptPath)) {
         return {
           success: false,
-          error: `Native messaging host script not found at ${hostScriptPath}`,
+          error: `Native messaging host script not found at ${hostScriptPath ?? 'unknown path'}`,
         };
       }
 
@@ -490,18 +503,25 @@ export class ChromeExtensionService {
         hostExecutablePath = hostCmdPath;
       }
 
+      const detectedExtensionIds = this.findInstalledExtensionIds();
+      const allowedOrigins = new Set<string>();
+      allowedOrigins.add(`chrome-extension://${EXTENSION_ID_WEBSTORE}/`);
+      allowedOrigins.add(`chrome-extension://${EXTENSION_ID_DEV}/`);
+      detectedExtensionIds.forEach(id => allowedOrigins.add(`chrome-extension://${id}/`));
+
+      if (detectedExtensionIds.length === 0) {
+        console.warn(
+          '⚠️ [ChromeExtensionService] No installed extension IDs detected; native host will allow only known IDs.'
+        );
+      }
+
       // Create the native messaging host manifest
-      // Include both dev and Web Store extension IDs, plus wildcard for flexibility
       const manifest = {
         name: NATIVE_HOST_NAME,
         description: 'Aglit AI Chrome Extension Bridge',
         path: hostExecutablePath,
         type: 'stdio',
-        allowed_origins: [
-          `chrome-extension://${EXTENSION_ID_WEBSTORE}/`, // Chrome Web Store
-          `chrome-extension://${EXTENSION_ID_DEV}/`, // Dev unpacked
-          'chrome-extension://*/', // Wildcard for other dev builds
-        ],
+        allowed_origins: Array.from(allowedOrigins),
       };
 
       let manifestDir: string;
@@ -551,6 +571,281 @@ export class ChromeExtensionService {
         error: error instanceof Error ? error.message : String(error),
       };
     }
+  }
+
+  async listTabs(): Promise<
+    Array<{
+      id: number;
+      index: number;
+      url?: string;
+      title?: string;
+      active: boolean;
+      windowId?: number;
+    }>
+  > {
+    const available = await this.isExtensionAvailable();
+    if (!available) {
+      return [];
+    }
+    const response = await this.sendNativeMessage({ type: 'listTabs' }, 5000);
+    if (!response.ok || !Array.isArray(response.tabs)) {
+      return [];
+    }
+    return response.tabs;
+  }
+
+  async openTab(url?: string): Promise<{ success: boolean; tabId?: number; error?: string }> {
+    const available = await this.isExtensionAvailable();
+    if (!available) {
+      return { success: false, error: 'Chrome extension not available' };
+    }
+    const response = await this.sendNativeMessage({ type: 'openTab', url }, 10000);
+    if (response.ok) {
+      return { success: true, tabId: response.tabId };
+    }
+    return { success: false, error: response.error || 'Failed to open tab' };
+  }
+
+  async closeTab(tabId: number): Promise<{ success: boolean; error?: string }> {
+    const available = await this.isExtensionAvailable();
+    if (!available) {
+      return { success: false, error: 'Chrome extension not available' };
+    }
+    const response = await this.sendNativeMessage({ type: 'closeTab', tabId }, 5000);
+    if (response.ok) {
+      return { success: true };
+    }
+    return { success: false, error: response.error || 'Failed to close tab' };
+  }
+
+  async activateTab(tabId: number): Promise<{ success: boolean; error?: string }> {
+    const available = await this.isExtensionAvailable();
+    if (!available) {
+      return { success: false, error: 'Chrome extension not available' };
+    }
+    const response = await this.sendNativeMessage({ type: 'switchTab', tabId }, 5000);
+    if (response.ok) {
+      return { success: true };
+    }
+    return { success: false, error: response.error || 'Failed to switch tab' };
+  }
+
+  /**
+   * Capture a screenshot of the active tab via the Chrome extension.
+   */
+  async captureScreenshot(options?: {
+    tabId?: number;
+  }): Promise<{ success: boolean; dataUrl?: string; error?: string }> {
+    try {
+      const available = await this.isExtensionAvailable();
+      if (!available) {
+        return {
+          success: false,
+          error: 'Chrome extension not available',
+        };
+      }
+
+      const response = await this.sendNativeMessage(
+        { type: 'captureScreenshot', tabId: options?.tabId },
+        5000
+      );
+      if (response.ok && response.dataUrl) {
+        return {
+          success: true,
+          dataUrl: response.dataUrl,
+        };
+      }
+      return {
+        success: false,
+        error: response.error || 'Failed to capture screenshot',
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
+   * Get network logs captured by the extension debugger.
+   */
+  async getNetworkLogs(): Promise<{ success: boolean; logs?: any[]; error?: string }> {
+    try {
+      const available = await this.isExtensionAvailable();
+      if (!available) {
+        return {
+          success: false,
+          error: 'Chrome extension not available',
+        };
+      }
+
+      const response = await this.sendNativeMessage({ type: 'getNetworkLogs' }, 5000);
+      if (response.ok) {
+        return {
+          success: true,
+          logs: Array.isArray(response.logs) ? response.logs : [],
+        };
+      }
+
+      return {
+        success: false,
+        error: response.error || 'Failed to get network logs',
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
+   * Resolve native messaging host script across dev/prod layouts.
+   */
+  private resolveNativeHostScriptPath(): string | null {
+    const candidates = [
+      path.join(__dirname, 'chrome-native-host.js'),
+      path.join(
+        PathManager.getAppInstallationPath(),
+        'api',
+        'src',
+        'services',
+        'core',
+        'browser',
+        'chrome-native-host.js'
+      ),
+      path.join(
+        PathManager.getAppInstallationPath(),
+        'api',
+        'dist',
+        'src',
+        'services',
+        'core',
+        'browser',
+        'chrome-native-host.js'
+      ),
+      ...PathManager.getBundledResourceCandidates([
+        ['dist-electron', 'desktop-app', 'electron', 'chrome-native-host.js'],
+        [
+          'dist-electron',
+          'desktop-app',
+          'api',
+          'src',
+          'services',
+          'core',
+          'browser',
+          'chrome-native-host.js',
+        ],
+        [
+          'dist-electron',
+          'desktop-app',
+          'api',
+          'dist',
+          'src',
+          'services',
+          'core',
+          'browser',
+          'chrome-native-host.js',
+        ],
+      ]),
+    ];
+
+    for (const candidate of candidates) {
+      if (candidate && fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    console.warn('⚠️ [ChromeExtensionService] Native host script not found. Tried:', candidates);
+    return null;
+  }
+
+  private getChromePreferencesPaths(): string[] {
+    if (process.platform === 'darwin') {
+      const basePath = path.join(
+        os.homedir(),
+        'Library',
+        'Application Support',
+        'Google',
+        'Chrome'
+      );
+      return ['Default', 'Profile 1', 'Profile 2', 'Profile 3', 'Profile 4', 'Profile 5'].flatMap(
+        profile => [
+          path.join(basePath, profile, 'Preferences'),
+          path.join(basePath, profile, 'Secure Preferences'),
+        ]
+      );
+    }
+
+    if (process.platform === 'win32') {
+      const basePath = path.join(
+        process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+        'Google',
+        'Chrome',
+        'User Data'
+      );
+      return ['Default', 'Profile 1', 'Profile 2', 'Profile 3', 'Profile 4', 'Profile 5'].flatMap(
+        profile => [
+          path.join(basePath, profile, 'Preferences'),
+          path.join(basePath, profile, 'Secure Preferences'),
+        ]
+      );
+    }
+
+    const basePath = path.join(os.homedir(), '.config', 'google-chrome');
+    return ['Default', 'Profile 1', 'Profile 2', 'Profile 3', 'Profile 4', 'Profile 5'].flatMap(
+      profile => [
+        path.join(basePath, profile, 'Preferences'),
+        path.join(basePath, profile, 'Secure Preferences'),
+      ]
+    );
+  }
+
+  private findInstalledExtensionIds(): string[] {
+    const ids = new Set<string>();
+    const paths = this.getChromePreferencesPaths();
+    const expectedPath = path.join(PathManager.getUserDataPath(), 'chrome-extension').toLowerCase();
+
+    for (const prefPath of paths) {
+      try {
+        if (!fs.existsSync(prefPath)) {
+          continue;
+        }
+        const raw = fs.readFileSync(prefPath, 'utf8');
+        const preferences = JSON.parse(raw) as Record<string, any>;
+        const settings = preferences?.extensions?.settings;
+        if (!settings || typeof settings !== 'object') {
+          continue;
+        }
+
+        for (const [extensionId, extensionData] of Object.entries(settings)) {
+          if (!extensionData || typeof extensionData !== 'object') {
+            continue;
+          }
+          const record = extensionData as Record<string, any>;
+          const manifestName = record.manifest?.name;
+          const extensionPath = record.path;
+          const isNameMatch =
+            typeof manifestName === 'string' && EXTENSION_NAMES.includes(manifestName);
+          const normalizedPath =
+            typeof extensionPath === 'string' ? extensionPath.toLowerCase() : '';
+          const isPathMatch = Boolean(
+            normalizedPath &&
+            (normalizedPath.includes('aglit') || normalizedPath.includes(expectedPath))
+          );
+
+          if (!isNameMatch && !isPathMatch) {
+            continue;
+          }
+          ids.add(extensionId);
+        }
+      } catch {
+        // Ignore parse errors for locked/partial files.
+      }
+    }
+
+    return Array.from(ids);
   }
 
   /**
