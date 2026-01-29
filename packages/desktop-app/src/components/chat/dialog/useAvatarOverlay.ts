@@ -43,8 +43,6 @@ export interface UseAvatarOverlayOptions {
   sessionId: string | null;
   /** Agent ID for the current session */
   agentId: string;
-  /** Voice session ID for voice mode */
-  voiceSessionId?: string | null;
   /** Current UI mode (text or voice) */
   mode: ChatUIMode;
   /** Agent configuration (for name and introduction phrases) */

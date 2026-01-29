@@ -51,8 +51,6 @@ export interface UseSpeechQueueOptions {
   agentId?: string;
   /** Session ID for the chat */
   sessionId: string | null;
-  /** Voice session ID for TTS streaming */
-  voiceSessionId?: string;
   /** Whether to disable speech queue (when voice server handles TTS) */
   disabled?: boolean;
   /** Callback when dialog text should be updated */
@@ -95,7 +93,6 @@ export function useSpeechQueue(options: UseSpeechQueueOptions) {
   const {
     agentId,
     sessionId,
-    voiceSessionId,
     disabled = false,
     onDialogTextChange,
     onPlayTTS,
@@ -172,7 +169,7 @@ export function useSpeechQueue(options: UseSpeechQueueOptions) {
           },
           x_aglit_ai_tool_reason: `UI: Speak ${current.priority}`,
           agentId,
-          sessionId: voiceSessionId ?? sessionId ?? undefined,
+          sessionId: sessionId ?? undefined,
         });
 
         if (result.success) {
@@ -228,7 +225,6 @@ export function useSpeechQueue(options: UseSpeechQueueOptions) {
     speechQueue,
     agentId,
     sessionId,
-    voiceSessionId,
     disabled,
     onDialogTextChange,
     onPlayTTS,

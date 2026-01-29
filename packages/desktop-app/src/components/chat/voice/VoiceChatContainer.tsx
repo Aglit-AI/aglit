@@ -291,8 +291,6 @@ interface TTSAnimation {
 interface VoiceChatContainerProps {
   /** Session ID for the chat (null when session not yet created - lazy session) */
   sessionId: string | null;
-  /** Voice session ID for TTS streaming - used to match voice WebSocket session and voiceSessionStore */
-  voiceSessionId?: string;
   /** Agent ID for tool execution - also used to read agent data from store */
   agentId?: string;
   /** Optional agent config override (for remote chat where agent is not in store) */
@@ -311,7 +309,6 @@ interface VoiceChatContainerProps {
 
 export const VoiceChatContainer = memo(function VoiceChatContainer({
   sessionId,
-  voiceSessionId,
   agentId,
   agentConfigOverride = null,
   skipIntroPhrase = false,
@@ -325,9 +322,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // - agentStore: agent config (avatar model/scene settings)
   // - sessionConversationStore: session data (messages, scene state)
   // ============================================================================
-  const resolvedVoiceSessionId =
-    normalizeSessionId(sessionId) ?? normalizeSessionId(voiceSessionId) ?? null;
-  const storeState = useVoiceSession(resolvedVoiceSessionId ?? '');
+  const resolvedSessionId = normalizeSessionId(sessionId) ?? null;
+  const storeState = useVoiceSession(resolvedSessionId ?? '');
   const voiceAssistantResponse = storeState.voiceAssistantResponse ?? null;
 
   // Store actions for triggering callbacks (replaces callback props)
@@ -336,7 +332,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const setPhonemeSchedule = useVoiceSessionStore(s => s.setPhonemeSchedule);
 
   // TTS player from store (registered by ChatDialog)
-  const onPlayTTS = useTTSPlayer(resolvedVoiceSessionId ?? undefined);
+  const onPlayTTS = useTTSPlayer(resolvedSessionId ?? undefined);
 
   // Read streamingText and agentName from voiceSessionStore
   const streamingText = storeState.streamingOutput ?? undefined;
@@ -384,8 +380,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     state => state.updateLastAssistantMessage
   );
   const conversation = useMemo(
-    () => (resolvedVoiceSessionId ? getConversation(resolvedVoiceSessionId) : null),
-    [resolvedVoiceSessionId, getConversation]
+    () => (resolvedSessionId ? getConversation(resolvedSessionId) : null),
+    [resolvedSessionId, getConversation]
   );
   const hasExistingMessages = useMemo(() => {
     const msgs = conversation?.messages;
@@ -394,19 +390,47 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     return msgs.length > 0;
   }, [conversation?.messages]);
   const initialSceneState = conversation?.sessionContext?.sceneState ?? null;
-  const initialDialogContent = conversation?.sessionContext?.lastDialogContent ?? null;
+  const restoredDialogContent = useMemo(() => {
+    const sessionDialog = conversation?.sessionContext?.lastDialogContent;
+    if (sessionDialog && sessionDialog.trim()) {
+      return sessionDialog;
+    }
+    const messages = conversation?.messages ?? [];
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (message.role !== 'assistant') {
+        continue;
+      }
+      if (message.hidden) {
+        continue;
+      }
+      const content = typeof message.content === 'string' ? message.content.trim() : '';
+      if (!content) {
+        continue;
+      }
+      const metadata = message.metadata as
+        | { fromVoiceReasoning?: boolean; fromVoiceToolReason?: boolean; isReasoning?: boolean }
+        | undefined;
+      if (metadata?.fromVoiceReasoning || metadata?.fromVoiceToolReason || metadata?.isReasoning) {
+        continue;
+      }
+      return content;
+    }
+    return null;
+  }, [conversation?.messages, conversation?.sessionContext?.lastDialogContent]);
+  const initialDialogContent = restoredDialogContent ?? null;
   const conversationHydrated = Boolean(conversation);
 
   const lastPersistedAssistantRef = useRef<string | null>(null);
 
   const upsertReasoningMessage = useCallback(
     (text: string, source: 'tool' | 'reasoning') => {
-      if (!resolvedVoiceSessionId) return;
+      if (!resolvedSessionId) return;
       const trimmed = text.trim();
       if (!trimmed) return;
 
       const store = useSessionConversationStore.getState();
-      const existingConversation = store.getConversation(resolvedVoiceSessionId);
+      const existingConversation = store.getConversation(resolvedSessionId);
       const lastMessage =
         existingConversation?.messages?.[existingConversation.messages.length - 1];
       const lastContent =
@@ -425,7 +449,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         if (lastContent === trimmed) {
           return;
         }
-        updateLastAssistantMessage(resolvedVoiceSessionId, trimmed);
+        updateLastAssistantMessage(resolvedSessionId, trimmed);
         return;
       }
 
@@ -437,7 +461,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         return;
       }
 
-      appendConversationMessage(resolvedVoiceSessionId, {
+      appendConversationMessage(resolvedSessionId, {
         role: 'assistant',
         content: trimmed,
         timestamp: new Date(),
@@ -450,12 +474,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         },
       });
     },
-    [appendConversationMessage, resolvedVoiceSessionId, updateLastAssistantMessage]
+    [appendConversationMessage, resolvedSessionId, updateLastAssistantMessage]
   );
 
   const upsertAssistantMessage = useCallback(
     (text: string) => {
-      if (!resolvedVoiceSessionId) return;
+      if (!resolvedSessionId) return;
       const trimmed = text.trim();
       if (!trimmed) return;
       if (lastPersistedAssistantRef.current === trimmed) {
@@ -464,7 +488,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       lastPersistedAssistantRef.current = trimmed;
 
       const store = useSessionConversationStore.getState();
-      const existingConversation = store.getConversation(resolvedVoiceSessionId);
+      const existingConversation = store.getConversation(resolvedSessionId);
       const lastMessage =
         existingConversation?.messages?.[existingConversation.messages.length - 1];
       const lastContent =
@@ -476,7 +500,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         if (lastContent === trimmed) {
           return;
         }
-        appendConversationMessage(resolvedVoiceSessionId, {
+        appendConversationMessage(resolvedSessionId, {
           role: 'assistant',
           content: trimmed,
           timestamp: new Date(),
@@ -492,7 +516,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       }
 
       if (!lastMessage || lastMessage.role !== 'assistant') {
-        appendConversationMessage(resolvedVoiceSessionId, {
+        appendConversationMessage(resolvedSessionId, {
           role: 'assistant',
           content: trimmed,
           timestamp: new Date(),
@@ -503,15 +527,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         return;
       }
 
-      updateLastAssistantMessage(resolvedVoiceSessionId, trimmed);
+      updateLastAssistantMessage(resolvedSessionId, trimmed);
     },
-    [appendConversationMessage, resolvedVoiceSessionId, updateLastAssistantMessage]
+    [appendConversationMessage, resolvedSessionId, updateLastAssistantMessage]
   );
 
   const playedSpeakAudioRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     playedSpeakAudioRef.current.clear();
-  }, [resolvedVoiceSessionId]);
+  }, [resolvedSessionId]);
 
   // Play speak tool audio (non-UI) and push phoneme schedule to the store
   // Only run in main window - overlay window should not play TTS from tool executions
@@ -521,11 +545,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     const isOverlay = typeof window !== 'undefined' && !!(window as any).avatarOverlayAPI;
     if (isOverlay) return;
 
-    if (!resolvedVoiceSessionId || !onPlayTTS) return;
+    if (!resolvedSessionId || !onPlayTTS) return;
     const executions = conversation?.toolExecutions ?? [];
     if (executions.length === 0) {
       console.log('[VoiceChat] No tool executions yet for TTS scan', {
-        sessionId: resolvedVoiceSessionId,
+        sessionId: resolvedSessionId,
       });
       return;
     }
@@ -544,22 +568,22 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
       playedSpeakAudioRef.current.add(execution.id);
       console.log('[VoiceChat] TTS playback from tool execution', {
-        sessionId: resolvedVoiceSessionId,
+        sessionId: resolvedSessionId,
         toolId: execution.id,
         toolName: execution.toolName,
         audioPath: audioInfo.audioPath,
         streamed: audioInfo.streamed,
       });
       if (audioInfo.phonemes?.length) {
-        setPhonemeSchedule(resolvedVoiceSessionId, audioInfo.phonemes, Date.now());
+        setPhonemeSchedule(resolvedSessionId, audioInfo.phonemes, Date.now());
       }
       void onPlayTTS(audioInfo.audioPath);
       console.log('[VoiceChat] onPlayTTS invoked', {
-        sessionId: resolvedVoiceSessionId,
+        sessionId: resolvedSessionId,
         audioPath: audioInfo.audioPath,
       });
     }
-  }, [conversation?.toolExecutions, onPlayTTS, setPhonemeSchedule, resolvedVoiceSessionId]);
+  }, [conversation?.toolExecutions, onPlayTTS, setPhonemeSchedule, resolvedSessionId]);
 
   // Reserved for future approval-mode-aware voice features
   void useProviderSettingsStore(state => state.toolApprovalMode);
@@ -616,7 +640,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     onApproveTool: onApprovePendingTool,
     onRejectTool: onRejectPendingTool,
     onViewApprovalDetails,
-  } = useApprovalHandlers(resolvedVoiceSessionId ?? undefined);
+  } = useApprovalHandlers(resolvedSessionId ?? undefined);
 
   // Wake word state from store
   const effectiveIsWakeWordListening = storeState.isWakeWordListening;
@@ -696,10 +720,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
   }, []);
 
+  const avatarController = useAvatarController(resolvedSessionId ?? undefined);
   const {
     currentEmotion,
     currentAnimation,
-    speakingText,
     isSpeaking,
     sceneState,
     toolExecutionState,
@@ -710,7 +734,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     setEmotion,
     restoreSceneState,
     onAnimationComplete: baseOnAnimationComplete,
-  } = useAvatarController(resolvedVoiceSessionId ?? undefined);
+  } = avatarController;
+  const avatarSpeakingText = avatarController.speakingText;
+
+  useEffect(() => {
+    if (!restoredDialogContent) {
+      return;
+    }
+    if (dialogText || voiceAssistantResponse) {
+      return;
+    }
+    updateDialogText(restoredDialogContent);
+  }, [dialogText, voiceAssistantResponse, restoredDialogContent, updateDialogText]);
 
   // Persist tool reasons and model reasoning to the conversation store for the reasoning dialog.
   useEffect(() => {
@@ -723,19 +758,19 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     upsertReasoningMessage(currentToolReason, 'reasoning');
   }, [currentToolReason, isAnyToolActive, lastToolActivity, upsertReasoningMessage]);
 
-  // Sync speakingText from controller to dialogText for immediate text display
+  // Sync speaking text from controller to dialogText for immediate text display
   // This allows backend to emit text via speak_text event before TTS completes
   useEffect(() => {
-    if (speakingText) {
+    if (avatarSpeakingText) {
       // Cancel any pending delayed clear — new speech arrived
       if (clearDialogTimerRef.current) {
         clearTimeout(clearDialogTimerRef.current);
         clearDialogTimerRef.current = null;
       }
-      setDialogText(speakingText);
-      lastMessageRef.current = speakingText;
+      setDialogText(avatarSpeakingText);
+      lastMessageRef.current = avatarSpeakingText;
     }
-  }, [speakingText]);
+  }, [avatarSpeakingText]);
 
   // Wrap onAnimationComplete to pass through to base handler
   const wrappedOnAnimationComplete = useCallback(
@@ -861,7 +896,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           x_aglit_ai_tool_reason: `UI: Speak ${current.priority}`,
           agentId,
           // Use sessionId to match the voice WebSocket session for TTS streaming
-          sessionId: resolvedVoiceSessionId ?? undefined,
+          sessionId: resolvedSessionId ?? undefined,
         });
 
         if (result.success) {
@@ -900,13 +935,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           if (audioPath && audioPath !== 'streamed' && !data?.streamed) {
             console.log('[SpeechQueue] Playing audio from file');
             // Set phoneme schedule for lip sync before playing audio
-            if (data?.phonemes?.length && resolvedVoiceSessionId) {
+            if (data?.phonemes?.length && resolvedSessionId) {
               console.log(
                 '[SpeechQueue] Setting phoneme schedule:',
                 data.phonemes.length,
                 'phonemes'
               );
-              setPhonemeSchedule(resolvedVoiceSessionId, data.phonemes, Date.now());
+              setPhonemeSchedule(resolvedSessionId, data.phonemes, Date.now());
             }
             await onPlayTTSRef.current?.(audioPath);
           } else if (data?.streamed) {
@@ -929,7 +964,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     speechQueue,
     agentId,
     sessionId,
-    resolvedVoiceSessionId,
+    resolvedSessionId,
     updateDialogText,
     onPlayTTS,
     scheduleAnimationDeduped,
@@ -1145,7 +1180,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   const { rawDialogText, isItalicDialogText } = (() => {
     // 1. Active speech — always normal
-    if (speakingText) return { rawDialogText: speakingText, isItalicDialogText: false };
+    if (avatarSpeakingText) return { rawDialogText: avatarSpeakingText, isItalicDialogText: false };
     // 2. Spoken content — beats approval prompts and thinking text.
     //    dialogText = speech queue text (set during TTS, cleared 2s after TTS stops).
     //    voiceAssistantResponse = last spoken text from backend (persists until user speaks).
@@ -1188,7 +1223,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Debug: trace dialog text state
   useEffect(() => {
     console.log('[VoiceChat] Dialog text state:', {
-      speakingText: speakingText?.slice(0, 50),
+      speakingText: avatarSpeakingText?.slice(0, 50),
       dialogText: dialogText?.slice(0, 50),
       voiceAssistantResponse: voiceAssistantResponse?.slice(0, 50),
       storeReasoningText: storeReasoningText?.slice(0, 50),
@@ -1196,7 +1231,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       effectiveDialogText: effectiveDialogText?.slice(0, 50),
     });
   }, [
-    speakingText,
+    avatarSpeakingText,
     dialogText,
     voiceAssistantResponse,
     storeReasoningText,
@@ -1448,7 +1483,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           },
           x_aglit_ai_tool_reason: 'UI: Speak intro phrase',
           agentId,
-          sessionId: resolvedVoiceSessionId ?? undefined,
+          sessionId: resolvedSessionId ?? undefined,
         });
 
         if (result.success) {
@@ -1514,7 +1549,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     getRandomIntroPhrase,
     agentId,
     sessionId,
-    resolvedVoiceSessionId,
+    resolvedSessionId,
     initialDialogContent,
     updateDialogText,
     scheduleAnimationDeduped,
@@ -1608,14 +1643,14 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // This provides acknowledgment that the message was received and will be addressed
   // We add a 2-second delay to let the window fully open before speaking
   useEffect(() => {
-    if (!pendingQueuedMessageFiller || !resolvedVoiceSessionId) return;
+    if (!pendingQueuedMessageFiller || !resolvedSessionId) return;
     if (disableSpeechQueue) {
-      clearQueuedMessageFiller(resolvedVoiceSessionId);
+      clearQueuedMessageFiller(resolvedSessionId);
       return;
     }
 
     console.log('[VoiceChatContainer] Scheduling queued-message filler:', {
-      sessionId: resolvedVoiceSessionId,
+      sessionId: resolvedSessionId,
       text: pendingQueuedMessageFiller.slice(0, 120),
     });
     const timeoutId = setTimeout(() => {
@@ -1634,10 +1669,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }, 2000);
 
     // Clear the trigger immediately (we've captured the filler text)
-    clearQueuedMessageFiller(resolvedVoiceSessionId);
+    clearQueuedMessageFiller(resolvedSessionId);
 
     return () => clearTimeout(timeoutId);
-  }, [pendingQueuedMessageFiller, resolvedVoiceSessionId, queueSpeech, clearQueuedMessageFiller]);
+  }, [pendingQueuedMessageFiller, resolvedSessionId, queueSpeech, clearQueuedMessageFiller]);
 
   // Clear isWaitingForResponse when we get streaming text, loading ends, or TTS starts
   // This ensures thinking animation stops when response arrives
@@ -1999,8 +2034,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                             key={`${phrase}-${index}`}
                             type="button"
                             onClick={() =>
-                              resolvedVoiceSessionId &&
-                              triggerSuggestion(resolvedVoiceSessionId, phrase)
+                              resolvedSessionId && triggerSuggestion(resolvedSessionId, phrase)
                             }
                             className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform"
                             style={{ background: 'linear-gradient(135deg, #06b6d4, #0891b2)' }}
@@ -2101,9 +2135,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   }}
                   onClick={
                     dialogIsInteractive
-                      ? () =>
-                          resolvedVoiceSessionId &&
-                          setShowReasoningDialog(resolvedVoiceSessionId, true)
+                      ? () => resolvedSessionId && setShowReasoningDialog(resolvedSessionId, true)
                       : undefined
                   }
                   role={dialogIsInteractive ? 'button' : undefined}
@@ -2113,8 +2145,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                       ? e => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            if (resolvedVoiceSessionId) {
-                              setShowReasoningDialog(resolvedVoiceSessionId, true);
+                            if (resolvedSessionId) {
+                              setShowReasoningDialog(resolvedSessionId, true);
                             }
                           }
                         }

@@ -738,7 +738,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
         switch (msg.type) {
           case 'connected':
-            log('WebSocket connected, voice session:', msg.data?.voiceSessionId);
+            log('WebSocket connected, session:', msg.data?.sessionId ?? msg.data?.voiceSessionId);
             break;
 
           case 'config_ack':

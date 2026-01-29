@@ -1718,7 +1718,7 @@ export class SystemToolsProvider {
           // Prepend speak-first instruction if the message doesn't already carry one
           // (prewarm delivery path adds [INSTRUCTIONS] prefix; voice barge-in doesn't).
           const speakFirstPrefix =
-            '[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I\'ll help with that."). If the task is multi-step, then call p1_todo with action: "add_todos" to create a plan. Then proceed with the work.\n\n';
+            '[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I\'ll help with that."). If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n';
           const prefixedNextMessage = nextMessage.startsWith('[INSTRUCTIONS]')
             ? nextMessage
             : `${speakFirstPrefix}[USER MESSAGE] ${nextMessage}`;

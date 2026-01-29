@@ -840,7 +840,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // The prewarm invocation runs under a minimal system prompt that lacks the
         // full agent instructions (speak-first, planning, etc.). Prefix the user's
         // message with context so the LLM knows to acknowledge and plan before acting.
-        const prefixedQuery = `[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I'll help with that."). If the task is multi-step, then call p1_todo with action: "add_todos" to create a plan. Then proceed with the work.\n\n[USER MESSAGE] ${userQuery}`;
+        const prefixedQuery = `[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I'll help with that."). If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n[USER MESSAGE] ${userQuery}`;
         const delivered = pendingUserMessageService.tryDeliverToWaiter(
           targetSessionId,
           prefixedQuery

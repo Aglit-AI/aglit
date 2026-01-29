@@ -1078,8 +1078,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     outputDeviceId: selectedAudioOutputDeviceId,
     // Update audioStartTime when TTS actually starts playing (for accurate lip sync)
     onPlaybackStart: () => {
-      if (voiceSessionId) {
-        updateAudioStartTime(voiceSessionId, Date.now());
+      if (sessionIdForStreams) {
+        updateAudioStartTime(sessionIdForStreams, Date.now());
       }
     },
   });
@@ -1142,13 +1142,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Note: Filler phrases and voice language are now handled server-side in voice-websocket-service.ts
 
-  // Effective session ID for voice recording
-  // Include initialSession?.id for windowed chat where only initialSession is passed
-  const voiceSessionId =
-    normalizeChatSessionId(currentSession?.id) ??
-    normalizeChatSessionId(sessionId) ??
-    normalizeChatSessionId(initialSession?.id) ??
-    null;
   const voiceServerLoopEnabled = ENABLE_VOICE_SERVER_LOOP;
 
   // Resolve wake words: prefer prop (from overlay init) over agent config
@@ -1171,7 +1164,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     disconnectWebSocket,
     sendTextMessage: sendTextMessageViaWs, // Send text through voice websocket for TTS
   } = useVoiceService({
-    sessionId: voiceSessionId ?? '',
+    sessionId: sessionIdForStreams ?? '',
     agentId, // Required prop - validation is done before starting voice mode
     agentName: agent?.name ?? agentId, // For intent classification context
     ttsVoiceOverride: agent?.providerSettings?.ttsVoice ?? null,
@@ -1238,7 +1231,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
       }
       if (voiceServerLoopEnabled) {
-        const activeSessionId = sessionIdForStreams ?? voiceSessionId ?? null;
+        const activeSessionId = sessionIdForStreams ?? null;
         if (activeSessionId) {
           markSessionActive(activeSessionId, {
             agentId,
@@ -1342,7 +1335,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         // Clear pending approval UI immediately so chips disappear in voice mode
         setPendingToolApproval(null);
-        const approvalSessionId = sessionId ?? voiceSessionId ?? currentSession?.id ?? null;
+        const approvalSessionId = sessionIdForStreams ?? null;
         if (approvalSessionId) {
           setPendingApproval(approvalSessionId, null);
           setApprovalLoading(approvalSessionId, false, false);
@@ -1369,7 +1362,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             'greeting:',
             greetingText?.slice(0, 60)
           );
-          const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId ?? null;
+          const activeSessionId = sessionIdForStreams ?? null;
           if (activeSessionId) {
             updateLocalSessionContext(activeSessionId, {
               awaitingUserMessage: true,
@@ -1387,7 +1380,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           }
           // Clear any stale approval UI while waiting for user input
           setPendingToolApproval(null);
-          const approvalSessionId = sessionId ?? voiceSessionId ?? currentSession?.id ?? null;
+          const approvalSessionId = sessionIdForStreams ?? null;
           if (approvalSessionId) {
             setPendingApproval(approvalSessionId, null);
             setApprovalLoading(approvalSessionId, false, false);
@@ -1404,8 +1397,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             pausedData.id
           );
           setPendingToolApproval(pausedData);
-          const approvalSessionId =
-            pausedData.sessionId ?? sessionId ?? voiceSessionId ?? currentSession?.id ?? null;
+          const approvalSessionId = pausedData.sessionId ?? sessionIdForStreams ?? null;
           if (approvalSessionId) {
             setPendingApproval(approvalSessionId, pausedData);
             setApprovalLoading(approvalSessionId, false, false);
@@ -1421,10 +1413,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (event.type === 'queued_message') {
         if (event.text) {
           setLastUserMessage(event.text);
-          if (voiceSessionId) {
-            storeSetLastUserMessage(voiceSessionId, event.text);
+          if (sessionIdForStreams) {
+            storeSetLastUserMessage(sessionIdForStreams, event.text);
           }
-          const queuedSessionId = currentSession?.id ?? sessionId ?? voiceSessionId ?? null;
+          const queuedSessionId = sessionIdForStreams ?? null;
           appendQueuedMessageLocally(event.text, queuedSessionId);
         }
       }
@@ -1456,8 +1448,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (event.type === 'speak_text') {
         if (event.text && isVoiceModeRef.current) {
           setVoiceAssistantResponse(event.text);
-          const activeSessionId =
-            sessionIdForStreams ?? currentSession?.id ?? sessionId ?? voiceSessionId;
+          const activeSessionId = sessionIdForStreams ?? null;
           if (activeSessionId && voiceServerLoopEnabled) {
             upsertVoiceAssistantMessage(activeSessionId, event.text);
           }
@@ -1481,17 +1472,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       // Handle reasoning text - accumulate streaming text showing agent's thinking process
       if (event.type === 'reasoning_text') {
-        if (voiceSessionId && event.text) {
+        if (sessionIdForStreams && event.text) {
           // Append to existing reasoning text for streaming accumulation
           const currentReasoning =
-            useVoiceSessionStore.getState().sessions[voiceSessionId]?.reasoningText || '';
+            useVoiceSessionStore.getState().sessions[sessionIdForStreams]?.reasoningText || '';
           const newText = currentReasoning ? `${currentReasoning}${event.text}` : event.text;
           // Truncate to last 500 chars to keep manageable
           const truncated = newText.length > 500 ? newText.slice(-500) : newText;
-          setReasoningText(voiceSessionId, truncated, event.spoken === true);
+          setReasoningText(sessionIdForStreams, truncated, event.spoken === true);
           const trimmedReasoning = event.text.trim();
-          const targetSessionId =
-            sessionIdForStreams ?? currentSession?.id ?? sessionId ?? voiceSessionId;
+          const targetSessionId = sessionIdForStreams ?? null;
           if (targetSessionId && trimmedReasoning) {
             const store = useSessionConversationStore.getState();
             const conversation = store.getConversation(targetSessionId);
@@ -1522,8 +1512,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       // Clear reasoning text when new LLM turn starts
       if (event.type === 'llm_start') {
-        if (voiceSessionId) {
-          setReasoningText(voiceSessionId, null);
+        if (sessionIdForStreams) {
+          setReasoningText(sessionIdForStreams, null);
         }
       }
     },
@@ -1550,7 +1540,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // ============================================================================
   // SYNC STATE TO voiceSessionStore
   // This enables VoiceChatContainer to read state directly from the store instead
-  // of receiving props, eliminating prop drilling. Uses voiceSessionId as the key.
+  // of receiving props, eliminating prop drilling. Uses sessionIdForStreams as the key.
   // ============================================================================
   const {
     setRecordingState: setVoiceRecordingState,
@@ -1586,103 +1576,102 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Sync recording state (map from useVoiceService states to store states)
   useEffect(() => {
-    if (!voiceSessionId) return;
+    if (!sessionIdForStreams) return;
     const mappedState =
       recordingState === 'connecting'
         ? 'recording'
         : recordingState === 'error'
           ? 'idle'
           : (recordingState as 'idle' | 'recording' | 'processing');
-    setVoiceRecordingState(voiceSessionId, mappedState);
-  }, [voiceSessionId, recordingState, setVoiceRecordingState]);
+    setVoiceRecordingState(sessionIdForStreams, mappedState);
+  }, [sessionIdForStreams, recordingState, setVoiceRecordingState]);
 
   // Sync mic audio level
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setMicAudioLevel(voiceSessionId, micAudioLevel);
-  }, [voiceSessionId, micAudioLevel, setMicAudioLevel]);
+    if (!sessionIdForStreams) return;
+    setMicAudioLevel(sessionIdForStreams, micAudioLevel);
+  }, [sessionIdForStreams, micAudioLevel, setMicAudioLevel]);
 
   // Sync TTS playback state
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setTTSPlaying(voiceSessionId, effectiveTTSPlaying);
-  }, [voiceSessionId, effectiveTTSPlaying, setTTSPlaying]);
+    if (!sessionIdForStreams) return;
+    setTTSPlaying(sessionIdForStreams, effectiveTTSPlaying);
+  }, [sessionIdForStreams, effectiveTTSPlaying, setTTSPlaying]);
 
   // Sync TTS audio level
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setTTSAudioLevel(voiceSessionId, ttsAudioLevel);
-  }, [voiceSessionId, ttsAudioLevel, setTTSAudioLevel]);
+    if (!sessionIdForStreams) return;
+    setTTSAudioLevel(sessionIdForStreams, ttsAudioLevel);
+  }, [sessionIdForStreams, ttsAudioLevel, setTTSAudioLevel]);
 
   // Sync transcription
   useEffect(() => {
-    if (!voiceSessionId) return;
-    storeSetVoiceTranscription(voiceSessionId, voiceTranscription);
-  }, [voiceSessionId, voiceTranscription, storeSetVoiceTranscription]);
+    if (!sessionIdForStreams) return;
+    storeSetVoiceTranscription(sessionIdForStreams, voiceTranscription);
+  }, [sessionIdForStreams, voiceTranscription, storeSetVoiceTranscription]);
 
   // Sync assistant response
   useEffect(() => {
-    if (!voiceSessionId) return;
-    storeSetVoiceAssistantResponse(voiceSessionId, voiceAssistantResponse);
-  }, [voiceSessionId, voiceAssistantResponse, storeSetVoiceAssistantResponse]);
+    if (!sessionIdForStreams) return;
+    storeSetVoiceAssistantResponse(sessionIdForStreams, voiceAssistantResponse);
+  }, [sessionIdForStreams, voiceAssistantResponse, storeSetVoiceAssistantResponse]);
 
   // Sync last user message
   useEffect(() => {
-    if (!voiceSessionId) return;
-    storeSetLastUserMessage(voiceSessionId, lastUserMessage);
-  }, [voiceSessionId, lastUserMessage, storeSetLastUserMessage]);
+    if (!sessionIdForStreams) return;
+    storeSetLastUserMessage(sessionIdForStreams, lastUserMessage);
+  }, [sessionIdForStreams, lastUserMessage, storeSetLastUserMessage]);
 
   // Sync speaker segments
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setSpeakerSegments(voiceSessionId, speakerSegments);
-  }, [voiceSessionId, speakerSegments, setSpeakerSegments]);
+    if (!sessionIdForStreams) return;
+    setSpeakerSegments(sessionIdForStreams, speakerSegments);
+  }, [sessionIdForStreams, speakerSegments, setSpeakerSegments]);
 
   // Sync voice error
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setVoiceError(voiceSessionId, voiceError);
-  }, [voiceSessionId, voiceError, setVoiceError]);
+    if (!sessionIdForStreams) return;
+    setVoiceError(sessionIdForStreams, voiceError);
+  }, [sessionIdForStreams, voiceError, setVoiceError]);
 
   // Sync wake word listening state
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setWakeWordListening(voiceSessionId, isWakeWordListening);
-  }, [voiceSessionId, isWakeWordListening, setWakeWordListening]);
+    if (!sessionIdForStreams) return;
+    setWakeWordListening(sessionIdForStreams, isWakeWordListening);
+  }, [sessionIdForStreams, isWakeWordListening, setWakeWordListening]);
 
   // Sync loading state
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setVoiceLoading(voiceSessionId, loading);
-  }, [voiceSessionId, loading, setVoiceLoading]);
+    if (!sessionIdForStreams) return;
+    setVoiceLoading(sessionIdForStreams, loading);
+  }, [sessionIdForStreams, loading, setVoiceLoading]);
 
   // Sync streaming output
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setStreamingOutput(voiceSessionId, streamingOutput || null);
-  }, [voiceSessionId, streamingOutput, setStreamingOutput]);
+    if (!sessionIdForStreams) return;
+    setStreamingOutput(sessionIdForStreams, streamingOutput || null);
+  }, [sessionIdForStreams, streamingOutput, setStreamingOutput]);
 
   // NOTE: Session metadata sync (agentId, agentName) is done later in the file
   // after resolvedAgentName is declared (around line 2870)
 
   // Sync pending approval
   useEffect(() => {
-    const approvalSessionId =
-      pendingToolApproval?.sessionId ?? sessionId ?? voiceSessionId ?? currentSession?.id ?? null;
+    const approvalSessionId = pendingToolApproval?.sessionId ?? sessionIdForStreams ?? null;
     if (!approvalSessionId) return;
     setPendingApproval(approvalSessionId, pendingToolApproval ?? null);
-  }, [pendingToolApproval, sessionId, voiceSessionId, currentSession?.id, setPendingApproval]);
+  }, [pendingToolApproval, sessionId, sessionIdForStreams, currentSession?.id, setPendingApproval]);
 
   // NOTE: Approval loading state sync is done later in the component,
   // after avatarApprovalLoadingState is declared (around line 3501)
 
   // Cleanup session store and audio on unmount (avoid re-clearing on every re-render)
-  const cleanupVoiceSessionIdRef = useRef(voiceSessionId);
+  const cleanupSessionIdRef = useRef(sessionIdForStreams);
   const stopTTSPlaybackRef = useRef(stopTTSPlayback);
   const isVoiceModeRef = useRef(isVoiceMode);
   useEffect(() => {
-    cleanupVoiceSessionIdRef.current = voiceSessionId;
-  }, [voiceSessionId]);
+    cleanupSessionIdRef.current = sessionIdForStreams;
+  }, [sessionIdForStreams]);
   useEffect(() => {
     stopTTSPlaybackRef.current = stopTTSPlayback;
   }, [stopTTSPlayback]);
@@ -1698,7 +1687,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       });
       // Stop audio playback when component unmounts (e.g., overlay window closes)
       stopTTSPlaybackRef.current();
-      const id = cleanupVoiceSessionIdRef.current;
+      const id = cleanupSessionIdRef.current;
       if (id) {
         clearVoiceSession(id);
       }
@@ -1707,56 +1696,56 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Register TTS player for VoiceChatContainer to use
   useEffect(() => {
-    if (!voiceSessionId || !playTTSAudioFromUrl) return;
-    registerTTSPlayer(voiceSessionId, playTTSAudioFromUrl);
+    if (!sessionIdForStreams || !playTTSAudioFromUrl) return;
+    registerTTSPlayer(sessionIdForStreams, playTTSAudioFromUrl);
     return () => {
-      unregisterTTSPlayer(voiceSessionId);
+      unregisterTTSPlayer(sessionIdForStreams);
     };
-  }, [voiceSessionId, playTTSAudioFromUrl]);
+  }, [sessionIdForStreams, playTTSAudioFromUrl]);
 
   // Sync UI configuration to voiceSessionStore
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setUIConfig(voiceSessionId, {
+    if (!sessionIdForStreams) return;
+    setUIConfig(sessionIdForStreams, {
       voiceServerLoopEnabled,
       isCompact: windowed,
     });
-  }, [voiceSessionId, voiceServerLoopEnabled, windowed, setUIConfig]);
+  }, [sessionIdForStreams, voiceServerLoopEnabled, windowed, setUIConfig]);
 
   // Sync greeting trigger to voiceSessionStore
   useEffect(() => {
-    if (!voiceSessionId || greetingTrigger === 0) return;
-    triggerVoiceGreeting(voiceSessionId);
-  }, [voiceSessionId, greetingTrigger, triggerVoiceGreeting]);
+    if (!sessionIdForStreams || greetingTrigger === 0) return;
+    triggerVoiceGreeting(sessionIdForStreams);
+  }, [sessionIdForStreams, greetingTrigger, triggerVoiceGreeting]);
 
   // Sync voice mode flag to store for UI components (ChatInputPanel)
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setVoiceStoreMode(voiceSessionId, isVoiceMode);
-  }, [isVoiceMode, voiceSessionId, setVoiceStoreMode]);
+    if (!sessionIdForStreams) return;
+    setVoiceStoreMode(sessionIdForStreams, isVoiceMode);
+  }, [isVoiceMode, sessionIdForStreams, setVoiceStoreMode]);
 
   // ============================================================================
   // LISTEN FOR ACTION TRIGGERS FROM voiceSessionStore
   // VoiceChatContainer sets these triggers instead of using callback props.
   // ChatDialog listens and handles them, then clears the trigger.
   // ============================================================================
-  const voiceSessionState = useVoiceSession(voiceSessionId ?? '');
+  const voiceSessionState = useVoiceSession(sessionIdForStreams ?? '');
 
   // Direct selector for pending wake word message - ensures re-render when message changes
   const pendingWakeWordMessageDirect = useVoiceSessionStore(
-    state => state.sessions[voiceSessionId ?? '']?.pendingWakeWordMessage ?? null
+    state => state.sessions[sessionIdForStreams ?? '']?.pendingWakeWordMessage ?? null
   );
 
   // Handle stream click trigger from VoiceChatContainer
   useEffect(() => {
     const streamId = voiceSessionState.pendingStreamClick;
-    if (!voiceSessionId || !streamId) return;
+    if (!sessionIdForStreams || !streamId) return;
     // Clear the trigger first to prevent re-triggering
-    clearStreamClick(voiceSessionId);
+    clearStreamClick(sessionIdForStreams);
     // Open the live stream
-    handleOpenLiveStream(sessionIdForStreams ?? sessionId ?? '', streamId);
+    handleOpenLiveStream(sessionIdForStreams ?? '', streamId);
   }, [
-    voiceSessionId,
+    sessionIdForStreams,
     voiceSessionState.pendingStreamClick,
     clearStreamClick,
     sessionIdForStreams,
@@ -2031,8 +2020,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (llmResponse && isVoiceMode) {
       setVoiceAssistantResponse(llmResponse);
       // Sync to session store for real-time cross-mode visibility
-      const activeSessionId =
-        sessionIdForStreams ?? currentSession?.id ?? sessionId ?? voiceSessionId;
+      const activeSessionId = sessionIdForStreams ?? null;
       if (activeSessionId && voiceServerLoopEnabled) {
         upsertVoiceAssistantMessage(activeSessionId, llmResponse);
       }
@@ -2043,7 +2031,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     currentSession?.id,
     sessionIdForStreams,
     sessionId,
-    voiceSessionId,
+    sessionIdForStreams,
     voiceServerLoopEnabled,
     upsertVoiceAssistantMessage,
   ]);
@@ -2191,7 +2179,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     null
   );
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
-  const attachmentSessionId = voiceSessionId ?? sessionId ?? agentId ?? 'pending-session';
+  const attachmentSessionId = sessionIdForStreams ?? agentId ?? 'pending-session';
   const getPendingAttachment = useAttachmentStore(state => state.getPendingAttachment);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const readAttachmentAsBase64 = useAttachmentStore(state => state.readAttachmentAsBase64);
@@ -2334,9 +2322,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Sync session metadata (agentId, agentName) to voiceSessionStore
   // This enables VoiceChatContainer to read agent info from the store instead of props
   useEffect(() => {
-    if (!voiceSessionId) return;
-    setSessionMetadata(voiceSessionId, agentId, resolvedAgentName ?? null);
-  }, [voiceSessionId, agentId, resolvedAgentName, setSessionMetadata]);
+    if (!sessionIdForStreams) return;
+    setSessionMetadata(sessionIdForStreams, agentId, resolvedAgentName ?? null);
+  }, [sessionIdForStreams, agentId, resolvedAgentName, setSessionMetadata]);
 
   // Send agent info to overlay when active
   useEffect(() => {
@@ -2554,13 +2542,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Handle suggestion trigger from VoiceChatContainer
   useEffect(() => {
     const suggestion = voiceSessionState.pendingSuggestion;
-    if (!voiceSessionId || !suggestion) return;
+    if (!sessionIdForStreams || !suggestion) return;
     // Clear the trigger first to prevent re-triggering
-    clearSuggestion(voiceSessionId);
+    clearSuggestion(sessionIdForStreams);
     // Send the suggestion as a message
     handleFollowUpSuggestionClick(suggestion);
   }, [
-    voiceSessionId,
+    sessionIdForStreams,
     voiceSessionState.pendingSuggestion,
     clearSuggestion,
     handleFollowUpSuggestionClick,
@@ -2578,23 +2566,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     // Use direct selector for more reliable reactivity
     const pendingMessage = pendingWakeWordMessageDirect;
-    if (!voiceSessionId || !pendingMessage) return;
+    if (!sessionIdForStreams || !pendingMessage) return;
 
     // In windowed mode, prefer the summonMessage prop and avoid double-dispatch.
     // If summonMessage is present, clear the pending store message and exit.
     if (windowed && summonMessage) {
-      clearWakeWordMessage(voiceSessionId);
+      clearWakeWordMessage(sessionIdForStreams);
       return;
     }
 
     console.log(`[ChatDialog] Store-based wake word dispatch firing: "${pendingMessage}"`);
     const trimmed = pendingMessage.trim();
     if (!trimmed) {
-      clearWakeWordMessage(voiceSessionId);
+      clearWakeWordMessage(sessionIdForStreams);
       return;
     }
 
-    clearWakeWordMessage(voiceSessionId);
+    clearWakeWordMessage(sessionIdForStreams);
 
     if (isVoiceMode) {
       if (lastUserMessageTimerRef.current) {
@@ -2611,7 +2599,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     if (!isVoiceMode || !voiceServerLoopEnabled) {
       console.warn('[ChatDialog] Wake word summon skipped (voice server loop disabled)', {
-        sessionId: voiceSessionId,
+        sessionId: sessionIdForStreams,
         isVoiceMode,
         voiceServerLoopEnabled,
       });
@@ -2624,7 +2612,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     avatarOverlayActive,
     windowed,
-    voiceSessionId,
+    sessionIdForStreams,
     pendingWakeWordMessageDirect,
     summonMessage,
     clearWakeWordMessage,
@@ -2653,7 +2641,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // NOT to skip the message dispatch. We still need to send the summonMessage here.
 
     const dispatchSummon = async () => {
-      const ensuredSessionId = voiceSessionId ?? (await ensureSessionForVoice());
+      const ensuredSessionId = sessionIdForStreams ?? (await ensureSessionForVoice());
       if (!ensuredSessionId) {
         console.warn('[ChatDialog] sendSummonMessage: no session available');
         return;
@@ -2737,7 +2725,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     windowed,
     summonMessage,
-    voiceSessionId,
+    sessionIdForStreams,
     isVoiceMode,
     voiceServerLoopEnabled,
     isWebSocketConnected,
@@ -2801,14 +2789,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Sync approval loading state to voiceSessionStore
   // (Placed here because it depends on avatarApprovalLoadingState declared above)
   useEffect(() => {
-    if (!voiceSessionId) return;
+    if (!sessionIdForStreams) return;
     setApprovalLoading(
-      voiceSessionId,
+      sessionIdForStreams,
       avatarApprovalLoadingState.isApproving,
       avatarApprovalLoadingState.isRejecting
     );
   }, [
-    voiceSessionId,
+    sessionIdForStreams,
     avatarApprovalLoadingState.isApproving,
     avatarApprovalLoadingState.isRejecting,
     setApprovalLoading,
@@ -3086,8 +3074,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Register approval handlers for voice session
   // These handlers are called from VoiceChatContainer via useApprovalHandlers hook
   useEffect(() => {
-    const approvalSessionId =
-      pendingToolApproval?.sessionId ?? sessionId ?? voiceSessionId ?? currentSession?.id ?? null;
+    const approvalSessionId = pendingToolApproval?.sessionId ?? sessionIdForStreams ?? null;
     if (!approvalSessionId) return;
     registerApprovalHandlers(approvalSessionId, {
       onApproveTool: handleAvatarApproveTool,
@@ -3101,7 +3088,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     pendingToolApproval?.sessionId,
     sessionId,
-    voiceSessionId,
+    sessionIdForStreams,
     currentSession?.id,
     handleAvatarApproveTool,
     handleAvatarRejectTool,
@@ -3213,7 +3200,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       lastUserMessageTimerRef.current = setTimeout(() => {
         setLastUserMessage(null);
       }, 5000);
-      const queuedSessionId = currentSession?.id ?? sessionId ?? voiceSessionId ?? null;
+      const queuedSessionId = sessionIdForStreams ?? null;
       if (queuedSessionId) {
         appendQueuedMessageLocally(trimmedMessage, queuedSessionId);
       }
@@ -3233,7 +3220,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (voiceServerLoopEnabled) {
         // Voice server loop handles TTS via websocket - send text message through WS
         // Also update local store for UI display (same as voice transcription path)
-        const activeSessionId = currentSession?.id ?? sessionId ?? voiceSessionId;
+        const activeSessionId = sessionIdForStreams ?? null;
         if (activeSessionId) {
           markSessionActive(activeSessionId, {
             agentId,
@@ -3263,7 +3250,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     voiceServerLoopEnabled,
     currentSession?.id,
     sessionId,
-    voiceSessionId,
+    sessionIdForStreams,
     agentId,
     agent?.name,
     markSessionActive,
@@ -3388,18 +3375,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Voice start/stop requests set by ChatInputPanel via store triggers
   useEffect(() => {
-    if (!voiceSessionId) return;
+    if (!sessionIdForStreams) return;
     if (voiceSessionState.voiceCommand === 'start') {
       void startVoiceSession();
-      clearVoiceCommand(voiceSessionId);
+      clearVoiceCommand(sessionIdForStreams);
     } else if (voiceSessionState.voiceCommand === 'stop') {
       void stopVoiceSession();
-      clearVoiceCommand(voiceSessionId);
+      clearVoiceCommand(sessionIdForStreams);
     }
   }, [
     startVoiceSession,
     stopVoiceSession,
-    voiceSessionId,
+    sessionIdForStreams,
     voiceSessionState.voiceCommand,
     clearVoiceCommand,
   ]);
@@ -3420,41 +3407,41 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       await startRecording(ensuredSessionId);
     } catch (error) {
       console.error('❌ Failed to start dictation:', error);
-      if (voiceSessionId) {
-        setDictating(voiceSessionId, false);
+      if (sessionIdForStreams) {
+        setDictating(sessionIdForStreams, false);
       }
     }
-  }, [recordingState, ensureSessionForVoice, setDictating, startRecording, voiceSessionId]);
+  }, [recordingState, ensureSessionForVoice, setDictating, startRecording, sessionIdForStreams]);
 
   const stopDictation = useCallback(async () => {
     try {
       if (recordingState === 'recording' || recordingState === 'connecting') {
         await stopRecording();
       }
-      if (voiceSessionId) {
-        setDictating(voiceSessionId, false);
+      if (sessionIdForStreams) {
+        setDictating(sessionIdForStreams, false);
       }
     } catch (error) {
       console.error('❌ Failed to stop dictation:', error);
     } finally {
       setIdle();
     }
-  }, [recordingState, voiceSessionId, setDictating, stopRecording, setIdle]);
+  }, [recordingState, sessionIdForStreams, setDictating, stopRecording, setIdle]);
 
   // Dictation start/stop requests set by ChatInputPanel via store triggers
   useEffect(() => {
-    if (!voiceSessionId) return;
+    if (!sessionIdForStreams) return;
     if (voiceSessionState.dictationCommand === 'start') {
       void startDictation();
-      clearDictationCommand(voiceSessionId);
+      clearDictationCommand(sessionIdForStreams);
     } else if (voiceSessionState.dictationCommand === 'stop') {
       void stopDictation();
-      clearDictationCommand(voiceSessionId);
+      clearDictationCommand(sessionIdForStreams);
     }
   }, [
     startDictation,
     stopDictation,
-    voiceSessionId,
+    sessionIdForStreams,
     voiceSessionState.dictationCommand,
     clearDictationCommand,
   ]);
@@ -3966,8 +3953,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           >
             <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
               {orderedStreams.map(stream => {
-                const previewSessionId =
-                  stream.sessionId ?? sessionIdForStreams ?? sessionId ?? null;
+                const previewSessionId = stream.sessionId ?? sessionIdForStreams ?? null;
                 if (!previewSessionId) return null;
                 return (
                   <CollapsedStreamPreview
@@ -4028,8 +4014,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   className={`flex ${windowed || isPublicLayout ? 'flex-1' : 'flex-none'} w-full ${windowed || isPublicLayout ? '' : 'min-h-[320px] max-h-[420px]'}`}
                 >
                   <VoiceChatContainer
-                    sessionId={sessionIdForStreams ?? voiceSessionId ?? ''}
-                    voiceSessionId={voiceSessionId ?? undefined}
+                    sessionId={sessionIdForStreams}
                     agentId={agentId}
                     agentConfigOverride={agent}
                     skipIntroPhrase={skipIntroPhrase || skipIntroFromPrewarm}
@@ -4452,10 +4437,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setAssistantReasoningMessages(null);
     setAssistantReasoningTargetKey(null);
     // Clear voice store trigger so it can be triggered again
-    if (voiceSessionId) {
-      setShowReasoningDialog(voiceSessionId, false);
+    if (sessionIdForStreams) {
+      setShowReasoningDialog(sessionIdForStreams, false);
     }
-  }, [voiceSessionId, setShowReasoningDialog]);
+  }, [sessionIdForStreams, setShowReasoningDialog]);
 
   const assistantReasoningDialog =
     isAssistantReasoningOpen && assistantReasoningMessages ? (

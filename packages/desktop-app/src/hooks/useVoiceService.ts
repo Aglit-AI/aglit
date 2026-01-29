@@ -157,6 +157,7 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
   const [speakerSegments, setSpeakerSegments] = useState<SpeakerSegment[]>([]);
   const [llmResponse, setLlmResponse] = useState<string | null>(null);
   const [isWebSocketTTSPlaying, setIsWebSocketTTSPlaying] = useState(false);
+  const effectiveTTSPlaying = isTTSPlaying || isWebSocketTTSPlaying;
 
   // Track if this hook has activated voice mode
   const isActiveRef = useRef(false);
@@ -363,9 +364,9 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
   // Sync TTS playing state to store when active
   useEffect(() => {
     if (isActiveRef.current) {
-      setTTSPlaying(isTTSPlaying);
+      setTTSPlaying(effectiveTTSPlaying);
     }
-  }, [isTTSPlaying, setTTSPlaying]);
+  }, [effectiveTTSPlaying, setTTSPlaying]);
 
   // Derive recording state from store state
   useEffect(() => {
