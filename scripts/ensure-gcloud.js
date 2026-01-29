@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const PROJECT_ID = process.env.GCP_PROJECT_ID || 'peak-tide-473203-f4';
+const SKIP_INSTALL = process.env.AGLIT_SKIP_GCP_INSTALL === '1';
+const SKIP_AUTH = process.env.AGLIT_SKIP_GCP_AUTH === '1';
+const SKIP_CONFIG = process.env.AGLIT_SKIP_GCP_CONFIG === '1';
+
+const isWin = process.platform === 'win32';
+const isMac = process.platform === 'darwin';
+
+function commandExists(command) {
+  const probe = spawnSync(isWin ? 'where' : 'command', isWin ? [command] : ['-v', command], {
+    stdio: 'ignore',
+    shell: true,
+  });
+  return probe.status === 0;
+}
+
+function findGcloudBin() {
+  const locations = [
+    path.join(os.homedir(), 'google-cloud-sdk/bin/gcloud'),
+    '/opt/homebrew/share/google-cloud-sdk/bin/gcloud',
+    '/usr/local/google-cloud-sdk/bin/gcloud',
+  ];
+
+  for (const loc of locations) {
+    if (fs.existsSync(loc)) {
+      return loc;
+    }
+  }
+
+  if (commandExists('gcloud')) {
+    return 'gcloud';
+  }
+
+  return null;
+}
+
+function run(command, args) {
+  const result = spawnSync(command, args, { stdio: 'inherit', shell: isWin });
+  return result.status === 0;
+}
+
+function installGcloud() {
+  if (SKIP_INSTALL) {
+    return false;
+  }
+
+  if (isMac) {
+    if (!commandExists('brew')) {
+      console.warn('[gcloud] Homebrew not found. Install Google Cloud SDK manually.');
+      return false;
+    }
+
+    console.log('[gcloud] Installing Google Cloud SDK via Homebrew...');
+    if (run('brew', ['install', '--cask', 'google-cloud-sdk'])) {
+      return true;
+    }
+
+    console.warn('[gcloud] Failed to install via cask. Retrying with formula...');
+    return run('brew', ['install', 'google-cloud-sdk']);
+  }
+
+  if (isWin) {
+    if (!commandExists('winget')) {
+      console.warn('[gcloud] winget not found. Install Google Cloud SDK manually.');
+      return false;
+    }
+
+    console.log('[gcloud] Installing Google Cloud SDK via winget...');
+    return run('winget', ['install', '--id', 'Google.CloudSDK', '-e']);
+  }
+
+  console.warn('[gcloud] Automatic install is not configured for this OS.');
+  console.warn('[gcloud] Install manually: https://cloud.google.com/sdk/docs/install');
+  return false;
+}
+
+function ensureAuth(gcloudBin) {
+  if (SKIP_AUTH) {
+    return;
+  }
+
+  const authCheck = spawnSync(
+    gcloudBin,
+    ['auth', 'list', '--filter=status:ACTIVE', '--format=value(account)'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], shell: isWin }
+  );
+
+  if (authCheck.status === 0 && authCheck.stdout.trim()) {
+    return;
+  }
+
+  if (!process.stdout.isTTY) {
+    console.warn('[gcloud] No active auth session and no TTY available.');
+    console.warn('[gcloud] Run: gcloud auth login');
+    return;
+  }
+
+  console.log('[gcloud] Authenticating with Google Cloud...');
+  run(gcloudBin, ['auth', 'login', '--brief']);
+}
+
+function ensureProjectConfig(gcloudBin) {
+  if (SKIP_CONFIG) {
+    return;
+  }
+
+  console.log(`[gcloud] Setting project to ${PROJECT_ID}...`);
+  run(gcloudBin, ['config', 'set', 'project', PROJECT_ID]);
+}
+
+function main() {
+  let gcloudBin = findGcloudBin();
+
+  if (!gcloudBin) {
+    console.log('[gcloud] Google Cloud SDK not found.');
+    if (installGcloud()) {
+      gcloudBin = findGcloudBin();
+    }
+  }
+
+  if (!gcloudBin) {
+    console.warn('[gcloud] Google Cloud SDK unavailable. Skipping GCP setup.');
+    return;
+  }
+
+  ensureAuth(gcloudBin);
+  ensureProjectConfig(gcloudBin);
+}
+
+main();

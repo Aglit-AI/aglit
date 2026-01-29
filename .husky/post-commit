@@ -7,14 +7,8 @@ cd "$repo_root"
 
 # Sync environment secrets to Google Cloud Secret Manager (only if env files changed)
 sync_secrets_to_gcp() {
-  # Check which env files were modified in this commit
-  changed_files=$(git diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null || true)
-
-  dev_changed=$(echo "$changed_files" | grep -E '^\.env\.development$' || true)
-  prod_changed=$(echo "$changed_files" | grep -E '^\.env\.production$' || true)
-
-  # Skip if no env files changed
-  if [ -z "$dev_changed" ] && [ -z "$prod_changed" ]; then
+  if [ "$AGLIT_SKIP_GCP_UPLOAD" = "1" ]; then
+    echo "ℹ️  Skipping GCP secrets upload (AGLIT_SKIP_GCP_UPLOAD=1)"
     return 0
   fi
 
@@ -40,8 +34,8 @@ sync_secrets_to_gcp() {
 
   echo "☁️  Syncing secrets to Google Cloud Secret Manager..."
 
-  # Upload dev secrets if changed
-  if [ -n "$dev_changed" ] && [ -f "$repo_root/.env.development" ]; then
+  # Upload dev secrets if available
+  if [ -f "$repo_root/.env.development" ]; then
     echo "   Uploading development secrets..."
     if node "$repo_root/scripts/env-manager.js" upload dev 2>/dev/null; then
       echo "   ✅ Development secrets uploaded"
@@ -50,8 +44,8 @@ sync_secrets_to_gcp() {
     fi
   fi
 
-  # Upload prod secrets if changed
-  if [ -n "$prod_changed" ] && [ -f "$repo_root/.env.production" ]; then
+  # Upload prod secrets if available
+  if [ -f "$repo_root/.env.production" ]; then
     echo "   Uploading production secrets..."
     if node "$repo_root/scripts/env-manager.js" upload prod 2>/dev/null; then
       echo "   ✅ Production secrets uploaded"

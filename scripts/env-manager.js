@@ -8,6 +8,7 @@
  *   node scripts/env-manager.js load [dev|prod]     - Load .env files from shared + environment
  *   node scripts/env-manager.js upload [dev|prod]   - Upload secrets to Google Cloud Secret Manager
  *   node scripts/env-manager.js download [dev|prod] - Download secrets from Google Cloud Secret Manager
+ *   node scripts/env-manager.js check [dev|prod]    - Check local env vs Google Cloud secrets
  *   node scripts/env-manager.js sync-wrangler       - Sync secrets to Cloudflare Workers via wrangler
  *   node scripts/env-manager.js stripe-listen       - Start Stripe webhook forwarding for local dev
  *
@@ -208,6 +209,95 @@ function downloadFromGcp(environment) {
 }
 
 /**
+ * Check local env file against Google Cloud Secret Manager
+ */
+function checkEnvSync(environment) {
+  const secretName = environment === 'prod' ? SECRET_NAME_PROD : SECRET_NAME_DEV;
+  const envFile = environment === 'prod' ? ENV_PROD : ENV_DEV;
+
+  console.log(`🔍 Checking ${environment} env sync with Google Cloud Secret Manager...`);
+  console.log(`   Project: ${GCP_PROJECT_ID}`);
+  console.log(`   Secret: ${secretName}`);
+
+  try {
+    execSync(`${GCLOUD_BIN} --version`, { stdio: 'ignore', env: GCLOUD_ENV });
+  } catch {
+    console.warn('⚠️  gcloud CLI not found; install Google Cloud SDK to enable env sync checks.');
+    console.warn('   brew install google-cloud-sdk');
+    return;
+  }
+
+  try {
+    const activeAccount = execSync(
+      `${GCLOUD_BIN} auth list --filter=status:ACTIVE --format="value(account)"`,
+      { encoding: 'utf8', env: GCLOUD_ENV }
+    ).trim();
+
+    if (!activeAccount) {
+      console.warn('⚠️  No active gcloud account found. Run: gcloud auth login');
+      return;
+    }
+
+    execSync(`${GCLOUD_BIN} secrets describe ${secretName} --project=${GCP_PROJECT_ID}`, {
+      stdio: 'ignore',
+      env: GCLOUD_ENV,
+    });
+
+    const secretData = execSync(
+      `${GCLOUD_BIN} secrets versions access latest --secret=${secretName} --project=${GCP_PROJECT_ID}`,
+      { encoding: 'utf8', env: GCLOUD_ENV }
+    );
+
+    const remoteEnv = JSON.parse(secretData);
+    const localEnv = parseEnvFile(envFile);
+
+    const allKeys = new Set([...Object.keys(remoteEnv), ...Object.keys(localEnv)]);
+    const missingLocal = [];
+    const missingRemote = [];
+    const mismatched = [];
+
+    for (const key of allKeys) {
+      const hasLocal = Object.prototype.hasOwnProperty.call(localEnv, key);
+      const hasRemote = Object.prototype.hasOwnProperty.call(remoteEnv, key);
+
+      if (hasRemote && !hasLocal) {
+        missingLocal.push(key);
+        continue;
+      }
+      if (hasLocal && !hasRemote) {
+        missingRemote.push(key);
+        continue;
+      }
+      if (hasLocal && hasRemote && localEnv[key] !== remoteEnv[key]) {
+        mismatched.push(key);
+      }
+    }
+
+    if (!missingLocal.length && !missingRemote.length && !mismatched.length) {
+      console.log(`✅ ${environment} env matches Google Cloud secrets`);
+      return;
+    }
+
+    console.warn(`⚠️  ${environment} env differs from Google Cloud secrets:`);
+    if (missingLocal.length) {
+      console.warn(`   - Missing locally: ${missingLocal.join(', ')}`);
+    }
+    if (missingRemote.length) {
+      console.warn(`   - Missing in GCP: ${missingRemote.join(', ')}`);
+    }
+    if (mismatched.length) {
+      console.warn(`   - Mismatched values: ${mismatched.join(', ')}`);
+    }
+
+    console.warn(
+      `   Run "node scripts/env-manager.js download ${environment}" or upload to resync.`
+    );
+  } catch (error) {
+    console.warn(`⚠️  Unable to check secrets (${error.message || error}).`);
+  }
+}
+
+/**
  * Sync secrets to Cloudflare Workers via wrangler
  */
 function syncWrangler(environment) {
@@ -291,6 +381,7 @@ Commands:
   load <dev|prod>       Load and display merged environment variables
   upload <dev|prod>     Upload secrets to Google Cloud Secret Manager
   download <dev|prod>   Download secrets from Google Cloud Secret Manager
+  check <dev|prod>      Check local env vs Google Cloud secrets
   sync-wrangler <dev|prod>  Sync secrets to Cloudflare Workers
   stripe-listen         Start Stripe webhook forwarding for local dev
 
@@ -298,6 +389,7 @@ Examples:
   node scripts/env-manager.js load dev
   node scripts/env-manager.js upload prod
   node scripts/env-manager.js download dev
+  node scripts/env-manager.js check dev
   node scripts/env-manager.js sync-wrangler prod
   node scripts/env-manager.js stripe-listen
 
@@ -342,6 +434,14 @@ switch (command) {
       process.exit(1);
     }
     downloadFromGcp(environment);
+    break;
+
+  case 'check':
+    if (!environment || !['dev', 'prod'].includes(environment)) {
+      console.error('❌ Please specify environment: dev or prod');
+      process.exit(1);
+    }
+    checkEnvSync(environment);
     break;
 
   case 'sync-wrangler':
