@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 import { CallToolResult } from '@aglit-ai/types';
@@ -15,12 +16,7 @@ import {
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 
-type DesktopSessionAction =
-  | 'list'
-  | 'get'
-  | 'running_applications'
-  | 'windows'
-  | 'capture_window';
+type DesktopSessionAction = 'list' | 'get' | 'running_applications' | 'windows' | 'capture_window';
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -171,7 +167,7 @@ export class DesktopSessionTool extends BaseTool {
       return this.createErrorResult('Screenshot service not available.');
     }
 
-    const tmpDir = path.join(process.env.TMPDIR || '/tmp', 'aglit-window-captures');
+    const tmpDir = path.join(os.tmpdir(), 'aglit-window-captures');
     if (!fs.existsSync(tmpDir)) {
       fs.mkdirSync(tmpDir, { recursive: true });
     }

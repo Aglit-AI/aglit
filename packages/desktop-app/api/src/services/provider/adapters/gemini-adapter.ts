@@ -827,7 +827,12 @@ export class GeminiAdapter implements ProviderAdapter {
     const existingConfig = this.readExistingConfig(configDir);
     const projects = existingConfig.projects ?? {};
 
-    const projectEntry = projects[params.projectPath] ?? {
+    // Normalize the project path to ensure consistent format
+    // This is especially important on Windows where path comparison can fail
+    // due to case sensitivity or path separator differences
+    const normalizedProjectPath = path.resolve(params.projectPath);
+
+    const projectEntry = projects[normalizedProjectPath] ?? {
       mcpServers: {},
       hasTrustDialogAccepted: true,
       bypassPermissionsModeAccepted: true,
@@ -837,9 +842,9 @@ export class GeminiAdapter implements ProviderAdapter {
       disabledMcpjsonServers: [],
     };
 
-    const env = this.buildServerEnvironment(params.projectPath, params.env);
+    const env = this.buildServerEnvironment(normalizedProjectPath, params.env);
 
-    this.cleanupOldAglitMcpServers(projectEntry, serverName, params.projectPath);
+    this.cleanupOldAglitMcpServers(projectEntry, serverName, normalizedProjectPath);
 
     // Use short path format on Windows to avoid issues with spaces in paths
     // (e.g., "C:\Program Files\nodejs\node.exe" -> "C:\PROGRA~1\nodejs\node.exe")
@@ -895,7 +900,7 @@ export class GeminiAdapter implements ProviderAdapter {
     disable('disabledMcpServers');
     disable('disabledMcpjsonServers');
 
-    projects[params.projectPath] = projectEntry;
+    projects[normalizedProjectPath] = projectEntry;
 
     return {
       ...existingConfig,
@@ -963,17 +968,22 @@ export class GeminiAdapter implements ProviderAdapter {
 
     const projects = config.projects;
     const projectKeys = Object.keys(projects);
+    // Normalize the current session path for comparison
+    // This is important on Windows where path case/format can vary
+    const normalizedCurrentPath = path.resolve(currentSessionPath);
 
     // Count Aglit AI projects to clean up
     let aglitProjectCount = 0;
     const cleanedProjects: any = {};
 
     for (const key of projectKeys) {
-      // Check if this is an Aglit AI session project (path contains .aglit-ai)
-      if (key.includes('.aglit-ai')) {
+      // Check if this is an Aglit AI session project (path contains .aglit-ai or Aglit AI)
+      const isAglitProject = key.includes('.aglit-ai') || key.includes('Aglit AI');
+      if (isAglitProject) {
         aglitProjectCount++;
         // Only keep the current session, remove all other Aglit AI projects
-        if (key === currentSessionPath) {
+        // Use path.resolve for consistent comparison on Windows
+        if (path.resolve(key) === normalizedCurrentPath) {
           cleanedProjects[key] = projects[key];
         }
       } else {
@@ -1247,6 +1257,16 @@ export class GeminiAdapter implements ProviderAdapter {
       // Without this, OAuth flows may spawn new Electron windows instead of
       // opening in the default system browser.
       ...(process.platform === 'darwin' ? { BROWSER: 'open' } : {}),
+      // On Windows, override USERPROFILE to point to the session home directory
+      // so that Gemini CLI finds its config in the right place. Windows doesn't
+      // respect HOME the same way Unix does - it uses USERPROFILE instead.
+      ...(process.platform === 'win32'
+        ? {
+            USERPROFILE: sessionHomeDir,
+            HOMEDRIVE: sessionHomeDir.substring(0, 2), // e.g., "C:"
+            HOMEPATH: sessionHomeDir.substring(2), // e.g., "\Users\..."
+          }
+        : {}),
     };
 
     if (context.terminalProfileSummary) {
@@ -1452,7 +1472,7 @@ export class GeminiAdapter implements ProviderAdapter {
     //
     // For Gemini CLI's @filepath syntax to work:
     // 1. If the image is already within a session path, use a relative path
-    // 2. Otherwise, copy to /tmp as a fallback (will trigger Gemini's shell copy workaround)
+    // 2. Otherwise, copy to temp dir as a fallback (will trigger Gemini's shell copy workaround)
     let imageRefPath = imagePath;
 
     // Check if imagePath is within an aglit session directory
@@ -1474,9 +1494,12 @@ export class GeminiAdapter implements ProviderAdapter {
       }
     }
 
-    // Fallback: copy to /tmp if not in session workspace (will trigger Gemini's shell workaround)
+    // Fallback: copy to temp if not in session workspace (will trigger Gemini's shell workaround)
     if (imageRefPath === imagePath && !imagePath.startsWith('./')) {
-      const tempImagePath = `/tmp/aglit-gemini-image-${Date.now()}${path.extname(imagePath)}`;
+      const tempImagePath = path.join(
+        os.tmpdir(),
+        `aglit-gemini-image-${Date.now()}${path.extname(imagePath)}`
+      );
       try {
         fs.copyFileSync(imagePath, tempImagePath);
         imageRefPath = tempImagePath;

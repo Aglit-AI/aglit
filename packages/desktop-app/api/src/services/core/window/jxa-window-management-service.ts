@@ -615,7 +615,7 @@ export async function getAppIconBase64(appId: string): Promise<string | null> {
     }
 
     const iconPath = path.join(appPath, 'Contents', 'Resources', iconFileName);
-    const tmpPng = `/tmp/icon-${appId.replace(/\./g, '-')}-${Date.now()}.png`;
+    const tmpPng = path.join(os.tmpdir(), `icon-${appId.replace(/\./g, '-')}-${Date.now()}.png`);
 
     const convertIconToBase64 = (sourcePath: string): string | null => {
       try {

@@ -1,11 +1,12 @@
-import type { LiveStreamController } from '@aglit-ai/types';
+import type { LiveStreamController, VisualFrame } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { container, inject, singleton } from 'tsyringe';
 
 import { BrowserProfileService } from '../../profile/browser-profile-service';
 import { FileStorageManager } from '../file-storage-manager';
 import { SessionManager } from '../session-manager';
+import { LiveStreamControllerService } from '../../live-stream/live-stream-controller-service';
 import { WindowManagementService } from '../window';
 import {
   BrowserProviderJavaScriptResult,
@@ -1431,6 +1432,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   ): Promise<any> {
     if (this.isExtensionAutomationSession(sessionId)) {
       const extensionSession = this.getExtensionSession(sessionId);
+      const cdpResult = await this.chromeExtensionService.dispatchMouseClick({
+        tabId: extensionSession?.tabId,
+        x: Math.round(x),
+        y: Math.round(y),
+        button: 'left',
+        clickCount: 1,
+      });
+      if (cdpResult.success) {
+        return {
+          success: true,
+          clickedAt: { x, y },
+        };
+      }
       const code = `(() => {
         const x = ${Math.round(x)};
         const y = ${Math.round(y)};
@@ -1451,7 +1465,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       });
       return {
         success: result.success && result.result?.ok !== false,
-        error: result.success ? undefined : result.error,
+        error: result.success ? undefined : cdpResult.error || result.error,
         clickedAt: { x, y },
       };
     }
@@ -1527,10 +1541,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   async scrollBy(sessionId: string, deltas: { deltaX?: number; deltaY?: number }): Promise<void> {
     if (this.isExtensionAutomationSession(sessionId)) {
       const extensionSession = this.getExtensionSession(sessionId);
-      const code = `window.scrollBy(${Number(deltas.deltaX ?? 0)}, ${Number(deltas.deltaY ?? 0)});`;
-      await this.chromeExtensionService.executeJavaScript(code, {
+      const deltaX = Number(deltas.deltaX ?? 0);
+      const deltaY = Number(deltas.deltaY ?? 0);
+      const cdpResult = await this.chromeExtensionService.dispatchMouseWheel({
         tabId: extensionSession?.tabId,
+        deltaX,
+        deltaY,
       });
+      if (!cdpResult.success) {
+        const code = `window.scrollBy(${deltaX}, ${deltaY});`;
+        await this.chromeExtensionService.executeJavaScript(code, {
+          tabId: extensionSession?.tabId,
+        });
+      }
       return;
     }
     if (this.isDesktopAutomationSession(sessionId)) {
@@ -1551,7 +1574,158 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       // Desktop automation already streams in the background; skip Playwright-specific capture logic.
       return;
     }
+    if (this.isExtensionAutomationSession(sessionId, agentId, windowId)) {
+      void this.captureExtensionLiveFrame(sessionId, agentId, windowId, toolName).catch(() => {
+        // Best-effort; errors are logged inside captureExtensionLiveFrame.
+      });
+      return;
+    }
     super.triggerBackgroundCapture(sessionId, url, toolName, agentId, windowId);
+  }
+
+  private async captureExtensionLiveFrame(
+    sessionId: string,
+    agentId?: string,
+    windowId?: string,
+    toolName?: string
+  ): Promise<void> {
+    if (!agentId || !sessionId) {
+      return;
+    }
+
+    const extensionSession = this.getExtensionSession(sessionId);
+    const streamId = (windowId ?? extensionSession?.windowId ?? '').trim();
+    if (!streamId) {
+      return;
+    }
+
+    const screenshot = await this.chromeExtensionService.captureScreenshot({
+      tabId: extensionSession?.tabId,
+    });
+    if (!screenshot.success || !screenshot.dataUrl) {
+      console.warn(
+        `⚠️ [BrowserAutomationService] Extension live frame capture failed: ${
+          screenshot.error || 'unknown error'
+        }`
+      );
+      return;
+    }
+
+    const base64 = screenshot.dataUrl.split(',')[1] ?? '';
+    if (!base64) {
+      return;
+    }
+
+    const sanitizedStreamId = this.sanitizeWindowIdForPath(streamId);
+    const framesDir = this.storageManagerRef.getFullFilePath(
+      [
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+        'browsers',
+        sanitizedStreamId,
+        'live-stream',
+        'browser',
+        sanitizedStreamId,
+      ],
+      { ensureDirectory: true }
+    );
+
+    const timestamp = Date.now();
+    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.png`;
+    const hostPath = path.join(framesDir, filename);
+    await fs.promises.writeFile(hostPath, Buffer.from(base64, 'base64'));
+
+    const framePath = this.toSessionAssetUri(hostPath) ?? hostPath;
+    const frameEntry: VisualFrame = {
+      type: 'visual',
+      path: framePath,
+      timestamp,
+    };
+
+    let pageTitle: string | undefined;
+    let pageUrl: string | undefined;
+    try {
+      const info = await this.chromeExtensionService.getPageInfo({
+        tabId: extensionSession?.tabId,
+      });
+      pageTitle = info?.title;
+      pageUrl = info?.url;
+    } catch {
+      pageTitle = undefined;
+    }
+
+    if (!pageTitle) {
+      try {
+        const result = await this.chromeExtensionService.executeJavaScript('document.title', {
+          tabId: extensionSession?.tabId,
+        });
+        if (result.success && typeof result.result === 'string') {
+          pageTitle = result.result;
+        }
+      } catch {
+        // Ignore fallback failures.
+      }
+    }
+
+    if (!pageUrl) {
+      try {
+        const result = await this.chromeExtensionService.executeJavaScript('location.href', {
+          tabId: extensionSession?.tabId,
+        });
+        if (result.success && typeof result.result === 'string') {
+          pageUrl = result.result;
+        }
+      } catch {
+        // Ignore fallback failures.
+      }
+    }
+
+    const appId = 'browser';
+    const appName = 'Browser';
+    const windowName = pageTitle || pageUrl || appName;
+
+    const liveStreamController = container.resolve<LiveStreamControllerService>(
+      LiveStreamControllerService
+    );
+    await liveStreamController.publishEvent(agentId, sessionId, {
+      streamId,
+      sessionId,
+      agentId,
+      appId,
+      appName,
+      windowId: streamId,
+      windowName,
+      timestamp,
+      frames: [frameEntry],
+    });
+
+    await liveStreamController.persistStreamSnapshot({
+      agentId,
+      sessionId,
+      streamId,
+      streamType: 'browser',
+      snapshot: {
+        streamId,
+        sessionId,
+        agentId,
+        appId,
+        appName,
+        windowId: streamId,
+        windowName,
+        timestamp,
+        updatedAt: timestamp,
+        status: 'running',
+        frames: [frameEntry],
+      },
+    });
+
+    console.log(
+      `✅ [BrowserAutomationService] Captured extension live frame for ${streamId}${
+        toolName ? ` (${toolName})` : ''
+      }`
+    );
   }
 
   async screenshot(

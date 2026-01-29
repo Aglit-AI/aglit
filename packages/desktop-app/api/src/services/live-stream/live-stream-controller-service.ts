@@ -342,6 +342,12 @@ export class LiveStreamControllerService implements LiveStreamController {
     return null;
   }
 
+  private sanitizeBrowserStreamIdForPath(streamId: string): string {
+    const normalized = streamId.replace(/[^a-zA-Z0-9-_]+/g, '_');
+    const condensed = normalized.replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+    return condensed.length > 0 ? condensed.toLowerCase() : 'stream';
+  }
+
   private async populateEventIdentity(event: LiveStreamPublishPayload): Promise<void> {
     const resolvedIdentity = await this.resolveWindowIdentity(
       event.windowId,
@@ -866,6 +872,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     streamId: string
   ): string | null {
     // streamId is the windowId (UUID format like bd798297-2efb-4dcb-86b5-fa6555a2c92b)
+    const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
     return this.storageManager.getFullFilePath(
       [
         'agents',
@@ -873,10 +880,10 @@ export class LiveStreamControllerService implements LiveStreamController {
         'sessions',
         sessionId,
         'browsers',
-        streamId,
+        sanitizedStreamId,
         'live-stream',
         'browser',
-        streamId,
+        sanitizedStreamId,
       ],
       { ensureDirectory: false }
     );
@@ -1667,8 +1674,8 @@ export class LiveStreamControllerService implements LiveStreamController {
   private isValidLiveStreamEntry(entry: unknown): entry is LiveStream {
     return Boolean(
       entry &&
-        typeof entry === 'object' &&
-        typeof (entry as Record<string, unknown>).streamId === 'string'
+      typeof entry === 'object' &&
+      typeof (entry as Record<string, unknown>).streamId === 'string'
     );
   }
 
@@ -1988,6 +1995,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     _entry: any
   ): Promise<{ frameCount: number; framePaths: string[]; localPaths: string[] } | null> {
     try {
+      const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
       const sourcePath = this.resolveBrowserFrameSourcePath(agentId, sessionId, streamId);
       if (!sourcePath) {
         console.warn(
@@ -2015,7 +2023,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
       // Create destination frames directory
       const destPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, 'live-streams', streamId, 'frames'],
+        ['agents', agentId, 'sessions', sessionId, 'live-streams', sanitizedStreamId, 'frames'],
         { ensureDirectory: true }
       );
 
@@ -2039,7 +2047,9 @@ export class LiveStreamControllerService implements LiveStreamController {
         frameTimestampsForSnapshot[i] = timestampInMs;
 
         // Generate aglit-ai://session/ URL
-        const aglitSessionUrl = `${APP_SCHEME}://session/agents/${agentId}/sessions/${sessionId}/live-streams/${streamId}/frames/${destFilename}`;
+        const aglitSessionUrl = `${APP_SCHEME}://session/agents/${agentId}/sessions/${sessionId}/live-streams/${encodeURIComponent(
+          sanitizedStreamId
+        )}/frames/${destFilename}`;
         framePaths.push(aglitSessionUrl);
         localPaths.push(destFilePath);
       }

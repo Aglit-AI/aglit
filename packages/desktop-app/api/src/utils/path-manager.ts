@@ -300,6 +300,30 @@ export class PathManager {
   }
 
   /**
+   * Expand tilde (~) to the user's home directory.
+   * Works cross-platform (Unix uses ~, Windows uses USERPROFILE).
+   * Also normalizes path separators for the current platform.
+   *
+   * @param inputPath Path that may contain ~ prefix
+   * @returns Expanded and normalized path
+   */
+  static expandTilde(inputPath: string): string {
+    if (!inputPath) return inputPath;
+
+    let expanded = inputPath;
+    if (expanded.startsWith('~/')) {
+      expanded = path.join(os.homedir(), expanded.slice(2));
+    } else if (expanded.startsWith('~\\')) {
+      expanded = path.join(os.homedir(), expanded.slice(2));
+    } else if (expanded === '~') {
+      expanded = os.homedir();
+    }
+
+    // Normalize path separators for current platform
+    return path.normalize(expanded);
+  }
+
+  /**
    * Get the path where Python virtual environments should be stored.
    * In production, venvs are extracted to user data directory (writable, persists across updates).
    * In development, venvs are in the package root.

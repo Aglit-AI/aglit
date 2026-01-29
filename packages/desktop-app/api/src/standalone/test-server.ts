@@ -21,10 +21,14 @@ require('module').Module._cache['electron'] = {
     ipcMain: mockIpcMain,
     app: {
       getPath: (name: string) => {
+        const tmpdir = require('os').tmpdir();
         if (name === 'userData')
-          return process.env.AGLIT_USER_DATA_PATH || `${process.env.HOME}/Library/Application Support/Aglit AI (Dev)`;
-        if (name === 'logs') return '/tmp/aglit-logs';
-        return '/tmp';
+          return (
+            process.env.AGLIT_USER_DATA_PATH ||
+            `${process.env.HOME}/Library/Application Support/Aglit AI (Dev)`
+          );
+        if (name === 'logs') return require('path').join(tmpdir, 'aglit-logs');
+        return tmpdir;
       },
       isPackaged: false,
     },
@@ -59,7 +63,9 @@ import { createToolProvidersRouter } from '../routers/tool-providers-router';
 import { createUserToolsRouter } from '../routers/user-tools-router';
 
 const PORT = process.env.SERVER_PORT || process.env.PORT || 49118;
-const USER_DATA_PATH = process.env.AGLIT_USER_DATA_PATH || `${process.env.HOME}/Library/Application Support/Aglit AI (Dev)`;
+const USER_DATA_PATH =
+  process.env.AGLIT_USER_DATA_PATH ||
+  `${process.env.HOME}/Library/Application Support/Aglit AI (Dev)`;
 
 // Stub for streaming interceptor
 const createStreamingInterceptorStub = () => ({

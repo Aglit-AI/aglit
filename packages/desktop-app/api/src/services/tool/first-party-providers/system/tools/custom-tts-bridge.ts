@@ -10,6 +10,7 @@
  */
 
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { RegisteredEndpoint, EndpointHeader } from '@aglit-ai/types';
 
@@ -176,7 +177,7 @@ export async function speakWithCustomEndpoint(
  * Generate a temporary audio file path
  */
 function generateTempAudioPath(): string {
-  const tempDir = process.env.TMPDIR || process.env.TMP || '/tmp';
+  const tempDir = os.tmpdir();
   const filename = `custom-tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`;
   return path.join(tempDir, filename);
 }

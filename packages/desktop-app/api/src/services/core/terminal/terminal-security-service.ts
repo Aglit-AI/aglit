@@ -244,7 +244,7 @@ export class TerminalSecurityService {
     }
 
     // Add temp directories
-    const tmp = process.env.TMPDIR || process.env.TMP || '/tmp';
+    const tmp = os.tmpdir();
     pushToSet(readSet, tmp);
     pushToSet(writeSet, tmp);
 
@@ -263,11 +263,10 @@ export class TerminalSecurityService {
 
       if (candidate === '*') return '*';
       if (candidate === '${session}' && agentSessionPath) return agentSessionPath;
-      if (
-        candidate === '${home}' ||
-        candidate === '${user_home}' ||
-        candidate === '${userHome}'
-      ) {
+      if (candidate === '${tmp}' || candidate === '${temp}') {
+        return os.tmpdir();
+      }
+      if (candidate === '${home}' || candidate === '${user_home}' || candidate === '${userHome}') {
         return os.homedir();
       }
 

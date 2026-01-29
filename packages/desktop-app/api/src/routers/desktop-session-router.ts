@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
-import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
@@ -70,27 +71,34 @@ export function createDesktopSessionRouter(
       }
 
       const sckStart = Date.now();
-      const sckResult = await capturerService.listWindowsViaScreenCaptureKit({ includeOffScreen: false });
-      console.log(`⏱️ [ListRunningApps] SCK listWindows took ${Date.now() - sckStart}ms, found ${sckResult?.windows?.length ?? 0} windows`);
+      const sckResult = await capturerService.listWindowsViaScreenCaptureKit({
+        includeOffScreen: false,
+      });
+      console.log(
+        `⏱️ [ListRunningApps] SCK listWindows took ${Date.now() - sckStart}ms, found ${sckResult?.windows?.length ?? 0} windows`
+      );
 
       if (!sckResult) {
         return res.status(503).json({ error: 'Failed to enumerate windows' });
       }
 
       // Group windows by appBundleId to create application list
-      const appMap = new Map<string, {
-        name: string;
-        appId: string;
-        frontmost: boolean;
-        icon?: string | null;
-        windows: Array<{
-          id: string;
-          title: string;
-          bounds?: { x: number; y: number; width: number; height: number };
-          isFrontmost: boolean;
-          windowNumber?: number;
-        }>;
-      }>();
+      const appMap = new Map<
+        string,
+        {
+          name: string;
+          appId: string;
+          frontmost: boolean;
+          icon?: string | null;
+          windows: Array<{
+            id: string;
+            title: string;
+            bounds?: { x: number; y: number; width: number; height: number };
+            isFrontmost: boolean;
+            windowNumber?: number;
+          }>;
+        }
+      >();
 
       for (const w of sckResult.windows) {
         const bundleId = w.appBundleId ?? '';
@@ -137,8 +145,12 @@ export function createDesktopSessionRouter(
       }
 
       const sckStart = Date.now();
-      const sckResult = await capturerService.listWindowsViaScreenCaptureKit({ includeOffScreen: false });
-      console.log(`⏱️ [GetWindows] SCK listWindows took ${Date.now() - sckStart}ms, found ${sckResult?.windows?.length ?? 0} windows`);
+      const sckResult = await capturerService.listWindowsViaScreenCaptureKit({
+        includeOffScreen: false,
+      });
+      console.log(
+        `⏱️ [GetWindows] SCK listWindows took ${Date.now() - sckStart}ms, found ${sckResult?.windows?.length ?? 0} windows`
+      );
 
       if (!sckResult) {
         return res.status(503).json({ error: 'Failed to enumerate windows' });
@@ -156,7 +168,7 @@ export function createDesktopSessionRouter(
           ownerName: w.appName ?? '',
           isOnScreen: w.isOnScreen,
           bounds: w.bounds ?? undefined,
-          appIcon: w.appBundleId ? sckResult.appIcons?.[w.appBundleId] ?? null : null,
+          appIcon: w.appBundleId ? (sckResult.appIcons?.[w.appBundleId] ?? null) : null,
         }));
 
       res.json({ windows, appIcons: sckResult.appIcons ?? {} });
@@ -191,16 +203,23 @@ export function createDesktopSessionRouter(
       // Use Swift ScreenCaptureKit helper for window lookup
       const numericWindowId = parseInt(normalizedWindowId, 10);
       const sckStart = Date.now();
-      const sckResult = await capturerService.listWindowsViaScreenCaptureKit({ includeOffScreen: true });
-      console.log(`⏱️ [CaptureWindow] SCK listWindows took ${Date.now() - sckStart}ms, found ${sckResult?.windows?.length ?? 0} windows`);
+      const sckResult = await capturerService.listWindowsViaScreenCaptureKit({
+        includeOffScreen: true,
+      });
+      console.log(
+        `⏱️ [CaptureWindow] SCK listWindows took ${Date.now() - sckStart}ms, found ${sckResult?.windows?.length ?? 0} windows`
+      );
 
       if (!sckResult) {
         return res.status(503).json({ error: 'Failed to enumerate windows' });
       }
 
-      const sckWindow = sckResult.windows.find(w =>
-        w.windowNumber === numericWindowId ||
-        (canonicalBundleId && w.appBundleId === canonicalBundleId && w.windowNumber === numericWindowId)
+      const sckWindow = sckResult.windows.find(
+        w =>
+          w.windowNumber === numericWindowId ||
+          (canonicalBundleId &&
+            w.appBundleId === canonicalBundleId &&
+            w.windowNumber === numericWindowId)
       );
 
       if (!sckWindow) {
@@ -211,10 +230,10 @@ export function createDesktopSessionRouter(
       const resolvedAppName = sckWindow.appName ?? 'Application';
       const resolvedWindowId = String(sckWindow.windowNumber);
       const resolvedWindowName = sckWindow.title ?? resolvedAppName;
-      const resolvedAppIcon = resolvedAppId ? sckResult.appIcons?.[resolvedAppId] ?? null : null;
+      const resolvedAppIcon = resolvedAppId ? (sckResult.appIcons?.[resolvedAppId] ?? null) : null;
 
       // Create a temporary file for the screenshot
-      const tmpDir = path.join(process.env.TMPDIR || '/tmp', 'aglit-window-captures');
+      const tmpDir = path.join(os.tmpdir(), 'aglit-window-captures');
       if (!fs.existsSync(tmpDir)) {
         fs.mkdirSync(tmpDir, { recursive: true });
       }

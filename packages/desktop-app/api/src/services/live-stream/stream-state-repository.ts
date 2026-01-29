@@ -96,6 +96,16 @@ export class StreamStateRepository {
     return streamId;
   }
 
+  private sanitizeFilenameSegment(value: string | undefined, fallback: string): string {
+    const normalized = (value ?? fallback).replace(/[^a-zA-Z0-9-_]+/g, '_');
+    const condensed = normalized.replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+    return condensed.length > 0 ? condensed.toLowerCase() : fallback;
+  }
+
+  private sanitizeBrowserStreamIdForPath(streamId: string): string {
+    return this.sanitizeFilenameSegment(streamId, 'stream');
+  }
+
   loadState(agent: string, session: string): Record<string, any> {
     // Return in-memory state if available, otherwise load from disk
     const cacheKey = this.cacheKey(agent, session);
@@ -170,16 +180,30 @@ export class StreamStateRepository {
         if (!resourceId) return null;
         // Construct full stream ID if state key is just a numeric windowId
         const fullStreamId = streamId.includes(':') ? streamId : `${appId}:${streamId}`;
+        const sanitizedStreamId = this.sanitizeFilenameSegment(fullStreamId, 'stream');
         framesDir = this.storageManager.getFullFilePath(
-          ['agents', agent, 'sessions', session, appId, resourceId, 'live-stream', appId, fullStreamId],
+          [
+            'agents',
+            agent,
+            'sessions',
+            session,
+            appId,
+            resourceId,
+            'live-stream',
+            appId,
+            sanitizedStreamId,
+          ],
           { ensureDirectory: false }
         );
-        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/${appId}/${resourceId}/live-stream/${appId}/${encodeURIComponent(fullStreamId)}`;
+        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/${appId}/${resourceId}/live-stream/${appId}/${encodeURIComponent(sanitizedStreamId)}`;
       } else {
         // Browser: {session}/live-streams/{streamId}/frames/
         const { baseDir } = this.getStatePaths(agent, session);
-        framesDir = path.join(baseDir, streamId, 'frames');
-        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames`;
+        const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
+        framesDir = path.join(baseDir, sanitizedStreamId, 'frames');
+        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${encodeURIComponent(
+          sanitizedStreamId
+        )}/frames`;
       }
 
       if (!fs.existsSync(framesDir)) return null;
@@ -880,7 +904,8 @@ export class StreamStateRepository {
       const extension = this.formatToExtension(format);
       const mimeType = this.formatToMimeType(format);
       const { baseDir } = this.getStatePaths(agent, session);
-      const streamDir = path.join(baseDir, streamId);
+      const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
+      const streamDir = path.join(baseDir, sanitizedStreamId);
       const framesDir = path.join(streamDir, 'frames');
 
       // Use index-based frame naming for FFmpeg compatibility
@@ -909,7 +934,9 @@ export class StreamStateRepository {
           );
         }
       );
-      const sessionUri = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames/${frameFileName}`;
+      const sessionUri = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${encodeURIComponent(
+        sanitizedStreamId
+      )}/frames/${frameFileName}`;
       return { path: sessionUri, mimeType, localPath: assetPath };
     } catch (error) {
       console.warn(
@@ -1008,7 +1035,8 @@ export class StreamStateRepository {
    */
   async waitForPendingFrameWrites(agent: string, session: string, streamId: string): Promise<void> {
     const { baseDir } = this.getStatePaths(agent, session);
-    const framesDir = path.join(baseDir, streamId, 'frames');
+    const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
+    const framesDir = path.join(baseDir, sanitizedStreamId, 'frames');
 
     // Find all pending frame write promises for this stream
     const pendingPromises: Promise<unknown>[] = [];
@@ -1041,7 +1069,8 @@ export class StreamStateRepository {
   ): Array<{ path: string; localPath: string; index: number; timestamp: number }> {
     try {
       const { baseDir } = this.getStatePaths(agent, session);
-      const framesDir = path.join(baseDir, streamId, 'frames');
+      const sanitizedStreamId = this.sanitizeBrowserStreamIdForPath(streamId);
+      const framesDir = path.join(baseDir, sanitizedStreamId, 'frames');
 
       if (!fs.existsSync(framesDir)) {
         return [];
@@ -1057,7 +1086,9 @@ export class StreamStateRepository {
           const match = entry.name.match(/frame-(\d+)\./);
           const index = match ? Number.parseInt(match[1], 10) : -1;
           const localPath = path.join(framesDir, entry.name);
-          const sessionUri = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${streamId}/frames/${entry.name}`;
+          const sessionUri = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/live-streams/${encodeURIComponent(
+            sanitizedStreamId
+          )}/frames/${entry.name}`;
 
           // Get timestamp from metadata, fallback to file modification time
           let timestamp = timestampMetadata[String(index)];

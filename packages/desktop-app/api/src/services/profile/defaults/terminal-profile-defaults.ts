@@ -77,9 +77,17 @@ export const DEFAULT_TERMINAL_ALLOWED_COMMANDS = [
   'env',
 ];
 
-export const DEFAULT_TERMINAL_ALLOWED_READ_DIRECTORIES = ['${session}', '${session_tools}', '/tmp'];
+export const DEFAULT_TERMINAL_ALLOWED_READ_DIRECTORIES = [
+  '${session}',
+  '${session_tools}',
+  '${tmp}',
+];
 
-export const DEFAULT_TERMINAL_ALLOWED_WRITE_DIRECTORIES = ['${session}', '${session_tools}', '/tmp'];
+export const DEFAULT_TERMINAL_ALLOWED_WRITE_DIRECTORIES = [
+  '${session}',
+  '${session_tools}',
+  '${tmp}',
+];
 
 export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfileDefinition[] = [
   {
@@ -93,8 +101,8 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
       executionMode: 'container',
       containerRuntime: 'podman',
       allowedCommands: [...DEFAULT_TERMINAL_ALLOWED_COMMANDS],
-      allowedReadDirectories: ['${session}', '${session_tools}', '/tmp'],
-      allowedWriteDirectories: ['${session}', '${session_tools}', '/tmp'],
+      allowedReadDirectories: ['${session}', '${session_tools}', '${tmp}'],
+      allowedWriteDirectories: ['${session}', '${session_tools}', '${tmp}'],
       timeoutSeconds: 600,
       maxProcesses: 5,
       primaryProvider: 'default',

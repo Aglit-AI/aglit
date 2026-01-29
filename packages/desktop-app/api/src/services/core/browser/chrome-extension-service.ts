@@ -668,6 +668,86 @@ export class ChromeExtensionService {
   }
 
   /**
+   * Dispatch a mouse click via Chrome Debugger (CDP) to simulate real input.
+   */
+  async dispatchMouseClick(options: {
+    tabId?: number;
+    x?: number;
+    y?: number;
+    button?: 'left' | 'middle' | 'right';
+    clickCount?: number;
+  }): Promise<{ success: boolean; error?: string }> {
+    try {
+      const available = await this.isExtensionAvailable();
+      if (!available) {
+        return { success: false, error: 'Chrome extension not available' };
+      }
+
+      const response = await this.sendNativeMessage(
+        {
+          type: 'dispatchMouseClick',
+          tabId: options.tabId,
+          x: options.x,
+          y: options.y,
+          button: options.button,
+          clickCount: options.clickCount,
+        },
+        10000
+      );
+
+      if (response.ok) {
+        return { success: true };
+      }
+      return { success: false, error: response.error || 'Mouse click dispatch failed' };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
+   * Dispatch a mouse wheel event via Chrome Debugger (CDP).
+   */
+  async dispatchMouseWheel(options: {
+    tabId?: number;
+    x?: number;
+    y?: number;
+    deltaX?: number;
+    deltaY?: number;
+  }): Promise<{ success: boolean; error?: string }> {
+    try {
+      const available = await this.isExtensionAvailable();
+      if (!available) {
+        return { success: false, error: 'Chrome extension not available' };
+      }
+
+      const response = await this.sendNativeMessage(
+        {
+          type: 'dispatchMouseWheel',
+          tabId: options.tabId,
+          x: options.x,
+          y: options.y,
+          deltaX: options.deltaX,
+          deltaY: options.deltaY,
+        },
+        10000
+      );
+
+      if (response.ok) {
+        return { success: true };
+      }
+      return { success: false, error: response.error || 'Mouse wheel dispatch failed' };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
    * Get network logs captured by the extension debugger.
    */
   async getNetworkLogs(): Promise<{ success: boolean; logs?: any[]; error?: string }> {

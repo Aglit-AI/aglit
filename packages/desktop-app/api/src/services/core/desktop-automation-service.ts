@@ -1474,6 +1474,7 @@ export class DesktopService {
     }
     try {
       const streamIdStr = String(params.streamId ?? '');
+      const sanitizedStreamId = this.sanitizeFilenameSegment(streamIdStr, 'stream');
       const resourceId = streamIdStr.split(':').pop();
       if (!resourceId) {
         return false;
@@ -1484,7 +1485,7 @@ export class DesktopService {
           : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
 
       const framesDir = this.storageManager.getFullFilePath(
-        [...baseSegments, 'live-stream', params.streamType, streamIdStr],
+        [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
         { ensureDirectory: true }
       );
 
@@ -1923,6 +1924,7 @@ export class DesktopService {
     }
 
     const streamIdStr = String(params.streamId ?? '');
+    const sanitizedStreamId = this.sanitizeFilenameSegment(streamIdStr, 'stream');
     const resourceId = streamIdStr.split(':').pop();
     if (!resourceId) {
       console.warn('⚠️  [DesktopService] Invalid streamId - no resource ID found');
@@ -1939,7 +1941,7 @@ export class DesktopService {
         : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
 
     const framesDir = this.storageManager.getFullFilePath(
-      [...baseSegments, 'live-stream', params.streamType, streamIdStr],
+      [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
       { ensureDirectory: true }
     );
 

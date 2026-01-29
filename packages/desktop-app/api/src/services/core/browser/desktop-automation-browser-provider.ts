@@ -21,6 +21,7 @@
 import { exec } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 import { container, singleton } from 'tsyringe';
@@ -1306,7 +1307,7 @@ for _ in 1...${clickCount} {
   }
 
   private async runSwiftScript(script: string, timeoutMs: number = 5000): Promise<string> {
-    const tempFile = `/tmp/osa-browser-script-${Date.now()}.swift`;
+    const tempFile = path.join(os.tmpdir(), `osa-browser-script-${Date.now()}.swift`);
     try {
       fs.writeFileSync(tempFile, script);
       const { stdout } = await execAsync(`swift ${tempFile}`, { timeout: timeoutMs });

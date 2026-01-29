@@ -21,9 +21,11 @@ require('module').Module._cache['electron'] = {
     ipcMain: mockIpcMain,
     app: {
       getPath: (name: string) => {
-        if (name === 'userData') return process.env.AGLIT_USER_DATA_PATH || '/tmp/aglit-sandbox';
-        if (name === 'logs') return '/tmp/aglit-logs';
-        return '/tmp';
+        const tmpdir = require('os').tmpdir();
+        if (name === 'userData')
+          return process.env.AGLIT_USER_DATA_PATH || require('path').join(tmpdir, 'aglit-sandbox');
+        if (name === 'logs') return require('path').join(tmpdir, 'aglit-logs');
+        return tmpdir;
       },
       isPackaged: false,
     },
