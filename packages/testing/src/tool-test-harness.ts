@@ -29,6 +29,7 @@ const DEFAULT_HEALTH_CHECK_TIMEOUT_MS = 2000;
 const DEFAULT_SERVER_ATTEMPTS = 3;
 const DEFAULT_SERVER_DELAY_MS = 1000;
 const STRICT_SERVER_ENV = 'AGLIT_E2E_STRICT_SERVER';
+const IPC_HEALTH_ENV = 'AGLIT_E2E_IPC_HEALTH';
 
 const nodeRequire =
   typeof (globalThis as { require?: NodeRequire }).require === 'function'
@@ -56,6 +57,26 @@ function getDefaultUserDataPath(): string {
   } else {
     // Linux and others
     return path.join(os.homedir(), '.config', 'aglit-ai-dev');
+  }
+}
+
+function resolveIpcConfigPath(): string {
+  const override = process.env.AGLIT_SDK_IPC_CONFIG_PATH;
+  if (override && override.trim()) {
+    return override.trim();
+  }
+  const ipcDir =
+    process.env.AGLIT_SDK_IPC_DIR?.trim() ||
+    path.join(process.env.AGLIT_USER_DATA_PATH ?? getDefaultUserDataPath(), 'ipc');
+  return path.join(ipcDir, 'sdk-ipc.json');
+}
+
+function isIpcConfigAvailable(): boolean {
+  try {
+    const ipcConfigPath = resolveIpcConfigPath();
+    return fs.existsSync(ipcConfigPath);
+  } catch {
+    return false;
   }
 }
 
@@ -296,6 +317,15 @@ export class TestHarness {
     const maxAttempts = options.attempts ?? DEFAULT_SERVER_ATTEMPTS;
     const delayMs = options.delayMs ?? DEFAULT_SERVER_DELAY_MS;
 
+    const preferIpc =
+      process.env[IPC_HEALTH_ENV]?.trim().toLowerCase() !== 'false' &&
+      process.env[IPC_HEALTH_ENV]?.trim() !== '0';
+
+    if (preferIpc && isIpcConfigAvailable()) {
+      console.log('Checking server via IPC config (sdk-ipc.json detected)...');
+      return true;
+    }
+
     console.log(`Checking server at ${this.serverUrl}...`);
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const available = await this.checkServerHealth(timeoutMs);
@@ -316,25 +346,28 @@ export class TestHarness {
    * Check server health without throwing.
    */
   async checkServerHealth(timeoutMs = DEFAULT_HEALTH_CHECK_TIMEOUT_MS): Promise<boolean> {
-    const fetchWithTimeout = async (url: string): Promise<Response | null> => {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        return await fetch(url, { method: 'GET', signal: controller.signal });
-      } catch {
-        return null;
-      } finally {
-        clearTimeout(timeoutId);
-      }
-    };
-
     try {
-      const response = await fetchWithTimeout(`${this.serverUrl}/system/health`);
-      if (response?.ok) {
-        return true;
-      }
-      const legacy = await fetchWithTimeout(`${this.serverUrl}/health`);
-      return legacy?.ok ?? false;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('IPC health check timeout')), timeoutMs);
+      });
+
+      const sdkResultPromise = sdkExecuteTool({
+        agentId: 'root-agent',
+        request: {
+          params: {
+            name: 'p1_system',
+            arguments: {
+              action: 'wait',
+              seconds: 1,
+              x_aglit_ai_tool_reason: 'TestHarness: IPC health check',
+            },
+          },
+          _meta: { sessionId: 'hidden' },
+        },
+      });
+
+      const sdkResult = await Promise.race([sdkResultPromise, timeoutPromise]);
+      return Boolean(sdkResult?.data) && !sdkResult?.data?.error;
     } catch {
       return false;
     }

@@ -31,6 +31,7 @@ const CONTEXT_LINES_DEFAULT = 2;
 
 export class FileSearchTool {
   private readonly typeTool = new TypeTool();
+  private readonly isWindows = process.platform === 'win32';
 
   get name(): string {
     return 'p1_file_search';
@@ -189,10 +190,12 @@ export class FileSearchTool {
     windowId: string,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const shellFlavor = this.getShellFlavor(terminalService, windowId);
     const { command, statusMarker } = this.buildContentSearchCommand(
       args,
       searchPath,
-      maxResults
+      maxResults,
+      shellFlavor
     );
     console.log(`🔍 [FileSearchTool] Running via terminal: ${command}`);
 
@@ -298,7 +301,13 @@ export class FileSearchTool {
     windowId: string,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const { command, statusMarker } = this.buildFileSearchCommand(args, searchPath);
+    const shellFlavor = this.getShellFlavor(terminalService, windowId);
+    const { command, statusMarker } = this.buildFileSearchCommand(
+      args,
+      searchPath,
+      maxResults,
+      shellFlavor
+    );
     console.log(`🔍 [FileSearchTool] Running via terminal: ${command}`);
 
     const typeResult = await this.runViaTerminalType(
@@ -389,9 +398,31 @@ export class FileSearchTool {
   private buildContentSearchCommand(
     args: FileSearchArgs,
     searchPath: string,
-    maxResults: number
+    maxResults: number,
+    shellFlavor: 'sh' | 'powershell' | 'cmd'
   ): { command: string; statusMarker: string } {
     const statusMarker = '__AGLIT_RG_STATUS__';
+
+    if (shellFlavor === 'powershell' || shellFlavor === 'cmd') {
+      const caseSensitiveFlag = args.case_sensitive ? '-CaseSensitive' : '';
+      const contextLines = args.context_lines ?? CONTEXT_LINES_DEFAULT;
+      const contextFlag =
+        contextLines > 0 ? `-Context ${contextLines},${contextLines}` : '';
+      const patternArg = this.escapeArg(args.pattern!, 'powershell');
+      const pathArg = this.escapeArg(searchPath, 'powershell');
+      const script = [
+        `$ErrorActionPreference = 'Stop'`,
+        `$all = @(Get-ChildItem -Path ${pathArg} -Recurse -File -Force -ErrorAction SilentlyContinue |`,
+        `  Select-String -Pattern ${patternArg} ${caseSensitiveFlag} ${contextFlag})`,
+        `$output = $all | Select-Object -First ${maxResults}`,
+        `$output | ForEach-Object { $_.ToString() }`,
+        `$rg_exit_code = if ($all.Count -eq 0) { 1 } else { 0 }`,
+        `Write-Output \"\`n${statusMarker}=$rg_exit_code\`n\"`,
+      ].join('; ');
+
+      return { command: this.wrapPowerShell(script, shellFlavor), statusMarker };
+    }
+
     const rgArgs: string[] = ['--line-number', '--with-filename', '--color=never'];
 
     if (args.case_sensitive === false) {
@@ -406,31 +437,53 @@ export class FileSearchTool {
     }
 
     if (args.type) {
-      rgArgs.push('--type', this.escapeArg(args.type));
+      rgArgs.push('--type', this.escapeArg(args.type, shellFlavor));
     }
 
     if (args.glob) {
-      rgArgs.push('--glob', this.escapeArg(args.glob));
+      rgArgs.push('--glob', this.escapeArg(args.glob, shellFlavor));
     }
 
     if (args.hidden) {
       rgArgs.push('--hidden');
     }
-    rgArgs.push('--glob', this.escapeArg('!.git/'));
+    rgArgs.push('--glob', this.escapeArg('!.git/', shellFlavor));
 
-    rgArgs.push('--', this.escapeArg(args.pattern!), this.escapeArg(searchPath));
+    rgArgs.push(
+      '--',
+      this.escapeArg(args.pattern!, shellFlavor),
+      this.escapeArg(searchPath, shellFlavor)
+    );
 
-    const command = `RIPGREP_CONFIG_PATH= rg ${rgArgs.join(
-      ' '
-    )}; rg_exit_code=$?; printf "\\n${statusMarker}=%s\\n" "$rg_exit_code"`;
+    const command = this.wrapRipgrepCommand(`rg ${rgArgs.join(' ')}`, statusMarker, shellFlavor);
     return { command, statusMarker };
   }
 
   private buildFileSearchCommand(
     args: FileSearchArgs,
-    searchPath: string
+    searchPath: string,
+    maxResults: number,
+    shellFlavor: 'sh' | 'powershell' | 'cmd'
   ): { command: string; statusMarker: string } {
     const statusMarker = '__AGLIT_RG_STATUS__';
+
+    if (shellFlavor === 'powershell' || shellFlavor === 'cmd') {
+      const patternArg = this.escapeArg(args.file_pattern!, 'powershell');
+      const pathArg = this.escapeArg(searchPath, 'powershell');
+      const likeOperator = args.case_sensitive ? '-clike' : '-like';
+      const script = [
+        `$ErrorActionPreference = 'Stop'`,
+        `$all = @(Get-ChildItem -Path ${pathArg} -Recurse -File -Force -ErrorAction SilentlyContinue |`,
+        `  Where-Object { $_.Name ${likeOperator} ${patternArg} } |`,
+        `  Select-Object -First ${maxResults} -ExpandProperty FullName)`,
+        `$all | ForEach-Object { $_ }`,
+        `$rg_exit_code = if ($all.Count -eq 0) { 1 } else { 0 }`,
+        `Write-Output \"\`n${statusMarker}=$rg_exit_code\`n\"`,
+      ].join('; ');
+
+      return { command: this.wrapPowerShell(script, shellFlavor), statusMarker };
+    }
+
     const rgArgs: string[] = ['--files'];
 
     if (args.hidden) {
@@ -438,17 +491,15 @@ export class FileSearchTool {
     }
 
     if (args.case_sensitive === false) {
-      rgArgs.push('--iglob', this.escapeArg(args.file_pattern!));
+      rgArgs.push('--iglob', this.escapeArg(args.file_pattern!, shellFlavor));
     } else {
-      rgArgs.push('--glob', this.escapeArg(args.file_pattern!));
+      rgArgs.push('--glob', this.escapeArg(args.file_pattern!, shellFlavor));
     }
 
-    rgArgs.push('--glob', this.escapeArg('!.git/'));
-    rgArgs.push(this.escapeArg(searchPath));
+    rgArgs.push('--glob', this.escapeArg('!.git/', shellFlavor));
+    rgArgs.push(this.escapeArg(searchPath, shellFlavor));
 
-    const command = `RIPGREP_CONFIG_PATH= rg ${rgArgs.join(
-      ' '
-    )}; rg_exit_code=$?; printf "\\n${statusMarker}=%s\\n" "$rg_exit_code"`;
+    const command = this.wrapRipgrepCommand(`rg ${rgArgs.join(' ')}`, statusMarker, shellFlavor);
     return { command, statusMarker };
   }
 
@@ -511,8 +562,60 @@ export class FileSearchTool {
     };
   }
 
-  private escapeArg(value: string): string {
-    return `'${String(value).replace(/'/g, "'\\''")}'`;
+  private getShellFlavor(
+    terminalService: TerminalService,
+    windowId: string
+  ): 'sh' | 'powershell' | 'cmd' {
+    if (!this.isWindows) {
+      return 'sh';
+    }
+    const shell = terminalService.getSession(windowId)?.shell?.toLowerCase() || '';
+    if (shell.includes('powershell') || shell.includes('pwsh')) {
+      return 'powershell';
+    }
+    return 'cmd';
+  }
+
+  private wrapRipgrepCommand(
+    rgCommand: string,
+    statusMarker: string,
+    shellFlavor: 'sh' | 'powershell' | 'cmd'
+  ): string {
+    if (shellFlavor === 'powershell') {
+      return [
+        `$env:RIPGREP_CONFIG_PATH=''`,
+        rgCommand,
+        '$rg_exit_code=$LASTEXITCODE',
+        `Write-Output \"\`n${statusMarker}=$rg_exit_code\`n\"`,
+      ].join('; ');
+    }
+    if (shellFlavor === 'cmd') {
+      const psCommand = [
+        `$env:RIPGREP_CONFIG_PATH=''`,
+        rgCommand,
+        '$rg_exit_code=$LASTEXITCODE',
+        `Write-Output \"\`n${statusMarker}=$rg_exit_code\`n\"`,
+      ].join('; ');
+      const escapedPs = psCommand.replace(/\"/g, '\\"');
+      return `powershell -NoProfile -Command \"${escapedPs}\"`;
+    }
+    return `RIPGREP_CONFIG_PATH= ${rgCommand}; rg_exit_code=$?; printf \"\\n${statusMarker}=%s\\n\" \"$rg_exit_code\"`;
+  }
+
+  private wrapPowerShell(script: string, shellFlavor: 'powershell' | 'cmd'): string {
+    if (shellFlavor === 'powershell') {
+      return script;
+    }
+    const escaped = script.replace(/\"/g, '\\"');
+    return `powershell -NoProfile -Command \"${escaped}\"`;
+  }
+
+  private escapeArg(value: string, shellFlavor: 'sh' | 'powershell' | 'cmd'): string {
+    const raw = String(value);
+    if (shellFlavor === 'powershell' || shellFlavor === 'cmd') {
+      return `'${raw.replace(/'/g, "''")}'`;
+    }
+    return `'${raw.replace(/'/g, "'\\\\''")}'`;
   }
 
   private escapeRegex(value: string): string {
