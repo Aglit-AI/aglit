@@ -60,6 +60,7 @@ import {
   useTypedTranslation,
 } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
+import { findReleaseAsset, getDesktopReleaseTarget } from '../utils/desktopRelease';
 import {
   clearRemoteSession,
   fetchRemoteSessionJson,
@@ -1344,33 +1345,20 @@ export function AppPortalHomePage() {
   }, [showAccountDrawer, user, loadProviderSettings]);
 
   const handleDesktopDownload = useCallback(async () => {
+    const { releaseApiUrl, releasePageUrl, assetExtensions } = getDesktopReleaseTarget();
     try {
-      const response = await fetch(
-        'https://api.github.com/repos/Aglit-AI/desktop-app-release/releases/latest'
-      );
+      const response = await fetch(releaseApiUrl);
       const release = await response.json();
-      const dmgAsset = Array.isArray(release.assets)
-        ? release.assets.find(
-            (
-              asset: Record<string, unknown>
-            ): asset is { name: string; browser_download_url?: string } =>
-              typeof (asset as { name?: unknown }).name === 'string' &&
-              (asset as { name: string }).name.endsWith('.dmg')
-          )
-        : null;
+      const asset = findReleaseAsset(release, assetExtensions);
 
-      if (dmgAsset?.browser_download_url) {
-        window.location.href = dmgAsset.browser_download_url;
+      if (asset?.browser_download_url) {
+        window.location.href = asset.browser_download_url;
       } else {
-        window.open(
-          'https://github.com/Aglit-AI/desktop-app-release/releases',
-          '_blank',
-          'noopener'
-        );
+        window.open(releasePageUrl, '_blank', 'noopener');
       }
     } catch (error) {
       console.error('Desktop download lookup failed', error);
-      window.open('https://github.com/Aglit-AI/desktop-app-release/releases', '_blank', 'noopener');
+      window.open(releasePageUrl, '_blank', 'noopener');
     }
   }, []);
 

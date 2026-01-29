@@ -34,8 +34,6 @@ export class AutoUpdaterService extends EventEmitter {
   private autoUpdaterEventsRegistered = false;
   private autoInstallAfterDownload = false;
   private availableVersion: string | null = null;
-  private readonly GITHUB_REPO_URL =
-    process.env.GITHUB_REPO_URL || 'https://github.com/Aglit-AI/desktop-app-release/releases';
 
   constructor() {
     super();
@@ -53,7 +51,9 @@ export class AutoUpdaterService extends EventEmitter {
 
     const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
     this.autoInstallAfterDownload = this.shouldAutoInstallAfterDownload(runningInDev);
-    console.log(`📋 [AutoUpdater] Auto-install after download: ${this.autoInstallAfterDownload} (runningInDev: ${runningInDev})`);
+    console.log(
+      `📋 [AutoUpdater] Auto-install after download: ${this.autoInstallAfterDownload} (runningInDev: ${runningInDev})`
+    );
     const customFeedUrl =
       process.env.AGLIT_UPDATE_FEED_URL ||
       process.env.AGLIT_DEV_UPDATE_FEED_URL ||
@@ -234,6 +234,64 @@ export class AutoUpdaterService extends EventEmitter {
     });
   }
 
+  private getGithubRepoUrl(): string {
+    const envUrl = process.env.GITHUB_REPO_URL?.trim();
+    if (envUrl) {
+      return envUrl.replace(/\/+$/, '');
+    }
+
+    const repoFromConfig = this.resolveRepoFromUpdateConfig();
+    if (repoFromConfig) {
+      return `https://github.com/${repoFromConfig}/releases`;
+    }
+
+    return `https://github.com/${this.resolveDefaultRepoSlug()}/releases`;
+  }
+
+  private resolveRepoFromUpdateConfig(): string | null {
+    const configPath =
+      autoUpdater.updateConfigPath || path.join(process.resourcesPath, 'app-update.yml');
+
+    if (!configPath || !fs.existsSync(configPath)) {
+      return null;
+    }
+
+    try {
+      const raw = fs.readFileSync(configPath, 'utf8');
+      const providerMatch = raw.match(/^provider:\s*(.+)$/m);
+      const provider = providerMatch ? providerMatch[1].trim().replace(/^['"]|['"]$/g, '') : '';
+      if (provider && provider !== 'github') {
+        return null;
+      }
+
+      const ownerMatch = raw.match(/^owner:\s*(.+)$/m);
+      const repoMatch = raw.match(/^repo:\s*(.+)$/m);
+      const owner = ownerMatch ? ownerMatch[1].trim().replace(/^['"]|['"]$/g, '') : '';
+      const repo = repoMatch ? repoMatch[1].trim().replace(/^['"]|['"]$/g, '') : '';
+
+      if (owner && repo) {
+        return `${owner}/${repo}`;
+      }
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to read app-update.yml for release URL:', error);
+    }
+
+    return null;
+  }
+
+  private resolveDefaultRepoSlug(): string {
+    if (process.platform === 'darwin') {
+      return 'Aglit-AI/desktop-app-release-mac';
+    }
+    if (process.platform === 'win32') {
+      return 'Aglit-AI/desktop-app-release-win';
+    }
+    if (process.platform === 'linux') {
+      return 'Aglit-AI/desktop-app-release-linux';
+    }
+    return 'Aglit-AI/desktop-app-release';
+  }
+
   /**
    * Waits for the extracted update bundle to be ready and properly signed.
    * This helps mitigate the race condition where ShipIt tries to verify signatures
@@ -246,12 +304,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     const bundleId = app.isPackaged ? 'ai.aglit.desktop' : 'ai.aglit.desktop';
-    const shipItCacheDir = path.join(
-      os.homedir(),
-      'Library',
-      'Caches',
-      `${bundleId}.ShipIt`
-    );
+    const shipItCacheDir = path.join(os.homedir(), 'Library', 'Caches', `${bundleId}.ShipIt`);
 
     console.log(`🔍 Checking ShipIt cache at: ${shipItCacheDir}`);
 
@@ -374,7 +427,9 @@ export class AutoUpdaterService extends EventEmitter {
 
         // Close all browser windows properly
         const browserWindows = BrowserWindow.getAllWindows();
-        console.log(`🪟 Closing ${browserWindows.length} browser window(s) before update install...`);
+        console.log(
+          `🪟 Closing ${browserWindows.length} browser window(s) before update install...`
+        );
         for (const browserWindow of browserWindows) {
           browserWindow.removeAllListeners('close');
           browserWindow.close();
@@ -497,7 +552,7 @@ export class AutoUpdaterService extends EventEmitter {
       return true;
     } else if (response === 1) {
       // View release notes
-      const releaseUrl = `${this.GITHUB_REPO_URL}/tag/v${updateInfo.version}`;
+      const releaseUrl = `${this.getGithubRepoUrl()}/tag/v${updateInfo.version}`;
       await shell.openExternal(releaseUrl);
       return false;
     }
@@ -595,11 +650,12 @@ export class AutoUpdaterService extends EventEmitter {
   private isRequiredUpdate(releaseNotes?: string | Array<{ note: string | null }> | null): boolean {
     if (!releaseNotes) return false;
     // electron-updater may return releaseNotes as a string or as an array of ReleaseNoteInfo
-    const text = typeof releaseNotes === 'string'
-      ? releaseNotes
-      : Array.isArray(releaseNotes)
-        ? releaseNotes.map(n => n?.note ?? '').join('\n')
-        : '';
+    const text =
+      typeof releaseNotes === 'string'
+        ? releaseNotes
+        : Array.isArray(releaseNotes)
+          ? releaseNotes.map(n => n?.note ?? '').join('\n')
+          : '';
     return text.includes('<!-- REQUIRED_UPDATE -->');
   }
 

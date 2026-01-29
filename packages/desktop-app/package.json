@@ -317,13 +317,6 @@
       "!node_modules/**/onnxruntime-node/bin/napi-v3/win32/**",
       "!node_modules/**/.wrangler/**"
     ],
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "Aglit-AI",
-        "repo": "desktop-app-release"
-      }
-    ],
     "beforePack": "./scripts/before-pack.js",
     "afterPack": "./scripts/after-pack.js",
     "afterSign": "./scripts/notarize.js",
@@ -337,6 +330,13 @@
     ],
     "mac": {
       "icon": "../../assets/icons/icon.icns",
+      "publish": [
+        {
+          "provider": "github",
+          "owner": "Aglit-AI",
+          "repo": "desktop-app-release-mac"
+        }
+      ],
       "target": [
         {
           "target": "dmg",
@@ -401,6 +401,13 @@
     },
     "win": {
       "icon": "../../assets/icons/icon.ico",
+      "publish": [
+        {
+          "provider": "github",
+          "owner": "Aglit-AI",
+          "repo": "desktop-app-release-win"
+        }
+      ],
       "target": [
         {
           "target": "nsis",
@@ -414,6 +421,13 @@
     },
     "linux": {
       "icon": "../../assets/icons/linux-icon.png",
+      "publish": [
+        {
+          "provider": "github",
+          "owner": "Aglit-AI",
+          "repo": "desktop-app-release-linux"
+        }
+      ],
       "target": "AppImage",
       "category": "Development",
       "compression": "normal"

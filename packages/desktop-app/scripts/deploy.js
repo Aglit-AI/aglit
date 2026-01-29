@@ -11,7 +11,29 @@ const path = require('path');
 const os = require('os');
 
 // Configuration
-const RELEASE_REPO = 'Aglit-AI/desktop-app-release';
+const DEFAULT_RELEASE_REPOS = {
+  darwin: 'Aglit-AI/desktop-app-release-mac',
+  win32: 'Aglit-AI/desktop-app-release-win',
+  linux: 'Aglit-AI/desktop-app-release-linux',
+};
+
+const resolveReleaseRepo = () => {
+  const platform = process.platform;
+  const platformOverride =
+    (platform === 'darwin' && process.env.AGLIT_RELEASE_REPO_MAC) ||
+    (platform === 'win32' && process.env.AGLIT_RELEASE_REPO_WIN) ||
+    (platform === 'linux' && process.env.AGLIT_RELEASE_REPO_LINUX);
+
+  return (
+    platformOverride ||
+    process.env.AGLIT_RELEASE_REPO ||
+    process.env.RELEASE_REPO ||
+    DEFAULT_RELEASE_REPOS[platform] ||
+    'Aglit-AI/desktop-app-release'
+  );
+};
+
+const RELEASE_REPO = resolveReleaseRepo();
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 
@@ -538,8 +560,8 @@ Examples:
 This command will:
 1. Run lint and type checks (ESLint + TypeScript for frontend and API)
 2. Bump the version in package.json
-3. Build and package installers for Mac only (Windows and Linux temporarily disabled)
-4. Create a GitHub release in Aglit-AI/desktop-app-release
+3. Build and package installers for the current platform
+4. Create a GitHub release in ${RELEASE_REPO}
 5. Upload the installers as release assets
 6. Commit and push the version bump
 

@@ -51,7 +51,9 @@ Examples:
 Workflow:
 1. pnpm run release:patch:push  - Creates version, tags, and triggers CI
 2. Monitor: gh run list --workflow="master-release.yml" --limit=3
-3. Check: https://github.com/Aglit-AI/desktop-app-release/releases
+3. Check:
+   - https://github.com/Aglit-AI/desktop-app-release-mac/releases
+   - https://github.com/Aglit-AI/desktop-app-release-win/releases
 `);
 }
 
