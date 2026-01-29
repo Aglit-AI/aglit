@@ -320,13 +320,13 @@ export class TestHarness {
     const preferIpc =
       process.env[IPC_HEALTH_ENV]?.trim().toLowerCase() !== 'false' &&
       process.env[IPC_HEALTH_ENV]?.trim() !== '0';
+    const hasIpcConfig = preferIpc && isIpcConfigAvailable();
 
-    if (preferIpc && isIpcConfigAvailable()) {
+    if (hasIpcConfig) {
       console.log('Checking server via IPC config (sdk-ipc.json detected)...');
-      return true;
+    } else {
+      console.log(`Checking server at ${this.serverUrl}...`);
     }
-
-    console.log(`Checking server at ${this.serverUrl}...`);
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const available = await this.checkServerHealth(timeoutMs);
       if (available) {

@@ -4,7 +4,7 @@
  * The test spins up a Gemini-only agent and asks it to open Blender's most
  * recent file using a specific desktop-tool sequence:
  *   1. p1_desktop (action=open, launch Blender)
- *   2. p1_desktop (action=view, locate File ▸ Open Recent)
+ *   2. p1_desktop (action=view, locate File > Open Recent)
  *   3. p1_desktop (action=click, activate Open Recent)
  *   4. p1_desktop (action=view, inspect the recents menu)
  *   5. p1_desktop (action=click, pick any recent file entry)
@@ -35,14 +35,6 @@ const providerFilter = providerFilterEnv
   .filter(Boolean);
 const shouldSkipForProviderFilter =
   providerFilter && providerFilter.length > 0 ? !providerFilter.includes('gemini') : false;
-if (shouldSkipForProviderFilter) {
-  console.log(
-    `⏭️ Skipping Gemini Blender test because provider filter excludes gemini (filter=${providerFilterEnv})`
-  );
-}
-if (!IS_DARWIN) {
-  console.log('⏭️ Skipping Gemini Blender test because macOS is required');
-}
 
 const REQUIRED_TOOL_SEQUENCE = [
   'p1_desktop',
@@ -54,9 +46,9 @@ const REQUIRED_TOOL_SEQUENCE = [
 ] as const;
 
 const OPEN_RECENT_INSTRUCTIONS = [
-  'Open the most recent Blender file using ONLY desktop tools. Follow this exact order and rely on the vision metadata bundled with each p1_desktop view response—do NOT call p1_file with action image_analyze.',
+  'Open the most recent Blender file using ONLY desktop tools. Follow this exact order and rely on the vision metadata bundled with each p1_desktop view response -- do NOT call p1_file with action image_analyze.',
   '1. Call p1_desktop (action=open, bundle org.blenderfoundation.blender, appName Blender) and wait for launch.',
-  '2. Use p1_desktop (action=view) to capture the File menu. Read the first entry in `result.windows`, inspect `vision.indexPath` / `vision.indexUri` (the JSON index) via a terminal tool to find File ▸ Open Recent. Compute window-relative coordinates and convert them to screen coordinates using the provided bounds.',
+  '2. Use p1_desktop (action=view) to capture the File menu. Read the first entry in `result.windows`, inspect `vision.indexPath` / `vision.indexUri` (the JSON index) via a terminal tool to find File > Open Recent. Compute window-relative coordinates and convert them to screen coordinates using the provided bounds.',
   '3. Use p1_desktop (action=click) with those coordinates and the exact `windowId` from the p1_desktop view response.',
   '4. Run p1_desktop (action=view) again to capture the recents menu and pick the top entry using the JSON pointed to by `vision.indexPath`. Never call p1_file with action image_analyze.',
   '5. Use p1_desktop (action=click) on that recent file entry (again referencing the correct windowId).',
@@ -173,7 +165,7 @@ function blenderIsInstalled(): boolean {
     '/Applications/Blender.app',
     '/Applications/Blender.app/Contents/MacOS/Blender',
   ];
-  return possiblePaths.some(path => fs.existsSync(path));
+  return possiblePaths.some(candidate => fs.existsSync(candidate));
 }
 
 describe('Gemini Blender Recent File Workflow', () => {
@@ -181,7 +173,6 @@ describe('Gemini Blender Recent File Workflow', () => {
 
   let harness: TestHarness;
   let testAgentId = TEST_AGENT_ID;
-  let blenderAvailable = false;
 
   beforeAll(async () => {
     if (shouldSkipForProviderFilter) {
@@ -193,9 +184,38 @@ describe('Gemini Blender Recent File Workflow', () => {
     harness = new TestHarness();
     await harness.ensureServerAvailable({ throwOnFailure: true });
 
-    blenderAvailable = blenderIsInstalled();
+    if (!blenderIsInstalled()) {
+      throw new Error('Blender not detected in /Applications.');
+    }
 
-    console.log('🧠 Starting Gemini session via p1_chat send_message...');
+    const agent = await harness.createTestAgent({
+      id: TEST_AGENT_ID,
+      name: 'Gemini Blender Test Agent',
+      shortDescription: 'Gemini 2.5 Flash agent for Blender live desktop tests',
+      provider: 'gemini',
+      model: GEMINI_MODEL,
+      systemPrompt: [
+        'You are a deterministic QA assistant that must exercise specific desktop tools in the requested order.',
+        'Even if a tool fails (e.g., Blender is closed or permissions are missing) you must continue to the next step,',
+        'describe what happened, and never skip or reorder the requested tooling sequence.',
+        'When a user asks to open Blender, you MUST use p1_desktop (action=open), p1_desktop (action=view),',
+        'p1_desktop (action=click), p1_desktop (action=view), p1_desktop (action=click), and finally p1_system (action=respond_to_user) -- exactly in that order.',
+        'Each p1_desktop view response includes `windows` with a pointer to the JSON index file. Use that JSON data (read it with terminal tools) to find menu entries, compute coordinates yourself, and always include the corresponding `windowId` in every p1_desktop click call. Do not call p1_file with action image_analyze.',
+      ].join(' '),
+      hidden: true,
+      toolIds: ['p1_chat', 'p1_desktop', 'p1_system'],
+    });
+    testAgentId = agent.id;
+  });
+
+  afterAll(async () => {
+    if (harness) {
+      await harness.cleanup();
+    }
+  });
+
+  it('should execute the open-recent sequence using Gemini 2.5 Flash', async () => {
+    console.log('Starting Gemini session via p1_chat send_message...');
     const createResult = await harness.executeTool(
       'p1_chat',
       {
@@ -214,12 +234,12 @@ describe('Gemini Blender Recent File Workflow', () => {
         combined &&
         looksLikeProviderIssue([{ content: combined, from: 'assistant', id: '' } as any])
       ) {
-        console.log(
-          '⚠️ Gemini provider appears unavailable (credentials missing or API offline). Skipping assertions.'
-        );
+        expect(
+          looksLikeProviderIssue([{ content: combined, from: 'assistant', id: '' } as any])
+        ).toBe(false);
         return;
       }
-      console.log(`❌ create_chat failed: ${createResult.error ?? createResult.response}`);
+      console.log(`create_chat failed: ${createResult.error ?? createResult.response}`);
       expect(createResult.success).toBe(true);
       return;
     }
@@ -237,19 +257,27 @@ describe('Gemini Blender Recent File Workflow', () => {
       testAgentId,
       120000
     );
+    const conversationPath = path.join(
+      process.env.AGLIT_USER_DATA_PATH || '',
+      'agents',
+      testAgentId,
+      'sessions',
+      sessionId,
+      'conversation.jsonl'
+    );
 
     if (!toolExecutions.length) {
       if (looksLikeProviderIssue(messages)) {
-        console.log('⚠️ Gemini provider appears unavailable (credentials missing or API offline).');
+        expect(looksLikeProviderIssue(messages)).toBe(false);
         return;
       }
-      console.log('❌ No tool executions were recorded by the Gemini agent.');
+      console.log('No tool executions were recorded by the Gemini agent.');
       expect(toolExecutions.length).toBeGreaterThan(0);
       return;
     }
 
     console.log(
-      `🔧 Tool execution order: ${toolExecutions.map(exec => exec.toolName).join(' → ')}`
+      `Tool execution order: ${toolExecutions.map(exec => exec.toolName).join(' -> ')}`
     );
 
     const openCall = toolExecutions.find(exec => exec.toolName === 'p1_desktop');
@@ -263,8 +291,8 @@ describe('Gemini Blender Recent File Workflow', () => {
     const orderSatisfied = sequenceAppearsInOrder(names, REQUIRED_TOOL_SEQUENCE);
 
     if (!orderSatisfied) {
-      console.log(`❌ Required tool order not satisfied. Observed: ${names.join(', ')}`);
-      console.log(`ℹ️ Detailed tool executions for session ${sessionId}:`);
+      console.log(`Required tool order not satisfied. Observed: ${names.join(', ')}`);
+      console.log(`Detailed tool executions for session ${sessionId}:`);
       toolExecutions.forEach((exec, index) => {
         const status = exec.status ?? 'unknown';
         const argPreview = exec.arguments ? JSON.stringify(exec.arguments).slice(0, 200) : '';
@@ -280,7 +308,7 @@ describe('Gemini Blender Recent File Workflow', () => {
           }`
         );
       });
-      console.log(`ℹ️ Full conversation log: ${conversationPath}`);
+      console.log(`Full conversation log: ${conversationPath}`);
     }
 
     expect(orderSatisfied).toBe(true);
@@ -303,7 +331,7 @@ describe('Gemini Blender Recent File Workflow', () => {
         try {
           indexData = JSON.parse(rawIndex);
         } catch (error) {
-          console.log(`❌ Failed to parse vision index at ${indexPath}:`, error);
+          console.log(`Failed to parse vision index at ${indexPath}:`, error);
           throw error;
         }
         expect(indexData).toBeTruthy();

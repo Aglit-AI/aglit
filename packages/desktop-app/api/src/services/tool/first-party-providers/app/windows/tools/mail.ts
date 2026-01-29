@@ -209,8 +209,7 @@ export class WindowsMailTool extends BaseTool {
       .map(
         (msg, index) => `${index + 1}. ${msg.subject || '(No subject)'} - ${msg.sender || 'Unknown'}`
       )
-      .join('
-');
+      .join('\n');
     const message =
       messages.length === 0
         ? 'No messages found.'

@@ -6,6 +6,8 @@ const path = require('path');
 const { execSync } = require('child_process');
 
 const ROOT_ENV_PATH = path.resolve(__dirname, '..', '..', '..', '.env.development');
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+const IS_WINDOWS = process.platform === 'win32';
 
 const readEnvFile = filePath => {
   try {
@@ -54,8 +56,25 @@ const serverPort = resolvePort(
   fileEnv.PORT,
   '49117'
 );
+const remoteAccessPort = resolvePort(
+  process.env.REMOTE_ACCESS_SERVER_PORT,
+  fileEnv.REMOTE_ACCESS_SERVER_PORT,
+  '49118'
+);
+const desktopPort = resolvePort(
+  process.env.VITE_DESKTOP_APP_PORT,
+  fileEnv.VITE_DESKTOP_APP_PORT,
+  '5174'
+);
+const webPort = resolvePort(process.env.VITE_WEB_APP_PORT, fileEnv.VITE_WEB_APP_PORT, '5173');
+const publicApiPort = resolvePort(process.env.PUBLIC_API_PORT, fileEnv.PUBLIC_API_PORT, '8787');
+const publicApiPreviewPort = resolvePort(
+  process.env.PUBLIC_API_PREVIEW_PORT,
+  fileEnv.PUBLIC_API_PREVIEW_PORT,
+  '8788'
+);
 
-const listListeners = port => {
+const listListenersUnix = port => {
   if (!port) {
     return [];
   }
@@ -86,7 +105,56 @@ const listListeners = port => {
   }
 };
 
-const getCommandLine = pid => {
+const listListenersWindows = port => {
+  if (!port) {
+    return [];
+  }
+  try {
+    const psScript = [
+      `$port = ${port};`,
+      '$conns = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue;',
+      '$items = @();',
+      'foreach ($conn in $conns) {',
+      '  $pid = $conn.OwningProcess;',
+      '  $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pid" -ErrorAction SilentlyContinue;',
+      '  $items += [pscustomobject]@{',
+      '    pid = $pid;',
+      '    command = $proc.Name;',
+      '    commandLine = $proc.CommandLine;',
+      '    localPort = $conn.LocalPort',
+      '  };',
+      '}',
+      '$items | ConvertTo-Json -Compress',
+    ].join(' ');
+    const escapedScript = psScript.replace(/"/g, '\\"');
+    const payload = execSync(`powershell -NoProfile -Command "${escapedScript}"`, {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim();
+    if (!payload) {
+      return [];
+    }
+    const parsed = JSON.parse(payload);
+    const entries = Array.isArray(parsed) ? parsed : [parsed];
+    return entries
+      .map(entry => ({
+        pid: Number.parseInt(entry.pid, 10),
+        command: entry.command || '',
+        commandLine: entry.commandLine || '',
+        localPort: entry.localPort,
+      }))
+      .filter(entry => Number.isFinite(entry.pid));
+  } catch (error) {
+    console.warn('[dev-guard] Unable to inspect port', port, error?.message || error);
+    return [];
+  }
+};
+
+const listListeners = port =>
+  IS_WINDOWS ? listListenersWindows(port) : listListenersUnix(port);
+
+const getCommandLineUnix = pid => {
   try {
     return execSync(`ps -p ${pid} -o command=`, {
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -98,7 +166,34 @@ const getCommandLine = pid => {
   }
 };
 
-const isApiDevServer = commandLine => commandLine.replace(/\\/g, '/').includes('api/dev-server.ts');
+const normalizeCommandLine = value => (value || '').replace(/\\/g, '/');
+
+const getCommandLine = pid => {
+  if (IS_WINDOWS) {
+    return '';
+  }
+  return getCommandLineUnix(pid);
+};
+
+const isKnownDevProcess = commandLine => {
+  const normalized = normalizeCommandLine(commandLine);
+  if (!normalized) {
+    return false;
+  }
+  if (normalized.includes(normalizeCommandLine(REPO_ROOT))) {
+    return true;
+  }
+  return (
+    normalized.includes('api/dev-server.ts') ||
+    normalized.includes('run-dev-electron') ||
+    normalized.includes('launch-electron') ||
+    normalized.includes('vite') ||
+    normalized.includes('wrangler') ||
+    normalized.includes('public-api') ||
+    normalized.includes('dev-web') ||
+    normalized.includes('dev:update-server')
+  );
+};
 
 const isAlive = pid => {
   try {
@@ -113,6 +208,15 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const terminateProcess = async (pid, reason) => {
   console.log(`[dev-guard] Stopping ${pid} (${reason})`);
+  if (IS_WINDOWS) {
+    try {
+      execSync(`taskkill /PID ${pid} /T /F`, { stdio: ['ignore', 'pipe', 'ignore'] });
+      return;
+    } catch (error) {
+      console.warn(`[dev-guard] Failed to taskkill ${pid}:`, error?.message || error);
+      return;
+    }
+  }
   try {
     process.kill(pid, 'SIGTERM');
   } catch (error) {
@@ -130,8 +234,19 @@ const terminateProcess = async (pid, reason) => {
   }
 };
 
-const ports = [remoteChatPort, serverPort].filter(Boolean);
+const ports = [
+  remoteChatPort,
+  serverPort,
+  remoteAccessPort,
+  desktopPort,
+  webPort,
+  publicApiPort,
+  publicApiPreviewPort,
+].filter(Boolean);
 const seenPids = new Set();
+const forceKillAll = IS_WINDOWS
+  ? process.env.AGLIT_DEV_FORCE_KILL_PORTS !== '0'
+  : process.env.AGLIT_DEV_FORCE_KILL_PORTS === '1';
 
 const main = async () => {
   for (const port of ports) {
@@ -141,10 +256,18 @@ const main = async () => {
         continue;
       }
       seenPids.add(listener.pid);
-      const commandLine = getCommandLine(listener.pid);
-      if (isApiDevServer(commandLine)) {
-        await terminateProcess(listener.pid, `api/dev-server.ts on port ${port}`);
+      const commandLine = listener.commandLine || getCommandLine(listener.pid);
+      const command = listener.command || '';
+      if (!forceKillAll && !isKnownDevProcess(commandLine)) {
+        console.log(
+          `[dev-guard] Skipping ${listener.pid} (${command || 'unknown'}) on port ${port} (not recognized as dev process)`
+        );
+        continue;
       }
+      await terminateProcess(
+        listener.pid,
+        `${command || 'process'} on port ${port}${forceKillAll ? ' (forced)' : ''}`
+      );
     }
   }
 };

@@ -69,7 +69,6 @@ async function scanNewOutlookStore(limit: number): Promise<NewOutlookMessage[]> 
       keyEncoding: 'buffer',
       valueEncoding: 'buffer',
       createIfMissing: false,
-      readOnly: true,
     });
 
     await db.open();
