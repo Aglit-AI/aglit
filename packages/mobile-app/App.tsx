@@ -1535,17 +1535,23 @@ export default function App(): React.JSX.Element {
         setIsBiometricUnlocked(true);
         return true;
       }
-      const hasHardware = await LocalAuthentication.hasHardwareAsync();
-      const isEnrolled = await LocalAuthentication.isEnrolledAsync();
-      if (!hasHardware && !isEnrolled) {
-        // Still attempt passcode authentication below when biometrics are unavailable.
+      const enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
+      const hasDeviceCredential = enrolledLevel >= LocalAuthentication.SecurityLevel.SECRET;
+      const hasBiometrics = enrolledLevel >= LocalAuthentication.SecurityLevel.BIOMETRIC_WEAK;
+
+      if (!hasDeviceCredential) {
+        setBiometricError('Set a device PIN to unlock.');
+        setIsBiometricUnlocked(false);
+        return false;
       }
 
       const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: BIOMETRIC_PROMPT_TITLE,
+        promptMessage: hasBiometrics ? BIOMETRIC_PROMPT_TITLE : 'Enter device PIN',
         fallbackLabel: 'Use Passcode',
         cancelLabel: 'Cancel',
         disableDeviceFallback: false,
+        biometricsSecurityLevel: 'weak',
+        requireConfirmation: false,
       });
 
       if (result.success) {
