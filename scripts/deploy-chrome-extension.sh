@@ -16,8 +16,10 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-EXTENSION_DIR="$PROJECT_ROOT/packages/chrome-extension-prod"
-ZIP_FILE="$PROJECT_ROOT/packages/aglit-ai-chrome-extension-v1.0.0.zip"
+EXTENSION_DIR="$PROJECT_ROOT/packages/chrome-extension"
+MANIFEST_PATH="$EXTENSION_DIR/manifest.json"
+VERSION="$(node -p "require('${MANIFEST_PATH}').version")"
+ZIP_FILE="$PROJECT_ROOT/packages/aglit-ai-chrome-extension-v${VERSION}.zip"
 
 # Colors for output
 RED='\033[0;31m'
@@ -56,7 +58,7 @@ echo ""
 echo -e "${BLUE}1️⃣  Verifying extension package...${NC}"
 if [ ! -f "$ZIP_FILE" ]; then
   echo -e "${RED}❌ Extension package not found: $ZIP_FILE${NC}"
-  echo "Please run: cd packages/chrome-extension-prod && zip -r ../aglit-ai-chrome-extension-v1.0.0.zip ."
+  echo "Please run: cd packages/chrome-extension && zip -r ../aglit-ai-chrome-extension-v${VERSION}.zip . -x \"*.DS_Store\" \"STORE_ASSETS.md\""
   exit 1
 fi
 echo -e "${GREEN}✅ Extension package found: $(basename $ZIP_FILE)${NC}"

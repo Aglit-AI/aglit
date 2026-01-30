@@ -96,6 +96,23 @@ export abstract class BaseBrowserTool extends BaseTool {
     );
   }
 
+  protected getTabId(args?: Record<string, any>): number | undefined {
+    if (!args) {
+      return undefined;
+    }
+    const raw = args.tabId;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      return raw;
+    }
+    if (typeof raw === 'string' && raw.trim().length > 0) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+    return undefined;
+  }
+
   protected getSessionForAgent(
     agentId: string,
     windowId: string,

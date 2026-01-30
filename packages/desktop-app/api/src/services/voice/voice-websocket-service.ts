@@ -542,10 +542,6 @@ class VoiceWebSocketService {
       return false;
     }
 
-    if (!trimmedId && session.approvalPromptSpoken && withinCooldown) {
-      return false;
-    }
-
     session.approvalPromptLastAt = now;
     if (trimmedId) {
       session.approvalPromptLastId = trimmedId;
@@ -559,6 +555,30 @@ class VoiceWebSocketService {
     session.approvalPromptLastId = undefined;
     session.approvalPromptLastAt = undefined;
     session.lastPendingApprovalId = undefined;
+  }
+
+  private getApprovalResultSummary(
+    result: unknown,
+    handled?: boolean
+  ): { success: boolean; errorMessage?: string } {
+    if (handled === false) {
+      return { success: false };
+    }
+    if (!result || typeof result !== 'object') {
+      return { success: true };
+    }
+    const typed = result as { isError?: boolean; content?: unknown };
+    if (!typed.isError) {
+      return { success: true };
+    }
+    const content = typed.content;
+    if (Array.isArray(content)) {
+      const first = content[0] as { type?: string; text?: string } | undefined;
+      if (first?.type === 'text' && typeof first.text === 'string' && first.text.trim().length) {
+        return { success: false, errorMessage: first.text.trim() };
+      }
+    }
+    return { success: false };
   }
 
   private _voiceIntentClassifier: VoiceIntentClassifier | null = null;
@@ -1485,17 +1505,18 @@ class VoiceWebSocketService {
             // Prepend typing animation for avatar
             const approvalMessageWithAnimation = `\${action:typing} ${approvalMessage}`;
 
+            // Clear accumulated streaming text (e.g., partial LLM output or interruption markers)
+            // before showing the approval message in the dialog
+            this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+            // Send as dialog text (without animation prefix)
+            this.sendJson(session.ws, {
+              type: 'llm_chunk',
+              text: approvalMessage,
+              timestamp: Date.now(),
+            });
+
             if (this.shouldSpeakApprovalPrompt(session, pausedData?.id)) {
               voiceLog(`🗣️ [VoiceWS] Approval: "${approvalMessage.slice(0, 50)}..."`);
-              // Clear accumulated streaming text (e.g., partial LLM output or interruption markers)
-              // before showing the approval message in the dialog
-              this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-              // Send as dialog text (without animation prefix)
-              this.sendJson(session.ws, {
-                type: 'llm_chunk',
-                text: approvalMessage,
-                timestamp: Date.now(),
-              });
               // Speak it via TTS with typing animation
               void this.speakFiller(
                 session,
@@ -2620,10 +2641,16 @@ class VoiceWebSocketService {
                 session.ttsBuffer = '';
                 session.ttsQueue = [];
                 session.ttsPlaying = false;
+                const approvalSummary = this.getApprovalResultSummary(
+                  intentResult.result,
+                  intentResult.handled
+                );
                 // Always emit a voice_approval_result so the UI advances, even if handled=false
                 this.sendJson(session.ws, {
                   type: 'voice_approval_result',
                   action: intentResult.intent,
+                  success: approvalSummary.success,
+                  errorMessage: approvalSummary.errorMessage,
                   spokenResponse: intentResult.spokenResponse,
                   result: intentResult.result,
                   originalTranscription: transcription,
@@ -3776,7 +3803,7 @@ class VoiceWebSocketService {
     const existing = getActiveProviderInvocations(true).find(
       entry => entry.sessionId === chatSessionId && entry.status === 'active'
     );
-    if (existing) {
+    if (existing && existing.prewarm !== true) {
       try {
         const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
         const sessionPath = storageManager.getFullFilePath(
@@ -3809,6 +3836,9 @@ class VoiceWebSocketService {
         timestamp: Date.now(),
       });
       return false;
+    }
+    if (existing?.prewarm === true) {
+      voiceLog(`⏱️ [VoiceWS] Prewarm invocation active for ${chatSessionId}; attaching stream`);
     }
 
     this.invocationInFlight.add(chatSessionId);
@@ -4950,9 +4980,15 @@ class VoiceWebSocketService {
                 if (intentResult.intent === 'approve' || intentResult.intent === 'reject') {
                   // Clear queued speech (tool reasons, fillers) so we don't replay them after approval
                   this.clearSpeechQueue(session);
+                  const approvalSummary = this.getApprovalResultSummary(
+                    intentResult.result,
+                    intentResult.handled
+                  );
                   this.sendJson(session.ws, {
                     type: 'voice_approval_result',
                     action: intentResult.intent,
+                    success: approvalSummary.success,
+                    errorMessage: approvalSummary.errorMessage,
                     spokenResponse: intentResult.spokenResponse,
                     result: intentResult.result,
                     originalTranscription: fullText,
@@ -5418,9 +5454,15 @@ class VoiceWebSocketService {
                     session.ttsBuffer = '';
                     session.ttsQueue = [];
                     session.ttsPlaying = false;
+                    const approvalSummary = this.getApprovalResultSummary(
+                      intentResult.result,
+                      intentResult.handled
+                    );
                     this.sendJson(session.ws, {
                       type: 'voice_approval_result',
                       action: intentResult.intent,
+                      success: approvalSummary.success,
+                      errorMessage: approvalSummary.errorMessage,
                       spokenResponse: intentResult.spokenResponse,
                       result: intentResult.result,
                       originalTranscription: normalizedText,
@@ -5596,11 +5638,17 @@ class VoiceWebSocketService {
         session.ttsBuffer = '';
         session.ttsQueue = [];
         session.ttsPlaying = false;
+        const approvalSummary = this.getApprovalResultSummary(
+          intentResult.result,
+          intentResult.handled
+        );
 
         // Send approval result to client
         this.sendJson(session.ws, {
           type: 'voice_approval_result',
           action: intentResult.intent,
+          success: approvalSummary.success,
+          errorMessage: approvalSummary.errorMessage,
           spokenResponse: intentResult.spokenResponse,
           result: intentResult.result,
           originalTranscription: text,
@@ -5621,10 +5669,16 @@ class VoiceWebSocketService {
         this.resetApprovalPromptState(session);
       } else {
         if (isApprovalIntent) {
+          const approvalSummary = this.getApprovalResultSummary(
+            intentResult.result,
+            intentResult.handled
+          );
           // Surface the intent to the UI even if classifier did not auto-handle, so the flow can advance.
           this.sendJson(session.ws, {
             type: 'voice_approval_result',
             action: intentResult.intent,
+            success: approvalSummary.success,
+            errorMessage: approvalSummary.errorMessage,
             spokenResponse: intentResult.spokenResponse,
             result: intentResult.result,
             originalTranscription: text,

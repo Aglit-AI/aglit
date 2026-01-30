@@ -109,8 +109,8 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     // These fields don't exist on ActiveSession but are expected by old code
     streamingOutput: null,
     streamingUpdatedAt: session.lastActivity,
-    // Use messageStreamActive to track actual model streaming (not just session being active)
-    isStreaming: session.messageStreamActive ?? false,
+    // Use messageStreamActive + toolExecutionActive to track actual activity
+    isStreaming: Boolean(session.messageStreamActive || session.toolExecutionActive),
     // Use hasPendingApproval from backend SSE data
     hasPendingApproval: session.hasPendingApproval ?? false,
     prewarm: session.prewarm ?? false,
@@ -259,10 +259,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           const isLocalRecent =
             localEntry.lastActivity && Date.now() - localEntry.lastActivity < 30000;
           const isLocalActive = localEntry.status === 'active' || localEntry.isStreaming;
-          const isSseNotActive =
-            !sseEntry || (sseEntry.status !== 'active' && !sseEntry.isStreaming);
+          const isSseMissing = !sseEntry;
 
-          if (isLocalActive && isSseNotActive && isLocalRecent && !nextEnded[sessionId]) {
+          // Only preserve local activity before SSE knows about the session.
+          if (isLocalActive && isSseMissing && isLocalRecent && !nextEnded[sessionId]) {
             mergedActiveSessions[sessionId] = localEntry;
           }
         }

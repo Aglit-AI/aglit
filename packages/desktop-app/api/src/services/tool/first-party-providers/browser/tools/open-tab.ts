@@ -62,6 +62,7 @@ export class OpenTabTool extends BaseBrowserTool {
       const tabs = await this.browserService.getAllPages(sessionId);
 
       const urlText = args.url ? ` and navigated to ${args.url}` : '';
+      const tabIdLine = typeof result.tabId === 'number' ? `**Tab ID**: ${result.tabId}\n` : '';
 
       const response: CallToolResult = {
         content: [
@@ -70,7 +71,7 @@ export class OpenTabTool extends BaseBrowserTool {
             text: `🆕 **New Tab Created**
 
 **Tab Index**: ${result.pageIndex}
-**Title**: ${result.title}
+${tabIdLine}**Title**: ${result.title}
 **URL**: ${result.url}
 **Browser ID**: ${windowId}
 **Total Tabs**: ${tabs.length}
@@ -83,6 +84,7 @@ New tab created${urlText} and is now the active tab. Use other browser tools to 
           sessionId,
           windowId,
           action: 'new',
+          tabId: result.tabId,
           result,
           tabs,
         },

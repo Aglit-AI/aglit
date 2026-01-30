@@ -3,7 +3,22 @@ const state = {
   networkLogs: [],
   maxNetworkLogs: 500,
   downloads: new Map(), // Map<downloadId, {streamId, url, fileName, startTime, status}>
+  userScripts: [],
+  scriptsLoaded: false,
+  scriptRuns: new Map(), // Map<tabId, { url, ranStart: Set<string>, ranIdle: Set<string> }>
+  userScriptsSupported:
+    typeof chrome !== 'undefined' &&
+    !!(chrome.userScripts && typeof chrome.userScripts.register === 'function'),
+  userScriptsEnabled:
+    typeof chrome !== 'undefined' &&
+    !!(chrome.userScripts && typeof chrome.userScripts.register === 'function'),
+  userScriptsRegistered: 0,
+  userScriptsLastError: null,
+  userScriptsConfigured: false,
 };
+
+const SCRIPT_STORAGE_KEY = 'aglitUserScripts';
+const SCRIPT_BADGE_COLOR = '#2563EB';
 
 function pushNetworkLog(entry) {
   state.networkLogs.push(entry);
@@ -26,16 +41,742 @@ function getActiveTab() {
 }
 
 function getTabById(tabId) {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     chrome.tabs.get(tabId, tab => {
       const err = chrome.runtime.lastError;
       if (err) {
-        resolve(null);
+        reject(new Error(err.message));
         return;
       }
       resolve(tab || null);
     });
   });
+}
+
+const patternCache = new Map();
+
+function buildScriptId() {
+  if (globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+  return `script_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+}
+
+function normalizePatternList(list) {
+  if (!Array.isArray(list)) {
+    return [];
+  }
+  return list
+    .map(entry => (typeof entry === 'string' ? entry.trim() : ''))
+    .filter(entry => entry.length > 0);
+}
+
+function supportsUserScripts() {
+  return state.userScriptsSupported === true;
+}
+
+function shouldUseUserScripts() {
+  return (
+    supportsUserScripts() && state.userScriptsEnabled === true && state.userScriptsRegistered > 0
+  );
+}
+
+function normalizeUserScriptMatches(list) {
+  const normalized = normalizePatternList(list);
+  const expanded = [];
+  for (const pattern of normalized) {
+    if (pattern === '<all_urls>') {
+      expanded.push('*://*/*');
+    } else {
+      expanded.push(pattern);
+    }
+  }
+  return expanded;
+}
+
+function wildcardToRegex(pattern) {
+  if (patternCache.has(pattern)) {
+    return patternCache.get(pattern);
+  }
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`^${escaped.replace(/\\*/g, '.*')}$`);
+  patternCache.set(pattern, regex);
+  return regex;
+}
+
+function urlMatchesPattern(url, pattern) {
+  if (!pattern) {
+    return false;
+  }
+  if (pattern === '<all_urls>') {
+    return true;
+  }
+  try {
+    return wildcardToRegex(pattern).test(url);
+  } catch {
+    return false;
+  }
+}
+
+function scriptMatchesUrl(script, url) {
+  const includes = normalizePatternList(script.matches);
+  if (includes.length === 0) {
+    return false;
+  }
+  const excludes = normalizePatternList(script.excludeMatches);
+  if (excludes.some(pattern => urlMatchesPattern(url, pattern))) {
+    return false;
+  }
+  return includes.some(pattern => urlMatchesPattern(url, pattern));
+}
+
+function normalizeRunAt(runAt) {
+  return runAt === 'document_start' ? 'document_start' : 'document_idle';
+}
+
+function logUserScriptEvent(event) {
+  if (!nativePort) {
+    return;
+  }
+  try {
+    nativePort.postMessage({
+      type: 'userScriptLog',
+      timestamp: Date.now(),
+      ...event,
+    });
+  } catch (error) {
+    console.warn('[Aglit] Failed to send user script log:', error?.message || error);
+  }
+}
+
+function describeDebuggerException(details) {
+  if (!details) {
+    return 'unknown error';
+  }
+  const description =
+    details.exception?.description ||
+    (typeof details.exception?.value === 'string' ? details.exception.value : '') ||
+    '';
+  const text = details.text || '';
+  if (description && description !== 'undefined') {
+    return description;
+  }
+  if (text && text !== 'Uncaught') {
+    return text;
+  }
+  return description || text || 'unknown error';
+}
+
+function buildUserScriptSource(script, stage) {
+  if (!script?.code) {
+    return '';
+  }
+  if (stage !== 'document_idle') {
+    return script.code;
+  }
+  const shouldObserve = script.observeDom !== false;
+  return `(() => {
+  const scriptId = ${JSON.stringify(script.id)};
+  const storeKey = '__aglitUserScripts';
+  const store = window[storeKey] || (window[storeKey] = {});
+  const run = async () => {
+    ${script.code}
+  };
+  const runSafely = () => run().catch(error => ({
+    __aglit_error: true,
+    message: error?.message || String(error),
+    stack: error?.stack || null,
+  }));
+  const registerObserver = () => {
+    if (!${shouldObserve} || store[scriptId]?.observer) {
+      return;
+    }
+    let pending = false;
+    const schedule = () => {
+      if (pending) return;
+      pending = true;
+      setTimeout(async () => {
+        pending = false;
+        await runSafely();
+      }, 200);
+    };
+    const observer = new MutationObserver(() => schedule());
+    const target = document.documentElement || document.body;
+    if (target) {
+      observer.observe(target, { childList: true, subtree: true, characterData: true });
+      store[scriptId] = { observer, schedule };
+    }
+  };
+  const start = async () => {
+    registerObserver();
+    return await runSafely();
+  };
+  if (document.readyState === 'complete' || document.body) {
+    return start();
+  }
+  return new Promise(resolve => {
+    const onReady = () => {
+      start().then(resolve);
+    };
+    window.addEventListener('load', onReady, { once: true });
+  });
+})()`;
+}
+
+function buildUserScriptRegistration(script) {
+  const runAt = normalizeRunAt(script?.runAt);
+  const source = buildUserScriptSource(script, runAt);
+  return {
+    id: script.id,
+    matches: normalizeUserScriptMatches(script.matches),
+    excludeMatches: normalizeUserScriptMatches(script.excludeMatches),
+    runAt,
+    allFrames: true,
+    world: 'USER_SCRIPT',
+    js: [{ code: `${source}\n//# sourceURL=aglit-user-script:${script.name || script.id}` }],
+  };
+}
+
+function registerUserScripts(scripts) {
+  return new Promise((resolve, reject) => {
+    chrome.userScripts.register(scripts, () => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        reject(new Error(err.message));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+function configureUserScriptsWorld() {
+  if (!supportsUserScripts() || state.userScriptsConfigured) {
+    return Promise.resolve();
+  }
+
+  return new Promise(resolve => {
+    chrome.userScripts.configureWorld(
+      {
+        csp: "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      },
+      () => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          console.warn('[Aglit] Failed to configure user script world:', err.message);
+        } else {
+          state.userScriptsConfigured = true;
+        }
+        resolve();
+      }
+    );
+  });
+}
+
+async function registerUserScriptsWithFallback(scripts) {
+  try {
+    await configureUserScriptsWorld();
+    await registerUserScripts(scripts);
+    return;
+  } catch (error) {
+    const message = error?.message || '';
+    if (!scripts.some(script => Object.prototype.hasOwnProperty.call(script, 'world'))) {
+      throw error;
+    }
+    if (!message.includes('world') && !message.includes('Invalid')) {
+      throw error;
+    }
+    const stripped = scripts.map(({ world, ...rest }) => rest);
+    await registerUserScripts(stripped);
+  }
+}
+
+function unregisterAllUserScripts() {
+  return new Promise(resolve => {
+    chrome.userScripts.unregister({}, () => resolve());
+  });
+}
+
+function getRegisteredUserScriptCount() {
+  return new Promise(resolve => {
+    chrome.userScripts.getScripts({}, scripts => {
+      resolve(Array.isArray(scripts) ? scripts.length : 0);
+    });
+  });
+}
+
+async function executeScriptViaDebugger(tabId, expression, options = {}) {
+  const returnByValue = options.returnByValue === true;
+  const alreadyAttached = state.attachedTabId === tabId;
+  let attachedHere = false;
+  if (!alreadyAttached) {
+    try {
+      await attachDebugger(tabId);
+      attachedHere = true;
+    } catch (error) {
+      const message = error?.message || String(error);
+      const normalized = message.toLowerCase();
+      if (normalized.includes('another debugger') || normalized.includes('already attached')) {
+        throw new Error(
+          'Another debugger is already attached to this tab. Close DevTools or other debuggers and retry.'
+        );
+      }
+      throw error;
+    }
+  }
+
+  try {
+    await sendDebuggerCommand(tabId, 'Runtime.enable');
+    return await sendDebuggerCommand(tabId, 'Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue,
+      allowUnsafeEvalBlockedByCSP: true,
+    });
+  } finally {
+    if (attachedHere) {
+      await detachDebugger(tabId);
+    }
+  }
+}
+
+async function executeUserScriptViaDebugger(tabId, expression) {
+  const wrapped = `(async () => {
+    try {
+      const value = await (${expression});
+      return { ok: true, value };
+    } catch (error) {
+      return {
+        ok: false,
+        message: error?.message || String(error),
+        stack: error?.stack || null,
+      };
+    }
+  })()`;
+
+  const result = await executeScriptViaDebugger(tabId, wrapped, { returnByValue: true });
+  if (result?.exceptionDetails) {
+    return { ok: false, message: describeDebuggerException(result.exceptionDetails) };
+  }
+
+  const payload = result?.result?.value;
+  if (!payload || typeof payload !== 'object') {
+    return { ok: false, message: 'Debugger returned no result' };
+  }
+
+  return payload;
+}
+
+async function syncUserScriptRegistrations(scripts) {
+  if (!supportsUserScripts()) {
+    return;
+  }
+  await configureUserScriptsWorld();
+  const enabledScripts = scripts.filter(script => script?.enabled !== false);
+  const registrations = enabledScripts
+    .map(buildUserScriptRegistration)
+    .filter(entry => entry && entry.matches.length > 0 && entry.js?.[0]?.code);
+  try {
+    state.userScriptsEnabled = true;
+    await unregisterAllUserScripts();
+    if (registrations.length > 0) {
+      await registerUserScriptsWithFallback(registrations);
+    }
+    const registeredCount = await getRegisteredUserScriptCount();
+    state.userScriptsRegistered = registeredCount;
+    state.userScriptsLastError = null;
+    if (registrations.length > 0 && registeredCount === 0) {
+      state.userScriptsEnabled = false;
+      state.userScriptsLastError = 'User scripts did not register';
+    }
+  } catch (error) {
+    const message = error?.message || String(error);
+    console.warn('[Aglit] Failed to register user scripts:', message);
+    state.userScriptsEnabled = false;
+    state.userScriptsRegistered = 0;
+    if (typeof message === 'string' && message.toLowerCase().includes('user scripts')) {
+      state.userScriptsLastError =
+        'User scripts are disabled in Chrome. Enable "Allow User Scripts" or Developer mode.';
+    } else {
+      state.userScriptsLastError = message;
+    }
+  }
+}
+
+function readScriptsFromStorage() {
+  return new Promise(resolve => {
+    chrome.storage.local.get({ [SCRIPT_STORAGE_KEY]: [] }, result => {
+      const scripts = Array.isArray(result[SCRIPT_STORAGE_KEY]) ? result[SCRIPT_STORAGE_KEY] : [];
+      resolve(scripts);
+    });
+  });
+}
+
+async function ensureScriptsLoaded() {
+  if (state.scriptsLoaded) {
+    return state.userScripts;
+  }
+  const scripts = await readScriptsFromStorage();
+  state.userScripts = scripts;
+  state.scriptsLoaded = true;
+  await syncUserScriptRegistrations(state.userScripts);
+  return scripts;
+}
+
+function writeScriptsToStorage(scripts) {
+  return new Promise(resolve => {
+    chrome.storage.local.set({ [SCRIPT_STORAGE_KEY]: scripts }, () => resolve());
+  });
+}
+
+async function updateScriptCache(scripts) {
+  state.userScripts = scripts;
+  state.scriptsLoaded = true;
+  await writeScriptsToStorage(scripts);
+  await syncUserScriptRegistrations(state.userScripts);
+}
+
+function isRestrictedUrl(url) {
+  return (
+    !url ||
+    url.startsWith('chrome://') ||
+    url.startsWith('edge://') ||
+    url.startsWith('chrome-extension://') ||
+    url === '' ||
+    url === 'about:blank'
+  );
+}
+
+function setBadgeCount(tabId, count) {
+  const text = count > 0 ? String(count) : '';
+  chrome.action.setBadgeText({ tabId, text });
+}
+
+async function countScriptsForUrl(url) {
+  if (isRestrictedUrl(url)) {
+    return 0;
+  }
+  const scripts = await ensureScriptsLoaded();
+  return scripts.filter(script => script?.enabled !== false && scriptMatchesUrl(script, url))
+    .length;
+}
+
+async function updateBadgeForTab(tabId, url) {
+  const count = await countScriptsForUrl(url);
+  setBadgeCount(tabId, count);
+}
+
+function updateBadgeForActiveTab() {
+  chrome.tabs.query({ active: true, currentWindow: true }, tabs => {
+    const tab = tabs?.[0];
+    if (!tab || !tab.id) {
+      return;
+    }
+    const url = tab.url || tab.pendingUrl || '';
+    void updateBadgeForTab(tab.id, url);
+  });
+}
+
+function serializeScriptForList(script) {
+  if (!script) {
+    return null;
+  }
+  return {
+    id: script.id,
+    name: script.name,
+    matches: normalizePatternList(script.matches),
+    excludeMatches: normalizePatternList(script.excludeMatches),
+    runAt: script.runAt || 'document_idle',
+    observeDom: script.observeDom !== false,
+    enabled: script.enabled !== false,
+    createdAt: script.createdAt,
+    updatedAt: script.updatedAt,
+  };
+}
+
+function resetRunStateForScript(scriptId) {
+  if (!scriptId) {
+    return;
+  }
+  for (const runState of state.scriptRuns.values()) {
+    runState.ranStart.delete(scriptId);
+    runState.ranIdle.delete(scriptId);
+  }
+}
+
+async function listUserScripts() {
+  const scripts = await ensureScriptsLoaded();
+  const serialized = scripts.map(serializeScriptForList).filter(Boolean);
+  return {
+    ok: true,
+    scripts: serialized,
+    userScriptCount: serialized.length,
+    userScriptsSupported: supportsUserScripts(),
+    userScriptsEnabled: state.userScriptsEnabled,
+    userScriptsRegistered: state.userScriptsRegistered,
+    userScriptsConfigured: state.userScriptsConfigured,
+    userScriptsLastError: state.userScriptsLastError,
+  };
+}
+
+async function toggleUserScript(message) {
+  const scriptId = message?.scriptId;
+  if (!scriptId) {
+    return { ok: false, error: 'scriptId is required' };
+  }
+  if (typeof message?.enabled !== 'boolean') {
+    return { ok: false, error: 'enabled must be a boolean' };
+  }
+
+  const scripts = await ensureScriptsLoaded();
+  const index = scripts.findIndex(script => script?.id === scriptId);
+  if (index < 0) {
+    return { ok: false, error: 'Script not found' };
+  }
+
+  const updated = {
+    ...scripts[index],
+    enabled: message.enabled,
+    updatedAt: Date.now(),
+  };
+
+  const nextScripts = [...scripts];
+  nextScripts[index] = updated;
+  await updateScriptCache(nextScripts);
+  resetRunStateForScript(scriptId);
+
+  const activeTab = await getActiveTab().catch(() => null);
+  const activeUrl = activeTab?.url || activeTab?.pendingUrl || '';
+  if (activeTab?.id) {
+    await updateBadgeForTab(activeTab.id, activeUrl);
+    if (message.enabled && scriptMatchesUrl(updated, activeUrl)) {
+      await runScriptsForTab(activeTab.id, activeUrl, 'document_start');
+      await runScriptsForTab(activeTab.id, activeUrl, 'document_idle');
+    }
+  }
+
+  return { ok: true, script: serializeScriptForList(updated) };
+}
+
+async function deleteUserScript(message) {
+  const scriptId = message?.scriptId;
+  if (!scriptId) {
+    return { ok: false, error: 'scriptId is required' };
+  }
+
+  const scripts = await ensureScriptsLoaded();
+  const nextScripts = scripts.filter(script => script?.id !== scriptId);
+  if (nextScripts.length === scripts.length) {
+    return { ok: false, error: 'Script not found' };
+  }
+
+  await updateScriptCache(nextScripts);
+  resetRunStateForScript(scriptId);
+
+  const activeTab = await getActiveTab().catch(() => null);
+  const activeUrl = activeTab?.url || activeTab?.pendingUrl || '';
+  if (activeTab?.id) {
+    await updateBadgeForTab(activeTab.id, activeUrl);
+  }
+
+  return { ok: true, scriptId, userScriptCount: nextScripts.length };
+}
+
+function getRunState(tabId, url) {
+  const existing = state.scriptRuns.get(tabId);
+  if (!existing || existing.url !== url) {
+    const fresh = { url, ranStart: new Set(), ranIdle: new Set() };
+    state.scriptRuns.set(tabId, fresh);
+    return fresh;
+  }
+  return existing;
+}
+
+async function runScriptsForTab(tabId, url, stage, options = {}) {
+  if (!tabId || isRestrictedUrl(url)) {
+    return;
+  }
+  if (shouldUseUserScripts() && !options.forceManual) {
+    return;
+  }
+  const scripts = await ensureScriptsLoaded();
+  const runState = getRunState(tabId, url);
+  const ranSet = stage === 'document_start' ? runState.ranStart : runState.ranIdle;
+
+  for (const script of scripts) {
+    if (!script || script.enabled === false) {
+      continue;
+    }
+    const runAt = script.runAt || 'document_idle';
+    if (runAt !== stage) {
+      continue;
+    }
+    if (!scriptMatchesUrl(script, url)) {
+      continue;
+    }
+    if (ranSet.has(script.id)) {
+      continue;
+    }
+    try {
+      const wrappedSource = buildUserScriptSource(script, stage);
+      const debuggerSource = wrappedSource;
+      const source = `${wrappedSource}\\n//# sourceURL=aglit-user-script:${script.name || script.id}`;
+
+      let executed = false;
+      let debuggerError = null;
+      const useDebugger = !supportsUserScripts() || state.userScriptsEnabled !== true;
+      if (useDebugger) {
+        try {
+          const result = await executeUserScriptViaDebugger(tabId, debuggerSource);
+          if (result?.ok === false) {
+            debuggerError = result.message || 'unknown error';
+            console.warn(
+              `[Aglit] User script failed via debugger (${script.name || script.id}):`,
+              debuggerError
+            );
+            logUserScriptEvent({
+              level: 'warn',
+              method: 'debugger',
+              scriptId: script.id,
+              scriptName: script.name || '',
+              url,
+              stage,
+              error: debuggerError,
+            });
+          } else if (result?.value?.__aglit_error) {
+            debuggerError = result.value.message || 'unknown error';
+            console.warn(
+              `[Aglit] User script failed via debugger (${script.name || script.id}):`,
+              debuggerError
+            );
+            logUserScriptEvent({
+              level: 'warn',
+              method: 'debugger',
+              scriptId: script.id,
+              scriptName: script.name || '',
+              url,
+              stage,
+              error: debuggerError,
+            });
+          } else {
+            executed = true;
+          }
+        } catch (error) {
+          debuggerError = error?.message || String(error);
+          console.warn(
+            `[Aglit] User script debugger injection failed (${script.name || script.id}):`,
+            debuggerError
+          );
+          logUserScriptEvent({
+            level: 'warn',
+            method: 'debugger',
+            scriptId: script.id,
+            scriptName: script.name || '',
+            url,
+            stage,
+            error: debuggerError,
+          });
+        }
+      }
+
+      if (!executed) {
+        const results = await executeScriptInTab(tabId, source, {
+          world: 'ISOLATED',
+          frameIds: [0],
+        });
+        const resultArray = Array.isArray(results) ? results : [];
+        const mainFrameResult = resultArray.find(entry => entry?.frameId === 0) || resultArray[0];
+        if (!mainFrameResult || mainFrameResult?.result?.__aglit_error) {
+          const message = mainFrameResult?.result?.message || debuggerError || 'no frames executed';
+          console.warn(`[Aglit] User script failed (${script.name || script.id}):`, message);
+          logUserScriptEvent({
+            level: 'warn',
+            method: 'scripting',
+            scriptId: script.id,
+            scriptName: script.name || '',
+            url,
+            stage,
+            error: message,
+          });
+          continue;
+        }
+      }
+
+      ranSet.add(script.id);
+    } catch (error) {
+      console.warn('[Aglit] Failed to run user script:', error?.message || error);
+    }
+  }
+}
+
+async function addUserScript(message) {
+  const name = typeof message?.name === 'string' ? message.name.trim() : '';
+  const code = typeof message?.code === 'string' ? message.code : '';
+  const matches = normalizePatternList(message?.matches);
+  const excludeMatches = normalizePatternList(message?.excludeMatches);
+  const runAt = message?.runAt === 'document_start' ? 'document_start' : 'document_idle';
+  const enabled = message?.enabled !== false;
+  const observeDom = message?.observeDom !== false;
+
+  if (!name) {
+    return { ok: false, error: 'name is required' };
+  }
+  if (!code) {
+    return { ok: false, error: 'code is required' };
+  }
+  if (matches.length === 0) {
+    return { ok: false, error: 'matches must include at least one pattern' };
+  }
+
+  const script = {
+    id: buildScriptId(),
+    name,
+    code,
+    matches,
+    excludeMatches,
+    runAt,
+    observeDom,
+    enabled,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  const scripts = await ensureScriptsLoaded();
+  const updated = [...scripts, script];
+  await updateScriptCache(updated);
+
+  const activeTab = await getActiveTab().catch(() => null);
+  const activeUrl = activeTab?.url || activeTab?.pendingUrl || '';
+  const activeTabMatches = activeUrl ? scriptMatchesUrl(script, activeUrl) : false;
+
+  const tabs = await new Promise(resolve => {
+    chrome.tabs.query({}, result => resolve(result || []));
+  });
+
+  for (const tab of tabs) {
+    if (!tab?.id) {
+      continue;
+    }
+    const url = tab.url || tab.pendingUrl || '';
+    if (!url || isRestrictedUrl(url)) {
+      continue;
+    }
+    if (!scriptMatchesUrl(script, url)) {
+      continue;
+    }
+    if (tab.active) {
+      await updateBadgeForTab(tab.id, url);
+    }
+    await runScriptsForTab(tab.id, url, 'document_start', { forceManual: true });
+    await runScriptsForTab(tab.id, url, 'document_idle', { forceManual: true });
+  }
+
+  return {
+    ok: true,
+    scriptId: script.id,
+    userScriptCount: updated.length,
+    activeTabMatches,
+  };
 }
 
 function attachDebugger(tabId) {
@@ -140,36 +881,71 @@ async function dispatchMouseWheel(tabId, params) {
   });
 }
 
-function executeScriptInTab(tabId, code) {
-  return new Promise((resolve, reject) => {
-    chrome.scripting.executeScript(
-      {
-        target: { tabId },
-        world: 'MAIN',
-        func: async injectedCode => {
-          try {
-            // Use indirect eval to avoid scope issues.
-            const value = (0, eval)(injectedCode);
-            return await Promise.resolve(value);
-          } catch (error) {
-            return {
-              __aglit_error: true,
-              message: error?.message || String(error),
-              stack: error?.stack || null,
-            };
-          }
+function executeScriptInTab(tabId, code, options = {}) {
+  const preferredWorld = options.world || 'MAIN';
+  const allFrames = options.allFrames === true;
+  const frameIds = Array.isArray(options.frameIds) ? options.frameIds : null;
+
+  const target = () => {
+    if (frameIds && frameIds.length > 0) {
+      return { tabId, frameIds };
+    }
+    if (allFrames) {
+      return { tabId, allFrames: true };
+    }
+    return { tabId };
+  };
+
+  const runInWorld = world =>
+    new Promise((resolve, reject) => {
+      chrome.scripting.executeScript(
+        {
+          target: target(),
+          world,
+          func: async injectedCode => {
+            try {
+              // Use indirect eval to avoid scope issues.
+              const value = (0, eval)(injectedCode);
+              return await Promise.resolve(value);
+            } catch (error) {
+              return {
+                __aglit_error: true,
+                message: error?.message || String(error),
+                stack: error?.stack || null,
+              };
+            }
+          },
+          args: [code || ''],
         },
-        args: [code || ''],
-      },
-      results => {
-        const err = chrome.runtime.lastError;
-        if (err) {
-          reject(new Error(err.message));
-          return;
+        results => {
+          const err = chrome.runtime.lastError;
+          if (err) {
+            reject(new Error(err.message));
+            return;
+          }
+          resolve(results || []);
         }
-        resolve(results || []);
-      }
+      );
+    });
+
+  return runInWorld(preferredWorld).then(results => {
+    const resultArray = Array.isArray(results) ? results : [];
+    const hasUnsafeEval = resultArray.some(
+      entry =>
+        entry?.result?.__aglit_error &&
+        typeof entry.result.message === 'string' &&
+        entry.result.message.includes('unsafe-eval')
     );
+    const hasTrustedTypes = resultArray.some(
+      entry =>
+        entry?.result?.__aglit_error &&
+        typeof entry.result.message === 'string' &&
+        entry.result.message.includes('TrustedScript')
+    );
+    if (preferredWorld === 'MAIN' && (hasUnsafeEval || hasTrustedTypes)) {
+      return runInWorld('ISOLATED');
+    }
+    return results;
   });
 }
 
@@ -246,7 +1022,7 @@ async function handleExecuteScript(message) {
 }
 
 async function handleEvaluateRuntime(message) {
-  const tab = await getActiveTab();
+  const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
   if (!tab || !tab.id) {
     return { ok: false, error: 'No active tab found.' };
   }
@@ -385,6 +1161,49 @@ async function handleGetDownloadProgress(message) {
   });
 }
 
+async function handleListTabs() {
+  const tabs = await chrome.tabs.query({});
+  return {
+    ok: true,
+    tabs: tabs.map(tab => ({
+      id: tab.id,
+      index: tab.index,
+      url: tab.url,
+      title: tab.title,
+      active: tab.active,
+      windowId: tab.windowId,
+    })),
+  };
+}
+
+async function handleOpenTab(message) {
+  const created = await chrome.tabs.create({
+    url: message?.url || 'about:blank',
+    active: true,
+  });
+  return { ok: true, tabId: created?.id };
+}
+
+async function handleCloseTab(message) {
+  if (!message?.tabId) {
+    return { ok: false, error: 'tabId is required' };
+  }
+  await chrome.tabs.remove(message.tabId);
+  return { ok: true };
+}
+
+async function handleSwitchTab(message) {
+  if (!message?.tabId) {
+    return { ok: false, error: 'tabId is required' };
+  }
+  const tab = await chrome.tabs.get(message.tabId);
+  if (tab?.windowId) {
+    await chrome.windows.update(tab.windowId, { focused: true });
+  }
+  await chrome.tabs.update(message.tabId, { active: true });
+  return { ok: true, tabId: message.tabId };
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   // Ensure native host connection on any message (MV3 service workers get suspended)
   connectToNativeHost();
@@ -407,6 +1226,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return handleDownload(message);
       case 'getDownloadProgress':
         return handleGetDownloadProgress(message);
+      case 'listScripts':
+        return listUserScripts();
+      case 'toggleScript':
+        return toggleUserScript(message);
+      case 'deleteScript':
+        return deleteUserScript(message);
+      case 'status':
+        return handleStatus();
       case 'listTabs':
         return handleListTabs();
       case 'openTab':
@@ -415,8 +1242,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return handleCloseTab(message);
       case 'switchTab':
         return handleSwitchTab(message);
-      case 'status':
-        return handleStatus();
       case 'getNativeStatus':
         return { ok: true, connected: nativePort !== null };
       default:
@@ -467,6 +1292,55 @@ chrome.debugger.onDetach.addListener(source => {
   if (state.attachedTabId === source.tabId) {
     state.attachedTabId = null;
   }
+});
+
+// ─── User Script Handling ────────────────────────────────────────────────────
+
+if (supportsUserScripts()) {
+  void ensureScriptsLoaded();
+}
+
+chrome.action.setBadgeBackgroundColor({ color: SCRIPT_BADGE_COLOR });
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes[SCRIPT_STORAGE_KEY]) {
+    return;
+  }
+  const nextValue = changes[SCRIPT_STORAGE_KEY].newValue;
+  state.userScripts = Array.isArray(nextValue) ? nextValue : [];
+  state.scriptsLoaded = true;
+  void syncUserScriptRegistrations(state.userScripts);
+  updateBadgeForActiveTab();
+});
+
+chrome.tabs.onActivated.addListener(async activeInfo => {
+  const tab = await getTabById(activeInfo.tabId).catch(() => null);
+  if (!tab || !tab.id) {
+    return;
+  }
+  const url = tab.url || tab.pendingUrl || '';
+  void updateBadgeForTab(tab.id, url);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (!tabId) {
+    return;
+  }
+
+  const url = tab?.url || tab?.pendingUrl || changeInfo.url || '';
+  if (changeInfo.status === 'loading') {
+    void runScriptsForTab(tabId, url, 'document_start');
+  }
+  if (changeInfo.status === 'complete') {
+    void runScriptsForTab(tabId, url, 'document_idle');
+  }
+  if (tab?.active && (changeInfo.status || changeInfo.url)) {
+    void updateBadgeForTab(tabId, url);
+  }
+});
+
+chrome.tabs.onRemoved.addListener(tabId => {
+  state.scriptRuns.delete(tabId);
 });
 
 // ─── Download Progress Tracking ───────────────────────────────────────────────
@@ -593,7 +1467,6 @@ async function handleNativeMessage(message) {
       if (!tab || !tab.id) {
         return { ok: false, error: 'No active tab found.' };
       }
-      // If the active tab is restricted, open a safe page first.
       const url = tab.url || '';
       const isRestricted =
         url.startsWith('chrome://') ||
@@ -614,7 +1487,39 @@ async function handleNativeMessage(message) {
       }
       const results = await executeScriptInTab(tab.id, message.code);
       const first = Array.isArray(results) ? results[0] : null;
-      return { ok: true, tabId: tab.id, result: first ? first.result : null };
+      const resultValue = first ? first.result : null;
+      const errorMessage =
+        resultValue?.__aglit_error && typeof resultValue.message === 'string'
+          ? resultValue.message
+          : '';
+      const shouldFallback =
+        resultValue?.__aglit_error === true &&
+        (errorMessage.includes('unsafe-eval') || errorMessage.includes('TrustedScript'));
+
+      if (shouldFallback) {
+        try {
+          const debugResult = await executeScriptViaDebugger(tab.id, message.code, {
+            returnByValue: true,
+          });
+          if (!debugResult?.exceptionDetails) {
+            const value =
+              debugResult?.result?.value ?? debugResult?.result?.unserializableValue ?? null;
+            return { ok: true, tabId: tab.id, result: value };
+          }
+        } catch (error) {
+          logUserScriptEvent({
+            level: 'warn',
+            method: 'debugger',
+            scriptId: null,
+            scriptName: 'executeScript',
+            url,
+            stage: 'execute_script',
+            error: error?.message || String(error),
+          });
+        }
+      }
+
+      return { ok: true, tabId: tab.id, result: resultValue };
     }
 
     case 'evalRuntime': {
@@ -650,6 +1555,9 @@ async function handleNativeMessage(message) {
 
     case 'captureScreenshot':
       return handleCaptureScreenshot(message);
+
+    case 'addScript':
+      return addUserScript(message);
 
     case 'dispatchMouseClick': {
       const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
@@ -694,48 +1602,6 @@ async function handleNativeMessage(message) {
   }
 }
 
-async function handleListTabs() {
-  const tabs = await chrome.tabs.query({});
-  return {
-    ok: true,
-    tabs: tabs.map(tab => ({
-      id: tab.id,
-      index: tab.index,
-      url: tab.url,
-      title: tab.title,
-      active: tab.active,
-      windowId: tab.windowId,
-    })),
-  };
-}
-
-async function handleOpenTab(message) {
-  const created = await chrome.tabs.create({
-    url: message?.url || 'about:blank',
-    active: true,
-  });
-  return { ok: true, tabId: created?.id };
-}
-
-async function handleCloseTab(message) {
-  if (!message?.tabId) {
-    return { ok: false, error: 'tabId is required' };
-  }
-  await chrome.tabs.remove(message.tabId);
-  return { ok: true };
-}
-
-async function handleSwitchTab(message) {
-  if (!message?.tabId) {
-    return { ok: false, error: 'tabId is required' };
-  }
-  const tab = await chrome.tabs.get(message.tabId);
-  if (tab?.windowId) {
-    await chrome.windows.update(tab.windowId, { focused: true });
-  }
-  await chrome.tabs.update(message.tabId, { active: true });
-  return { ok: true, tabId: message.tabId };
-}
-
 // Auto-connect on startup
 connectToNativeHost();
+updateBadgeForActiveTab();

@@ -34,12 +34,19 @@ export class CloseTabTool extends BaseBrowserTool {
   }
 
   validateArgs(args: any): void {
-    if (typeof args.tabIndex !== 'number') {
-      throw new Error('tabIndex parameter is required and must be a number');
+    const tabId = this.getTabId(args);
+    const hasTabIndex = typeof args.tabIndex === 'number';
+
+    if (!hasTabIndex && tabId === undefined) {
+      throw new Error('tabIndex or tabId parameter is required and must be a number');
     }
 
-    if (args.tabIndex < 0 || !Number.isInteger(args.tabIndex)) {
+    if (hasTabIndex && (args.tabIndex < 0 || !Number.isInteger(args.tabIndex))) {
       throw new Error('tabIndex must be a non-negative integer');
+    }
+
+    if (args.tabId !== undefined && tabId === undefined) {
+      throw new Error('tabId must be a number');
     }
   }
 
@@ -79,18 +86,21 @@ export class CloseTabTool extends BaseBrowserTool {
         return { result, skipAutomaticCapture: true };
       }
 
-      const result = await this.browserService.closePage(sessionId, args.tabIndex);
+      const tabId = this.getTabId(args);
+      const tabIndex = typeof args.tabIndex === 'number' ? args.tabIndex : tabId!;
+      const result = await this.browserService.closePage(sessionId, tabIndex, { tabId });
 
       // Get updated tab list
       const tabs = await this.browserService.getAllPages(sessionId);
 
+      const tabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${args.tabIndex}`;
       const summary: CallToolResult = {
         content: [
           {
             type: 'text',
             text: `🗑️ **Tab Closed**
 
-**Closed Tab**: ${args.tabIndex}
+**Closed Tab**: ${tabLabel}
 **Remaining Tabs**: ${result.remainingPages}
 **Browser ID**: ${windowId}
 
@@ -105,7 +115,8 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
           sessionId,
           windowId,
           action: 'close',
-          closedTabIndex: args.tabIndex,
+          closedTabIndex: tabIndex,
+          tabId,
           result,
           tabs,
         },

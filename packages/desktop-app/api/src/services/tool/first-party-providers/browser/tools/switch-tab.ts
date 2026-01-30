@@ -34,12 +34,19 @@ export class SwitchTabTool extends BaseBrowserTool {
   }
 
   validateArgs(args: any): void {
-    if (typeof args.tabIndex !== 'number') {
-      throw new Error('tabIndex parameter is required and must be a number');
+    const tabId = this.getTabId(args);
+    const hasTabIndex = typeof args.tabIndex === 'number';
+
+    if (!hasTabIndex && tabId === undefined) {
+      throw new Error('tabIndex or tabId parameter is required and must be a number');
     }
 
-    if (args.tabIndex < 0 || !Number.isInteger(args.tabIndex)) {
+    if (hasTabIndex && (args.tabIndex < 0 || !Number.isInteger(args.tabIndex))) {
       throw new Error('tabIndex must be a non-negative integer');
+    }
+
+    if (args.tabId !== undefined && tabId === undefined) {
+      throw new Error('tabId must be a number');
     }
   }
 
@@ -67,18 +74,21 @@ export class SwitchTabTool extends BaseBrowserTool {
         );
       }
 
-      const result = await this.browserService.switchToPage(sessionId, args.tabIndex);
+      const tabId = this.getTabId(args);
+      const tabIndex = typeof args.tabIndex === 'number' ? args.tabIndex : tabId!;
+      const result = await this.browserService.switchToPage(sessionId, tabIndex, { tabId });
 
       // Get updated tab list to show current state
       const tabs = await this.browserService.getAllPages(sessionId);
 
+      const tabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${args.tabIndex}`;
       const response: CallToolResult = {
         content: [
           {
             type: 'text',
             text: `✅ **Tab Switch Successful**
 
-**Switched to Tab ${args.tabIndex}**
+**Switched to Tab**: ${tabLabel}
 - **Title**: ${result.title}
 - **URL**: ${result.url}
 - **Browser ID**: ${windowId}
@@ -92,7 +102,8 @@ The tab is now active and ready for interaction. Use other browser tools to inte
           sessionId,
           windowId,
           action: 'switch',
-          tabIndex: args.tabIndex,
+          tabIndex,
+          tabId,
           result,
           tabs,
         },

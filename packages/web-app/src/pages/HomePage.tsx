@@ -840,7 +840,7 @@ function MarketingHomePage() {
                 style={{ animationDelay: '0.7s' }}
               >
                 <span className="inline-block bg-gradient-to-r from-cyan-300 to-blue-300 bg-clip-text text-transparent font-bold pb-1 overflow-visible">
-                  With Aglit Assistant, you can do anything, anywhere, anytime
+                  With Lucas, you can do anything, anywhere, anytime
                 </span>
               </p>
 

@@ -467,7 +467,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'At 11PM PST every day, have the Aglit Assistant agent look for dead code in the ~/Projects/monorepo package and submit a PR on Github on the dead code removal.',
+      'At 11PM PST every day, have Lucas agent look for dead code in the ~/Projects/monorepo package and submit a PR on Github on the dead code removal.',
     tags: ['task_builder', 'create', 'help'],
   },
   {
@@ -517,7 +517,7 @@ export const ROOT_AGENT_INTRODUCTION_PHRASES: string[] = [
   'Hey! Ready when you are.',
 ];
 
-export const ROOT_AGENT_FILLER_PHRASES: string[] = [];
+export const ROOT_AGENT_FILLER_PHRASES: string[] = ['Give me a second...'];
 
 export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
   "Got it, I'll get to that next.",

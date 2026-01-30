@@ -9,7 +9,7 @@ import {
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
 } from '@aglit-ai/types';
-import { Copy } from 'lucide-react';
+import { Copy, Eye } from 'lucide-react';
 
 // Load debug tools
 import analyticsService from './analytics';
@@ -111,6 +111,7 @@ const MAX_PENDING_OVERLAY_MESSAGES = 25;
 
 const PROACTIVE_TYPING_DELAY_MS = 2500;
 const PROACTIVE_CAPTURE_COOLDOWN_MS = 600;
+const PROACTIVE_AGENT_PROMPT_STORAGE_KEY = 'AGLIT_PROACTIVE_AGENT_PROMPT_DISMISSED';
 
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
@@ -186,6 +187,8 @@ export default function App() {
   // Wake word upsell dialog
   const [showWakeWordUpsellDialog, setShowWakeWordUpsellDialog] = useState(false);
   const wakeWordCheckDoneRef = useRef(false);
+  const [showProactiveAgentPrompt, setShowProactiveAgentPrompt] = useState(false);
+  const proactiveAgentPromptDoneRef = useRef(false);
 
   // Chrome extension setup
   const [showChromeExtensionSetupDialog, setShowChromeExtensionSetupDialog] = useState(false);
@@ -274,7 +277,11 @@ export default function App() {
   const proactiveUILearningEnabled = providerSettingsStore(
     state => state.proactiveUILearningEnabled
   );
+  const proactiveAgentModeEnabled = providerSettingsStore(state => state.proactiveAgentModeEnabled);
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
+  const setProactiveAgentModeEnabled = providerSettingsStore(
+    state => state.setProactiveAgentModeEnabled
+  );
   useActiveSessionsStream(isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved);
 
   // Subscription sync
@@ -647,7 +654,7 @@ export default function App() {
 
   const overlayPendingMessagesRef = useRef<PendingOverlayMessage[]>([]);
   const activeVoiceAgentId = useVoiceServiceStore(state => state.activeAgentId);
-  const activeVoiceSessionId = useVoiceServiceStore(state => state.activeSessionId);
+  const activeSessionId = useVoiceServiceStore(state => state.activeSessionId);
   const voiceSubscriptionCount = useVoiceServiceStore(state => state.subscriptions.size);
 
   const resolveOverlayMessageRoute = useCallback(
@@ -742,7 +749,7 @@ export default function App() {
 
   useEffect(() => {
     void flushOverlayMessageQueue();
-  }, [flushOverlayMessageQueue, activeVoiceAgentId, activeVoiceSessionId, voiceSubscriptionCount]);
+  }, [flushOverlayMessageQueue, activeVoiceAgentId, activeSessionId, voiceSubscriptionCount]);
 
   // Listen for user messages from overlay windows and forward to voice WebSocket
   useEffect(() => {
@@ -937,6 +944,54 @@ export default function App() {
 
     return () => clearTimeout(timer);
   }, [isDesktop, isSettingsInitialized]);
+
+  const handleDismissProactiveAgentPrompt = useCallback(() => {
+    setShowProactiveAgentPrompt(false);
+    try {
+      window.localStorage?.setItem(PROACTIVE_AGENT_PROMPT_STORAGE_KEY, 'true');
+    } catch {
+      // Ignore storage failures
+    }
+  }, []);
+
+  const handleEnableProactiveAgentMode = useCallback(async () => {
+    try {
+      await setProactiveAgentModeEnabled(true);
+    } catch (error) {
+      console.warn('[App] Failed to enable proactive agent mode:', error);
+    } finally {
+      handleDismissProactiveAgentPrompt();
+    }
+  }, [handleDismissProactiveAgentPrompt, setProactiveAgentModeEnabled]);
+
+  useEffect(() => {
+    if (proactiveAgentPromptDoneRef.current) return;
+    if (!isDesktop) return;
+    if (!isSettingsInitialized) return;
+
+    proactiveAgentPromptDoneRef.current = true;
+
+    const timer = setTimeout(() => {
+      const enabled = proactiveAgentModeEnabled;
+      let dismissed = false;
+      try {
+        dismissed = window.localStorage?.getItem(PROACTIVE_AGENT_PROMPT_STORAGE_KEY) === 'true';
+      } catch {
+        dismissed = false;
+      }
+      if (!enabled && !dismissed) {
+        setShowProactiveAgentPrompt(true);
+      }
+    }, 3500);
+
+    return () => clearTimeout(timer);
+  }, [isDesktop, isSettingsInitialized, proactiveAgentModeEnabled]);
+
+  useEffect(() => {
+    if (proactiveAgentModeEnabled) {
+      setShowProactiveAgentPrompt(false);
+    }
+  }, [proactiveAgentModeEnabled]);
 
   // Check Chrome extension install status on startup (macOS only)
   useEffect(() => {
@@ -1947,6 +2002,45 @@ export default function App() {
           onClose={handleCloseWakeWordUpsell}
           onEnable={handleWakeWordEnable}
         />
+
+        <Dialog
+          isOpen={showProactiveAgentPrompt}
+          onClose={handleDismissProactiveAgentPrompt}
+          title={t('dialogs.proactiveAgentMode.title')}
+          maxWidth="sm"
+        >
+          <div className="space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-500/15">
+                <Eye className="h-4 w-4 text-violet-200" />
+              </div>
+              <div className="flex-1">
+                <p className="text-sm text-slate-100">
+                  {t('dialogs.proactiveAgentMode.description')}
+                </p>
+                <p className="mt-2 text-xs text-slate-400">
+                  {t('dialogs.proactiveAgentMode.disclaimer')}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-700/60 pt-4">
+              <button
+                type="button"
+                onClick={handleDismissProactiveAgentPrompt}
+                className="inline-flex items-center justify-center rounded-full border border-slate-600/60 px-4 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-800/60"
+              >
+                {t('dialogs.proactiveAgentMode.later')}
+              </button>
+              <button
+                type="button"
+                onClick={handleEnableProactiveAgentMode}
+                className="inline-flex items-center justify-center rounded-full border border-violet-400/50 bg-violet-500/20 px-4 py-2 text-xs font-semibold text-violet-100 transition hover:border-violet-300/60 hover:bg-violet-500/30"
+              >
+                {t('dialogs.proactiveAgentMode.enable')}
+              </button>
+            </div>
+          </div>
+        </Dialog>
 
         <Dialog
           isOpen={showChromeExtensionSetupDialog}

@@ -195,7 +195,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   private async tryExecuteViaChromeExtension(
     windowId: string,
-    code: string
+    code: string,
+    tabId?: number
   ): Promise<BrowserProviderJavaScriptResult | null> {
     if (!(await this.shouldUseChromeExtension(windowId))) {
       return null;
@@ -203,11 +204,15 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     const extensionSession = this.getExtensionSessionByWindowId(windowId);
     const extensionResult = await this.chromeExtensionService.executeJavaScript(code, {
-      tabId: extensionSession?.tabId,
+      tabId,
     });
     if (extensionResult.success) {
-      if (extensionSession && extensionResult.tabId) {
-        this.updateExtensionSessionTab(extensionSession.sessionId, extensionResult.tabId);
+      if (extensionSession) {
+        const resolvedTabId =
+          typeof extensionResult.tabId === 'number' ? extensionResult.tabId : tabId;
+        if (typeof resolvedTabId === 'number') {
+          this.updateExtensionSessionTab(extensionSession.sessionId, resolvedTabId);
+        }
       }
       return {
         success: true,
@@ -676,7 +681,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       });
     })()`;
 
-    const result = await this.chromeExtensionService.executeJavaScript(script);
+    const result = await this.chromeExtensionService.executeJavaScript(script, {
+      tabId: options.tabId,
+    });
     if (!result.success) {
       console.warn(
         '⚠️ [BrowserAutomationService] Chrome extension navigation failed:',
@@ -693,7 +700,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     const payload = result.result ?? {};
     const windowKey = `chrome-extension:${sessionId}`;
-    let tabId = result.tabId;
+    let tabId = typeof result.tabId === 'number' ? result.tabId : options.tabId;
     if (typeof tabId !== 'number') {
       try {
         const tabs = await this.chromeExtensionService.listTabs();
@@ -750,7 +757,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   async createNewPage(
     sessionId: string,
     url?: string
-  ): Promise<{ success: boolean; pageIndex: number; url: string; title: string }> {
+  ): Promise<{ success: boolean; pageIndex: number; url: string; title: string; tabId?: number }> {
     const runtime = this.resolveRuntime(sessionId);
     switch (runtime) {
       case 'desktop': {
@@ -781,6 +788,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           pageIndex: created?.index ?? 0,
           url: created?.url ?? targetUrl,
           title: created?.title ?? '',
+          tabId: openResult.tabId,
         };
       }
       case 'playwright':
@@ -792,7 +800,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   async getAllPages(
     sessionId: string
-  ): Promise<{ index: number; url: string; title: string; isActive: boolean }[]> {
+  ): Promise<{ index: number; url: string; title: string; isActive: boolean; tabId?: number }[]> {
     const runtime = this.resolveRuntime(sessionId);
     switch (runtime) {
       case 'desktop': {
@@ -820,6 +828,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         if (tabs.length > 0) {
           return tabs.map(tab => ({
             index: tab.index,
+            tabId: typeof tab.id === 'number' ? tab.id : undefined,
             url: tab.url ?? '',
             title: tab.title ?? 'Browser Window',
             isActive: Boolean(tab.active),
@@ -848,7 +857,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   async closePage(
     sessionId: string,
-    pageIndex: number
+    pageIndex: number,
+    options?: { tabId?: number }
   ): Promise<{ success: boolean; remainingPages: number }> {
     const runtime = this.resolveRuntime(sessionId);
     switch (runtime) {
@@ -860,14 +870,25 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         };
       }
       case 'extension': {
+        const requestedTabId = options?.tabId;
         const tabs = await this.chromeExtensionService.listTabs();
-        const target = tabs.find(tab => tab.index === pageIndex);
+        const target =
+          typeof requestedTabId === 'number'
+            ? tabs.find(tab => tab.id === requestedTabId)
+            : tabs.find(tab => tab.index === pageIndex);
         if (!target || typeof target.id !== 'number') {
           return { success: false, remainingPages: tabs.length };
         }
         const closeResult = await this.chromeExtensionService.closeTab(target.id);
-        const remaining = tabs.length > 0 ? tabs.length - 1 : 0;
-        return { success: closeResult.success, remainingPages: remaining };
+        const remainingTabs = tabs.length > 0 ? tabs.length - 1 : 0;
+        if (closeResult.success) {
+          const updatedTabs = await this.chromeExtensionService.listTabs();
+          const active = updatedTabs.find(tab => tab.active);
+          if (active?.id) {
+            this.updateExtensionSessionTab(sessionId, active.id);
+          }
+        }
+        return { success: closeResult.success, remainingPages: remainingTabs };
       }
       case 'playwright':
         return super.closePage(sessionId, pageIndex);
@@ -878,15 +899,20 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   async switchToPage(
     sessionId: string,
-    pageIndex: number
-  ): Promise<{ success: boolean; url: string; title: string }> {
+    pageIndex: number,
+    options?: { tabId?: number }
+  ): Promise<{ success: boolean; url: string; title: string; tabId?: number }> {
     const runtime = this.resolveRuntime(sessionId);
     switch (runtime) {
       case 'desktop':
         return this.desktopProvider.switchToTab(sessionId, pageIndex);
       case 'extension': {
         const tabs = await this.chromeExtensionService.listTabs();
-        const target = tabs.find(tab => tab.index === pageIndex);
+        const tabId = options?.tabId;
+        const target =
+          typeof tabId === 'number'
+            ? tabs.find(tab => tab.id === tabId)
+            : tabs.find(tab => tab.index === pageIndex);
         if (!target || typeof target.id !== 'number') {
           return { success: false, url: '', title: '' };
         }
@@ -898,6 +924,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           success: switchResult.success,
           url: target.url ?? '',
           title: target.title ?? '',
+          tabId: target.id,
         };
       }
       case 'playwright':
@@ -1359,10 +1386,15 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   async executeJavaScript(
     windowId: string,
-    code: string
+    code: string,
+    options?: { tabId?: number }
   ): Promise<BrowserProviderJavaScriptResult> {
     const trimmedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
-    const extensionResult = await this.tryExecuteViaChromeExtension(trimmedWindowId, code);
+    const extensionResult = await this.tryExecuteViaChromeExtension(
+      trimmedWindowId,
+      code,
+      options?.tabId
+    );
     if (extensionResult) {
       console.log('✅ [BrowserAutomationService] JavaScript executed via Chrome extension');
       return extensionResult;
@@ -1393,7 +1425,24 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             );
           }
 
-          const returnValue = await playwrightSession.page.evaluate(
+          let targetPage = playwrightSession.page;
+          const tabIndex = options?.tabId;
+          if (typeof tabIndex === 'number' && Number.isFinite(tabIndex)) {
+            const pages = playwrightSession.context.pages();
+            const resolvedIndex = Math.trunc(tabIndex);
+            if (resolvedIndex < 0 || resolvedIndex >= pages.length) {
+              return {
+                success: false,
+                error: `Tab index ${resolvedIndex} is out of range. Available tabs: 0-${Math.max(
+                  pages.length - 1,
+                  0
+                )}`,
+              };
+            }
+            targetPage = pages[resolvedIndex];
+          }
+
+          const returnValue = await targetPage.evaluate(
             ({ script }) => {
               const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
               const fn = new AsyncFunction(script);
@@ -1428,18 +1477,22 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     sessionId: string,
     x: number,
     y: number,
-    options?: { implicitWaitMs?: number }
+    options?: { implicitWaitMs?: number; tabId?: number }
   ): Promise<any> {
     if (this.isExtensionAutomationSession(sessionId)) {
       const extensionSession = this.getExtensionSession(sessionId);
+      const tabId = options?.tabId;
       const cdpResult = await this.chromeExtensionService.dispatchMouseClick({
-        tabId: extensionSession?.tabId,
+        tabId,
         x: Math.round(x),
         y: Math.round(y),
         button: 'left',
         clickCount: 1,
       });
       if (cdpResult.success) {
+        if (extensionSession && typeof tabId === 'number') {
+          this.updateExtensionSessionTab(sessionId, tabId);
+        }
         return {
           success: true,
           clickedAt: { x, y },
@@ -1461,8 +1514,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         return { ok: true };
       })()`;
       const result = await this.chromeExtensionService.executeJavaScript(code, {
-        tabId: extensionSession?.tabId,
+        tabId,
       });
+      if (extensionSession && typeof tabId === 'number') {
+        this.updateExtensionSessionTab(sessionId, tabId);
+      }
       return {
         success: result.success && result.result?.ok !== false,
         error: result.success ? undefined : cdpResult.error || result.error,
@@ -1482,10 +1538,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       pressEnter?: boolean;
       specialKeys?: string[];
       clearBehavior?: 'none' | 'selectAllDelete';
+      tabId?: number;
     } = {}
   ): Promise<any> {
     if (this.isExtensionAutomationSession(sessionId)) {
       const extensionSession = this.getExtensionSession(sessionId);
+      const tabId = options.tabId;
       const shouldClear = options.clearBehavior === 'selectAllDelete';
       const shouldPressEnter = Boolean(options.pressEnter);
       const code = `(() => {
@@ -1521,8 +1579,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         return { ok: true };
       })()`;
       const result = await this.chromeExtensionService.executeJavaScript(code, {
-        tabId: extensionSession?.tabId,
+        tabId,
       });
+      if (extensionSession && typeof tabId === 'number') {
+        this.updateExtensionSessionTab(sessionId, tabId);
+      }
       return {
         success: result.success && result.result?.ok !== false,
         error: result.success ? undefined : result.error,
@@ -1538,21 +1599,29 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return super.typeWithSpecialKeys(sessionId, text, options);
   }
 
-  async scrollBy(sessionId: string, deltas: { deltaX?: number; deltaY?: number }): Promise<void> {
+  async scrollBy(
+    sessionId: string,
+    deltas: { deltaX?: number; deltaY?: number },
+    options?: { tabId?: number }
+  ): Promise<void> {
     if (this.isExtensionAutomationSession(sessionId)) {
       const extensionSession = this.getExtensionSession(sessionId);
+      const tabId = options?.tabId;
       const deltaX = Number(deltas.deltaX ?? 0);
       const deltaY = Number(deltas.deltaY ?? 0);
       const cdpResult = await this.chromeExtensionService.dispatchMouseWheel({
-        tabId: extensionSession?.tabId,
+        tabId,
         deltaX,
         deltaY,
       });
       if (!cdpResult.success) {
         const code = `window.scrollBy(${deltaX}, ${deltaY});`;
         await this.chromeExtensionService.executeJavaScript(code, {
-          tabId: extensionSession?.tabId,
+          tabId,
         });
+      }
+      if (extensionSession && typeof tabId === 'number') {
+        this.updateExtensionSessionTab(sessionId, tabId);
       }
       return;
     }

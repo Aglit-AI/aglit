@@ -50,9 +50,11 @@ const DEFAULT_TOOL_EXECUTION_STATE: ToolExecutionAnimationState = {
 function getComputerToolCategory(toolName: string): ComputerToolCategory | null {
   if (!toolName) return null;
   const lowerName = toolName.toLowerCase();
+  if (lowerName.startsWith('p1_custom') || lowerName.startsWith('custom_')) return 'app';
   if (lowerName.startsWith('p1_terminal') || lowerName.includes('terminal')) return 'terminal';
   if (lowerName.startsWith('p1_browser') || lowerName.includes('browser')) return 'browser';
   if (lowerName.startsWith('p1_desktop') || lowerName.includes('desktop')) return 'desktop';
+  if (lowerName.startsWith('p1_file') || lowerName.includes('file')) return 'app';
   if (lowerName.startsWith('p1_office') || lowerName.includes('app_')) return 'app';
   return null;
 }

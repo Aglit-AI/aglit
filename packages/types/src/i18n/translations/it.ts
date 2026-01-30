@@ -276,9 +276,9 @@ export const it = {
       },
       anywhereAccess: {
         enable: 'Abilita Accesso Remoto',
-        description: 'Usa Aglit Assistant e tutti i tuoi agenti da mobile e web.',
+        description: 'Usa Lucas e tutti i tuoi agenti da mobile e web.',
         enablePrompt:
-          'Abilita Accesso Remoto per usare Aglit Assistant e tutti i tuoi agenti da mobile e web.',
+          'Abilita Accesso Remoto per usare Lucas e tutti i tuoi agenti da mobile e web.',
         downloadApp: 'Scarica la nostra app iOS',
         bestExperience: 'per la migliore esperienza mobile.',
       },

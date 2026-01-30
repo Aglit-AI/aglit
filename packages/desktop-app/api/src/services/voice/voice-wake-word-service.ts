@@ -7,11 +7,10 @@
  */
 
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
-import { calculateEnergy, transcribeAudioBuffer } from './voice-stt-service';
-import { sttCorrectionsService } from './stt-corrections-service';
 import { PathManager } from '../../utils/path-manager';
+import { sttCorrectionsService } from './stt-corrections-service';
+import { calculateEnergy, transcribeAudioBuffer } from './voice-stt-service';
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
@@ -124,7 +123,7 @@ class VoiceWakeWordService {
     if (!agentName) {
       return [];
     }
-    // Use first word of agent name (e.g., "Aglit" from "Aglit Assistant")
+    // Use first word of agent name (e.g., "Aglit" from "Lucas")
     const firstName = agentName.split(/\s+/)[0];
     return [firstName];
   }

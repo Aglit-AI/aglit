@@ -6,6 +6,11 @@
 /* Import all styles from main app */
 @import './index.css';
 
+/* Scale overlay UI with window size */
+html {
+  font-size: clamp(14px, 1vw + 10px, 18px);
+}
+
 /* Override background for transparent overlay windows */
 html,
 body,

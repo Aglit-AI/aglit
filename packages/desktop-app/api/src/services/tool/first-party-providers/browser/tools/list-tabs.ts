@@ -112,12 +112,13 @@ No tabs are currently open in this browser session.`,
           const activeIndicator = tab.isActive ? '👉 **ACTIVE**' : '   ';
           const title = tab.title || 'Untitled';
           const url = tab.url || 'about:blank';
+          const tabIdLabel = typeof tab.tabId === 'number' ? ` (tabId ${tab.tabId})` : '';
 
           // Truncate long titles and URLs for readability
           const truncatedTitle = title.length > 50 ? title.substring(0, 47) + '...' : title;
           const truncatedUrl = url.length > 60 ? url.substring(0, 57) + '...' : url;
 
-          return `**${tab.index}**: ${activeIndicator}\n   📄 ${truncatedTitle}\n   🔗 ${truncatedUrl}`;
+          return `**${tab.index}**${tabIdLabel}: ${activeIndicator}\n   📄 ${truncatedTitle}\n   🔗 ${truncatedUrl}`;
         })
         .join('\n\n');
 
@@ -136,11 +137,11 @@ Browser ID: ${windowId}
 ${tabsList}
 
 **Next Steps**:
-- Use \`switch_tab\` with tabIndex to switch to a different tab
+- Use \`switch_tab\` with tabIndex or tabId to switch to a different tab
 - Use \`open_tab\` to create a new tab
-- Use \`close_tab\` with tabIndex to close a specific tab
+- Use \`close_tab\` with tabIndex or tabId to close a specific tab
 
-👉 = Currently active tab where actions like \`click\` and \`type\` will be performed`,
+👉 = Frontmost tab used by default; pass \`tabId\` to target a background tab`,
           },
         ],
         isError: false,

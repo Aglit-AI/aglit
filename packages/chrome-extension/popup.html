@@ -14,23 +14,39 @@
       <div class="header">
         <img src="icons/icon-48x48.png" alt="Aglit AI" class="logo" />
         <div class="header-text">
-          <h1>Aglit AI</h1>
-          <p class="subtitle">Browser Extension</p>
+          <div class="header-title">
+            <h1>Aglit AI</h1>
+            <span class="status-badge checking" id="statusBadge">Checking</span>
+          </div>
+          <p class="subtitle">Aglit AI Browser Extension to enable agents to control your browser</p>
         </div>
       </div>
 
       <div class="status-card">
         <div class="status-indicator" id="statusIndicator">
           <div class="status-dot"></div>
-          <span id="statusText">Checking connection...</span>
+          <span id="statusText">Desktop app connection</span>
         </div>
         <p class="status-description" id="statusDescription">
           Connecting to Aglit AI desktop app
         </p>
       </div>
 
-      <div class="info-text">
-        This extension allows the Aglit AI desktop app to control Chrome for browser automation and web interactions.
+      <div class="scripts-card">
+        <div class="scripts-header">
+          <div>
+            <h2>Scripts</h2>
+            <p class="scripts-subtitle" id="scriptsSubtitle">Loading...</p>
+          </div>
+          <button class="scripts-refresh" id="scriptsRefresh">Refresh</button>
+        </div>
+        <div class="scripts-list" id="scriptsList"></div>
+        <div class="scripts-empty" id="scriptsEmpty">No scripts yet.</div>
+        <div class="scripts-footer">
+          <button class="pager-btn" id="scriptsPrev">Prev</button>
+          <span class="scripts-page" id="scriptsPage">0 / 0</span>
+          <button class="pager-btn" id="scriptsNext">Next</button>
+        </div>
       </div>
     </div>
 

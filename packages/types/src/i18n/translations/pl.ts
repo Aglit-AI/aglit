@@ -274,9 +274,9 @@ export const pl = {
       },
       anywhereAccess: {
         enable: 'Włącz dostęp zdalny',
-        description: 'Używaj Aglit Assistant ze wszystkich urządzeń.',
+        description: 'Używaj Lucas ze wszystkich urządzeń.',
         enablePrompt:
-          'Włącz dostęp zdalny, aby używać Aglit Assistant i wszystkich swoich agentów z urządzeń mobilnych i przeglądarki.',
+          'Włącz dostęp zdalny, aby używać Lucas i wszystkich swoich agentów z urządzeń mobilnych i przeglądarki.',
         downloadApp: 'Pobierz naszą aplikację iOS',
         bestExperience: 'aby uzyskać najlepsze wrażenia mobilne.',
       },

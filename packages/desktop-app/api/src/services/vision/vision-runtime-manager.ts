@@ -7,6 +7,8 @@ import { PathManager } from '../../utils/path-manager';
 type EnsureVisionRuntimeFn = (options?: Record<string, unknown>) => Promise<boolean>;
 
 const MODEL_CANDIDATES = ['yolov8n.pt', 'deki-yolo.pt'];
+const IMAGE_MODEL_CANDIDATES = ['mobilenetv2-7.onnx'];
+const IMAGE_LABEL_CANDIDATES = ['imagenet-simple-labels.json', 'imagenet-simple-labels.txt'];
 
 let ensurePromise: Promise<boolean> | null = null;
 let ensureFn: EnsureVisionRuntimeFn | null = null;
@@ -15,12 +17,7 @@ let runtimeReady = false;
 
 function getVenvPythonPath(): string {
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
-  return path.join(
-    PathManager.getPythonVenvsPath(),
-    'vision',
-    binDir,
-    'python'
-  );
+  return path.join(PathManager.getPythonVenvsPath(), 'vision', binDir, 'python');
 }
 
 function isUsableModel(modelPath: string): boolean {
@@ -34,13 +31,45 @@ function isUsableModel(modelPath: string): boolean {
   }
 }
 
+function isUsableAsset(assetPath: string, minBytes = 128): boolean {
+  try {
+    const stats = fs.statSync(assetPath);
+    const realStats = fs.statSync(fs.realpathSync(assetPath));
+    return realStats.isFile() && realStats.size > minBytes;
+  } catch {
+    return false;
+  }
+}
+
+function isImageAnalysisEnabled(): boolean {
+  const raw = process.env.AGLIT_VISION_IMAGE_ANALYSIS;
+  if (raw && ['0', 'false', 'no', 'off'].includes(raw.trim().toLowerCase())) {
+    return false;
+  }
+  const backend = (process.env.AGLIT_VISION_IMAGE_BACKEND || '').trim().toLowerCase();
+  if (!backend) {
+    return true;
+  }
+  if (['0', 'false', 'no', 'off', 'none'].includes(backend)) {
+    return false;
+  }
+  return true;
+}
+
+function needsImageAssets(): boolean {
+  if (!isImageAnalysisEnabled()) {
+    return false;
+  }
+  const backend = (process.env.AGLIT_VISION_IMAGE_BACKEND || '').trim().toLowerCase();
+  if (backend === 'mlx') {
+    return false;
+  }
+  return true;
+}
+
 function hasModel(): boolean {
   // Check venv models dir first (preferred location)
-  const venvModelsDir = path.join(
-    PathManager.getPythonVenvsPath(),
-    'vision',
-    'models'
-  );
+  const venvModelsDir = path.join(PathManager.getPythonVenvsPath(), 'vision', 'models');
   if (MODEL_CANDIDATES.some(fileName => isUsableModel(path.join(venvModelsDir, fileName)))) {
     return true;
   }
@@ -58,12 +87,67 @@ function hasModel(): boolean {
   return false;
 }
 
+function hasImageModel(): boolean {
+  const override = process.env.AGLIT_VISION_IMAGE_MODEL;
+  if (override) {
+    return isUsableModel(override);
+  }
+
+  const venvModelsDir = path.join(PathManager.getPythonVenvsPath(), 'vision', 'models');
+  if (IMAGE_MODEL_CANDIDATES.some(fileName => isUsableModel(path.join(venvModelsDir, fileName)))) {
+    return true;
+  }
+
+  try {
+    const resourcesModelsDir = PathManager.getDesktopResourcesPath('vision', 'models');
+    if (
+      IMAGE_MODEL_CANDIDATES.some(fileName =>
+        isUsableModel(path.join(resourcesModelsDir, fileName))
+      )
+    ) {
+      return true;
+    }
+  } catch {
+    // getDesktopResourcesPath may throw in some environments
+  }
+
+  return false;
+}
+
+function hasImageLabels(): boolean {
+  const override = process.env.AGLIT_VISION_IMAGE_LABELS;
+  if (override) {
+    return isUsableAsset(override);
+  }
+
+  const venvModelsDir = path.join(PathManager.getPythonVenvsPath(), 'vision', 'models');
+  if (IMAGE_LABEL_CANDIDATES.some(fileName => isUsableAsset(path.join(venvModelsDir, fileName)))) {
+    return true;
+  }
+
+  try {
+    const resourcesModelsDir = PathManager.getDesktopResourcesPath('vision', 'models');
+    if (
+      IMAGE_LABEL_CANDIDATES.some(fileName =>
+        isUsableAsset(path.join(resourcesModelsDir, fileName))
+      )
+    ) {
+      return true;
+    }
+  } catch {
+    // getDesktopResourcesPath may throw in some environments
+  }
+
+  return false;
+}
+
 export function isVisionRuntimeReady(): boolean {
   if (runtimeReady) {
     return true;
   }
   const pythonExists = fs.existsSync(getVenvPythonPath());
-  runtimeReady = pythonExists && hasModel();
+  const imageReady = !needsImageAssets() || (hasImageModel() && hasImageLabels());
+  runtimeReady = pythonExists && hasModel() && imageReady;
   return runtimeReady;
 }
 

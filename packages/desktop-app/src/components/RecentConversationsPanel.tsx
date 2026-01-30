@@ -314,6 +314,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           return false;
         }
         const conversation = conversations[sessionId];
+        if (conversation?.sessionContext?.hiddenUntilUserMessage === true) {
+          return false;
+        }
         const hasUserMessage = Boolean(
           conversation?.messages?.some(message => message.role === 'user')
         );

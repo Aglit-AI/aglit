@@ -56,6 +56,7 @@ export interface ActiveSession {
   title?: string;
   provider?: string;
   messageStreamActive?: boolean; // True when model is actively generating text
+  toolExecutionActive?: boolean; // True when tools are executing (for loading state)
   hasPendingApproval?: boolean; // True when session is waiting for user approval
   prewarm?: boolean; // True when this is a prewarmed session awaiting first message
 }
@@ -103,6 +104,8 @@ class SSESubscriptionManager {
   private lastEventTime: number = 0;
   private inactivityWatchdogTimer: number | null = null;
   private readonly INACTIVITY_TIMEOUT_MS = 30000; // 30 seconds
+  private toolExecutionIds: Map<string, Set<string>> = new Map();
+  private toolExecutionAnonCounts: Map<string, number> = new Map();
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -136,6 +139,107 @@ class SSESubscriptionManager {
       };
       document.addEventListener('visibilitychange', this.visibilityHandler);
     }
+  }
+
+  private getToolExecutionCount(sessionId: string): number {
+    const ids = this.toolExecutionIds.get(sessionId);
+    const anon = this.toolExecutionAnonCounts.get(sessionId) ?? 0;
+    return (ids?.size ?? 0) + anon;
+  }
+
+  private clearToolExecutionState(sessionId: string): void {
+    if (!sessionId) {
+      return;
+    }
+    this.toolExecutionIds.delete(sessionId);
+    this.toolExecutionAnonCounts.delete(sessionId);
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.toolExecutionActive = false;
+    }
+  }
+
+  private markToolExecutionStart(sessionId: string, executionId?: string | null): void {
+    if (!sessionId) {
+      return;
+    }
+    const trimmedId = typeof executionId === 'string' ? executionId.trim() : '';
+    if (trimmedId) {
+      const set = this.toolExecutionIds.get(sessionId) ?? new Set<string>();
+      if (!set.has(trimmedId)) {
+        set.add(trimmedId);
+        this.toolExecutionIds.set(sessionId, set);
+      }
+      return;
+    }
+    const anon = this.toolExecutionAnonCounts.get(sessionId) ?? 0;
+    this.toolExecutionAnonCounts.set(sessionId, anon + 1);
+  }
+
+  private markToolExecutionEnd(sessionId: string, executionId?: string | null): void {
+    if (!sessionId) {
+      return;
+    }
+    const trimmedId = typeof executionId === 'string' ? executionId.trim() : '';
+    if (trimmedId) {
+      const set = this.toolExecutionIds.get(sessionId);
+      if (set?.has(trimmedId)) {
+        set.delete(trimmedId);
+        if (set.size === 0) {
+          this.toolExecutionIds.delete(sessionId);
+        } else {
+          this.toolExecutionIds.set(sessionId, set);
+        }
+        return;
+      }
+      // Fallback: tool_complete arrived with an ID that didn't match tool_start.
+      // Clear one outstanding execution to avoid stuck loading.
+      const anon = this.toolExecutionAnonCounts.get(sessionId) ?? 0;
+      if (anon > 0) {
+        if (anon > 1) {
+          this.toolExecutionAnonCounts.set(sessionId, anon - 1);
+        } else {
+          this.toolExecutionAnonCounts.delete(sessionId);
+        }
+        return;
+      }
+      if (set && set.size > 0) {
+        const [firstId] = set;
+        if (firstId) {
+          set.delete(firstId);
+        }
+        if (set.size === 0) {
+          this.toolExecutionIds.delete(sessionId);
+        } else {
+          this.toolExecutionIds.set(sessionId, set);
+        }
+      }
+      return;
+    }
+    const set = this.toolExecutionIds.get(sessionId);
+    if (set && set.size > 0) {
+      const [firstId] = set;
+      if (firstId) {
+        set.delete(firstId);
+      }
+      if (set.size === 0) {
+        this.toolExecutionIds.delete(sessionId);
+      } else {
+        this.toolExecutionIds.set(sessionId, set);
+      }
+      return;
+    }
+    const anon = this.toolExecutionAnonCounts.get(sessionId) ?? 0;
+    if (anon > 1) {
+      this.toolExecutionAnonCounts.set(sessionId, anon - 1);
+    } else {
+      this.toolExecutionAnonCounts.delete(sessionId);
+    }
+  }
+
+  private syncToolExecutionState(session: ActiveSession, sessionId: string): void {
+    const activeCount = this.getToolExecutionCount(sessionId);
+    session.toolExecutionActive = activeCount > 0;
   }
 
   /**
@@ -611,6 +715,9 @@ class SSESubscriptionManager {
     if (!sessionId || !event?.type) {
       return;
     }
+    if (sessionId.trim().toLowerCase() === 'hidden') {
+      return;
+    }
 
     const rawEventType = event.type as string;
     const eventType = rawEventType === 'tool_started' ? 'tool_start' : rawEventType;
@@ -665,18 +772,130 @@ class SSESubscriptionManager {
     }
 
     const hasSessionSubscription = sessionEventsManager.isSubscribed(sessionId);
+    const resolveToolData = (
+      payload: { data?: Record<string, unknown> | null } | null
+    ): {
+      toolData: Record<string, unknown> | null;
+      toolArgs?: Record<string, unknown>;
+      toolMeta?: Record<string, unknown>;
+      toolName: string | null;
+      toolAction?: string;
+      executionId: string | null;
+    } => {
+      const toolData = payload?.data ?? null;
+      const toolArgsCandidate =
+        toolData && typeof toolData === 'object'
+          ? ((toolData as { arguments?: Record<string, unknown> }).arguments ??
+            (toolData as { args?: Record<string, unknown> }).args ??
+            (toolData as { input?: Record<string, unknown> }).input ??
+            (toolData as { parameters?: Record<string, unknown> }).parameters ??
+            undefined)
+          : undefined;
+      const toolMetaCandidate =
+        toolData && typeof toolData === 'object'
+          ? (toolData as { metadata?: Record<string, unknown> }).metadata
+          : undefined;
+      const toolName =
+        toolData && typeof toolData === 'object'
+          ? ((toolData as { toolName?: string; name?: string; toolId?: string; tool_id?: string })
+              .toolName ??
+            (toolData as { toolName?: string; name?: string; toolId?: string; tool_id?: string })
+              .name ??
+            (toolData as { toolName?: string; name?: string; toolId?: string; tool_id?: string })
+              .toolId ??
+            (toolData as { toolName?: string; name?: string; toolId?: string; tool_id?: string })
+              .tool_id ??
+            null)
+          : null;
+      const toolAction =
+        (toolArgsCandidate && typeof toolArgsCandidate === 'object'
+          ? (toolArgsCandidate as { action?: string }).action
+          : undefined) ??
+        (toolData && typeof toolData === 'object'
+          ? (toolData as { action?: string }).action
+          : undefined) ??
+        (toolMetaCandidate && typeof toolMetaCandidate === 'object'
+          ? (toolMetaCandidate as { action?: string }).action
+          : undefined);
+      const executionIdRaw =
+        toolData && typeof toolData === 'object'
+          ? ((toolData as { id?: string; executionId?: string; toolExecutionId?: string }).id ??
+            (toolData as { id?: string; executionId?: string; toolExecutionId?: string })
+              .executionId ??
+            (toolData as { id?: string; executionId?: string; toolExecutionId?: string })
+              .toolExecutionId ??
+            null)
+          : null;
+      const executionId =
+        typeof executionIdRaw === 'string' && executionIdRaw.trim().length > 0
+          ? executionIdRaw.trim()
+          : null;
+      return {
+        toolData,
+        toolArgs: toolArgsCandidate,
+        toolMeta: toolMetaCandidate,
+        toolName,
+        toolAction,
+        executionId,
+      };
+    };
 
     if (eventType === 'tool_start' || eventType === 'message_start' || eventType === 'text_delta') {
       if (session) {
         if (session.status !== 'active') {
           session.status = 'active';
         }
-        if (eventType === 'message_start' || eventType === 'text_delta') {
-          session.messageStreamActive = true;
+        session.lastActivity = Date.now();
+        const shouldMarkStreaming = (() => {
+          if (eventType === 'message_start' || eventType === 'text_delta') {
+            return true;
+          }
+          if (eventType !== 'tool_start') {
+            return false;
+          }
+          const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
+          const { toolArgs, toolMeta, toolName, toolAction } = resolveToolData(toolPayload);
+          const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
+          const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
+          const isHiddenFromConversation =
+            toolMeta?.hiddenFromConversation === true ||
+            toolMeta?.hidden_from_conversation === true;
+          const isWaitForMessage =
+            toolName === 'p1_system_wait_for_message' ||
+            (toolName === 'p1_system' && toolAction === 'wait_for_message');
+          const isRespondToUser = toolName === 'p1_system' && toolAction === 'respond_to_user';
+          return (
+            !isUserInitiated && !isHiddenFromConversation && !isWaitForMessage && !isRespondToUser
+          );
+        })();
+        if (shouldMarkStreaming) {
+          if (eventType === 'tool_start') {
+            const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
+            const { executionId } = resolveToolData(toolPayload);
+            this.markToolExecutionStart(sessionId, executionId);
+            this.syncToolExecutionState(session, sessionId);
+          } else {
+            session.messageStreamActive = true;
+          }
         }
         if (!hasSessionSubscription && session.agentId) {
           void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
         }
+        this.notifyListeners(true);
+      }
+      if (!hasSessionSubscription) {
+        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
+      }
+      return;
+    }
+
+    if (eventType === 'tool_complete' || eventType === 'tool_error') {
+      if (session) {
+        const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
+        const { executionId } = resolveToolData(toolPayload);
+        this.markToolExecutionEnd(sessionId, executionId);
+        this.syncToolExecutionState(session, sessionId);
+        session.lastActivity = Date.now();
         this.notifyListeners(true);
       }
       if (!hasSessionSubscription) {
@@ -690,6 +909,7 @@ class SSESubscriptionManager {
       if (session) {
         session.status = 'stopped';
         session.messageStreamActive = false;
+        this.clearToolExecutionState(sessionId);
         debugLog(`🛑 [SSEManager] Session ${sessionId} stopped via global event`);
         if (!hasSessionSubscription && session.agentId) {
           void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
@@ -705,6 +925,7 @@ class SSESubscriptionManager {
       if (session) {
         session.messageStreamActive = false;
         session.status = 'stopped';
+        this.clearToolExecutionState(sessionId);
         if (!hasSessionSubscription && session.agentId) {
           void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
         }
@@ -722,6 +943,7 @@ class SSESubscriptionManager {
         } else if (!session.status) {
           session.status = 'active';
         }
+        this.clearToolExecutionState(sessionId);
       }
       if (!hasSessionSubscription) {
         sessionEventsManager.injectEvent(sessionId, normalizedEvent);
@@ -731,11 +953,12 @@ class SSESubscriptionManager {
       this.clearLocalStoppedSession(sessionId);
       if (session) {
         session.status = 'active';
-        // Mark stream as active so isActive() returns true immediately.
-        // The session is resuming (e.g., follow-up received) and the provider
-        // is about to start processing. Without this, there's a visible gap
-        // where the UI shows the session as inactive.
-        session.messageStreamActive = true;
+        // Don't force streaming on resume. We only show loading/stop once a real
+        // message/tool stream begins, otherwise approvals can flip the UI into
+        // a misleading "Loading..." state.
+        session.messageStreamActive = false;
+        this.clearToolExecutionState(sessionId);
+        session.hasPendingApproval = false;
       }
       if (!hasSessionSubscription && session?.agentId) {
         void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
@@ -748,6 +971,8 @@ class SSESubscriptionManager {
       // Tool approval needed
       if (session) {
         session.hasPendingApproval = true;
+        session.messageStreamActive = false;
+        this.clearToolExecutionState(sessionId);
         this.notifyListeners();
       }
       // Forward to sessionEventsManager so per-session handlers receive it
@@ -760,6 +985,7 @@ class SSESubscriptionManager {
       // Tool approval resolved
       if (session) {
         session.hasPendingApproval = false;
+        this.clearToolExecutionState(sessionId);
         this.notifyListeners();
       }
       // Forward to sessionEventsManager
@@ -801,6 +1027,11 @@ class SSESubscriptionManager {
 
     for (const snapshot of snapshots) {
       const sessionId = snapshot.sessionId ?? snapshot.streamId;
+      const normalizedSessionId =
+        typeof sessionId === 'string' ? sessionId.trim().toLowerCase() : '';
+      if (!normalizedSessionId || normalizedSessionId === 'hidden') {
+        continue;
+      }
 
       // Normalize 'completed' to 'ended' for backward compatibility with old persisted data
       // Cast to string to allow comparison with legacy 'completed' status that might exist in runtime data
@@ -873,6 +1104,14 @@ class SSESubscriptionManager {
         hasPendingApproval: snapshot.hasPendingApproval ?? false,
         prewarm: snapshot.prewarm ?? false,
       };
+      if (session.hasPendingApproval) {
+        session.messageStreamActive = false;
+        this.clearToolExecutionState(sessionId);
+      }
+      if (normalizedStatus === 'active' && previousSession?.messageStreamActive) {
+        session.messageStreamActive = true;
+      }
+      this.syncToolExecutionState(session, sessionId);
       this.sessions.set(sessionId, session);
 
       if (normalizedStatus === 'stopped') {
@@ -986,65 +1225,6 @@ class SSESubscriptionManager {
         session.messageStreamActive = false;
         this.notifyListeners();
       }
-    } else if (lastEvent.type === 'tool_start') {
-      const toolPayload = lastEvent as { data?: Record<string, unknown> | null };
-      const toolData = toolPayload.data ?? null;
-      const toolArgs =
-        toolData && typeof toolData === 'object'
-          ? (toolData as { arguments?: Record<string, unknown> }).arguments
-          : undefined;
-      const toolMeta =
-        toolData && typeof toolData === 'object'
-          ? (toolData as { metadata?: Record<string, unknown> }).metadata
-          : undefined;
-      const toolName =
-        toolData && typeof toolData === 'object'
-          ? ((toolData as { toolName?: string; name?: string }).toolName ??
-            (toolData as { toolName?: string; name?: string }).name ??
-            null)
-          : null;
-      const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
-      const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
-      const isHiddenFromConversation =
-        toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
-      const isWaitForMessage = toolName === 'p1_system' && toolArgs?.action === 'wait_for_message';
-      if (isUserInitiated || isHiddenFromConversation || isWaitForMessage) {
-        return;
-      }
-      let changed = false;
-      if (session.status !== 'active') {
-        session.status = 'active';
-        changed = true;
-      }
-      if (!session.messageStreamActive) {
-        session.messageStreamActive = true;
-        changed = true;
-      }
-      if (changed) {
-        this.notifyListeners(true);
-      }
-    } else if (lastEvent.type === 'tool_complete' || lastEvent.type === 'tool_error') {
-      const toolPayload = lastEvent as { data?: Record<string, unknown> | null };
-      const toolData = toolPayload.data ?? null;
-      const toolArgs =
-        toolData && typeof toolData === 'object'
-          ? (toolData as { arguments?: Record<string, unknown> }).arguments
-          : undefined;
-      const toolMeta =
-        toolData && typeof toolData === 'object'
-          ? (toolData as { metadata?: Record<string, unknown> }).metadata
-          : undefined;
-      const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
-      const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
-      const isHiddenFromConversation =
-        toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
-      if (isUserInitiated || isHiddenFromConversation) {
-        return;
-      }
-      if (session.messageStreamActive) {
-        session.messageStreamActive = false;
-        this.notifyListeners(true);
-      }
     } else if (
       lastEvent.type === 'session_paused' &&
       (lastEvent as { reason?: string }).reason === 'awaiting_user_message'
@@ -1054,16 +1234,8 @@ class SSESubscriptionManager {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'session_resumed' || lastEvent.type === 'follow_up_received') {
-      let changed = false;
-      if (!session.messageStreamActive) {
-        session.messageStreamActive = true;
-        changed = true;
-      }
       if (session.status !== 'active') {
         session.status = 'active';
-        changed = true;
-      }
-      if (changed) {
         this.notifyListeners();
       }
     } else if (lastEvent.type === 'session_finalized') {
@@ -1104,10 +1276,8 @@ class SSESubscriptionManager {
         this.notifyListeners(true);
       }
     }
-    // NOTE: tool_complete and tool_error events should NOT set messageStreamActive = false!
-    // Tool completion doesn't mean the session is done - there could be more tools to run
-    // or more output from the model. Only session_stop/session_end/message_stream_end
-    // should affect the streaming state.
+    // NOTE: Tool events are handled in the global stream path. Per-session events
+    // should not override streaming state to avoid conflicting signals.
   }
 
   /**

@@ -62,6 +62,9 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
     if (args.selector !== undefined && typeof args.selector !== 'string') {
       throw new Error('selector must be a string when provided.');
     }
+    if (args.tabId !== undefined && this.getTabId(args) === undefined) {
+      throw new Error('tabId must be a number');
+    }
   }
 
   protected async executeWithBrowser(
@@ -71,6 +74,7 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
     const filePath = args.filePath.trim();
     const selector = args.selector?.trim() || 'input[type="file"]';
     const windowId = this.getBrowserId(args, context);
+    const tabId = this.getTabId(args);
     const agentId = this.resolveAgentId(args, context);
 
     // Read and validate the file
@@ -147,12 +151,10 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
       )}) into ${selector}`
     );
 
-    const jsResult = await this.browserService.executeJavaScript(windowId, jsCode);
+    const jsResult = await this.browserService.executeJavaScript(windowId, jsCode, { tabId });
 
     if (!jsResult.success) {
-      return this.errorResult(
-        `JavaScript execution failed: ${jsResult.error || 'Unknown error'}`
-      );
+      return this.errorResult(`JavaScript execution failed: ${jsResult.error || 'Unknown error'}`);
     }
 
     // Parse the result from the injected script
@@ -199,6 +201,7 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
       _meta: {
         action: 'set_file',
         windowId,
+        tabId,
         agentId,
         filePath,
         fileName: parsedResult.fileName,

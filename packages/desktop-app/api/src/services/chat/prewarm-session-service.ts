@@ -6,11 +6,13 @@ import { container } from 'tsyringe';
 
 import * as crypto from 'crypto';
 import { AgentManagementService } from '../agent/agent-management-service';
+import { buildFrontmostAppsContext } from '../agent/frontmost-window-context-service';
 import { readSuggestedPhrases } from '../agent/agent-suggested-phrases-storage';
 import { buildWaitForMessageMacroContext } from '../agent/system-macro-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { DesktopService } from '../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../core/window/window-recording-service';
+import { ScreenVisionService } from '../vision/screen-vision-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
 import { getActiveProviderInvocations, invokeSession } from './chat-orchestrator-service';
@@ -417,8 +419,13 @@ const resolvePrewarmContext = async (): Promise<PrewarmContext | undefined> => {
     }
 
     const desktopService = container.resolve(DesktopService);
-    const windows = await desktopService.getWindows();
-    const summary = formatFrontmostWindowSummary(windows);
+    const screenVisionService = container.resolve(ScreenVisionService);
+    const summary =
+      (await buildFrontmostAppsContext({
+        desktopService,
+        screenVisionService,
+        maxApps: 5,
+      })) ?? formatFrontmostWindowSummary(await desktopService.getWindows(), { maxApps: 5 });
     if (!summary) {
       return undefined;
     }

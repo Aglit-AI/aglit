@@ -274,9 +274,9 @@ export const nl = {
       },
       anywhereAccess: {
         enable: 'Remote Access inschakelen',
-        description: 'Gebruik Aglit Assistant vanaf al je apparaten.',
+        description: 'Gebruik Lucas vanaf al je apparaten.',
         enablePrompt:
-          'Schakel Remote Access in om Aglit Assistant en al je agents te gebruiken vanaf mobiel en web.',
+          'Schakel Remote Access in om Lucas en al je agents te gebruiken vanaf mobiel en web.',
         downloadApp: 'Download onze iOS-app',
         bestExperience: 'voor de beste mobiele ervaring.',
       },

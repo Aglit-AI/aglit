@@ -191,6 +191,7 @@ export interface BrowserSecurityOptions {
   selfAutomationAppId?: string; // Target app identifier for aglit-self runtime
   initialCookies?: BrowserCookieDefinition[];
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge'; // Browser type for desktop automation (OSA)
+  tabId?: number; // Optional tab ID for extension sessions
 }
 
 export interface ElectronLogEntry {

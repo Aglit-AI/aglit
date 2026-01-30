@@ -99,24 +99,21 @@ const logResolvedOAuthUser = (userId: string, email?: string | null) => {
 
 const getChromeExtensionPathCandidates = (): string[] => {
   const installRoot = PathManager.getAppInstallationPath();
-  const prodFolder = path.join(installRoot, 'packages', 'chrome-extension-prod');
-  const prodDesktopFolder = path.join(
+  const extensionFolder = path.join(installRoot, 'packages', CHROME_EXTENSION_FOLDER_NAME);
+  const extensionDesktopFolder = path.join(
     installRoot,
     'packages',
     'desktop-app',
-    'chrome-extension-prod'
+    CHROME_EXTENSION_FOLDER_NAME
   );
   const workspaceRoot = PathManager.findWorkspaceRoot();
   const workspaceCandidates = workspaceRoot
-    ? [
-        path.join(workspaceRoot, 'packages', 'chrome-extension-prod'),
-        path.join(workspaceRoot, 'packages', CHROME_EXTENSION_FOLDER_NAME),
-      ]
+    ? [path.join(workspaceRoot, 'packages', CHROME_EXTENSION_FOLDER_NAME)]
     : [];
   return [
-    ...(process.platform === 'win32' ? [prodFolder, prodDesktopFolder] : []),
-    path.join(installRoot, 'packages', CHROME_EXTENSION_FOLDER_NAME),
-    path.join(installRoot, 'packages', 'desktop-app', CHROME_EXTENSION_FOLDER_NAME),
+    ...(process.platform === 'win32' ? [extensionFolder, extensionDesktopFolder] : []),
+    extensionFolder,
+    extensionDesktopFolder,
     path.join(installRoot, CHROME_EXTENSION_FOLDER_NAME),
     ...workspaceCandidates,
   ];

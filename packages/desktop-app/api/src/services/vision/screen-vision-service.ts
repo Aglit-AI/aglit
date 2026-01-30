@@ -18,6 +18,9 @@ import { ensureVisionRuntimeInstall } from './vision-runtime-manager';
  * - b: bbox as [x, y, width, height] array
  * - t: text content
  * - l: label (for icons/buttons)
+ * - c: confidence score for label (optional)
+ * - o: original label before analysis (optional)
+ * - v: label source/backend (optional)
  */
 export interface ScreenVisionElement {
   /** k=kind (optional - if t exists, kind is implicitly "text") */
@@ -28,6 +31,12 @@ export interface ScreenVisionElement {
   t?: string;
   /** l=label (for icons/buttons) */
   l?: string;
+  /** c=confidence score */
+  c?: number;
+  /** o=original label */
+  o?: string;
+  /** v=label source/backend */
+  v?: string;
 }
 
 /**

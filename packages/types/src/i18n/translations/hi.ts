@@ -274,9 +274,9 @@ export const hi = {
       },
       anywhereAccess: {
         enable: 'रिमोट एक्सेस सक्षम करें',
-        description: 'सभी डिवाइस से Aglit Assistant का उपयोग करें।',
+        description: 'सभी डिवाइस से Lucas का उपयोग करें।',
         enablePrompt:
-          'मोबाइल और वेब से Aglit Assistant और अपने सभी एजेंट का उपयोग करने के लिए रिमोट एक्सेस सक्षम करें।',
+          'मोबाइल और वेब से Lucas और अपने सभी एजेंट का उपयोग करने के लिए रिमोट एक्सेस सक्षम करें।',
         downloadApp: 'हमारा iOS ऐप डाउनलोड करें',
         bestExperience: 'सर्वश्रेष्ठ मोबाइल अनुभव के लिए।',
       },

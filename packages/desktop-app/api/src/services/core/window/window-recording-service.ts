@@ -115,7 +115,7 @@ export interface CaptureFrame {
   format: 'webp' | 'jpeg' | 'png';
 }
 
-const shouldExcludeFromFrontmost = (win: FrontmostWindowSource): boolean => {
+export const shouldExcludeFromFrontmost = (win: FrontmostWindowSource): boolean => {
   const appIdLower = (win.appId ?? '').toLowerCase();
   const ownerLower = (win.ownerName ?? '').toLowerCase();
 

@@ -272,9 +272,9 @@ export const ko = {
       },
       anywhereAccess: {
         enable: 'Anywhere Access 활성화',
-        description: '모바일과 웹에서 Aglit Assistant와 모든 에이전트를 사용하세요.',
+        description: '모바일과 웹에서 Lucas와 모든 에이전트를 사용하세요.',
         enablePrompt:
-          'Anywhere Access를 활성화하여 모바일과 웹에서 Aglit Assistant와 모든 에이전트를 사용하세요.',
+          'Anywhere Access를 활성화하여 모바일과 웹에서 Lucas와 모든 에이전트를 사용하세요.',
         downloadApp: 'iOS 앱 다운로드',
         bestExperience: '최고의 모바일 경험을 위해.',
       },

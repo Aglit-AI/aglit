@@ -49,6 +49,7 @@ import {
   ChatOrchestratorService,
   clearFinalizedFlag,
   emitEventToSession,
+  killProcessBySessionId,
   pauseSessionById,
   sendDesktopSessionCompletedNotification,
   setSessionPendingApproval,
@@ -1165,6 +1166,7 @@ export class SystemToolsProvider {
             console.log(
               `⚠️ [SystemTools] respond_to_user ignored for prewarm session awaiting user message: ${sessionId}`
             );
+            killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: false });
             return {
               content: [
                 {
@@ -1179,6 +1181,7 @@ export class SystemToolsProvider {
         console.log(
           `⚠️ [SystemTools] respond_to_user ignored for already finalized message in session ${sessionId}`
         );
+        killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: false });
         return {
           content: [
             {

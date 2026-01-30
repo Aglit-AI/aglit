@@ -75,8 +75,11 @@ export function WindowedChatApp() {
   const [summonedViaWakeWord, setSummonedViaWakeWord] = useState(false);
   const [wakeWords, setWakeWords] = useState<string[] | undefined>();
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
-  const sessionIdGeneratedRef = useRef(false); // Track if we've already generated a session ID
-  const [initCounter, setInitCounter] = useState(0); // Counter to force ChatDialog remount on every init
+  const sessionIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
 
   // Handle minimize (X button minimizes to dock instead of closing)
   const handleMinimize = useCallback(() => {
@@ -136,10 +139,11 @@ export function WindowedChatApp() {
         console.warn('[WindowedChat] Ignoring invalid sessionId from session update');
         return;
       }
-      // Update session ID - this triggers ChatDialog to load the existing session
+      if (newSessionId === sessionIdRef.current) {
+        return;
+      }
+      // Update session ID - ChatDialog will load the existing session without a remount
       setSessionId(newSessionId);
-      // Force remount to ensure ChatDialog reloads with new session
-      setInitCounter(prev => prev + 1);
     });
 
     // Listen for initial state
@@ -154,32 +158,15 @@ export function WindowedChatApp() {
       });
 
       // Reset all refs for fresh session (handles preloaded window reuse)
-      sessionIdGeneratedRef.current = false;
       modeInitializedRef.current = false;
       setModeInitialized(false);
       initReceivedRef.current = true;
 
-      // Always increment counter to force ChatDialog remount on every init
-      // This ensures fresh state when window is reused from preload pool
-      setInitCounter(prev => prev + 1);
-
+      const nextSessionId = state.sessionId ?? null;
       setAgentId(state.agentId);
 
-      // If we have a summon message but no session ID, generate one immediately
-      // This ensures the message can be queued and dispatched
-      let effectiveSessionId = state.sessionId;
-      if (!effectiveSessionId && state.summonMessage) {
-        sessionIdGeneratedRef.current = true;
-        effectiveSessionId = crypto.randomUUID();
-        console.log(
-          '[WindowedChat] Generated temporary session ID for summon (onInit):',
-          effectiveSessionId
-        );
-        api.updateSession(effectiveSessionId).catch(console.warn);
-      }
-
       // Always set sessionId - if null, start fresh (don't retain old session from preloaded window)
-      setSessionId(effectiveSessionId);
+      setSessionId(nextSessionId);
 
       if (state.mode) {
         setMode(state.mode);
@@ -232,24 +219,7 @@ export function WindowedChatApp() {
           return prev;
         }
 
-        // If we have a summon message but no session ID, generate one immediately
-        // Use ref to prevent race condition between onInit and getState generating different UUIDs
-        let effectiveSessionId = state.sessionId;
-        if (
-          !effectiveSessionId &&
-          state.summonMessage &&
-          state.agentId &&
-          !sessionIdGeneratedRef.current
-        ) {
-          sessionIdGeneratedRef.current = true;
-          effectiveSessionId = crypto.randomUUID();
-          console.log(
-            '[WindowedChat] Generated temporary session ID for summon (getState):',
-            effectiveSessionId
-          );
-          api.updateSession(effectiveSessionId).catch(console.warn);
-        }
-        return effectiveSessionId ?? null;
+        return state.sessionId ?? null;
       });
 
       // Don't set mode here - only use onInit for mode to avoid race condition
@@ -278,7 +248,6 @@ export function WindowedChatApp() {
             console.log('[WindowedChat] getState: summonMessage already set by onInit, skipping');
             return prev;
           }
-          sessionIdGeneratedRef.current = false;
           return state.summonMessage;
         });
       }
@@ -383,14 +352,9 @@ export function WindowedChatApp() {
     );
   }
 
-  // Render ChatDialog in windowed mode
-  // ChatDialog handles everything - voice, session, tools, avatar vs chat, etc.
-  // Use initCounter in key to force remount on every new init (handles preloaded window reuse)
-  const chatKey = `chat-${initCounter}`;
   return (
     <div className="w-full h-full">
       <ChatDialog
-        key={chatKey}
         isOpen={true}
         onClose={handleMinimize}
         agentId={agentId}

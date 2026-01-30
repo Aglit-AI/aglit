@@ -62,6 +62,12 @@ body {
   flex: 1;
 }
 
+.header-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 h1 {
   margin: 0;
   font-size: 20px;
@@ -71,10 +77,47 @@ h1 {
 }
 
 .subtitle {
-  margin: 2px 0 0 0;
-  font-size: 13px;
+  margin: 6px 0 0 0;
+  font-size: 12px;
   font-weight: 500;
   color: var(--text-tertiary);
+  line-height: 1.4;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border-secondary);
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+}
+
+.status-badge.connected {
+  color: var(--success-green);
+  border-color: rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.status-badge.disconnected {
+  color: var(--text-tertiary);
+  border-color: rgba(148, 163, 184, 0.4);
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.status-badge.error {
+  color: var(--error-red);
+  border-color: rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.status-badge.checking {
+  color: var(--text-secondary);
+  border-color: rgba(59, 130, 246, 0.4);
+  background: rgba(59, 130, 246, 0.12);
 }
 
 .status-card {
@@ -140,12 +183,151 @@ h1 {
   line-height: 1.5;
 }
 
-.info-text {
-  font-size: 13px;
-  line-height: 1.6;
+.scripts-card {
+  background: var(--bg-secondary);
+  border-radius: 12px;
+  padding: 16px;
+  border: 1px solid var(--border-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.scripts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.scripts-header h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.scripts-subtitle {
+  margin: 4px 0 0 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.scripts-refresh {
+  background: transparent;
+  border: 1px solid var(--border-secondary);
   color: var(--text-secondary);
-  background: var(--primary-blue-light);
-  padding: 14px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.scripts-refresh:hover {
+  border-color: var(--primary-blue);
+  color: var(--text-primary);
+}
+
+.scripts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.scripts-empty {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  text-align: center;
+  padding: 16px 0;
+  display: none;
+}
+
+.script-item {
+  background: var(--bg-tertiary);
   border-radius: 10px;
-  border: 1px solid rgba(59, 130, 246, 0.2);
+  border: 1px solid var(--border-secondary);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.script-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.script-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.script-meta {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.4;
+}
+
+.script-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.script-toggle,
+.script-delete {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.script-toggle {
+  background: rgba(16, 185, 129, 0.12);
+  color: var(--success-green);
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.script-toggle.off {
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-tertiary);
+  border-color: rgba(148, 163, 184, 0.3);
+}
+
+.script-delete {
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--error-red);
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+.scripts-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pager-btn {
+  background: transparent;
+  border: 1px solid var(--border-secondary);
+  color: var(--text-secondary);
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pager-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.scripts-page {
+  font-size: 12px;
+  color: var(--text-tertiary);
 }

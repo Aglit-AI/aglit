@@ -274,9 +274,9 @@ export const ja = {
       },
       anywhereAccess: {
         enable: 'どこでもアクセスを有効にする',
-        description: 'モバイルとウェブからAglit Assistantとすべてのエージェントを使用できます。',
+        description: 'モバイルとウェブからLucasとすべてのエージェントを使用できます。',
         enablePrompt:
-          'どこでもアクセスを有効にして、モバイルとウェブからAglit Assistantとすべてのエージェントを使用できます。',
+          'どこでもアクセスを有効にして、モバイルとウェブからLucasとすべてのエージェントを使用できます。',
         downloadApp: 'iOSアプリをダウンロード',
         bestExperience: '最高のモバイル体験を。',
       },

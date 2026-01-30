@@ -25,7 +25,7 @@ echo ""
 # Check if extension folder exists
 if [ ! -d "$EXTENSION_PATH" ]; then
   echo -e "${RED}❌ Extension not found at: $EXTENSION_PATH${NC}"
-  echo "Please run: cp -r packages/chrome-extension-prod ~/Downloads/aglit-ai-chrome-extension"
+  echo "Please run: cp -r packages/chrome-extension ~/Downloads/aglit-ai-chrome-extension"
   exit 1
 fi
 

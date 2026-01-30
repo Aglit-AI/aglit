@@ -278,9 +278,9 @@ export const de = {
       },
       anywhereAccess: {
         enable: 'Fernzugriff aktivieren',
-        description: 'Nutzen Sie Aglit Assistant und alle Ihre Agenten von Mobilgerät und Web.',
+        description: 'Nutzen Sie Lucas und alle Ihre Agenten von Mobilgerät und Web.',
         enablePrompt:
-          'Aktivieren Sie den Fernzugriff, um Aglit Assistant und alle Ihre Agenten von Mobilgerät und Web zu nutzen.',
+          'Aktivieren Sie den Fernzugriff, um Lucas und alle Ihre Agenten von Mobilgerät und Web zu nutzen.',
         downloadApp: 'Laden Sie unsere iOS-App herunter',
         bestExperience: 'für das beste mobile Erlebnis.',
       },

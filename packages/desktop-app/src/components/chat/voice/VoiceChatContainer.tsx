@@ -33,6 +33,7 @@ import { VoiceChatApprovalPanel } from './VoiceChatApprovalPanel';
 import { VoiceChatDialogPanel } from './VoiceChatDialogPanel';
 import { VoiceChatFollowUpPanel } from './VoiceChatFollowUpPanel';
 import { type AvatarAnimation, useAvatarController } from './useAvatarController';
+import { getAgentFillerPhrase } from './useSpeechQueue';
 
 // Debug logging for voice mode state transitions
 // Enable with: AGLIT_VOICE_DEBUG=1 pnpm run dev
@@ -411,6 +412,21 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [conversation?.messages, conversation?.sessionContext?.lastDialogContent]);
   const initialDialogContent = restoredDialogContent ?? null;
   const conversationHydrated = Boolean(conversation);
+
+  // Debug: log when conversation hydrates
+  useEffect(() => {
+    console.log('[VoiceChat] Conversation state:', {
+      sessionId: resolvedSessionId,
+      hydrated: conversationHydrated,
+      lastDialogContent: conversation?.sessionContext?.lastDialogContent?.slice(0, 50) ?? null,
+      messageCount: conversation?.messages?.length ?? 0,
+    });
+  }, [
+    resolvedSessionId,
+    conversationHydrated,
+    conversation?.sessionContext?.lastDialogContent,
+    conversation?.messages?.length,
+  ]);
 
   const playedSpeakAudioRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -997,9 +1013,19 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     conversation?.sessionContext?.lastDialogContent ?? fallbackDialog?.text ?? '';
   const resolvedDialogKind =
     conversation?.sessionContext?.lastDialogKind ?? fallbackDialog?.kind ?? null;
-  const isItalicDialogText = resolvedDialogKind !== 'spoken';
   const displayDialogText = stripAllTTSFormatting(resolvedDialogText, userInfoForSubstitution);
-  const effectiveDialogText = displayDialogText || '';
+  const shouldShowFillerText =
+    effectiveIsLoading &&
+    !displayDialogText &&
+    conversation?.sessionContext?.hiddenUntilUserMessage !== true;
+  const fillerText = shouldShowFillerText
+    ? stripAllTTSFormatting(
+        getAgentFillerPhrase(fillerPhrases) ?? 'Give me a second...',
+        userInfoForSubstitution
+      )
+    : '';
+  const isItalicDialogText = resolvedDialogKind !== 'spoken' || Boolean(fillerText);
+  const effectiveDialogText = displayDialogText || fillerText || '';
 
   useEffect(() => {
     if (!VOICE_DEBUG) {

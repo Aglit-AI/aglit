@@ -11,6 +11,7 @@ Dependencies (install once):
 """
 
 import argparse
+import importlib
 import json
 import math
 import os
@@ -48,6 +49,16 @@ try:
 except Exception:  # pragma: no cover
     cv2 = None  # type: ignore
 
+try:
+    import numpy as np
+except Exception:  # pragma: no cover
+    np = None  # type: ignore
+
+try:
+    import onnxruntime as ort
+except Exception:  # pragma: no cover
+    ort = None  # type: ignore
+
 
 def get_best_device() -> str:
     """Detect the best available device for inference (MPS > CUDA > CPU)."""
@@ -68,6 +79,8 @@ def get_best_device() -> str:
 
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent / 'models' / 'yolov8n.pt'
+DEFAULT_IMAGE_MODEL_PATH = Path(__file__).resolve().parent / 'models' / 'mobilenetv2-7.onnx'
+DEFAULT_IMAGE_LABELS_PATH = Path(__file__).resolve().parent / 'models' / 'imagenet-simple-labels.json'
 MAC_VISION_SCRIPT = Path(__file__).resolve().parent / 'macos_ocr.swift'
 MAC_VISION_BINARY = Path(os.path.join(os.path.expanduser('~'), '.aglit-ai', 'vision', 'bin', 'macos-ocr'))
 
@@ -82,6 +95,16 @@ class Detection:
     label: str
     bbox: Tuple[float, float, float, float]
     confidence: float
+    analysis_label: Optional[str] = None
+    analysis_confidence: Optional[float] = None
+    analysis_backend: Optional[str] = None
+
+
+@dataclass
+class ImageAnalysisResult:
+    label: str
+    confidence: Optional[float]
+    backend: str
 
 
 def clamp(value: float, min_value: float, max_value: float) -> float:
@@ -111,6 +134,265 @@ def classify_label(label: str) -> str:
     if any(keyword in lowered for keyword in ("field", "input", "textbox")):
         return "input"
     return "object"
+
+
+def parse_bool(value: Optional[str], default: bool = True) -> bool:
+    if value is None:
+        return default
+    lowered = value.strip().lower()
+    if lowered in ("0", "false", "no", "off"):
+        return False
+    if lowered in ("1", "true", "yes", "on"):
+        return True
+    return default
+
+
+def parse_int(value: Optional[str], default: int) -> int:
+    try:
+        return int(value) if value is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
+def parse_float(value: Optional[str], default: float) -> float:
+    try:
+        return float(value) if value is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
+IMAGE_ANALYSIS_ENABLED = parse_bool(os.environ.get("AGLIT_VISION_IMAGE_ANALYSIS"), True)
+IMAGE_ANALYSIS_BACKEND = (os.environ.get("AGLIT_VISION_IMAGE_BACKEND") or "auto").lower()
+IMAGE_ANALYSIS_MIN_AREA = max(
+    1.0, parse_float(os.environ.get("AGLIT_VISION_IMAGE_MIN_AREA"), 32.0 * 32.0)
+)
+IMAGE_ANALYSIS_MAX_ITEMS = max(1, parse_int(os.environ.get("AGLIT_VISION_IMAGE_MAX_ITEMS"), 6))
+IMAGE_ANALYSIS_MIN_CONFIDENCE = parse_float(
+    os.environ.get("AGLIT_VISION_IMAGE_MIN_CONFIDENCE"), 0.2
+)
+
+
+def load_labels(labels_path: Optional[str]) -> List[str]:
+    if not labels_path:
+        return []
+    path = Path(labels_path)
+    if not path.exists():
+        return []
+    try:
+        if path.suffix.lower() == ".json":
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(payload, list):
+                return [str(item) for item in payload]
+            if isinstance(payload, dict):
+                labels = payload.get("labels")
+                if isinstance(labels, list):
+                    return [str(item) for item in labels]
+                return [str(item) for _, item in sorted(payload.items())]
+        return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except Exception:  # pragma: no cover
+        return []
+
+
+def softmax(values: "np.ndarray") -> "np.ndarray":
+    max_val = np.max(values)
+    exp_vals = np.exp(values - max_val)
+    return exp_vals / np.sum(exp_vals)
+
+
+def preprocess_image(image: Image.Image, size: int = 224) -> Optional["np.ndarray"]:
+    if np is None:
+        return None
+    resized = image.convert("RGB").resize((size, size), Image.BICUBIC)
+    array = np.asarray(resized).astype("float32") / 255.0
+    mean = np.array([0.485, 0.456, 0.406], dtype="float32")
+    std = np.array([0.229, 0.224, 0.225], dtype="float32")
+    array = (array - mean) / std
+    array = np.transpose(array, (2, 0, 1))
+    return array[None, :, :, :]
+
+
+class ImageAnalyzer:
+    def __init__(self, backend_pref: str = "auto") -> None:
+        self.backend_pref = backend_pref
+        self.backend: Optional[str] = None
+        self.labels: List[str] = []
+        self.onnx_session = None
+        self.onnx_input = None
+        self.onnx_output = None
+        self.mlx_model = None
+        self.mlx_processor = None
+        self.mlx_generate = None
+        self._mlx_model_id = None
+
+    def _init_onnx(self) -> bool:
+        if ort is None or np is None:
+            return False
+        model_path = os.environ.get("AGLIT_VISION_IMAGE_MODEL") or str(DEFAULT_IMAGE_MODEL_PATH)
+        if not Path(model_path).exists():
+            return False
+        labels_path = os.environ.get("AGLIT_VISION_IMAGE_LABELS") or str(DEFAULT_IMAGE_LABELS_PATH)
+        self.labels = load_labels(labels_path)
+        providers = None
+        try:
+            available = ort.get_available_providers()
+            if "CUDAExecutionProvider" in available:
+                providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+            elif "DmlExecutionProvider" in available:
+                providers = ["DmlExecutionProvider", "CPUExecutionProvider"]
+            elif "CoreMLExecutionProvider" in available:
+                providers = ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+        except Exception:
+            providers = None
+        try:
+            if providers:
+                self.onnx_session = ort.InferenceSession(model_path, providers=providers)
+            else:
+                self.onnx_session = ort.InferenceSession(model_path)
+        except Exception:  # pragma: no cover
+            return False
+        try:
+            self.onnx_input = self.onnx_session.get_inputs()[0].name
+            self.onnx_output = self.onnx_session.get_outputs()[0].name
+        except Exception:  # pragma: no cover
+            return False
+        return True
+
+    def _init_mlx(self) -> bool:
+        if sys.platform != "darwin":
+            return False
+        model_id = os.environ.get("AGLIT_VISION_IMAGE_MLX_MODEL")
+        if not model_id:
+            return False
+        try:
+            mlx_vlm = importlib.import_module("mlx_vlm")
+        except Exception:
+            return False
+        load_fn = getattr(mlx_vlm, "load", None)
+        generate_fn = getattr(mlx_vlm, "generate", None)
+        if load_fn and generate_fn:
+            try:
+                model, processor = load_fn(model_id)
+            except Exception:
+                return False
+            self.mlx_model = model
+            self.mlx_processor = processor
+            self.mlx_generate = generate_fn
+            self._mlx_model_id = model_id
+            return True
+        utils = getattr(mlx_vlm, "utils", None)
+        if utils:
+            load_fn = getattr(utils, "load", None)
+            generate_fn = getattr(utils, "generate", None)
+            if load_fn and generate_fn:
+                try:
+                    model, processor = load_fn(model_id)
+                except Exception:
+                    return False
+                self.mlx_model = model
+                self.mlx_processor = processor
+                self.mlx_generate = generate_fn
+                self._mlx_model_id = model_id
+                return True
+        return False
+
+    def _ensure_backend(self) -> Optional[str]:
+        if self.backend is not None:
+            return self.backend
+        if not IMAGE_ANALYSIS_ENABLED:
+            return None
+        if self.backend_pref in ("auto", "mlx") and sys.platform == "darwin":
+            if self._init_mlx():
+                self.backend = "mlx"
+                return self.backend
+            if self.backend_pref == "mlx":
+                return None
+        if self.backend_pref in ("auto", "onnx"):
+            if self._init_onnx():
+                self.backend = "onnx"
+                return self.backend
+        return None
+
+    def _analyze_onnx(self, image: Image.Image) -> Optional[ImageAnalysisResult]:
+        if not self.onnx_session or not self.onnx_input or not self.onnx_output:
+            return None
+        tensor = preprocess_image(image)
+        if tensor is None:
+            return None
+        outputs = self.onnx_session.run([self.onnx_output], {self.onnx_input: tensor})
+        if not outputs:
+            return None
+        scores = softmax(outputs[0][0])
+        idx = int(np.argmax(scores))
+        label = self.labels[idx] if idx < len(self.labels) else f"class-{idx}"
+        confidence = float(scores[idx])
+        return ImageAnalysisResult(label=label, confidence=confidence, backend="onnx")
+
+    def _analyze_mlx(self, image: Image.Image) -> Optional[ImageAnalysisResult]:
+        if not self.mlx_generate or not self.mlx_model:
+            return None
+        prompt = "Describe the image in 1-3 words."
+        result = None
+        errors: List[BaseException] = []
+        for call in (
+            lambda: self.mlx_generate(self.mlx_model, self.mlx_processor, image, prompt),
+            lambda: self.mlx_generate(self.mlx_model, image, prompt=prompt),
+            lambda: self.mlx_generate(self.mlx_model, image, prompt),
+        ):
+            try:
+                result = call()
+                break
+            except Exception as exc:  # pragma: no cover
+                errors.append(exc)
+                result = None
+        if result is None:
+            return None
+        if isinstance(result, dict):
+            text = result.get("text") or result.get("caption") or ""
+        else:
+            text = str(result)
+        label = text.strip().splitlines()[0].strip()
+        if not label:
+            return None
+        return ImageAnalysisResult(label=label, confidence=None, backend="mlx")
+
+    def analyze(self, image: Image.Image) -> Optional[ImageAnalysisResult]:
+        backend = self._ensure_backend()
+        if backend == "onnx":
+            return self._analyze_onnx(image)
+        if backend == "mlx":
+            return self._analyze_mlx(image)
+        return None
+
+
+def apply_image_analysis(
+    image: Image.Image, detections: List[Detection], analyzer: Optional[ImageAnalyzer]
+) -> None:
+    if analyzer is None or not detections:
+        return
+    candidates: List[Tuple[float, Detection]] = []
+    width, height = image.size
+    for det in detections:
+        x1, y1, x2, y2 = det.bbox
+        x1 = clamp(x1, 0.0, float(width))
+        y1 = clamp(y1, 0.0, float(height))
+        x2 = clamp(x2, 0.0, float(width))
+        y2 = clamp(y2, 0.0, float(height))
+        area = max(0.0, (x2 - x1)) * max(0.0, (y2 - y1))
+        if area < IMAGE_ANALYSIS_MIN_AREA:
+            continue
+        candidates.append((area, det))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    for _, det in candidates[:IMAGE_ANALYSIS_MAX_ITEMS]:
+        x1, y1, x2, y2 = det.bbox
+        crop = image.crop((int(x1), int(y1), int(x2), int(y2)))
+        result = analyzer.analyze(crop)
+        if result is None:
+            continue
+        if result.confidence is not None and result.confidence < IMAGE_ANALYSIS_MIN_CONFIDENCE:
+            continue
+        det.analysis_label = result.label
+        det.analysis_confidence = result.confidence
+        det.analysis_backend = result.backend
 
 
 def load_detector(model_path: str) -> Optional[Any]:
@@ -418,16 +700,24 @@ def build_payload(
     detector_entries: List[Detection],
     ocr_entries: List[Dict[str, Any]],
     fallback: bool = False,
+    image_size: Optional[Tuple[int, int]] = None,
 ) -> Dict[str, Any]:
-    with Image.open(image_path) as img:
-        width, height = img.size
+    if image_size:
+        width, height = image_size
+    else:
+        with Image.open(image_path) as img:
+            width, height = img.size
 
     elements: List[Dict[str, Any]] = []
 
     # Compact key names: b=bbox[x,y,w,h], t=text, k=kind, l=label
     for det in detector_entries:
+        label = det.analysis_label or det.label
+        kind = classify_label(det.label)
+        if det.analysis_label and kind == "object":
+            kind = "image"
         element: Dict[str, Any] = {
-            "k": classify_label(det.label),  # kind
+            "k": kind,  # kind
             "b": [  # bbox [x, y, width, height]
                 int(round(det.bbox[0])),
                 int(round(det.bbox[1])),
@@ -435,8 +725,14 @@ def build_payload(
                 int(round(det.bbox[3] - det.bbox[1])),
             ],
         }
-        if det.label:
-            element["l"] = det.label  # label
+        if label:
+            element["l"] = label  # label
+        if det.analysis_label and det.analysis_label != det.label:
+            element["o"] = det.label  # original label
+        if det.analysis_confidence is not None:
+            element["c"] = round(det.analysis_confidence, 3)
+        if det.analysis_backend:
+            element["v"] = det.analysis_backend
         elements.append(element)
 
     for ocr_entry in ocr_entries:
@@ -490,7 +786,12 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    def process_request(req: Dict[str, Any], detector: Any, ocr_reader: Any) -> Dict[str, Any]:
+    def process_request(
+        req: Dict[str, Any],
+        detector: Any,
+        ocr_reader: Any,
+        image_analyzer: Optional[ImageAnalyzer],
+    ) -> Dict[str, Any]:
         image = req.get("image")
         output = req.get("output")
         metadata = req.get("metadata") or {}
@@ -510,12 +811,19 @@ def main() -> None:
 
         detections = run_detector(detector_ref, str(image_path), confidence) if detector_ref else []
         ocr_entries = run_ocr(ocr_reader_ref, str(image_path), ocr_lang)
+        image_size = None
+        if image_analyzer and detections:
+            with Image.open(image_path) as img:
+                rgb = img.convert("RGB")
+                image_size = rgb.size
+                apply_image_analysis(rgb, detections, image_analyzer)
         payload = build_payload(
             image_path,
             metadata,
             detections,
             ocr_entries,
             fallback=detector is None and ocr_reader is None,
+            image_size=image_size,
         )
 
         index_path = output_dir / "index.json"
@@ -530,6 +838,7 @@ def main() -> None:
     model_path = args.model or os.environ.get("AGLIT_VISION_MODEL", str(DEFAULT_MODEL_PATH))
     detector = load_detector(model_path)
     ocr_reader = load_ocr(args.ocr_lang)
+    image_analyzer = ImageAnalyzer(IMAGE_ANALYSIS_BACKEND) if IMAGE_ANALYSIS_ENABLED else None
 
     if args.server:
         # Signal that the server is ready and models are loaded
@@ -541,7 +850,7 @@ def main() -> None:
             req: Dict[str, Any] = {}
             try:
                 req = json.loads(line)
-                result = process_request(req, detector, ocr_reader)
+                result = process_request(req, detector, ocr_reader, image_analyzer)
                 print(json.dumps({"id": req.get("id"), **result}), flush=True)
             except Exception as exc:  # pragma: no cover
                 print(json.dumps({"id": req.get("id") if isinstance(req, dict) else None, "status": "error", "error": str(exc)}), flush=True)
@@ -561,6 +870,7 @@ def main() -> None:
             },
             detector,
             ocr_reader,
+            image_analyzer,
         )
         print(f"✅ Vision index written to {result['indexPath']}")
 

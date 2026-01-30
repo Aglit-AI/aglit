@@ -5,6 +5,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import { BrowserCheckDownloadProgressTool } from './browser-check-download-progress-tool';
 import { BrowserDownloadTool } from './browser-download-tool';
+import { AddScriptTool } from './add-script';
 import { CloseTabTool } from './close-tab';
 import { ExecuteJavaScriptTool } from './execute-javascript';
 import { ListBrowsersTool } from './list-browsers';
@@ -23,6 +24,7 @@ type BrowserSessionOperation =
   | 'navigate_with_debugger'
   | 'navigate_with_network_logs'
   | 'execute_javascript'
+  | 'add_script'
   | 'list_tabs'
   | 'open_tab'
   | 'close_tab'
@@ -43,6 +45,7 @@ export class BrowserSessionTool extends BaseTool {
   private readonly navigateWithDebuggerTool: NavigateWithDebuggerTool;
   private readonly navigateWithNetworkLogsTool: NavigateWithNetworkLogsTool;
   private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
+  private readonly addScriptTool: AddScriptTool;
   private readonly listTabsTool: ListTabsTool;
   private readonly openTabTool: OpenTabTool;
   private readonly closeTabTool: CloseTabTool;
@@ -59,6 +62,7 @@ export class BrowserSessionTool extends BaseTool {
     this.navigateWithDebuggerTool = container.resolve(NavigateWithDebuggerTool);
     this.navigateWithNetworkLogsTool = container.resolve(NavigateWithNetworkLogsTool);
     this.executeJavaScriptTool = container.resolve(ExecuteJavaScriptTool);
+    this.addScriptTool = container.resolve(AddScriptTool);
     this.listTabsTool = container.resolve(ListTabsTool);
     this.openTabTool = container.resolve(OpenTabTool);
     this.closeTabTool = container.resolve(CloseTabTool);
@@ -112,6 +116,8 @@ export class BrowserSessionTool extends BaseTool {
         return await this.runTool(this.navigateWithNetworkLogsTool, args, context);
       case 'execute_javascript':
         return await this.runTool(this.executeJavaScriptTool, args, context);
+      case 'add_script':
+        return await this.runTool(this.addScriptTool, args, context);
       case 'list_tabs':
         return await this.runTool(this.listTabsTool, args, context);
       case 'open_tab':

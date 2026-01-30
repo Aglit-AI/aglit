@@ -13,11 +13,13 @@ import {
   stopRecordingForSessionFromRegistry,
 } from '../../../../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
+import { getFrontmostAppsContext } from '../../../../agent/frontmost-window-context-service';
 import { buildWaitForMessageMacroContext } from '../../../../agent/system-macro-service';
 import { updateSessionPrewarmState } from '../../../../chat/chat-history-service';
 import { readSuggestedPhrases } from '../../../../agent/agent-suggested-phrases-storage';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
+import { ScreenVisionService } from '../../../../vision/screen-vision-service';
 import {
   PausedToolService,
   type PendingApprovalEntry,
@@ -343,8 +345,21 @@ export class WaitForMessageTool extends BaseTool {
     }
 
     try {
+      try {
+        const screenVisionService = container.resolve(ScreenVisionService);
+        const summary = await getFrontmostAppsContext({
+          desktopService,
+          screenVisionService,
+          maxApps: 5,
+        });
+        if (summary) {
+          return summary;
+        }
+      } catch {
+        // Vision context is optional; fall back to window summaries.
+      }
       const windows = await desktopService.getWindows();
-      return formatFrontmostWindowSummary(windows);
+      return formatFrontmostWindowSummary(windows, { maxApps: 5 });
     } catch {
       return null;
     }

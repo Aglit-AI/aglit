@@ -1,6 +1,6 @@
-# Aglit AI Chrome Extension (MVP)
+# Aglit AI Chrome Extension
 
-This is a minimal MV3 extension scaffold for Chrome automation and telemetry.
+This is the single MV3 extension used by both the dev and production desktop apps.
 It provides:
 - A popup with debugger attach/detach
 - JavaScript execution via `chrome.scripting` or DevTools `Runtime.evaluate`
@@ -13,8 +13,12 @@ It provides:
 3. Click **Load unpacked**.
 4. Select this folder: `packages/chrome-extension`.
 
+## Packaging (Chrome Web Store)
+
+- Zip this folder and upload to the Chrome Web Store.
+- The manifest version is the extension version.
+
 ## Notes
 
 - `chrome.debugger` requires explicit user approval the first time it attaches.
 - Network logs are in-memory only (last 500 events).
-- This extension is not yet wired to the desktop app backend.

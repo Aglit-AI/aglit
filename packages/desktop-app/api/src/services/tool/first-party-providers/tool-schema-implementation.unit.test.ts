@@ -107,6 +107,7 @@ describe('First-party tool schema coverage', () => {
       'p1_browser_close_tab',
       'p1_browser_download_file',
       'p1_browser_execute_javascript',
+      'p1_browser_add_script',
       'p1_browser_list_browsers',
       'p1_browser_list_tabs',
       'p1_browser_navigate',

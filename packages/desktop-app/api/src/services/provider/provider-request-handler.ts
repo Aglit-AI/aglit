@@ -31,6 +31,7 @@ import {
   type VoicePersonality,
   resolveOsLabel,
 } from '../agent/agent-system-prompt-service';
+import { getFrontmostAppsContext } from '../agent/frontmost-window-context-service';
 import type { PausedToolService } from '../agent/paused-tool-service';
 import type { ApiKeyService } from '../auth/api-key-service';
 import { ConversationSearchService } from '../chat/conversation-search-service';
@@ -70,6 +71,7 @@ import type { TerminalProfileService } from '../profile/terminal-profile-service
 import { SystemSettingsService } from '../system-settings-service';
 import type { ProviderTool } from '../tool/tool-provider-types';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
+import { ScreenVisionService } from '../vision/screen-vision-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -336,8 +338,21 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
 
     try {
+      try {
+        const screenVisionService = container.resolve(ScreenVisionService);
+        const summary = await getFrontmostAppsContext({
+          desktopService,
+          screenVisionService,
+          maxApps: 5,
+        });
+        if (summary) {
+          return summary;
+        }
+      } catch {
+        // Vision context is optional; fall back to window summaries.
+      }
       const windows = await desktopService.getWindows();
-      return formatFrontmostWindowSummary(windows);
+      return formatFrontmostWindowSummary(windows, { maxApps: 5 });
     } catch (error) {
       console.warn('⚠️ [ProviderRequestHandler] Failed to resolve frontmost app:', error);
       return null;

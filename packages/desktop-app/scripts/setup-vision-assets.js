@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
@@ -48,6 +48,16 @@ const defaultModelName = 'yolov8n.pt';
 const defaultModelUrl =
   process.env.AGLIT_VISION_MODEL_URL ||
   'https://github.com/ultralytics/assets/releases/download/v0.0.0/yolov8n.pt';
+const defaultImageModelName = 'mobilenetv2-7.onnx';
+const defaultImageLabelsName = 'imagenet-simple-labels.json';
+const defaultImageModelUrl =
+  process.env.AGLIT_VISION_IMAGE_MODEL_URL ||
+  'https://github.com/onnx/models/raw/main/validated/vision/classification/mobilenet/model/mobilenetv2-7.onnx';
+const defaultImageLabelsUrl =
+  process.env.AGLIT_VISION_IMAGE_LABELS_URL ||
+  'https://raw.githubusercontent.com/anishathalye/imagenet-simple-labels/master/imagenet-simple-labels.json';
+const defaultImageModelPath = path.join(modelsDir, defaultImageModelName);
+const defaultImageLabelsPath = path.join(modelsDir, defaultImageLabelsName);
 const venvDir = path.join(getAppDirectory(), 'python-venvs', process.platform, 'vision');
 const MAX_REDIRECTS = 5;
 
@@ -57,6 +67,39 @@ function log(msg, prefix = '[setup-vision-assets]') {
 
 function warn(msg, prefix = '[setup-vision-assets]') {
   console.warn(`${prefix} ${msg}`);
+}
+
+function resolvePythonExec(prefix) {
+  if (process.env.AGLIT_VISION_PYTHON && process.env.AGLIT_VISION_PYTHON.trim().length > 0) {
+    return process.env.AGLIT_VISION_PYTHON.trim();
+  }
+
+  const candidates = [];
+  if (process.platform === 'darwin') {
+    candidates.push('/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11');
+    candidates.push('/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12');
+    candidates.push('/opt/homebrew/bin/python3.11');
+    candidates.push('/opt/homebrew/bin/python3.12');
+    candidates.push('/usr/local/bin/python3.11');
+    candidates.push('/usr/local/bin/python3.12');
+  }
+
+  if (process.platform === 'win32') {
+    candidates.push('python', 'py');
+  } else {
+    candidates.push('python3.11', 'python3.12', 'python3', 'python');
+  }
+
+  for (const cmd of candidates) {
+    const result = spawnSync(cmd, ['--version'], { encoding: 'utf8' });
+    if (result.status === 0) {
+      return cmd;
+    }
+  }
+
+  const fallback = process.platform === 'win32' ? 'python' : 'python3';
+  warn(`Preferred Python not found; falling back to ${fallback}`, prefix);
+  return fallback;
 }
 
 function spawnAsync(command, args, options = {}, prefix) {
@@ -78,9 +121,8 @@ async function ensureVenv(prefix) {
     return ensurePip(prefix);
   }
 
-  const pythonExec =
-    process.env.AGLIT_VISION_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-  log(`Creating virtual environment at ${venvDir}`, prefix);
+  const pythonExec = resolvePythonExec(prefix);
+  log(`Creating virtual environment at ${venvDir} (python=${pythonExec})`, prefix);
   fs.mkdirSync(path.dirname(venvDir), { recursive: true });
 
   const created = await spawnAsync(pythonExec, ['-m', 'venv', venvDir], {}, prefix);
@@ -201,6 +243,15 @@ function isUsableModel(modelPath) {
   }
 }
 
+function isUsableAsset(assetPath, minBytes = 128) {
+  try {
+    const stats = fs.statSync(assetPath);
+    return stats.isFile() && stats.size > minBytes;
+  } catch {
+    return false;
+  }
+}
+
 function downloadFileWithRedirect(url, destination, prefix, depth = 0) {
   return new Promise(resolve => {
     const request = https.get(url, response => {
@@ -270,6 +321,40 @@ async function downloadModelIfNeeded(prefix) {
   return true;
 }
 
+async function downloadImageAssetsIfNeeded(prefix) {
+  const modelPath = process.env.AGLIT_VISION_IMAGE_MODEL || defaultImageModelPath;
+  const labelsPath = process.env.AGLIT_VISION_IMAGE_LABELS || defaultImageLabelsPath;
+  let ok = true;
+
+  if (!isUsableModel(modelPath)) {
+    const targetDir = modelPath === defaultImageModelPath ? modelsDir : path.dirname(modelPath);
+    fs.mkdirSync(targetDir, { recursive: true });
+    log(`Downloading image classifier model from ${defaultImageModelUrl}`, prefix);
+    const downloaded = await downloadFileWithRedirect(defaultImageModelUrl, modelPath, prefix);
+    if (!downloaded || !isUsableModel(modelPath)) {
+      warn('Image classifier model download failed; image analysis may be unavailable.', prefix);
+      ok = false;
+    } else {
+      log(`Image model stored at ${modelPath}`, prefix);
+    }
+  }
+
+  if (!isUsableAsset(labelsPath)) {
+    const targetDir = labelsPath === defaultImageLabelsPath ? modelsDir : path.dirname(labelsPath);
+    fs.mkdirSync(targetDir, { recursive: true });
+    log(`Downloading ImageNet labels from ${defaultImageLabelsUrl}`, prefix);
+    const downloaded = await downloadFileWithRedirect(defaultImageLabelsUrl, labelsPath, prefix);
+    if (!downloaded || !isUsableAsset(labelsPath)) {
+      warn('Image labels download failed; image analysis labels may be unavailable.', prefix);
+      ok = false;
+    } else {
+      log(`Image labels stored at ${labelsPath}`, prefix);
+    }
+  }
+
+  return ok;
+}
+
 async function ensureVisionRuntime(options = {}) {
   const prefix = options.logPrefix || '[setup-vision-assets]';
   log(`Using vision resources at ${visionDir}`, prefix);
@@ -279,7 +364,8 @@ async function ensureVisionRuntime(options = {}) {
       return false;
     }
     const modelResult = await downloadModelIfNeeded(prefix);
-    return modelResult !== false;
+    const imageAssetsResult = await downloadImageAssetsIfNeeded(prefix);
+    return modelResult !== false && imageAssetsResult !== false;
   } catch (error) {
     warn(
       `Vision setup encountered an error: ${error instanceof Error ? error.message : error}`,

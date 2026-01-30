@@ -796,14 +796,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return trimmed;
   }, []);
 
-  const sessionIdForStreams = useMemo(
-    () =>
-      normalizeChatSessionId(currentSession?.id) ??
-      normalizeChatSessionId(sessionId) ??
-      normalizeChatSessionId(initialSession?.id) ??
-      null,
-    [currentSession?.id, initialSession?.id, normalizeChatSessionId, sessionId]
-  );
+  const sessionIdForStreams = useMemo(() => {
+    const normalizedSessionId = normalizeChatSessionId(sessionId);
+    if (normalizedSessionId) {
+      return normalizedSessionId;
+    }
+    const normalizedInitial = normalizeChatSessionId(initialSession?.id);
+    // In voice mode, avoid showing a stale text-session while we create/adopt a voice session.
+    if (isVoiceMode) {
+      return normalizedInitial ?? null;
+    }
+    return normalizeChatSessionId(currentSession?.id) ?? normalizedInitial ?? null;
+  }, [currentSession?.id, initialSession?.id, isVoiceMode, normalizeChatSessionId, sessionId]);
 
   // Select conversations map from store, then extract specific conversation in useMemo
   // This pattern ensures stable Zustand subscription while still being reactive to changes
@@ -814,7 +818,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   useEffect(() => {
-    if (!isVoiceMode || sessionIdForStreams) {
+    if (!isVoiceMode || sessionIdForStreams || ENABLE_VOICE_SERVER_LOOP) {
       return;
     }
     let cancelled = false;
@@ -1320,12 +1324,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (event.spokenResponse) {
           queueVoiceDialogUpdate(activeVoiceSessionId, event.spokenResponse, 'spoken', Date.now());
         }
-        // Clear pending approval UI immediately so chips disappear in voice mode
-        setPendingToolApproval(null);
         const approvalSessionId = sessionIdForStreams ?? null;
         if (approvalSessionId) {
-          setPendingApproval(approvalSessionId, null);
           setApprovalLoading(approvalSessionId, false, false);
+        }
+        if (event.success === false) {
+          showError(event.errorMessage || 'Unable to approve tool. Please try again.');
+          return;
+        }
+        // Clear pending approval UI immediately so chips disappear in voice mode
+        setPendingToolApproval(null);
+        if (approvalSessionId) {
+          setPendingApproval(approvalSessionId, null);
         }
         // Refresh pending approvals since they may have changed
         // The approval service will emit events that update the UI
@@ -1353,6 +1363,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           if (activeSessionId) {
             updateLocalSessionContext(activeSessionId, {
               awaitingUserMessage: true,
+            });
+            markSessionActive(activeSessionId, {
+              agentId,
+              agentName: agent?.name ?? agentId,
+              lastActivity: Date.now(),
+              isStreaming: false,
+              prewarm: true,
+              hasPendingApproval: false,
             });
           }
           // Disable wake word listening - user can speak immediately
@@ -1428,15 +1446,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         const trimmed = createdSessionId.trim();
         if (trimmed) {
-          console.log('[ChatDialog] Voice session_created received:', trimmed);
-          syncSessionId(trimmed);
+          const normalizedCurrentId = normalizeChatSessionId(sessionIdForStreams);
+          const isNewSession = !normalizedCurrentId || normalizedCurrentId !== trimmed;
+          console.log('[ChatDialog] Voice session_created received:', {
+            sessionId: trimmed,
+            isNewSession,
+            normalizedCurrentId,
+          });
+          if (isNewSession) {
+            syncSessionId(trimmed);
+            useSessionConversationStore.getState().clearConversation(trimmed);
+          }
+          const isPrewarmed = (event as { prewarmed?: boolean }).prewarmed === true;
           // Mark session active immediately so UI shows Stop button during voice summons
           const eventAgentId = (event as { agentId?: string }).agentId ?? agentId;
           markSessionActive(trimmed, {
             agentId: eventAgentId,
             agentName: agent?.name ?? eventAgentId,
             lastActivity: Date.now(),
-            isStreaming: true,
+            isStreaming: false,
+            prewarm: isPrewarmed,
           });
         }
       }
@@ -3334,7 +3363,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     } catch (error) {
       console.error('❌ Failed to start live chat:', error);
       showError(`Failed to start live chat: ${error}`);
-      setIsVoiceMode(false);
+      if (mode !== 'voice') {
+        setIsVoiceMode(false);
+      }
     } finally {
       voiceModeTransitioningRef.current = false;
     }
@@ -3342,6 +3373,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId,
     recordingState,
     ensureSessionForVoice,
+    mode,
     setPreferredUIMode,
     setIsVoiceMode,
     setVoiceTranscription,
@@ -3368,18 +3400,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         clearTimeout(voiceTranscriptionTimerRef.current);
         voiceTranscriptionTimerRef.current = null;
       }
-      setIsVoiceMode(false);
-      setPreferredUIMode('text').catch(err => {
-        console.warn('[ChatDialog] Failed to persist UI mode preference:', err);
-      });
+      if (mode === 'voice') {
+        setIsVoiceMode(true);
+      } else {
+        setIsVoiceMode(false);
+        setPreferredUIMode('text').catch(err => {
+          console.warn('[ChatDialog] Failed to persist UI mode preference:', err);
+        });
+      }
     } catch (error) {
       console.error('❌ Failed to stop live chat:', error);
-      setIsVoiceMode(false);
+      if (mode !== 'voice') {
+        setIsVoiceMode(false);
+      }
     } finally {
       voiceModeTransitioningRef.current = false;
       setIdle();
     }
   }, [
+    mode,
     recordingState,
     stopRecording,
     stopTTSPlayback,

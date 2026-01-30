@@ -495,9 +495,9 @@ export const en = {
       },
       anywhereAccess: {
         enable: 'Enable Anywhere Access',
-        description: 'Use Aglit Assistant and all your agents from mobile and web.',
+        description: 'Use Lucas and all your agents from mobile and web.',
         enablePrompt:
-          'Enable Anywhere Access to use Aglit Assistant and all your agents from mobile and web.',
+          'Enable Anywhere Access to use Lucas and all your agents from mobile and web.',
         downloadApp: 'Download our iOS app',
         bestExperience: 'for the best mobile experience.',
       },
@@ -2355,6 +2355,15 @@ export const en = {
         step3: 'The extension will connect automatically and this dialog will close.',
         waiting: 'Waiting for extension to connect...',
         openStore: 'Open Chrome Web Store',
+      },
+      proactiveAgentMode: {
+        title: 'Enable Proactive Autopilot',
+        description:
+          'Let Aglit proactively read on-screen context from your frontmost apps so it can assist you better.',
+        disclaimer:
+          "Disclaimer: When enabled, the agent can see what's on screen in your frontmost apps. You can turn this off anytime in Settings.",
+        enable: 'Enable Proactive Autopilot',
+        later: 'Not now',
       },
       apiKeyLogin: {
         title: 'API Key Required',

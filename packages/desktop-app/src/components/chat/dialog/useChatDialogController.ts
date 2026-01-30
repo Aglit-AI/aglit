@@ -278,6 +278,52 @@ type ToolStreamPayload = {
   [key: string]: unknown;
 };
 
+type ToolDialogUpdate = {
+  kind: SessionConversation['sessionContext']['lastDialogKind'];
+  text: string;
+};
+
+const resolveToolDialogUpdate = (
+  payload: ToolStreamPayload & {
+    toolName?: string;
+    name?: string;
+    displayName?: string;
+    result?: unknown;
+  }
+): ToolDialogUpdate | null => {
+  const toolName = payload.toolName || payload.name || 'tool';
+  const toolArgs = (payload.arguments as Record<string, any>) ?? {};
+  if (toolName === 'p1_system' && toolArgs?.action === 'wait_for_message') {
+    return null;
+  }
+  if (
+    toolName === 'p1_system' &&
+    toolArgs?.action === 'respond_to_user' &&
+    typeof toolArgs.finalMessage === 'string'
+  ) {
+    const trimmed = toolArgs.finalMessage.trim();
+    return trimmed ? { kind: 'assistant', text: trimmed } : null;
+  }
+  if (
+    toolName === 'p1_avatar' &&
+    toolArgs?.action === 'speak' &&
+    typeof toolArgs.text === 'string'
+  ) {
+    const trimmed = toolArgs.text.trim();
+    return trimmed ? { kind: 'spoken', text: trimmed } : null;
+  }
+  const reason = resolveToolReason({
+    toolName,
+    arguments: toolArgs,
+    metadata: payload.metadata as Record<string, unknown>,
+    result: payload.result as Record<string, unknown> | null,
+  } as ToolExecutionRecord);
+  const fallback =
+    reason || (typeof payload.displayName === 'string' ? payload.displayName : toolName);
+  const trimmed = typeof fallback === 'string' ? fallback.trim() : '';
+  return trimmed ? { kind: 'tool', text: trimmed } : null;
+};
+
 const toAgentSummary = (input: Agent | ApiAgent | null | undefined): ChatAgentSummary | null => {
   if (!input) {
     return null;
@@ -1499,6 +1545,20 @@ export function useChatDialogController({
     }
   }, [normalizeSessionId, sessionId]);
 
+  useEffect(() => {
+    const normalizedSessionId = normalizeSessionId(sessionId);
+    if (!normalizedSessionId || !currentSession?.id) {
+      return;
+    }
+    if (normalizeSessionId(currentSession.id) === normalizedSessionId) {
+      return;
+    }
+    // Clear stale session data when the session ID changes to avoid old messages flashing.
+    setCurrentSession(null);
+    setStreamingOutput('');
+    streamingBufferRef.current = '';
+  }, [currentSession?.id, normalizeSessionId, sessionId]);
+
   // Track locked streams to prevent status regression
   const liveStreamHydrationStateRef = useRef<
     Record<
@@ -1515,14 +1575,17 @@ export function useChatDialogController({
   const [hydratingSession, setHydratingSession] = useState(false);
   const [stopLatchActive, setStopLatchActive] = useState(false);
   const stopLatchTimerRef = useRef<number | null>(null);
+  const stopLatchExpiresAtRef = useRef<number | null>(null);
 
   const activateStopLatch = useCallback((durationMs = 12000) => {
+    stopLatchExpiresAtRef.current = Date.now() + durationMs;
     setStopLatchActive(true);
     if (stopLatchTimerRef.current) {
       clearTimeout(stopLatchTimerRef.current);
     }
     stopLatchTimerRef.current = window.setTimeout(() => {
       setStopLatchActive(false);
+      stopLatchExpiresAtRef.current = null;
       stopLatchTimerRef.current = null;
     }, durationMs);
   }, []);
@@ -1533,6 +1596,7 @@ export function useChatDialogController({
         clearTimeout(stopLatchTimerRef.current);
         stopLatchTimerRef.current = null;
       }
+      stopLatchExpiresAtRef.current = null;
     },
     []
   );
@@ -2076,12 +2140,34 @@ export function useChatDialogController({
     }
     if (storeSessionEnded || storeSessionStopped) {
       setStopLatchActive(false);
+      stopLatchExpiresAtRef.current = null;
       if (stopLatchTimerRef.current) {
         clearTimeout(stopLatchTimerRef.current);
         stopLatchTimerRef.current = null;
       }
     }
   }, [stopLatchActive, storeSessionEnded, storeSessionStopped]);
+
+  useEffect(() => {
+    if (!stopLatchActive) {
+      return;
+    }
+    if (stopLatchTimerRef.current) {
+      return;
+    }
+    const expiresAt = stopLatchExpiresAtRef.current;
+    if (!expiresAt || !Number.isFinite(expiresAt)) {
+      setStopLatchActive(false);
+      stopLatchExpiresAtRef.current = null;
+      return;
+    }
+    const remainingMs = Math.max(0, expiresAt - Date.now());
+    stopLatchTimerRef.current = window.setTimeout(() => {
+      setStopLatchActive(false);
+      stopLatchExpiresAtRef.current = null;
+      stopLatchTimerRef.current = null;
+    }, remainingMs);
+  }, [stopLatchActive]);
 
   // Simple: always keep showing last known streams until new ones arrive
   const lastLiveStreamMapRef = useRef<SessionStreamMap | null>(null);
@@ -2173,7 +2259,7 @@ export function useChatDialogController({
       typeof storeActiveSession.streamingOutput === 'string' &&
       storeActiveSession.streamingOutput.length > 0;
 
-    return hasStreamingOutput || liveStreamsRunning;
+    return hasStreamingOutput;
   }, [
     locallyAborted,
     isStoppedSession,
@@ -2189,11 +2275,126 @@ export function useChatDialogController({
     streamingOutput,
   ]);
 
+  useEffect(() => {
+    if (!loading) {
+      return;
+    }
+    if (
+      storeSessionStopped ||
+      storeSessionEnded ||
+      storeActiveSession?.hasPendingApproval ||
+      awaitingUserMessage
+    ) {
+      setLoading(false);
+      return;
+    }
+    if (isStoreStreaming) {
+      // Once we see real streaming/tool activity, rely on store state instead of local loading.
+      setLoading(false);
+    }
+  }, [
+    awaitingUserMessage,
+    isStoreStreaming,
+    loading,
+    storeActiveSession?.hasPendingApproval,
+    storeSessionEnded,
+    storeSessionStopped,
+  ]);
+
   // Note: hydratingSession is intentionally NOT included here.
   // It's returned separately so UI can decide when to show loading indicators
   // without affecting stop button visibility (which should only show for active sessions).
   const effectiveLoading = loading || isStoreStreaming || stopLatchActive;
+  const effectiveLoadingRef = useRef(effectiveLoading);
+  const loadingDebugTimerRef = useRef<number | null>(null);
+  const loadingDebugLoggedRef = useRef(false);
   const previousLoadingRef = useRef<boolean | null>(null);
+  const previousLoadingLogRef = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    effectiveLoadingRef.current = effectiveLoading;
+  }, [effectiveLoading]);
+
+  useEffect(() => {
+    if (!effectiveLoading) {
+      loadingDebugLoggedRef.current = false;
+      if (loadingDebugTimerRef.current) {
+        clearTimeout(loadingDebugTimerRef.current);
+        loadingDebugTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (loadingDebugTimerRef.current || loadingDebugLoggedRef.current) {
+      return;
+    }
+
+    loadingDebugTimerRef.current = window.setTimeout(() => {
+      loadingDebugTimerRef.current = null;
+      if (!effectiveLoadingRef.current || loadingDebugLoggedRef.current) {
+        return;
+      }
+      loadingDebugLoggedRef.current = true;
+
+      const awaitingUserMessage =
+        storeSessionKey && awaitingUserMessageRef.current[storeSessionKey] === true;
+      const hiddenUntilUserMessage =
+        storeSessionKey && hiddenUntilUserMessageRef.current[storeSessionKey] === true;
+
+      console.error(
+        '[ChatDialogController] Loading stuck snapshot:',
+        JSON.stringify({
+          sessionId: sessionId ?? currentSession?.id ?? storeSessionKey ?? null,
+          loading,
+          isStoreStreaming,
+          stopLatchActive,
+          stopLatchExpiresAt: stopLatchExpiresAtRef.current,
+          locallyAborted,
+          awaitingUserMessage,
+          hiddenUntilUserMessage,
+          pendingToolApprovalId: pendingToolApproval?.id ?? null,
+          pendingToolApprovalStatus: pendingToolApproval?.status ?? null,
+          storeSessionEnded,
+          storeSessionStopped,
+          storeActiveSession: storeActiveSession
+            ? {
+                status: storeActiveSession.status,
+                isStreaming: storeActiveSession.isStreaming,
+                hasPendingApproval: storeActiveSession.hasPendingApproval,
+                streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
+                lastActivity: storeActiveSession.lastActivity,
+              }
+            : null,
+          liveStreamsRunning,
+          streamingOutputLength: streamingOutput?.length ?? 0,
+          streamingBufferLength: streamingBufferRef.current.length,
+        })
+      );
+    }, 1500);
+
+    return () => {
+      if (loadingDebugTimerRef.current) {
+        clearTimeout(loadingDebugTimerRef.current);
+        loadingDebugTimerRef.current = null;
+      }
+    };
+  }, [
+    currentSession?.id,
+    effectiveLoading,
+    isStoreStreaming,
+    liveStreamsRunning,
+    loading,
+    locallyAborted,
+    pendingToolApproval?.id,
+    pendingToolApproval?.status,
+    sessionId,
+    storeActiveSession,
+    storeSessionEnded,
+    storeSessionKey,
+    storeSessionStopped,
+    stopLatchActive,
+    streamingOutput,
+  ]);
 
   useEffect(() => {
     if (!ENABLE_SESSION_DEBUG_LOGS) {
@@ -2234,6 +2435,70 @@ export function useChatDialogController({
     storeActiveSession?.hasPendingApproval,
     storeActiveSession?.lastActivity,
     storeActiveSession?.streamingUpdatedAt,
+  ]);
+
+  useEffect(() => {
+    if (previousLoadingLogRef.current === effectiveLoading) {
+      return;
+    }
+    previousLoadingLogRef.current = effectiveLoading;
+    if (!effectiveLoading) {
+      console.log(
+        '[ChatDialogController] effectiveLoading cleared:',
+        JSON.stringify({
+          sessionId: sessionId ?? currentSession?.id ?? storeSessionKey ?? null,
+          loading,
+          isStoreStreaming,
+          stopLatchActive,
+        })
+      );
+      return;
+    }
+    console.log(
+      '[ChatDialogController] effectiveLoading set:',
+      JSON.stringify({
+        sessionId: sessionId ?? currentSession?.id ?? storeSessionKey ?? null,
+        loading,
+        isStoreStreaming,
+        stopLatchActive,
+        awaitingUserMessage: storeSessionKey
+          ? awaitingUserMessageRef.current[storeSessionKey]
+          : null,
+        hiddenUntilUserMessage: storeSessionKey
+          ? hiddenUntilUserMessageRef.current[storeSessionKey]
+          : null,
+        pendingToolApprovalId: pendingToolApproval?.id ?? null,
+        pendingToolApprovalStatus: pendingToolApproval?.status ?? null,
+        storeSessionEnded,
+        storeSessionStopped,
+        storeActiveSession: storeActiveSession
+          ? {
+              status: storeActiveSession.status,
+              isStreaming: storeActiveSession.isStreaming,
+              hasPendingApproval: storeActiveSession.hasPendingApproval,
+              lastActivity: storeActiveSession.lastActivity,
+              streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
+            }
+          : null,
+        liveStreamsRunning,
+        streamingOutputLength: streamingOutput?.length ?? 0,
+      })
+    );
+  }, [
+    effectiveLoading,
+    loading,
+    isStoreStreaming,
+    stopLatchActive,
+    storeSessionKey,
+    pendingToolApproval?.id,
+    pendingToolApproval?.status,
+    storeSessionEnded,
+    storeSessionStopped,
+    storeActiveSession,
+    liveStreamsRunning,
+    streamingOutput?.length,
+    currentSession?.id,
+    sessionId,
   ]);
 
   const streamPreferences = useMemo<StreamPreferences>(() => {
@@ -3278,6 +3543,11 @@ export function useChatDialogController({
 
       sessionIdRef.current = trimmed;
       setSessionId(trimmed);
+      if (currentSession?.id && normalizeSessionId(currentSession.id) !== trimmed) {
+        setCurrentSession(null);
+        setStreamingOutput('');
+        streamingBufferRef.current = '';
+      }
 
       const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
       if (targetAgentId && !sessionEventsManager.isSubscribed(trimmed)) {
@@ -3372,9 +3642,8 @@ export function useChatDialogController({
       sessionIdRef.current = newSessionId;
       setSessionId(newSessionId);
 
-      // Mark prewarmed sessions active eagerly (even though backend hides them via hiddenUntilUserMessage).
-      // This ensures the UI shows "thinking" state immediately when the first message is sent.
-      // The session will be filtered by the backend but ready to appear instantly once unhidden.
+      // Register prewarmed sessions without forcing streaming.
+      // Streaming/loading should only start once we see real message/tool activity.
       markSessionActive(newSessionId, {
         agentId,
         agentName: resolvedAgent?.name ?? agentId,
@@ -3382,7 +3651,7 @@ export function useChatDialogController({
         provider:
           normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? undefined,
         lastActivity: Date.now(),
-        isStreaming: true,
+        isStreaming: false,
         prewarm: init?.prewarmed === true,
       });
 
@@ -4261,18 +4530,15 @@ export function useChatDialogController({
         const conversationPausedForApproval = Boolean(
           currentSession?.pausedAction && currentSession.pausedAction.status === 'pending'
         );
-        const shouldDeferAutoContinue = sessionHasPendingApproval || conversationPausedForApproval;
+        const shouldHoldForApproval = sessionHasPendingApproval || conversationPausedForApproval;
 
-        sessionEndedRef.current = true;
-        endedSessionIdRef.current = trackedSessionId;
-        setPendingToolApproval(null);
-        setApprovingToolId(null);
-        setRejectingToolId(null);
+        if (shouldHoldForApproval) {
+          sessionEndedRef.current = false;
+          setLoading(false);
+          return;
+        }
 
         if (autoContinue) {
-          if (shouldDeferAutoContinue) {
-            return;
-          }
           // Don't set loading=false - we're about to continue
           // Send a continuation message to resume the session
           const continueMessage =
@@ -4287,6 +4553,12 @@ export function useChatDialogController({
           }, 100);
           return;
         }
+
+        sessionEndedRef.current = true;
+        endedSessionIdRef.current = trackedSessionId;
+        setPendingToolApproval(null);
+        setApprovingToolId(null);
+        setRejectingToolId(null);
 
         // Always log session_stop for debugging
         if (ENABLE_SESSION_DEBUG_LOGS) {
@@ -4494,6 +4766,8 @@ export function useChatDialogController({
           name?: string;
           metadata?: Record<string, unknown>;
           arguments?: Record<string, unknown>;
+          displayName?: string;
+          result?: unknown;
         };
         const toolArgs = toolData.arguments;
         const toolMeta = toolData.metadata;
@@ -4504,6 +4778,12 @@ export function useChatDialogController({
         const isWaitForMessage =
           toolName === 'p1_system' && toolArgs?.action === 'wait_for_message';
         const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
+        const approvalStatus =
+          typeof toolMeta?.approvalStatus === 'string' ? toolMeta.approvalStatus : null;
+        const requiresApprovalParam =
+          toolData.requiresApproval === true ||
+          toolMeta?.requiresApproval === true ||
+          approvalStatus === 'pending';
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now()).getTime();
         const currentLastActivity =
           currentSession?.lastActivity instanceof Date ? currentSession.lastActivity.getTime() : 0;
@@ -4519,10 +4799,22 @@ export function useChatDialogController({
           eventTimestamp < latestKnownActivity - 1000;
 
         const isAwaitingUserMessage = awaitingUserMessageRef.current[trackedSessionId] === true;
+        const dialogUpdate = resolveToolDialogUpdate(toolData);
+        if (dialogUpdate) {
+          updateLastDialogContent(
+            trackedSessionId,
+            dialogUpdate.text,
+            dialogUpdate.kind,
+            eventTimestamp
+          );
+        }
 
         if (isWaitForMessage) {
           awaitingUserMessageRef.current[trackedSessionId] = true;
           updateAwaitingUserMessageState(trackedSessionId);
+          setLoading(false);
+        } else if (requiresApprovalParam) {
+          // Don't show loading while waiting on user approval.
           setLoading(false);
         } else if (
           !isUserInitiated &&
@@ -4532,7 +4824,6 @@ export function useChatDialogController({
         ) {
           // Any real tool start means the session is active again.
           sessionEndedRef.current = false;
-          setLoading(true);
         }
       }
 
@@ -4586,41 +4877,6 @@ export function useChatDialogController({
 
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
         const toolArgs = (toolData.arguments as Record<string, any>) ?? {};
-        let dialogKind: SessionConversation['sessionContext']['lastDialogKind'] = 'tool';
-        let dialogText: string | null = null;
-        if (
-          resolvedToolName === 'p1_system' &&
-          toolArgs.action === 'respond_to_user' &&
-          typeof toolArgs.finalMessage === 'string'
-        ) {
-          dialogKind = 'assistant';
-          dialogText = toolArgs.finalMessage;
-        } else if (
-          resolvedToolName === 'p1_avatar' &&
-          toolArgs.action === 'speak' &&
-          typeof toolArgs.text === 'string'
-        ) {
-          dialogKind = 'spoken';
-          dialogText = toolArgs.text;
-        } else {
-          const reason = resolveToolReason({
-            toolName: resolvedToolName,
-            arguments: toolArgs,
-            metadata: toolData.metadata as Record<string, unknown>,
-            result: toolData.result as Record<string, unknown> | null,
-          } as ToolExecutionRecord);
-          dialogText =
-            reason ||
-            (typeof toolData.displayName === 'string' ? toolData.displayName : resolvedToolName);
-        }
-        if (dialogText) {
-          updateLastDialogContent(
-            trackedSessionId,
-            dialogText,
-            dialogKind,
-            eventTimestamp.getTime()
-          );
-        }
         updateToolExecutionRecord(trackedSessionId, executionId, previous => {
           const metadata =
             (toolData.metadata && typeof toolData.metadata === 'object'
@@ -4908,6 +5164,7 @@ export function useChatDialogController({
         }
 
         setPendingToolApproval(pausedAction);
+        setLoading(false);
 
         // Show desktop notification for tool approval (Electron or Web)
         // Prevent duplicate notifications by tracking approval IDs
@@ -5103,6 +5360,7 @@ export function useChatDialogController({
             },
           ]);
         }
+        setLoading(false);
         // Keep session active while awaiting approval responses
         return;
       }
@@ -5125,9 +5383,9 @@ export function useChatDialogController({
         sessionEndedRef.current = false;
         setLocallyAborted(false);
         // Ensure session is marked active in the store (in case it was marked ended
-        // due to a race condition or other events)
-        markSessionActive(trackedSessionId);
-        setLoading(true);
+        // due to a race condition or other events). Do not force streaming here;
+        // wait for real message/tool activity to flip isStreaming.
+        markSessionActive(trackedSessionId, { isStreaming: false, lastActivity: Date.now() });
         return;
       }
 
@@ -5841,16 +6099,15 @@ export function useChatDialogController({
             });
           }
 
-          // Mark prewarmed sessions active eagerly (even though backend hides them via hiddenUntilUserMessage).
-          // This ensures the UI shows "thinking" state immediately when the first message is sent.
-          // The session will be filtered by the backend but ready to appear instantly once unhidden.
+          // Register prewarmed sessions without forcing streaming.
+          // Streaming/loading should only start once we see real message/tool activity.
           markSessionActive(resolvedSessionId, {
             agentId,
             agentName: resolvedAgent?.name ?? agentId,
             title: messageWithSystemPrompt || resolvedAgent?.name || agentId,
             provider: sessionProvider,
             lastActivity: Date.now(),
-            isStreaming: true,
+            isStreaming: false,
             prewarm: init?.prewarmed === true,
           });
 
@@ -6198,9 +6455,10 @@ export function useChatDialogController({
         setTimeout(() => {
           // Check current store state for session status
           const currentStoreState = useSessionStreamingStore.getState();
-          const isStillActive = capturedSessionId
-            ? Boolean(currentStoreState.activeSessions[capturedSessionId])
-            : false;
+          const activeEntry = capturedSessionId
+            ? currentStoreState.activeSessions[capturedSessionId]
+            : undefined;
+          const isStillActive = Boolean(activeEntry && activeEntry.isStreaming);
           // Reset loading if session ended or is no longer active
           if (sessionEndedRef.current || !isStillActive) {
             setLoading(false);

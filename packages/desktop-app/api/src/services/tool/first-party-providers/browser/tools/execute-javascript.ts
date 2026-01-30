@@ -162,6 +162,9 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     if (!args?.code || typeof args.code !== 'string') {
       throw new Error('code is required and must be a string');
     }
+    if (args.tabId !== undefined && this.getTabId(args) === undefined) {
+      throw new Error('tabId must be a number');
+    }
   }
 
   /**
@@ -172,17 +175,20 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
   private async executeScriptWithAsyncSupport(
     windowId: string,
     code: string,
-    maxWaitMs: number = 30000
+    maxWaitMs: number = 30000,
+    tabId?: number
   ): Promise<any> {
     const transformed = transformAsyncScript(code, maxWaitMs);
 
     if (!transformed.needsPolling) {
       // No async, execute directly
-      return await this.browserService.executeJavaScript(windowId, transformed.initScript);
+      return await this.browserService.executeJavaScript(windowId, transformed.initScript, {
+        tabId,
+      });
     }
 
     // Execute the init script (starts async work)
-    await this.browserService.executeJavaScript(windowId, transformed.initScript);
+    await this.browserService.executeJavaScript(windowId, transformed.initScript, { tabId });
 
     // Poll for completion
     // Note: AppleScript execution has ~3-5s overhead per call, so use a longer interval
@@ -192,7 +198,8 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     while (Date.now() - startTime < maxWaitMs) {
       const pollResult = await this.browserService.executeJavaScript(
         windowId,
-        transformed.pollScript
+        transformed.pollScript,
+        { tabId }
       );
 
       if (pollResult.success && pollResult.returnValue) {
@@ -309,6 +316,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     const windowId = this.getBrowserId(args, context);
+    const tabId = this.getTabId(args);
     const agentId = this.resolveAgentId(args, context);
     const sessionId = context?.sessionId;
     const code = args.code;
@@ -324,7 +332,12 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       typeof args?.timeout === 'number' && Number.isFinite(args.timeout)
         ? Math.min(Math.max(args.timeout, 1000), 60000)
         : undefined;
-    const jsResult = await this.executeScriptWithAsyncSupport(windowId, code, maxWaitMs ?? 30000);
+    const jsResult = await this.executeScriptWithAsyncSupport(
+      windowId,
+      code,
+      maxWaitMs ?? 30000,
+      tabId
+    );
 
     const executionTime = Date.now() - startTime;
 
@@ -410,6 +423,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         reason: reasonForDisplay,
         toolReason: annotationText,
         windowId,
+        tabId,
         agentId,
         executionTime,
         success: true,

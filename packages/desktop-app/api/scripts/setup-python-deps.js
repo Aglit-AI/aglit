@@ -140,7 +140,7 @@ const ENVIRONMENTS = [
   },
   {
     name: 'vision',
-    packages: ['ultralytics>=8.1.0', 'easyocr>=1.7.1', 'pillow'],
+    packages: ['ultralytics>=8.1.0', 'easyocr>=1.7.1', 'numpy', 'onnxruntime>=1.17.0', 'pillow'],
     testImport: 'from ultralytics import YOLO; import easyocr',
     description: 'Screen vision analysis (YOLO + OCR)',
     postInstall: async venvPython => {

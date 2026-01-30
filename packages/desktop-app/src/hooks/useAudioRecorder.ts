@@ -192,6 +192,10 @@ export interface VoiceEvent {
   latencyMs?: number;
   /** Voice approval action (for voice_approval_result) */
   action?: 'approve' | 'reject' | 'approve_all' | 'list' | 'unknown';
+  /** Whether voice approval succeeded (for voice_approval_result) */
+  success?: boolean;
+  /** Error message if voice approval failed (for voice_approval_result) */
+  errorMessage?: string;
   /** Spoken response for TTS (for voice_approval_result) */
   spokenResponse?: string;
   /** Original transcription that triggered approval (for voice_approval_result) */
@@ -870,6 +874,8 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
             onEvent?.({
               type: 'voice_approval_result',
               action: msg.action,
+              success: msg.success,
+              errorMessage: msg.errorMessage,
               spokenResponse: msg.spokenResponse,
               originalTranscription: msg.originalTranscription,
               timestamp: msg.timestamp,

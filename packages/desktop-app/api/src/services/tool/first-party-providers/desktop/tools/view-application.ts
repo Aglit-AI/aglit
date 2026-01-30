@@ -1517,7 +1517,7 @@ export class DesktopViewTool extends BaseDesktopTool {
   /**
    * Format vision payload for tool response.
    * Includes all elements inline (compact JSON keeps size manageable).
-   * Compact format: s=[w,h], e=[{b=[x,y,w,h], t=text, k=kind, l=label}]
+   * Compact format: s=[w,h], e=[{b=[x,y,w,h], t=text, k=kind, l=label, c=confidence, o=orig label, v=backend}]
    */
   private formatVisionPayload(vision: {
     indexPath: string;
@@ -1528,7 +1528,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       indexPath: vision.indexPath,
       indexUri:
         vision.sessionAssetUri ?? this.toSessionAssetUri(vision.indexPath) ?? vision.indexPath,
-      // Include actual content inline - compact format: s=[w,h], e=[{b,t,k,l}]
+      // Include actual content inline - compact format: s=[w,h], e=[{b,t,k,l,c,o,v}]
       // b=[x,y,width,height] bbox in pixels, t=text, k=kind (omit for text), l=label
       s: vision.payload.s,
       e: vision.payload.e,

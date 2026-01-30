@@ -408,6 +408,21 @@ function handleMessage(message) {
       });
       break;
 
+    case 'addScript':
+      sendMessage({
+        type: 'addScript',
+        name: message.name,
+        code: message.code,
+        matches: message.matches,
+        excludeMatches: message.excludeMatches,
+        runAt: message.runAt,
+        enabled: message.enabled,
+        observeDom: message.observeDom,
+        requestId: message.requestId,
+        auth: createMessageAuth('addScript'),
+      });
+      break;
+
     case 'captureScreenshot':
       sendMessage({
         type: 'captureScreenshot',

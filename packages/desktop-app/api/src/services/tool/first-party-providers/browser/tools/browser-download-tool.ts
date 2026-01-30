@@ -55,6 +55,9 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     if (args.file_name && typeof args.file_name !== 'string') {
       throw new Error('file_name must be a string when provided.');
     }
+    if (args.tabId !== undefined && this.getTabId(args) === undefined) {
+      throw new Error('tabId must be a number');
+    }
   }
 
   protected async executeWithBrowser(
@@ -64,6 +67,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     this.validateArgs(args);
     const agentId = this.resolveAgentId(args, context);
     const windowId = this.getBrowserId(args, context);
+    const tabId = this.getTabId(args);
 
     const preferredSessionId =
       (typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
@@ -138,7 +142,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             windowId,
             streamId,
             args.url,
-            expectedFileName
+            expectedFileName,
+            tabId
           );
         } catch (browserError) {
           const errorMsg =
@@ -164,7 +169,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
                 windowId,
                 streamId,
                 args.url,
-                expectedFileName
+                expectedFileName,
+                tabId
               );
             }
           } else {
@@ -206,6 +212,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             url: args.url,
             browserType,
             filePath: savedFile.filePath,
+            tabId,
           },
         },
         sessionId,
@@ -245,7 +252,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     windowId: string,
     streamId: string,
     url: string,
-    expectedFileName: string
+    expectedFileName: string,
+    tabId?: number
   ): Promise<{ filePath: string; fileName: string; size: number } | null> {
     // Use synchronous XMLHttpRequest for OSA compatibility
     // We use overrideMimeType to read binary data as a string where each char code is the byte value
@@ -310,7 +318,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       })();
     `;
 
-    const jsResult = await this.browserService.executeJavaScript(windowId, script);
+    const jsResult = await this.browserService.executeJavaScript(windowId, script, { tabId });
     if (!jsResult.success) {
       throw new Error(jsResult.error || 'Browser JavaScript execution failed.');
     }
@@ -607,7 +615,8 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     windowId: string,
     streamId: string,
     url: string,
-    expectedFileName: string
+    expectedFileName: string,
+    tabId?: number
   ): Promise<{ filePath: string; fileName: string; size: number }> {
     const downloadsDir = path.join(os.homedir(), 'Downloads');
 
@@ -632,7 +641,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       })();
     `;
 
-    const jsResult = await this.browserService.executeJavaScript(windowId, script);
+    const jsResult = await this.browserService.executeJavaScript(windowId, script, { tabId });
     if (!jsResult.success) {
       throw new Error(`Failed to trigger native download: ${jsResult.error || 'Unknown error'}`);
     }

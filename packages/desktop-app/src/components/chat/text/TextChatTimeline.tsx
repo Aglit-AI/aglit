@@ -189,7 +189,19 @@ export function buildTimelineItems(
   const hidePrewarmGreeting = options?.hidePrewarmGreeting === true;
   const sourceMessages = includeHiddenMessages
     ? (session.messages ?? [])
-    : (session.messages ?? []).filter(message => message.hidden !== true);
+    : (session.messages ?? []).filter(message => {
+        if (message.hidden === true) {
+          return false;
+        }
+        if (message.messageType === 'thought') {
+          return false;
+        }
+        const metadata = message.metadata as Record<string, unknown> | undefined;
+        if (metadata?.isReasoning === true) {
+          return false;
+        }
+        return true;
+      });
   const hasVisibleUserMessage = sourceMessages.some(message => message.role === 'user');
   const hidePrewarmAssistant =
     !includeHiddenMessages &&

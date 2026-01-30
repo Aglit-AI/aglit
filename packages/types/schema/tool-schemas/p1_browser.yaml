@@ -25,6 +25,7 @@ p1_browser:
             navigate,
             list,
             execute_javascript,
+            add_script,
             list_tabs,
             open_tab,
             close_tab,
@@ -71,7 +72,7 @@ p1_browser:
       # JavaScript execution params
       code:
         type: string
-        description: "JavaScript code to execute in the browser page. PREFERRED over p1_desktop clicks/typing for web interactions (faster and more reliable)."
+        description: "JavaScript code to execute in the browser page. Used by execute_javascript and add_script."
       context:
         type: object
         description: "Variables available to code."
@@ -80,7 +81,34 @@ p1_browser:
         description: "Script timeout (ms)."
         minimum: 1000
         maximum: 60000
+      # User script params
+      name:
+        type: string
+        description: "User script name."
+      matches:
+        type: array
+        items:
+          type: string
+        description: "URL match patterns (wildcards like *://*.example.com/* or <all_urls>)."
+      excludeMatches:
+        type: array
+        items:
+          type: string
+        description: "URL patterns to exclude."
+      runAt:
+        type: string
+        enum: [document_start, document_idle]
+        description: "When the script should run."
+      observeDom:
+        type: boolean
+        description: "Re-run the script when the DOM changes (MutationObserver)."
+      enabled:
+        type: boolean
+        description: "Whether the script is enabled."
       # Tab params
+      tabId:
+        type: integer
+        description: "Chrome tab ID to target (extension sessions)."
       tabIndex:
         type: integer
         description: "Tab index (0-based)."
@@ -198,6 +226,16 @@ p1_browser:
       error:
         type: string
         description: "Error message."
+      # User script output
+      scriptId:
+        type: string
+        description: "User script ID."
+      userScriptCount:
+        type: integer
+        description: "Total user scripts stored."
+      activeTabMatches:
+        type: boolean
+        description: "Whether the active tab matches the script."
       # Tab output
       tabs:
         type: array
@@ -207,6 +245,9 @@ p1_browser:
             index:
               type: integer
               description: Index.
+            tabId:
+              type: integer
+              description: Chrome tab ID (extension sessions).
             title:
               type: string
               description: Title.
@@ -221,6 +262,9 @@ p1_browser:
       activeTabIndex:
         type: integer
         description: "Active tab index."
+      tabId:
+        type: integer
+        description: "Chrome tab ID for the target tab (extension sessions)."
       tabIndex:
         type: integer
         description: "Affected tab index."

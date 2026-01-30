@@ -37,6 +37,7 @@ import Svg, { Defs, Line, Path, Pattern, Rect } from 'react-native-svg';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { WebView } from 'react-native-webview';
 
+import type { components } from '@aglit-ai/types';
 import {
   ActiveSessionSnapshot,
   AgentScenario,
@@ -54,7 +55,6 @@ import {
   isValidChatModeParam,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import type { components } from '@aglit-ai/types';
 import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import Constants from 'expo-constants';
@@ -700,7 +700,7 @@ const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
   'build-tasks',
 ];
 const ROOT_AGENT_ID = 'root-agent';
-const ROOT_AGENT_NAME = 'Aglit Assistant';
+const ROOT_AGENT_NAME = 'Lucas';
 const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
 
 type AuthPayload = {
@@ -7377,8 +7377,8 @@ true;
                   {'\n'}work for you.
                 </Text>
                 <Text style={styles.heroSubtitle}>
-                  <Text style={styles.heroSubtitleAccent}>With Aglit Assistant, </Text> you can do
-                  anything, anywhere, anytime
+                  <Text style={styles.heroSubtitleAccent}>With Lucas, </Text> you can do anything,
+                  anywhere, anytime
                 </Text>
                 <Text style={styles.requirementNote}>{DESKTOP_REQUIREMENT_COPY}</Text>
 

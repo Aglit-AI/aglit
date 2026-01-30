@@ -124,7 +124,7 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
 
 const resolveFrontmostApp = async (desktopService: DesktopService): Promise<string | null> => {
   const windows = await desktopService.getWindows();
-  const summary = formatFrontmostWindowSummary(windows);
+  const summary = formatFrontmostWindowSummary(windows, { maxApps: 5 });
   return summary?.label ?? null;
 };
 

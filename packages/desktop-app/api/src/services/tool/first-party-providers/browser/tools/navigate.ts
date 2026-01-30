@@ -51,6 +51,10 @@ export class NavigateTool extends BaseBrowserTool {
     } catch {
       throw new Error('url must be a valid URL');
     }
+
+    if (args.tabId !== undefined && this.getTabId(args) === undefined) {
+      throw new Error('tabId must be a number');
+    }
   }
 
   protected async executeWithBrowser(
@@ -79,6 +83,7 @@ export class NavigateTool extends BaseBrowserTool {
           : context?.windowId && context.windowId.trim().length > 0
             ? context.windowId.trim()
             : undefined;
+    const tabId = this.getTabId(args);
     const contextSessionId = context?.sessionId;
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,
@@ -104,6 +109,7 @@ export class NavigateTool extends BaseBrowserTool {
       initialCookies: Array.isArray(args.initialCookies) ? args.initialCookies : undefined,
       browserType: args.browserType, // Pass through for desktop automation
       forcePlaywright: Boolean(args.forcePlaywright),
+      tabId,
     };
 
     try {
