@@ -94,7 +94,7 @@ export class RemoteCameraService {
     );
 
     const now = new Date().toISOString();
-    const label = params.label?.trim() || 'Remote Camera';
+    const label = params.label?.trim() || 'Camera';
     const streamState: RemoteCameraStreamState = {
       streamId,
       agentId: params.agentId,
@@ -260,9 +260,9 @@ export class RemoteCameraService {
         sessionId: stream.sessionId,
         agentId: stream.agentId,
         appId: 'remote-camera',
-        appName: 'Remote Camera',
+        appName: 'Camera',
         windowId: stream.streamId,
-        windowName: stream.label,
+        windowName: stream.deviceLabel ?? stream.label,
         timestamp: frameTimestamp,
         frames: [frameEntry],
       });
@@ -278,9 +278,9 @@ export class RemoteCameraService {
           sessionId: stream.sessionId,
           agentId: stream.agentId,
           appId: 'remote-camera',
-          appName: 'Remote Camera',
+          appName: 'Camera',
           windowId: stream.streamId,
-          windowName: stream.label,
+          windowName: stream.deviceLabel ?? stream.label,
           timestamp: frameTimestamp,
           updatedAt: frameTimestamp,
           status: 'running',
@@ -404,9 +404,9 @@ export class RemoteCameraService {
       sessionId: stream.sessionId,
       agentId: stream.agentId,
       appId: 'remote-camera',
-      appName: 'Remote Camera',
+      appName: 'Camera',
       windowId: stream.streamId,
-      windowName: stream.label,
+      windowName: stream.deviceLabel ?? stream.label,
       timestamp,
       status,
     });
@@ -421,9 +421,9 @@ export class RemoteCameraService {
         sessionId: stream.sessionId,
         agentId: stream.agentId,
         appId: 'remote-camera',
-        appName: 'Remote Camera',
+        appName: 'Camera',
         windowId: stream.streamId,
-        windowName: stream.label,
+        windowName: stream.deviceLabel ?? stream.label,
         timestamp,
         updatedAt: timestamp,
         status: status === 'running' ? 'running' : status === 'error' ? 'error' : 'ended',

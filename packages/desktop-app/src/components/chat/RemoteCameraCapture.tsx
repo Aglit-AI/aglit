@@ -17,6 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChatApiEndpoint } from '@aglit-ai/types';
 
 import { getChatAPI } from '../../api/chat-api';
+import { useLiveStreamStore } from '../../stores/liveStreamStore';
 
 interface RemoteCameraRequest {
   streamId: string;
@@ -39,6 +40,7 @@ interface RemoteCameraState {
 
 interface RemoteCameraCaptureProps {
   sessionId: string | null;
+  agentId?: string | null;
   onCameraRequest?: (request: RemoteCameraRequest) => void;
   onCameraStarted?: (streamId: string) => void;
   onCameraStopped?: (streamId: string, reason: string) => void;
@@ -47,6 +49,7 @@ interface RemoteCameraCaptureProps {
 
 export function useRemoteCameraCapture({
   sessionId,
+  agentId,
   onCameraRequest,
   onCameraStarted,
   onCameraStopped,
@@ -64,6 +67,7 @@ export function useRemoteCameraCapture({
   const streamRef = useRef<MediaStream | null>(null);
   const captureIntervalRef = useRef<number | null>(null);
   const pendingRequestRef = useRef<RemoteCameraRequest | null>(null);
+  const deviceLabelRef = useRef<string | null>(null);
   const stateRef = useRef(state);
 
   const chatAPI = getChatAPI();
@@ -192,6 +196,7 @@ export function useRemoteCameraCapture({
 
       // Notify server that camera started
       const deviceLabel = stream.getVideoTracks()[0]?.label ?? 'Camera';
+      deviceLabelRef.current = deviceLabel;
       const startEndpoint =
         chatAPI.getContext() === 'public-remote'
           ? ChatApiEndpoint.START_REMOTE_CAMERA_PUBLIC
@@ -297,23 +302,66 @@ export function useRemoteCameraCapture({
           return;
         }
 
+        const frameTimestamp = Date.now();
+
         // Send frame to server using JSON with base64-encoded data
         const uploadEndpoint =
           chatAPI.getContext() === 'public-remote'
             ? ChatApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME_PUBLIC
             : ChatApiEndpoint.UPLOAD_REMOTE_CAMERA_FRAME;
-        await chatAPI.requestEndpoint(uploadEndpoint, {
+        const uploadResponse = await chatAPI.requestEndpoint<{
+          success?: boolean;
+          frameId?: string;
+        }>(uploadEndpoint, {
           method: 'POST',
           params: { sessionId },
           body: {
             streamId,
             frame: dataUrl, // Send as data URL, server will extract base64
-            timestamp: Date.now(),
+            timestamp: frameTimestamp,
             width: canvas.width,
             height: canvas.height,
           },
           sessionId,
         });
+
+        const frameId =
+          uploadResponse && uploadResponse.success !== false ? uploadResponse.frameId : undefined;
+        if (frameId && agentId) {
+          const encodedAgent = encodeURIComponent(agentId);
+          const encodedSession = encodeURIComponent(sessionId);
+          const encodedStream = encodeURIComponent(streamId);
+          const encodedFrame = encodeURIComponent(frameId);
+          const framePath = `/session-assets/${encodedAgent}/${encodedSession}/remote-camera/${encodedStream}/frames/${encodedFrame}.jpg`;
+          const deviceLabel = deviceLabelRef.current ?? 'Camera';
+          useLiveStreamStore.getState().ingestEvent(
+            sessionId,
+            {
+              streamId,
+              sessionId,
+              agentId,
+              appId: 'remote-camera',
+              appName: 'Camera',
+              windowId: streamId,
+              windowName: deviceLabel,
+              timestamp: frameTimestamp,
+              updatedAt: frameTimestamp,
+              status: 'running',
+              frames: [
+                {
+                  type: 'visual',
+                  path: framePath,
+                  timestamp: frameTimestamp,
+                  captureWidth: canvas.width,
+                  captureHeight: canvas.height,
+                  viewportWidth: canvas.width,
+                  viewportHeight: canvas.height,
+                },
+              ],
+            },
+            agentId
+          );
+        }
 
         setState(prev => ({
           ...prev,
@@ -324,7 +372,7 @@ export function useRemoteCameraCapture({
         // Don't stop on individual frame failures
       }
     },
-    [sessionId, chatAPI]
+    [sessionId, agentId, chatAPI]
   );
 
   // Stop camera capture
@@ -446,14 +494,17 @@ export function useRemoteCameraCapture({
  */
 export function RemoteCameraProvider({
   sessionId,
+  agentId,
   children,
 }: {
   sessionId: string | null;
+  agentId?: string | null;
   children?: React.ReactNode;
 }) {
   const { handleCameraRequest, startCapture, stopCapture, state, isPending } =
     useRemoteCameraCapture({
       sessionId,
+      agentId,
     });
 
   // Store the latest sessionId in a ref so the global handler can access it

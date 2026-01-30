@@ -4552,7 +4552,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   if (isPublicLayout) {
     return (
-      <RemoteCameraProvider sessionId={sessionId ?? null}>
+      <RemoteCameraProvider sessionId={sessionId ?? null} agentId={agentId ?? null}>
         <>
           {dialogContent}
           {renameDialog}
@@ -4584,7 +4584,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Used by the Electron overlay window (chat or speak mode)
   if (windowed) {
     return (
-      <RemoteCameraProvider sessionId={sessionId ?? null}>
+      <RemoteCameraProvider sessionId={sessionId ?? null} agentId={agentId ?? null}>
         <div
           className="w-full h-full flex flex-col overflow-hidden"
           style={{
@@ -4724,7 +4724,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // When avatar overlay is active, hide the main dialog but keep session management running
   // The overlay window handles all UI, this component just manages the session
   return (
-    <RemoteCameraProvider sessionId={sessionId ?? null}>
+    <RemoteCameraProvider sessionId={sessionId ?? null} agentId={agentId ?? null}>
       <>
         {!avatarOverlayActive && !windowed && (
           <Dialog

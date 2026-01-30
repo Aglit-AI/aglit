@@ -8,7 +8,7 @@ import {
   ToolExecutionRecord,
   getToolSchema,
 } from '@aglit-ai/types';
-import { Code2, FileText, Image, Wrench, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Code2, FileText, Image, Wrench, X } from 'lucide-react';
 
 import { Dialog } from '../Dialog';
 import { SecureImage } from '../shared/SecureMedia';
@@ -121,6 +121,7 @@ function ToolDetailDialogComponent({
   const { t } = useTypedTranslation();
   const [activeTab, setActiveTab] = useState<TabType>('request');
   const [viewMode, setViewMode] = useState<'formatted' | 'curl' | 'stream'>('formatted');
+  const [detailsExpanded, setDetailsExpanded] = useState<boolean>(false);
   const [formattedTabsReady, setFormattedTabsReady] = useState<{
     request: boolean;
     response: boolean;
@@ -294,6 +295,7 @@ function ToolDetailDialogComponent({
       : null;
     return formattedAction ? `${toolDisplayName}: ${formattedAction}` : toolDisplayName;
   }, [toolDisplayName, toolArguments]);
+  const shouldShowActionSummary = toolActionLabel !== toolDisplayName;
 
   // Extract result for JSON view
   const toolResult = useMemo(() => {
@@ -310,6 +312,7 @@ function ToolDetailDialogComponent({
     () => (toolResult ? JSON.stringify(toolResult, null, 2) : null),
     [toolResult]
   );
+  const dialogId = pendingApproval?.id ?? execution?.id ?? null;
 
   const handleApproveClick = () => {
     if (isApproving || isRejecting) {
@@ -356,6 +359,10 @@ function ToolDetailDialogComponent({
       setViewMode('formatted');
     }
   }, [allowStreamPreview, viewMode]);
+
+  useEffect(() => {
+    setDetailsExpanded(false);
+  }, [dialogId]);
 
   // Tabs for Request/Response with view mode toggle integrated
   const tabBar = (
@@ -431,27 +438,42 @@ function ToolDetailDialogComponent({
     </div>
   );
 
+  const summaryText = isApprovalMode
+    ? (approvalRequestText ?? `The agent wants to run ${toolDisplayName}. Allow access?`)
+    : !hasResult
+      ? 'Tool execution is in progress. Expand details to review the request.'
+      : execution?.isError
+        ? 'The tool reported an error. Expand details to review the request and response.'
+        : 'Review the tool request and response. Expand details to inspect the payloads.';
+
   return (
     <Dialog
       isOpen
       onClose={onClose}
-      maxWidth="xl"
+      maxWidth={detailsExpanded ? '4xl' : 'sm'}
       showCloseButton={false}
       headerContent={null}
-      variant="floating-window"
+      variant="chromeless"
+      overlayClassName="bg-black/60 backdrop-blur-sm"
+      className="overflow-visible"
       contentClassName="p-0"
       zIndex={100015}
     >
-      <div className="flex flex-col max-h-[70vh]">
-        {/* Header */}
-        <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-700/40 bg-slate-800/40">
-          <div className="flex-1 overflow-x-auto min-w-0 flex items-center">
-            <span
-              className="text-[11px] font-medium text-slate-200 whitespace-nowrap inline-block"
-              title={headerText}
-            >
+      <div className="w-full max-h-[80vh] rounded-2xl border border-slate-700/50 bg-slate-900 p-6 shadow-2xl flex flex-col">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-500/20">
+            <Wrench className="h-5 w-5 text-blue-400" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-lg font-semibold text-white truncate" title={headerText}>
               {headerText}
-            </span>
+            </h3>
+            <p className="text-sm text-slate-400">
+              {isApprovalMode ? 'Agent requests approval' : 'Tool execution details'}
+            </p>
+            {shouldShowActionSummary ? (
+              <p className="mt-1 text-xs text-slate-500">{toolActionLabel}</p>
+            ) : null}
           </div>
           <button
             type="button"
@@ -459,170 +481,168 @@ function ToolDetailDialogComponent({
             className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors flex-shrink-0"
             aria-label={t('dialogs.closeDialog')}
           >
-            <X size={12} />
+            <X size={16} />
           </button>
         </div>
 
-        {isApprovalMode && approvalRequestText ? (
-          <div className="px-3 py-2 border-b border-slate-700/40 bg-slate-900/40 text-xs text-slate-200">
-            <div>
-              <div className="text-[10px] uppercase tracking-wide text-slate-400">
-                Approval request
+        <p className="mt-3 text-sm text-slate-300">{summaryText}</p>
+
+        <button
+          type="button"
+          onClick={() => setDetailsExpanded(prev => !prev)}
+          className="mt-4 inline-flex items-center gap-2 self-start rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700"
+        >
+          {detailsExpanded ? 'Hide Details' : 'Expand Details'}
+          {detailsExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>
+
+        {detailsExpanded && (
+          <div className="mt-4 flex flex-col rounded-xl border border-slate-700/50 bg-slate-950/40 overflow-hidden">
+            {tabBar}
+            <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+              {/* Tool: Action label */}
+              <div className="flex items-center gap-1.5 mb-2">
+                <Wrench size={10} className="text-slate-500 flex-shrink-0" />
+                <span className="text-[10px] font-medium text-slate-400">{toolActionLabel}</span>
               </div>
-              <div className="mt-1 text-slate-100">{approvalRequestText}</div>
-            </div>
-          </div>
-        ) : null}
 
-        {/* Tab bar */}
-        {tabBar}
-
-        {/* Content area */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2">
-          {/* Tool: Action label */}
-          <div className="flex items-center gap-1.5 mb-2">
-            <Wrench size={10} className="text-slate-500 flex-shrink-0" />
-            <span className="text-[10px] font-medium text-slate-400">{toolActionLabel}</span>
-          </div>
-
-          {/* Request Tab */}
-          {activeTab === 'request' && (
-            <div>
-              {viewMode === 'stream' && hasStreamPreview ? (
-                <ToolLiveStreamPreview
-                  frameSrc={beforeFrameSrc}
-                  overlay={streamPreview?.overlay ?? null}
-                  streamLabel={
-                    streamPreview?.streamLabel
-                      ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.before')})`
-                      : t('common.toolDetail.stream.before')
-                  }
-                  streamIcon={streamPreview?.streamIcon ?? undefined}
-                  streamId={streamPreview?.streamId}
-                  resolveStreamById={resolveStreamById}
-                  resolveAssetUrl={resolveAssetUrl}
-                  emptyLabel={t('common.toolDetail.stream.beforeFrameEmpty')}
-                  hideHeader
-                />
-              ) : viewMode === 'stream' && beforeFrameSrc ? (
-                <div className="relative w-full">
-                  <SecureImage
-                    src={beforeFrameSrc}
-                    alt={t('common.toolDetail.stream.before')}
-                    className="w-full max-h-[40vh] rounded object-contain bg-slate-950"
-                    loading="lazy"
-                  />
+              {/* Request Tab */}
+              {activeTab === 'request' && (
+                <div>
+                  {viewMode === 'stream' && hasStreamPreview ? (
+                    <ToolLiveStreamPreview
+                      frameSrc={beforeFrameSrc}
+                      overlay={streamPreview?.overlay ?? null}
+                      streamLabel={
+                        streamPreview?.streamLabel
+                          ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.before')})`
+                          : t('common.toolDetail.stream.before')
+                      }
+                      streamIcon={streamPreview?.streamIcon ?? undefined}
+                      streamId={streamPreview?.streamId}
+                      resolveStreamById={resolveStreamById}
+                      resolveAssetUrl={resolveAssetUrl}
+                      emptyLabel={t('common.toolDetail.stream.beforeFrameEmpty')}
+                      hideHeader
+                    />
+                  ) : viewMode === 'stream' && beforeFrameSrc ? (
+                    <div className="relative w-full">
+                      <SecureImage
+                        src={beforeFrameSrc}
+                        alt={t('common.toolDetail.stream.before')}
+                        className="w-full max-h-[40vh] rounded object-contain bg-slate-950"
+                        loading="lazy"
+                      />
+                    </div>
+                  ) : viewMode === 'curl' ? (
+                    <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
+                      {memoizedCurlCommand}
+                    </pre>
+                  ) : showFormattedRequest && execution && formattedTabsReady.request ? (
+                    <FormattedToolRequestAndResponse
+                      execution={execution}
+                      showResponse={false}
+                      liveStreams={liveStreams}
+                      resolveStreamById={resolveStreamById}
+                      hideStreamPreview
+                    />
+                  ) : showFormattedRequest && execution ? (
+                    <div className="text-[10px] text-slate-500">
+                      {t('common.toolDetail.preparingPreview')}
+                    </div>
+                  ) : hasArguments ? (
+                    <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
+                      {memoizedCurlCommand}
+                    </pre>
+                  ) : (
+                    <p className="text-[10px] text-slate-500 italic">
+                      {t('common.toolDetail.noArguments')}
+                    </p>
+                  )}
                 </div>
-              ) : viewMode === 'curl' ? (
-                <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
-                  {memoizedCurlCommand}
-                </pre>
-              ) : showFormattedRequest && execution && formattedTabsReady.request ? (
-                <FormattedToolRequestAndResponse
-                  execution={execution}
-                  showResponse={false}
-                  liveStreams={liveStreams}
-                  resolveStreamById={resolveStreamById}
-                  hideStreamPreview
-                />
-              ) : showFormattedRequest && execution ? (
-                <div className="text-[10px] text-slate-500">
-                  {t('common.toolDetail.preparingPreview')}
+              )}
+
+              {/* Response Tab */}
+              {activeTab === 'response' && hasResult && (
+                <div className={execution?.isError ? 'text-rose-300' : ''}>
+                  {viewMode === 'stream' && hasStreamPreview ? (
+                    <ToolLiveStreamPreview
+                      frameSrc={afterFrameSrc}
+                      overlay={streamPreview?.overlay ?? null}
+                      streamLabel={
+                        streamPreview?.streamLabel
+                          ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.after')})`
+                          : t('common.toolDetail.stream.after')
+                      }
+                      streamIcon={streamPreview?.streamIcon ?? undefined}
+                      streamId={streamPreview?.streamId}
+                      resolveStreamById={resolveStreamById}
+                      resolveAssetUrl={resolveAssetUrl}
+                      emptyLabel={t('common.toolDetail.stream.afterFrameEmpty')}
+                      hideHeader
+                    />
+                  ) : viewMode === 'stream' && afterFrameSrc ? (
+                    <div className="relative w-full">
+                      <SecureImage
+                        src={afterFrameSrc}
+                        alt={t('common.toolDetail.stream.after')}
+                        className="w-full max-h-[40vh] rounded object-contain bg-slate-950"
+                        loading="lazy"
+                      />
+                    </div>
+                  ) : viewMode === 'curl' ? (
+                    <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
+                      {memoizedResultJson ?? '{}'}
+                    </pre>
+                  ) : showFormattedRequest && execution && formattedTabsReady.response ? (
+                    <FormattedToolRequestAndResponse
+                      execution={execution}
+                      showResponse={true}
+                      liveStreams={liveStreams}
+                      resolveStreamById={resolveStreamById}
+                      hideStreamPreview
+                    />
+                  ) : showFormattedRequest && execution ? (
+                    <div className="text-[10px] text-slate-500">
+                      {t('common.toolDetail.preparingPreview')}
+                    </div>
+                  ) : (
+                    <ResultContent execution={execution} result={toolResult} />
+                  )}
                 </div>
-              ) : hasArguments ? (
-                <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
-                  {memoizedCurlCommand}
-                </pre>
-              ) : (
-                <p className="text-[10px] text-slate-500 italic">
-                  {t('common.toolDetail.noArguments')}
-                </p>
               )}
             </div>
-          )}
+          </div>
+        )}
 
-          {/* Response Tab */}
-          {activeTab === 'response' && hasResult && (
-            <div className={execution?.isError ? 'text-rose-300' : ''}>
-              {viewMode === 'stream' && hasStreamPreview ? (
-                <ToolLiveStreamPreview
-                  frameSrc={afterFrameSrc}
-                  overlay={streamPreview?.overlay ?? null}
-                  streamLabel={
-                    streamPreview?.streamLabel
-                      ? `${streamPreview.streamLabel} (${t('common.toolDetail.stream.after')})`
-                      : t('common.toolDetail.stream.after')
-                  }
-                  streamIcon={streamPreview?.streamIcon ?? undefined}
-                  streamId={streamPreview?.streamId}
-                  resolveStreamById={resolveStreamById}
-                  resolveAssetUrl={resolveAssetUrl}
-                  emptyLabel={t('common.toolDetail.stream.afterFrameEmpty')}
-                  hideHeader
-                />
-              ) : viewMode === 'stream' && afterFrameSrc ? (
-                <div className="relative w-full">
-                  <SecureImage
-                    src={afterFrameSrc}
-                    alt={t('common.toolDetail.stream.after')}
-                    className="w-full max-h-[40vh] rounded object-contain bg-slate-950"
-                    loading="lazy"
-                  />
-                </div>
-              ) : viewMode === 'curl' ? (
-                <pre className="rounded bg-slate-800/60 p-2 max-h-[40vh] overflow-auto whitespace-pre-wrap text-[10px] font-mono text-slate-300 leading-relaxed">
-                  {memoizedResultJson ?? '{}'}
-                </pre>
-              ) : showFormattedRequest && execution && formattedTabsReady.response ? (
-                <FormattedToolRequestAndResponse
-                  execution={execution}
-                  showResponse={true}
-                  liveStreams={liveStreams}
-                  resolveStreamById={resolveStreamById}
-                  hideStreamPreview
-                />
-              ) : showFormattedRequest && execution ? (
-                <div className="text-[10px] text-slate-500">
-                  {t('common.toolDetail.preparingPreview')}
-                </div>
-              ) : (
-                <ResultContent execution={execution} result={toolResult} />
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Fixed footer with approval buttons */}
         {isApprovalMode && onApprove && onReject && (
-          <div className="flex-shrink-0 px-3 py-2 border-t border-slate-700/50 bg-slate-900/80">
-            <div className="grid gap-1.5 grid-cols-3">
-              {onAutopilot && (
-                <button
-                  type="button"
-                  className="py-1.5 px-2 text-[10px] font-medium rounded border border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25 disabled:opacity-60 transition-colors"
-                  onClick={onAutopilot}
-                  disabled={isApproving || isRejecting}
-                >
-                  Autopilot
-                </button>
-              )}
+          <div className="mt-5 flex gap-3">
+            {onAutopilot && (
               <button
                 type="button"
-                className="py-1.5 px-2 text-[10px] font-medium rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-60"
-                onClick={handleApproveClick}
+                className="flex-1 rounded-lg border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700 disabled:opacity-60"
+                onClick={onAutopilot}
                 disabled={isApproving || isRejecting}
               >
-                {isApproving ? '...' : primaryActionLabel}
+                Autopilot
               </button>
-              <button
-                type="button"
-                className="py-1.5 px-2 text-[10px] font-medium rounded border border-slate-600/40 text-slate-400 hover:bg-slate-700/40 disabled:opacity-60"
-                onClick={handleRejectClick}
-                disabled={isApproving || isRejecting}
-              >
-                {isRejecting ? '...' : secondaryActionLabel}
-              </button>
-            </div>
+            )}
+            <button
+              type="button"
+              className="flex-1 rounded-lg border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700 disabled:opacity-60"
+              onClick={handleRejectClick}
+              disabled={isApproving || isRejecting}
+            >
+              {isRejecting ? '...' : secondaryActionLabel}
+            </button>
+            <button
+              type="button"
+              className="flex-1 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-60"
+              onClick={handleApproveClick}
+              disabled={isApproving || isRejecting}
+            >
+              {isApproving ? '...' : primaryActionLabel}
+            </button>
           </div>
         )}
       </div>

@@ -91,6 +91,15 @@ describe('ToolDetailDialog', () => {
       />
     );
 
+    const expandButton = Array.from(host.querySelectorAll('button')).find(button =>
+      button.textContent?.includes('Expand Details')
+    );
+    expect(expandButton).not.toBeNull();
+
+    await act(async () => {
+      expandButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
     const responseTab = Array.from(host.querySelectorAll('button')).find(button =>
       button.textContent?.includes('Response')
     );

@@ -238,7 +238,7 @@ export class CameraTool extends BaseTool {
           fps: args.fps ?? 5,
           width: args.width,
           height: args.height,
-          label: args.label ?? 'Remote Camera',
+          label: args.label ?? 'Camera',
           facingMode: args.facingMode,
         });
 
