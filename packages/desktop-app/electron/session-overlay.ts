@@ -177,7 +177,7 @@ function createAvatarWindow(
     backgroundColor: '#00000000',
     alwaysOnTop: true,
     skipTaskbar: true,
-    resizable: false,
+    resizable: true,
     hasShadow: false,
     webPreferences: {
       preload: getPreloadPath(),
@@ -326,7 +326,7 @@ export async function preloadOverlayWindow(): Promise<void> {
           backgroundColor: '#00000000',
           alwaysOnTop: true,
           skipTaskbar: true,
-          resizable: false,
+          resizable: true,
           hasShadow: false,
           show: false, // Hidden until needed
           webPreferences: {
