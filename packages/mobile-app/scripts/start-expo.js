@@ -705,7 +705,7 @@ if (useDevClient && targetAndroid) {
   const emulator = bootAndroidEmulatorIfNeeded();
   if (emulator) {
     console.log(`[mobile-app] Using emulator: ${emulator.name} (${emulator.id})`);
-    setupAndroidReversePorts(emulator.id, [8787, 8788, 49217, 6173]);
+    setupAndroidReversePorts(emulator.id, [8081, 8787, 8788, 49217, 6173]);
 
     const isInstalled = isAndroidDevBuildInstalled(emulator.id);
     const nativeDepsChanged = hasNativeDepsChanged();
