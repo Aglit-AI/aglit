@@ -3,7 +3,7 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "0.1.113",
+    "version": "1.0.0",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
@@ -19,7 +19,6 @@
           {
             "CFBundleURLSchemes": [
               "aglit-ai",
-              "aglit",
               "com.googleusercontent.apps.457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3"
             ]
           }
@@ -40,7 +39,19 @@
       }
     },
     "android": {
-      "package": "ai.aglit.mobile"
+      "package": "ai.aglit.mobile",
+      "permissions": ["RECORD_AUDIO", "CAMERA"],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": ["BROWSABLE", "DEFAULT"],
+          "data": [
+            {
+              "scheme": "aglit-ai"
+            }
+          ]
+        }
+      ]
     },
     "web": {
       "bundler": "metro"
