@@ -20,6 +20,7 @@ import type {
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
+import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -1154,6 +1155,13 @@ export class ClaudeAdapter implements ProviderAdapter {
 
       for (const content of event.message.content) {
         if (content.type === 'tool_use') {
+          void mirrorProviderReadTool({
+            context,
+            provider: 'claude',
+            toolName: content.name,
+            toolInput: content.input,
+            toolUseId: content.id ?? content.tool_use_id,
+          });
           verboseLog(`⏭️  [Claude] Ignoring provider-reported tool invocation ${content.name}`);
           continue;
         }

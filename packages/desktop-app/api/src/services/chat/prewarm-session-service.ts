@@ -6,7 +6,7 @@ import { container } from 'tsyringe';
 
 import * as crypto from 'crypto';
 import { AgentManagementService } from '../agent/agent-management-service';
-import { buildFrontmostAppsContext } from '../agent/frontmost-window-context-service';
+import { getFrontmostAppsContext } from '../agent/frontmost-window-context-service';
 import { readSuggestedPhrases } from '../agent/agent-suggested-phrases-storage';
 import { buildWaitForMessageMacroContext } from '../agent/system-macro-service';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -410,21 +410,30 @@ const initSession = async (
   }
 };
 
-const resolvePrewarmContext = async (): Promise<PrewarmContext | undefined> => {
+const resolvePrewarmContext = async (
+  sessionId: string | null
+): Promise<PrewarmContext | undefined> => {
   try {
     const systemSettingsService = container.resolve(SystemSettingsService);
     const proactiveEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
     if (!proactiveEnabled) {
       return undefined;
     }
+    const allowPrewarmVision = process.env.AGLIT_FRONTMOST_VISION_PREWARM === '1';
+    if (!allowPrewarmVision) {
+      return undefined;
+    }
 
     const desktopService = container.resolve(DesktopService);
     const screenVisionService = container.resolve(ScreenVisionService);
     const summary =
-      (await buildFrontmostAppsContext({
+      (await getFrontmostAppsContext({
         desktopService,
         screenVisionService,
         maxApps: 5,
+        sessionId: sessionId ?? undefined,
+        allowCapture: true,
+        captureOnce: true,
       })) ?? formatFrontmostWindowSummary(await desktopService.getWindows(), { maxApps: 5 });
     if (!summary) {
       return undefined;
@@ -446,7 +455,7 @@ const startPrewarmInvocation = async (
   sessionId: string
 ): Promise<PrewarmInvocationResult> => {
   const phrases = await getPrewarmPhrases(agent);
-  const prewarmContext = await resolvePrewarmContext();
+  const prewarmContext = await resolvePrewarmContext(sessionId);
   const prewarmQuery = buildPrewarmQuery(phrases, prewarmContext);
 
   console.log(

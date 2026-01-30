@@ -160,6 +160,9 @@ export function addVoiceRoutes(router: Router, options: VoiceSubrouterOptions): 
 
         // If we got a transcription and have LLM integration, process it
         if (result.transcription && sendMessageToLLM) {
+          console.log(
+            `🎤 [VoiceLatency] Transcription routed session=${session.chatSessionId} voiceSessionId=${voiceSessionId} chars=${result.transcription.length}`
+          );
           // Send transcription to LLM in background
           processLLMResponse(
             voiceSessionId,
@@ -312,12 +315,23 @@ async function processLLMResponse(
   try {
     // Stream LLM chunks to client
     let fullResponse = '';
+    const llmStartedAt = Date.now();
+    let firstChunkAt: number | null = null;
+    console.log(
+      `🎤 [VoiceLatency] LLM start session=${chatSessionId} voiceSessionId=${voiceSessionId} chars=${transcription.length}`
+    );
 
     const response = await sendMessageToLLM(
       chatSessionId,
       agentId,
       transcription,
       (chunk: string) => {
+        if (!firstChunkAt) {
+          firstChunkAt = Date.now();
+          console.log(
+            `🎤 [VoiceLatency] LLM first chunk session=${chatSessionId} voiceSessionId=${voiceSessionId} ms=${firstChunkAt - llmStartedAt}`
+          );
+        }
         fullResponse += chunk;
         voiceSessionService.emitLLMChunk(voiceSessionId, chunk, false);
       }
@@ -325,6 +339,9 @@ async function processLLMResponse(
 
     // Emit complete response
     voiceSessionService.emitLLMChunk(voiceSessionId, response, true);
+    console.log(
+      `🎤 [VoiceLatency] LLM complete session=${chatSessionId} voiceSessionId=${voiceSessionId} ms=${Date.now() - llmStartedAt} chars=${response.length}`
+    );
 
     // Generate TTS for the response
     if (response) {

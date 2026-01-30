@@ -895,6 +895,7 @@ export const en = {
       deleteFile: 'Delete File',
       openFile: 'Open File',
       analyzeImage: 'Analyze Image',
+      imageToText: 'Extract Text',
       annotateAsset: 'Annotate Asset',
       searchFiles: 'Search Files',
       // Security warnings
@@ -1419,6 +1420,8 @@ export const en = {
       openFailed: 'Open Failed',
       imageAnalyzed: 'Image Analyzed',
       analysisFailed: 'Analysis Failed',
+      imageTextExtracted: 'Text Extracted',
+      ocrFailed: 'OCR Failed',
       assetAnnotated: 'Asset Annotated',
       annotationFailed: 'Annotation Failed',
       label: 'Label',
@@ -1597,9 +1600,12 @@ export const en = {
         mime: 'MIME',
         bytes: 'Bytes',
         regions: 'Regions',
+        elements: 'Elements',
         matches: 'Matches',
         openedWith: 'Opened With',
         extension: 'Extension',
+        index: 'Index',
+        text: 'Text',
         // Terminal-specific
         shell: 'Shell',
         cwd: 'CWD',
@@ -2355,6 +2361,15 @@ export const en = {
         step3: 'The extension will connect automatically and this dialog will close.',
         waiting: 'Waiting for extension to connect...',
         openStore: 'Open Chrome Web Store',
+      },
+      chromeExtensionUserScripts: {
+        title: 'Enable User Scripts',
+        instructions:
+          'For the best compatibility with custom scripts, enable "Allow User Scripts" in Chrome.',
+        step1: 'Open chrome://extensions and click "Details" on Aglit AI.',
+        step2: 'Turn on "Allow User Scripts".',
+        imageAlt: 'Chrome extension details showing the Allow User Scripts toggle',
+        dismiss: 'Got it',
       },
       proactiveAgentMode: {
         title: 'Enable Proactive Autopilot',

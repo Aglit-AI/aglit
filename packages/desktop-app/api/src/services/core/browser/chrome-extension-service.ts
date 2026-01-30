@@ -40,6 +40,14 @@ interface ExtensionAddScriptResult {
   error?: string;
 }
 
+interface ExtensionNavigateResult {
+  success: boolean;
+  tabId?: number;
+  url?: string;
+  title?: string;
+  error?: string;
+}
+
 @singleton()
 export class ChromeExtensionService {
   private storageManager: FileStorageManager;
@@ -47,6 +55,8 @@ export class ChromeExtensionService {
   private lastCheckTime: number = 0;
   private readonly checkCacheDurationMs = 5000; // Cache extension availability for 5 seconds
   private sharedSecret: string | null = null;
+  private lastNativeHostInstallAttempt = 0;
+  private readonly nativeHostInstallCooldownMs = 60000;
 
   constructor() {
     this.storageManager = new FileStorageManager();
@@ -62,6 +72,41 @@ export class ChromeExtensionService {
     return this.storageManager.getFullFilePath([SECRET_FILE_NAME], {
       ensureDirectory: false,
     });
+  }
+
+  private clearNativeHostPortFile(): void {
+    try {
+      const portFile = this.storageManager.getFullFilePath(
+        ['logs', 'chrome-native-host.port'],
+        {
+          ensureDirectory: false,
+        }
+      );
+      if (fs.existsSync(portFile)) {
+        fs.unlinkSync(portFile);
+      }
+    } catch (error) {
+      console.warn('⚠️ [ChromeExtensionService] Failed to clear native host port file:', error);
+    }
+  }
+
+  private async ensureNativeHostInstalled(reason: string): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastNativeHostInstallAttempt < this.nativeHostInstallCooldownMs) {
+      return;
+    }
+    this.lastNativeHostInstallAttempt = now;
+    try {
+      console.log(
+        `🔧 [ChromeExtensionService] Refreshing native host manifest (${reason})`
+      );
+      await this.installNativeMessagingHost();
+    } catch (error) {
+      console.warn(
+        '⚠️ [ChromeExtensionService] Failed to refresh native host manifest:',
+        error
+      );
+    }
   }
 
   /**
@@ -450,6 +495,7 @@ export class ChromeExtensionService {
         if (!fs.existsSync(portFile)) {
           clearTimeout(timer);
           console.warn('⚠️ [ChromeExtensionService] Native host port file missing:', portFile);
+          void this.ensureNativeHostInstalled('port-file-missing');
           reject(
             new Error(
               'Native host not running - Chrome extension must be running to use this feature'
@@ -462,6 +508,7 @@ export class ChromeExtensionService {
         if (isNaN(port) || port < 1024 || port > 65535) {
           clearTimeout(timer);
           console.warn('⚠️ [ChromeExtensionService] Invalid native host port:', port);
+          void this.ensureNativeHostInstalled('invalid-port');
           reject(new Error('Invalid native host port'));
           return;
         }
@@ -506,6 +553,11 @@ export class ChromeExtensionService {
         req.on('error', (error: Error) => {
           clearTimeout(timer);
           console.warn('⚠️ [ChromeExtensionService] Native host connection failed:', error.message);
+          if (error.message.includes('ECONNREFUSED')) {
+            this.clearNativeHostPortFile();
+            this.refreshAvailability();
+          }
+          void this.ensureNativeHostInstalled('connection-failed');
           reject(new Error(`Native host connection failed: ${error.message}`));
         });
 
@@ -513,6 +565,7 @@ export class ChromeExtensionService {
           req.destroy();
           clearTimeout(timer);
           console.warn('⚠️ [ChromeExtensionService] Native host request timeout');
+          this.refreshAvailability();
           reject(new Error('Native host request timeout'));
         });
 
@@ -662,6 +715,29 @@ export class ChromeExtensionService {
       return { success: true, tabId: response.tabId };
     }
     return { success: false, error: response.error || 'Failed to open tab' };
+  }
+
+  async navigateTab(
+    url: string,
+    options?: { tabId?: number; timeoutMs?: number }
+  ): Promise<ExtensionNavigateResult> {
+    const available = await this.isExtensionAvailable();
+    if (!available) {
+      return { success: false, error: 'Chrome extension not available' };
+    }
+    const response = await this.sendNativeMessage(
+      { type: 'navigateTab', url, tabId: options?.tabId, timeoutMs: options?.timeoutMs },
+      Math.max(options?.timeoutMs ?? 12000, 1000)
+    );
+    if (response.ok) {
+      return {
+        success: true,
+        tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
+        url: typeof response.url === 'string' ? response.url : undefined,
+        title: typeof response.title === 'string' ? response.title : undefined,
+      };
+    }
+    return { success: false, error: response.error || 'Failed to navigate tab' };
   }
 
   async closeTab(tabId: number): Promise<{ success: boolean; error?: string }> {
@@ -914,12 +990,7 @@ export class ChromeExtensionService {
         'Google',
         'Chrome'
       );
-      return ['Default', 'Profile 1', 'Profile 2', 'Profile 3', 'Profile 4', 'Profile 5'].flatMap(
-        profile => [
-          path.join(basePath, profile, 'Preferences'),
-          path.join(basePath, profile, 'Secure Preferences'),
-        ]
-      );
+      return this.buildChromePreferencesPaths(basePath);
     }
 
     if (process.platform === 'win32') {
@@ -929,21 +1000,36 @@ export class ChromeExtensionService {
         'Chrome',
         'User Data'
       );
-      return ['Default', 'Profile 1', 'Profile 2', 'Profile 3', 'Profile 4', 'Profile 5'].flatMap(
-        profile => [
-          path.join(basePath, profile, 'Preferences'),
-          path.join(basePath, profile, 'Secure Preferences'),
-        ]
-      );
+      return this.buildChromePreferencesPaths(basePath);
     }
 
     const basePath = path.join(os.homedir(), '.config', 'google-chrome');
-    return ['Default', 'Profile 1', 'Profile 2', 'Profile 3', 'Profile 4', 'Profile 5'].flatMap(
-      profile => [
+    return this.buildChromePreferencesPaths(basePath);
+  }
+
+  private buildChromePreferencesPaths(basePath: string): string[] {
+    try {
+      if (!fs.existsSync(basePath)) {
+        return [];
+      }
+
+      const entries = fs.readdirSync(basePath, { withFileTypes: true });
+      const profileDirs = entries
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+        .filter(name => name === 'Default' || name.startsWith('Profile '));
+
+      return profileDirs.flatMap(profile => [
         path.join(basePath, profile, 'Preferences'),
         path.join(basePath, profile, 'Secure Preferences'),
-      ]
-    );
+      ]);
+    } catch (error) {
+      console.warn(
+        '⚠️ [ChromeExtensionService] Failed to enumerate Chrome profiles:',
+        error
+      );
+      return [];
+    }
   }
 
   private findInstalledExtensionIds(): string[] {

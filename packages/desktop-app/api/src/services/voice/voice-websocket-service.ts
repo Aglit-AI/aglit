@@ -1443,6 +1443,7 @@ class VoiceWebSocketService {
             voiceLog(`⏸️ [VoiceWS] Sending session_paused to client`);
             this.sendJson(session.ws, {
               type: 'session_paused',
+              sessionId: eventSessionId,
               reason: 'pending_approval',
               data: event.data,
               timestamp: Date.now(),
@@ -1520,6 +1521,12 @@ class VoiceWebSocketService {
             // Send as dialog text (without animation prefix)
             this.sendJson(session.ws, {
               type: 'llm_chunk',
+              text: approvalMessage,
+              spoken: true,
+              timestamp: Date.now(),
+            });
+            this.sendJson(session.ws, {
+              type: 'llm_end',
               text: approvalMessage,
               timestamp: Date.now(),
             });
@@ -1643,9 +1650,17 @@ class VoiceWebSocketService {
               session.pendingApprovalToolIds?.delete(executionId);
             }
 
+            const hasApprovalRequest =
+              typeof args?.x_aglit_ai_approval_request === 'string' &&
+              args.x_aglit_ai_approval_request.trim().length > 0;
+
             // Skip tool_reason for tools that have their own speech content or were pending approval
             const skipToolReason =
-              isAvatarSpeak || isRespondToUserMessage || isRequestUserInput || wasPendingApproval;
+              isAvatarSpeak ||
+              isRespondToUserMessage ||
+              isRequestUserInput ||
+              wasPendingApproval ||
+              hasApprovalRequest;
 
             // Also skip tool reason if the LLM just output text explaining what it's doing
             // This prevents redundant speech like "I'll check the markets" + "Opening a web page"
@@ -1723,6 +1738,7 @@ class VoiceWebSocketService {
                 this.sendJson(session.ws, {
                   type: 'llm_chunk',
                   text: finalMessage,
+                  spoken: true,
                   timestamp: Date.now(),
                 });
                 // Signal completion so UI clears streaming/loading state.
@@ -1755,6 +1771,7 @@ class VoiceWebSocketService {
                 this.sendJson(session.ws, {
                   type: 'llm_chunk',
                   text: summary,
+                  spoken: true,
                   timestamp: Date.now(),
                 });
                 // End streaming so UI doesn't stay stuck in loading while awaiting user input.
@@ -2383,7 +2400,12 @@ class VoiceWebSocketService {
       const wav = buildWavFromPCM(session.lastUserAudio, sampleRate);
       const message = 'Replaying your last message.';
       this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-      this.sendJson(session.ws, { type: 'llm_chunk', text: message, timestamp: Date.now() });
+      this.sendJson(session.ws, {
+        type: 'llm_chunk',
+        text: message,
+        spoken: true,
+        timestamp: Date.now(),
+      });
       this.sendJson(session.ws, { type: 'llm_end', text: message, timestamp: Date.now() });
       this.streamTTSAudio(chatSessionId, wav, 'wav');
       return;
@@ -2392,7 +2414,12 @@ class VoiceWebSocketService {
     if (session.lastUserTranscription) {
       const message = `I don't have the raw audio, but you said: "${session.lastUserTranscription}".`;
       this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-      this.sendJson(session.ws, { type: 'llm_chunk', text: message, timestamp: Date.now() });
+      this.sendJson(session.ws, {
+        type: 'llm_chunk',
+        text: message,
+        spoken: true,
+        timestamp: Date.now(),
+      });
       this.sendJson(session.ws, { type: 'llm_end', text: message, timestamp: Date.now() });
       void this.speakFiller(session, message, lang).catch(err =>
         console.error(`🗣️ [VoiceWS] Failed to speak replay fallback:`, err)
@@ -2402,7 +2429,12 @@ class VoiceWebSocketService {
 
     const message = "I don't have a previous recording to replay yet.";
     this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-    this.sendJson(session.ws, { type: 'llm_chunk', text: message, timestamp: Date.now() });
+    this.sendJson(session.ws, {
+      type: 'llm_chunk',
+      text: message,
+      spoken: true,
+      timestamp: Date.now(),
+    });
     this.sendJson(session.ws, { type: 'llm_end', text: message, timestamp: Date.now() });
     void this.speakFiller(session, message, lang).catch(err =>
       console.error(`🗣️ [VoiceWS] Failed to speak replay unavailable message:`, err)
@@ -2531,6 +2563,9 @@ class VoiceWebSocketService {
         return;
       }
       const normalizedTranscription = this.normalizeWakeWordText(session, trimmed);
+      voiceLog(
+        `🎤 [VoiceLatency] WS transcription session=${chatSessionId ?? 'unknown'} chars=${normalizedTranscription.length} reason=${reason}`
+      );
       // Remember last transcription for replay fallbacks
       session.lastUserTranscription = normalizedTranscription;
       session.lastUserTranscriptionTimestamp = Date.now();
@@ -3132,7 +3167,7 @@ class VoiceWebSocketService {
           wakeWordResult.action === 'wake_word' && wakeWordResult.matchedWord;
 
         // Only route to intent classifier if wake word was detected AND there are pending approvals
-        const chatSessionId = session.config.sessionId;
+        const chatSessionId = this.resolveApprovalSessionId(session);
         if (wakeWordDetected && chatSessionId) {
           const { PausedToolService: PTS } = require('../agent/paused-tool-service');
           const pausedToolService = container.resolve(PTS) as any;
@@ -3884,6 +3919,7 @@ class VoiceWebSocketService {
         this.sendJson(session.ws, {
           type: 'llm_chunk',
           text: fillerDisplay,
+          spoken: true,
           timestamp: Date.now(),
         });
         voiceConsoleLog(`🗣️ [VoiceWS] FILLER: Sent llm_start and llm_chunk to client`);
@@ -3946,7 +3982,12 @@ class VoiceWebSocketService {
               .then(processedText => {
                 const displayText = stripNamespaceMarkers(processedText);
                 // Send the processed text as llm response so it appears in chat dialog
-                this.sendJson(ws, { type: 'llm_chunk', text: displayText, timestamp: Date.now() });
+                this.sendJson(ws, {
+                  type: 'llm_chunk',
+                  text: displayText,
+                  spoken: true,
+                  timestamp: Date.now(),
+                });
               })
               .catch(err => {
                 console.error('[VoiceWS] Error in substituteVariables:', err);
@@ -4498,7 +4539,7 @@ class VoiceWebSocketService {
         }
         // No wake word detected - only allow approval commands when pending approvals exist.
         // IMPORTANT: Pre-filter with keywords to avoid burning LLM quota on background noise
-        const chatSessionId = session.config.sessionId;
+        const chatSessionId = this.resolveApprovalSessionId(session);
         if (chatSessionId) {
           const { PausedToolService: PTS } = require('../agent/paused-tool-service');
           const pausedToolService = container.resolve(PTS) as any;
@@ -4649,6 +4690,7 @@ class VoiceWebSocketService {
             this.sendJson(session.ws, {
               type: 'llm_chunk',
               text: prewarmGreeting,
+              spoken: true,
               timestamp: Date.now(),
             });
             void this.speakFiller(
@@ -5122,6 +5164,15 @@ class VoiceWebSocketService {
     return null;
   }
 
+  private resolveApprovalSessionId(session: VoiceSession): string | null {
+    const activeSessionId = session.config.activeSessionId?.trim();
+    if (activeSessionId) {
+      return activeSessionId;
+    }
+    const fallbackSessionId = session.config.sessionId?.trim();
+    return fallbackSessionId || null;
+  }
+
   private ensureTtsRouting(session: VoiceSession, chatSessionId: string): void {
     if (!chatSessionId) {
       return;
@@ -5554,6 +5605,7 @@ class VoiceWebSocketService {
             }
             this.sendJson(session.ws, {
               type: 'session_paused',
+              sessionId: chatSessionId,
               reason: 'pending_approval',
               message: 'There is a pending tool approval. Please approve or reject it first.',
               timestamp: Date.now(),
@@ -5562,6 +5614,7 @@ class VoiceWebSocketService {
             this.sendJson(session.ws, {
               type: 'llm_chunk',
               text: 'There is a pending approval. Please check the approval dialog.',
+              spoken: true,
               timestamp: Date.now(),
             });
             this.sendJson(session.ws, {
@@ -5717,12 +5770,12 @@ class VoiceWebSocketService {
 
           // Get the LLM-generated approval request from the pending entry
           let message = 'I need your approval to continue.';
-          const chatSessionId = session.config.sessionId;
-          if (chatSessionId && session.lastPendingApprovalId) {
+          const approvalSessionId = chatSessionId;
+          if (approvalSessionId && session.lastPendingApprovalId) {
             const { PausedToolService: PTS } = require('../agent/paused-tool-service');
             const pausedToolService = container.resolve(PTS) as any;
             const pendingApprovals =
-              pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
+              pausedToolService.listPendingApprovalsForSession?.(approvalSessionId) || [];
             const pendingEntry = pendingApprovals.find(
               (p: any) => p.id === session.lastPendingApprovalId
             );
@@ -5738,6 +5791,7 @@ class VoiceWebSocketService {
           this.sendJson(session.ws, {
             type: 'llm_chunk',
             text: messageDisplay,
+            spoken: true,
             timestamp: Date.now(),
           });
           this.sendJson(session.ws, {

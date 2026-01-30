@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 /**
- * E2E test for desktop view + click using vision index.
+ * E2E test for desktop view + click using image_to_text OCR output.
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
@@ -11,8 +11,6 @@
  */
 
 import { TestHarness } from '@aglit-ai/testing';
-import * as fs from 'fs';
-import * as path from 'path';
 
 const TEST_TIMEOUT_MS = 120000;
 const TEST_AGENT_ID = 'test-desktop-view-click';
@@ -74,6 +72,29 @@ const resolvePointFromAnalysis = (analysisText: string): { x: number; y: number 
   const jsonPoint = extractJsonObject(analysisText);
   if (jsonPoint && typeof jsonPoint.x === 'number' && typeof jsonPoint.y === 'number') {
     return { x: jsonPoint.x, y: jsonPoint.y };
+  }
+  return null;
+};
+
+const parseImageToTextPayload = (text: string): Record<string, any> | null => {
+  if (!text) {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return extractJsonObject(text);
+  }
+};
+
+const getDisplayScreenshotPath = (display: any): string | null => {
+  if (!display) return null;
+  if (typeof display.screenshotPath === 'string') return display.screenshotPath;
+  if (typeof display.screenshot === 'string') return display.screenshot;
+  if (display.screenshot && typeof display.screenshot === 'object') {
+    const record = display.screenshot as { screenshotPath?: string; path?: string };
+    if (typeof record.screenshotPath === 'string') return record.screenshotPath;
+    if (typeof record.path === 'string') return record.path;
   }
   return null;
 };
@@ -241,10 +262,29 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
       }
 
       const primary = displays.find((display: any) => display.primary) ?? displays[0];
-      const vision = primary?.vision;
-      const elements = Array.isArray(vision?.e) ? vision.e : [];
+      const primaryScreenshotPath = getDisplayScreenshotPath(primary);
+      if (!primaryScreenshotPath) {
+        console.log('⚠️ Missing screenshot path for primary display.');
+        return;
+      }
+
+      const imageToTextResult = await executeWithAgentRetry(
+        'p1_file',
+        { action: 'image_to_text', file_path: primaryScreenshotPath },
+        `desktop-image-to-text-${Date.now().toString(36)}`
+      );
+      if (!imageToTextResult || !imageToTextResult.success) {
+        console.log('⚠️ image_to_text failed:', imageToTextResult?.response);
+        return;
+      }
+
+      const imageToTextPayload = parseImageToTextPayload(imageToTextResult.response || '');
+      const elements = Array.isArray(imageToTextPayload?.elements)
+        ? imageToTextPayload?.elements
+        : [];
+      const imageSize = Array.isArray(imageToTextPayload?.size) ? imageToTextPayload?.size : null;
       if (!elements.length) {
-        console.log('⚠️ No vision elements available.');
+        console.log('⚠️ No OCR elements available.');
         return;
       }
 
@@ -254,157 +294,176 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
         .slice(0, 30);
       console.log(`Vision elements: ${elements.length}`);
       console.log(`Vision labels sample: ${labelSamples.join(' | ')}`);
-      if (vision?.indexPath) {
-        console.log(`Vision index path: ${vision.indexPath}`);
+      if (imageToTextPayload?.indexPath) {
+        console.log(`Image-to-text index path: ${imageToTextPayload.indexPath}`);
       }
 
-      if (vision?.indexPath) {
-        const captureDir = path.dirname(vision.indexPath);
-        const files = fs.readdirSync(captureDir);
-        const screenshotFile = files.find(file => file.endsWith('.png'));
-        if (screenshotFile) {
-          const screenshotPath = path.join(captureDir, screenshotFile);
-          const analysisResult = await executeWithAgentRetry(
-            'p1_file',
-            {
-              action: 'image_analyze',
-              file_path: screenshotPath,
-              query:
-                'Find the macOS Control Center icon (two rounded pills) in the top-right menu bar. ' +
-                'Return ONLY JSON: {"x":<number>,"y":<number>} in image pixels.',
-            },
-            `desktop-image-analyze-control-center-${Date.now().toString(36)}`
-          );
-          if (analysisResult && analysisResult.success) {
-            const analysisText = analysisResult.response || '';
-            const point = extractCenterPointFromText(analysisText);
-            const jsonPoint = extractJsonObject(analysisText);
-            const centerPoint =
-              point ||
-              (jsonPoint && typeof jsonPoint.x === 'number' && typeof jsonPoint.y === 'number'
-                ? { x: jsonPoint.x, y: jsonPoint.y }
-                : null);
-            if (centerPoint && primary?.bounds && Array.isArray(vision?.s)) {
-              const [screenWidth, screenHeight] = vision.s;
-              const scaleX = primary.bounds.width / screenWidth;
-              const scaleY = primary.bounds.height / screenHeight;
-              const clickX = Math.round(primary.bounds.x + centerPoint.x * scaleX);
-              const clickY = Math.round(primary.bounds.y + centerPoint.y * scaleY);
-              console.log(`Image analyze Control Center click at ${clickX}, ${clickY}`);
-              const analyzeClickResult = await executeWithAgentRetry(
-                'p1_desktop',
-                { action: 'click', appId: 'desktop', x: clickX, y: clickY },
-                `desktop-image-analyze-control-center-click-${Date.now().toString(36)}`
-              );
-              if (analyzeClickResult && analyzeClickResult.success) {
+      {
+        const analysisResult = await executeWithAgentRetry(
+          'p1_file',
+          {
+            action: 'image_analyze',
+            file_path: primaryScreenshotPath,
+            query:
+              'Find the macOS Control Center icon (two rounded pills) in the top-right menu bar. ' +
+              'Return ONLY JSON: {"x":<number>,"y":<number>} in image pixels.',
+          },
+          `desktop-image-analyze-control-center-${Date.now().toString(36)}`
+        );
+        if (analysisResult && analysisResult.success) {
+          const analysisText = analysisResult.response || '';
+          const point = extractCenterPointFromText(analysisText);
+          const jsonPoint = extractJsonObject(analysisText);
+          const centerPoint =
+            point ||
+            (jsonPoint && typeof jsonPoint.x === 'number' && typeof jsonPoint.y === 'number'
+              ? { x: jsonPoint.x, y: jsonPoint.y }
+              : null);
+          if (centerPoint && primary?.bounds && Array.isArray(imageSize)) {
+            const [screenWidth, screenHeight] = imageSize;
+            const scaleX = primary.bounds.width / screenWidth;
+            const scaleY = primary.bounds.height / screenHeight;
+            const clickX = Math.round(primary.bounds.x + centerPoint.x * scaleX);
+            const clickY = Math.round(primary.bounds.y + centerPoint.y * scaleY);
+            console.log(`Image analyze Control Center click at ${clickX}, ${clickY}`);
+            const analyzeClickResult = await executeWithAgentRetry(
+              'p1_desktop',
+              { action: 'click', appId: 'desktop', x: clickX, y: clickY },
+              `desktop-image-analyze-control-center-click-${Date.now().toString(36)}`
+            );
+            if (analyzeClickResult && analyzeClickResult.success) {
+              await new Promise(resolve => setTimeout(resolve, 800));
+              const retryView = await runView('desktop-view-retry');
+              if (retryView && retryView.success) {
+                const retryMeta = retryView.rawResult?._meta as any;
+                const retryData = retryMeta?.data ?? retryMeta?.result ?? {};
+                const retryDisplays = Array.isArray(retryData.displays)
+                  ? retryData.displays
+                  : Array.isArray(retryMeta?.displays)
+                    ? retryMeta.displays
+                    : [];
+                const retryDisplay = retryDisplays[0];
+                const retryScreenshotPath = getDisplayScreenshotPath(retryDisplay);
+                if (!retryDisplay?.bounds || !retryScreenshotPath) {
+                  console.log('⚠️ Missing retry display or screenshot path.');
+                  return;
+                }
+
+                const retryImageToTextResult = await executeWithAgentRetry(
+                  'p1_file',
+                  { action: 'image_to_text', file_path: retryScreenshotPath },
+                  `desktop-image-to-text-retry-${Date.now().toString(36)}`
+                );
+                if (!retryImageToTextResult || !retryImageToTextResult.success) {
+                  console.log('⚠️ image_to_text retry failed:', retryImageToTextResult?.response);
+                  return;
+                }
+                const retryPayload = parseImageToTextPayload(
+                  retryImageToTextResult.response || ''
+                );
+                const retrySize = Array.isArray(retryPayload?.size)
+                  ? retryPayload?.size
+                  : null;
+
+                const screenMirroringAnalysis = await executeWithAgentRetry(
+                  'p1_file',
+                  {
+                    action: 'image_analyze',
+                    file_path: retryScreenshotPath,
+                    query:
+                      'Find the "Screen Mirroring" button in the Control Center panel. ' +
+                      'Return ONLY JSON: {"x":<number>,"y":<number>} in image pixels.',
+                  },
+                  `desktop-image-analyze-screen-mirroring-${Date.now().toString(36)}`
+                );
+                if (!screenMirroringAnalysis || !screenMirroringAnalysis.success) {
+                  console.log(
+                    '⚠️ image_analyze Screen Mirroring failed:',
+                    screenMirroringAnalysis?.response
+                  );
+                  return;
+                }
+
+                const screenMirroringText = screenMirroringAnalysis.response || '';
+                const screenMirroringPoint = resolvePointFromAnalysis(screenMirroringText);
+                if (!screenMirroringPoint) {
+                  console.log('⚠️ image_analyze Screen Mirroring did not return coordinates.');
+                  console.log(
+                    `image_analyze Screen Mirroring response (head): ${screenMirroringText.slice(0, 400)}`
+                  );
+                  return;
+                }
+
+                if (!Array.isArray(retrySize)) {
+                  console.log('⚠️ Missing image_to_text size for coordinate transform.');
+                  return;
+                }
+
+                const [retryScreenWidth, retryScreenHeight] = retrySize;
+                const retryScaleX = retryDisplay.bounds.width / retryScreenWidth;
+                const retryScaleY = retryDisplay.bounds.height / retryScreenHeight;
+                const screenMirroringClickX = Math.round(
+                  retryDisplay.bounds.x + screenMirroringPoint.x * retryScaleX
+                );
+                const screenMirroringClickY = Math.round(
+                  retryDisplay.bounds.y + screenMirroringPoint.y * retryScaleY
+                );
+                console.log(
+                  `Image analyze Screen Mirroring click at ${screenMirroringClickX}, ${screenMirroringClickY}`
+                );
+                const screenMirroringClickResult = await executeWithAgentRetry(
+                  'p1_desktop',
+                  {
+                    action: 'click',
+                    appId: 'desktop',
+                    x: screenMirroringClickX,
+                    y: screenMirroringClickY,
+                  },
+                  `desktop-image-analyze-screen-mirroring-click-${Date.now().toString(36)}`
+                );
+                if (!screenMirroringClickResult || !screenMirroringClickResult.success) {
+                  console.log(
+                    '⚠️ image analyze Screen Mirroring click failed:',
+                    screenMirroringClickResult?.response
+                  );
+                  return;
+                }
+
                 await new Promise(resolve => setTimeout(resolve, 800));
-                const retryView = await runView('desktop-view-retry');
-                if (retryView && retryView.success) {
-                  const retryMeta = retryView.rawResult?._meta as any;
-                  const retryData = retryMeta?.data ?? retryMeta?.result ?? {};
-                  const retryDisplays = Array.isArray(retryData.displays)
-                    ? retryData.displays
-                    : Array.isArray(retryMeta?.displays)
-                      ? retryMeta.displays
-                      : [];
-                  const retryDisplay = retryDisplays[0];
-                  const retryVision = retryDisplay?.vision;
-                  const retryIndexPath = retryVision?.indexPath as string | undefined;
-                  if (retryDisplay?.bounds && Array.isArray(retryVision?.s) && retryIndexPath) {
-                    const retryCaptureDir = path.dirname(retryIndexPath);
-                    const retryFiles = fs.readdirSync(retryCaptureDir);
-                    const retryScreenshotFile = retryFiles.find(file => file.endsWith('.png'));
-                    if (retryScreenshotFile) {
-                      const retryScreenshotPath = path.join(retryCaptureDir, retryScreenshotFile);
-                      const screenMirroringAnalysis = await executeWithAgentRetry(
-                        'p1_file',
-                        {
-                          action: 'image_analyze',
-                          file_path: retryScreenshotPath,
-                          query:
-                            'Find the "Screen Mirroring" button in the Control Center panel. ' +
-                            'Return ONLY JSON: {"x":<number>,"y":<number>} in image pixels.',
-                        },
-                        `desktop-image-analyze-screen-mirroring-${Date.now().toString(36)}`
-                      );
-                      if (!screenMirroringAnalysis || !screenMirroringAnalysis.success) {
-                        console.log(
-                          '⚠️ image_analyze Screen Mirroring failed:',
-                          screenMirroringAnalysis?.response
-                        );
-                        return;
-                      }
 
-                      const screenMirroringText = screenMirroringAnalysis.response || '';
-                      const screenMirroringPoint = resolvePointFromAnalysis(screenMirroringText);
-                      if (!screenMirroringPoint) {
-                        console.log(
-                          '⚠️ image_analyze Screen Mirroring did not return coordinates.'
-                        );
-                        console.log(
-                          `image_analyze Screen Mirroring response (head): ${screenMirroringText.slice(0, 400)}`
-                        );
-                        return;
-                      }
-
-                      const [retryScreenWidth, retryScreenHeight] = retryVision.s;
-                      const retryScaleX = retryDisplay.bounds.width / retryScreenWidth;
-                      const retryScaleY = retryDisplay.bounds.height / retryScreenHeight;
-                      const screenMirroringClickX = Math.round(
-                        retryDisplay.bounds.x + screenMirroringPoint.x * retryScaleX
-                      );
-                      const screenMirroringClickY = Math.round(
-                        retryDisplay.bounds.y + screenMirroringPoint.y * retryScaleY
-                      );
-                      console.log(
-                        `Image analyze Screen Mirroring click at ${screenMirroringClickX}, ${screenMirroringClickY}`
-                      );
-                      const screenMirroringClickResult = await executeWithAgentRetry(
-                        'p1_desktop',
-                        {
-                          action: 'click',
-                          appId: 'desktop',
-                          x: screenMirroringClickX,
-                          y: screenMirroringClickY,
-                        },
-                        `desktop-image-analyze-screen-mirroring-click-${Date.now().toString(36)}`
-                      );
-                      if (!screenMirroringClickResult || !screenMirroringClickResult.success) {
-                        console.log(
-                          '⚠️ image analyze Screen Mirroring click failed:',
-                          screenMirroringClickResult?.response
-                        );
-                        return;
-                      }
-
-                      await new Promise(resolve => setTimeout(resolve, 800));
-
-                      const tvView = await runView('desktop-view-tv');
-                      if (!tvView || !tvView.success) {
-                        console.log('⚠️ TV view failed:', tvView?.response);
-                        return;
-                      }
-                      const tvMeta = tvView.rawResult?._meta as any;
-                      const tvData = tvMeta?.data ?? tvMeta?.result ?? {};
+                const tvView = await runView('desktop-view-tv');
+                if (!tvView || !tvView.success) {
+                  console.log('⚠️ TV view failed:', tvView?.response);
+                  return;
+                }
+                const tvMeta = tvView.rawResult?._meta as any;
+                const tvData = tvMeta?.data ?? tvMeta?.result ?? {};
                       const tvDisplays = Array.isArray(tvData.displays)
                         ? tvData.displays
                         : Array.isArray(tvMeta?.displays)
                           ? tvMeta.displays
                           : [];
                       const tvDisplay = tvDisplays[0];
-                      const tvVision = tvDisplay?.vision;
-                      const tvIndexPath = tvVision?.indexPath as string | undefined;
-                      if (!tvDisplay?.bounds || !Array.isArray(tvVision?.s) || !tvIndexPath) {
+                      const tvScreenshotPath = getDisplayScreenshotPath(tvDisplay);
+                      if (!tvDisplay?.bounds || !tvScreenshotPath) {
                         return;
                       }
-                      const tvCaptureDir = path.dirname(tvIndexPath);
-                      const tvFiles = fs.readdirSync(tvCaptureDir);
-                      const tvScreenshotFile = tvFiles.find(file => file.endsWith('.png'));
-                      if (!tvScreenshotFile) {
+                      const tvImageToTextResult = await executeWithAgentRetry(
+                        'p1_file',
+                        { action: 'image_to_text', file_path: tvScreenshotPath },
+                        `desktop-image-to-text-tv-${Date.now().toString(36)}`
+                      );
+                      if (!tvImageToTextResult || !tvImageToTextResult.success) {
+                        console.log('⚠️ image_to_text TV failed:', tvImageToTextResult?.response);
+                        return;
+                      }
+                      const tvPayload = parseImageToTextPayload(tvImageToTextResult.response || '');
+                      const tvSize = Array.isArray(tvPayload?.size) ? tvPayload?.size : null;
+                      if (!Array.isArray(tvSize)) {
+                        console.log('⚠️ Missing image_to_text size for TV view.');
                         return;
                       }
                       const tvName = process.env.AIRPLAY_TARGET_NAME || 'SmartTV 4k';
-                      const tvScreenshotPath = path.join(tvCaptureDir, tvScreenshotFile);
                       const tvAnalysis = await executeWithAgentRetry(
                         'p1_file',
                         {
@@ -427,7 +486,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
                         console.log(`image_analyze TV response (head): ${tvText.slice(0, 400)}`);
                         return;
                       }
-                      const [tvScreenWidth, tvScreenHeight] = tvVision.s;
+                      const [tvScreenWidth, tvScreenHeight] = tvSize;
                       const tvScaleX = tvDisplay.bounds.width / tvScreenWidth;
                       const tvScaleY = tvDisplay.bounds.height / tvScreenHeight;
                       const tvClickX = Math.round(tvDisplay.bounds.x + tvPoint.x * tvScaleX);
@@ -452,26 +511,15 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
       if (!target) {
         console.log('⚠️ No Control Center/AirPlay element found.');
         const bounds = primary?.bounds;
-        const size = Array.isArray(vision?.s) ? vision.s : null;
-        const indexPath = vision?.indexPath as string | undefined;
-        if (!bounds || !size || !indexPath) {
+        const size = Array.isArray(imageSize) ? imageSize : null;
+        if (!bounds || !size) {
           return;
         }
-
-        const captureDir = path.dirname(indexPath);
-        const files = fs.readdirSync(captureDir);
-        const screenshotFile = files.find(file => file.endsWith('.png'));
-        if (!screenshotFile) {
-          console.log('⚠️ No screenshot file found for image analysis.');
-          return;
-        }
-
-        const screenshotPath = path.join(captureDir, screenshotFile);
         const analysisResult = await executeWithAgentRetry(
           'p1_file',
           {
             action: 'image_analyze',
-            file_path: screenshotPath,
+            file_path: primaryScreenshotPath,
             query:
               'Find the macOS Control Center icon or Screen Mirroring icon in the menu bar. ' +
               'Hint: it is usually in the top-right corner and looks like two rounded pills. ' +
@@ -537,22 +585,28 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
             ? retryMeta.displays
             : [];
         const retryDisplay = retryDisplays[0];
-        const retryVision = retryDisplay?.vision;
-        const retryIndexPath = retryVision?.indexPath as string | undefined;
-        if (!retryDisplay?.bounds || !Array.isArray(retryVision?.s) || !retryIndexPath) {
+        const retryScreenshotPath = getDisplayScreenshotPath(retryDisplay);
+        if (!retryDisplay?.bounds || !retryScreenshotPath) {
           return;
         }
 
-        const retryCaptureDir = path.dirname(retryIndexPath);
-        const retryFiles = fs.readdirSync(retryCaptureDir);
-        const retryScreenshotFile = retryFiles.find(file => file.endsWith('.png'));
-        if (!retryScreenshotFile) {
-          console.log('⚠️ No retry screenshot file found for image analysis.');
+        const retryImageToTextResult = await executeWithAgentRetry(
+          'p1_file',
+          { action: 'image_to_text', file_path: retryScreenshotPath },
+          `desktop-image-to-text-fallback-${Date.now().toString(36)}`
+        );
+        if (!retryImageToTextResult || !retryImageToTextResult.success) {
+          console.log('⚠️ image_to_text fallback failed:', retryImageToTextResult?.response);
+          return;
+        }
+        const retryPayload = parseImageToTextPayload(retryImageToTextResult.response || '');
+        const retrySize = Array.isArray(retryPayload?.size) ? retryPayload?.size : null;
+        if (!Array.isArray(retrySize)) {
+          console.log('⚠️ Missing image_to_text size for retry coordinate transform.');
           return;
         }
 
         const tvName = process.env.AIRPLAY_TARGET_NAME || 'SmartTV 4k';
-        const retryScreenshotPath = path.join(retryCaptureDir, retryScreenshotFile);
         const panelAnalysis = await executeWithAgentRetry(
           'p1_file',
           {
@@ -583,7 +637,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
           return;
         }
 
-        const [retryScreenWidth, retryScreenHeight] = retryVision.s;
+        const [retryScreenWidth, retryScreenHeight] = retrySize;
         const retryScaleX = retryDisplay.bounds.width / retryScreenWidth;
         const retryScaleY = retryDisplay.bounds.height / retryScreenHeight;
         const tvClickX = Math.round(retryDisplay.bounds.x + tvPoint.x * retryScaleX);
@@ -601,9 +655,9 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
       }
 
       const bounds = primary.bounds;
-      const size = Array.isArray(vision?.s) ? vision.s : null;
+      const size = Array.isArray(imageSize) ? imageSize : null;
       if (!bounds || !size) {
-        console.log('⚠️ Missing bounds/vision size for coordinate transform.');
+        console.log('⚠️ Missing bounds/image size for coordinate transform.');
         return;
       }
 

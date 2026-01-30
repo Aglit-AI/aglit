@@ -284,6 +284,30 @@ export class BrowserProvider {
           ? toolArgs.sessionId.trim()
           : context.sessionId;
 
+      const requestedAction =
+        typeof toolArgs.action === 'string'
+          ? toolArgs.action
+          : typeof toolArgs.operation === 'string'
+            ? toolArgs.operation
+            : undefined;
+      const shouldEnsureSession =
+        Boolean(resolvedSessionId) && (requestedAction ? requestedAction !== 'list' : true);
+      if (shouldEnsureSession) {
+        const ensured = await this.browserService.ensureSessionForAgent({
+          sessionId: resolvedSessionId,
+          agentId: context.agentId,
+          windowId: resolvedBrowserId,
+          browserProfileId,
+        });
+        if (ensured.windowId && ensured.windowId !== resolvedBrowserId) {
+          resolvedBrowserId = ensured.windowId;
+          toolArgs.windowId = resolvedBrowserId;
+          if (conversationKey) {
+            this.defaultBrowserIds.set(conversationKey, resolvedBrowserId);
+          }
+        }
+      }
+
       const toolArgsWithContext = {
         ...toolArgs,
         agentId: context.agentId,

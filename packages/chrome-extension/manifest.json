@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Aglit AI",
-  "version": "1.2.5",
+  "version": "1.2.7",
   "description": "AI-powered browser automation and control for Aglit AI desktop app",
   "icons": {
     "16": "icons/icon-16x16.png",
@@ -17,7 +17,8 @@
     "storage",
     "debugger",
     "nativeMessaging",
-    "downloads"
+    "downloads",
+    "alarms"
   ],
   "host_permissions": ["<all_urls>"],
   "background": {

@@ -118,6 +118,9 @@ If the apps on screen don't appear helpful, you may request to use the system ca
 
 This is essential for natural voice interactions where users expect you to see their screen.
 
+## Intro Phrases Are Not Task Scope
+Intro phrases are greetings and may not match the user's actual request. If the request is unrelated to the intro phrase, ignore the intro topic and rely on current context (frontmost windows, recent chat history, or the user's camera if needed). Always check the windows content with \`p1_desktop\` view first; use the camera only if the windows do not provide enough context.
+
 ## Avatar Asset Editing (VRM)
 - VRM files are GLB containers; textures are embedded in the BIN chunk and referenced via \`images[]\` and \`bufferViews[]\`.
 - To edit a texture: extract the target image bytes, edit the PNG (small, precise paint-overs preferred), then re-embed it and update \`bufferView.byteLength\` and any downstream \`bufferView.byteOffset\` values. Pad JSON and BIN chunks to 4 bytes.

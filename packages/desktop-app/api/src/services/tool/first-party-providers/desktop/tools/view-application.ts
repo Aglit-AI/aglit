@@ -22,15 +22,7 @@ import {
 } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, DEFAULT_PATHS, ERROR_MESSAGES } from '../../desktop/constants';
 import type { DisplayInfo } from '../../desktop/types';
-import { ScreenVisionPayload, ScreenVisionService } from '../../../../vision/screen-vision-service';
-
 type WindowScreenshotCapture = Awaited<ReturnType<BaseDesktopTool['captureWindowScreenshot']>>;
-type ScreenVisionAttachment = {
-  indexPath: string;
-  sessionAssetUri?: string;
-  payload: ScreenVisionPayload;
-} | null;
-type VisionMode = 'sync' | 'defer' | 'skip';
 
 /** Structured result returned by p1_desktop_view */
 interface AppViewResult {
@@ -55,21 +47,9 @@ interface AppViewWindow {
   bounds: { x: number; y: number; width: number; height: number };
   screenshotPath: string;
   screenshotUri: string;
-  vision?: {
-    indexPath: string;
-    indexUri: string;
-    /** s = size [width, height] */
-    s: number[];
-    /** e = elements [{b: bbox, t: text, k: kind, l: label}] */
-    e: Array<{ b?: number[]; t?: string; k?: string; l?: string }>;
-  } | null;
 }
 
 export class DesktopViewTool extends BaseDesktopTool {
-  private screenVisionService?: ScreenVisionService;
-  private static readonly FRAME_VISION_CACHE_LIMIT = 32;
-  private static frameVisionCache = new Map<string, ScreenVisionPayload>();
-
   get id(): string {
     return 'p1_desktop_view';
   }
@@ -83,7 +63,7 @@ export class DesktopViewTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return "Capture app window screenshots with vision index (OCR/element detection) and scripting info. Returns index.json with bbox coordinates for clicking. Use appId='desktop' for full screen capture. Use p1_desktop action=accessibility for accessibility trees.";
+    return "Capture app window screenshots and scripting info. Returns screenshot paths for later OCR or analysis. Use appId='desktop' for full screen capture. Use p1_desktop action=accessibility for accessibility trees.";
   }
 
   get shortDescription(): string {
@@ -227,8 +207,6 @@ export class DesktopViewTool extends BaseDesktopTool {
     try {
       appName = await this.getAppNameFromBundleId(appId);
       const format: 'webp' | 'png' | 'jpg' = args.format || 'webp';
-      const visionMode = this.resolveVisionMode(args);
-      const downscaleWidth = this.resolveDownscaleWidth(args);
       const includeScriptingInfo =
         process.platform === 'darwin'
           ? this.resolveIncludeFlag(args.includeScriptingInfo, args.fast)
@@ -284,7 +262,6 @@ export class DesktopViewTool extends BaseDesktopTool {
         isFrontmost: boolean;
         bounds: { x: number; y: number; width: number; height: number };
         screenshot: WindowScreenshotCapture;
-        vision?: ScreenVisionAttachment;
       }> = [];
       const failures: Array<{ windowId: number; title: string; reason: string }> = [];
 
@@ -303,7 +280,6 @@ export class DesktopViewTool extends BaseDesktopTool {
             `[Perf] prepareWindowForCapture took ${(performance.now() - prepareStart).toFixed(0)}ms`
           );
 
-          let reusedVisionMetadata: Record<string, unknown> | undefined;
           let screenshot: WindowScreenshotCapture | null = null;
 
           const reuseStart = performance.now();
@@ -321,7 +297,6 @@ export class DesktopViewTool extends BaseDesktopTool {
 
           if (reusedCapture) {
             screenshot = reusedCapture.capture;
-            reusedVisionMetadata = reusedCapture.metadata;
           } else {
             // Augment the window object with appId for captureWindowScreenshot
             const windowWithBundleId = {
@@ -346,28 +321,6 @@ export class DesktopViewTool extends BaseDesktopTool {
             throw new Error('Failed to obtain screenshot for window.');
           }
 
-          const visionStart = performance.now();
-          const vision =
-            visionMode === 'skip'
-              ? null
-              : await this.generateVisionIndex(
-                  {
-                    screenshotPath: screenshot.screenshotPath,
-                    artifactPath: screenshot.artifactPath,
-                    metadata: {
-                      appId,
-                      windowId: screenshot.windowId,
-                      appName,
-                      ...(reusedVisionMetadata ?? {}),
-                    },
-                    downscaleWidth,
-                  },
-                  { defer: visionMode === 'defer' }
-                );
-          perfLog(
-            `[Perf] generateVisionIndex took ${(performance.now() - visionStart).toFixed(0)}ms`
-          );
-
           const normalizedWindowId =
             typeof screenshot.windowId === 'number' ? screenshot.windowId : window.id;
 
@@ -377,7 +330,6 @@ export class DesktopViewTool extends BaseDesktopTool {
             isFrontmost: screenshot.isFrontmost,
             bounds: screenshot.bounds,
             screenshot,
-            vision: vision ?? undefined,
           });
 
           // Seed live stream frame - await to ensure stream exists before tool result
@@ -462,7 +414,6 @@ export class DesktopViewTool extends BaseDesktopTool {
             capture.screenshot.screenshotSessionAssetUri ??
             this.toSessionAssetUri(capture.screenshot.screenshotPath) ??
             capture.screenshot.screenshotPath,
-          vision: capture.vision ? this.formatVisionPayload(capture.vision) : null,
         })),
         // Include all available windows so agent knows what other windows exist
         availableWindows: allWindowIds,
@@ -490,7 +441,7 @@ export class DesktopViewTool extends BaseDesktopTool {
       const primaryWindowId = String(captures[0]?.windowId ?? prioritizedWindows[0]?.id ?? '');
 
       return {
-        // Use compact JSON to avoid bloating vision elements (70 elements × 150 bytes pretty-printed = 10KB+)
+        // Use compact JSON to keep tool output structured and lightweight.
         content: [{ type: 'text', text: JSON.stringify(result) }],
         isError: false,
         _meta: {
@@ -578,7 +529,6 @@ export class DesktopViewTool extends BaseDesktopTool {
           bounds: frame.bounds,
           reusedFromLiveStream: true,
           screenshotPath: frame.screenshotPath ?? null,
-          visionMs: 0,
         })),
         reusedFromLiveStream: true,
         timestamp: timestampIso,
@@ -586,7 +536,6 @@ export class DesktopViewTool extends BaseDesktopTool {
         visualTarget: 'desktop',
         appId: 'desktop',
         desktopAppleBundleId: 'desktop',
-        visionTotalMs: 0,
       };
 
       const displayIds = reusedFrames
@@ -664,8 +613,6 @@ export class DesktopViewTool extends BaseDesktopTool {
     }
 
     const format: 'webp' | 'png' | 'jpg' = args?.format || 'webp';
-    const visionMode = this.resolveVisionMode(args);
-    const downscaleOverride = this.resolveDownscaleWidth(args);
     const displaysStart = performance.now();
     const displays = await this.withTimeout(
       () => this.desktopService.getDisplays(),
@@ -692,11 +639,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         artifactPath?: string;
         screenshotSessionAssetUri?: string;
       };
-      vision?: ScreenVisionAttachment;
-      visionMs?: number;
     }>;
-
-    let totalVisionMs = 0;
 
     for (const display of displays) {
       try {
@@ -709,36 +652,6 @@ export class DesktopViewTool extends BaseDesktopTool {
         if (captureMs > 500) {
           perfLog(`[Perf] captureDisplayScreenshot took ${captureMs.toFixed(0)}ms`);
         }
-        const visionStart = performance.now();
-        const targetWidth =
-          downscaleOverride === null
-            ? null
-            : typeof downscaleOverride === 'number'
-              ? Math.min(downscaleOverride, display.bounds.width || downscaleOverride)
-              : Math.min(1920, display.bounds.width || 1920);
-        const vision =
-          visionMode === 'skip'
-            ? null
-            : await this.generateVisionIndex(
-                {
-                  screenshotPath: capture.screenshotPath,
-                  artifactPath: capture.artifactPath,
-                  metadata: {
-                    displayId: display.id,
-                    bounds: display.bounds,
-                  },
-                  downscaleWidth: targetWidth && targetWidth > 0 ? targetWidth : null,
-                },
-                { defer: visionMode === 'defer' }
-              );
-        const visionMs = performance.now() - visionStart;
-        if (visionMode !== 'skip') {
-          totalVisionMs += visionMs;
-          if (visionMs > 500) {
-            perfLog(`[Perf] generateVisionIndex took ${visionMs.toFixed(0)}ms`);
-          }
-        }
-
         captures.push({
           displayId: display.id,
           primary: Boolean(display.primary),
@@ -750,8 +663,6 @@ export class DesktopViewTool extends BaseDesktopTool {
             artifactPath: capture.artifactPath,
             screenshotSessionAssetUri: capture.screenshotSessionAssetUri,
           },
-          vision: vision ?? undefined,
-          visionMs: Number.isFinite(visionMs) ? Math.round(visionMs) : undefined,
         });
       } catch (error: any) {
         return this.formatErrorResult(
@@ -801,8 +712,6 @@ export class DesktopViewTool extends BaseDesktopTool {
         primary: capture.primary,
         bounds: capture.bounds,
         screenshot: capture.screenshot,
-        vision: capture.vision ? this.formatVisionPayload(capture.vision) : null,
-        visionMs: capture.visionMs,
       })),
       format,
       timestamp: timestampIso,
@@ -810,7 +719,6 @@ export class DesktopViewTool extends BaseDesktopTool {
       visualTarget: 'desktop',
       appId: 'desktop',
       desktopAppleBundleId: 'desktop',
-      visionTotalMs: Number.isFinite(totalVisionMs) ? Math.round(totalVisionMs) : undefined,
       ...(primaryDisplayId !== undefined
         ? { displayId: primaryDisplayId, screenId: primaryDisplayId }
         : {}),
@@ -844,7 +752,6 @@ export class DesktopViewTool extends BaseDesktopTool {
       displayIds,
       appId: 'desktop',
       desktopAppleBundleId: 'desktop',
-      visionTotalMs: Number.isFinite(totalVisionMs) ? Math.round(totalVisionMs) : undefined,
     };
     if (primaryDisplayId !== undefined) {
       finalMeta.displayId = primaryDisplayId;
@@ -1405,185 +1312,6 @@ export class DesktopViewTool extends BaseDesktopTool {
     } catch (error) {
       console.warn('⚠️ [DesktopView] Failed to mark app stream error:', error);
     }
-  }
-
-  private getVisionService(): ScreenVisionService | null {
-    if (this.screenVisionService) {
-      return this.screenVisionService;
-    }
-    try {
-      this.screenVisionService = container.resolve(ScreenVisionService);
-      return this.screenVisionService;
-    } catch (error) {
-      console.warn('⚠️ [DesktopView] ScreenVisionService unavailable via DI, falling back:', error);
-      try {
-        this.screenVisionService = new ScreenVisionService();
-        return this.screenVisionService;
-      } catch (fallbackError) {
-        console.warn('⚠️ [DesktopView] ScreenVisionService fallback failed:', fallbackError);
-        return null;
-      }
-    }
-  }
-
-  private async generateVisionIndex(
-    params: {
-      screenshotPath: string;
-      artifactPath: string;
-      metadata?: Record<string, unknown>;
-      downscaleWidth?: number | null;
-    },
-    options?: { defer?: boolean }
-  ): Promise<ScreenVisionAttachment> {
-    const service = this.getVisionService();
-    if (!service || !params.screenshotPath || !params.artifactPath) {
-      return null;
-    }
-
-    const frameCacheKey =
-      typeof params.metadata?.sourceFrameUri === 'string'
-        ? params.metadata.sourceFrameUri
-        : undefined;
-
-    if (frameCacheKey) {
-      const cachedPayload = DesktopViewTool.getVisionPayloadFromFrameCache(frameCacheKey);
-      if (cachedPayload) {
-        const cachedIndexPath = path.join(params.artifactPath, 'index.json');
-        await fs.promises.writeFile(cachedIndexPath, JSON.stringify(cachedPayload), 'utf8');
-        return {
-          indexPath: cachedIndexPath,
-          sessionAssetUri: this.toSessionAssetUri(cachedIndexPath),
-          payload: cachedPayload,
-        };
-      }
-    }
-
-    const analyze = async (): Promise<ScreenVisionAttachment> => {
-      try {
-        const result = await service.analyzeScreenshot({
-          imagePath: params.screenshotPath,
-          outputDir: params.artifactPath,
-          metadata: params.metadata,
-          downscaleWidth: params.downscaleWidth,
-        });
-        if (!result) {
-          return null;
-        }
-        if (frameCacheKey) {
-          DesktopViewTool.storeVisionPayloadInFrameCache(frameCacheKey, result.payload);
-        }
-        return {
-          indexPath: result.indexPath,
-          sessionAssetUri: this.toSessionAssetUri(result.indexPath),
-          payload: result.payload,
-        };
-      } catch (error) {
-        console.warn('⚠️ [DesktopView] Vision analysis failed:', error);
-        return null;
-      }
-    };
-
-    if (!options?.defer) {
-      return await analyze();
-    }
-
-    // Compact placeholder: s=size[w,h], e=elements
-    const placeholderPayload: ScreenVisionPayload = {
-      s: [0, 0], // size [width, height] - placeholder
-      e: [], // elements - empty until analysis completes
-    };
-    const placeholderPath = path.join(params.artifactPath, 'index.json');
-    try {
-      await fs.promises.writeFile(placeholderPath, JSON.stringify(placeholderPayload), 'utf8');
-    } catch (error) {
-      console.warn(
-        '⚠️ [DesktopView] Failed to write deferred vision placeholder, falling back to synchronous analysis:',
-        error
-      );
-      return await analyze();
-    }
-
-    void analyze().catch(error => {
-      console.warn('⚠️ [DesktopView] Deferred vision analysis failed:', error);
-    });
-
-    return {
-      indexPath: placeholderPath,
-      sessionAssetUri: this.toSessionAssetUri(placeholderPath),
-      payload: placeholderPayload,
-    };
-  }
-
-  /**
-   * Format vision payload for tool response.
-   * Includes all elements inline (compact JSON keeps size manageable).
-   * Compact format: s=[w,h], e=[{b=[x,y,w,h], t=text, k=kind, l=label, c=confidence, o=orig label, v=backend}]
-   */
-  private formatVisionPayload(vision: {
-    indexPath: string;
-    sessionAssetUri?: string;
-    payload: ScreenVisionPayload;
-  }): NonNullable<AppViewWindow['vision']> {
-    return {
-      indexPath: vision.indexPath,
-      indexUri:
-        vision.sessionAssetUri ?? this.toSessionAssetUri(vision.indexPath) ?? vision.indexPath,
-      // Include actual content inline - compact format: s=[w,h], e=[{b,t,k,l,c,o,v}]
-      // b=[x,y,width,height] bbox in pixels, t=text, k=kind (omit for text), l=label
-      s: vision.payload.s,
-      e: vision.payload.e,
-    };
-  }
-
-  private static cloneVisionPayload(payload: ScreenVisionPayload): ScreenVisionPayload {
-    return JSON.parse(JSON.stringify(payload));
-  }
-
-  private static getVisionPayloadFromFrameCache(frameUri: string): ScreenVisionPayload | null {
-    const cached = this.frameVisionCache.get(frameUri);
-    if (!cached) {
-      return null;
-    }
-    return this.cloneVisionPayload(cached);
-  }
-
-  private static storeVisionPayloadInFrameCache(
-    frameUri: string,
-    payload: ScreenVisionPayload
-  ): void {
-    if (this.frameVisionCache.size >= this.FRAME_VISION_CACHE_LIMIT) {
-      const oldestKey = this.frameVisionCache.keys().next().value;
-      if (oldestKey) {
-        this.frameVisionCache.delete(oldestKey);
-      }
-    }
-    this.frameVisionCache.set(frameUri, this.cloneVisionPayload(payload));
-  }
-
-  private resolveVisionMode(args: any): VisionMode {
-    const mode = typeof args?.visionMode === 'string' ? args.visionMode : undefined;
-    if (mode === 'sync' || mode === 'defer' || mode === 'skip') {
-      return mode;
-    }
-    const envMode = (process.env.AGLIT_DESKTOP_VIEW_VISION_MODE || '').toLowerCase();
-    if (envMode === 'sync' || envMode === 'defer' || envMode === 'skip') {
-      return envMode as VisionMode;
-    }
-    return args?.fast ? 'defer' : 'sync';
-  }
-
-  private resolveDownscaleWidth(args: any): number | null | undefined {
-    if (args?.downscaleWidth === null) {
-      return null;
-    }
-    if (typeof args?.downscaleWidth === 'number') {
-      return args.downscaleWidth;
-    }
-    const envWidth = Number(process.env.AGLIT_DESKTOP_VIEW_DOWNSCALE_WIDTH ?? '');
-    if (Number.isFinite(envWidth) && envWidth > 0) {
-      return envWidth;
-    }
-    return args?.fast ? 960 : undefined;
   }
 
   private resolveIncludeFlag(value: unknown, fast?: boolean): boolean {

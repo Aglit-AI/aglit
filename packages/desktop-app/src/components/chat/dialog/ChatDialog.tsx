@@ -1012,6 +1012,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const voiceTranscriptionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Ref to track latest speaking duration (updated by effect, used in callbacks)
   const lastSpeakingDurationMsRef = useRef<number>(0);
+  const llmChunkBufferRef = useRef<string>('');
+  const llmChunkSessionRef = useRef<string | null>(null);
 
   // Track window focus to disable TTS in background windows (only frontmost plays audio)
   const [windowFocused, setWindowFocused] = useState(() =>
@@ -1147,7 +1149,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setIdle,
     error: voiceError,
     speakerSegments,
-    llmResponse, // Streaming LLM response text from voice server loop
     lastSpeakingDurationMs, // Duration of last speech segment for message display timing
     // WebSocket lifecycle (independent of mic)
     isWebSocketConnected,
@@ -1295,7 +1296,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const activeVoiceSessionId = eventSessionId ?? sessionIdForStreams ?? null;
 
       if (event.type === 'llm_start') {
+        llmChunkBufferRef.current = '';
+        llmChunkSessionRef.current = activeVoiceSessionId;
         if (activeVoiceSessionId) {
+          clearAwaitingUserMessage(activeVoiceSessionId);
           markSessionActive(activeVoiceSessionId, {
             agentId,
             agentName: agent?.name ?? agentId,
@@ -1306,6 +1310,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
       }
       if (event.type === 'llm_end') {
+        llmChunkBufferRef.current = '';
         if (activeVoiceSessionId) {
           markSessionActive(activeVoiceSessionId, {
             agentId,
@@ -1315,6 +1320,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             prewarm: false,
           });
         }
+      }
+      if (event.type === 'llm_chunk') {
+        if (!event.text || !activeVoiceSessionId) {
+          return;
+        }
+        clearAwaitingUserMessage(activeVoiceSessionId);
+        if (eventSessionId && llmChunkSessionRef.current !== eventSessionId) {
+          llmChunkBufferRef.current = '';
+          llmChunkSessionRef.current = eventSessionId;
+        }
+        const dialogKind = event.spoken ? 'spoken' : 'assistant';
+        const nextText = event.spoken
+          ? event.text
+          : `${llmChunkBufferRef.current}${event.text}`;
+        llmChunkBufferRef.current = nextText;
+        queueVoiceDialogUpdate(
+          activeVoiceSessionId,
+          nextText.trim(),
+          dialogKind,
+          event.timestamp ?? Date.now()
+        );
       }
       // Handle interrupt - stop TTS only, don't abort session
       // Session abort is controlled by intent validation on the backend
@@ -1348,6 +1374,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // Show the spoken response in the dialog
         if (event.spokenResponse) {
           queueVoiceDialogUpdate(activeVoiceSessionId, event.spokenResponse, 'spoken', Date.now());
+        }
+        const approvalTranscript = event.originalTranscription?.trim();
+        if (approvalTranscript) {
+          setLastUserMessage(approvalTranscript);
+          if (sessionIdForStreams) {
+            storeSetLastUserMessage(sessionIdForStreams, approvalTranscript);
+          }
+          appendQueuedMessageLocally(approvalTranscript, sessionIdForStreams ?? null);
         }
         const approvalSessionId = sessionIdForStreams ?? null;
         if (approvalSessionId) {
@@ -1453,6 +1487,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // This is needed because the overlay may not receive SSE events
         const pausedData = pausedEvent.data;
         if (pausedData && pausedData.id) {
+          const lastPause = lastApprovalPauseRef.current;
+          const now = Date.now();
+          if (lastPause && lastPause.id === pausedData.id && now - lastPause.ts < 1500) {
+            return;
+          }
+          lastApprovalPauseRef.current = { id: pausedData.id, ts: now };
           console.log(
             '[ChatDialog] Voice WS session_paused - setting pendingToolApproval:',
             pausedData.id
@@ -1462,9 +1502,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           if (approvalSessionId) {
             setPendingApproval(approvalSessionId, pausedData);
             setApprovalLoading(approvalSessionId, false, false);
-            const approvalReason = resolvePendingToolReason(pausedData);
+            const approvalRequest = resolvePendingApprovalRequest(pausedData);
+            const approvalReason = approvalRequest ?? resolvePendingToolReason(pausedData);
             if (approvalReason) {
-              queueVoiceDialogUpdate(approvalSessionId, approvalReason, 'tool', Date.now());
+              queueVoiceDialogUpdate(
+                approvalSessionId,
+                approvalReason,
+                approvalRequest ? 'spoken' : 'tool',
+                Date.now()
+              );
             }
           }
           if (activeVoiceSessionId) {
@@ -1544,6 +1590,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (event.type === 'speak_text') {
         if (event.text && isVoiceModeRef.current) {
           if (activeVoiceSessionId) {
+            clearAwaitingUserMessage(activeVoiceSessionId);
             markSessionActive(activeVoiceSessionId, {
               agentId,
               agentName: agent?.name ?? agentId,
@@ -1579,12 +1626,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Handle reasoning text - accumulate streaming text for the dialog display
       if (event.type === 'reasoning_text') {
         if (activeVoiceSessionId && event.text) {
+          clearAwaitingUserMessage(activeVoiceSessionId);
           const store = useSessionConversationStore.getState();
           const conversation = store.getConversation(activeVoiceSessionId);
+          const sessionContext = conversation?.sessionContext;
+          if (!event.spoken && sessionContext?.lastDialogKind === 'spoken') {
+            const rawUpdatedAt = sessionContext.lastDialogUpdatedAt;
+            const lastUpdatedAt = toTimestamp(rawUpdatedAt) ?? 0;
+            if (lastUpdatedAt && Date.now() - lastUpdatedAt < 5000) {
+              return;
+            }
+          }
           const dialogKind = event.spoken ? 'spoken' : 'reasoning';
           const previous =
-            conversation?.sessionContext?.lastDialogKind === 'reasoning'
-              ? (conversation.sessionContext.lastDialogContent ?? '')
+            sessionContext?.lastDialogKind === 'reasoning'
+              ? (sessionContext.lastDialogContent ?? '')
               : '';
           const combined = previous ? `${previous}${event.text}` : event.text;
           const truncated = combined.length > 500 ? combined.slice(-500) : combined;
@@ -1840,7 +1896,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const lastPrewarmHandledRef = useRef<
     Record<string, { ts: number; skipIntro?: boolean; greetingText?: string | null }>
   >({});
+  const lastApprovalPauseRef = useRef<{ id: string; ts: number } | null>(null);
   const setLastDialogContent = useSessionConversationStore(state => state.setLastDialogContent);
+  const clearAwaitingUserMessage = useCallback(
+    (targetSessionId: string | null) => {
+      if (!targetSessionId) {
+        return;
+      }
+      const existingContext = useSessionConversationStore
+        .getState()
+        .getConversation(targetSessionId)?.sessionContext;
+      if (!existingContext?.awaitingUserMessage && !existingContext?.hiddenUntilUserMessage) {
+        return;
+      }
+      updateLocalSessionContext(targetSessionId, {
+        awaitingUserMessage: false,
+        hiddenUntilUserMessage: false,
+      });
+    },
+    [updateLocalSessionContext]
+  );
 
   const queueVoiceDialogUpdate = useCallback(
     (
@@ -2158,27 +2233,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     startRecording,
     stopRecording,
     disconnectWebSocket,
-  ]);
-
-  useEffect(() => {
-    if (!isVoiceMode || !voiceServerLoopEnabled) {
-      return;
-    }
-    if (!llmResponse) {
-      return;
-    }
-    const lastKind = currentSession?.sessionContext?.lastDialogKind;
-    if (lastKind === 'spoken') {
-      return;
-    }
-    queueVoiceDialogUpdate(sessionIdForStreams ?? null, llmResponse, 'assistant', Date.now());
-  }, [
-    currentSession?.sessionContext?.lastDialogKind,
-    isVoiceMode,
-    llmResponse,
-    sessionIdForStreams,
-    queueVoiceDialogUpdate,
-    voiceServerLoopEnabled,
   ]);
 
   // Performance monitoring
@@ -2734,6 +2788,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [sessionForTimeline, timelineItems]);
 
   const followUpSuggestions = latestFollowUp?.suggestions ?? [];
+  const showFollowUpSuggestions = !isVoiceMode;
 
   const handleFollowUpSuggestionClick = useCallback(
     (suggestion: string) => {
@@ -3328,9 +3383,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Session status from SSE store
   const sessionStatusKey = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
-  const sessionEnded = useSessionStreamingStore(state =>
-    sessionStatusKey ? Boolean(state.endedSessions[sessionStatusKey]) : false
-  );
   // Check for pending approval in the SSE store as a fallback
   const storeHasPendingApproval = useSessionStreamingStore(state =>
     sessionStatusKey ? Boolean(state.activeSessions[sessionStatusKey]?.hasPendingApproval) : false
@@ -3858,14 +3910,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isOpen, windowed]);
 
-  // Stop button: show when session is active, loading, or has pending tool approval.
+  // Stop button: show when we can freeze the current tool execution to allow a follow-up.
   // Use effectivePendingApproval (includes sticky state) to match approval dialog visibility.
   // Also check store hasPendingApproval for redundancy.
-  // IMPORTANT: If there's a pending approval, show stop button even if session is "ended"
-  // because the session isn't really done until the approval is resolved.
   const hasPendingApproval = Boolean(effectivePendingApproval) || storeHasPendingApproval;
   const stopAvailable =
-    hasPendingApproval || (!awaitingUserMessage && !sessionEnded && (isChatActive || loading));
+    !awaitingUserMessage && (hasPendingApproval || isChatActive || loading);
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -4341,7 +4391,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           voiceInputMode={windowed ? 'voice' : 'dictation'}
           isLoadingOverride={loading || hydratingSession}
           suggestions={{
-            suggestedFollowUps: stopAvailable ? [] : followUpSuggestions,
+            suggestedFollowUps:
+              !showFollowUpSuggestions || stopAvailable ? [] : followUpSuggestions,
             onSuggestionClick: handleFollowUpSuggestionClick,
           }}
           todo={{

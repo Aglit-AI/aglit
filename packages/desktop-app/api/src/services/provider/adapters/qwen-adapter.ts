@@ -20,6 +20,7 @@ import type {
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
+import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -316,8 +317,6 @@ export class QwenAdapter implements ProviderAdapter {
         'edit',
         'smart_edit',
         'write_file',
-        'read_file',
-        'read_many_files',
         'grep_search',
         'glob',
         'todo',
@@ -737,6 +736,13 @@ export class QwenAdapter implements ProviderAdapter {
     if (event.type === 'assistant' && event.message?.content) {
       for (const content of event.message.content) {
         if (content.type === 'tool_use') {
+          void mirrorProviderReadTool({
+            context,
+            provider: 'qwen',
+            toolName: content.name ?? content.tool_name,
+            toolInput: content.input ?? content.arguments ?? content.args,
+            toolUseId: content.id ?? content.tool_use_id,
+          });
           // Tool events are emitted by agent-management-service, not adapters
           continue;
         }

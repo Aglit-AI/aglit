@@ -1,12 +1,12 @@
 /// <reference types="jest" />
 /**
- * Windows E2E test for desktop view + vision flow.
+ * Windows E2E test for desktop view + image_to_text OCR flow.
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
  * Optional:
  *   - DESKTOP_E2E_APP=blender.exe (or ollama.exe, notepad.exe, etc.)
- *   - REQUIRE_DESKTOP_VISION=true to fail when vision payload is missing
+ *   - REQUIRE_DESKTOP_VISION=true to fail when OCR payload is missing
  *
  * Run with:
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/view-application.windows.e2e.test.ts --runInBand
@@ -107,8 +107,16 @@ const extractScreenshotPath = (result: { rawResult?: any }): string | null => {
   return null;
 };
 
-const hasVisionPayload = (windows: any[]): boolean =>
-  windows.some(window => window?.vision && Array.isArray(window?.vision?.e));
+const parseImageToTextPayload = (text: string): Record<string, any> | null => {
+  if (!text) {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
 
 const resolveAppFromList = (
   apps: any[],

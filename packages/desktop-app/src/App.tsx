@@ -112,6 +112,8 @@ const MAX_PENDING_OVERLAY_MESSAGES = 25;
 const PROACTIVE_TYPING_DELAY_MS = 2500;
 const PROACTIVE_CAPTURE_COOLDOWN_MS = 600;
 const PROACTIVE_AGENT_PROMPT_STORAGE_KEY = 'AGLIT_PROACTIVE_AGENT_PROMPT_DISMISSED';
+const CHROME_EXTENSION_USER_SCRIPTS_STORAGE_KEY =
+  'AGLIT_CHROME_EXTENSION_USER_SCRIPTS_HINT_DISMISSED';
 
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
@@ -192,6 +194,8 @@ export default function App() {
 
   // Chrome extension setup
   const [showChromeExtensionSetupDialog, setShowChromeExtensionSetupDialog] = useState(false);
+  const [showChromeExtensionUserScriptsDialog, setShowChromeExtensionUserScriptsDialog] =
+    useState(false);
   const [chromeExtensionPolling, setChromeExtensionPolling] = useState(false);
   const chromeExtensionCheckDoneRef = useRef(false);
   const chromeExtensionPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -1004,6 +1008,8 @@ export default function App() {
         const response = await typedApi.get('/system/chrome-extension-status');
         if (response.chromeInstalled && !response.extensionInstalled) {
           setShowChromeExtensionSetupDialog(true);
+        } else {
+          maybeShowChromeExtensionUserScriptsDialog(response);
         }
       } catch (error) {
         console.warn('⚠️ [App] Chrome extension status check failed:', error);
@@ -1627,6 +1633,32 @@ export default function App() {
     setShowChromeExtensionSetupDialog(false);
   }, []);
 
+  const handleCloseChromeExtensionUserScripts = useCallback(() => {
+    setShowChromeExtensionUserScriptsDialog(false);
+    try {
+      window.localStorage?.setItem(CHROME_EXTENSION_USER_SCRIPTS_STORAGE_KEY, 'true');
+    } catch {
+      // Ignore storage failures
+    }
+  }, []);
+
+  const maybeShowChromeExtensionUserScriptsDialog = useCallback((status?: any) => {
+    const extensionInstalled = Boolean(status?.extensionInstalled);
+    if (!extensionInstalled) {
+      return;
+    }
+    let dismissed = false;
+    try {
+      dismissed =
+        window.localStorage?.getItem(CHROME_EXTENSION_USER_SCRIPTS_STORAGE_KEY) === 'true';
+    } catch {
+      dismissed = false;
+    }
+    if (!dismissed) {
+      setShowChromeExtensionUserScriptsDialog(true);
+    }
+  }, []);
+
   const handleGeminiAutoTerminalFinished = useCallback(async () => {
     try {
       const credentialsResponse = await typedApi.get('/system/setup/providers/gemini/credentials');
@@ -2099,6 +2131,7 @@ export default function App() {
                         }
                         setChromeExtensionPolling(false);
                         handleCloseChromeExtensionSetup();
+                        maybeShowChromeExtensionUserScriptsDialog(response);
                       }
                     } catch (error) {
                       console.warn('⚠️ [App] Chrome extension polling failed:', error);
@@ -2124,6 +2157,61 @@ export default function App() {
                 {t('dialogs.chromeExtension.waiting')}
               </p>
             )}
+          </div>
+        </Dialog>
+
+        <Dialog
+          isOpen={showChromeExtensionUserScriptsDialog}
+          onClose={handleCloseChromeExtensionUserScripts}
+          title={t('dialogs.chromeExtensionUserScripts.title')}
+          maxWidth="lg"
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-blue-100/80 leading-relaxed">
+              {t('dialogs.chromeExtensionUserScripts.instructions')}
+            </p>
+
+            <div className="space-y-3 text-sm text-blue-100/80">
+              <div className="flex items-start gap-3">
+                <span className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-full bg-blue-500/20 text-blue-100 text-xs font-semibold">
+                  1
+                </span>
+                <div className="flex-1">
+                  <p className="leading-relaxed">
+                    {t('dialogs.chromeExtensionUserScripts.step1')}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <span className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-full bg-blue-500/20 text-blue-100 text-xs font-semibold">
+                  2
+                </span>
+                <div className="flex-1">
+                  <p className="leading-relaxed">
+                    {t('dialogs.chromeExtensionUserScripts.step2')}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg overflow-hidden border border-blue-400/20">
+              <img
+                src="/chrome-extension-user-scripts.png"
+                alt={t('dialogs.chromeExtensionUserScripts.imageAlt')}
+                className="w-full"
+              />
+            </div>
+
+            <div className="flex items-center justify-end pt-4 border-t border-blue-400/20">
+              <button
+                type="button"
+                onClick={handleCloseChromeExtensionUserScripts}
+                className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30"
+              >
+                {t('dialogs.chromeExtensionUserScripts.dismiss')}
+              </button>
+            </div>
           </div>
         </Dialog>
       </div>

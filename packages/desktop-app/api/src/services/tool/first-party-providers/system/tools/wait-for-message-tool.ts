@@ -168,10 +168,10 @@ export class WaitForMessageTool extends BaseTool {
       const settingsService = container.resolve(SystemSettingsService);
       const proactiveEnabled = await settingsService.isProactiveAgentModeEnabled();
       if (proactiveEnabled) {
-        frontMostApps = await this.getFrontmostApps();
+        frontMostApps = await this.getFrontmostApps(sessionId);
       }
     } catch {
-      frontMostApps = await this.getFrontmostApps();
+      frontMostApps = await this.getFrontmostApps(sessionId);
     }
     const macroContext = buildWaitForMessageMacroContext();
     const examplePhrases = agentId ? await this.getExamplePhrases(agentId) : [];
@@ -292,10 +292,10 @@ export class WaitForMessageTool extends BaseTool {
       const settingsService = container.resolve(SystemSettingsService);
       const proactiveEnabled = await settingsService.isProactiveAgentModeEnabled();
       if (proactiveEnabled) {
-        frontMostApps = await this.getFrontmostApps();
+        frontMostApps = await this.getFrontmostApps(sessionId);
       }
     } catch {
-      frontMostApps = await this.getFrontmostApps();
+      frontMostApps = await this.getFrontmostApps(sessionId);
     }
     const macroContext = buildWaitForMessageMacroContext();
     const examplePhrases = agentId ? await this.getExamplePhrases(agentId) : [];
@@ -332,7 +332,7 @@ export class WaitForMessageTool extends BaseTool {
     }
   }
 
-  private async getFrontmostApps(): Promise<FrontmostAppInfo | null> {
+  private async getFrontmostApps(sessionId: string): Promise<FrontmostAppInfo | null> {
     let desktopService: DesktopService | null = null;
     try {
       desktopService = container.resolve(DesktopService);
@@ -351,6 +351,9 @@ export class WaitForMessageTool extends BaseTool {
           desktopService,
           screenVisionService,
           maxApps: 5,
+          sessionId,
+          allowCapture: true,
+          captureOnce: true,
         });
         if (summary) {
           return summary;

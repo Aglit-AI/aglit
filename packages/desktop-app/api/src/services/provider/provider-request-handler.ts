@@ -249,21 +249,31 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
    * PERF: Cached to avoid hitting storage on every request
    */
   let cachedUserInfo: UserInfo | null = null;
+  let cachedUserInfoNoFrontmost: UserInfo | null = null;
   let userInfoFetchPromise: Promise<UserInfo> | null = null;
+  let userInfoNoFrontmostPromise: Promise<UserInfo> | null = null;
 
-  const getUserInfo = async (): Promise<UserInfo> => {
+  const getUserInfo = async (options?: {
+    allowFrontmostCapture?: boolean;
+    sessionId?: string;
+    captureOnce?: boolean;
+  }): Promise<UserInfo> => {
+    const allowFrontmostCapture = options?.allowFrontmostCapture !== false;
+    const cache = allowFrontmostCapture ? cachedUserInfo : cachedUserInfoNoFrontmost;
+
     // Return cached value if available
-    if (cachedUserInfo) {
-      return cachedUserInfo;
+    if (cache) {
+      return cache;
     }
 
     // Reuse in-flight request if one exists
-    if (userInfoFetchPromise) {
-      return userInfoFetchPromise;
+    const inflight = allowFrontmostCapture ? userInfoFetchPromise : userInfoNoFrontmostPromise;
+    if (inflight) {
+      return inflight;
     }
 
     // Fetch and cache
-    userInfoFetchPromise = (async (): Promise<UserInfo> => {
+    const fetchPromise = (async (): Promise<UserInfo> => {
       const userInfo: UserInfo = {};
 
       // Always available from the system
@@ -308,29 +318,49 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // Frontmost app resolution - only when proactive agent mode is enabled
-      try {
-        const proactiveEnabled = systemSettingsService
-          ? await systemSettingsService.isProactiveAgentModeEnabled()
-          : true;
-        if (proactiveEnabled) {
-          const frontMostAppInfo = await resolveFrontmostApp();
-          if (frontMostAppInfo) {
-            userInfo.frontMostApps = frontMostAppInfo.label;
-            userInfo.frontMostAppTitle = frontMostAppInfo.title ?? undefined;
+      if (allowFrontmostCapture) {
+        try {
+          const proactiveEnabled = systemSettingsService
+            ? await systemSettingsService.isProactiveAgentModeEnabled()
+            : true;
+          if (proactiveEnabled) {
+            const frontMostAppInfo = await resolveFrontmostApp({
+              sessionId: options?.sessionId,
+              allowCapture: true,
+              captureOnce: options?.captureOnce === true,
+            });
+            if (frontMostAppInfo) {
+              userInfo.frontMostApps = frontMostAppInfo.label;
+              userInfo.frontMostAppTitle = frontMostAppInfo.title ?? undefined;
+            }
           }
+        } catch {
+          // Ignore errors - frontmost app is optional
         }
-      } catch {
-        // Ignore errors - frontmost app is optional
       }
 
-      cachedUserInfo = userInfo;
+      if (allowFrontmostCapture) {
+        cachedUserInfo = userInfo;
+      } else {
+        cachedUserInfoNoFrontmost = userInfo;
+      }
       return userInfo;
     })();
 
-    return userInfoFetchPromise;
+    if (allowFrontmostCapture) {
+      userInfoFetchPromise = fetchPromise;
+    } else {
+      userInfoNoFrontmostPromise = fetchPromise;
+    }
+
+    return fetchPromise;
   };
 
-  const resolveFrontmostApp = async (): Promise<
+  const resolveFrontmostApp = async (options?: {
+    sessionId?: string;
+    allowCapture?: boolean;
+    captureOnce?: boolean;
+  }): Promise<
     ReturnType<typeof formatFrontmostWindowSummary>
   > => {
     if (!desktopService) {
@@ -344,6 +374,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           desktopService,
           screenVisionService,
           maxApps: 5,
+          sessionId: options?.sessionId,
+          allowCapture: options?.allowCapture,
+          captureOnce: options?.captureOnce,
         });
         if (summary) {
           return summary;
@@ -1474,7 +1507,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Prewarm mode: skip all context building for minimal latency
         verboseLog('🚀 [ProviderInvocationRouter] PREWARM mode: using minimal context');
         // Only fetch user info for personalization (name substitution)
-        userInfo = await getUserInfo();
+        userInfo = await getUserInfo({ allowFrontmostCapture: false });
       } else {
         // PERF: Run all independent context-building operations in parallel
         // This reduces latency from ~2-3 seconds to <500ms
@@ -1503,7 +1536,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             // Open applications (pass agentConfig to avoid duplicate fetch)
             getFilteredOpenApps(agentId, agentConfig),
             // User info
-            getUserInfo(),
+            getUserInfo({
+              allowFrontmostCapture: true,
+              sessionId: actualSessionId,
+              captureOnce: true,
+            }),
           ]);
         toolCatalogSection = _toolCatalogSection;
         memoryText = _memoryText;
@@ -2646,6 +2683,16 @@ Example respond_to_user call:
             invocationHandle.stdout.on('data', (data: string | Buffer) => {
               const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
               const strippedChunk = stripAnsi(rawChunk);
+
+              const followUpDelivered = pendingUserMessageService.takeLastDeliveredAt(
+                actualSessionId
+              );
+              if (followUpDelivered) {
+                const deltaMs = Date.now() - followUpDelivered.deliveredAt;
+                console.log(
+                  `🎤 [VoiceLatency] Provider first output after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpDelivered.messageChars ?? 'n/a'}`
+                );
+              }
 
               if (!firstOutputReceived) {
                 firstOutputReceived = true;

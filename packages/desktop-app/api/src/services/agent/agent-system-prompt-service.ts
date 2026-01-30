@@ -569,7 +569,7 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
   return [
     'VOICE MODE: User speaks. ASR may mishear—infer intent from similar sounds.',
     '',
-    'CRITICAL: Call p1_avatar speak FIRST for every response. For tasks, acknowledge briefly ("On it!") then work.',
+    'CRITICAL: Immediately acknowledge with p1_avatar speak within 1 second of receiving a user message. This must be the FIRST tool call, before any reasoning or other actions.',
     'CRITICAL: Issue exactly one p1_avatar speak per user message. Do not repeat or send multiple acknowledgements.',
     'If unclear, use p1_system view_speech or wait_for_message with action choices.',
     '',
@@ -583,7 +583,7 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
 }
 
 function buildVoiceModePromptCompact(personality: VoicePersonality = 'casual'): string {
-  return `VOICE: Speak first via p1_avatar, then act. No internal reasoning or tool narration. Personality: ${personality}.`;
+  return `VOICE: Speak via p1_avatar within 1s before any reasoning, then act. No internal reasoning or tool narration. Personality: ${personality}.`;
 }
 
 export function buildSystemPromptWithAssets(

@@ -5,6 +5,19 @@ const statusBadge = document.getElementById('statusBadge');
 const scriptsList = document.getElementById('scriptsList');
 const scriptsEmpty = document.getElementById('scriptsEmpty');
 const scriptsSubtitle = document.getElementById('scriptsSubtitle');
+const scriptsHint = document.getElementById('scriptsHint');
+const scriptsCreate = document.getElementById('scriptsCreate');
+const scriptsToggleAdd = document.getElementById('scriptsToggleAdd');
+const scriptsName = document.getElementById('scriptsName');
+const scriptsMatches = document.getElementById('scriptsMatches');
+const scriptsExclude = document.getElementById('scriptsExclude');
+const scriptsRunAt = document.getElementById('scriptsRunAt');
+const scriptsEnabled = document.getElementById('scriptsEnabled');
+const scriptsObserve = document.getElementById('scriptsObserve');
+const scriptsCode = document.getElementById('scriptsCode');
+const scriptsAdd = document.getElementById('scriptsAdd');
+const scriptsReset = document.getElementById('scriptsReset');
+const scriptsAddStatus = document.getElementById('scriptsAddStatus');
 const scriptsPage = document.getElementById('scriptsPage');
 const scriptsPrev = document.getElementById('scriptsPrev');
 const scriptsNext = document.getElementById('scriptsNext');
@@ -53,6 +66,55 @@ function setScriptsEmptyVisible(visible) {
   }
   scriptsEmpty.style.display = visible ? 'block' : 'none';
   scriptsList.style.display = visible ? 'none' : 'flex';
+}
+
+function setScriptsHintVisible(visible) {
+  if (!scriptsHint) {
+    return;
+  }
+  scriptsHint.style.display = visible ? 'block' : 'none';
+}
+
+function setScriptsAddStatus(message, variant) {
+  if (!scriptsAddStatus) {
+    return;
+  }
+  scriptsAddStatus.classList.remove('success', 'error');
+  if (variant) {
+    scriptsAddStatus.classList.add(variant);
+  }
+  scriptsAddStatus.textContent = message || '';
+}
+
+function splitPatterns(value) {
+  if (!value) {
+    return [];
+  }
+  return value
+    .split(/[\n,]+/)
+    .map(entry => entry.trim())
+    .filter(Boolean);
+}
+
+function resetScriptForm() {
+  if (scriptsName) scriptsName.value = '';
+  if (scriptsMatches) scriptsMatches.value = '<all_urls>';
+  if (scriptsExclude) scriptsExclude.value = '';
+  if (scriptsRunAt) scriptsRunAt.value = 'document_idle';
+  if (scriptsEnabled) scriptsEnabled.checked = true;
+  if (scriptsObserve) scriptsObserve.checked = true;
+  if (scriptsCode) scriptsCode.value = '';
+  setScriptsAddStatus('', null);
+}
+
+function setCreateVisible(visible) {
+  if (!scriptsCreate) {
+    return;
+  }
+  scriptsCreate.classList.toggle('is-visible', visible);
+  if (scriptsToggleAdd) {
+    scriptsToggleAdd.textContent = visible ? 'Hide' : 'Add Script';
+  }
 }
 
 function formatMatchSummary(script) {
@@ -153,16 +215,19 @@ async function loadScripts() {
     if (!response?.ok) {
       scriptsSubtitle.textContent = 'Scripts unavailable';
       setScriptsEmptyVisible(true);
+      setScriptsHintVisible(false);
       return;
     }
 
     const scripts = Array.isArray(response.scripts) ? response.scripts : [];
 
     scriptItems = scripts.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    setScriptsHintVisible(response.userScriptsSupported === true && !response.userScriptsEnabled);
     renderScripts();
   } catch (error) {
     scriptsSubtitle.textContent = 'Scripts unavailable';
     setScriptsEmptyVisible(true);
+    setScriptsHintVisible(false);
   }
 }
 
@@ -196,6 +261,65 @@ async function deleteScript(scriptId) {
   renderScripts();
 }
 
+async function handleAddScript() {
+  if (!scriptsAdd) {
+    return;
+  }
+  const name = scriptsName?.value?.trim() || '';
+  const matches = splitPatterns(scriptsMatches?.value || '');
+  const excludeMatches = splitPatterns(scriptsExclude?.value || '');
+  const runAt = scriptsRunAt?.value === 'document_start' ? 'document_start' : 'document_idle';
+  const enabled = scriptsEnabled?.checked !== false;
+  const observeDom = scriptsObserve?.checked !== false;
+  const code = scriptsCode?.value || '';
+
+  if (!name) {
+    setScriptsAddStatus('Name is required.', 'error');
+    return;
+  }
+  if (!code.trim()) {
+    setScriptsAddStatus('Code is required.', 'error');
+    return;
+  }
+  if (matches.length === 0) {
+    setScriptsAddStatus('At least one match pattern is required.', 'error');
+    return;
+  }
+
+  scriptsAdd.disabled = true;
+  if (scriptsReset) scriptsReset.disabled = true;
+  setScriptsAddStatus('Adding script...', null);
+
+  try {
+    const response = await sendMessage({
+      type: 'addScript',
+      name,
+      code,
+      matches,
+      excludeMatches,
+      runAt,
+      enabled,
+      observeDom,
+    });
+
+    if (!response?.ok) {
+      setScriptsAddStatus(response?.error || 'Failed to add script.', 'error');
+      return;
+    }
+
+    resetScriptForm();
+    setScriptsAddStatus('Script added.', 'success');
+    currentPage = 1;
+    await loadScripts();
+    setCreateVisible(false);
+  } catch (error) {
+    setScriptsAddStatus(error.message || 'Failed to add script.', 'error');
+  } finally {
+    scriptsAdd.disabled = false;
+    if (scriptsReset) scriptsReset.disabled = false;
+  }
+}
+
 async function checkConnection() {
   try {
     const response = await sendMessage({ type: 'status' });
@@ -225,6 +349,8 @@ async function checkConnection() {
 // Check connection on popup open
 checkConnection();
 loadScripts();
+resetScriptForm();
+setCreateVisible(false);
 
 if (scriptsPrev) {
   scriptsPrev.addEventListener('click', () => {
@@ -248,6 +374,25 @@ if (scriptsNext) {
 if (scriptsRefresh) {
   scriptsRefresh.addEventListener('click', () => {
     loadScripts();
+  });
+}
+
+if (scriptsToggleAdd) {
+  scriptsToggleAdd.addEventListener('click', () => {
+    const visible = scriptsCreate?.classList.contains('is-visible') ?? false;
+    setCreateVisible(!visible);
+  });
+}
+
+if (scriptsAdd) {
+  scriptsAdd.addEventListener('click', () => {
+    handleAddScript();
+  });
+}
+
+if (scriptsReset) {
+  scriptsReset.addEventListener('click', () => {
+    resetScriptForm();
   });
 }
 

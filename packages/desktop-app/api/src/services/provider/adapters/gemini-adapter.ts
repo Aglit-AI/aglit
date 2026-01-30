@@ -25,6 +25,7 @@ import type {
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
+import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -1069,6 +1070,7 @@ export class GeminiAdapter implements ProviderAdapter {
       const toolsConfig =
         settings.tools && typeof settings.tools === 'object' ? { ...settings.tools } : {};
       const coreTools = Array.isArray(toolsConfig.core) ? toolsConfig.core : null;
+      const allowedCoreTools = ['read_file'];
       const disabledTools = Array.isArray(toolsConfig.disabled) ? toolsConfig.disabled : [];
       const allowedTools = Array.isArray(toolsConfig.allowed) ? toolsConfig.allowed : [];
       const blockedTools = [
@@ -1082,7 +1084,6 @@ export class GeminiAdapter implements ProviderAdapter {
         'list_files',
         'ls_r',
         'ls',
-        'read_file',
         'list_directory_contents',
         'execute_bash',
         'execute_command',
@@ -1096,9 +1097,12 @@ export class GeminiAdapter implements ProviderAdapter {
         'grep',
         'grep_search',
       ];
-      const requiresCoreRestriction = !Array.isArray(coreTools) || coreTools.length > 0;
+      const requiresCoreRestriction =
+        !Array.isArray(coreTools) ||
+        coreTools.length !== allowedCoreTools.length ||
+        coreTools.some(tool => !allowedCoreTools.includes(tool));
       if (requiresCoreRestriction) {
-        toolsConfig.core = [];
+        toolsConfig.core = [...allowedCoreTools];
       }
 
       const mergedDisabled = Array.from(new Set([...disabledTools, ...blockedTools]));
@@ -1586,6 +1590,16 @@ export class GeminiAdapter implements ProviderAdapter {
 
     if (event.type === 'assistant' && event.message?.content) {
       for (const content of event.message.content) {
+        if (content.type === 'tool_use') {
+          void mirrorProviderReadTool({
+            context,
+            provider: 'gemini',
+            toolName: content.name ?? content.tool_name,
+            toolInput: content.input ?? content.arguments ?? content.args,
+            toolUseId: content.id ?? content.tool_use_id,
+          });
+          continue;
+        }
         if (content.type === 'text' && content.text) {
           logAssistantMessage(content.text);
           appendAssistantOutput(content.text);
@@ -1608,6 +1622,13 @@ export class GeminiAdapter implements ProviderAdapter {
     // This marks the end of the current reasoning block - the LLM has finished
     // thinking and is now calling a tool. The next text will be a new thought.
     if (event.type === 'tool_use') {
+      void mirrorProviderReadTool({
+        context,
+        provider: 'gemini',
+        toolName: event.name ?? event.tool_name ?? event.tool?.name,
+        toolInput: event.input ?? event.arguments ?? event.args ?? event.tool?.input,
+        toolUseId: event.tool_use_id ?? event.id ?? event.tool?.id,
+      });
       this.cancelThoughtFlush(context.sessionId);
       this.finalizeStreamState(context.sessionId, context, { clear: false });
       return { handled: true };

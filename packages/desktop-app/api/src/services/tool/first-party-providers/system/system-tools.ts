@@ -118,6 +118,68 @@ import { ViewAppLogsTool } from './tools/view-app-logs-tool';
 // Voice TTS for approval confirmations
 import { voiceTTSService } from '../../../voice/voice-tts-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
+const MAX_OPEN_APPS_SUMMARY = 5;
+
+const formatOpenAppsSummary = (openApps?: OpenAppInfo[] | null): string | null => {
+  if (!openApps || openApps.length === 0) {
+    return null;
+  }
+
+  const truncate = (value: string, maxLength = 80): string => {
+    if (!value || value.length <= maxLength) {
+      return value;
+    }
+    return `${value.slice(0, Math.max(0, maxLength - 3))}...`;
+  };
+
+  const sorted = [...openApps].sort(
+    (a, b) => (a.zOrderIndex ?? Number.POSITIVE_INFINITY) - (b.zOrderIndex ?? Number.POSITIVE_INFINITY)
+  );
+  const visibleApps = sorted.slice(0, MAX_OPEN_APPS_SUMMARY);
+  const lines = visibleApps.map((app, index) => {
+    const title = app.windowTitle?.trim();
+    const titleSuffix = title ? ` - "${truncate(title)}"` : '';
+    return `${index + 1}. ${app.appName}${titleSuffix}`;
+  });
+  if (sorted.length > MAX_OPEN_APPS_SUMMARY) {
+    lines.push(`...and ${sorted.length - MAX_OPEN_APPS_SUMMARY} more`);
+  }
+  return lines.join('\n');
+};
+
+const formatFollowUpUserMessage = (userMessage: string, openAppsSummary: string | null): string => {
+  const trimmedMessage = userMessage.trim();
+  const header = '### Important: This is what the user sees in this order';
+  const requestHeader = "### User's Actual Request";
+  if (!openAppsSummary) {
+    return `${requestHeader}\n${trimmedMessage}`;
+  }
+  return `${header}\n${openAppsSummary}\n\n${requestHeader}\n${trimmedMessage}`;
+};
+
+const applyFollowUpMessageTemplate = (
+  nextMessage: string,
+  openAppsSummary: string | null,
+  speakFirstPrefix: string
+): string => {
+  if (nextMessage.startsWith('[INSTRUCTIONS]')) {
+    const marker = '[USER MESSAGE]';
+    const markerIndex = nextMessage.indexOf(marker);
+    if (markerIndex === -1) {
+      const summaryBlock = openAppsSummary
+        ? `\n\n### Important: This is what the user sees in this order\n${openAppsSummary}`
+        : '';
+      return `${nextMessage}${summaryBlock}`;
+    }
+    const head = nextMessage.slice(0, markerIndex + marker.length);
+    const rawUserMessage = nextMessage.slice(markerIndex + marker.length).trim();
+    const formattedUserMessage = formatFollowUpUserMessage(rawUserMessage, openAppsSummary);
+    return `${head} ${formattedUserMessage}`;
+  }
+
+  const formattedUserMessage = formatFollowUpUserMessage(nextMessage, openAppsSummary);
+  return `${speakFirstPrefix}[USER MESSAGE] ${formattedUserMessage}`;
+};
 
 /**
  * NOTE: The following tool IDs are used by the *remote MCP server only*:
@@ -1205,7 +1267,6 @@ export class SystemToolsProvider {
         suggestedExamplePhrases: suggestedExamplePhrasesInput,
         suggestedIntroductionPhrase: suggestedIntroductionPhraseInput,
       } = args;
-      const responseAction = 'respond_to_user';
       const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
       const bugNormalization = sanitizeBugReports(bugsInput, { required: false });
       if (bugNormalization.error) {
@@ -1625,6 +1686,13 @@ export class SystemToolsProvider {
         } finally {
           clearInterval(keepAliveTimer);
         }
+        const waitResolvedAt = Date.now();
+        const queuedAt = pendingService.takeLastQueuedAt(sessionId);
+        const queuedDeltaMs = queuedAt ? waitResolvedAt - queuedAt : null;
+        console.log(
+          `⏱️ [WaitForMessage] Resolved session=${sessionId} messageChars=${nextMessage?.length ?? 0} queuedMs=${queuedDeltaMs ?? 'n/a'}`
+        );
+        pendingService.markDelivered(sessionId, waitResolvedAt, nextMessage?.length ?? 0);
 
         // Empty string means session was cancelled/stopped - return cleanly
         if (nextMessage === '' || nextMessage === null) {
@@ -1666,7 +1734,6 @@ export class SystemToolsProvider {
             console.warn('⚠️ [SystemTools] Failed to clear awaiting user state:', error);
           }
 
-          const queuedAt = pendingService.takeLastQueuedAt(context.sessionId);
           emitEventToSession(context.sessionId, {
             type: 'follow_up_received',
             queuedAt: queuedAt ?? undefined,
@@ -1682,7 +1749,7 @@ export class SystemToolsProvider {
             timestamp: new Date().toISOString(),
           });
 
-          // Use short timeout for openApps to avoid blocking follow-up response
+          // Use short timeout for openApps to avoid blocking follow-up response.
           const openAppsPromise =
             targetAgentId !== 'unknown'
               ? this.getOpenAppsSnapshot(targetAgentId, 1500)
@@ -1715,6 +1782,7 @@ export class SystemToolsProvider {
           } catch (error) {
             console.warn('⚠️ [SystemTools] Failed to load open apps for follow-up:', error);
           }
+          const openAppsSummary = formatOpenAppsSummary(openApps);
 
           console.log(
             `✅ [SystemTools] Follow-up message received for session ${context.sessionId}: "${nextMessage.substring(0, 50)}..."`
@@ -1724,17 +1792,15 @@ export class SystemToolsProvider {
           // Prepend speak-first instruction if the message doesn't already carry one
           // (prewarm delivery path adds [INSTRUCTIONS] prefix; voice barge-in doesn't).
           const speakFirstPrefix =
-            '[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I\'ll help with that."). If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n';
-          const prefixedNextMessage = nextMessage.startsWith('[INSTRUCTIONS]')
-            ? nextMessage
-            : `${speakFirstPrefix}[USER MESSAGE] ${nextMessage}`;
+            '[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" within 1 second to briefly acknowledge this request (e.g. "Sure, I\'ll help with that."). This speak must happen before any reasoning or other tool calls. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n';
+          const prefixedNextMessage = applyFollowUpMessageTemplate(
+            nextMessage,
+            openAppsSummary,
+            speakFirstPrefix
+          );
           const followUpPayload: Record<string, any> = {
-            action: responseAction,
-            success: true,
-            sessionContinues: true,
             nextUserMessage: prefixedNextMessage,
             recommendedCustomTools: recommendedTools.length > 0 ? recommendedTools : undefined,
-            openApps: openApps.length > 0 ? openApps : undefined,
           };
           return {
             content: [

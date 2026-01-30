@@ -20,6 +20,7 @@ import type {
   StreamEventContext,
   StreamEventResult,
 } from './base-adapter';
+import { mirrorProviderReadTool } from './provider-read-tool-mirror';
 
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -235,6 +236,7 @@ command = false
 exec = false
 bash = false
 web_search = false
+view_image = true
 
 [exec_command]
 enabled = false
@@ -268,6 +270,7 @@ command = false
 exec = false
 bash = false
 web_search = false
+view_image = true
 
 [exec_command]
 enabled = false
@@ -517,6 +520,12 @@ class CodexInvocationRuntime {
       }
 
       const startedAtIso = this.parseCodexTimestamp(toolStartMatch[1]);
+      void mirrorProviderReadTool({
+        context: this.context,
+        provider: 'codex',
+        toolName: toolStartMatch[2],
+        toolInput: parsedArguments,
+      });
 
       this.codexPendingTool = {
         id: crypto.randomUUID(),

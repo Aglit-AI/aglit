@@ -46,6 +46,7 @@ function resolveUserDataPath() {
 // Log file for debugging (Chrome captures stdout, so we log to a file)
 const logDir = path.join(resolveUserDataPath(), 'logs');
 const logFile = path.join(logDir, 'chrome-native-host.log');
+let portFilePath = null;
 
 function log(message) {
   try {
@@ -54,6 +55,16 @@ function log(message) {
     fs.appendFileSync(logFile, `[${timestamp}] ${message}\n`);
   } catch (error) {
     // Ignore logging errors
+  }
+}
+
+function cleanupPortFile() {
+  if (portFilePath && fs.existsSync(portFilePath)) {
+    try {
+      fs.unlinkSync(portFilePath);
+    } catch (error) {
+      log(`Failed to remove port file: ${error.message}`);
+    }
   }
 }
 
@@ -252,6 +263,12 @@ function startHttpServer() {
       return;
     }
 
+    if (req.method === 'GET' && req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
     if (req.method !== 'POST') {
       res.writeHead(405, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
@@ -301,8 +318,8 @@ function startHttpServer() {
     server.listen(port, '127.0.0.1', () => {
       log(`HTTP server listening on http://127.0.0.1:${port}`);
       // Write port to file so desktop app can find it
-      const portFile = path.join(logDir, 'chrome-native-host.port');
-      fs.writeFileSync(portFile, port.toString());
+      portFilePath = path.join(logDir, 'chrome-native-host.port');
+      fs.writeFileSync(portFilePath, port.toString());
     });
   };
 
@@ -472,6 +489,17 @@ function handleMessage(message) {
       });
       break;
 
+    case 'navigateTab':
+      sendMessage({
+        type: 'navigateTab',
+        url: message.url,
+        tabId: message.tabId,
+        timeoutMs: message.timeoutMs,
+        requestId: message.requestId,
+        auth: createMessageAuth('navigateTab'),
+      });
+      break;
+
     case 'closeTab':
       sendMessage({
         type: 'closeTab',
@@ -519,12 +547,18 @@ readMessage(handleExtensionMessage);
 // Handle process termination
 process.on('SIGTERM', () => {
   log('Received SIGTERM, exiting');
+  cleanupPortFile();
   process.exit(0);
 });
 
 process.on('SIGINT', () => {
   log('Received SIGINT, exiting');
+  cleanupPortFile();
   process.exit(0);
+});
+
+process.on('exit', () => {
+  cleanupPortFile();
 });
 
 log('Native messaging host ready');

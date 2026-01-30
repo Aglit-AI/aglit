@@ -312,6 +312,72 @@ export const FileImageAnalyzeResponse = memo(
 );
 FileImageAnalyzeResponse.displayName = 'FileImageAnalyzeResponse';
 
+// p1_file_image_to_text
+export const FileImageToTextResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
+  const { t } = useTypedTranslation();
+  const argsPath = typeof args.file_path === 'string' ? args.file_path : undefined;
+  const output = extractTypedOutput<{
+    success?: boolean;
+    filePath?: string;
+    text?: string;
+    elements?: unknown[];
+    indexPath?: string;
+    indexUri?: string;
+  }>(result, _meta);
+  const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
+  const metaFilePath =
+    meta && typeof meta.filePath === 'string' ? (meta.filePath as string) : undefined;
+  const contentItems = (output as { content?: unknown[] } | null)?.content;
+  const contentText = extractContentText(contentItems);
+  const rawIsError = (output as { isError?: boolean } | null)?.isError;
+  const filePath = output?.filePath || metaFilePath || argsPath;
+  const text = output?.text || contentText;
+  const elements = Array.isArray(output?.elements) ? output?.elements : undefined;
+  const indexPath = output?.indexPath;
+  const indexUri = output?.indexUri;
+  const hasError = output?.success === false || rawIsError === true || isError;
+  const success = !hasError;
+  const imageUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
+  return (
+    <div className="space-y-2 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+      <div
+        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+      >
+        {hasError ? <XCircle size={12} /> : <ImageIcon size={12} />}
+        <span className="font-medium text-xs">
+          {success ? t('toolResponse.imageTextExtracted') : t('toolResponse.ocrFailed')}
+        </span>
+      </div>
+      {imageUrl && (
+        <div className="rounded overflow-hidden border border-slate-700/60">
+          <SecureImage
+            src={imageUrl}
+            alt={t('toolResponse.imageTextExtracted')}
+            className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
+          />
+        </div>
+      )}
+      <KeyValueGrid
+        rows={[
+          { label: t('toolResponse.labels.elements'), value: elements?.length },
+          { label: t('toolResponse.labels.index'), value: indexUri || indexPath, mono: true },
+        ]}
+      />
+      {text && (
+        <div className="space-y-1">
+          <div className="text-[10px] font-medium text-slate-400">
+            {t('toolResponse.labels.text')}
+          </div>
+          <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 text-[11px] text-slate-300 max-h-[200px] overflow-y-auto whitespace-pre-wrap">
+            {text.length > 2000 ? text.slice(0, 2000) + '\n...' : text}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
+FileImageToTextResponse.displayName = 'FileImageToTextResponse';
+
 // p1_file_annotate
 export const FileAnnotateResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();

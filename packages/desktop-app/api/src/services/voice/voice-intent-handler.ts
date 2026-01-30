@@ -291,6 +291,8 @@ export class VoiceIntentHandler {
         transcription,
         reason,
         followupMessage,
+        spokenResponse:
+          intent === 'reject' && reason ? this.getSpokenResponse(intent, reason) : undefined,
         wakeWordDetected,
         strippedTranscription: strippedText,
       };

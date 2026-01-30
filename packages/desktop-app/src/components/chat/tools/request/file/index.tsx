@@ -215,6 +215,34 @@ export const FileImageAnalyzeRequest = memo(({ args }: ToolRequestProps) => {
 });
 FileImageAnalyzeRequest.displayName = 'FileImageAnalyzeRequest';
 
+// p1_file_image_to_text
+export const FileImageToTextRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTypedTranslation();
+  const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
+  let imageUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
+  if (!imageUrl && filePath?.startsWith('/')) {
+    imageUrl = `file://${filePath}`;
+  }
+  return (
+    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-1.5">
+      <div className="flex flex-wrap items-center gap-1 text-slate-200">
+        <ImageIcon size={10} className="text-slate-400" />
+        <span className="font-medium text-[10px]">{t('toolRequest.imageToText')}</span>
+      </div>
+      {imageUrl && (
+        <div className="rounded overflow-hidden border border-slate-700/60">
+          <SecureImage
+            src={imageUrl}
+            alt={t('toolRequest.imageToText')}
+            className="w-full h-auto max-h-[120px] object-contain bg-slate-900"
+          />
+        </div>
+      )}
+    </div>
+  );
+});
+FileImageToTextRequest.displayName = 'FileImageToTextRequest';
+
 // p1_file_annotate
 export const FileAnnotateRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();

@@ -213,6 +213,7 @@ class VoiceSessionService {
 
     try {
       // Combine audio buffers
+      const bufferedSeconds = session.audioBufferDuration;
       const combinedAudio = Buffer.concat(session.audioBuffer);
       this.resetAudioBuffer(session);
 
@@ -232,7 +233,12 @@ class VoiceSessionService {
         language: session.language,
       };
 
+      const sttStartedAt = Date.now();
+      console.log(
+        `🎤 [VoiceLatency] ASR start session=${session.chatSessionId} voiceSessionId=${voiceSessionId} audioSeconds=${bufferedSeconds.toFixed(2)}`
+      );
       const result = await transcribeAudio(audioPath, transcribeOptions);
+      const sttElapsedMs = Date.now() - sttStartedAt;
 
       // Clean up temp file
       try {
@@ -242,6 +248,9 @@ class VoiceSessionService {
       }
 
       if (result.error) {
+        console.log(
+          `🎤 [VoiceLatency] ASR error session=${session.chatSessionId} voiceSessionId=${voiceSessionId} sttMs=${sttElapsedMs} error="${result.error}"`
+        );
         this.emitEvent(session, {
           type: 'error',
           data: { message: result.error },
@@ -253,6 +262,9 @@ class VoiceSessionService {
       }
 
       const transcription = result.data?.text?.trim() || '';
+      console.log(
+        `🎤 [VoiceLatency] ASR complete session=${session.chatSessionId} voiceSessionId=${voiceSessionId} sttMs=${sttElapsedMs} transcriptChars=${transcription.length}`
+      );
 
       if (!transcription) {
         // Empty transcription, go back to listening

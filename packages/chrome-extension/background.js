@@ -447,9 +447,60 @@ function isRestrictedUrl(url) {
   );
 }
 
+function isFileUrl(url) {
+  return typeof url === 'string' && url.startsWith('file://');
+}
+
+function getFileSchemeAccessAllowed() {
+  return new Promise(resolve => {
+    const checker = chrome?.extension?.isAllowedFileSchemeAccess;
+    if (typeof checker !== 'function') {
+      resolve(null);
+      return;
+    }
+    try {
+      checker(isAllowed => resolve(Boolean(isAllowed)));
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 function setBadgeCount(tabId, count) {
   const text = count > 0 ? String(count) : '';
   chrome.action.setBadgeText({ tabId, text });
+}
+
+function waitForTabLoad(tabId, timeoutMs) {
+  return new Promise(resolve => {
+    let settled = false;
+    let lastTab = null;
+
+    const finish = tab => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      resolve(tab || lastTab);
+    };
+
+    const onUpdated = (updatedTabId, changeInfo, tab) => {
+      if (updatedTabId !== tabId) {
+        return;
+      }
+      if (tab) {
+        lastTab = tab;
+      }
+      if (changeInfo.status === 'complete') {
+        finish(tab);
+      }
+    };
+
+    const timer = setTimeout(() => finish(lastTab), timeoutMs);
+    chrome.tabs.onUpdated.addListener(onUpdated);
+  });
 }
 
 async function countScriptsForUrl(url) {
@@ -1184,6 +1235,57 @@ async function handleOpenTab(message) {
   return { ok: true, tabId: created?.id };
 }
 
+async function handleNavigateTab(message) {
+  const targetUrl = message?.url;
+  if (!targetUrl) {
+    return { ok: false, error: 'url is required' };
+  }
+  if (isRestrictedUrl(targetUrl)) {
+    return { ok: false, error: 'Cannot navigate to a restricted URL.' };
+  }
+
+  if (isFileUrl(targetUrl)) {
+    const allowed = await getFileSchemeAccessAllowed();
+    if (allowed === false) {
+      return { ok: false, error: 'File scheme access is disabled for this extension.' };
+    }
+  }
+
+  const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+  if (!tab || !tab.id) {
+    return { ok: false, error: 'No active tab found.' };
+  }
+
+  try {
+    const updatedTab = await new Promise((resolve, reject) => {
+      chrome.tabs.update(tab.id, { url: targetUrl }, result => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          reject(new Error(err.message));
+          return;
+        }
+        resolve(result || null);
+      });
+    });
+
+    const timeoutMs =
+      typeof message?.timeoutMs === 'number' && Number.isFinite(message.timeoutMs)
+        ? Math.max(message.timeoutMs, 0)
+        : 12000;
+    const loadedTab = await waitForTabLoad(tab.id, timeoutMs);
+    const finalTab = loadedTab || updatedTab || (await getTabById(tab.id).catch(() => null));
+
+    return {
+      ok: true,
+      tabId: tab.id,
+      url: finalTab?.url || targetUrl,
+      title: finalTab?.title || '',
+    };
+  } catch (error) {
+    return { ok: false, error: error?.message || 'Failed to navigate tab.' };
+  }
+}
+
 async function handleCloseTab(message) {
   if (!message?.tabId) {
     return { ok: false, error: 'tabId is required' };
@@ -1238,6 +1340,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return handleListTabs();
       case 'openTab':
         return handleOpenTab(message);
+      case 'navigateTab':
+        return handleNavigateTab(message);
       case 'closeTab':
         return handleCloseTab(message);
       case 'switchTab':
@@ -1416,6 +1520,18 @@ chrome.downloads.onChanged.addListener(delta => {
 // Listen for messages from the desktop app via native messaging
 
 let nativePort = null;
+const NATIVE_HOST_KEEPALIVE_ALARM = 'aglit-native-host-keepalive';
+const NATIVE_HOST_KEEPALIVE_MINUTES = 1;
+
+function scheduleNativeHostKeepalive() {
+  try {
+    chrome.alarms.create(NATIVE_HOST_KEEPALIVE_ALARM, {
+      periodInMinutes: NATIVE_HOST_KEEPALIVE_MINUTES,
+    });
+  } catch (error) {
+    console.warn('[Aglit] Failed to schedule native host keepalive:', error.message);
+  }
+}
 
 function connectToNativeHost() {
   if (nativePort) {
@@ -1456,6 +1572,22 @@ function connectToNativeHost() {
     nativePort = null;
   }
 }
+
+chrome.runtime.onInstalled.addListener(() => {
+  scheduleNativeHostKeepalive();
+  connectToNativeHost();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  scheduleNativeHostKeepalive();
+  connectToNativeHost();
+});
+
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm?.name === NATIVE_HOST_KEEPALIVE_ALARM) {
+    connectToNativeHost();
+  }
+});
 
 async function handleNativeMessage(message) {
   switch (message?.type) {
@@ -1591,6 +1723,9 @@ async function handleNativeMessage(message) {
     case 'openTab':
       return handleOpenTab(message);
 
+    case 'navigateTab':
+      return handleNavigateTab(message);
+
     case 'closeTab':
       return handleCloseTab(message);
 
@@ -1604,4 +1739,5 @@ async function handleNativeMessage(message) {
 
 // Auto-connect on startup
 connectToNativeHost();
+scheduleNativeHostKeepalive();
 updateBadgeForActiveTab();

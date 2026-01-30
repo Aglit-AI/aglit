@@ -51,7 +51,7 @@ export {
 
 const execFileAsync = promisify(execFile);
 
-const WINDOW_CACHE_TTL_MS = 30000; // 30 second cache for window enumeration
+const WINDOW_CACHE_TTL_MS = 0; // Disable cache to avoid stale z-order in frontmost detection
 const windowCache = new Map<string, { timestamp: number; data: EnumeratedWindow[] }>();
 const pendingEnumerations = new Map<string, Promise<EnumeratedWindow[]>>();
 
@@ -266,7 +266,8 @@ export async function enumerateWindows(filter: WindowFilter = {}): Promise<Enume
 async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
   const filterKey = JSON.stringify(filter ?? {});
   const skipCache = Boolean(filter?.appId || filter?.appName);
-  if (!skipCache) {
+  const cacheEnabled = WINDOW_CACHE_TTL_MS > 0 && !skipCache;
+  if (cacheEnabled) {
     const now = Date.now();
     const cached = windowCache.get(filterKey);
     if (cached && now - cached.timestamp < WINDOW_CACHE_TTL_MS) {
@@ -302,7 +303,7 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
       );
 
       const parsed = stdout.trim().length ? (JSON.parse(stdout) as EnumeratedWindow[]) : [];
-      if (!skipCache) {
+      if (cacheEnabled) {
         windowCache.set(filterKey, { timestamp: Date.now(), data: parsed });
       }
       return parsed;
@@ -318,7 +319,7 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
       }
       console.error('❌ [WindowManagementService] JXA enumeration failed:', error);
       const fallback = windowCache.get(filterKey);
-      if (!skipCache) {
+      if (cacheEnabled) {
         const fallback = windowCache.get(filterKey);
         if (fallback) {
           console.warn('⚠️ [WindowManagementService] Using cached window metadata after failure');
@@ -327,13 +328,13 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
       }
       throw error;
     } finally {
-      if (!skipCache) {
+      if (cacheEnabled) {
         pendingEnumerations.delete(filterKey);
       }
     }
   })();
 
-  if (!skipCache) {
+  if (cacheEnabled) {
     pendingEnumerations.set(filterKey, enumerationPromise);
   }
   return enumerationPromise;

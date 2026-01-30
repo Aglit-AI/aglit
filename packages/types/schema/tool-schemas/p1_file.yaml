@@ -18,13 +18,25 @@ p1_file:
     - search
     - annotate
     - image_analyze
+    - image_to_text
     - session_write
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [ view, write, update, delete, image_analyze, annotate, search, open, session_write ]
+        enum: [
+          view,
+          write,
+          update,
+          delete,
+          image_analyze,
+          image_to_text,
+          annotate,
+          search,
+          open,
+          session_write
+        ]
         description: "The file operation to perform."
       file_path:
         type: string
@@ -65,6 +77,10 @@ p1_file:
       model:
         type: string
         description: "For image_analyze - model to use."
+      # Image to text specific
+      downscaleWidth:
+        type: number
+        description: "For image_to_text - target width for downscaling (null disables downscaling)."
       # Annotate specific
       assetPath:
         type: string
@@ -161,6 +177,27 @@ p1_file:
       boundingBoxes:
         type: array
         description: "For image_analyze - detected regions."
+      # Image to text output
+      text:
+        type: string
+        description: "For image_to_text - extracted text."
+      elements:
+        type: array
+        description: "For image_to_text - OCR/label elements."
+      elementCount:
+        type: integer
+        description: "For image_to_text - number of elements."
+      size:
+        type: array
+        description: "For image_to_text - image size [width, height]."
+        items:
+          type: integer
+      indexPath:
+        type: string
+        description: "For image_to_text - path to index.json."
+      indexUri:
+        type: string
+        description: "For image_to_text - session asset uri for index.json."
       # Annotate output
       annotatedAssetPath:
         type: string

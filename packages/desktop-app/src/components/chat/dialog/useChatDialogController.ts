@@ -2144,9 +2144,9 @@ export function useChatDialogController({
     Boolean(storeActiveSession && storeActiveSession.status === 'stopped') && !storeSessionEnded;
   const isStoppedSession = storeSessionEnded || storeSessionStopped;
   const wasManuallyStoppedSession = storeSessionStopped;
-  // Only mark active when the session is actively streaming a response.
+  // Mark active when the session is alive (not ended/stopped), even if it's between tool steps.
   const storeSessionActiveStatus =
-    Boolean(storeActiveSession && storeActiveSession.isStreaming) && !storeSessionEnded;
+    Boolean(storeActiveSession && storeActiveSession.status === 'active') && !storeSessionEnded;
 
   useEffect(() => {
     if (!stopLatchActive) {
@@ -3041,6 +3041,7 @@ export function useChatDialogController({
       currentSession?.id,
       sessionId,
       updateAwaitingUserMessageState,
+      windowed,
     ]
   );
 
@@ -3567,7 +3568,7 @@ export function useChatDialogController({
       }
 
       const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-      if (!windowed && targetAgentId && !sessionEventsManager.isSubscribed(trimmed)) {
+      if (targetAgentId && !sessionEventsManager.isSubscribed(trimmed)) {
         sessionEventsManager.subscribeToSession(trimmed, targetAgentId).catch(error => {
           console.warn('[ChatDialogController] Failed to subscribe after voice session_created', {
             trimmed,
@@ -3610,7 +3611,7 @@ export function useChatDialogController({
           setSessionId(existing);
         }
         const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-        if (!windowed && targetAgentId && !sessionEventsManager.isSubscribed(existing)) {
+        if (targetAgentId && !sessionEventsManager.isSubscribed(existing)) {
           sessionEventsManager.subscribeToSession(existing, targetAgentId).catch(error => {
             console.warn('[ensureSessionForVoice] Failed to subscribe to existing session', {
               trimmedExisting: existing,
@@ -3702,7 +3703,7 @@ export function useChatDialogController({
       initializeSessionFromConversation(baseSession);
 
       // Subscribe and hydrate streams for the new session
-      if (!windowed && !sessionEventsManager.isSubscribed(newSessionId)) {
+      if (!sessionEventsManager.isSubscribed(newSessionId)) {
         sessionEventsManager.subscribeToSession(newSessionId, agentId).catch(error => {
           console.warn('[ensureSessionForVoice] Failed to subscribe to session events', {
             newSessionId,
@@ -5960,6 +5961,15 @@ export function useChatDialogController({
           showError('Attachments are not supported while a tool approval is pending.');
           return;
         }
+        if (!voiceMode) {
+          console.log('[ChatDialogController] Treating typed message as tool rejection', {
+            sessionId: activeSessionId,
+            approvalId: pendingApproval.id,
+            approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.resolvedId,
+          });
+          await handleRejectTool(pendingApproval.id, trimmed, pendingApproval);
+          return;
+        }
         console.log('[ChatDialogController] Queueing follow-up due to pending approval', {
           sessionId: activeSessionId,
           approvalId: pendingApproval.id,
@@ -6519,6 +6529,7 @@ export function useChatDialogController({
       effectiveModel,
       resolvedApiAgent,
       markSessionActive,
+      handleRejectTool,
       endedSessionsMap,
       updateAwaitingUserMessageState,
     ]
@@ -6764,9 +6775,6 @@ export function useChatDialogController({
   }, [isOpen, sessionId]);
 
   useEffect(() => {
-    if (windowed) {
-      return;
-    }
     const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
     const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
     if (!targetSessionId || !targetAgentId) {
@@ -6815,15 +6823,11 @@ export function useChatDialogController({
     storeSessionStopped,
     storeSessionActiveStatus,
     pendingToolApproval?.id,
-    windowed,
   ]);
 
   // Subscribe to session events from sessionEventsManager
   // This ensures we receive events even when dialog is closed
   useEffect(() => {
-    if (windowed) {
-      return;
-    }
     const targetSessionId =
       sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
     if (!targetSessionId) {
@@ -6878,7 +6882,7 @@ export function useChatDialogController({
       // delete processedEventCountsRef.current[targetSessionId];
       delete liveProcessedEventBufferRef.current[targetSessionId];
     };
-  }, [sessionId, initialSession?.id, storeSessionKey, windowed]);
+  }, [sessionId, initialSession?.id, storeSessionKey]);
 
   // Recovery: restore pending approval dialog after SSE reconnection or component remount.
   // When hasPendingApproval is true from the store but local pendingToolApproval is null,

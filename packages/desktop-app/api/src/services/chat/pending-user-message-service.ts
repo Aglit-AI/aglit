@@ -12,6 +12,8 @@ interface PendingUserMessageHMRState {
   pendingMessages: Map<string, string[]>;
   lastQueuedAt: Map<string, number>;
   pendingWaiters: Map<string, Set<(message: string) => void>>;
+  lastDeliveredAt: Map<string, number>;
+  lastDeliveredMessageChars: Map<string, number>;
 }
 
 const HMR_STATE_KEY = '__aglit_pending_user_message_hmr_state__';
@@ -22,6 +24,8 @@ if (!globalAny[HMR_STATE_KEY]) {
     pendingMessages: new Map<string, string[]>(),
     lastQueuedAt: new Map<string, number>(),
     pendingWaiters: new Map<string, Set<(message: string) => void>>(),
+    lastDeliveredAt: new Map<string, number>(),
+    lastDeliveredMessageChars: new Map<string, number>(),
   };
 }
 
@@ -45,6 +49,8 @@ export class PendingUserMessageService {
   private pendingMessages = hmrState.pendingMessages;
   private lastQueuedAt = hmrState.lastQueuedAt;
   private pendingWaiters = hmrState.pendingWaiters;
+  private lastDeliveredAt = hmrState.lastDeliveredAt;
+  private lastDeliveredMessageChars = hmrState.lastDeliveredMessageChars;
 
   /**
    * Queue a user message to be included in the next tool response
@@ -54,16 +60,21 @@ export class PendingUserMessageService {
       return;
     }
     const trimmed = message.trim();
-    this.lastQueuedAt.set(sessionId, Date.now());
+    const queuedAt = Date.now();
+    this.lastQueuedAt.set(sessionId, queuedAt);
     const waiters = this.pendingWaiters.get(sessionId);
     if (waiters && waiters.size > 0) {
       this.pendingWaiters.delete(sessionId);
       waiters.forEach(resolve => resolve(trimmed));
+      console.log(
+        `⏱️ [WaitForMessage] Delivered immediately session=${sessionId} messageChars=${trimmed.length}`
+      );
       return;
     }
     const queued = this.pendingMessages.get(sessionId) ?? [];
     queued.push(trimmed);
     this.pendingMessages.set(sessionId, queued);
+    console.log(`⏱️ [WaitForMessage] Queued session=${sessionId} messageChars=${trimmed.length}`);
   }
 
   /**
@@ -144,6 +155,8 @@ export class PendingUserMessageService {
   clear(sessionId: string): void {
     this.pendingMessages.delete(sessionId);
     this.lastQueuedAt.delete(sessionId);
+    this.lastDeliveredAt.delete(sessionId);
+    this.lastDeliveredMessageChars.delete(sessionId);
   }
 
   /**
@@ -153,6 +166,8 @@ export class PendingUserMessageService {
     this.pendingMessages.clear();
     this.pendingWaiters.clear();
     this.lastQueuedAt.clear();
+    this.lastDeliveredAt.clear();
+    this.lastDeliveredMessageChars.clear();
   }
 
   /**
@@ -168,6 +183,8 @@ export class PendingUserMessageService {
     }
     this.pendingMessages.delete(sessionId);
     this.lastQueuedAt.delete(sessionId);
+    this.lastDeliveredAt.delete(sessionId);
+    this.lastDeliveredMessageChars.delete(sessionId);
   }
 
   /**
@@ -183,6 +200,40 @@ export class PendingUserMessageService {
       return queuedAt;
     }
     return null;
+  }
+
+  /**
+   * Track when a pending message was delivered to the model (used for latency logs).
+   */
+  markDelivered(sessionId: string, deliveredAt: number, messageChars?: number | null): void {
+    if (!sessionId) {
+      return;
+    }
+    this.lastDeliveredAt.set(sessionId, deliveredAt);
+    if (typeof messageChars === 'number') {
+      this.lastDeliveredMessageChars.set(sessionId, messageChars);
+    }
+  }
+
+  /**
+   * Return and clear the last delivered timestamp (and size) for a session.
+   */
+  takeLastDeliveredAt(
+    sessionId: string
+  ): { deliveredAt: number; messageChars?: number } | null {
+    if (!sessionId) {
+      return null;
+    }
+    const deliveredAt = this.lastDeliveredAt.get(sessionId);
+    if (deliveredAt === undefined) {
+      return null;
+    }
+    this.lastDeliveredAt.delete(sessionId);
+    const messageChars = this.lastDeliveredMessageChars.get(sessionId);
+    if (messageChars !== undefined) {
+      this.lastDeliveredMessageChars.delete(sessionId);
+    }
+    return { deliveredAt, messageChars };
   }
 
   /**

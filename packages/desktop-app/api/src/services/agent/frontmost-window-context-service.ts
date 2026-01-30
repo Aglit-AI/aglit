@@ -149,6 +149,7 @@ type FrontmostContextCacheEntry = {
 
 let cachedFrontmostContext: FrontmostContextCacheEntry | null = null;
 let inflightFrontmostContext: Promise<FrontmostWindowSummary | null> | null = null;
+const sessionFrontmostCache = new Map<string, FrontmostContextCacheEntry>();
 
 const captureAndAnalyzeWindow = async (
   desktopService: DesktopService,
@@ -372,7 +373,13 @@ export const getFrontmostAppsContext = async (options: {
   downscaleWidth?: number;
   cacheMs?: number;
   waitForFreshMs?: number;
+  sessionId?: string;
+  allowCapture?: boolean;
+  captureOnce?: boolean;
 }): Promise<FrontmostWindowSummary | null> => {
+  const sessionId = typeof options.sessionId === 'string' ? options.sessionId.trim() : '';
+  const allowCapture = options.allowCapture ?? true;
+  const captureOnce = options.captureOnce === true;
   const resolveStart = Date.now();
   const cacheMs =
     options.cacheMs ?? parseNumber(process.env.AGLIT_FRONTMOST_VISION_CACHE_MS, DEFAULT_CACHE_MS);
@@ -381,9 +388,35 @@ export const getFrontmostAppsContext = async (options: {
     parseNumber(process.env.AGLIT_FRONTMOST_VISION_WAIT_MS, DEFAULT_WAIT_MS);
   const now = Date.now();
 
+  if (captureOnce && sessionId) {
+    const cachedSession = sessionFrontmostCache.get(sessionId);
+    if (cachedSession) {
+      const ageMs = now - cachedSession.updatedAt;
+      logger.info(
+        `[FrontmostVision] session-cache hit session=${sessionId} age=${ageMs}ms total=${Date.now() - resolveStart}ms`
+      );
+      return cachedSession.summary;
+    }
+    if (!allowCapture) {
+      logger.info(
+        `[FrontmostVision] session-cache miss session=${sessionId} capture=disabled total=${Date.now() - resolveStart}ms`
+      );
+      return null;
+    }
+  } else if (!allowCapture) {
+    logger.info(`[FrontmostVision] capture=disabled total=${Date.now() - resolveStart}ms`);
+    return null;
+  }
+
   if (cachedFrontmostContext && now - cachedFrontmostContext.updatedAt <= cacheMs) {
     const ageMs = now - cachedFrontmostContext.updatedAt;
     logger.info(`[FrontmostVision] cache-hit age=${ageMs}ms total=${Date.now() - resolveStart}ms`);
+    if (captureOnce && sessionId) {
+      sessionFrontmostCache.set(sessionId, {
+        summary: cachedFrontmostContext.summary,
+        updatedAt: cachedFrontmostContext.updatedAt,
+      });
+    }
     return cachedFrontmostContext.summary;
   }
 
@@ -415,6 +448,12 @@ export const getFrontmostAppsContext = async (options: {
     logger.info(
       `[FrontmostVision] fresh${wasInflight ? '-join' : ''} wait=${waitMs}ms total=${Date.now() - resolveStart}ms`
     );
+    if (captureOnce && sessionId) {
+      sessionFrontmostCache.set(sessionId, {
+        summary: refreshed,
+        updatedAt: Date.now(),
+      });
+    }
     return refreshed;
   }
 
@@ -423,6 +462,12 @@ export const getFrontmostAppsContext = async (options: {
     logger.info(
       `[FrontmostVision] stale-cache age=${ageMs}ms wait=${waitMs}ms total=${Date.now() - resolveStart}ms`
     );
+    if (captureOnce && sessionId) {
+      sessionFrontmostCache.set(sessionId, {
+        summary: cachedFrontmostContext.summary,
+        updatedAt: cachedFrontmostContext.updatedAt,
+      });
+    }
     return cachedFrontmostContext.summary;
   }
 

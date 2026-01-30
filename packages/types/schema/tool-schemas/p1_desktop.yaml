@@ -148,10 +148,10 @@ p1_desktop:
       visionMode:
         type: string
         enum: [ sync, defer, skip ]
-        description: "Vision index behavior for view/screenshot actions."
+        description: "Deprecated for view actions; use p1_file action=image_to_text instead."
       downscaleWidth:
         type: number
-        description: "Target width for vision downscaling (null disables downscaling)."
+        description: "Deprecated for view actions; use p1_file action=image_to_text instead."
       fast:
         type: boolean
         description: "Enable faster view (defer vision + smaller downscale + skip extras)."
@@ -299,27 +299,6 @@ p1_desktop:
             screenshotPath:
               type: string
               description: Screenshot path.
-            vision:
-              type: object
-              description: "Vision analysis with UI elements."
-              properties:
-                indexPath:
-                  type: string
-                  description: Index path.
-                indexUri:
-                  type: string
-                  description: Index uri.
-                s:
-                  type: array
-                  description: "Image size [width, height]."
-                  items:
-                    type: integer
-                e:
-                  type: array
-                  description: "UI elements."
-                  items:
-                    type: object
-              additionalProperties: false
           additionalProperties: false
       count:
         type: integer

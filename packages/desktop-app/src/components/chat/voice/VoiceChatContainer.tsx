@@ -549,8 +549,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const {
     onApproveTool: onApprovePendingTool,
     onRejectTool: onRejectPendingTool,
+    onApproveAllTools,
     onViewApprovalDetails,
   } = useApprovalHandlers(resolvedSessionId ?? undefined);
+  const setPendingApproval = useVoiceSessionStore(state => state.setPendingApproval);
 
   // Wake word state from store
   const effectiveIsWakeWordListening = storeState.isWakeWordListening;
@@ -939,6 +941,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     onRejectPendingTool?.();
   }, [isManualApproval, onRejectPendingTool, suppressFillerAfterApproval]);
 
+  const handleAutopilotClick = useCallback(() => {
+    suppressFillerAfterApproval();
+    if (resolvedSessionId) {
+      setPendingApproval(resolvedSessionId, null);
+    }
+    setStickyPendingApproval(null);
+    onApproveAllTools?.();
+  }, [onApproveAllTools, resolvedSessionId, setPendingApproval, suppressFillerAfterApproval]);
+
   // Track previous approval status to detect transitions
   const prevApprovalStatusRef = useRef<string | null>(null);
 
@@ -1037,7 +1048,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         userInfoForSubstitution
       )
     : '';
-  const isItalicDialogText = resolvedDialogKind !== 'spoken' || Boolean(fillerText);
+  const isItalicDialogText = resolvedDialogKind !== 'spoken' && !fillerText;
   const effectiveDialogText = displayDialogText || fillerText || '';
 
   useEffect(() => {
@@ -1859,6 +1870,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
               rejecting={effectiveIsRejecting}
               primaryLabel={approvalPrimaryLabel}
               secondaryLabel={approvalSecondaryLabel}
+              onAutopilot={isManualApproval ? undefined : handleAutopilotClick}
               onApprove={handleApprovePendingToolClick}
               onReject={handleRejectPendingToolClick}
               onViewDetails={onViewApprovalDetails}

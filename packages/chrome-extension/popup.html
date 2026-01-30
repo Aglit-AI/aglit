@@ -38,7 +38,77 @@
             <h2>Scripts</h2>
             <p class="scripts-subtitle" id="scriptsSubtitle">Loading...</p>
           </div>
-          <button class="scripts-refresh" id="scriptsRefresh">Refresh</button>
+          <div class="scripts-header-actions">
+            <button class="scripts-refresh" id="scriptsToggleAdd">Add Script</button>
+            <button class="scripts-refresh" id="scriptsRefresh">Refresh</button>
+          </div>
+        </div>
+        <div class="scripts-create" id="scriptsCreate">
+          <div class="scripts-create-header">
+            <h3>Add Script</h3>
+            <span class="scripts-create-hint">One match pattern per line (e.g. &lt;all_urls&gt;).</span>
+          </div>
+          <div class="scripts-create-form">
+            <div class="scripts-field">
+              <label for="scriptsName">Name</label>
+              <input id="scriptsName" class="scripts-input" type="text" placeholder="Cloud to Butt" />
+            </div>
+            <div class="scripts-field">
+              <label for="scriptsMatches">Matches</label>
+              <textarea
+                id="scriptsMatches"
+                class="scripts-textarea"
+                rows="2"
+                placeholder="&lt;all_urls&gt;"
+              ></textarea>
+            </div>
+            <div class="scripts-field">
+              <label for="scriptsExclude">Exclude Matches (optional)</label>
+              <textarea
+                id="scriptsExclude"
+                class="scripts-textarea"
+                rows="2"
+                placeholder="https://example.com/*"
+              ></textarea>
+            </div>
+            <div class="scripts-field scripts-row">
+              <div class="scripts-field">
+                <label for="scriptsRunAt">Run At</label>
+                <select id="scriptsRunAt" class="scripts-select">
+                  <option value="document_idle">Document idle</option>
+                  <option value="document_start">Document start</option>
+                </select>
+              </div>
+              <label class="scripts-checkbox">
+                <input id="scriptsEnabled" type="checkbox" checked />
+                Enabled
+              </label>
+              <label class="scripts-checkbox">
+                <input id="scriptsObserve" type="checkbox" checked />
+                Observe DOM
+              </label>
+            </div>
+            <div class="scripts-field">
+              <label for="scriptsCode">Code</label>
+              <textarea
+                id="scriptsCode"
+                class="scripts-textarea"
+                rows="6"
+                placeholder="document.body.innerHTML = document.body.innerHTML.replace(/cloud/gi, 'butt');"
+              ></textarea>
+            </div>
+            <div class="scripts-actions">
+              <span class="scripts-status" id="scriptsAddStatus"></span>
+              <div class="scripts-actions-buttons">
+                <button class="scripts-secondary" id="scriptsReset" type="button">Reset</button>
+                <button class="scripts-primary" id="scriptsAdd" type="button">Add Script</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="scripts-hint" id="scriptsHint">
+          Tip: For best compatibility, enable "Allow User Scripts" in
+          chrome://extensions -> Aglit AI -> Details.
         </div>
         <div class="scripts-list" id="scriptsList"></div>
         <div class="scripts-empty" id="scriptsEmpty">No scripts yet.</div>

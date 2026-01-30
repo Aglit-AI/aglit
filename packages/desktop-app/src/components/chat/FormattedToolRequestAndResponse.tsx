@@ -111,6 +111,8 @@ import {
   // File
   FileImageAnalyzeRequest,
   FileImageAnalyzeResponse,
+  FileImageToTextRequest,
+  FileImageToTextResponse,
   FileOpenRequest,
   FileOpenResponse,
   FileSearchRequest,
@@ -655,6 +657,18 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <FileImageAnalyzeRequest args={args} />;
+        case 'image_to_text':
+          if (showResponse) {
+            return (
+              <FileImageToTextResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <FileImageToTextRequest args={args} />;
         case 'annotate':
           if (showResponse) {
             return (

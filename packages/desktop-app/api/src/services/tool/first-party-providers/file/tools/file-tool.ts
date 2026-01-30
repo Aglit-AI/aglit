@@ -5,6 +5,7 @@ import type { FileToolInterface } from '../file-provider';
 
 // Import existing tool implementations to delegate to
 import { ImageAnalysisTool } from './file-image-analysis-tool';
+import { ImageToTextTool } from './file-image-to-text-tool';
 import { FileAnnotateTool } from './file-annotate-tool';
 import { FileDeleteTool } from './file-delete';
 import { FileOpenTool } from './file-open-tool';
@@ -20,6 +21,7 @@ type FileAction =
   | 'update'
   | 'delete'
   | 'image_analyze'
+  | 'image_to_text'
   | 'annotate'
   | 'search'
   | 'open'
@@ -40,6 +42,7 @@ export class FileTool implements FileToolInterface {
   private updateTool = new FileUpdateTool();
   private deleteTool = new FileDeleteTool();
   private imageAnalyzeTool = new ImageAnalysisTool();
+  private imageToTextTool = new ImageToTextTool();
   private annotateTool = new FileAnnotateTool();
   private searchTool = new FileSearchTool();
   private openTool = new FileOpenTool();
@@ -58,7 +61,7 @@ export class FileTool implements FileToolInterface {
   }
 
   get description(): string {
-    return 'Unified file operations tool. Use action parameter for view, write, update, delete, image_analyze, annotate, search, or open.';
+    return 'Unified file operations tool. Use action parameter for view, write, update, delete, image_analyze, image_to_text, annotate, search, or open.';
   }
 
   get inputSchema(): ExtendedJSONSchema {
@@ -97,6 +100,9 @@ export class FileTool implements FileToolInterface {
 
         case 'image_analyze':
           return await this.imageAnalyzeTool.execute(terminalService, args, context);
+
+        case 'image_to_text':
+          return await this.imageToTextTool.execute(terminalService, args, context);
 
         case 'annotate':
           return await this.annotateTool.execute(terminalService, args, context);
@@ -147,6 +153,8 @@ export class FileTool implements FileToolInterface {
         return getPreview(this.deleteTool);
       case 'image_analyze':
         return getPreview(this.imageAnalyzeTool);
+      case 'image_to_text':
+        return getPreview(this.imageToTextTool);
       case 'annotate':
         return getPreview(this.annotateTool);
       case 'search':

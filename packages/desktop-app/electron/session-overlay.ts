@@ -2209,6 +2209,11 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
   ipcMain.on('session-overlay:exit', (_event, sessionIdOrKey?: string) => {
     // Get sender window info for voice stopping
     const sender = findSenderWindowState(_event.sender);
+    const shouldPreventFocus =
+      !mainWindow.isDestroyed() && !mainWindow.isFocused() && mainWindow.isVisible();
+    if (shouldPreventFocus) {
+      mainWindow.setFocusable(false);
+    }
 
     // Stop voice session so summon listener can take over
     if (sender?.sessionId && sender?.agentId && !mainWindow.isDestroyed()) {
@@ -2231,13 +2236,20 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       // Just close the overlay - do NOT restore dialog in main app
       // Pass skipRestore=true to prevent main window from restoring the dialog
       void disableSessionOverlay(mainWindow, sessionIdOrKey, { skipRestore: true }).then(() => {
-        // On macOS, closing a window automatically focuses the next app window.
-        // Blur the main window so closing the overlay doesn't steal focus from
-        // whatever the user was doing before.
-        if (process.platform === 'darwin' && !mainWindow.isDestroyed()) {
+        if (shouldPreventFocus && !mainWindow.isDestroyed()) {
+          // Blur so closing the overlay doesn't steal focus from other apps.
           mainWindow.blur();
+          setTimeout(() => {
+            if (!mainWindow.isDestroyed()) {
+              mainWindow.setFocusable(true);
+            }
+          }, 250);
+        } else if (!mainWindow.isDestroyed()) {
+          mainWindow.setFocusable(true);
         }
       });
+    } else if (!mainWindow.isDestroyed()) {
+      mainWindow.setFocusable(true);
     }
   });
 

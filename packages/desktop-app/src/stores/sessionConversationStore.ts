@@ -51,6 +51,22 @@ const resolveDialogKindFromMessage = (message: SessionMessage): LastDialogKind =
   return 'assistant';
 };
 
+const dialogKindPriority: Record<string, number> = {
+  spoken: 4,
+  tool: 3,
+  reasoning: 2,
+  assistant: 1,
+  system: 0,
+  other: 0,
+};
+
+const getDialogKindPriority = (kind?: LastDialogKind | null): number => {
+  if (!kind) {
+    return -1;
+  }
+  return dialogKindPriority[kind] ?? 0;
+};
+
 export const mergeSessionContext = (
   existing?: SessionContext | null,
   incoming?: Partial<SessionContext> | null
@@ -71,6 +87,12 @@ export const mergeSessionContext = (
   const incomingUpdatedAt = normalizeDialogTimestamp(incoming.lastDialogUpdatedAt);
   const hasIncomingDialog = typeof incoming.lastDialogContent === 'string';
   const hasExistingDialog = typeof existing.lastDialogContent === 'string';
+  const existingDialogContent = hasExistingDialog ? existing.lastDialogContent?.trim() ?? '' : '';
+  const incomingDialogContent = hasIncomingDialog ? incoming.lastDialogContent?.trim() ?? '' : '';
+  const hasSameDialogContent =
+    Boolean(existingDialogContent) &&
+    Boolean(incomingDialogContent) &&
+    existingDialogContent === incomingDialogContent;
 
   let resolvedDialogContent = existing.lastDialogContent;
   let resolvedDialogKind = existing.lastDialogKind;
@@ -93,6 +115,18 @@ export const mergeSessionContext = (
       resolvedDialogKind = incoming.lastDialogKind ?? undefined;
       resolvedDialogUpdatedAt = incoming.lastDialogUpdatedAt ?? undefined;
       resolvedDialogAudioPath = incoming.lastDialogAudioPath ?? null;
+    }
+  }
+
+  if (hasSameDialogContent) {
+    const existingKind = existing.lastDialogKind ?? null;
+    const incomingKind = incoming.lastDialogKind ?? null;
+    const existingPriority = getDialogKindPriority(existingKind);
+    const incomingPriority = getDialogKindPriority(incomingKind);
+    if (incomingPriority > existingPriority) {
+      resolvedDialogKind = incomingKind ?? resolvedDialogKind;
+    } else if (existingPriority >= incomingPriority) {
+      resolvedDialogKind = existingKind ?? resolvedDialogKind;
     }
   }
 
