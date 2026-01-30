@@ -362,6 +362,17 @@ export const useSessionConversationStore = create<SessionConversationState>()(
       }
       set(state => {
         const existing = state.conversations[sessionId];
+        if (existing?.sessionContext) {
+          const expectedKind = options?.kind ?? 'assistant';
+          const sameContent = existing.sessionContext.lastDialogContent === trimmed;
+          const sameKind = (existing.sessionContext.lastDialogKind ?? 'assistant') === expectedKind;
+          const sameAudio =
+            options?.audioPath === undefined ||
+            (existing.sessionContext.lastDialogAudioPath ?? null) === options.audioPath;
+          if (sameContent && sameKind && sameAudio) {
+            return state;
+          }
+        }
         const dialogPatch: Partial<SessionContext> = {
           lastDialogContent: trimmed,
           lastDialogKind: options?.kind ?? 'assistant',

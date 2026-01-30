@@ -292,6 +292,8 @@ interface VoiceSession {
   ws: WebSocket;
   connectionKey?: string;
   config: VoiceWebSocketConfig;
+  /** Track which chat session ID has been broadcast to the client */
+  sessionCreatedNotifiedFor?: string;
   interactiveLearningEnabled: boolean;
   audioBuffer: Buffer[];
   totalAudioBytes: number;
@@ -1111,6 +1113,7 @@ class VoiceWebSocketService {
       case 'config': {
         let newSessionId = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
         const isHiddenSessionId = newSessionId.toLowerCase() === 'hidden';
+        let createdSessionWasPrewarmed = false;
         if (!newSessionId || isHiddenSessionId) {
           if (!msg.agentId) {
             console.warn(`⚠️ [VoiceWS] Rejecting config: agentId is required without sessionId`);
@@ -1147,12 +1150,7 @@ class VoiceWebSocketService {
               return;
             }
             newSessionId = createdSessionId;
-            this.sendJson(session.ws, {
-              type: 'session_created',
-              sessionId: createdSessionId,
-              agentId: msg.agentId,
-              timestamp: Date.now(),
-            });
+            createdSessionWasPrewarmed = initResult.body?.prewarmed === true;
           } catch (error) {
             console.warn(`⚠️ [VoiceWS] Failed to initialize session for voice:`, error);
             this.sendJson(session.ws, {
@@ -1275,6 +1273,17 @@ class VoiceWebSocketService {
           summonedViaWakeWord,
           speakReasoningEnabled: msg.speakReasoningEnabled === true,
         };
+
+        if (newSessionId && session.sessionCreatedNotifiedFor !== newSessionId) {
+          this.sendJson(session.ws, {
+            type: 'session_created',
+            sessionId: newSessionId,
+            agentId: msg.agentId || session.config.agentId,
+            timestamp: Date.now(),
+            ...(createdSessionWasPrewarmed ? { prewarmed: true } : {}),
+          });
+          session.sessionCreatedNotifiedFor = newSessionId;
+        }
 
         voiceLog('🎤 [VoiceWS] Config updated:', {
           sessionId: session.config.sessionId,
@@ -1716,6 +1725,13 @@ class VoiceWebSocketService {
                   text: finalMessage,
                   timestamp: Date.now(),
                 });
+                // Signal completion so UI clears streaming/loading state.
+                this.sendJson(session.ws, {
+                  type: 'llm_end',
+                  text: finalMessage,
+                  timestamp: Date.now(),
+                });
+                this.startConversationGracePeriod(session);
               }
             }
 
@@ -1741,6 +1757,13 @@ class VoiceWebSocketService {
                   text: summary,
                   timestamp: Date.now(),
                 });
+                // End streaming so UI doesn't stay stuck in loading while awaiting user input.
+                this.sendJson(session.ws, {
+                  type: 'llm_end',
+                  text: summary,
+                  timestamp: Date.now(),
+                });
+                this.startConversationGracePeriod(session);
               }
             }
             return;

@@ -734,7 +734,7 @@ export class ChromeExtensionService {
     y?: number;
     button?: 'left' | 'middle' | 'right';
     clickCount?: number;
-  }): Promise<{ success: boolean; error?: string }> {
+  }): Promise<{ success: boolean; error?: string; tabId?: number }> {
     try {
       const available = await this.isExtensionAvailable();
       if (!available) {
@@ -754,7 +754,10 @@ export class ChromeExtensionService {
       );
 
       if (response.ok) {
-        return { success: true };
+        return {
+          success: true,
+          tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
+        };
       }
       return { success: false, error: response.error || 'Mouse click dispatch failed' };
     } catch (error) {
@@ -774,7 +777,7 @@ export class ChromeExtensionService {
     y?: number;
     deltaX?: number;
     deltaY?: number;
-  }): Promise<{ success: boolean; error?: string }> {
+  }): Promise<{ success: boolean; error?: string; tabId?: number }> {
     try {
       const available = await this.isExtensionAvailable();
       if (!available) {
@@ -794,7 +797,10 @@ export class ChromeExtensionService {
       );
 
       if (response.ok) {
-        return { success: true };
+        return {
+          success: true,
+          tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
+        };
       }
       return { success: false, error: response.error || 'Mouse wheel dispatch failed' };
     } catch (error) {

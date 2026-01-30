@@ -523,7 +523,17 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   useEffect(() => {
     if (pendingApprovalFromStore) {
-      setStickyPendingApproval(pendingApprovalFromStore);
+      setStickyPendingApproval(prev => {
+        if (
+          prev &&
+          prev.id === pendingApprovalFromStore.id &&
+          prev.status === pendingApprovalFromStore.status &&
+          prev.type === pendingApprovalFromStore.type
+        ) {
+          return prev;
+        }
+        return pendingApprovalFromStore;
+      });
       if (pendingApprovalFromStore.status !== 'pending') {
         const timeoutId = setTimeout(() => setStickyPendingApproval(null), 100);
         return () => clearTimeout(timeoutId);

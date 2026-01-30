@@ -1896,14 +1896,65 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     _handleVoiceEvent: (msg: VoiceEvent) => {
       const state = get();
 
+      const eventSessionId =
+        typeof (msg as { sessionId?: string }).sessionId === 'string'
+          ? (msg as { sessionId?: string }).sessionId
+          : typeof (msg as { data?: { sessionId?: string } }).data?.sessionId === 'string'
+            ? (msg as { data?: { sessionId?: string } }).data?.sessionId
+            : '';
+      const eventAgentId =
+        typeof (msg as { agentId?: string }).agentId === 'string'
+          ? (msg as { agentId?: string }).agentId
+          : typeof (msg as { data?: { agentId?: string } }).data?.agentId === 'string'
+            ? (msg as { data?: { agentId?: string } }).data?.agentId
+            : '';
+      const normalizedEventAgentId = (eventAgentId ?? '').trim();
+      const normalizedEventSessionId =
+        msg.type === 'session_created' ? normalizeVoiceSessionId(eventSessionId) : '';
+
+      if (msg.type === 'session_created' && normalizedEventSessionId) {
+        const activeSessionId = normalizeVoiceSessionId(state.activeSessionId);
+        const updates: Partial<VoiceServiceState> = {};
+        if (!activeSessionId) {
+          updates.activeSessionId = normalizedEventSessionId;
+        }
+        if (!state.activeAgentId && normalizedEventAgentId) {
+          updates.activeAgentId = normalizedEventAgentId;
+        }
+        if (Object.keys(updates).length > 0) {
+          set(updates);
+        }
+        if (normalizedEventAgentId) {
+          const existingSub = state.subscriptions.get(normalizedEventAgentId);
+          if (existingSub && !normalizeVoiceSessionId(existingSub.sessionId)) {
+            const updatedSubs = new Map(state.subscriptions);
+            updatedSubs.set(normalizedEventAgentId, {
+              ...existingSub,
+              sessionId: normalizedEventSessionId,
+            });
+            set({ subscriptions: updatedSubs });
+          }
+        }
+      }
+
       // ─── Forward Voice Events to Overlay (Main Window Only) ─────────────────
       // When in main window, forward voice events to overlay via IPC.
       // This enables the overlay to receive transcriptions, VAD events, etc.
-      if (!isInOverlayWindow() && state.activeSessionId) {
+      if (!isInOverlayWindow()) {
         const avatarModeAPI = getElectronAvatarModeAPI();
         if (avatarModeAPI) {
-          // Forward event to overlay by sessionId
-          avatarModeAPI.forwardSessionEvent(state.activeSessionId, 'voice-event', msg, false);
+          const forwardSessionId =
+            normalizedEventSessionId || normalizeVoiceSessionId(state.activeSessionId);
+          if (forwardSessionId) {
+            avatarModeAPI.forwardSessionEvent(forwardSessionId, 'voice-event', msg, false);
+          } else if (normalizedEventAgentId || state.activeAgentId) {
+            avatarModeAPI.forwardSessionEvent(
+              normalizedEventAgentId || state.activeAgentId || '',
+              'voice-event',
+              msg,
+              true
+            );
+          }
         }
       }
 

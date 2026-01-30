@@ -1861,6 +1861,13 @@ export function useChatDialogController({
       const store = useSessionConversationStore.getState();
       const existing = store.getConversation(targetSessionId);
       if (existing) {
+        const existingContext = existing.sessionContext ?? {};
+        const hasChanges = Object.entries(patch).some(
+          ([key, value]) => (existingContext as Record<string, unknown>)[key] !== value
+        );
+        if (!hasChanges) {
+          return;
+        }
         const nextSessionContext = mergeSessionContext(existing.sessionContext, patch) ?? {
           ...(existing.sessionContext ?? {}),
           ...patch,
@@ -1883,6 +1890,13 @@ export function useChatDialogController({
       }
 
       if (currentSession?.id === targetSessionId) {
+        const currentContext = currentSession.sessionContext ?? {};
+        const hasChanges = Object.entries(patch).some(
+          ([key, value]) => (currentContext as Record<string, unknown>)[key] !== value
+        );
+        if (!hasChanges) {
+          return;
+        }
         const nextSessionContext = mergeSessionContext(currentSession.sessionContext, patch) ?? {
           ...(currentSession.sessionContext ?? {}),
           ...patch,
@@ -3363,8 +3377,11 @@ export function useChatDialogController({
         return;
       }
 
-      // Skip if already hydrated and not forcing
-      if (!force && hydratedSessionsRef.current.has(targetSessionId)) {
+      // Skip if already hydrated and not forcing, unless the conversation store lost the entry
+      const existingConversation = useSessionConversationStore
+        .getState()
+        .getConversation(targetSessionId);
+      if (!force && hydratedSessionsRef.current.has(targetSessionId) && existingConversation) {
         return;
       }
 
@@ -3550,7 +3567,7 @@ export function useChatDialogController({
       }
 
       const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-      if (targetAgentId && !sessionEventsManager.isSubscribed(trimmed)) {
+      if (!windowed && targetAgentId && !sessionEventsManager.isSubscribed(trimmed)) {
         sessionEventsManager.subscribeToSession(trimmed, targetAgentId).catch(error => {
           console.warn('[ChatDialogController] Failed to subscribe after voice session_created', {
             trimmed,
@@ -3573,6 +3590,7 @@ export function useChatDialogController({
       normalizeSessionId,
       resolvedAgent?.id,
       sessionId,
+      windowed,
     ]
   );
 
@@ -3592,7 +3610,7 @@ export function useChatDialogController({
           setSessionId(existing);
         }
         const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
-        if (targetAgentId && !sessionEventsManager.isSubscribed(existing)) {
+        if (!windowed && targetAgentId && !sessionEventsManager.isSubscribed(existing)) {
           sessionEventsManager.subscribeToSession(existing, targetAgentId).catch(error => {
             console.warn('[ensureSessionForVoice] Failed to subscribe to existing session', {
               trimmedExisting: existing,
@@ -3684,7 +3702,7 @@ export function useChatDialogController({
       initializeSessionFromConversation(baseSession);
 
       // Subscribe and hydrate streams for the new session
-      if (!sessionEventsManager.isSubscribed(newSessionId)) {
+      if (!windowed && !sessionEventsManager.isSubscribed(newSessionId)) {
         sessionEventsManager.subscribeToSession(newSessionId, agentId).catch(error => {
           console.warn('[ensureSessionForVoice] Failed to subscribe to session events', {
             newSessionId,
@@ -3714,6 +3732,7 @@ export function useChatDialogController({
     resolvedAgent?.providerSettings?.visionProvider,
     sessionApiConfig?.buildInitSessionPath,
     sessionId,
+    windowed,
   ]);
 
   useEffect(() => {
@@ -5129,6 +5148,12 @@ export function useChatDialogController({
           createdAt: ensureDate(rawPausedAction.createdAt),
           updatedAt: rawPausedAction.updatedAt ? ensureDate(rawPausedAction.updatedAt) : undefined,
         };
+        if (
+          pendingToolApproval?.id === pausedAction.id &&
+          pendingToolApproval?.status === pausedAction.status
+        ) {
+          return;
+        }
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
             '✋ [ChatDialogController] Tool approval requested:',
@@ -5682,6 +5707,11 @@ export function useChatDialogController({
       updateAwaitingUserMessageState,
     ]
   );
+
+  const processStreamEventRef = useRef(processStreamEvent);
+  useEffect(() => {
+    processStreamEventRef.current = processStreamEvent;
+  }, [processStreamEvent]);
 
   const queueMessageToSession = useCallback(
     async (
@@ -6734,6 +6764,9 @@ export function useChatDialogController({
   }, [isOpen, sessionId]);
 
   useEffect(() => {
+    if (windowed) {
+      return;
+    }
     const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
     const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
     if (!targetSessionId || !targetAgentId) {
@@ -6782,11 +6815,15 @@ export function useChatDialogController({
     storeSessionStopped,
     storeSessionActiveStatus,
     pendingToolApproval?.id,
+    windowed,
   ]);
 
   // Subscribe to session events from sessionEventsManager
   // This ensures we receive events even when dialog is closed
   useEffect(() => {
+    if (windowed) {
+      return;
+    }
     const targetSessionId =
       sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
     if (!targetSessionId) {
@@ -6816,7 +6853,7 @@ export function useChatDialogController({
         }
 
         try {
-          processStreamEvent(event, { sessionId: targetSessionId });
+          processStreamEventRef.current(event, { sessionId: targetSessionId });
         } catch (error) {
           console.warn(`⚠️ [Dialog] Failed to process event:`, error);
         }
@@ -6841,7 +6878,7 @@ export function useChatDialogController({
       // delete processedEventCountsRef.current[targetSessionId];
       delete liveProcessedEventBufferRef.current[targetSessionId];
     };
-  }, [sessionId, initialSession?.id, storeSessionKey, processStreamEvent]);
+  }, [sessionId, initialSession?.id, storeSessionKey, windowed]);
 
   // Recovery: restore pending approval dialog after SSE reconnection or component remount.
   // When hasPendingApproval is true from the store but local pendingToolApproval is null,

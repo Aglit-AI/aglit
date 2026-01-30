@@ -95,6 +95,7 @@ export class ScreenVisionService {
       }
     >;
   } | null = null;
+  private workerInitPromise: Promise<NonNullable<typeof this.worker>> | null = null;
   private static readonly dependencyErrorMessage =
     'Screen Vision dependency is not available yet. The app will install it automatically; retry once setup finishes or check logs if it keeps failing.';
 
@@ -108,6 +109,14 @@ export class ScreenVisionService {
     console.log(
       `[Vision] analyzeScreenshot start (image=${params.imagePath}, outputDir=${params.outputDir})`
     );
+    try {
+      await fs.promises.mkdir(params.outputDir, { recursive: true });
+    } catch (error) {
+      throw new Error(
+        `Failed to create output directory ${params.outputDir}: ${error instanceof Error ? error.message : error}`
+      );
+    }
+
     const originalSize = await this.getImageSize(params.imagePath);
     const envDownscale = Number(process.env.AGLIT_VISION_DOWNSCALE_WIDTH ?? '');
     const downscaleTarget =
@@ -116,19 +125,22 @@ export class ScreenVisionService {
         : Number.isFinite(envDownscale) && envDownscale > 0
           ? envDownscale
           : 1280;
-    const { sourceImagePath, resizedSize } = await this.prepareSourceImage(
+    let { sourceImagePath, resizedSize } = await this.prepareSourceImage(
       params.imagePath,
       params.outputDir,
       originalSize,
       downscaleTarget > 0 ? downscaleTarget : null
     );
-
-    try {
-      await fs.promises.mkdir(params.outputDir, { recursive: true });
-    } catch (error) {
-      throw new Error(
-        `Failed to create output directory ${params.outputDir}: ${error instanceof Error ? error.message : error}`
-      );
+    if (!fs.existsSync(sourceImagePath)) {
+      if (sourceImagePath !== params.imagePath && fs.existsSync(params.imagePath)) {
+        console.warn(
+          `[Vision] Resized image missing (${sourceImagePath}); falling back to original image.`
+        );
+        sourceImagePath = params.imagePath;
+        resizedSize = originalSize;
+      } else {
+        throw new Error(`Vision source image missing at ${sourceImagePath}`);
+      }
     }
 
     const buffer = await fs.promises.readFile(sourceImagePath);
@@ -243,6 +255,12 @@ export class ScreenVisionService {
         imagePath,
       ];
       await execFileAsync('sips', args);
+      if (!fs.existsSync(resizedPath)) {
+        console.warn(
+          `[Vision] Downscale output missing (${resizedPath}); falling back to original image.`
+        );
+        return { sourceImagePath: imagePath, resizedSize: originalSize };
+      }
       return {
         sourceImagePath: resizedPath,
         resizedSize: { width: targetWidth, height: targetHeight },
@@ -429,161 +447,172 @@ export class ScreenVisionService {
     if (this.worker && !this.worker.process.killed) {
       return this.worker;
     }
-
-    const scriptOverride = process.env.AGLIT_VISION_SCRIPT;
-    const scriptPath = scriptOverride
-      ? path.resolve(scriptOverride)
-      : PathManager.getDesktopResourcesPath('vision', 'detector.py');
-
-    const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
-    const pythonExecutable = process.platform === 'win32' ? 'python.exe' : 'python';
-    const venvPythonPath = path.join(
-      PathManager.getPythonVenvsPath(),
-      'vision',
-      binDir,
-      pythonExecutable
-    );
-    const pythonExec = process.env.AGLIT_VISION_PYTHON ?? venvPythonPath;
-
-    // Determine model path for the server startup
-    let modelArgs: string[] = [];
-    const modelOverride = process.env.AGLIT_VISION_MODEL;
-    if (modelOverride) {
-      modelArgs = ['--model', modelOverride];
-    } else {
-      const venvModelsDir = path.join(PathManager.getPythonVenvsPath(), 'vision', 'models');
-      const tinyModelPath = path.join(venvModelsDir, 'yolov8n.pt');
-      const dekiModelPath = path.join(venvModelsDir, 'deki-yolo.pt');
-      if (fs.existsSync(tinyModelPath)) {
-        modelArgs = ['--model', tinyModelPath];
-      } else if (fs.existsSync(dekiModelPath)) {
-        modelArgs = ['--model', dekiModelPath];
-      }
+    if (this.workerInitPromise) {
+      return await this.workerInitPromise;
     }
 
-    const spawnStart = performance.now();
-    const workerOcrLang =
-      normalizeOcrLang(process.env.AGLIT_VISION_OCR_LANG) ??
-      (process.platform === 'win32' ? 'en' : undefined);
-    const workerArgs = [scriptPath, '--server', ...modelArgs];
-    if (workerOcrLang) {
-      workerArgs.push('--ocr-lang', workerOcrLang);
-    }
-    console.log(`[Vision] Spawning worker using ${pythonExec} ${scriptPath}`);
-    const child = spawn(pythonExec, workerArgs, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    perfLog(
-      `[Perf] Vision worker spawn call took ${(performance.now() - spawnStart).toFixed(0)}ms`
-    );
+    this.workerInitPromise = (async () => {
+      const scriptOverride = process.env.AGLIT_VISION_SCRIPT;
+      const scriptPath = scriptOverride
+        ? path.resolve(scriptOverride)
+        : PathManager.getDesktopResourcesPath('vision', 'detector.py');
 
-    // Capture stderr for debugging - Python errors would otherwise be silent
-    child.stderr.on('data', (data: Buffer) => {
-      const msg = data.toString().trim();
-      if (msg) {
-        console.log(`[Vision:stderr] ${msg}`);
-      }
-    });
+      const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+      const pythonExecutable = process.platform === 'win32' ? 'python.exe' : 'python';
+      const venvPythonPath = path.join(
+        PathManager.getPythonVenvsPath(),
+        'vision',
+        binDir,
+        pythonExecutable
+      );
+      const pythonExec = process.env.AGLIT_VISION_PYTHON ?? venvPythonPath;
 
-    const rl = readline.createInterface({ input: child.stdout });
-    const pending = new Map<
-      string,
-      {
-        resolve: (value: ScreenVisionPayload) => void;
-        reject: (error: Error) => void;
-        timeout: NodeJS.Timeout;
-      }
-    >();
-
-    // Wait for the "ready" signal before considering the worker available
-    const workerStartTime = performance.now();
-    const readyPromise = new Promise<void>((resolve, reject) => {
-      const readyTimeout = setTimeout(() => {
-        reject(new Error('Vision worker startup timeout (models failed to load)'));
-      }, 120_000); // 120s timeout for cold starts (PyTorch + EasyOCR imports can take 60s+)
-
-      const onLine = (line: string) => {
-        try {
-          const parsed = JSON.parse(line);
-          if (parsed.status === 'ready') {
-            clearTimeout(readyTimeout);
-            rl.off('line', onLine);
-            console.log(
-              `[Vision] Worker ready (detector_loaded=${Boolean(
-                parsed.detector_loaded
-              )}, ocr_loaded=${Boolean(parsed.ocr_loaded)})`
-            );
-            perfLog(
-              `[Perf] Vision worker cold start (model load) took ${(performance.now() - workerStartTime).toFixed(0)}ms`
-            );
-            resolve();
-          }
-        } catch {
-          // Ignore non-JSON lines during startup
+      // Determine model path for the server startup
+      let modelArgs: string[] = [];
+      const modelOverride = process.env.AGLIT_VISION_MODEL;
+      if (modelOverride) {
+        modelArgs = ['--model', modelOverride];
+      } else {
+        const venvModelsDir = path.join(PathManager.getPythonVenvsPath(), 'vision', 'models');
+        const tinyModelPath = path.join(venvModelsDir, 'yolov8n.pt');
+        const dekiModelPath = path.join(venvModelsDir, 'deki-yolo.pt');
+        if (fs.existsSync(tinyModelPath)) {
+          modelArgs = ['--model', tinyModelPath];
+        } else if (fs.existsSync(dekiModelPath)) {
+          modelArgs = ['--model', dekiModelPath];
         }
-      };
-      rl.on('line', onLine);
+      }
 
-      child.on('exit', code => {
-        clearTimeout(readyTimeout);
-        reject(new Error(`Vision worker exited during startup with code ${code}`));
+      const spawnStart = performance.now();
+      const workerOcrLang =
+        normalizeOcrLang(process.env.AGLIT_VISION_OCR_LANG) ??
+        (process.platform === 'win32' ? 'en' : undefined);
+      const workerArgs = [scriptPath, '--server', ...modelArgs];
+      if (workerOcrLang) {
+        workerArgs.push('--ocr-lang', workerOcrLang);
+      }
+      console.log(`[Vision] Spawning worker using ${pythonExec} ${scriptPath}`);
+      const child = spawn(pythonExec, workerArgs, {
+        stdio: ['pipe', 'pipe', 'pipe'],
       });
-    });
+      perfLog(
+        `[Perf] Vision worker spawn call took ${(performance.now() - spawnStart).toFixed(0)}ms`
+      );
 
-    // After ready, set up the normal line handler for requests
-    readyPromise.then(() => {
-      rl.on('line', line => {
-        try {
-          const parsed = JSON.parse(line);
-          const requestId = parsed.id as string | undefined;
-          if (!requestId || !pending.has(requestId)) {
-            return;
+      // Capture stderr for debugging - Python errors would otherwise be silent
+      child.stderr.on('data', (data: Buffer) => {
+        const msg = data.toString().trim();
+        if (msg) {
+          console.log(`[Vision:stderr] ${msg}`);
+        }
+      });
+
+      const rl = readline.createInterface({ input: child.stdout });
+      const pending = new Map<
+        string,
+        {
+          resolve: (value: ScreenVisionPayload) => void;
+          reject: (error: Error) => void;
+          timeout: NodeJS.Timeout;
+        }
+      >();
+
+      // Wait for the "ready" signal before considering the worker available
+      const workerStartTime = performance.now();
+      const readyPromise = new Promise<void>((resolve, reject) => {
+        const readyTimeout = setTimeout(() => {
+          reject(new Error('Vision worker startup timeout (models failed to load)'));
+        }, 120_000); // 120s timeout for cold starts (PyTorch + EasyOCR imports can take 60s+)
+
+        const onLine = (line: string) => {
+          try {
+            const parsed = JSON.parse(line);
+            if (parsed.status === 'ready') {
+              clearTimeout(readyTimeout);
+              rl.off('line', onLine);
+              console.log(
+                `[Vision] Worker ready (detector_loaded=${Boolean(
+                  parsed.detector_loaded
+                )}, ocr_loaded=${Boolean(parsed.ocr_loaded)})`
+              );
+              perfLog(
+                `[Perf] Vision worker cold start (model load) took ${(performance.now() - workerStartTime).toFixed(0)}ms`
+              );
+              resolve();
+            }
+          } catch {
+            // Ignore non-JSON lines during startup
           }
-          const entry = pending.get(requestId)!;
-          pending.delete(requestId);
-          clearTimeout(entry.timeout);
-          console.log(`[Vision] Worker response received for ${requestId}`);
-          if (parsed.status === 'error') {
-            entry.reject(new Error(parsed.error || 'Vision worker error'));
-            return;
-          }
-          const indexPath = parsed.indexPath as string | undefined;
-          if (!indexPath) {
-            entry.reject(new Error('Vision worker response missing indexPath'));
-            return;
-          }
-          fs.readFile(indexPath, 'utf8', (err, data) => {
-            if (err) {
-              entry.reject(err);
+        };
+        rl.on('line', onLine);
+
+        child.on('exit', code => {
+          clearTimeout(readyTimeout);
+          reject(new Error(`Vision worker exited during startup with code ${code}`));
+        });
+      });
+
+      // After ready, set up the normal line handler for requests
+      readyPromise.then(() => {
+        rl.on('line', line => {
+          try {
+            const parsed = JSON.parse(line);
+            const requestId = parsed.id as string | undefined;
+            if (!requestId || !pending.has(requestId)) {
               return;
             }
-            try {
-              const payload = JSON.parse(data) as ScreenVisionPayload;
-              entry.resolve(payload);
-            } catch (parseErr: any) {
-              entry.reject(parseErr);
+            const entry = pending.get(requestId)!;
+            pending.delete(requestId);
+            clearTimeout(entry.timeout);
+            console.log(`[Vision] Worker response received for ${requestId}`);
+            if (parsed.status === 'error') {
+              entry.reject(new Error(parsed.error || 'Vision worker error'));
+              return;
             }
-          });
-        } catch {
-          // Ignore malformed lines
-        }
+            const indexPath = parsed.indexPath as string | undefined;
+            if (!indexPath) {
+              entry.reject(new Error('Vision worker response missing indexPath'));
+              return;
+            }
+            fs.readFile(indexPath, 'utf8', (err, data) => {
+              if (err) {
+                entry.reject(err);
+                return;
+              }
+              try {
+                const payload = JSON.parse(data) as ScreenVisionPayload;
+                entry.resolve(payload);
+              } catch (parseErr: any) {
+                entry.reject(parseErr);
+              }
+            });
+          } catch {
+            // Ignore malformed lines
+          }
+        });
       });
-    });
 
-    child.on('exit', () => {
-      for (const [, entry] of pending) {
-        clearTimeout(entry.timeout);
-        entry.reject(new Error('Vision worker exited'));
-      }
-      pending.clear();
-      this.worker = null;
-    });
+      child.on('exit', () => {
+        for (const [, entry] of pending) {
+          clearTimeout(entry.timeout);
+          entry.reject(new Error('Vision worker exited'));
+        }
+        pending.clear();
+        this.worker = null;
+      });
 
-    // Wait for the worker to be ready before returning
-    await readyPromise;
+      // Wait for the worker to be ready before returning
+      await readyPromise;
 
-    this.worker = { process: child, reader: rl, pending };
-    return this.worker;
+      this.worker = { process: child, reader: rl, pending };
+      return this.worker;
+    })();
+
+    try {
+      return await this.workerInitPromise;
+    } finally {
+      this.workerInitPromise = null;
+    }
   }
 
   private async runWithPersistentWorker(params: {

@@ -1059,6 +1059,10 @@ class SSESubscriptionManager {
       // but the snapshot still says it's active/running with the SAME streamId,
       // then the snapshot is stale and should be ignored to prevent zombie revival.
       const previousSession = previousSessions.get(sessionId);
+      const streamIdChanged =
+        Boolean(previousSession?.streamId) &&
+        Boolean(snapshot.streamId) &&
+        previousSession?.streamId !== snapshot.streamId;
       if (
         previousSession &&
         (previousSession.status === 'ended' || previousSession.status === 'stopped')
@@ -1089,6 +1093,10 @@ class SSESubscriptionManager {
         continue;
       }
 
+      if (streamIdChanged) {
+        this.clearToolExecutionState(sessionId);
+      }
+
       const session: ActiveSession = {
         streamId: snapshot.streamId,
         agentId: snapshot.agentId,
@@ -1108,7 +1116,11 @@ class SSESubscriptionManager {
         session.messageStreamActive = false;
         this.clearToolExecutionState(sessionId);
       }
-      if (normalizedStatus === 'active' && previousSession?.messageStreamActive) {
+      if (
+        !streamIdChanged &&
+        normalizedStatus === 'active' &&
+        previousSession?.messageStreamActive
+      ) {
         session.messageStreamActive = true;
       }
       this.syncToolExecutionState(session, sessionId);

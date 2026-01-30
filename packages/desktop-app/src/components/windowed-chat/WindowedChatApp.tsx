@@ -193,6 +193,9 @@ export function WindowedChatApp() {
       if (initReceivedRef.current) {
         return;
       }
+      if (!state.agentId && !state.sessionId && !state.isActive) {
+        return;
+      }
       console.log('[WindowedChat] getState received:', {
         agentId: state.agentId,
         sessionId: state.sessionId,
@@ -282,6 +285,9 @@ export function WindowedChatApp() {
       api
         .getState()
         .then(state => {
+          if (!state.agentId && !state.sessionId && !state.isActive) {
+            return;
+          }
           if (!agentId && state.agentId) {
             setAgentId(state.agentId);
           }

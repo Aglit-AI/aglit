@@ -1490,8 +1490,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         clickCount: 1,
       });
       if (cdpResult.success) {
-        if (extensionSession && typeof tabId === 'number') {
-          this.updateExtensionSessionTab(sessionId, tabId);
+        const resolvedTabId = typeof tabId === 'number' ? tabId : cdpResult.tabId;
+        if (extensionSession && typeof resolvedTabId === 'number') {
+          this.updateExtensionSessionTab(sessionId, resolvedTabId);
         }
         return {
           success: true,
@@ -1516,8 +1517,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const result = await this.chromeExtensionService.executeJavaScript(code, {
         tabId,
       });
-      if (extensionSession && typeof tabId === 'number') {
-        this.updateExtensionSessionTab(sessionId, tabId);
+      const resolvedTabId = typeof tabId === 'number' ? tabId : result.tabId;
+      if (extensionSession && typeof resolvedTabId === 'number') {
+        this.updateExtensionSessionTab(sessionId, resolvedTabId);
       }
       return {
         success: result.success && result.result?.ok !== false,
@@ -1581,8 +1583,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const result = await this.chromeExtensionService.executeJavaScript(code, {
         tabId,
       });
-      if (extensionSession && typeof tabId === 'number') {
-        this.updateExtensionSessionTab(sessionId, tabId);
+      const resolvedTabId = typeof tabId === 'number' ? tabId : result.tabId;
+      if (extensionSession && typeof resolvedTabId === 'number') {
+        this.updateExtensionSessionTab(sessionId, resolvedTabId);
       }
       return {
         success: result.success && result.result?.ok !== false,
@@ -1614,14 +1617,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         deltaX,
         deltaY,
       });
+      let resolvedTabId = typeof tabId === 'number' ? tabId : cdpResult.tabId;
       if (!cdpResult.success) {
         const code = `window.scrollBy(${deltaX}, ${deltaY});`;
-        await this.chromeExtensionService.executeJavaScript(code, {
+        const jsResult = await this.chromeExtensionService.executeJavaScript(code, {
           tabId,
         });
+        if (typeof resolvedTabId !== 'number') {
+          resolvedTabId = jsResult.tabId;
+        }
       }
-      if (extensionSession && typeof tabId === 'number') {
-        this.updateExtensionSessionTab(sessionId, tabId);
+      if (extensionSession && typeof resolvedTabId === 'number') {
+        this.updateExtensionSessionTab(sessionId, resolvedTabId);
       }
       return;
     }
