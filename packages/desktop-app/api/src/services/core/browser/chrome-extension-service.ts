@@ -260,17 +260,72 @@ export class ChromeExtensionService {
       );
 
       if (response.ok) {
+        const result = response.result;
+        const isErrorObject = result && typeof result === 'object' && result.__aglit_error;
+        if (isErrorObject) {
+          const message = typeof result.message === 'string' ? result.message : '';
+          const normalized = message.toLowerCase();
+          const shouldRetry =
+            normalized.includes('unsafe-eval') ||
+            normalized.includes('trustedscript') ||
+            normalized.includes('trusted type');
+
+          if (shouldRetry) {
+            const runtimeResponse = await this.sendNativeMessage(
+              {
+                type: 'evalRuntime',
+                expression: code,
+                tabId: options?.tabId,
+              },
+              10000
+            );
+
+            if (runtimeResponse.ok) {
+              const runtimeResult = runtimeResponse.result;
+              if (runtimeResult?.exceptionDetails) {
+                const errorText =
+                  runtimeResult.exceptionDetails.exception?.description ||
+                  runtimeResult.exceptionDetails.text ||
+                  'Runtime evaluation failed';
+                return { success: false, error: errorText };
+              }
+              const value =
+                runtimeResult?.result?.value ?? runtimeResult?.result?.unserializableValue ?? null;
+              return {
+                success: true,
+                result: value,
+                tabId:
+                  typeof runtimeResponse.tabId === 'number'
+                    ? runtimeResponse.tabId
+                    : typeof response.tabId === 'number'
+                      ? response.tabId
+                      : undefined,
+              };
+            }
+
+            return {
+              success: false,
+              error: runtimeResponse.error || message || 'Extension execution failed',
+            };
+          }
+
+          return {
+            success: false,
+            error: message || 'Extension execution failed',
+          };
+        }
+
         return {
           success: true,
-          result: response.result,
+          result,
           tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
         };
-      } else {
-        return {
-          success: false,
-          error: response.error || 'Extension execution failed',
-        };
       }
+
+      return {
+        success: false,
+        error: response.error || 'Extension execution failed',
+      };
     } catch (error) {
       return {
         success: false,

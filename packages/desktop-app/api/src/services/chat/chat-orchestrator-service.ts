@@ -1158,8 +1158,9 @@ async function adjustDesktopCapturesForSession(
       : null;
     if (desktopService) {
       if (shouldPause) {
-        desktopService.markSessionActivity(agentId, sessionId, 'pending-approval');
+        await desktopService.pauseDesktopStreamsForSession(agentId, sessionId);
       } else {
+        await desktopService.resumeDesktopStreamsForSession(agentId, sessionId);
         desktopService.markSessionActivity(agentId, sessionId, 'approval-resolved');
       }
     }
@@ -1993,6 +1994,7 @@ const drainSseStream = async (
     stopOnEventTypes?: string[];
     stopOnPauseReasons?: string[];
     onPause?: (reason: string) => void;
+    onEvent?: (event: Record<string, unknown>) => void;
   } = {}
 ): Promise<{ stopped: boolean }> => {
   const decoder = new TextDecoder();
@@ -2001,6 +2003,7 @@ const drainSseStream = async (
   const stopOnEventTypes = new Set(options.stopOnEventTypes ?? []);
   const stopOnPauseReasons = new Set(options.stopOnPauseReasons ?? []);
   const onPause = typeof options.onPause === 'function' ? options.onPause : null;
+  const onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
 
   let stopped = false;
 
@@ -2021,6 +2024,13 @@ const drainSseStream = async (
         event = JSON.parse(line.slice(6)) as Record<string, unknown>;
       } catch {
         continue;
+      }
+      if (onEvent) {
+        try {
+          onEvent(event);
+        } catch {
+          // Ignore callback errors to keep draining the stream.
+        }
       }
       const type = typeof event?.type === 'string' ? event.type : null;
       if (type && stopOnEventTypes.has(type)) {
@@ -2121,6 +2131,13 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       const pauseReasons = new Set(['awaiting_user_message']);
       let readyResolved = false;
       let readyResolve: ((value: boolean) => void) | null = null;
+      let lastPrewarmEvent: {
+        type?: string | null;
+        reason?: string | null;
+        status?: string | null;
+        message?: string | null;
+        error?: string | null;
+      } | null = null;
 
       const readyPromise = new Promise<boolean>(resolve => {
         readyResolve = resolve;
@@ -2128,6 +2145,19 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
 
       const drainPromise = drainSseStream(reader, {
         stopOnEventTypes: ['session_stop', 'session_finalized'],
+        onEvent: event => {
+          const type = typeof event.type === 'string' ? event.type : null;
+          if (!type) {
+            return;
+          }
+          lastPrewarmEvent = {
+            type,
+            reason: typeof event.reason === 'string' ? event.reason : null,
+            status: typeof event.status === 'string' ? event.status : null,
+            message: typeof event.message === 'string' ? event.message : null,
+            error: typeof event.error === 'string' ? event.error : null,
+          };
+        },
         onPause: reason => {
           if (!readyResolved && pauseReasons.has(reason)) {
             readyResolved = true;
@@ -2151,6 +2181,10 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
 
       const ready = await readyPromise;
       if (!ready) {
+        console.warn(
+          `⚠️ [Prewarm] Session ${sessionId} ended before awaiting_user_message for ${agentId}`,
+          lastPrewarmEvent ?? {}
+        );
         try {
           await reader.cancel();
         } catch {

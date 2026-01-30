@@ -17,6 +17,14 @@
 const { spawn, execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const PLATFORM_SUFFIX =
+  process.platform === 'darwin'
+    ? 'macos'
+    : process.platform === 'win32'
+      ? 'windows'
+      : process.platform === 'linux'
+        ? 'linux'
+        : process.platform;
 
 // Parse command line arguments
 const args = process.argv.slice(2);
@@ -136,24 +144,42 @@ function loadEnvFile(envFileName) {
 }
 
 function loadEnvironment() {
+  const envFiles = isProdMode
+    ? [
+        '.env.shared',
+        `.env.production.${PLATFORM_SUFFIX}`,
+        '.env.production',
+        `.env.${PLATFORM_SUFFIX}`,
+        '.env',
+        '.env.local',
+      ]
+    : [
+        '.env.shared',
+        `.env.development.${PLATFORM_SUFFIX}`,
+        '.env.development',
+        `.env.${PLATFORM_SUFFIX}`,
+        '.env',
+      ];
+  const loadedFiles = [];
+  for (const envFile of envFiles) {
+    if (loadEnvFile(envFile)) {
+      loadedFiles.push(envFile);
+    }
+  }
   if (isProdMode) {
-    // Production mode: load .env.production for secrets
-    if (loadEnvFile('.env.production')) {
-      console.log(`${GREEN}Loaded environment from .env.production${RESET}`);
+    const hasProductionEnv = loadedFiles.some(file => file.startsWith('.env.production'));
+    if (!hasProductionEnv && loadedFiles.length === 0) {
+      console.log(`${YELLOW}Warning: No .env.production found${RESET}`);
       return;
     }
-    if (loadEnvFile('.env.local')) {
-      console.log(`${YELLOW}Loaded environment from .env.local (deprecated)${RESET}`);
-      return;
-    }
-    console.log(`${YELLOW}Warning: No .env.production found${RESET}`);
-  } else {
-    // Local mode: load .env.development
-    if (loadEnvFile('.env.development')) {
-      console.log(`${GREEN}Loaded environment from .env.development${RESET}`);
-      return;
-    }
+  } else if (loadedFiles.length === 0) {
     console.log(`${YELLOW}Warning: No .env.development found${RESET}`);
+    return;
+  }
+
+  if (loadedFiles.length > 0) {
+    const joined = loadedFiles.join(', ');
+    console.log(`${GREEN}Loaded environment from ${joined}${RESET}`);
   }
 }
 
@@ -317,6 +343,11 @@ function killExistingProcesses() {
 function startWorker(worker) {
   const cwd = path.resolve(__dirname, '..', '..');
   const wranglerCmd = resolveWranglerCommand();
+  const listenIp =
+    process.env.PUBLIC_API_LISTEN_IP ||
+    process.env.PUBLIC_API_IP ||
+    process.env.PUBLIC_API_HOST ||
+    '0.0.0.0';
 
   console.log(`${worker.color}[${worker.name}]${RESET} Starting on port ${worker.port}...`);
 
@@ -328,8 +359,8 @@ function startWorker(worker) {
     String(worker.port),
     '--inspector-port',
     String(worker.inspectorPort),
-    '--host',
-    '0.0.0.0', // Bind to all interfaces so mobile devices can connect
+    '--ip',
+    listenIp, // Bind to all interfaces so mobile devices can connect
   ];
 
   if (isProdMode) {
@@ -404,6 +435,12 @@ function deployPublishedAgents() {
     // Skip in production mode - don't overwrite production data
     return;
   }
+  if (process.env.AGLIT_SKIP_PUBLISHED_AGENT_DEPLOY === '1') {
+    console.log(
+      `${YELLOW}Skipping published agents deploy (AGLIT_SKIP_PUBLISHED_AGENT_DEPLOY=1).${RESET}`
+    );
+    return;
+  }
 
   console.log(`${GREEN}Deploying published agents to local KV...${RESET}`);
   const publishedAgentsDir = path.resolve(__dirname, '..', '..', '..', 'published-agents');
@@ -444,9 +481,6 @@ async function main() {
   } else {
     console.log('Using local in-memory KV storage (persisted to .wrangler/state/dev)');
     console.log('');
-    // Deploy published agents to local KV
-    deployPublishedAgents();
-    console.log('');
   }
   console.log('Press Ctrl+C to stop all workers.');
   console.log('='.repeat(60));
@@ -456,6 +490,11 @@ async function main() {
   await killExistingProcesses();
 
   const children = WORKERS.map(startWorker);
+  if (!isProdMode) {
+    console.log('');
+    deployPublishedAgents();
+    console.log('');
+  }
 
   // Handle graceful shutdown
   process.on('SIGINT', () => {

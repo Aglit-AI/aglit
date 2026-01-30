@@ -1,6 +1,7 @@
 import { exec, spawn, spawnSync } from 'child_process';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
+import dns from 'dns';
 import type { WebContents } from 'electron';
 import log from 'electron-log/main';
 import { EventEmitter } from 'events';
@@ -1049,6 +1050,15 @@ const resolveEnvPreset = (): 'development' | 'production' => {
   return 'development';
 };
 
+// Prefer IPv4 on macOS so localhost resolves to 127.0.0.1 when dev servers bind IPv4.
+if (process.platform === 'darwin' && process.env.NODE_ENV !== 'production') {
+  try {
+    dns.setDefaultResultOrder('ipv4first');
+  } catch (error) {
+    console.warn('⚠️ [Env] Failed to prefer IPv4 DNS resolution:', error);
+  }
+}
+
 const tryLoadEnvFile = (envPath: string) => {
   try {
     if (fs.existsSync(envPath)) {
@@ -1079,6 +1089,16 @@ while (currentDir !== path.dirname(currentDir)) {
 
 const envPreset = resolveEnvPreset();
 const presetFileName = envPreset === 'production' ? '.env.production' : '.env.development';
+const platformSuffix =
+  process.platform === 'darwin'
+    ? 'macos'
+    : process.platform === 'win32'
+      ? 'windows'
+      : process.platform === 'linux'
+        ? 'linux'
+        : process.platform;
+const platformEnvFileName = `.env.${platformSuffix}`;
+const platformPresetFileName = `${presetFileName}.${platformSuffix}`;
 
 const candidateDirs = new Set<string>();
 if (projectRoot) {
@@ -1099,6 +1119,8 @@ if (projectRoot) {
 const candidateFiles = new Set<string>();
 for (const dir of candidateDirs) {
   candidateFiles.add(path.join(dir, '.env'));
+  candidateFiles.add(path.join(dir, platformEnvFileName));
+  candidateFiles.add(path.join(dir, platformPresetFileName));
   candidateFiles.add(path.join(dir, presetFileName));
 }
 

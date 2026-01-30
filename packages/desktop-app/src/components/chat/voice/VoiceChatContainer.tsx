@@ -584,6 +584,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [phase, setPhase] = useState<AvatarPhase>('entering');
   const [spokenDialogHold, setSpokenDialogHold] = useState<string | null>(null);
+  const spokenDialogClearTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastDialogDebugRef = useRef<{
     sessionId: string | null;
     text: string;
@@ -649,6 +650,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   useEffect(() => {
     setSpokenDialogHold(null);
+    if (spokenDialogClearTimeoutRef.current) {
+      clearTimeout(spokenDialogClearTimeoutRef.current);
+      spokenDialogClearTimeoutRef.current = null;
+    }
   }, [resolvedSessionId]);
 
   useEffect(() => {
@@ -1057,10 +1062,27 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [resolvedDialogKind, resolvedDialogText]);
 
   useEffect(() => {
-    if (!effectivelySpeaking) {
-      setSpokenDialogHold(null);
+    if (effectivelySpeaking) {
+      if (spokenDialogClearTimeoutRef.current) {
+        clearTimeout(spokenDialogClearTimeoutRef.current);
+        spokenDialogClearTimeoutRef.current = null;
+      }
+      return;
     }
-  }, [effectivelySpeaking]);
+    if (!spokenDialogHold) {
+      return;
+    }
+    spokenDialogClearTimeoutRef.current = setTimeout(() => {
+      setSpokenDialogHold(null);
+      spokenDialogClearTimeoutRef.current = null;
+    }, 500);
+    return () => {
+      if (spokenDialogClearTimeoutRef.current) {
+        clearTimeout(spokenDialogClearTimeoutRef.current);
+        spokenDialogClearTimeoutRef.current = null;
+      }
+    };
+  }, [effectivelySpeaking, spokenDialogHold]);
 
   const dialogSourceText =
     effectivelySpeaking && spokenDialogHold ? spokenDialogHold : resolvedDialogText;

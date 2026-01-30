@@ -627,6 +627,29 @@ const forwardRemoteSessionHeaders = (c: WorkerContext, headers: Record<string, s
   }
 };
 
+const hasSignedRemoteSessionHeaders = (c: WorkerContext): boolean => {
+  const nonce =
+    c.req.header('x-aglit-request-nonce') ?? c.req.header('X-Aglit-Request-Nonce') ?? '';
+  const signature =
+    c.req.header('x-aglit-request-signature') ?? c.req.header('X-Aglit-Request-Signature') ?? '';
+  const remoteSession =
+    c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session') ?? '';
+  return Boolean(signature || nonce || remoteSession);
+};
+
+const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration | null => {
+  if (!devices.length) {
+    return null;
+  }
+  const sorted = [...devices].sort((a, b) => {
+    const aTime = Date.parse(a.lastUpdated || a.registeredAt || '') || 0;
+    const bTime = Date.parse(b.lastUpdated || b.registeredAt || '') || 0;
+    return bTime - aTime;
+  });
+  const nonLegacy = sorted.find(device => device.deviceId !== 'legacy');
+  return nonLegacy ?? sorted[0];
+};
+
 const parseCookieValue = (cookieHeader: string | null, name: string): string | null => {
   if (!cookieHeader) {
     return null;
@@ -3529,15 +3552,19 @@ app.get('/me/published-agents', requireAuth, async c => {
 // AUTHENTICATED PROXY ENDPOINTS (for app.aglit.ai)
 // =============================================================================
 
+type DeviceAgentsFetchResult =
+  | { kind: 'success'; agents: any[]; device: DeviceRegistration }
+  | { kind: 'error'; status: number; body: unknown; device: DeviceRegistration };
+
 /**
  * Fetch agents from a single device tunnel.
- * Returns null if the device is unavailable.
+ * Returns an error result if the device is unavailable or rejects auth.
  */
 const fetchAgentsFromDevice = async (
   device: DeviceRegistration,
   baseHeaders: Record<string, string>,
   timeoutMs = 5000
-): Promise<{ agents: any[]; device: DeviceRegistration } | null> => {
+): Promise<DeviceAgentsFetchResult> => {
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -3552,10 +3579,21 @@ const fetchAgentsFromDevice = async (
     clearTimeout(timeoutId);
 
     if (!response.ok) {
+      let body: unknown = null;
+      try {
+        body = await response.clone().json();
+      } catch {
+        body = await response.text().catch(() => null);
+      }
       console.warn(
         `⚠️ [MultiDevice] Device ${device.deviceId} (${device.deviceName}) returned ${response.status}`
       );
-      return null;
+      return {
+        kind: 'error',
+        status: response.status,
+        body,
+        device,
+      };
     }
 
     const data = (await response.json()) as { success?: boolean; agents?: any[] };
@@ -3563,16 +3601,26 @@ const fetchAgentsFromDevice = async (
       console.warn(
         `⚠️ [MultiDevice] Device ${device.deviceId} (${device.deviceName}) returned invalid response`
       );
-      return null;
+      return {
+        kind: 'error',
+        status: 502,
+        body: { error: 'invalid_response' },
+        device,
+      };
     }
 
-    return { agents: data.agents, device };
+    return { kind: 'success', agents: data.agents, device };
   } catch (error) {
     console.warn(
       `⚠️ [MultiDevice] Failed to fetch from device ${device.deviceId} (${device.deviceName}):`,
       error instanceof Error ? error.message : 'Unknown error'
     );
-    return null;
+    return {
+      kind: 'error',
+      status: 502,
+      body: { error: 'fetch_failed' },
+      device,
+    };
   }
 };
 
@@ -3653,6 +3701,84 @@ app.get('/me/agents', requireAuth, async c => {
     forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
+    const signedRequest = hasSignedRemoteSessionHeaders(c);
+    if (signedRequest) {
+      // Signed/encrypted requests cannot be aggregated because the response is encrypted.
+      // Route to a single device (most recently updated) to avoid nonce reuse.
+      const primaryDevice = selectPrimaryDevice(enabledDevices);
+      if (!primaryDevice) {
+        return c.json(
+          {
+            error: 'Not Found',
+            message:
+              'No remote access tunnel registered. Please enable remote access in desktop app.',
+          },
+          404
+        );
+      }
+
+      const proxyResult = await proxyDesktopWithRetriesRaw(
+        c,
+        userId,
+        {
+          ...tunnelRecord,
+          tunnelUrl: primaryDevice.tunnelUrl,
+          enabled: primaryDevice.enabled,
+        },
+        tunnelUrl => ({
+          url: buildTunnelPath(tunnelUrl, '/remote-access/user/api/agents'),
+          init: {
+            method: 'GET',
+            headers: baseHeaders,
+          },
+        })
+      );
+
+      if (!proxyResult.ok) {
+        if (proxyResult.reason === 'missing') {
+          return c.json(
+            {
+              error: 'Not Found',
+              message:
+                'No remote access tunnel registered. Please enable remote access in desktop app.',
+            },
+            404
+          );
+        }
+
+        if (proxyResult.reason === 'disabled') {
+          return c.json(
+            {
+              error: 'Forbidden',
+              message: 'Remote access is disabled',
+            },
+            403
+          );
+        }
+
+        console.error(
+          `❌ [Proxy] Failed to retrieve agents from desktop tunnel after retries for user ${userId}:`,
+          proxyResult.details
+        );
+
+        return c.json(
+          {
+            error: 'Service Unavailable',
+            message:
+              'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
+          },
+          502
+        );
+      }
+
+      const proxiedResponse = proxyResult.response;
+      const headers = new Headers(proxiedResponse.headers);
+      return new Response(proxiedResponse.body, {
+        status: proxiedResponse.status,
+        headers,
+      });
+    }
+
     // For single device (legacy or single-device setup), use simpler path
     if (enabledDevices.length === 1 && enabledDevices[0].deviceId === 'legacy') {
       // Legacy single-device mode: proxy directly without modification
@@ -3721,9 +3847,11 @@ app.get('/me/agents', requireAuth, async c => {
     // Aggregate agents from all successful responses
     const aggregatedAgents: any[] = [];
     let successfulDevices = 0;
+    const errors: DeviceAgentsFetchResult[] = [];
 
     for (const result of results) {
-      if (result === null) {
+      if (result.kind === 'error') {
+        errors.push(result);
         continue;
       }
 
@@ -3753,6 +3881,17 @@ app.get('/me/agents', requireAuth, async c => {
 
     // Check if all devices failed
     if (successfulDevices === 0) {
+      const authError = errors.find(err => err.kind === 'error' && err.status === 401);
+      if (authError && authError.kind === 'error') {
+        return c.json(
+          {
+            error: 'Unauthorized',
+            message: 'Remote session authentication required.',
+            ...(typeof authError.body === 'object' && authError.body ? authError.body : {}),
+          },
+          401
+        );
+      }
       console.error(
         `❌ [MultiDevice] All ${enabledDevices.length} devices failed for user ${userId}`
       );

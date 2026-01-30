@@ -19,6 +19,8 @@ const state = {
 
 const SCRIPT_STORAGE_KEY = 'aglitUserScripts';
 const SCRIPT_BADGE_COLOR = '#2563EB';
+const DEBUGGER_IDLE_MS = 15000;
+let debuggerDetachTimer = null;
 
 function pushNetworkLog(entry) {
   state.networkLogs.push(entry);
@@ -338,6 +340,40 @@ async function executeScriptViaDebugger(tabId, expression, options = {}) {
       await detachDebugger(tabId);
     }
   }
+}
+
+async function executeScriptViaDebuggerWithResult(tabId, expression) {
+  try {
+    const result = await executeScriptViaDebugger(tabId, expression, { returnByValue: true });
+    if (result?.exceptionDetails) {
+      return {
+        ok: false,
+        error: describeDebuggerException(result.exceptionDetails),
+      };
+    }
+    const value = result?.result?.value ?? result?.result?.unserializableValue ?? null;
+    return { ok: true, result: value };
+  } catch (error) {
+    return { ok: false, error: error?.message || String(error) };
+  }
+}
+
+async function executeScriptWithFallback(tabId, code) {
+  const debuggerResult = await executeScriptViaDebuggerWithResult(tabId, code);
+  if (debuggerResult.ok) {
+    return { ok: true, result: debuggerResult.result, method: 'debugger' };
+  }
+
+  const results = await executeScriptInTab(tabId, code);
+  const first = Array.isArray(results) ? results[0] : null;
+  const payload = first ? first.result : null;
+  if (payload && payload.__aglit_error) {
+    return {
+      ok: false,
+      error: payload.message || debuggerResult.error || 'Script execution failed',
+    };
+  }
+  return { ok: true, result: payload, method: 'scripting' };
 }
 
 async function executeUserScriptViaDebugger(tabId, expression) {
@@ -1013,6 +1049,50 @@ function sendDebuggerCommand(tabId, method, params) {
   });
 }
 
+function clearDebuggerDetachTimer() {
+  if (debuggerDetachTimer) {
+    clearTimeout(debuggerDetachTimer);
+    debuggerDetachTimer = null;
+  }
+}
+
+function scheduleDebuggerDetach(tabId, delayMs = DEBUGGER_IDLE_MS) {
+  clearDebuggerDetachTimer();
+  debuggerDetachTimer = setTimeout(() => {
+    if (state.attachedTabId !== tabId) {
+      return;
+    }
+    void (async () => {
+      try {
+        await detachDebugger(tabId);
+      } catch {
+        // Ignore detach errors if Chrome already removed the debugger.
+      } finally {
+        if (state.attachedTabId === tabId) {
+          state.attachedTabId = null;
+        }
+      }
+    })();
+  }, delayMs);
+}
+
+async function withDebugger(tabId, fn) {
+  await ensureDebugger(tabId);
+  try {
+    return await fn();
+  } finally {
+    try {
+      await detachDebugger(tabId);
+    } catch {
+      // Ignore detach errors if Chrome already removed the debugger.
+    } finally {
+      if (state.attachedTabId === tabId) {
+        state.attachedTabId = null;
+      }
+    }
+  }
+}
+
 async function resolveViewportCenter(tabId) {
   try {
     const result = await sendDebuggerCommand(tabId, 'Runtime.evaluate', {
@@ -1034,26 +1114,28 @@ async function dispatchMouseClick(tabId, params) {
   const y = Number.isFinite(params?.y) ? params.y : undefined;
   const button = params?.button || 'left';
   const clickCount = Number.isFinite(params?.clickCount) ? params.clickCount : 1;
-  const coords = x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
 
-  await ensureDebugger(tabId);
-  await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-    type: 'mouseMoved',
-    button,
-    clickCount,
-    ...coords,
-  });
-  await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-    type: 'mousePressed',
-    button,
-    clickCount,
-    ...coords,
-  });
-  await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-    type: 'mouseReleased',
-    button,
-    clickCount,
-    ...coords,
+  await withDebugger(tabId, async () => {
+    const coords =
+      x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
+    await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      button,
+      clickCount,
+      ...coords,
+    });
+    await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      button,
+      clickCount,
+      ...coords,
+    });
+    await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      button,
+      clickCount,
+      ...coords,
+    });
   });
 }
 
@@ -1062,17 +1144,19 @@ async function dispatchMouseWheel(tabId, params) {
   const y = Number.isFinite(params?.y) ? params.y : undefined;
   const deltaX = Number.isFinite(params?.deltaX) ? params.deltaX : 0;
   const deltaY = Number.isFinite(params?.deltaY) ? params.deltaY : 0;
-  const coords = x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
 
-  await ensureDebugger(tabId);
-  await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
-    type: 'mouseMoved',
-    ...coords,
-  });
-  await sendDebuggerCommand(tabId, 'Input.dispatchMouseWheel', {
-    deltaX,
-    deltaY,
-    ...coords,
+  await withDebugger(tabId, async () => {
+    const coords =
+      x !== undefined && y !== undefined ? { x, y } : await resolveViewportCenter(tabId);
+    await sendDebuggerCommand(tabId, 'Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      ...coords,
+    });
+    await sendDebuggerCommand(tabId, 'Input.dispatchMouseWheel', {
+      deltaX,
+      deltaY,
+      ...coords,
+    });
   });
 }
 
@@ -1125,18 +1209,22 @@ function executeScriptInTab(tabId, code, options = {}) {
 
   return runInWorld(preferredWorld).then(results => {
     const resultArray = Array.isArray(results) ? results : [];
-    const hasUnsafeEval = resultArray.some(
-      entry =>
+    const hasUnsafeEval = resultArray.some(entry => {
+      const message = entry?.result?.message;
+      return (
         entry?.result?.__aglit_error &&
-        typeof entry.result.message === 'string' &&
-        entry.result.message.includes('unsafe-eval')
-    );
-    const hasTrustedTypes = resultArray.some(
-      entry =>
-        entry?.result?.__aglit_error &&
-        typeof entry.result.message === 'string' &&
-        entry.result.message.includes('TrustedScript')
-    );
+        typeof message === 'string' &&
+        message.toLowerCase().includes('unsafe-eval')
+      );
+    });
+    const hasTrustedTypes = resultArray.some(entry => {
+      const message = entry?.result?.message;
+      if (!(entry?.result?.__aglit_error && typeof message === 'string')) {
+        return false;
+      }
+      const normalized = message.toLowerCase();
+      return normalized.includes('trustedscript') || normalized.includes('trusted type');
+    });
     if (preferredWorld === 'MAIN' && (hasUnsafeEval || hasTrustedTypes)) {
       return runInWorld('ISOLATED');
     }
@@ -1145,6 +1233,7 @@ function executeScriptInTab(tabId, code, options = {}) {
 }
 
 async function ensureDebugger(tabId) {
+  clearDebuggerDetachTimer();
   if (state.attachedTabId === tabId) {
     return;
   }
@@ -1169,6 +1258,7 @@ async function handleAttach(message) {
     return { ok: false, error: 'No active tab found.' };
   }
   await ensureDebugger(tab.id);
+  scheduleDebuggerDetach(tab.id);
   return { ok: true, tabId: tab.id };
 }
 
@@ -1206,14 +1296,11 @@ async function handleExecuteScript(message) {
     }
   }
 
-  const results = await executeScriptInTab(tab.id, message.code);
-
-  const first = Array.isArray(results) ? results[0] : null;
-  const payload = first ? first.result : null;
-  if (payload && payload.__aglit_error) {
-    return { ok: false, error: payload.message || 'Script execution failed' };
+  const result = await executeScriptWithFallback(tab.id, message.code);
+  if (result.ok) {
+    return { ok: true, tabId: tab.id, result: result.result };
   }
-  return { ok: true, tabId: tab.id, result: payload };
+  return { ok: false, error: result.error || 'Script execution failed' };
 }
 
 async function handleEvaluateRuntime(message) {
@@ -1221,13 +1308,13 @@ async function handleEvaluateRuntime(message) {
   if (!tab || !tab.id) {
     return { ok: false, error: 'No active tab found.' };
   }
-
-  await ensureDebugger(tab.id);
-  const result = await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
-    expression: message.expression || '',
-    awaitPromise: true,
-    returnByValue: true,
-  });
+  const result = await withDebugger(tab.id, () =>
+    sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+      expression: message.expression || '',
+      awaitPromise: true,
+      returnByValue: true,
+    })
+  );
 
   return { ok: true, tabId: tab.id, result };
 }
@@ -1243,9 +1330,10 @@ async function handleCaptureScreenshot(message) {
   }
 
   try {
-    await ensureDebugger(tab.id);
-    await sendDebuggerCommand(tab.id, 'Page.enable');
-    const result = await sendDebuggerCommand(tab.id, 'Page.captureScreenshot', { format: 'png' });
+    const result = await withDebugger(tab.id, async () => {
+      await sendDebuggerCommand(tab.id, 'Page.enable');
+      return await sendDebuggerCommand(tab.id, 'Page.captureScreenshot', { format: 'png' });
+    });
     if (result && result.data) {
       return { ok: true, dataUrl: `data:image/png;base64,${result.data}` };
     }
@@ -1542,6 +1630,7 @@ chrome.debugger.onDetach.addListener(source => {
   if (state.attachedTabId === source.tabId) {
     state.attachedTabId = null;
   }
+  clearDebuggerDetachTimer();
 });
 
 // ─── User Script Handling ────────────────────────────────────────────────────
@@ -1579,6 +1668,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
   const url = tab?.url || tab?.pendingUrl || changeInfo.url || '';
   if (changeInfo.status === 'loading') {
+    state.scriptRuns.delete(tabId);
     void runScriptsForTab(tabId, url, 'document_start');
   }
   if (changeInfo.status === 'complete') {
@@ -1763,41 +1853,11 @@ async function handleNativeMessage(message) {
           };
         }
       }
-      const results = await executeScriptInTab(tab.id, message.code);
-      const first = Array.isArray(results) ? results[0] : null;
-      const resultValue = first ? first.result : null;
-      const errorMessage =
-        resultValue?.__aglit_error && typeof resultValue.message === 'string'
-          ? resultValue.message
-          : '';
-      const shouldFallback =
-        resultValue?.__aglit_error === true &&
-        (errorMessage.includes('unsafe-eval') || errorMessage.includes('TrustedScript'));
-
-      if (shouldFallback) {
-        try {
-          const debugResult = await executeScriptViaDebugger(tab.id, message.code, {
-            returnByValue: true,
-          });
-          if (!debugResult?.exceptionDetails) {
-            const value =
-              debugResult?.result?.value ?? debugResult?.result?.unserializableValue ?? null;
-            return { ok: true, tabId: tab.id, result: value };
-          }
-        } catch (error) {
-          logUserScriptEvent({
-            level: 'warn',
-            method: 'debugger',
-            scriptId: null,
-            scriptName: 'executeScript',
-            url,
-            stage: 'execute_script',
-            error: error?.message || String(error),
-          });
-        }
+      const result = await executeScriptWithFallback(tab.id, message.code);
+      if (result.ok) {
+        return { ok: true, tabId: tab.id, result: result.result };
       }
-
-      return { ok: true, tabId: tab.id, result: resultValue };
+      return { ok: false, error: result.error || 'Script execution failed' };
     }
 
     case 'evalRuntime': {
@@ -1805,12 +1865,13 @@ async function handleNativeMessage(message) {
       if (!tab || !tab.id) {
         return { ok: false, error: 'No active tab found.' };
       }
-      await ensureDebugger(tab.id);
-      const result = await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
-        expression: message.expression || '',
-        awaitPromise: true,
-        returnByValue: true,
-      });
+      const result = await withDebugger(tab.id, () =>
+        sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+          expression: message.expression || '',
+          awaitPromise: true,
+          returnByValue: true,
+        })
+      );
       return { ok: true, tabId: tab.id, result };
     }
 

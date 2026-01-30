@@ -17,12 +17,22 @@ const { execSync } = require('child_process');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const DESKTOP_APP_DIR = path.join(ROOT_DIR, 'packages', 'desktop-app');
+const PLATFORM_SUFFIX =
+  process.platform === 'darwin'
+    ? 'macos'
+    : process.platform === 'win32'
+      ? 'windows'
+      : process.platform === 'linux'
+        ? 'linux'
+        : process.platform;
 
 // Load environment files (cross-platform alternative to bash's "set -a && . .env")
 function loadEnvFiles() {
   const envFiles = [
     path.join(ROOT_DIR, '.env.shared'),
+    path.join(ROOT_DIR, `.env.development.${PLATFORM_SUFFIX}`),
     path.join(ROOT_DIR, '.env.development'),
+    path.join(ROOT_DIR, `.env.${PLATFORM_SUFFIX}`),
     path.join(ROOT_DIR, '.env'), // Local overrides
   ];
 

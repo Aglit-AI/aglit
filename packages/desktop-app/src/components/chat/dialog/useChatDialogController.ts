@@ -2052,6 +2052,7 @@ export function useChatDialogController({
   const storeMarkSessionStoppedLocally = useSessionStreamingStore(
     state => state.markSessionStoppedLocally
   );
+  const clearPausedAction = useSessionStreamingStore(state => state.clearPausedAction);
   // Use same derivation as targetSessionId in SSE subscription to avoid race condition
   // where events are stored under one key but read under another
   const effectiveSessionId =
@@ -7041,6 +7042,7 @@ export function useChatDialogController({
       // CRITICAL: Call store's markSessionStoppedLocally FIRST for persistent SSE override
       // This prevents stale "active" SSE events from reviving the session
       storeMarkSessionStoppedLocally(targetSessionId, { suppressEnded: true });
+      clearPausedAction(targetSessionId);
       setPendingToolApproval(null);
       setApprovingToolId(null);
       setRejectingToolId(null);
@@ -7072,6 +7074,7 @@ export function useChatDialogController({
       );
     },
     [
+      clearPausedAction,
       setApprovingToolId,
       setCurrentSession,
       setRejectingToolId,

@@ -67,12 +67,6 @@ const desktopPort = resolvePort(
   '5174'
 );
 const webPort = resolvePort(process.env.VITE_WEB_APP_PORT, fileEnv.VITE_WEB_APP_PORT, '5173');
-const publicApiPort = resolvePort(process.env.PUBLIC_API_PORT, fileEnv.PUBLIC_API_PORT, '8787');
-const publicApiPreviewPort = resolvePort(
-  process.env.PUBLIC_API_PREVIEW_PORT,
-  fileEnv.PUBLIC_API_PREVIEW_PORT,
-  '8788'
-);
 
 const listListenersUnix = port => {
   if (!port) {
@@ -151,8 +145,7 @@ const listListenersWindows = port => {
   }
 };
 
-const listListeners = port =>
-  IS_WINDOWS ? listListenersWindows(port) : listListenersUnix(port);
+const listListeners = port => (IS_WINDOWS ? listListenersWindows(port) : listListenersUnix(port));
 
 const getCommandLineUnix = pid => {
   try {
@@ -234,15 +227,7 @@ const terminateProcess = async (pid, reason) => {
   }
 };
 
-const ports = [
-  remoteChatPort,
-  serverPort,
-  remoteAccessPort,
-  desktopPort,
-  webPort,
-  publicApiPort,
-  publicApiPreviewPort,
-].filter(Boolean);
+const ports = [remoteChatPort, serverPort, remoteAccessPort, desktopPort, webPort].filter(Boolean);
 const seenPids = new Set();
 const forceKillAll = IS_WINDOWS
   ? process.env.AGLIT_DEV_FORCE_KILL_PORTS !== '0'

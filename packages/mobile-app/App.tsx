@@ -274,8 +274,22 @@ const normalizeLocalhostForAndroid = (value: string): string => {
   return value;
 };
 
-const RAW_API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://app.aglit.ai/api';
-const RAW_CHAT_HOST_URL = process.env.EXPO_PUBLIC_CHAT_HOST_URL;
+const resolvePlatformEnv = (key: string, fallback?: string): string => {
+  const suffix = Platform.OS.toUpperCase();
+  const platformValue = process.env[`EXPO_PUBLIC_${key}_${suffix}`];
+  if (platformValue && platformValue.trim().length > 0) {
+    return platformValue.trim();
+  }
+  const baseValue = process.env[`EXPO_PUBLIC_${key}`];
+  if (baseValue && baseValue.trim().length > 0) {
+    return baseValue.trim();
+  }
+  return fallback ?? '';
+};
+
+const RAW_API_BASE_URL = resolvePlatformEnv('API_BASE_URL', 'https://app.aglit.ai/api');
+const RAW_CHAT_HOST_URL = resolvePlatformEnv('CHAT_HOST_URL') || undefined;
+const RAW_DOMAIN = resolvePlatformEnv('DOMAIN', 'aglit.ai');
 const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, '');
 let API_BASE_URL = normalizeLocalhostForAndroid(RAW_API_BASE_URL);
 let CHAT_HOST_URL = RAW_CHAT_HOST_URL
@@ -328,6 +342,7 @@ const CONNECTION_LOST = 'connection_lost'; // Desktop restarted or session expir
 // Max reconnection attempts before showing manual reconnect button
 const MAX_RECONNECT_ATTEMPTS = 3;
 const RECONNECT_BACKOFF_MS = [2000, 5000, 10000]; // Exponential backoff delays
+const TWO_FACTOR_REQUEST_TIMEOUT_MS = 8000;
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
   'signing_key_missing',
@@ -395,10 +410,14 @@ const APP_VERSION =
     ?.version ??
     '0.1.0');
 
-const GOOGLE_OAUTH_REDIRECT_URI =
-  process.env.EXPO_PUBLIC_GOOGLE_OAUTH_REDIRECT_URI || 'https://app.aglit.ai/oauth/callback';
-const APPLE_OAUTH_REDIRECT_URI =
-  process.env.EXPO_PUBLIC_APPLE_OAUTH_REDIRECT_URI || 'https://app.aglit.ai/auth/apple/callback';
+const GOOGLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
+  'GOOGLE_OAUTH_REDIRECT_URI',
+  'https://app.aglit.ai/oauth/callback'
+);
+const APPLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
+  'APPLE_OAUTH_REDIRECT_URI',
+  'https://app.aglit.ai/auth/apple/callback'
+);
 const DESKTOP_REQUIREMENT_COPY = 'Requires the Aglit desktop app to be running.';
 const BIOMETRIC_UNLOCK_GRACE_MS = 15 * 60 * 1000;
 const BIOMETRIC_PROMPT_TITLE = 'Unlock Aglit AI';
@@ -798,7 +817,7 @@ const ROOT_AGENT_CONTEXT_IDS = {
 
 // Build WEB_BACK_HOSTS dynamically based on environment
 const WEB_BACK_HOSTS = (() => {
-  const domain = process.env.EXPO_PUBLIC_DOMAIN || 'aglit.ai';
+  const domain = RAW_DOMAIN;
   if (domain.includes('localhost')) {
     return new Set([domain, 'localhost']);
   }
@@ -1383,6 +1402,7 @@ export default function App(): React.JSX.Element {
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
+  const [remoteSessionCookieResetKey, setRemoteSessionCookieResetKey] = useState(0);
   const chatWebViewRef = useRef<any>(null);
   const webViewAuthVersionRef = useRef(0);
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2941,128 +2961,153 @@ export default function App(): React.JSX.Element {
     [scheduleWebViewReload]
   );
 
-  const buildAuthHeaders = useCallback((body?: unknown): Record<string, string> => {
-    const token = accessTokenRef.current;
-    const csrfToken = csrfTokenRef.current;
-    const remoteSessionToken = remoteSessionTokenRef.current;
-    const signingKeys = signingKeysRef.current;
+  const resetRemoteAccessCredentials = useCallback((reason?: string) => {
+    const hasCredentials =
+      !!remoteSessionTokenRef.current ||
+      !!remoteSessionIdRef.current ||
+      !!signingKeysRef.current ||
+      !!encryptionKeysRef.current ||
+      !!derivedAesKeyRef.current;
 
-    console.log('[buildAuthHeaders] Token:', token ? 'present' : 'missing');
-    console.log('[buildAuthHeaders] CSRF token:', csrfToken ? csrfToken : 'missing');
-    console.log(
-      '[buildAuthHeaders] Remote session token:',
-      remoteSessionToken ? 'present' : 'missing'
-    );
-    console.log('[buildAuthHeaders] Signing keys:', signingKeys ? 'present' : 'missing');
-
-    if (!token || token.length === 0) {
-      return {};
+    if (!hasCredentials) {
+      return false;
     }
+    console.warn('[remote-access] Clearing device credentials to re-run 2FA', {
+      reason,
+    });
+    signingKeysRef.current = null;
+    encryptionKeysRef.current = null;
+    derivedAesKeyRef.current = null;
+    remoteSessionTokenRef.current = null;
+    remoteSessionIdRef.current = null;
+    forceNewChallengeRef.current = true;
+    setRemoteSessionCookieResetKey(prev => prev + 1);
+    setWebViewReloadKey(prev => prev + 1);
+    void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+    void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+    void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
+    void SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY).catch(() => {});
+    return true;
+  }, []);
 
-    if (Platform.OS === 'android' && signingKeys?.algorithm !== 'RSA-SHA256') {
-      console.warn('[buildAuthHeaders] Non-RSA signing keys on Android; clearing and reauth');
-      signingKeysRef.current = null;
-      forceNewChallengeRef.current = true;
-      void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-    }
+  const buildAuthHeaders = useCallback(
+    (body?: unknown): Record<string, string> => {
+      const token = accessTokenRef.current;
+      const csrfToken = csrfTokenRef.current;
+      const remoteSessionToken = remoteSessionTokenRef.current;
+      let signingKeys = signingKeysRef.current;
 
-    const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-    const headers: Record<string, string> = {
-      Authorization: bearerToken,
-      'X-Aglit-Authorization': bearerToken,
-    };
+      console.log('[buildAuthHeaders] Token:', token ? 'present' : 'missing');
+      console.log('[buildAuthHeaders] CSRF token:', csrfToken ? csrfToken : 'missing');
+      console.log(
+        '[buildAuthHeaders] Remote session token:',
+        remoteSessionToken ? 'present' : 'missing'
+      );
+      console.log('[buildAuthHeaders] Signing keys:', signingKeys ? 'present' : 'missing');
 
-    // Add CSRF token for non-GET requests
-    if (csrfToken && csrfToken.length > 0) {
-      headers['X-AGLIT-CSRF'] = csrfToken;
-      console.log('[buildAuthHeaders] Added X-AGLIT-CSRF header');
-    } else {
-      console.warn('[buildAuthHeaders] No CSRF token available - request will fail!');
-    }
+      if (!token || token.length === 0) {
+        return {};
+      }
 
-    // Add 2FA remote session token if available (received from WebView after verification)
-    if (remoteSessionToken && remoteSessionToken.length > 0) {
-      headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-      console.log('[buildAuthHeaders] Added X-Aglit-Remote-Session header');
-    }
-
-    // Add request signing headers if signing keys are available
-    if (signingKeys?.privateKeyBase64) {
-      try {
-        const nonce = generateNonce();
-        const signature = signRequestWithKey(
-          signingKeys.privateKeyBase64,
-          body ?? {},
-          nonce,
-          signingKeys.algorithm ?? 'Ed25519'
-        );
-        headers['x-aglit-request-nonce'] = nonce;
-        headers['x-aglit-request-signature'] = signature;
-        console.log('[buildAuthHeaders] Added signing headers');
-      } catch (error) {
-        console.warn(
-          '[buildAuthHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
-          error
-        );
-        // Auto-clear corrupt keys so fresh 2FA can be triggered
+      if (Platform.OS === 'android' && signingKeys?.algorithm !== 'RSA-SHA256') {
+        console.warn('[buildAuthHeaders] Non-RSA signing keys on Android; clearing and reauth');
         signingKeysRef.current = null;
-        encryptionKeysRef.current = null;
-        derivedAesKeyRef.current = null;
+        signingKeys = null;
         forceNewChallengeRef.current = true;
         void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-        void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
       }
-    }
 
-    return headers;
-  }, []);
+      const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      const headers: Record<string, string> = {
+        Authorization: bearerToken,
+        'X-Aglit-Authorization': bearerToken,
+      };
+
+      // Add CSRF token for non-GET requests
+      if (csrfToken && csrfToken.length > 0) {
+        headers['X-AGLIT-CSRF'] = csrfToken;
+        console.log('[buildAuthHeaders] Added X-AGLIT-CSRF header');
+      } else {
+        console.warn('[buildAuthHeaders] No CSRF token available - request will fail!');
+      }
+
+      // Add 2FA remote session token if available (received from WebView after verification)
+      if (remoteSessionToken && remoteSessionToken.length > 0) {
+        headers['X-Aglit-Remote-Session'] = remoteSessionToken;
+        console.log('[buildAuthHeaders] Added X-Aglit-Remote-Session header');
+      }
+
+      // Add request signing headers if signing keys are available
+      if (signingKeys?.privateKeyBase64) {
+        try {
+          const nonce = generateNonce();
+          const signature = signRequestWithKey(
+            signingKeys.privateKeyBase64,
+            body ?? {},
+            nonce,
+            signingKeys.algorithm ?? 'Ed25519'
+          );
+          headers['x-aglit-request-nonce'] = nonce;
+          headers['x-aglit-request-signature'] = signature;
+          console.log('[buildAuthHeaders] Added signing headers');
+        } catch (error) {
+          console.warn(
+            '[buildAuthHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
+            error
+          );
+          resetRemoteAccessCredentials('signing_failed');
+        }
+      }
+
+      return headers;
+    },
+    [resetRemoteAccessCredentials]
+  );
 
   /**
    * Get signing headers for a mutating request.
    * Returns headers with nonce and signature if signing keys are available.
    */
-  const getSigningHeaders = useCallback((body: unknown): Record<string, string> => {
-    const signingKeys = signingKeysRef.current;
-    if (!signingKeys?.privateKeyBase64) {
-      console.log('[getSigningHeaders] No signing keys available');
-      return {};
-    }
-    if (Platform.OS === 'android' && signingKeys.algorithm !== 'RSA-SHA256') {
-      console.warn('[getSigningHeaders] Non-RSA signing keys on Android; clearing and reauth');
-      signingKeysRef.current = null;
-      forceNewChallengeRef.current = true;
-      void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-      return {};
-    }
+  const getSigningHeaders = useCallback(
+    (body: unknown): Record<string, string> => {
+      let signingKeys = signingKeysRef.current;
+      if (!signingKeys?.privateKeyBase64) {
+        console.log('[getSigningHeaders] No signing keys available');
+        return {};
+      }
+      if (Platform.OS === 'android' && signingKeys.algorithm !== 'RSA-SHA256') {
+        console.warn('[getSigningHeaders] Non-RSA signing keys on Android; clearing and reauth');
+        signingKeysRef.current = null;
+        signingKeys = null;
+        forceNewChallengeRef.current = true;
+        void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
+        return {};
+      }
 
-    try {
-      const nonce = generateNonce();
-      const signature = signRequestWithKey(
-        signingKeys.privateKeyBase64,
-        body,
-        nonce,
-        signingKeys.algorithm ?? 'Ed25519'
-      );
-      console.log('[getSigningHeaders] Generated signature for request');
-      return {
-        'x-aglit-request-nonce': nonce,
-        'x-aglit-request-signature': signature,
-      };
-    } catch (error) {
-      console.warn(
-        '[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
-        error
-      );
-      // Auto-clear corrupt keys so fresh 2FA can be triggered
-      signingKeysRef.current = null;
-      encryptionKeysRef.current = null;
-      derivedAesKeyRef.current = null;
-      forceNewChallengeRef.current = true;
-      void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-      void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
-      return {};
-    }
-  }, []);
+      try {
+        const nonce = generateNonce();
+        const signature = signRequestWithKey(
+          signingKeys.privateKeyBase64,
+          body,
+          nonce,
+          signingKeys.algorithm ?? 'Ed25519'
+        );
+        console.log('[getSigningHeaders] Generated signature for request');
+        return {
+          'x-aglit-request-nonce': nonce,
+          'x-aglit-request-signature': signature,
+        };
+      } catch (error) {
+        console.warn(
+          '[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
+          error
+        );
+        resetRemoteAccessCredentials('signing_failed');
+        return {};
+      }
+    },
+    [resetRemoteAccessCredentials]
+  );
 
   /**
    * Encrypt a request body for secure transmission.
@@ -3480,6 +3525,26 @@ export default function App(): React.JSX.Element {
       console.warn('aglit-mobile-bridge-session-token-error', error);
     }
 
+    // Clear stale remote session cookies when we intentionally reset device auth
+    try {
+      var remoteSessionCookieResetKey = ${JSON.stringify(remoteSessionCookieResetKey)};
+      if (remoteSessionCookieResetKey) {
+        document.cookie = 'aglit_remote_session=; path=/; Max-Age=0; SameSite=Lax';
+        document.cookie = 'aglit_remote_session_token=; path=/; Max-Age=0; SameSite=Lax';
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(
+            JSON.stringify({
+              type: 'remoteSessionCookiesCleared',
+              resetKey: remoteSessionCookieResetKey
+            })
+          );
+        }
+        console.log('[aglit-mobile] Cleared remote session cookies');
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-remote-session-cookie-error', error);
+    }
+
     // Inject encryption keys for end-to-end encrypted API payloads
     // The WebView uses these to encrypt requests and decrypt responses
     try {
@@ -3720,6 +3785,7 @@ true;
     signingKeysToRestore,
     remoteSessionIdToRestore,
     remoteSessionTokenToRestore,
+    remoteSessionCookieResetKey,
     encryptionKeysToRestore,
     derivedAesKeyBase64,
     accessTokenVersion, // Trigger re-render when auth changes
@@ -3794,6 +3860,11 @@ true;
           default:
             console.log(prefix, message);
         }
+        return;
+      }
+
+      if (parsed.type === 'remoteSessionCookiesCleared') {
+        setRemoteSessionCookieResetKey(0);
         return;
       }
 
@@ -5200,16 +5271,17 @@ true;
       // Check for invalid_signature or encryption errors which mean keys are corrupt/mismatched
       const reason = (error as any)?.body?.reason;
       const needsKeyReset = reason === 'invalid_signature' || isEncryptionKeyMismatchError(error);
-      if (needsKeyReset) {
+      const hasRemoteCredentials =
+        !!remoteSessionTokenRef.current ||
+        !!remoteSessionIdRef.current ||
+        !!signingKeysRef.current ||
+        !!encryptionKeysRef.current ||
+        !!derivedAesKeyRef.current;
+      if (needsKeyReset || (requiresSetup && hasRemoteCredentials)) {
         console.warn(
-          '[loadAgents] Key mismatch detected, clearing corrupt keys and forcing fresh 2FA'
+          '[loadAgents] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
         );
-        signingKeysRef.current = null;
-        encryptionKeysRef.current = null;
-        derivedAesKeyRef.current = null;
-        forceNewChallengeRef.current = true; // Force fresh 2FA even if server says "authenticated"
-        void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-        void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+        resetRemoteAccessCredentials(reason ?? 'remote_session_required');
         // Trigger 2FA setup instead of showing error
         setAgentsError(DEVICE_SETUP_REQUIRED);
         setAgents([]);
@@ -5226,7 +5298,13 @@ true;
     } finally {
       setAgentsLoading(false);
     }
-  }, [hasSession, builderAgentIds, buildAuthHeaders, refreshAccessTokenSafely]);
+  }, [
+    hasSession,
+    builderAgentIds,
+    buildAuthHeaders,
+    refreshAccessTokenSafely,
+    resetRemoteAccessCredentials,
+  ]);
 
   const loadChats = useCallback(
     async (limit?: number, options: { incremental?: boolean; reset?: boolean } = {}) => {
@@ -5374,16 +5452,17 @@ true;
         // Check for invalid_signature or encryption errors which mean keys are corrupt/mismatched
         const reason = (error as any)?.body?.reason;
         const needsKeyReset = reason === 'invalid_signature' || isEncryptionKeyMismatchError(error);
-        if (needsKeyReset) {
+        const hasRemoteCredentials =
+          !!remoteSessionTokenRef.current ||
+          !!remoteSessionIdRef.current ||
+          !!signingKeysRef.current ||
+          !!encryptionKeysRef.current ||
+          !!derivedAesKeyRef.current;
+        if (needsKeyReset || (requiresSetup && hasRemoteCredentials)) {
           console.warn(
-            '[loadChats] Key mismatch detected, clearing corrupt keys and forcing fresh 2FA'
+            '[loadChats] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
           );
-          signingKeysRef.current = null;
-          encryptionKeysRef.current = null;
-          derivedAesKeyRef.current = null;
-          forceNewChallengeRef.current = true; // Force fresh 2FA even if server says "authenticated"
-          void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-          void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
+          resetRemoteAccessCredentials(reason ?? 'remote_session_required');
           // Show device setup required to trigger 2FA
           setChatsError(DEVICE_SETUP_REQUIRED);
           setChats([]);
@@ -5411,7 +5490,13 @@ true;
         chatFetchInFlightRef.current = false;
       }
     },
-    [buildAuthHeaders, chatFetchLimit, hasSession, refreshAccessTokenSafely]
+    [
+      buildAuthHeaders,
+      chatFetchLimit,
+      hasSession,
+      refreshAccessTokenSafely,
+      resetRemoteAccessCredentials,
+    ]
   );
 
   // Search conversations
@@ -5967,6 +6052,19 @@ true;
     setTwoFactorChallenge(null);
 
     try {
+      const fetchWithTimeout = async (url: string, init: RequestInit) => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), TWO_FACTOR_REQUEST_TIMEOUT_MS);
+        try {
+          return await fetch(url, {
+            ...init,
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      };
+
       const clientInstanceId = await getClientInstanceId();
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
 
@@ -5992,7 +6090,7 @@ true;
       const authUrl = `${REMOTE_ACCESS_API_URL}/chats/auth`;
       console.log('[2FA] Requesting challenge from:', authUrl);
 
-      const response = await fetch(authUrl, {
+      const response = await fetchWithTimeout(authUrl, {
         method: 'GET',
         headers,
       });
@@ -6026,7 +6124,7 @@ true;
         };
         delete (resetHeaders as any)['X-Aglit-Remote-Session'];
 
-        const resetResponse = await fetch(authUrl, {
+        const resetResponse = await fetchWithTimeout(authUrl, {
           method: 'GET',
           headers: resetHeaders,
         });
@@ -6056,7 +6154,11 @@ true;
       setTwoFactorError('Unable to connect to desktop. Make sure Anywhere Access is enabled.');
     } catch (error) {
       console.warn('[2FA] Failed to request challenge:', error);
-      setTwoFactorError('Failed to connect. Check your desktop app and try again.');
+      if (error instanceof Error && error.name === 'AbortError') {
+        setTwoFactorError('Connection timed out. Check your desktop app and try again.');
+      } else {
+        setTwoFactorError('Failed to connect. Check your desktop app and try again.');
+      }
     } finally {
       setIsTwoFactorLoading(false);
     }

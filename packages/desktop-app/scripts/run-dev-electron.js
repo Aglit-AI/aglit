@@ -6,7 +6,25 @@ const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
 
 const args = process.argv.slice(2);
 const envFile = path.resolve(__dirname, '..', '..', '..', '.env.development');
+const platformSuffix =
+  process.platform === 'darwin'
+    ? 'macos'
+    : process.platform === 'win32'
+      ? 'windows'
+      : process.platform === 'linux'
+        ? 'linux'
+        : process.platform;
+const platformEnvFile = path.resolve(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  `.env.development.${platformSuffix}`
+);
 if (process.env.NODE_ENV !== 'production' && fs.existsSync(envFile)) {
+  if (fs.existsSync(platformEnvFile)) {
+    dotenv.config({ path: platformEnvFile });
+  }
   dotenv.config({ path: envFile });
 }
 

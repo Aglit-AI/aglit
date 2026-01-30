@@ -410,7 +410,8 @@ export class UserOAuthRouter {
         redirectUri: UserOAuthRouter.DEFAULT_REDIRECT_URI,
       };
 
-      const workerUrl = `${getManagementApiBase()}/users/create-with-oauth`;
+      const managementApiBase = getManagementApiBase();
+      const workerUrl = `${managementApiBase}/users/create-with-oauth`;
 
       try {
         // Call Cloudflare Worker with authorization code - it will handle token exchange

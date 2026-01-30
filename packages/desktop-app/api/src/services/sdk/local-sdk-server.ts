@@ -163,15 +163,28 @@ const writeConfig = (configPath: string, config: LocalSdkIpcConfig): void => {
 
 const ensureConfigOnDisk = (config: LocalSdkIpcConfig): void => {
   const configPath = resolveConfigPath();
-  if (fs.existsSync(configPath)) {
-    return;
-  }
   const ipcDir = resolveIpcDir();
   const xpcEndpointPath = resolveXpcEndpointPath(ipcDir);
   const xpcServiceName = resolveXpcServiceName();
   const payload = isXpcOnly()
     ? buildClientConfig(config, config.helperPath, xpcEndpointPath, xpcServiceName)
     : config;
+  const existing = loadConfig(configPath);
+  if (existing) {
+    const fields: Array<keyof LocalSdkIpcConfig> = [
+      'version',
+      'transport',
+      'endpoint',
+      'token',
+      'helperPath',
+      'xpcEndpointPath',
+      'xpcServiceName',
+    ];
+    const isSame = fields.every(field => existing[field] === payload[field]);
+    if (isSame) {
+      return;
+    }
+  }
   writeConfig(configPath, payload);
   if (!fs.existsSync(configPath)) {
     console.warn('⚠️ [LocalSDK] IPC config still missing after write attempt.');

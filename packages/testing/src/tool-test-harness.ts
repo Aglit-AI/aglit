@@ -90,8 +90,8 @@ if (process.env.NODE_ENV !== 'production') {
   process.env.AGLIT_SDK_IPC_CONFIG_PATH =
     process.env.AGLIT_SDK_IPC_CONFIG_PATH ?? path.join(devIpcDir, 'sdk-ipc.json');
 
-  // Bypass XPC and use Unix socket directly for tests (more reliable in test environment)
-  process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC ?? '1';
+  // Prefer XPC when available; allow socket fallback for test stability.
+  process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC ?? '0';
   process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK ?? '1';
 }
 export interface ToolExecutionResult {
@@ -346,30 +346,57 @@ export class TestHarness {
    * Check server health without throwing.
    */
   async checkServerHealth(timeoutMs = DEFAULT_HEALTH_CHECK_TIMEOUT_MS): Promise<boolean> {
-    try {
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('IPC health check timeout')), timeoutMs);
-      });
+    const preferIpc =
+      process.env[IPC_HEALTH_ENV]?.trim().toLowerCase() !== 'false' &&
+      process.env[IPC_HEALTH_ENV]?.trim() !== '0';
+    const hasIpcConfig = preferIpc && isIpcConfigAvailable();
 
-      const sdkResultPromise = sdkExecuteTool({
-        agentId: 'root-agent',
-        request: {
-          params: {
-            name: 'p1_system',
-            arguments: {
-              action: 'wait',
-              seconds: 1,
-              x_aglit_ai_tool_reason: 'TestHarness: IPC health check',
+    if (hasIpcConfig) {
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('IPC health check timeout')), timeoutMs);
+        });
+
+        const sdkResultPromise = sdkExecuteTool({
+          agentId: 'root-agent',
+          request: {
+            params: {
+              name: 'p1_system',
+              arguments: {
+                action: 'wait',
+                seconds: 1,
+                x_aglit_ai_tool_reason: 'TestHarness: IPC health check',
+              },
             },
+            _meta: { sessionId: 'hidden' },
           },
-          _meta: { sessionId: 'hidden' },
-        },
-      });
+        });
 
-      const sdkResult = await Promise.race([sdkResultPromise, timeoutPromise]);
-      return Boolean(sdkResult?.data) && !sdkResult?.data?.error;
+        const sdkResult = await Promise.race([sdkResultPromise, timeoutPromise]);
+        if (Boolean(sdkResult?.data) && !sdkResult?.data?.error) {
+          return true;
+        }
+      } catch {
+        // Fall through to HTTP check below.
+      }
+    }
+
+    return await this.checkHttpHealth(timeoutMs);
+  }
+
+  private async checkHttpHealth(timeoutMs = DEFAULT_HEALTH_CHECK_TIMEOUT_MS): Promise<boolean> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(`${this.serverUrl}/system/health`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      return response.ok;
     } catch {
       return false;
+    } finally {
+      clearTimeout(timeout);
     }
   }
 

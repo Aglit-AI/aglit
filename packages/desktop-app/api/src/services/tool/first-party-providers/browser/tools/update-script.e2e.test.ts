@@ -10,6 +10,7 @@
  */
 
 import http from 'http';
+import type { Socket } from 'net';
 import { TestHarness } from '@aglit-ai/testing';
 import type { P1BrowserInput } from '@aglit-ai/types';
 
@@ -43,12 +44,22 @@ async function getChromeExtensionStatus(baseUrl: string): Promise<any | null> {
   }
 }
 
-async function startTestServer(html: string): Promise<{ server: http.Server; baseUrl: string }> {
+async function startTestServer(
+  html: string
+): Promise<{ server: http.Server; baseUrl: string; sockets: Set<Socket> }> {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(html);
     });
+    const sockets = new Set<Socket>();
+    server.on('connection', socket => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+    });
+
+    server.keepAliveTimeout = 1000;
+    server.headersTimeout = 2000;
 
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -57,19 +68,35 @@ async function startTestServer(html: string): Promise<{ server: http.Server; bas
         reject(new Error('Unable to resolve test server port.'));
         return;
       }
-      resolve({ server, baseUrl: `http://127.0.0.1:${address.port}/` });
+      resolve({ server, baseUrl: `http://127.0.0.1:${address.port}/`, sockets });
     });
   });
 }
 
-async function stopTestServer(server: http.Server | null) {
+async function stopTestServer(server: http.Server | null, sockets?: Set<Socket>) {
   if (!server) return;
-  await new Promise(resolve => server.close(resolve));
+  sockets?.forEach(socket => socket.destroy());
+  if (typeof (server as any).closeIdleConnections === 'function') {
+    (server as any).closeIdleConnections();
+  }
+  if (typeof (server as any).closeAllConnections === 'function') {
+    (server as any).closeAllConnections();
+  }
+  await new Promise(resolve => {
+    const timeout = setTimeout(resolve, 2000);
+    server.close(() => {
+      clearTimeout(timeout);
+      resolve(undefined);
+    });
+  });
 }
 
 function extractStructuredResult(result: { response: string; rawResult?: any }): any | null {
   if (result.rawResult?._meta?.structuredResponse) {
     return result.rawResult._meta.structuredResponse;
+  }
+  if (result.rawResult?._meta?.result) {
+    return result.rawResult._meta.result;
   }
   try {
     return JSON.parse(result.response);
@@ -96,6 +123,18 @@ describe('Browser Update Script Tool (p1_browser update_script) E2E', () => {
       return null;
     }
     return result;
+  };
+
+  const waitForPageReady = async (sessionId: string, windowId: string, tabId?: number) => {
+    await executeBrowserTool(sessionId, {
+      action: 'execute_javascript',
+      windowId,
+      tabId,
+      code: `new Promise(resolve => {
+  if (document.readyState === 'complete') return resolve(true);
+  window.addEventListener('load', () => resolve(true), { once: true });
+})`,
+    });
   };
 
   beforeAll(async () => {
@@ -166,14 +205,18 @@ describe('Browser Update Script Tool (p1_browser update_script) E2E', () => {
 })();`;
 
       let testServer: http.Server | null = null;
+      let testServerSockets: Set<Socket> | undefined;
       try {
+        console.log('   Starting test server...');
         const serverResult = await startTestServer(
           '<!doctype html><html><body>cloud clouds cloud</body></html>'
         );
         testServer = serverResult.server;
+        testServerSockets = serverResult.sockets;
         const baseUrl = serverResult.baseUrl;
         const testPage = `${baseUrl}clouds`;
 
+        console.log('   Navigating to test page...');
         const navigateResult = await executeBrowserTool(sessionId, {
           action: 'navigate',
           url: testPage,
@@ -189,6 +232,20 @@ describe('Browser Update Script Tool (p1_browser update_script) E2E', () => {
           throw new Error('Navigate response missing windowId for update_script test.');
         }
 
+        console.log('   Resolving test tab...');
+        const listTabsResult = await executeBrowserTool(sessionId, {
+          action: 'list_tabs',
+          windowId,
+        });
+        const tabs = Array.isArray(listTabsResult?.rawResult?._meta?.tabs)
+          ? listTabsResult?.rawResult?._meta?.tabs
+          : [];
+        const targetTab =
+          tabs.find((tab: any) => tab?.url === testPage) ||
+          tabs.find((tab: any) => typeof tab?.url === 'string' && tab.url.startsWith(baseUrl));
+        const targetTabId = typeof targetTab?.tabId === 'number' ? targetTab.tabId : undefined;
+
+        console.log('   Adding script...');
         const addResult = await executeBrowserTool(sessionId, {
           action: 'add_script',
           name: scriptName,
@@ -209,6 +266,7 @@ describe('Browser Update Script Tool (p1_browser update_script) E2E', () => {
           throw new Error('add_script did not return a scriptId.');
         }
 
+        console.log('   Updating script...');
         const updateResult = await executeBrowserTool(sessionId, {
           action: 'update_script',
           scriptId,
@@ -220,9 +278,11 @@ describe('Browser Update Script Tool (p1_browser update_script) E2E', () => {
           return;
         }
 
+        console.log('   Reloading page...');
         const reloadResult = await executeBrowserTool(sessionId, {
           action: 'execute_javascript',
           windowId,
+          tabId: targetTabId,
           code: 'location.reload();',
         });
 
@@ -231,11 +291,14 @@ describe('Browser Update Script Tool (p1_browser update_script) E2E', () => {
           return;
         }
 
-        await sleep(2000);
+        await waitForPageReady(sessionId, windowId, targetTabId);
+        await sleep(500);
 
+        console.log('   Checking updated content...');
         const checkResult = await executeBrowserTool(sessionId, {
           action: 'execute_javascript',
           windowId,
+          tabId: targetTabId,
           code: 'document.body ? document.body.innerText : ""',
         });
 
@@ -262,7 +325,7 @@ describe('Browser Update Script Tool (p1_browser update_script) E2E', () => {
         expect(normalized).toContain('butts');
         expect(normalized).not.toContain('cloud');
       } finally {
-        await stopTestServer(testServer);
+        await stopTestServer(testServer, testServerSockets);
       }
     },
     TEST_TIMEOUT_MS

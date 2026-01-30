@@ -198,28 +198,7 @@ export function GeminiAutoSetupDialog({
           })
         );
 
-        // Fire-and-forget: Prime the Gemini model by sending a warmup request to root-agent.
-        // This caches tool definitions and tokens, making the first real user message faster.
-        // Use hidden: true so the session doesn't appear in chat history.
-        const electronAPI = (window as any).electronAPI;
-        if (electronAPI?.agentSessions?.executeOneShot) {
-          const warmupStreamId = crypto.randomUUID();
-          console.log('[GeminiSetup] Priming Gemini model with warmup request...');
-          electronAPI.agentSessions
-            .executeOneShot({
-              agentId: 'root-agent',
-              query: 'hi',
-              streamId: warmupStreamId,
-              suppressUserMessageLog: true,
-              hidden: true,
-            })
-            .then(() => {
-              console.log('[GeminiSetup] Warmup request completed');
-            })
-            .catch((err: Error) => {
-              console.warn('[GeminiSetup] Warmup request failed (non-fatal):', err);
-            });
-        }
+        // No hidden-session priming here; avoid accidental quota spikes.
       }
 
       onTerminalFinished?.();
