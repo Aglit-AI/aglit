@@ -557,6 +557,9 @@ function resetRunStateForScript(scriptId) {
 
 async function listUserScripts() {
   const scripts = await ensureScriptsLoaded();
+  if (supportsUserScripts() && state.userScriptsEnabled === false) {
+    await syncUserScriptRegistrations(state.userScripts);
+  }
   const serialized = scripts.map(serializeScriptForList).filter(Boolean);
   return {
     ok: true,
@@ -826,6 +829,147 @@ async function addUserScript(message) {
     ok: true,
     scriptId: script.id,
     userScriptCount: updated.length,
+    activeTabMatches,
+  };
+}
+
+async function updateUserScript(message) {
+  const scriptId = typeof message?.scriptId === 'string' ? message.scriptId.trim() : '';
+  if (!scriptId) {
+    return { ok: false, error: 'scriptId is required' };
+  }
+
+  const scripts = await ensureScriptsLoaded();
+  const index = scripts.findIndex(script => script?.id === scriptId);
+  if (index < 0) {
+    return { ok: false, error: 'Script not found' };
+  }
+
+  const current = scripts[index];
+  const hasName = Object.prototype.hasOwnProperty.call(message, 'name');
+  const hasCode = Object.prototype.hasOwnProperty.call(message, 'code');
+  const hasMatches = Object.prototype.hasOwnProperty.call(message, 'matches');
+  const hasExclude = Object.prototype.hasOwnProperty.call(message, 'excludeMatches');
+  const hasRunAt = Object.prototype.hasOwnProperty.call(message, 'runAt');
+  const hasEnabled = Object.prototype.hasOwnProperty.call(message, 'enabled');
+  const hasObserve = Object.prototype.hasOwnProperty.call(message, 'observeDom');
+
+  if (!(hasName || hasCode || hasMatches || hasExclude || hasRunAt || hasEnabled || hasObserve)) {
+    return { ok: false, error: 'No updates provided' };
+  }
+
+  let nextName = current.name;
+  if (hasName) {
+    if (typeof message.name !== 'string') {
+      return { ok: false, error: 'name must be a string' };
+    }
+    const trimmed = message.name.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'name cannot be empty' };
+    }
+    nextName = trimmed;
+  }
+
+  let nextCode = current.code;
+  if (hasCode) {
+    if (typeof message.code !== 'string') {
+      return { ok: false, error: 'code must be a string' };
+    }
+    if (!message.code.trim()) {
+      return { ok: false, error: 'code cannot be empty' };
+    }
+    nextCode = message.code;
+  }
+
+  let nextMatches = Array.isArray(current.matches) ? current.matches : [];
+  if (hasMatches) {
+    if (!Array.isArray(message.matches)) {
+      return { ok: false, error: 'matches must be an array of strings' };
+    }
+    nextMatches = normalizePatternList(message.matches);
+    if (nextMatches.length === 0) {
+      return { ok: false, error: 'matches must include at least one pattern' };
+    }
+  }
+
+  let nextExclude = Array.isArray(current.excludeMatches) ? current.excludeMatches : [];
+  if (hasExclude) {
+    if (!Array.isArray(message.excludeMatches)) {
+      return { ok: false, error: 'excludeMatches must be an array of strings' };
+    }
+    nextExclude = normalizePatternList(message.excludeMatches);
+  }
+
+  let nextRunAt = current.runAt === 'document_start' ? 'document_start' : 'document_idle';
+  if (hasRunAt) {
+    nextRunAt = message.runAt === 'document_start' ? 'document_start' : 'document_idle';
+  }
+
+  let nextEnabled = current.enabled !== false;
+  if (hasEnabled) {
+    if (typeof message.enabled !== 'boolean') {
+      return { ok: false, error: 'enabled must be a boolean' };
+    }
+    nextEnabled = message.enabled;
+  }
+
+  let nextObserve = current.observeDom !== false;
+  if (hasObserve) {
+    if (typeof message.observeDom !== 'boolean') {
+      return { ok: false, error: 'observeDom must be a boolean' };
+    }
+    nextObserve = message.observeDom;
+  }
+
+  const updated = {
+    ...current,
+    name: nextName,
+    code: nextCode,
+    matches: nextMatches,
+    excludeMatches: nextExclude,
+    runAt: nextRunAt,
+    enabled: nextEnabled,
+    observeDom: nextObserve,
+    updatedAt: Date.now(),
+  };
+
+  const nextScripts = [...scripts];
+  nextScripts[index] = updated;
+  await updateScriptCache(nextScripts);
+  resetRunStateForScript(scriptId);
+
+  const activeTab = await getActiveTab().catch(() => null);
+  const activeUrl = activeTab?.url || activeTab?.pendingUrl || '';
+  const activeTabMatches = activeUrl ? scriptMatchesUrl(updated, activeUrl) : false;
+  if (activeTab?.id) {
+    await updateBadgeForTab(activeTab.id, activeUrl);
+  }
+
+  if (updated.enabled !== false) {
+    const tabs = await new Promise(resolve => {
+      chrome.tabs.query({}, result => resolve(result || []));
+    });
+
+    for (const tab of tabs) {
+      if (!tab?.id) {
+        continue;
+      }
+      const url = tab.url || tab.pendingUrl || '';
+      if (!url || isRestrictedUrl(url)) {
+        continue;
+      }
+      if (!scriptMatchesUrl(updated, url)) {
+        continue;
+      }
+      await runScriptsForTab(tab.id, url, 'document_start', { forceManual: true });
+      await runScriptsForTab(tab.id, url, 'document_idle', { forceManual: true });
+    }
+  }
+
+  return {
+    ok: true,
+    scriptId: updated.id,
+    userScriptCount: nextScripts.length,
     activeTabMatches,
   };
 }
@@ -1332,6 +1476,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return listUserScripts();
       case 'toggleScript':
         return toggleUserScript(message);
+      case 'updateScript':
+        return updateUserScript(message);
       case 'deleteScript':
         return deleteUserScript(message);
       case 'status':
@@ -1690,6 +1836,8 @@ async function handleNativeMessage(message) {
 
     case 'addScript':
       return addUserScript(message);
+    case 'updateScript':
+      return updateUserScript(message);
 
     case 'dispatchMouseClick': {
       const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();

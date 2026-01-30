@@ -440,6 +440,22 @@ function handleMessage(message) {
       });
       break;
 
+    case 'updateScript':
+      sendMessage({
+        type: 'updateScript',
+        scriptId: message.scriptId,
+        name: message.name,
+        code: message.code,
+        matches: message.matches,
+        excludeMatches: message.excludeMatches,
+        runAt: message.runAt,
+        enabled: message.enabled,
+        observeDom: message.observeDom,
+        requestId: message.requestId,
+        auth: createMessageAuth('updateScript'),
+      });
+      break;
+
     case 'captureScreenshot':
       sendMessage({
         type: 'captureScreenshot',

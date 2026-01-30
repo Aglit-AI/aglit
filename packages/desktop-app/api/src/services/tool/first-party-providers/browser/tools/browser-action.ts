@@ -6,6 +6,7 @@ import { BaseTool } from '../../base-tool';
 import { BrowserCheckDownloadProgressTool } from './browser-check-download-progress-tool';
 import { BrowserDownloadTool } from './browser-download-tool';
 import { AddScriptTool } from './add-script';
+import { UpdateScriptTool } from './update-script';
 import { CloseTabTool } from './close-tab';
 import { ExecuteJavaScriptTool } from './execute-javascript';
 import { ListTabsTool } from './list-tabs';
@@ -17,6 +18,7 @@ import { ViewBrowserLogsTool } from './view-logs';
 type BrowserActionOperation =
   | 'execute_javascript'
   | 'add_script'
+  | 'update_script'
   | 'list_tabs'
   | 'open_tab'
   | 'close_tab'
@@ -34,6 +36,7 @@ function assertNever(x: never): never {
 export class BrowserActionTool extends BaseTool {
   private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
   private readonly addScriptTool: AddScriptTool;
+  private readonly updateScriptTool: UpdateScriptTool;
   private readonly listTabsTool: ListTabsTool;
   private readonly openTabTool: OpenTabTool;
   private readonly closeTabTool: CloseTabTool;
@@ -47,6 +50,7 @@ export class BrowserActionTool extends BaseTool {
     super();
     this.executeJavaScriptTool = container.resolve(ExecuteJavaScriptTool);
     this.addScriptTool = container.resolve(AddScriptTool);
+    this.updateScriptTool = container.resolve(UpdateScriptTool);
     this.listTabsTool = container.resolve(ListTabsTool);
     this.openTabTool = container.resolve(OpenTabTool);
     this.closeTabTool = container.resolve(CloseTabTool);
@@ -94,6 +98,8 @@ export class BrowserActionTool extends BaseTool {
         return await this.runTool(this.executeJavaScriptTool, args, context);
       case 'add_script':
         return await this.runTool(this.addScriptTool, args, context);
+      case 'update_script':
+        return await this.runTool(this.updateScriptTool, args, context);
       case 'list_tabs':
         return await this.runTool(this.listTabsTool, args, context);
       case 'open_tab':

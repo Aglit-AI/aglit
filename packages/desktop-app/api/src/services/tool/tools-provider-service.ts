@@ -311,7 +311,7 @@ export class ToolsProviderService {
         if (pendingMessages.length > 0) {
           const pendingMessageText = pendingMessages.join('\n\n');
           const pendingMessageNotice = [
-            '[INSTRUCTIONS] User follow-up received while the tool was running. Your FIRST action must be p1_avatar with action: "speak" to briefly acknowledge their message before continuing.',
+            '[INSTRUCTIONS] User follow-up received while the tool was running. Acknowledge within 1 second before any other tools or extended reasoning. Keep it to one short sentence, then continue.',
             '',
             '[USER MESSAGE] ' + pendingMessageText,
           ].join('\n');

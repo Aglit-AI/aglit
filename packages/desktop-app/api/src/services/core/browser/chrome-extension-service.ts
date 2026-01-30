@@ -40,6 +40,14 @@ interface ExtensionAddScriptResult {
   error?: string;
 }
 
+interface ExtensionUpdateScriptResult {
+  success: boolean;
+  scriptId?: string;
+  userScriptCount?: number;
+  activeTabMatches?: boolean;
+  error?: string;
+}
+
 interface ExtensionNavigateResult {
   success: boolean;
   tabId?: number;
@@ -312,6 +320,58 @@ export class ChromeExtensionService {
       return {
         success: false,
         error: response.error || 'Failed to add user script',
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  async updateUserScript(options: {
+    scriptId: string;
+    name?: string;
+    code?: string;
+    matches?: string[];
+    excludeMatches?: string[];
+    runAt?: 'document_start' | 'document_idle';
+    enabled?: boolean;
+    observeDom?: boolean;
+  }): Promise<ExtensionUpdateScriptResult> {
+    try {
+      const available = await this.isExtensionAvailable();
+      if (!available) {
+        return { success: false, error: 'Chrome extension not available' };
+      }
+
+      const response = await this.sendNativeMessage(
+        {
+          type: 'updateScript',
+          scriptId: options.scriptId,
+          name: options.name,
+          code: options.code,
+          matches: options.matches,
+          excludeMatches: options.excludeMatches,
+          runAt: options.runAt,
+          enabled: options.enabled,
+          observeDom: options.observeDom,
+        },
+        10000
+      );
+
+      if (response.ok) {
+        return {
+          success: true,
+          scriptId: response.scriptId ?? options.scriptId,
+          userScriptCount: response.userScriptCount,
+          activeTabMatches: response.activeTabMatches,
+        };
+      }
+
+      return {
+        success: false,
+        error: response.error || 'Failed to update user script',
       };
     } catch (error) {
       return {

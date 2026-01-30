@@ -571,7 +571,7 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     '',
     'CRITICAL: Immediately acknowledge with p1_avatar speak within 1 second of receiving a user message. This must be the FIRST tool call, before any reasoning or other actions.',
     'CRITICAL: Issue exactly one p1_avatar speak per user message. Do not repeat or send multiple acknowledgements.',
-    'If unclear, use p1_system view_speech or wait_for_message with action choices.',
+    'If unclear, use p1_system view_speech or request_clarification. Use wait_for_message only when all todos are complete.',
     '',
     `PERSONALITY: ${personality.toUpperCase()} — ${personalityGuidance[personality] || personalityGuidance.casual}`,
     '',

@@ -26,6 +26,7 @@ p1_browser:
             list,
             execute_javascript,
             add_script,
+            update_script,
             list_tabs,
             open_tab,
             close_tab,
@@ -35,7 +36,7 @@ p1_browser:
             download_file,
             check_download_progress
           ]
-        description: "Action to run. Hint: use execute_javascript for one-time changes, use add_script for persistent on-visit changes when the user says always/whenever."
+        description: "Action to run. Hint: use execute_javascript for one-time changes, use add_script for persistent on-visit changes when the user says always/whenever/anytime."
       # Navigate params
       url:
         type: string
@@ -72,7 +73,7 @@ p1_browser:
       # JavaScript execution params
       code:
         type: string
-        description: "JavaScript code to execute in the browser page. Used by execute_javascript and add_script."
+        description: "JavaScript code to execute in the browser page. Used by execute_javascript, add_script, and update_script."
       context:
         type: object
         description: "Variables available to code."
@@ -82,6 +83,9 @@ p1_browser:
         minimum: 1000
         maximum: 60000
       # User script params
+      scriptId:
+        type: string
+        description: "User script ID to update."
       name:
         type: string
         description: "User script name."
