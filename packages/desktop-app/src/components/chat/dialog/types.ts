@@ -114,6 +114,17 @@ export type ChatDialogProps = {
    */
   onModeChange?: (mode: ChatUIMode) => void;
   /**
+   * Override the microphone button behavior in the input panel.
+   * - "voice": mic toggles full voice mode
+   * - "dictation": mic toggles dictation in text mode
+   */
+  voiceInputModeOverride?: 'voice' | 'dictation';
+  /**
+   * When false, hide the "capture app" option in the attachment menu.
+   * Useful for remote/mobile embeds where desktop app capture is unavailable.
+   */
+  allowAppCapture?: boolean;
+  /**
    * Wake words for voice activation.
    * Passed from overlay init to ensure wake words are available immediately.
    */

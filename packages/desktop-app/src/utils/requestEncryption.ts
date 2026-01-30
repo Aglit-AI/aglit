@@ -189,6 +189,7 @@ async function getDeviceEntry(): Promise<StoredEncryptionEntry | null> {
  */
 interface InjectedEncryptionKeys {
   aesKeyBase64: string;
+  publicKeyBase64?: string;
 }
 
 function getInjectedEncryptionKeys(): InjectedEncryptionKeys | null {
@@ -414,6 +415,14 @@ export async function getEncryptionKeyInfo(): Promise<{
   createdAt: string;
   hasServerKey: boolean;
 } | null> {
+  const injected = getInjectedEncryptionKeys();
+  if (injected?.publicKeyBase64) {
+    return {
+      publicKeyBase64: injected.publicKeyBase64,
+      createdAt: new Date().toISOString(),
+      hasServerKey: true,
+    };
+  }
   const entry = await getDeviceEntry();
   if (!entry) {
     return null;

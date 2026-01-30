@@ -448,9 +448,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     wakeWords: wakeWordsProp,
     onModeChange,
     initialActiveStreamId = null,
+    voiceInputModeOverride,
+    allowAppCapture,
   } = props;
   const isPublicLayout = layout === 'public';
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
+  const resolvedVoiceInputMode = voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation');
+  const resolvedAllowAppCapture = allowAppCapture ?? true;
 
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
@@ -4408,7 +4412,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
           layout={inlineMode ? 'inline' : 'default'}
-          voiceInputMode={windowed ? 'voice' : 'dictation'}
+          voiceInputMode={resolvedVoiceInputMode}
+          allowAppCapture={resolvedAllowAppCapture}
           isLoadingOverride={loading || hydratingSession}
           suggestions={{
             suggestedFollowUps:

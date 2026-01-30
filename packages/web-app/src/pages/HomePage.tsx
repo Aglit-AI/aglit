@@ -32,7 +32,11 @@ import {
 import { useStartupSplash } from '../hooks/useStartupSplash';
 import { useTypedTranslation } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
-import { findReleaseAsset, getDesktopReleaseTarget } from '../utils/desktopRelease';
+import {
+  type DesktopPlatform,
+  findReleaseAsset,
+  getDesktopReleaseTargetFor,
+} from '../utils/desktopRelease';
 import { fetchRemoteSessionJson } from '../utils/remoteSessionApi';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../utils/rootAgentContext';
 import { AppPortalHomePage } from './AppPortalHomePage';
@@ -396,8 +400,8 @@ function MarketingHomePage() {
     [openBuilderChat, toolTypeContextMap, setShowToolBuilderModal]
   );
 
-  const handleDownload = useCallback(async () => {
-    const { releaseApiUrl, releasePageUrl, assetExtensions } = getDesktopReleaseTarget();
+  const handleDownloadFor = useCallback(async (platform: DesktopPlatform) => {
+    const { releaseApiUrl, releasePageUrl, assetExtensions } = getDesktopReleaseTargetFor(platform);
     try {
       const response = await fetch(releaseApiUrl);
       const release = await response.json();
@@ -863,7 +867,7 @@ function MarketingHomePage() {
                     <div className="flex w-full flex-wrap items-center justify-center gap-2">
                       <button
                         type="button"
-                        onClick={handleDownload}
+                        onClick={() => handleDownloadFor('mac')}
                         className="home-page__cta group relative inline-flex items-center justify-center gap-2 rounded-lg border-2 border-cyan-400/60 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.5),0_0_20px_rgba(59,130,246,0.3)] transition-all duration-700 hover:-translate-y-1 hover:border-cyan-300 hover:shadow-[0_0_80px_rgba(59,130,246,0.8),0_0_40px_rgba(56,189,248,0.6)] hover:scale-105 shine-button overflow-hidden sm:px-8 sm:py-4 sm:text-base"
                       >
                         <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-blue-400 to-sky-400 opacity-0 group-hover:opacity-100 transition-opacity duration-700 animate-gradient bg-[length:200%_auto]"></div>
@@ -881,10 +885,10 @@ function MarketingHomePage() {
                       </button>
                       <button
                         type="button"
-                        disabled
-                        className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-6 py-3 text-sm font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:px-8 sm:py-4 sm:text-base"
+                        onClick={() => handleDownloadFor('win')}
+                        className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-cyan-400/40 bg-cyan-500/10 px-6 py-3 text-sm font-semibold text-cyan-100 transition-all duration-300 hover:border-cyan-300/70 hover:bg-cyan-500/20 sm:px-8 sm:py-4 sm:text-base"
                       >
-                        <span>{t('webApp.windowsSoon')}</span>
+                        <span>Download for Windows</span>
                       </button>
                       <button
                         type="button"

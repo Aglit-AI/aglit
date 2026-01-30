@@ -2064,7 +2064,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
                   {/* Dot indicators and swipe hint - only show when more than 3 phrases (more than 1 page) */}
                   {swipeablePageCount > 1 ? (
-                    <div className="flex flex-col items-center gap-0.5">
+                    <div className="flex flex-col items-center gap-0.5 mt-2">
                       <div
                         className="flex items-center gap-1.5"
                         role="tablist"

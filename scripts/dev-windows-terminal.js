@@ -47,14 +47,22 @@ const devPorts = [
   7182, 7183, 7184, 7185, 7186,
 ];
 
-const listPortPids = port => {
+const listPortListeners = port => {
   try {
     const psScript = [
       `$port = ${port};`,
       '$conns = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue;',
-      '$pids = @();',
-      'foreach ($conn in $conns) { $pids += $conn.OwningProcess }',
-      '$pids | Sort-Object -Unique | ConvertTo-Json -Compress',
+      '$items = @();',
+      'foreach ($conn in $conns) {',
+      '  $pid = $conn.OwningProcess;',
+      '  $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pid" -ErrorAction SilentlyContinue;',
+      '  $items += [pscustomobject]@{',
+      '    pid = $pid;',
+      '    command = $proc.Name;',
+      '    commandLine = $proc.CommandLine;',
+      '  };',
+      '}',
+      '$items | ConvertTo-Json -Compress',
     ].join(' ');
     const result = spawnSync('powershell', ['-NoProfile', '-Command', psScript], {
       encoding: 'utf8',
@@ -72,23 +80,55 @@ const listPortPids = port => {
     const parsed = JSON.parse(payload);
     const values = Array.isArray(parsed) ? parsed : [parsed];
     return values
-      .map(value => Number.parseInt(value, 10))
-      .filter(pid => Number.isFinite(pid) && pid > 0);
+      .map(value => ({
+        pid: Number.parseInt(value.pid, 10),
+        command: value.command || '',
+        commandLine: value.commandLine || '',
+      }))
+      .filter(entry => Number.isFinite(entry.pid) && entry.pid > 0);
   } catch {
     return [];
   }
 };
 
+const normalizeCommandLine = value => (value || '').replace(/\\/g, '/').toLowerCase();
+
+const isKnownDevProcess = (commandLine, command) => {
+  const normalized = normalizeCommandLine(commandLine);
+  if (normalized.includes(normalizeCommandLine(root))) {
+    return true;
+  }
+  return (
+    (normalized.includes('pnpm') && normalized.includes('aglit')) ||
+    normalized.includes('vite') ||
+    normalized.includes('wrangler') ||
+    normalized.includes('dev-watch') ||
+    normalized.includes('dev-web') ||
+    normalized.includes('public-api') ||
+    normalized.includes('dev:update-server') ||
+    (command || '').toLowerCase() === 'node.exe' ||
+    (command || '').toLowerCase() === 'electron.exe'
+  );
+};
+
 const cleanupDevPorts = () => {
   let killedAny = false;
+  const forceKillAll = process.env.AGLIT_DEV_FORCE_KILL_PORTS === '1';
   for (const port of devPorts) {
-    const pids = listPortPids(port);
-    if (pids.length === 0) {
+    const listeners = listPortListeners(port);
+    if (listeners.length === 0) {
       continue;
     }
-    for (const pid of pids) {
+    for (const listener of listeners) {
+      if (!forceKillAll && !isKnownDevProcess(listener.commandLine, listener.command)) {
+        continue;
+      }
       try {
-        spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', shell: true, windowsHide: true });
+        spawnSync('taskkill', ['/F', '/T', '/PID', String(listener.pid)], {
+          stdio: 'ignore',
+          shell: true,
+          windowsHide: true,
+        });
         killedAny = true;
       } catch {
         // ignore

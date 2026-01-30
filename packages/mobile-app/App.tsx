@@ -97,7 +97,6 @@ import {
   generateECDHKeyPair,
   generateEd25519KeyPair,
   generateNonce,
-  generateRSAKeyPair,
   isEncryptedEnvelope,
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
@@ -396,6 +395,25 @@ const isEncryptionKeyMismatchError = (error: unknown): boolean => {
   );
 };
 
+const inferSigningAlgorithm = (
+  publicKeyBase64?: string | null
+): 'Ed25519' | 'RSA-SHA256' | undefined => {
+  if (!publicKeyBase64) {
+    return undefined;
+  }
+  const trimmed = publicKeyBase64.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed.startsWith('MCowBQYDK2Vw')) {
+    return 'Ed25519';
+  }
+  if (trimmed.startsWith('MIIBIjANBgkq')) {
+    return 'RSA-SHA256';
+  }
+  return undefined;
+};
+
 const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
@@ -605,6 +623,26 @@ async function requestCameraPermission(): Promise<boolean> {
   }
 }
 
+async function requestMicrophonePermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') {
+    return true;
+  }
+
+  try {
+    const alreadyGranted = await PermissionsAndroid.check(
+      PermissionsAndroid.PERMISSIONS.RECORD_AUDIO
+    );
+    if (alreadyGranted) {
+      return true;
+    }
+
+    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+    return result === PermissionsAndroid.RESULTS.GRANTED;
+  } catch (error) {
+    console.warn('[permissions] Failed to request microphone permission', error);
+    return false;
+  }
+}
 async function registerDeviceWithBackend(
   registration: PushRegistration,
   accessToken: string,
@@ -670,7 +708,7 @@ type DeepLinkTarget =
     }
   | null;
 
-const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://', 'aglit://'];
+const AGLIT_DEEP_LINK_PREFIXES = ['aglit-ai://'];
 const PRIMARY_DEEP_LINK_SCHEME = 'aglit-ai';
 const DEFAULT_VOICE_CHAT_MODE: ChatModeParam = 'voice';
 const DEFAULT_TEXT_CHAT_MODE: ChatModeParam = 'chat';
@@ -696,7 +734,7 @@ const buildQuickLaunchUrl = (agentId: string, mode: ChatModeParam) => {
 
 function parseDeepLink(url: string): DeepLinkTarget {
   try {
-    // Handle aglit-ai:// or aglit:// scheme
+    // Handle aglit-ai:// scheme
     if (!AGLIT_DEEP_LINK_PREFIXES.some(prefix => url.startsWith(prefix))) {
       return null;
     }
@@ -1405,6 +1443,7 @@ export default function App(): React.JSX.Element {
   const [remoteSessionCookieResetKey, setRemoteSessionCookieResetKey] = useState(0);
   const chatWebViewRef = useRef<any>(null);
   const webViewAuthVersionRef = useRef(0);
+  const webViewUserEmailRef = useRef<string | null>(null);
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Signing and encryption keys for request authentication (native crypto)
   // Device-based keys - one keypair per device
@@ -1555,15 +1594,20 @@ export default function App(): React.JSX.Element {
         setIsBiometricUnlocked(true);
         return true;
       }
-      const enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
-      const hasDeviceCredential = enrolledLevel >= LocalAuthentication.SecurityLevel.SECRET;
-      const hasBiometrics = enrolledLevel >= LocalAuthentication.SecurityLevel.BIOMETRIC_WEAK;
-
-      if (!hasDeviceCredential) {
-        setBiometricError('Set a device PIN to unlock.');
-        setIsBiometricUnlocked(false);
-        return false;
+      let enrolledLevel: number | null = null;
+      try {
+        enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
+      } catch {
+        enrolledLevel = null;
       }
+      const hasDeviceCredential =
+        enrolledLevel !== null && enrolledLevel >= LocalAuthentication.SecurityLevel.SECRET;
+      const hasBiometrics =
+        enrolledLevel !== null && enrolledLevel >= LocalAuthentication.SecurityLevel.BIOMETRIC_WEAK;
+      console.info('[biometric] enrolledLevel', enrolledLevel, {
+        hasDeviceCredential,
+        hasBiometrics,
+      });
 
       const result = await LocalAuthentication.authenticateAsync({
         promptMessage: hasBiometrics ? BIOMETRIC_PROMPT_TITLE : 'Enter device PIN',
@@ -1573,6 +1617,7 @@ export default function App(): React.JSX.Element {
         biometricsSecurityLevel: 'weak',
         requireConfirmation: false,
       });
+      console.info('[biometric] result', result);
 
       if (result.success) {
         lastBiometricUnlockRef.current = Date.now();
@@ -1582,7 +1627,11 @@ export default function App(): React.JSX.Element {
       }
 
       setIsBiometricUnlocked(false);
-      setBiometricError(result.error ?? 'Unlock required');
+      if (result.error === 'not_enrolled') {
+        setBiometricError('Set a device PIN to unlock.');
+      } else {
+        setBiometricError(result.error ?? 'Unlock required');
+      }
       return false;
     } catch (error) {
       console.warn('[biometric] Unlock failed', error);
@@ -3009,14 +3058,6 @@ export default function App(): React.JSX.Element {
         return {};
       }
 
-      if (Platform.OS === 'android' && signingKeys?.algorithm !== 'RSA-SHA256') {
-        console.warn('[buildAuthHeaders] Non-RSA signing keys on Android; clearing and reauth');
-        signingKeysRef.current = null;
-        signingKeys = null;
-        forceNewChallengeRef.current = true;
-        void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-      }
-
       const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
       const headers: Record<string, string> = {
         Authorization: bearerToken,
@@ -3068,46 +3109,35 @@ export default function App(): React.JSX.Element {
    * Get signing headers for a mutating request.
    * Returns headers with nonce and signature if signing keys are available.
    */
-  const getSigningHeaders = useCallback(
-    (body: unknown): Record<string, string> => {
-      let signingKeys = signingKeysRef.current;
-      if (!signingKeys?.privateKeyBase64) {
-        console.log('[getSigningHeaders] No signing keys available');
-        return {};
-      }
-      if (Platform.OS === 'android' && signingKeys.algorithm !== 'RSA-SHA256') {
-        console.warn('[getSigningHeaders] Non-RSA signing keys on Android; clearing and reauth');
-        signingKeysRef.current = null;
-        signingKeys = null;
-        forceNewChallengeRef.current = true;
-        void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-        return {};
-      }
+  const getSigningHeaders = useCallback((body: unknown): Record<string, string> => {
+    const signingKeys = signingKeysRef.current;
+    if (!signingKeys?.privateKeyBase64) {
+      console.log('[getSigningHeaders] No signing keys available');
+      return {};
+    }
 
-      try {
-        const nonce = generateNonce();
-        const signature = signRequestWithKey(
-          signingKeys.privateKeyBase64,
-          body,
-          nonce,
-          signingKeys.algorithm ?? 'Ed25519'
-        );
-        console.log('[getSigningHeaders] Generated signature for request');
-        return {
-          'x-aglit-request-nonce': nonce,
-          'x-aglit-request-signature': signature,
-        };
-      } catch (error) {
-        console.warn(
-          '[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
-          error
-        );
-        resetRemoteAccessCredentials('signing_failed');
-        return {};
-      }
-    },
-    [resetRemoteAccessCredentials]
-  );
+    try {
+      const nonce = generateNonce();
+      const signature = signRequestWithKey(
+        signingKeys.privateKeyBase64,
+        body,
+        nonce,
+        signingKeys.algorithm ?? 'Ed25519'
+      );
+      console.log('[getSigningHeaders] Generated signature for request');
+      return {
+        'x-aglit-request-nonce': nonce,
+        'x-aglit-request-signature': signature,
+      };
+    } catch (error) {
+      console.warn(
+        '[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
+        error
+      );
+      resetRemoteAccessCredentials('signing_failed');
+      return {};
+    }
+  }, [resetRemoteAccessCredentials]);
 
   /**
    * Encrypt a request body for secure transmission.
@@ -3314,6 +3344,7 @@ export default function App(): React.JSX.Element {
   // Get remote session ID and token for WebView (separate from signing keys)
   const remoteSessionIdToRestore = remoteSessionIdRef.current;
   const remoteSessionTokenToRestore = remoteSessionTokenRef.current;
+  const clientInstanceIdToRestore = clientInstanceIdRef.current;
 
   // Get encryption key material for WebView
   // The WebView needs this to encrypt/decrypt API payloads
@@ -3392,7 +3423,7 @@ export default function App(): React.JSX.Element {
       // swallow
     }
 
-    // Mobile signing bridge: allow WebView to request signatures from native RSA keys.
+    // Mobile signing bridge: allow WebView to request signatures from native keys.
     try {
         if (!window.__AGLIT_MOBILE_SIGN_REQUEST__) {
           const pending = {};
@@ -3472,6 +3503,11 @@ export default function App(): React.JSX.Element {
       var userEmail = ${JSON.stringify(userEmailToInject)};
       if (userEmail && userEmail.length > 0) {
         window.__AGLIT_REMOTE_USER_EMAIL__ = userEmail;
+        try {
+          window.localStorage.setItem('aglit.remoteUser.email', userEmail);
+        } catch (error) {
+          // ignore storage failures
+        }
         console.log('[aglit-mobile] Injected remote user email for auth headers');
       }
     } catch (error) {
@@ -3485,18 +3521,21 @@ export default function App(): React.JSX.Element {
       var isAndroid = ${JSON.stringify(Platform.OS === 'android')};
       var signingKeys = ${JSON.stringify(signingKeysToRestore)};
       if (signingKeys && signingKeys.privateKeyBase64 && signingKeys.publicKeyBase64) {
+        const signingAlgorithm =
+          signingKeys.algorithm ?? inferSigningAlgorithm(signingKeys.publicKeyBase64);
         if (!isAndroid) {
-          window.__AGLIT_RESTORED_SIGNING_KEYS__ = signingKeys;
+          window.__AGLIT_RESTORED_SIGNING_KEYS__ = {
+            ...signingKeys,
+            algorithm: signingAlgorithm,
+          };
           console.log('[aglit-mobile] Injected signing keys');
-        } else if (signingKeys.algorithm === 'RSA-SHA256') {
-          // On Android, only pass public key to avoid WebView import issues.
+        } else {
+          // On Android, only pass the public key/algorithm to avoid WebView import issues.
           window.__AGLIT_RESTORED_SIGNING_KEYS__ = {
             publicKeyBase64: signingKeys.publicKeyBase64,
-            algorithm: signingKeys.algorithm,
+            algorithm: signingAlgorithm,
           };
           console.log('[aglit-mobile] Injected signing public key (Android)');
-        } else {
-          console.warn('[aglit-mobile] Skipping non-RSA signing keys for Android');
         }
       }
     } catch (error) {
@@ -3545,6 +3584,22 @@ export default function App(): React.JSX.Element {
       console.warn('aglit-mobile-bridge-remote-session-cookie-error', error);
     }
 
+    // Inject remote client instance ID (device fingerprinting)
+    try {
+      var remoteClientId = ${JSON.stringify(clientInstanceIdToRestore)};
+      if (remoteClientId) {
+        window.__AGLIT_REMOTE_CLIENT_ID__ = remoteClientId;
+        try {
+          window.localStorage.setItem('aglit.remoteSession.clientId', remoteClientId);
+        } catch (error) {
+          // ignore storage failures
+        }
+        console.log('[aglit-mobile] Injected remote client ID');
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-client-id-error', error);
+    }
+
     // Inject encryption keys for end-to-end encrypted API payloads
     // The WebView uses these to encrypt requests and decrypt responses
     try {
@@ -3553,7 +3608,10 @@ export default function App(): React.JSX.Element {
       // Only require aesKeyBase64 - the WebView's requestEncryption.ts only uses that
       if (aesKeyBase64) {
         window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
-          aesKeyBase64: aesKeyBase64
+          aesKeyBase64: aesKeyBase64,
+          publicKeyBase64: encryptionKeys && encryptionKeys.publicKeyBase64
+            ? encryptionKeys.publicKeyBase64
+            : undefined
         };
         console.log('[aglit-mobile] Injected encryption AES key for WebView');
       } else if (encryptionKeys) {
@@ -3577,6 +3635,19 @@ export default function App(): React.JSX.Element {
       }
     } catch (error) {
       console.warn('aglit-mobile-bridge-cookie-error', error);
+    }
+
+    // Signal that the mobile bridge is ready so the WebView app can safely validate sessions.
+    try {
+      if (!window.__AGLIT_MOBILE_BRIDGE_READY__) {
+        window.__AGLIT_MOBILE_BRIDGE_READY__ = true;
+        if (typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(new Event('aglitMobileBridgeReady'));
+        }
+        console.log('[aglit-mobile] Mobile bridge ready');
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-ready-error', error);
     }
 
     try {
@@ -3918,8 +3989,6 @@ true;
 
         if (!id || !signingKeys?.privateKeyBase64) {
           errorMessage = 'missing_signing_keys';
-        } else if (Platform.OS === 'android' && signingKeys.algorithm !== 'RSA-SHA256') {
-          errorMessage = 'android_requires_rsa';
         } else {
           try {
             if (dataToSign) {
@@ -3976,17 +4045,9 @@ true;
             ? 'RSA-SHA256'
             : parsed.algorithm === 'Ed25519'
               ? 'Ed25519'
-              : undefined;
+              : inferSigningAlgorithm(publicKeyBase64);
 
         if (privateKeyBase64 && publicKeyBase64) {
-          if (Platform.OS === 'android' && algorithm !== 'RSA-SHA256') {
-            console.warn(
-              '[2FA] Ignoring non-RSA signing keys from WebView (Android requires RSA-SHA256)'
-            );
-            signingKeysRef.current = null;
-            void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-            return;
-          }
           console.log('[2FA] Received signing keys from WebView');
           signingKeysRef.current = { privateKeyBase64, publicKeyBase64, algorithm };
           // Persist to secure storage for cross-reinstall persistence
@@ -4120,22 +4181,13 @@ true;
                         ? 'RSA-SHA256'
                         : signingParsed.algorithm === 'Ed25519'
                           ? 'Ed25519'
-                          : undefined;
-                    if (Platform.OS === 'android' && algorithm !== 'RSA-SHA256') {
-                      console.warn(
-                        '[2FA] Clearing incompatible signing keys (Android requires RSA-SHA256)'
-                      );
-                      signingKeysRef.current = null;
-                      forceNewChallengeRef.current = true;
-                      void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-                    } else {
-                      signingKeysRef.current = {
-                        privateKeyBase64: signingParsed.privateKeyBase64,
-                        publicKeyBase64: signingParsed.publicKeyBase64,
-                        algorithm,
-                      };
-                      console.log('[2FA] Also restored signing keys');
-                    }
+                          : inferSigningAlgorithm(signingParsed.publicKeyBase64);
+                    signingKeysRef.current = {
+                      privateKeyBase64: signingParsed.privateKeyBase64,
+                      publicKeyBase64: signingParsed.publicKeyBase64,
+                      algorithm,
+                    };
+                    console.log('[2FA] Also restored signing keys');
                   }
                 }
                 // Force WebView remount with restored keys
@@ -4608,6 +4660,21 @@ true;
     setWebViewReloadKey(prev => prev + 1);
   }, [activeChat, accessTokenVersion]);
 
+  useEffect(() => {
+    if (!activeChat) {
+      return;
+    }
+    const normalizedEmail = userEmail ? userEmail.trim().toLowerCase() : null;
+    if (!normalizedEmail) {
+      return;
+    }
+    if (webViewUserEmailRef.current === normalizedEmail) {
+      return;
+    }
+    webViewUserEmailRef.current = normalizedEmail;
+    setWebViewReloadKey(prev => prev + 1);
+  }, [activeChat, userEmail]);
+
   useEffect(
     () => () => {
       cancelPendingChatSchedule();
@@ -4651,6 +4718,7 @@ true;
         const storedRemoteSessionToken = await SecureStore.getItemAsync(
           REMOTE_SESSION_TOKEN_STORAGE_KEY
         );
+        const storedClientInstanceId = await SecureStore.getItemAsync(CLIENT_INSTANCE_STORAGE_KEY);
 
         if (storedEmail) {
           setUserEmail(storedEmail);
@@ -4669,6 +4737,13 @@ true;
           // This ensures the bridge script has the token when the WebView opens
           setWebViewReloadKey(prev => prev + 1);
         }
+        if (storedClientInstanceId && storedClientInstanceId.trim().length > 0) {
+          clientInstanceIdRef.current = storedClientInstanceId.trim();
+        } else if (!clientInstanceIdRef.current) {
+          const newClientId = generateNonce();
+          clientInstanceIdRef.current = newClientId;
+          void SecureStore.setItemAsync(CLIENT_INSTANCE_STORAGE_KEY, newClientId).catch(() => {});
+        }
         // Load signing keys for device authentication
         const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
         if (storedSigningKeys) {
@@ -4680,22 +4755,13 @@ true;
                   ? 'RSA-SHA256'
                   : parsed.algorithm === 'Ed25519'
                     ? 'Ed25519'
-                    : undefined;
-              if (Platform.OS === 'android' && algorithm !== 'RSA-SHA256') {
-                console.warn(
-                  '[auth] Clearing incompatible signing keys (Android requires RSA-SHA256)'
-                );
-                signingKeysRef.current = null;
-                forceNewChallengeRef.current = true;
-                void SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY).catch(() => {});
-              } else {
-                signingKeysRef.current = {
-                  privateKeyBase64: parsed.privateKeyBase64,
-                  publicKeyBase64: parsed.publicKeyBase64,
-                  algorithm,
-                };
-                console.log('[auth] Restored device signing keys from storage');
-              }
+                    : inferSigningAlgorithm(parsed.publicKeyBase64);
+              signingKeysRef.current = {
+                privateKeyBase64: parsed.privateKeyBase64,
+                publicKeyBase64: parsed.publicKeyBase64,
+                algorithm,
+              };
+              console.log('[auth] Restored device signing keys from storage');
             }
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored signing keys:', parseError);
@@ -6189,9 +6255,8 @@ true;
 
       // Generate native signing and ECDH keys
       console.log('[2FA] Generating native crypto keys...');
-      const signingKeys =
-        Platform.OS === 'android' ? generateRSAKeyPair() : generateEd25519KeyPair();
-      const signingKeyAlgorithm = Platform.OS === 'android' ? 'RSA-SHA256' : 'Ed25519';
+      const signingKeys = generateEd25519KeyPair();
+      const signingKeyAlgorithm = 'Ed25519';
       const encryptionKeys = generateECDHKeyPair();
       console.log('[2FA] Keys generated:', {
         signingPrivateKeyLength: signingKeys.privateKeyBase64.length,
@@ -7675,11 +7740,30 @@ true;
     </Modal>
   );
 
+  const [didRequestChatPermissions, setDidRequestChatPermissions] = useState(false);
+
   useEffect(() => {
     if (activeChat) {
       setChatReady(false);
     }
   }, [activeChat?.agentId, activeChat?.sessionId]);
+
+  useEffect(() => {
+    if (!activeChat || Platform.OS !== 'android' || didRequestChatPermissions) {
+      return;
+    }
+    setDidRequestChatPermissions(true);
+    Promise.all([requestMicrophonePermission(), requestCameraPermission()]).then(
+      ([micGranted, cameraGranted]) => {
+        if (!micGranted) {
+          console.warn('[permissions] Microphone permission denied for WebView');
+        }
+        if (!cameraGranted) {
+          console.warn('[permissions] Camera permission denied for WebView');
+        }
+      }
+    );
+  }, [activeChat, didRequestChatPermissions]);
 
   useEffect(() => {
     if (chatReady) {
@@ -9535,17 +9619,17 @@ const styles = StyleSheet.create({
   activeDot3: {},
   chatModalContainer: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: '#0b1224',
   },
   chatOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#020617',
+    backgroundColor: '#0b1224',
     paddingTop: ANDROID_STATUS_BAR_HEIGHT,
     zIndex: 9999,
   },
   chatSafeArea: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: '#0b1224',
     paddingTop: ANDROID_STATUS_BAR_HEIGHT,
   },
   chatHeader: {

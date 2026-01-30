@@ -55,6 +55,8 @@
     "capture:linux-screens": "bash scripts/linux-gui-screenshots.sh",
     "prepare": "husky || true",
     "deploy": "pnpm run build && node scripts/deploy-all.js",
+    "deploy:ios": "pnpm --filter @aglit-ai/mobile-app run deploy:ios",
+    "deploy:android": "pnpm --filter @aglit-ai/mobile-app run deploy:android",
     "deploy:local": "pnpm --filter @aglit-ai/desktop-app run deploy:local",
     "deploy:local:reuse": "pnpm --filter @aglit-ai/desktop-app run deploy:local:reuse",
     "rebuild": "npx electron-rebuild -f -w better-sqlite3 --force-abi",

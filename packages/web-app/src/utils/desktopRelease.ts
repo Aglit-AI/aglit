@@ -34,6 +34,27 @@ const readEnv = (key: string): string => {
   }
 };
 
+const normalizeRepoSlug = (value: string): string => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return trimmed;
+  }
+
+  try {
+    const url = new URL(trimmed);
+    if (url.hostname.endsWith('github.com')) {
+      const parts = url.pathname.split('/').filter(Boolean);
+      if (parts.length >= 2) {
+        return `${parts[0]}/${parts[1]}`;
+      }
+    }
+  } catch {
+    // Not a URL, fall through to slug normalization.
+  }
+
+  return trimmed.replace(/^\/+|\/+$/g, '');
+};
+
 const detectDesktopPlatform = (): DesktopPlatform => {
   if (typeof navigator === 'undefined') {
     return 'unknown';
@@ -71,15 +92,15 @@ const resolveRepoForPlatform = (platform: DesktopPlatform): string => {
   const globalOverride = readEnv('VITE_DESKTOP_RELEASE_REPO');
 
   if (platformOverride) {
-    return platformOverride;
+    return normalizeRepoSlug(platformOverride);
   }
   if (globalOverride) {
-    return globalOverride;
+    return normalizeRepoSlug(globalOverride);
   }
   if (platform !== 'unknown') {
-    return DEFAULT_RELEASE_REPOS[platform];
+    return normalizeRepoSlug(DEFAULT_RELEASE_REPOS[platform]);
   }
-  return DEFAULT_RELEASE_REPOS.mac;
+  return normalizeRepoSlug(DEFAULT_RELEASE_REPOS.mac);
 };
 
 const resolveAssetExtensions = (platform: DesktopPlatform): string[] => {
@@ -89,8 +110,7 @@ const resolveAssetExtensions = (platform: DesktopPlatform): string[] => {
   return DEFAULT_ASSET_EXTENSIONS[platform];
 };
 
-export const getDesktopReleaseTarget = (): DesktopReleaseTarget => {
-  const platform = detectDesktopPlatform();
+export const getDesktopReleaseTargetFor = (platform: DesktopPlatform): DesktopReleaseTarget => {
   const repo = resolveRepoForPlatform(platform);
   const releaseApiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
   const releasePageUrl = `https://github.com/${repo}/releases`;
@@ -102,6 +122,11 @@ export const getDesktopReleaseTarget = (): DesktopReleaseTarget => {
     releasePageUrl,
     assetExtensions: resolveAssetExtensions(platform),
   };
+};
+
+export const getDesktopReleaseTarget = (): DesktopReleaseTarget => {
+  const platform = detectDesktopPlatform();
+  return getDesktopReleaseTargetFor(platform);
 };
 
 export const findReleaseAsset = (

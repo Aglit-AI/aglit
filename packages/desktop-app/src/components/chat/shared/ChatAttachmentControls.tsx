@@ -25,6 +25,7 @@ interface ChatAttachmentControlsProps {
   isSending: boolean;
   isStreaming: boolean;
   attachmentOverride?: AttachmentProps;
+  allowAppCapture?: boolean;
   renderTrailing?: ReactNode;
 }
 
@@ -34,6 +35,7 @@ export function ChatAttachmentControls({
   isSending,
   isStreaming,
   attachmentOverride,
+  allowAppCapture = true,
   renderTrailing,
 }: ChatAttachmentControlsProps) {
   const { t } = useTypedTranslation();
@@ -109,7 +111,7 @@ export function ChatAttachmentControls({
   const resolvedAttachment = attachmentOverride ?? defaultAttachment;
 
   const handleAttachmentButtonClick = () => {
-    const hasAppCapture = Boolean(resolvedAttachment?.onSelectAppClick ?? true);
+    const hasAppCapture = allowAppCapture && Boolean(resolvedAttachment?.onSelectAppClick ?? true);
     if (hasAppCapture) {
       setAttachmentMenuOpen(prev => !prev);
       return;
@@ -161,7 +163,7 @@ export function ChatAttachmentControls({
             ) : null}
           </button>
 
-          {attachmentMenuOpen && resolvedAttachment.onSelectAppClick && (
+          {attachmentMenuOpen && allowAppCapture && resolvedAttachment.onSelectAppClick && (
             <div className="absolute bottom-full left-0 mb-2 w-48 rounded-lg border border-slate-600/60 bg-slate-800/95 shadow-[0_0_20px_rgba(0,0,0,0.4)] backdrop-blur-sm overflow-hidden z-50">
               <button
                 type="button"

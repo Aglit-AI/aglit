@@ -19,6 +19,7 @@ config.resolver.blockList = [
   /cdktf\.out[/\\].*/, // CDKTF output
   /darwin_arm64[/\\]?.*/, // macOS binaries
   /darwin_amd64[/\\]?.*/, // macOS binaries
+  /node-pty[/\\]build[/\\].*/, // node-pty build artifacts (missing on Windows)
 ];
 
 // Required for pnpm monorepos - tell Metro where to find packages

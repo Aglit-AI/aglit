@@ -222,7 +222,8 @@ function ensureReleaseKeystore() {
 
 function cleanBuild() {
   log('Cleaning previous builds...');
-  run('./gradlew clean', { cwd: ANDROID_PROJECT_PATH });
+  const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
+  run(`${gradlew} clean`, { cwd: ANDROID_PROJECT_PATH });
 }
 
 function buildAAB() {
@@ -241,7 +242,8 @@ function buildAAB() {
     env.ANDROID_KEY_PASSWORD = process.env.ANDROID_KEY_PASSWORD;
   }
 
-  run('./gradlew bundleRelease', { cwd: ANDROID_PROJECT_PATH, env });
+  const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
+  run(`${gradlew} bundleRelease`, { cwd: ANDROID_PROJECT_PATH, env });
 
   const aabPath = path.join(
     ANDROID_PROJECT_PATH,
@@ -278,7 +280,8 @@ function buildAPK() {
     env.ANDROID_KEY_PASSWORD = process.env.ANDROID_KEY_PASSWORD;
   }
 
-  run('./gradlew assembleRelease', { cwd: ANDROID_PROJECT_PATH, env });
+  const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
+  run(`${gradlew} assembleRelease`, { cwd: ANDROID_PROJECT_PATH, env });
 
   const apkPath = path.join(
     ANDROID_PROJECT_PATH,
@@ -365,6 +368,8 @@ Options:
   --submit-only      - Submit latest build without rebuilding
   --apk              - Build APK instead of AAB (for direct install)
   --eas              - Use EAS cloud build instead of local Gradle
+  --no-bump          - Skip version bump (use current version)
+  --skip-clean       - Skip Gradle clean step
   --android-only     - (Legacy) Android only mode (default behavior)
 
 Examples:
@@ -403,6 +408,8 @@ function main() {
   const submitOnly = args.includes('--submit-only');
   const buildAPKFlag = args.includes('--apk');
   const useEAS = args.includes('--eas');
+  const skipVersionBump = args.includes('--no-bump');
+  const skipClean = args.includes('--skip-clean');
   const versionType =
     args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
 
@@ -420,6 +427,8 @@ function main() {
   if (submitOnly) log('Submit only - using latest build');
   if (buildAPKFlag) log('Building APK (instead of AAB)');
   if (useEAS) log('Using EAS cloud build (instead of local Gradle)');
+  if (skipVersionBump) log('Skipping version bump (using current version)');
+  if (skipClean) log('Skipping Gradle clean step');
 
   // Check if we're in the right directory
   if (!fs.existsSync(PACKAGE_JSON_PATH)) {
@@ -457,22 +466,26 @@ function main() {
       const currentCode = getCurrentVersionCode();
       log(`Current version: ${currentVersion} (code ${currentCode})`);
 
-      // Compute new version without writing
-      const [major, minor, patchNum] = currentVersion.split('.').map(Number);
-      let newVersion;
-      switch (versionType) {
-        case 'major':
-          newVersion = `${major + 1}.0.0`;
-          break;
-        case 'minor':
-          newVersion = `${major}.${minor + 1}.0`;
-          break;
-        default:
-          newVersion = `${major}.${minor}.${patchNum + 1}`;
-          break;
-      }
+      if (!skipVersionBump) {
+        // Compute new version without writing
+        const [major, minor, patchNum] = currentVersion.split('.').map(Number);
+        let newVersion;
+        switch (versionType) {
+          case 'major':
+            newVersion = `${major + 1}.0.0`;
+            break;
+          case 'minor':
+            newVersion = `${major}.${minor + 1}.0`;
+            break;
+          default:
+            newVersion = `${major}.${minor}.${patchNum + 1}`;
+            break;
+        }
 
-      log(`Would bump to: ${newVersion} (code ${currentCode + 1})`);
+        log(`Would bump to: ${newVersion} (code ${currentCode + 1})`);
+      } else {
+        log(`Would keep version: ${currentVersion} (code ${currentCode})`);
+      }
       if (!submitOnly) {
         log(
           useEAS
@@ -488,15 +501,13 @@ function main() {
       return;
     }
 
-    // 1. Bump version and version code (unless submit-only)
+    // 1. Bump version and version code (unless submit-only or skipVersionBump)
     let newVersion = getCurrentVersion();
-    let newVersionCode;
-    if (!submitOnly) {
+    let newVersionCode = getCurrentVersionCode();
+    if (!submitOnly && !skipVersionBump) {
       newVersion = bumpVersion(versionType);
       updateGradleVersionName(newVersion);
       newVersionCode = incrementVersionCode();
-    } else {
-      newVersionCode = getCurrentVersionCode();
     }
 
     // 2. Build (unless submit-only)
@@ -507,7 +518,9 @@ function main() {
       } else {
         // Ensure release keystore exists for local builds
         ensureReleaseKeystore();
-        cleanBuild();
+        if (!skipClean) {
+          cleanBuild();
+        }
         artifactPath = buildAPKFlag ? buildAPK() : buildAAB();
       }
     }

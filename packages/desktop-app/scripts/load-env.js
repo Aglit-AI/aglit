@@ -91,9 +91,7 @@ function loadEnvFile() {
       console.warn('   Missing:', signingVars.filter(v => !envVars[v]).join(', '));
     }
   } else {
-    console.log(
-      '⚠️  No .env files found - building without code signing'
-    );
+    console.log('⚠️  No .env files found - building without code signing');
     console.log(
       '   To enable code signing, create .env.development (see .env.development.example)'
     );
@@ -104,7 +102,16 @@ function loadEnvFile() {
 loadEnvFile();
 
 // Get the command to run from arguments
-const command = process.argv.slice(2).join(' ');
+let command = process.argv.slice(2).join(' ');
+
+if (process.platform === 'win32') {
+  const nodeEnvPrefix = /^NODE_ENV=([^\s]+)\s+/i;
+  const match = command.match(nodeEnvPrefix);
+  if (match) {
+    process.env.NODE_ENV = process.env.NODE_ENV || match[1];
+    command = command.replace(nodeEnvPrefix, '');
+  }
+}
 
 if (!command) {
   console.error('❌ No command specified');

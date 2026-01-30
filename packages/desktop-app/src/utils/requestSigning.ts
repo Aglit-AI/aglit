@@ -47,7 +47,72 @@ const resolveSigningAlgorithm = (key: CryptoKey): SigningKeyAlgorithm => {
   throw new Error(`Unsupported signing key algorithm: ${name ?? 'unknown'}`);
 };
 
+const installFallbackMobileSigner = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const win = window as any;
+  if (typeof win.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function') {
+    return;
+  }
+
+  const bridge = win.ReactNativeWebView;
+  if (!bridge || typeof bridge.postMessage !== 'function') {
+    return;
+  }
+
+  if (!win.__AGLIT_MOBILE_SIGN_PENDING__) {
+    win.__AGLIT_MOBILE_SIGN_PENDING__ = {};
+  }
+  if (!win.__AGLIT_MOBILE_SIGN_COUNTER__) {
+    win.__AGLIT_MOBILE_SIGN_COUNTER__ = 0;
+  }
+
+  win.__AGLIT_MOBILE_SIGN_REQUEST__ = function (payload: any) {
+    return new Promise((resolve, reject) => {
+      const id = String(++win.__AGLIT_MOBILE_SIGN_COUNTER__);
+      win.__AGLIT_MOBILE_SIGN_PENDING__[id] = { resolve, reject };
+      try {
+        bridge.postMessage(
+          JSON.stringify({
+            type: 'signRequest',
+            id,
+            bodyJson: payload && payload.bodyJson ? payload.bodyJson : '{}',
+            nonce: payload && payload.nonce ? payload.nonce : '',
+            dataToSign: payload && payload.dataToSign ? payload.dataToSign : null,
+          })
+        );
+      } catch (error) {
+        delete win.__AGLIT_MOBILE_SIGN_PENDING__[id];
+        reject(error);
+      }
+    });
+  };
+
+  if (typeof win.__AGLIT_HANDLE_SIGN_RESPONSE__ !== 'function') {
+    win.__AGLIT_HANDLE_SIGN_RESPONSE__ = function (response: any) {
+      try {
+        const id = response && response.id ? String(response.id) : '';
+        const entry = id ? win.__AGLIT_MOBILE_SIGN_PENDING__?.[id] : null;
+        if (!entry) {
+          return;
+        }
+        delete win.__AGLIT_MOBILE_SIGN_PENDING__[id];
+        if (response && response.error) {
+          entry.reject(response.error);
+        } else {
+          entry.resolve(response?.signature ?? null);
+        }
+      } catch {
+        // ignore
+      }
+    };
+  }
+};
+
 const resolveMobileSigner = (): ((payload: any) => Promise<any> | any) | undefined => {
+  installFallbackMobileSigner();
   try {
     if (typeof globalThis !== 'undefined') {
       const candidate = (globalThis as any).__AGLIT_MOBILE_SIGN_REQUEST__;
@@ -86,6 +151,51 @@ const resolveMobileSigner = (): ((payload: any) => Promise<any> | any) | undefin
     }
   }
   return undefined;
+};
+
+let loggedMissingMobileSigner = false;
+
+const waitForMobileSigner = async (
+  timeoutMs = 750
+): Promise<((payload: any) => Promise<any> | any) | undefined> => {
+  const immediate = resolveMobileSigner();
+  if (immediate) {
+    return immediate;
+  }
+
+  if (typeof window === 'undefined') {
+    return undefined;
+  }
+
+  await new Promise<void>(resolve => {
+    let resolved = false;
+    const finish = () => {
+      if (resolved) return;
+      resolved = true;
+      resolve();
+    };
+
+    const timer = window.setTimeout(finish, timeoutMs);
+    const handler = () => {
+      window.clearTimeout(timer);
+      finish();
+    };
+
+    window.addEventListener('aglitMobileBridgeReady', handler, { once: true });
+  });
+
+  const resolved = resolveMobileSigner();
+  if (!resolved && !loggedMissingMobileSigner) {
+    loggedMissingMobileSigner = true;
+    const hasBridge =
+      typeof (window as any).__AGLIT_MOBILE_SIGN_REQUEST__ === 'function' ||
+      typeof (window as any).ReactNativeWebView?.postMessage === 'function';
+    console.warn('[RequestSigning] Mobile signer unavailable after bridge ready', {
+      hasMobileClientFlag: Boolean((window as any).__AGLIT_MOBILE_CLIENT__),
+      hasBridge,
+    });
+  }
+  return resolved;
 };
 
 const DB_NAME = 'aglit-request-signing';
@@ -427,7 +537,7 @@ export async function getSigningHeaders(
       ? crypto.randomUUID()
       : arrayBufferToBase64(crypto.getRandomValues(new Uint8Array(16)));
 
-  const mobileSigner = resolveMobileSigner();
+  const mobileSigner = await waitForMobileSigner();
   if (typeof mobileSigner === 'function') {
     try {
       const signatureResult = await mobileSigner({
@@ -692,7 +802,7 @@ export async function signUrl(url: string): Promise<string> {
     // Sign: path + nonce + timestamp
     const dataToSign = `${path}:${nonce}:${timestamp}`;
 
-    const mobileSigner = resolveMobileSigner();
+    const mobileSigner = await waitForMobileSigner();
     if (typeof mobileSigner === 'function') {
       try {
         const signatureResult = await mobileSigner({

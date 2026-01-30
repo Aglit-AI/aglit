@@ -60,7 +60,11 @@ import {
   useTypedTranslation,
 } from '../i18n';
 import { buildUserChatPath } from '../utils/chatPaths';
-import { findReleaseAsset, getDesktopReleaseTarget } from '../utils/desktopRelease';
+import {
+  type DesktopPlatform,
+  findReleaseAsset,
+  getDesktopReleaseTargetFor,
+} from '../utils/desktopRelease';
 import {
   clearRemoteSession,
   fetchRemoteSessionJson,
@@ -1379,8 +1383,8 @@ export function AppPortalHomePage() {
     }
   }, [showAccountDrawer, user, loadProviderSettings]);
 
-  const handleDesktopDownload = useCallback(async () => {
-    const { releaseApiUrl, releasePageUrl, assetExtensions } = getDesktopReleaseTarget();
+  const handleDesktopDownloadFor = useCallback(async (platform: DesktopPlatform) => {
+    const { releaseApiUrl, releasePageUrl, assetExtensions } = getDesktopReleaseTargetFor(platform);
     try {
       const response = await fetch(releaseApiUrl);
       const release = await response.json();
@@ -2030,11 +2034,19 @@ export function AppPortalHomePage() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleDesktopDownload}
+                    onClick={() => handleDesktopDownloadFor('mac')}
                     className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
                   >
                     <Download className="h-4 w-4" />
                     Mac Download
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDesktopDownloadFor('win')}
+                    className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                  >
+                    <Download className="h-4 w-4" />
+                    Windows Download
                   </button>
                   <a
                     href="https://apps.apple.com/us/app/aglit-ai/id6754395814"

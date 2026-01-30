@@ -13,9 +13,9 @@ const SIGNATURE_CHECK_INTERVAL_MS = 1000; // Check every second
 
 export interface UpdateInfo {
   version: string;
-  releaseNotes?: string;
-  releaseName?: string;
-  releaseDate?: string;
+  releaseNotes?: string | Array<{ note: string | null }> | null;
+  releaseName?: string | null;
+  releaseDate?: string | null;
   isRequired?: boolean;
 }
 
@@ -26,6 +26,15 @@ export interface UpdateProgress {
   total: number;
 }
 
+type UpdateCheckStatus = 'available' | 'not-available' | 'error';
+
+interface UpdateCheckResult {
+  status: UpdateCheckStatus;
+  info?: UpdateInfo;
+  error?: Error;
+  repoSlug?: string;
+}
+
 export class AutoUpdaterService extends EventEmitter {
   private mainWindow: BrowserWindow | null = null;
   private updateDownloaded = false;
@@ -34,6 +43,11 @@ export class AutoUpdaterService extends EventEmitter {
   private autoUpdaterEventsRegistered = false;
   private autoInstallAfterDownload = false;
   private availableVersion: string | null = null;
+  private currentCheckResolve: ((result: UpdateCheckResult) => void) | null = null;
+  private multiRepoCheckActive = false;
+  private multiRepoCheckNotified = false;
+  private activeRepoSlug: string | null = null;
+  private lastSuccessfulRepoSlug: string | null = null;
 
   constructor() {
     super();
@@ -140,48 +154,60 @@ export class AutoUpdaterService extends EventEmitter {
 
     // Events
     autoUpdater.on('checking-for-update', () => {
-      console.log('🔍 Checking for updates...');
-      this.isChecking = true;
-      // Clear stale state so callers don't see old availability results during a fresh check
-      this.availableVersion = null;
-      this.updateDownloaded = false;
-      this.emit('checking-for-update');
-      this.sendToRenderer('update-checking');
+      if (this.multiRepoCheckActive) {
+        if (!this.multiRepoCheckNotified) {
+          this.multiRepoCheckNotified = true;
+          this.emitCheckingForUpdate();
+        }
+        return;
+      }
+
+      this.emitCheckingForUpdate();
     });
 
     autoUpdater.on('update-available', info => {
-      console.log('✅ Update available:', info.version);
-      this.isChecking = false;
-      this.availableVersion = info.version;
-      this.updateDownloaded = false;
-      const isRequired = this.isRequiredUpdate(info.releaseNotes);
-      if (isRequired) {
-        console.log('🔴 This is a REQUIRED update');
+      const repoSlug =
+        this.activeRepoSlug || this.resolveRepoFromUpdateConfig() || this.resolveDefaultRepoSlug();
+
+      if (this.currentCheckResolve) {
+        const resolve = this.currentCheckResolve;
+        this.currentCheckResolve = null;
+        resolve({ status: 'available', info, repoSlug });
       }
-      this.emit('update-available', info);
-      this.sendToRenderer('update-available', {
-        version: info.version,
-        releaseNotes: info.releaseNotes,
-        releaseName: info.releaseName,
-        releaseDate: info.releaseDate,
-        isRequired,
-      });
+
+      if (this.multiRepoCheckActive) {
+        return;
+      }
+
+      this.emitUpdateAvailable(info, repoSlug);
     });
 
     autoUpdater.on('update-not-available', info => {
-      console.log('✅ App is up to date:', info.version);
-      this.isChecking = false;
-      this.availableVersion = null;
-      this.updateDownloaded = false;
-      this.emit('update-not-available', info);
-      this.sendToRenderer('update-not-available');
+      if (this.currentCheckResolve) {
+        const resolve = this.currentCheckResolve;
+        this.currentCheckResolve = null;
+        resolve({ status: 'not-available', info });
+      }
+
+      if (this.multiRepoCheckActive) {
+        return;
+      }
+
+      this.emitUpdateNotAvailable(info);
     });
 
     autoUpdater.on('error', error => {
-      console.error('❌ Auto-updater error:', error);
-      this.isChecking = false;
-      this.emit('error', error);
-      this.sendToRenderer('update-error', { message: error.message });
+      if (this.currentCheckResolve) {
+        const resolve = this.currentCheckResolve;
+        this.currentCheckResolve = null;
+        resolve({ status: 'error', error });
+      }
+
+      if (this.multiRepoCheckActive) {
+        return;
+      }
+
+      this.emitUpdateError(error);
     });
 
     autoUpdater.on('download-progress', progress => {
@@ -234,15 +260,86 @@ export class AutoUpdaterService extends EventEmitter {
     });
   }
 
+  private emitCheckingForUpdate(): void {
+    console.log('🔍 Checking for updates...');
+    this.isChecking = true;
+    // Clear stale state so callers don't see old availability results during a fresh check
+    this.availableVersion = null;
+    this.updateDownloaded = false;
+    this.emit('checking-for-update');
+    this.sendToRenderer('update-checking');
+  }
+
+  private emitUpdateAvailable(info: UpdateInfo, repoSlug?: string): void {
+    console.log('✅ Update available:', info.version);
+    this.isChecking = false;
+    this.availableVersion = info.version;
+    this.updateDownloaded = false;
+    const isRequired = this.isRequiredUpdate(info.releaseNotes);
+    if (isRequired) {
+      console.log('🔴 This is a REQUIRED update');
+    }
+    if (repoSlug) {
+      this.lastSuccessfulRepoSlug = repoSlug;
+    }
+    this.emit('update-available', info);
+    this.sendToRenderer('update-available', {
+      version: info.version,
+      releaseNotes: info.releaseNotes,
+      releaseName: info.releaseName,
+      releaseDate: info.releaseDate,
+      isRequired,
+    });
+  }
+
+  private emitUpdateNotAvailable(info?: UpdateInfo): void {
+    const version = info?.version ?? app.getVersion();
+    console.log('✅ App is up to date:', version);
+    this.isChecking = false;
+    this.availableVersion = null;
+    this.updateDownloaded = false;
+    this.emit('update-not-available', info ?? { version });
+    this.sendToRenderer('update-not-available');
+  }
+
+  private emitUpdateError(error: Error): void {
+    console.error('❌ Auto-updater error:', error);
+    this.isChecking = false;
+    this.emit('error', error);
+    this.sendToRenderer('update-error', { message: error.message });
+  }
+
+  private async checkForUpdatesForRepo(repoSlug: string): Promise<UpdateCheckResult> {
+    this.setGithubFeedForRepo(repoSlug);
+
+    return new Promise(resolve => {
+      this.currentCheckResolve = resolve;
+
+      autoUpdater.checkForUpdates().catch(error => {
+        if (this.currentCheckResolve) {
+          const resolver = this.currentCheckResolve;
+          this.currentCheckResolve = null;
+          resolver({ status: 'error', error });
+        } else {
+          resolve({ status: 'error', error });
+        }
+      });
+    });
+  }
+
   private getGithubRepoUrl(): string {
     const envUrl = process.env.GITHUB_REPO_URL?.trim();
     if (envUrl) {
+      const repoSlug = this.parseRepoSlug(envUrl);
+      if (repoSlug) {
+        return `https://github.com/${repoSlug}/releases`;
+      }
       return envUrl.replace(/\/+$/, '');
     }
 
-    const repoFromConfig = this.resolveRepoFromUpdateConfig();
-    if (repoFromConfig) {
-      return `https://github.com/${repoFromConfig}/releases`;
+    const preferredRepo = this.getPreferredRepoSlug();
+    if (preferredRepo) {
+      return `https://github.com/${preferredRepo}/releases`;
     }
 
     return `https://github.com/${this.resolveDefaultRepoSlug()}/releases`;
@@ -277,6 +374,106 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     return null;
+  }
+
+  private getPreferredRepoSlug(): string | null {
+    return (
+      this.lastSuccessfulRepoSlug ||
+      this.activeRepoSlug ||
+      this.resolveRepoFromUpdateConfig() ||
+      this.resolveDefaultRepoSlug()
+    );
+  }
+
+  private parseRepoSlug(input: string): string | null {
+    const trimmed = input.trim();
+    if (!trimmed) return null;
+
+    try {
+      const url = new URL(trimmed);
+      if (url.hostname.endsWith('github.com')) {
+        const parts = url.pathname.split('/').filter(Boolean);
+        if (parts.length >= 2) {
+          return `${parts[0]}/${parts[1]}`;
+        }
+      }
+    } catch {
+      // Not a URL, fall through to slug parsing.
+    }
+
+    const match = trimmed.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+    if (!match) {
+      return null;
+    }
+
+    return `${match[1]}/${match[2]}`;
+  }
+
+  private parseRepoList(raw?: string): string[] {
+    if (!raw) return [];
+    const entries = raw
+      .split(/[,\s]+/)
+      .map(entry => entry.trim())
+      .filter(Boolean);
+
+    const parsed = entries.map(entry => this.parseRepoSlug(entry)).filter(Boolean) as string[];
+    return this.dedupeRepoSlugs(parsed);
+  }
+
+  private dedupeRepoSlugs(repos: string[]): string[] {
+    const seen = new Set<string>();
+    return repos.filter(repo => {
+      const key = repo.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  private resolveUpdateRepoCandidates(): string[] {
+    const explicitRepos = this.parseRepoList(process.env.AGLIT_UPDATE_REPOS);
+    const legacyRepos = this.parseRepoList(
+      process.env.AGLIT_LEGACY_UPDATE_REPO || process.env.AGLIT_LEGACY_UPDATE_REPOS
+    );
+    const repoFromConfig = this.resolveRepoFromUpdateConfig();
+
+    const candidates: string[] = [];
+
+    if (explicitRepos.length > 0) {
+      candidates.push(...explicitRepos);
+    }
+
+    if (repoFromConfig) {
+      candidates.push(repoFromConfig);
+    }
+
+    if (legacyRepos.length > 0) {
+      candidates.push(...legacyRepos);
+    }
+
+    if (candidates.length === 0) {
+      return [];
+    }
+
+    candidates.push(this.resolveDefaultRepoSlug());
+    return this.dedupeRepoSlugs(candidates);
+  }
+
+  private setGithubFeedForRepo(repoSlug: string): void {
+    const [owner, repo] = repoSlug.split('/');
+    if (!owner || !repo) {
+      console.warn(`⚠️ Invalid GitHub repo slug: ${repoSlug}`);
+      return;
+    }
+
+    autoUpdater.setFeedURL({
+      provider: 'github',
+      owner,
+      repo,
+    });
+
+    this.activeRepoSlug = repoSlug;
+    console.log(`🔧 Auto-updater using GitHub repo ${repoSlug}`);
   }
 
   private resolveDefaultRepoSlug(): string {
@@ -366,12 +563,59 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    try {
-      await autoUpdater.checkForUpdates();
-    } catch (error) {
-      console.error('❌ Failed to check for updates:', error);
-      this.emit('error', error);
+    const repoCandidates = this.resolveUpdateRepoCandidates();
+
+    if (repoCandidates.length <= 1) {
+      if (repoCandidates.length === 1) {
+        this.setGithubFeedForRepo(repoCandidates[0]);
+      }
+
+      try {
+        await autoUpdater.checkForUpdates();
+      } catch (error) {
+        this.emitUpdateError(error as Error);
+      }
+      return;
     }
+
+    this.multiRepoCheckActive = true;
+    this.multiRepoCheckNotified = false;
+
+    let lastError: Error | null = null;
+    let lastNotAvailableInfo: UpdateInfo | undefined;
+
+    for (const repoSlug of repoCandidates) {
+      const result = await this.checkForUpdatesForRepo(repoSlug);
+
+      if (result.status === 'available' && result.info) {
+        this.multiRepoCheckActive = false;
+        this.multiRepoCheckNotified = false;
+        this.emitUpdateAvailable(result.info, result.repoSlug || repoSlug);
+        return;
+      }
+
+      if (result.status === 'not-available') {
+        lastNotAvailableInfo = result.info ?? lastNotAvailableInfo;
+        continue;
+      }
+
+      if (result.status === 'error') {
+        if (result.error) {
+          console.warn(`⚠️ Update check failed for ${repoSlug}:`, result.error);
+        }
+        lastError = result.error ?? lastError;
+      }
+    }
+
+    this.multiRepoCheckActive = false;
+    this.multiRepoCheckNotified = false;
+
+    if (lastError) {
+      this.emitUpdateError(lastError);
+      return;
+    }
+
+    this.emitUpdateNotAvailable(lastNotAvailableInfo);
   }
 
   public async downloadUpdate(): Promise<void> {

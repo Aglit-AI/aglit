@@ -117,6 +117,8 @@ export interface ChatInputPanelProps {
   // Grouped props
   /** Attachment props (optional, defaults to built-in attachment controller) */
   attachment?: AttachmentProps;
+  /** When false, hides the app capture option from the attachment menu. */
+  allowAppCapture?: boolean;
   /** Todo/queue props (optional) */
   todo?: TodoProps;
   /** Suggestion props (optional) */
@@ -139,6 +141,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   voiceInputMode = 'dictation',
   isLoadingOverride,
   attachment,
+  allowAppCapture = true,
   todo,
   suggestions,
   provider,
@@ -346,6 +349,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             isSending={isSending}
             isStreaming={isStreaming}
             attachmentOverride={attachment as AttachmentProps | undefined}
+            allowAppCapture={allowAppCapture}
             renderTrailing={
               <VoiceWaveButton
                 onClick={handleMicrophoneClick}

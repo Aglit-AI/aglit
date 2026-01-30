@@ -494,6 +494,33 @@ export function generateRSAKeyPair(): RSAKeyPair {
     publicKeyBase64: encodeBase64(publicKeyDer),
   };
 }
+
+/**
+ * Generate a new RSA keypair asynchronously to avoid blocking the UI thread.
+ */
+export function generateRSAKeyPairAsync(): Promise<RSAKeyPair> {
+  return new Promise((resolve, reject) => {
+    forge.pki.rsa.generateKeyPair({ bits: 2048, e: 0x10001, workers: -1 }, (err, keypair) => {
+      if (err || !keypair) {
+        reject(err ?? new Error('Failed to generate RSA keypair'));
+        return;
+      }
+      try {
+        const privateKeyAsn1 = forge.pki.privateKeyToAsn1(keypair.privateKey);
+        const privateKeyInfo = forge.pki.wrapRsaPrivateKey(privateKeyAsn1);
+        const privateKeyDer = forge.asn1.toDer(privateKeyInfo).getBytes();
+        const publicKeyInfo = forge.pki.publicKeyToSubjectPublicKeyInfo(keypair.publicKey);
+        const publicKeyDer = forge.asn1.toDer(publicKeyInfo).getBytes();
+        resolve({
+          privateKeyBase64: encodeBase64(privateKeyDer),
+          publicKeyBase64: encodeBase64(publicKeyDer),
+        });
+      } catch (innerError) {
+        reject(innerError);
+      }
+    });
+  });
+}
 /**
  * Generate a new ECDH P-256 keypair.
  * Private key is returned as base64 for secure storage.

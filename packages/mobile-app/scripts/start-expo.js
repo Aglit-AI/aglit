@@ -25,14 +25,16 @@ const virtualEntry = path.join(expoDir, '.virtual-metro-entry');
 const virtualEntryJs = `${virtualEntry}.js`;
 const nativeDepsHashFile = path.join(expoDir, '.native-deps-hash');
 
-// Read bundle ID / package name from app.json
+// Read bundle ID / package name / scheme from app.json
 const appJsonPath = path.join(projectRoot, 'app.json');
 let bundleId = 'ai.aglit.mobile'; // iOS bundle identifier
 let androidPackage = 'ai.aglit.mobile'; // Android package name
+let appScheme = 'aglit-ai';
 try {
   const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
   bundleId = appJson.expo?.ios?.bundleIdentifier || bundleId;
   androidPackage = appJson.expo?.android?.package || androidPackage;
+  appScheme = appJson.expo?.scheme || appScheme;
 } catch {
   // Use defaults
 }
@@ -438,8 +440,13 @@ function bootAndroidEmulatorIfNeeded() {
   const avdName = avds[0];
   console.log(`[mobile-app] No Android emulator running, booting AVD: ${avdName}`);
 
+  const emulatorArgs = ['-avd', avdName, '-no-snapshot-load', '-no-boot-anim'];
+  if (process.platform === 'win32') {
+    emulatorArgs.push('-gpu', 'swiftshader_indirect');
+  }
+
   // Start emulator in background (detached)
-  const child = spawn(emulatorBin, ['-avd', avdName, '-no-snapshot-load'], {
+  const child = spawn(emulatorBin, emulatorArgs, {
     detached: true,
     stdio: 'ignore',
   });
@@ -520,6 +527,32 @@ function buildAndroidDev(reason = 'not found') {
     saveNativeDepsHash();
     return true;
   } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    if (
+      errorMessage.includes('Activity not started') ||
+      errorMessage.includes('unable to resolve Intent')
+    ) {
+      const emulator = getRunningAndroidEmulator();
+      if (emulator && isAndroidDevBuildInstalled(emulator.id)) {
+        console.warn(
+          '[mobile-app] Build succeeded but dev client could not be opened automatically.'
+        );
+        try {
+          console.log(`[mobile-app] Launching ${androidPackage} manually...`);
+          const androidHome = resolveAndroidHome();
+          const adbPath = getAdbPath(androidHome);
+          const adb = adbPath ? `"${adbPath}"` : 'adb';
+          execSync(
+            `${adb} -s "${emulator.id}" shell monkey -p "${androidPackage}" -c android.intent.category.LAUNCHER 1`,
+            { stdio: 'inherit' }
+          );
+        } catch (launchErr) {
+          console.warn('[mobile-app] Manual launch failed:', launchErr.message);
+        }
+        saveNativeDepsHash();
+        return true;
+      }
+    }
     // Build can fail during launch even if APK was installed
     const emulator = getRunningAndroidEmulator();
     if (emulator && isAndroidDevBuildInstalled(emulator.id)) {
@@ -685,6 +718,12 @@ for (const arg of rawArgs) {
   filteredArgs.push(arg);
 }
 
+// On Windows, default to Android if no explicit platform was chosen.
+if (!targetAndroid && process.platform === 'win32') {
+  targetAndroid = true;
+  console.log('[mobile-app] Windows detected, defaulting to Android emulator.');
+}
+
 // Load environment file based on mode
 if (useProdEnv) {
   if (loadEnvFile('.env.production')) {
@@ -730,7 +769,10 @@ if (useDevClient && targetAndroid) {
   const emulator = bootAndroidEmulatorIfNeeded();
   if (emulator) {
     console.log(`[mobile-app] Using emulator: ${emulator.name} (${emulator.id})`);
-    setupAndroidReversePorts(emulator.id, [8081, 8787, 8788, 49217, 6173]);
+    // Reverse the dev ports the mobile app and embedded webviews rely on.
+    // 5174 is the desktop-app Vite server (remote chat HMR), 5173 is web-app Vite,
+    // 6173 is the web app dev server, 8787/8788 are wrangler workers, 49217 is desktop API.
+    setupAndroidReversePorts(emulator.id, [8081, 8787, 8788, 49217, 5174, 5173, 6173]);
 
     const isInstalled = isAndroidDevBuildInstalled(emulator.id);
     const nativeDepsChanged = hasNativeDepsChanged();
@@ -803,6 +845,10 @@ if (noMetro) {
 async function startExpo() {
   const expoArgs = ['expo', 'start', ...filteredArgs];
 
+  if (!filteredArgs.includes('--scheme') && appScheme) {
+    expoArgs.push('--scheme', appScheme);
+  }
+
   // Tell Expo which platform to auto-open
   if (targetAndroid) {
     expoArgs.push('--android');
@@ -851,7 +897,11 @@ async function startExpo() {
     env.EXPO_DEV_SERVER_HOST = env.EXPO_DEV_SERVER_HOST || 'localhost';
     env.EXPO_DEV_SERVER_URL = env.EXPO_DEV_SERVER_URL || `http://localhost:${port}`;
     env.REACT_NATIVE_PACKAGER_HOSTNAME = env.REACT_NATIVE_PACKAGER_HOSTNAME || 'localhost';
-    env.CI = env.CI || '1';
+    if (!process.env.AGLIT_EXPO_KEEP_CI) {
+      delete env.CI;
+    } else if (!env.CI) {
+      env.CI = '1';
+    }
   }
 
   const child = spawn('npx', expoArgs, {

@@ -379,6 +379,10 @@ export function RemoteChatPage() {
     if (typeof window === 'undefined') return true;
     return !(window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
   });
+  const [mobileBridgeReady, setMobileBridgeReady] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    return !detectMobileEmbed() || (window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true;
+  });
   const restoredSigningKeysRef = useRef<{
     publicKeyBase64: string;
     algorithm: 'Ed25519' | 'RSA-SHA256';
@@ -916,28 +920,37 @@ export function RemoteChatPage() {
           if (serverStoredClientKey) {
             // Mobile embed uses native key material injected into the WebView, so skip
             // the IndexedDB-based mismatch check to avoid reauth loops.
-            if (isMobileEmbed || detectMobileEmbed()) {
-              return;
-            }
-            try {
-              const keyInfo = await getEncryptionKeyInfo();
-              if (keyInfo && keyInfo.publicKeyBase64 !== serverStoredClientKey) {
-                console.warn('[RemoteChat] Client encryption key mismatch - reauth required', {
-                  localKeyPrefix: keyInfo.publicKeyBase64.slice(0, 20),
-                  serverKeyPrefix: serverStoredClientKey.slice(0, 20),
-                });
-                clearRemoteSessionToken();
-                setRemoteSessionId(null);
-                await clearEncryptionKey();
-                setRequiresTwoFactor(true);
-                setIsAuthenticated(false);
-                setShowLoginDialog(false);
-                setTwoFactorError('Session encryption mismatch. Approve the device again.');
-                setTwoFactorChallenge(null);
-                return;
+            const injectedEncryptionKeys =
+              typeof window !== 'undefined'
+                ? (window as any).__AGLIT_RESTORED_ENCRYPTION_KEYS__
+                : null;
+            const isMobileContext =
+              isMobileEmbed ||
+              detectMobileEmbed() ||
+              Boolean(injectedEncryptionKeys && injectedEncryptionKeys.aesKeyBase64);
+            if (!isMobileContext) {
+              try {
+                const keyInfo = await getEncryptionKeyInfo();
+                if (keyInfo && keyInfo.publicKeyBase64 !== serverStoredClientKey) {
+                  console.warn('[RemoteChat] Client encryption key mismatch - reauth required', {
+                    localKeyPrefix: keyInfo.publicKeyBase64.slice(0, 20),
+                    serverKeyPrefix: serverStoredClientKey.slice(0, 20),
+                  });
+                  clearRemoteSessionToken();
+                  setRemoteSessionId(null);
+                  await clearEncryptionKey();
+                  setRequiresTwoFactor(true);
+                  setIsAuthenticated(false);
+                  setShowLoginDialog(false);
+                  setTwoFactorError('Session encryption mismatch. Approve the device again.');
+                  setTwoFactorChallenge(null);
+                  return;
+                }
+              } catch (keyError) {
+                console.warn('[RemoteChat] Failed to validate encryption keys:', keyError);
               }
-            } catch (keyError) {
-              console.warn('[RemoteChat] Failed to validate encryption keys:', keyError);
+            } else {
+              console.log('[RemoteChat] Skipping encryption mismatch check for mobile embed');
             }
           }
 
@@ -1183,8 +1196,42 @@ export function RemoteChatPage() {
     if (!signingKeysRestored) {
       return;
     }
+    if (isMobileEmbed && !mobileBridgeReady) {
+      return;
+    }
     void runSessionValidation();
-  }, [runSessionValidation, signingKeysRestored]);
+  }, [runSessionValidation, signingKeysRestored, isMobileEmbed, mobileBridgeReady]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      setMobileBridgeReady(true);
+      return;
+    }
+
+    if (!detectMobileEmbed()) {
+      setMobileBridgeReady(true);
+      return;
+    }
+
+    if ((window as any).__AGLIT_MOBILE_BRIDGE_READY__ === true) {
+      setMobileBridgeReady(true);
+      return;
+    }
+
+    const handleReady = () => {
+      setMobileBridgeReady(true);
+    };
+    window.addEventListener('aglitMobileBridgeReady', handleReady);
+    const timeout = window.setTimeout(() => {
+      console.warn('[RemoteChatPage] Mobile bridge ready timeout; continuing validation');
+      setMobileBridgeReady(true);
+    }, 1500);
+
+    return () => {
+      window.removeEventListener('aglitMobileBridgeReady', handleReady);
+      window.clearTimeout(timeout);
+    };
+  }, [isMobileEmbed]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -2410,6 +2457,8 @@ export function RemoteChatPage() {
             onSessionIdChange={handleSessionIdChange}
             onChatDeleted={handleChatDeleted}
             onModeChange={handleModeChange}
+            voiceInputModeOverride={isMobileEmbed ? 'voice' : undefined}
+            allowAppCapture={!isMobileEmbed}
           />
         </main>
       ) : null}

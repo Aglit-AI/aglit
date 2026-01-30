@@ -1241,9 +1241,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       try {
         console.log('🎤 [VoiceService] Starting audio capture');
 
+        // Clear any stale error before attempting capture
+        set({ error: null });
+
         let stream: MediaStream;
         try {
           console.log('🎤 [VoiceService] Requesting microphone access');
+          if (!navigator.mediaDevices?.getUserMedia) {
+            throw new Error('mediaDevices.getUserMedia is unavailable');
+          }
           // Get microphone
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
@@ -1257,7 +1263,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           });
         } catch (error) {
           console.error('❌ [VoiceService] getUserMedia failed:', error);
-          set({ _captureInProgress: false });
+          const message =
+            error instanceof Error && error.message ? error.message : 'Microphone access failed';
+          set({ _captureInProgress: false, error: message });
           return;
         }
 

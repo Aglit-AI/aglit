@@ -176,6 +176,9 @@ const isKnownDevProcess = commandLine => {
   if (normalized.includes(normalizeCommandLine(REPO_ROOT))) {
     return true;
   }
+  if (normalized.includes('pnpm') && normalized.includes('aglit')) {
+    return true;
+  }
   return (
     normalized.includes('api/dev-server.ts') ||
     normalized.includes('run-dev-electron') ||
@@ -229,9 +232,8 @@ const terminateProcess = async (pid, reason) => {
 
 const ports = [remoteChatPort, serverPort, remoteAccessPort, desktopPort, webPort].filter(Boolean);
 const seenPids = new Set();
-const forceKillAll = IS_WINDOWS
-  ? process.env.AGLIT_DEV_FORCE_KILL_PORTS !== '0'
-  : process.env.AGLIT_DEV_FORCE_KILL_PORTS === '1';
+const forceKillAll = process.env.AGLIT_DEV_FORCE_KILL_PORTS === '1';
+const parentPid = process.ppid;
 
 const main = async () => {
   for (const port of ports) {
@@ -243,6 +245,18 @@ const main = async () => {
       seenPids.add(listener.pid);
       const commandLine = listener.commandLine || getCommandLine(listener.pid);
       const command = listener.command || '';
+      if (
+        IS_WINDOWS &&
+        (command.toLowerCase() === 'powershell.exe' ||
+          command.toLowerCase() === 'pwsh.exe' ||
+          command.toLowerCase() === 'cmd.exe') &&
+        listener.pid === parentPid
+      ) {
+        console.log(
+          `[dev-guard] Skipping parent shell ${listener.pid} (${command}) on port ${port}`
+        );
+        continue;
+      }
       if (!forceKillAll && !isKnownDevProcess(commandLine)) {
         console.log(
           `[dev-guard] Skipping ${listener.pid} (${command || 'unknown'}) on port ${port} (not recognized as dev process)`
