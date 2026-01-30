@@ -29,6 +29,17 @@ import { AuthorizationService } from '../services/authorization-service';
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
 
+const isLocalDevHost = (hostname: string): boolean =>
+  hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '10.0.2.2';
+
+const isSecureRequest = (requestUrl: string): boolean => {
+  const url = new URL(requestUrl);
+  if (isLocalDevHost(url.hostname)) {
+    return false;
+  }
+  return url.protocol === 'https:';
+};
+
 type AuthenticatedContextUser = {
   /**
    * Internal ID (format: `{provider}_{externalId}`).
@@ -682,8 +693,7 @@ const proxyDesktopWithRetries = async (
     }
 
     // Get tunnel URL - prefer legacy tunnelUrl, fall back to first enabled device
-    const effectiveTunnelUrl =
-      tunnelData.tunnelUrl || getEnabledDevices(tunnelData)[0]?.tunnelUrl;
+    const effectiveTunnelUrl = tunnelData.tunnelUrl || getEnabledDevices(tunnelData)[0]?.tunnelUrl;
     if (!effectiveTunnelUrl) {
       return {
         ok: false,
@@ -806,8 +816,7 @@ const proxyDesktopWithRetriesRaw = async (
     }
 
     // Get tunnel URL - prefer legacy tunnelUrl, fall back to first enabled device
-    const effectiveTunnelUrl =
-      tunnelData.tunnelUrl || getEnabledDevices(tunnelData)[0]?.tunnelUrl;
+    const effectiveTunnelUrl = tunnelData.tunnelUrl || getEnabledDevices(tunnelData)[0]?.tunnelUrl;
     if (!effectiveTunnelUrl) {
       return {
         ok: false,
@@ -1489,6 +1498,7 @@ app.post('/create-with-oauth', async c => {
         'http://127.0.0.1:6173',
         'http://localhost:8787', // Local dev public-api worker
         'http://127.0.0.1:8787',
+        'http://10.0.2.2:8787', // Android emulator host loopback
       ]);
 
       const redirectOrigin = redirectUri ? new URL(redirectUri).origin : null;
@@ -1823,7 +1833,7 @@ app.post('/create-with-oauth', async c => {
     // Use SameSite=Lax to allow cookies to be sent on OAuth redirects
     // Strict would block cookies from being sent when redirecting from OAuth providers
     // Secure flag depends on request protocol (same code path for dev/prod)
-    const isSecure = new URL(c.req.url).protocol === 'https:';
+    const isSecure = isSecureRequest(c.req.url);
     const hostSessionOptions = authService.getSecureCookieOptions({
       secure: isSecure,
       sameSite: 'Lax',
@@ -2229,7 +2239,7 @@ app.post('/me/logout', requireAuth, async c => {
     }
 
     // Secure flag depends on request protocol (same code path for dev/prod)
-    const isSecure = new URL(c.req.url).protocol === 'https:';
+    const isSecure = isSecureRequest(c.req.url);
     const cookieName = authService.getSessionCookieName();
     const baseCookieOptions = authService.getSecureCookieOptions({
       secure: isSecure,
@@ -2418,9 +2428,13 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
             buildAgentScenariosKey(resolvedUser.userId, publicAgentId),
             JSON.stringify(scenarios.manifest)
           ),
-          c.env.AGENT_STORE.put(buildAgentScenariosZipKey(resolvedUser.userId, publicAgentId), scenarios.zipBuffer, {
-            metadata: { uploadedAt: metadata.uploadedAt },
-          }),
+          c.env.AGENT_STORE.put(
+            buildAgentScenariosZipKey(resolvedUser.userId, publicAgentId),
+            scenarios.zipBuffer,
+            {
+              metadata: { uploadedAt: metadata.uploadedAt },
+            }
+          ),
         ]);
       } catch (error) {
         console.warn('⚠️ [AgentArchive] Failed to persist scenarios:', error);
@@ -3210,7 +3224,7 @@ app.post('/me/devices', requireAuth, async c => {
       cacheTtlBypass: true,
     } as any);
 
-    let record: UserTunnelRecord = existingStr
+    const record: UserTunnelRecord = existingStr
       ? JSON.parse(existingStr)
       : { userId: authenticatedUser.id };
 
@@ -3266,7 +3280,8 @@ app.post('/me/devices', requireAuth, async c => {
       success: true,
       deviceId,
       deviceName,
-      message: existingIndex >= 0 ? 'Device updated successfully' : 'Device registered successfully',
+      message:
+        existingIndex >= 0 ? 'Device updated successfully' : 'Device registered successfully',
       totalDevices: record.devices.length,
     });
   } catch (error) {
@@ -3356,9 +3371,7 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
 
-    console.log(
-      `📱 [UserManagement] Removed device ${deviceId} for user ${authenticatedUser.id}`
-    );
+    console.log(`📱 [UserManagement] Removed device ${deviceId} for user ${authenticatedUser.id}`);
 
     return c.json({
       success: true,
@@ -3541,7 +3554,7 @@ const fetchAgentsFromDevice = async (
       return null;
     }
 
-    const data = await response.json() as { success?: boolean; agents?: any[] };
+    const data = (await response.json()) as { success?: boolean; agents?: any[] };
     if (!data.success || !Array.isArray(data.agents)) {
       console.warn(
         `⚠️ [MultiDevice] Device ${device.deviceId} (${device.deviceName}) returned invalid response`

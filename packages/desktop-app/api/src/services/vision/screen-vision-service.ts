@@ -49,6 +49,27 @@ export interface ScreenVisionResult {
 
 const execFileAsync = promisify(execFile);
 
+function normalizeOcrLang(input?: string): string | undefined {
+  if (!input) {
+    return undefined;
+  }
+  const trimmed = input.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed.includes(',')) {
+    return trimmed
+      .split(',')
+      .map(part => part.trim())
+      .filter(Boolean)
+      .map(part => part.split(/[-_]/)[0])
+      .filter(Boolean)
+      .join(',');
+  }
+  const base = trimmed.split(/[-_]/)[0];
+  return base || undefined;
+}
+
 @singleton()
 export class ScreenVisionService {
   private cache = new Map<string, ScreenVisionPayload>();
@@ -259,8 +280,16 @@ export class ScreenVisionService {
       return null;
     });
     if (workerPayload) {
-      perfLog('[Perf] Used persistent vision worker');
-      return workerPayload;
+      const ocrRequested =
+        normalizeOcrLang(process.env.AGLIT_VISION_OCR_LANG) ??
+        (process.platform === 'win32' ? 'en' : undefined);
+      const hasText = workerPayload.e?.some(element => Boolean(element.t));
+      if (ocrRequested && !hasText) {
+        console.warn('[ScreenVision] OCR requested but worker returned no text; retrying via CLI.');
+      } else {
+        perfLog('[Perf] Used persistent vision worker');
+        return workerPayload;
+      }
     }
     perfLog('[Perf] Falling back to CLI vision execution (slow)');
 
@@ -286,11 +315,12 @@ export class ScreenVisionService {
 
     // Use venv Python - require it to be installed
     const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+    const pythonExecutable = process.platform === 'win32' ? 'python.exe' : 'python';
     const venvPythonPath = path.join(
       PathManager.getPythonVenvsPath(),
       'vision',
       binDir,
-      'python'
+      pythonExecutable
     );
 
     if (!fs.existsSync(venvPythonPath)) {
@@ -323,11 +353,7 @@ export class ScreenVisionService {
     ];
 
     // Prefer the trained UI detector model packaged with the vision venv
-    const venvModelsDir = path.join(
-      PathManager.getPythonVenvsPath(),
-      'vision',
-      'models'
-    );
+    const venvModelsDir = path.join(PathManager.getPythonVenvsPath(), 'vision', 'models');
     const modelOverride = process.env.AGLIT_VISION_MODEL;
     let modelPath: string | undefined;
     if (modelOverride) {
@@ -345,7 +371,9 @@ export class ScreenVisionService {
       args.push('--model', modelPath);
     }
 
-    const ocrLang = process.env.AGLIT_VISION_OCR_LANG;
+    const ocrLang =
+      normalizeOcrLang(process.env.AGLIT_VISION_OCR_LANG) ??
+      (process.platform === 'win32' ? 'en' : undefined);
     if (ocrLang) {
       args.push('--ocr-lang', ocrLang);
     }
@@ -399,11 +427,12 @@ export class ScreenVisionService {
       : PathManager.getDesktopResourcesPath('vision', 'detector.py');
 
     const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+    const pythonExecutable = process.platform === 'win32' ? 'python.exe' : 'python';
     const venvPythonPath = path.join(
       PathManager.getPythonVenvsPath(),
       'vision',
       binDir,
-      'python'
+      pythonExecutable
     );
     const pythonExec = process.env.AGLIT_VISION_PYTHON ?? venvPythonPath;
 
@@ -413,11 +442,7 @@ export class ScreenVisionService {
     if (modelOverride) {
       modelArgs = ['--model', modelOverride];
     } else {
-      const venvModelsDir = path.join(
-        PathManager.getPythonVenvsPath(),
-        'vision',
-        'models'
-      );
+      const venvModelsDir = path.join(PathManager.getPythonVenvsPath(), 'vision', 'models');
       const tinyModelPath = path.join(venvModelsDir, 'yolov8n.pt');
       const dekiModelPath = path.join(venvModelsDir, 'deki-yolo.pt');
       if (fs.existsSync(tinyModelPath)) {
@@ -428,8 +453,15 @@ export class ScreenVisionService {
     }
 
     const spawnStart = performance.now();
+    const workerOcrLang =
+      normalizeOcrLang(process.env.AGLIT_VISION_OCR_LANG) ??
+      (process.platform === 'win32' ? 'en' : undefined);
+    const workerArgs = [scriptPath, '--server', ...modelArgs];
+    if (workerOcrLang) {
+      workerArgs.push('--ocr-lang', workerOcrLang);
+    }
     console.log(`[Vision] Spawning worker using ${pythonExec} ${scriptPath}`);
-    const child = spawn(pythonExec, [scriptPath, '--server', ...modelArgs], {
+    const child = spawn(pythonExec, workerArgs, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     perfLog(
@@ -467,6 +499,11 @@ export class ScreenVisionService {
           if (parsed.status === 'ready') {
             clearTimeout(readyTimeout);
             rl.off('line', onLine);
+            console.log(
+              `[Vision] Worker ready (detector_loaded=${Boolean(
+                parsed.detector_loaded
+              )}, ocr_loaded=${Boolean(parsed.ocr_loaded)})`
+            );
             perfLog(
               `[Perf] Vision worker cold start (model load) took ${(performance.now() - workerStartTime).toFixed(0)}ms`
             );
@@ -556,11 +593,7 @@ export class ScreenVisionService {
       // Determine model path - prefer deki-yolo.pt if available
       let modelPath = process.env.AGLIT_VISION_MODEL;
       if (!modelPath) {
-        const venvModelsDir = path.join(
-          PathManager.getPythonVenvsPath(),
-          'vision',
-          'models'
-        );
+        const venvModelsDir = path.join(PathManager.getPythonVenvsPath(), 'vision', 'models');
         const tinyModelPath = path.join(venvModelsDir, 'yolov8n.pt');
         const dekiModelPath = path.join(venvModelsDir, 'deki-yolo.pt');
         if (fs.existsSync(tinyModelPath)) {
@@ -576,7 +609,9 @@ export class ScreenVisionService {
         output: params.outputDir,
         metadata: params.metadata ?? {},
         confidence: process.env.AGLIT_VISION_CONFIDENCE,
-        ocr_lang: process.env.AGLIT_VISION_OCR_LANG,
+        ocr_lang:
+          normalizeOcrLang(process.env.AGLIT_VISION_OCR_LANG) ??
+          (process.platform === 'win32' ? 'en' : undefined),
         model: modelPath,
       };
       console.log(

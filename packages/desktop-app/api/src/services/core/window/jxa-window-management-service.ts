@@ -344,13 +344,45 @@ async function enumerateWindowsWindows(filter: WindowFilter): Promise<Enumerated
   const filterBundle = normalizeFilterValue(filter.appId);
   const psScript = `
 $ErrorActionPreference = 'Stop';
+$user32Def = @'
+using System;
+using System.Runtime.InteropServices;
+public struct RECT {
+  public int Left;
+  public int Top;
+  public int Right;
+  public int Bottom;
+}
+public static class User32 {
+  [DllImport("user32.dll")]
+  public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetForegroundWindow();
+}
+'@
+Add-Type -TypeDefinition $user32Def -ErrorAction SilentlyContinue | Out-Null
+$foreground = [User32]::GetForegroundWindow()
 $windows = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | ForEach-Object {
+  $rect = New-Object RECT
+  $hasRect = [User32]::GetWindowRect([IntPtr]$_.MainWindowHandle, [ref]$rect)
+  $width = if ($hasRect) { $rect.Right - $rect.Left } else { 0 }
+  $height = if ($hasRect) { $rect.Bottom - $rect.Top } else { 0 }
+  $bounds = if ($hasRect -and $width -gt 0 -and $height -gt 0) {
+    @{ x = $rect.Left; y = $rect.Top; width = $width; height = $height }
+  } else { $null }
+  $processName = $_.ProcessName
+  $windowTitle = $_.MainWindowTitle
+  $appName = if ($processName -ieq 'ApplicationFrameHost' -and $windowTitle) { $windowTitle } else { $processName }
+  $isFrontmost = if ($foreground -and [Int64]$foreground -eq [Int64]$_.MainWindowHandle) { $true } else { $false }
   [PSCustomObject]@{
     id = [Int64]$_.MainWindowHandle
-    title = $_.MainWindowTitle
-    appName = $_.ProcessName
-    appId = if ($_.Path) { $_.Path } else { $_.ProcessName }
+    title = $windowTitle
+    appName = $appName
+    appId = if ($_.Path) { $_.Path } else { $processName }
     pid = $_.Id
+    bounds = $bounds
+    isFrontmost = $isFrontmost
   }
 };
 $windows | ConvertTo-Json -Compress
@@ -370,6 +402,8 @@ $windows | ConvertTo-Json -Compress
         appId: item.appId || item.appName,
         pid: item.pid,
         isOnScreen: true,
+        isFrontmost: Boolean(item.isFrontmost),
+        bounds: item.bounds ?? undefined,
       }))
       .filter(window => {
         if (filterBundle && !(window.appId || '').toLowerCase().includes(filterBundle)) {

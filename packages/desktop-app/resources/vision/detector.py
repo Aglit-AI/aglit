@@ -43,9 +43,17 @@ try:
 except Exception:  # pragma: no cover
     torch = None  # type: ignore
 
+try:
+    import cv2  # type: ignore
+except Exception:  # pragma: no cover
+    cv2 = None  # type: ignore
+
 
 def get_best_device() -> str:
     """Detect the best available device for inference (MPS > CUDA > CPU)."""
+    forced = os.environ.get('AGLIT_VISION_DEVICE')
+    if forced:
+        return forced.strip().lower()
     if torch is None:
         return 'cpu'
     if sys.platform == 'darwin':
@@ -122,19 +130,37 @@ def load_detector(model_path: str) -> Optional[Any]:
         return None
 
 
+def normalize_easyocr_langs(lang: str) -> List[str]:
+    if not lang:
+        return []
+    raw = [part.strip() for part in lang.split(',') if part.strip()]
+    langs: List[str] = []
+    for entry in raw:
+        base = entry.split('-')[0].split('_')[0].strip()
+        if base:
+            langs.append(base)
+    return langs
+
+
 def load_ocr(lang: str) -> Optional[Any]:
     if easyocr is None:
         return None
     try:
         device = get_best_device()
+        languages = normalize_easyocr_langs(lang)
+        if not languages:
+            return None
         if device == 'mps':
             try:
-                return easyocr.Reader([lang], gpu=True)
+                return easyocr.Reader(languages, gpu=True)
             except Exception:
-                return easyocr.Reader([lang], gpu=False)
+                return easyocr.Reader(languages, gpu=False)
         # EasyOCR uses gpu=True for CUDA
         use_gpu = device == 'cuda'
-        return easyocr.Reader([lang], gpu=use_gpu)
+        try:
+            return easyocr.Reader(languages, gpu=use_gpu)
+        except Exception:
+            return easyocr.Reader(languages, gpu=False)
     except Exception as exc:  # pragma: no cover
         print(f"⚠️ Failed to initialize EasyOCR ({lang}): {exc}", file=sys.stderr)
         return None
@@ -315,7 +341,12 @@ def run_ocr(reader: Any, image_path: str, lang: str) -> List[Dict[str, Any]]:
         return []
 
     try:
-        raw = reader.readtext(image_path, detail=1)
+        img_input = image_path
+        if cv2 is not None:
+            img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
+            if img is not None:
+                img_input = img
+        raw = reader.readtext(img_input, detail=1)
     except Exception as exc:  # pragma: no cover
         print(f"⚠️ OCR inference failed: {exc}", file=sys.stderr)
         return []

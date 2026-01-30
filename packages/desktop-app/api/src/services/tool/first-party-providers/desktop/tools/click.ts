@@ -7,6 +7,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ClickActionType, DisplayInfo } from '../../desktop/types';
+import { isBackgroundInputAllowed } from '../utils/background-input-whitelist';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
@@ -94,7 +95,9 @@ export class DesktopClickTool extends BaseDesktopTool {
       }
       // Cannot combine drag with special click types
       if (args.clickType && args.clickType !== 'left') {
-        throw new Error('Drag operations only support left click (default). Remove clickType or set to "left"');
+        throw new Error(
+          'Drag operations only support left click (default). Remove clickType or set to "left"'
+        );
       }
     }
 
@@ -106,9 +109,6 @@ export class DesktopClickTool extends BaseDesktopTool {
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      // Check macOS compatibility
-      this.checkMacOS();
-
       // Validate arguments
       this.validateArgs(args);
 
@@ -267,7 +267,9 @@ export class DesktopClickTool extends BaseDesktopTool {
         windowCoordinates.x < windowBounds.width &&
         windowCoordinates.y < windowBounds.height;
 
-      if (!withinBounds) {
+      const hasValidBounds =
+        windowBounds.width > 0 && windowBounds.height > 0 && Number.isFinite(windowBounds.width);
+      if (hasValidBounds && !withinBounds) {
         return this.formatErrorResult(
           `Coordinates must fall within the captured window bounds (width ${windowBounds.width}, height ${windowBounds.height}).`,
           {
@@ -325,13 +327,12 @@ export class DesktopClickTool extends BaseDesktopTool {
       );
 
       let method: string | undefined;
+      let inputMode: 'background' | 'foreground' = 'foreground';
       let focusAttempted = false;
       let focusSucceeded = false;
 
       // Check if this is a drag operation
-      const isDragOperation =
-        args.dragToX !== undefined &&
-        args.dragToY !== undefined;
+      const isDragOperation = args.dragToX !== undefined && args.dragToY !== undefined;
       let dragEndScreenX: number | undefined;
       let dragEndScreenY: number | undefined;
       let dragEndWindowCoordinates: { x: number; y: number } | undefined;
@@ -385,7 +386,7 @@ export class DesktopClickTool extends BaseDesktopTool {
           dragWindowCoords.x < windowBounds.width &&
           dragWindowCoords.y < windowBounds.height;
 
-        if (!dragWithinBounds) {
+        if (hasValidBounds && !dragWithinBounds) {
           return this.formatErrorResult(
             `Drag end coordinates must fall within the captured window bounds (width ${windowBounds.width}, height ${windowBounds.height}).`,
             {
@@ -420,6 +421,40 @@ export class DesktopClickTool extends BaseDesktopTool {
 
       const clickAction = async () => {
         if (!isDesktopTarget) {
+          const targetPid =
+            typeof targetWindow?.ownerProcessId === 'number' && targetWindow.ownerProcessId > 0
+              ? targetWindow.ownerProcessId
+              : await this.desktopService.getPidByBundleId(appId);
+          const backgroundClickType =
+            clickType === 'left' || clickType === 'right' || clickType === 'double'
+              ? clickType
+              : null;
+          const allowBackground =
+            !isDragOperation &&
+            targetPid !== null &&
+            backgroundClickType !== null &&
+            isBackgroundInputAllowed({ appId, appName, action: 'click' });
+
+          if (allowBackground && targetPid && backgroundClickType) {
+            const backgroundResult = await this.desktopService.clickInProcess(
+              targetPid,
+              screenX,
+              screenY,
+              backgroundClickType
+            );
+            if (backgroundResult.success) {
+              method = 'background_process';
+              inputMode = 'background';
+              console.log(
+                `✅ [DesktopClick] Background click delivered to ${appName} (pid ${targetPid})`
+              );
+              return;
+            }
+            console.warn(
+              `⚠️  [DesktopClick] Background click failed (${backgroundResult.error || 'unknown error'}). Falling back to focus + global click.`
+            );
+          }
+
           focusAttempted = true;
           try {
             focusSucceeded = await this.desktopService.focusWindow(
@@ -445,6 +480,7 @@ export class DesktopClickTool extends BaseDesktopTool {
         if (clickType === 'touchpad_expand') {
           await this.desktopService.touchpadExpand(screenX, screenY);
           method = 'touchpad_expand';
+          inputMode = 'foreground';
           console.log('✅ [DesktopClick] Touchpad expand gesture performed');
           return;
         }
@@ -456,12 +492,14 @@ export class DesktopClickTool extends BaseDesktopTool {
           );
           await this.desktopService.drag(screenX, screenY, dragEndScreenX, dragEndScreenY);
           method = this.desktopService.getAutomationMethod();
+          inputMode = 'foreground';
           console.log(`✅ [DesktopClick] Drag performed using ${method}`);
           return;
         }
 
         await this.desktopService.click(screenX, screenY, clickType);
         method = this.desktopService.getAutomationMethod();
+        inputMode = 'foreground';
         console.log(`✅ [DesktopClick] Click performed using ${method}`);
       };
 
@@ -527,6 +565,7 @@ export class DesktopClickTool extends BaseDesktopTool {
           method,
           focusAttempted,
           focusSucceeded,
+          inputMode,
           coordinateSystem,
           coordinateSummary,
           screenCoordinates: { x: screenX, y: screenY },
@@ -695,7 +734,8 @@ export class DesktopClickTool extends BaseDesktopTool {
       method = this.desktopService.getAutomationMethod();
     }
 
-    const summary = `Click performed on desktop at screen (${x}, ${y})\n\n` +
+    const summary =
+      `Click performed on desktop at screen (${x}, ${y})\n\n` +
       `**Type:** ${clickType}\n` +
       `**Method:** ${method}\n`;
 

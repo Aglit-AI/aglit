@@ -3,6 +3,13 @@
 const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+let sharp = null;
+try {
+  // Optional fallback when ImageMagick is unavailable
+  sharp = require('sharp');
+} catch {
+  sharp = null;
+}
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const brandingDir = path.join(__dirname, '..', 'assets', 'branding');
@@ -265,6 +272,16 @@ function copyOutputs() {
   const assetsDir = path.join(repoRoot, 'assets', 'icons');
   const logoSource = path.join(generatedDir, `logo-${logoSize}x${logoSize}.png`);
   const faviconSource = path.join(generatedDir, `icon-${faviconSize}x${faviconSize}.png`);
+  const androidResDir = path.join(
+    repoRoot,
+    'packages',
+    'mobile-app',
+    'android',
+    'app',
+    'src',
+    'main',
+    'res'
+  );
   const trayTarget = path.join(
     repoRoot,
     'packages',
@@ -292,6 +309,32 @@ function copyOutputs() {
     path.join(generatedDir, 'icon-1024x1024.png'),
     path.join(repoRoot, 'packages', 'mobile-app', 'assets', 'icon.png')
   );
+
+  // Update Android launcher icons if the native project exists.
+  if (fs.existsSync(androidResDir)) {
+    const appSquareSource = path.join(generatedDir, 'icon-1024x1024.png');
+    const foregroundSource = path.join(generatedDir, 'icon-trimmed.png');
+    const mipmapSizes = {
+      'mipmap-mdpi': 48,
+      'mipmap-hdpi': 72,
+      'mipmap-xhdpi': 96,
+      'mipmap-xxhdpi': 144,
+      'mipmap-xxxhdpi': 192,
+    };
+
+    Object.entries(mipmapSizes).forEach(([folder, size]) => {
+      const dir = path.join(androidResDir, folder);
+      ensureDir(dir);
+      const launcherTarget = path.join(dir, 'ic_launcher.webp');
+      const foregroundTarget = path.join(dir, 'ic_launcher_foreground.webp');
+      const foregroundSize = Math.round(size * 2.25); // 108, 162, 216, 324, 432
+
+      run(`magick "${appSquareSource}" -resize ${size}x${size} "${launcherTarget}"`);
+      run(
+        `magick "${foregroundSource}" -resize ${foregroundSize}x${foregroundSize} "${foregroundTarget}"`
+      );
+    });
+  }
 
   copyFile(logoSource, path.join(repoRoot, 'packages', 'web-app', 'public', 'logo.png'));
   copyFile(faviconSource, path.join(repoRoot, 'packages', 'web-app', 'public', 'favicon.png'));
@@ -345,10 +388,70 @@ function copyOutputs() {
   }
 }
 
+async function resizeWithSharp(input, output, size, format) {
+  if (!sharp) {
+    throw new Error('sharp not available for fallback icon resizing');
+  }
+  const pipeline = sharp(input).resize(size, size);
+  if (format === 'webp') {
+    await pipeline.webp({ quality: 90 }).toFile(output);
+    return;
+  }
+  await pipeline.png().toFile(output);
+}
+
+async function runSharpFallback() {
+  if (!sharp) {
+    console.warn('⚠️  Skipping branding asset generation (sharp not installed).');
+    return;
+  }
+
+  const sourceForApp = fs.existsSync(path.join(generatedDir, 'icon-1024x1024.png'))
+    ? path.join(generatedDir, 'icon-1024x1024.png')
+    : sourceIcon;
+  const sourceForForeground = fs.existsSync(trimmedIcon) ? trimmedIcon : sourceIcon;
+
+  const mobileIconTarget = path.join(repoRoot, 'packages', 'mobile-app', 'assets', 'icon.png');
+  await resizeWithSharp(sourceForApp, mobileIconTarget, 1024, 'png');
+
+  const androidResDir = path.join(
+    repoRoot,
+    'packages',
+    'mobile-app',
+    'android',
+    'app',
+    'src',
+    'main',
+    'res'
+  );
+  if (fs.existsSync(androidResDir)) {
+    const mipmapSizes = {
+      'mipmap-mdpi': 48,
+      'mipmap-hdpi': 72,
+      'mipmap-xhdpi': 96,
+      'mipmap-xxhdpi': 144,
+      'mipmap-xxxhdpi': 192,
+    };
+    for (const [folder, size] of Object.entries(mipmapSizes)) {
+      const dir = path.join(androidResDir, folder);
+      ensureDir(dir);
+      const launcherTarget = path.join(dir, 'ic_launcher.webp');
+      const foregroundTarget = path.join(dir, 'ic_launcher_foreground.webp');
+      const foregroundSize = Math.round(size * 2.25);
+      await resizeWithSharp(sourceForApp, launcherTarget, size, 'webp');
+      await resizeWithSharp(sourceForForeground, foregroundTarget, foregroundSize, 'webp');
+    }
+    console.log('✅ Android launcher icons updated via sharp fallback.');
+  }
+}
+
 function main() {
   const hasMagick = hasCommand('command -v magick', 'ImageMagick (magick)');
   if (!hasMagick) {
-    console.warn('⚠️  Skipping branding asset generation (ImageMagick not installed).');
+    console.warn('⚠️  ImageMagick missing; using sharp fallback for mobile/android icons.');
+    runSharpFallback().catch(error => {
+      console.warn('⚠️  Sharp fallback failed:', error);
+    });
     return;
   }
 

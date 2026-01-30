@@ -165,6 +165,30 @@ async function installPythonDeps(prefix) {
     return false;
   }
   log('Vision dependencies installed successfully', prefix);
+
+  const torchPackages = process.env.AGLIT_VISION_TORCH_PACKAGES;
+  const torchIndexUrl = process.env.AGLIT_VISION_TORCH_INDEX_URL;
+  if (torchPackages || torchIndexUrl) {
+    const packages = torchPackages
+      ? torchPackages
+          .split(',')
+          .map(p => p.trim())
+          .filter(Boolean)
+      : ['torch', 'torchvision', 'torchaudio'];
+    const args = ['-m', 'pip', 'install', ...packages];
+    if (torchIndexUrl) {
+      args.push('--index-url', torchIndexUrl);
+    }
+    log(
+      `Installing Torch packages for GPU: ${packages.join(' ')}${torchIndexUrl ? ` (index ${torchIndexUrl})` : ''}`,
+      prefix
+    );
+    const torchInstalled = await spawnAsync(venvPython, args, { cwd: ROOT }, prefix);
+    if (!torchInstalled) {
+      warn('Failed to install GPU torch packages; OCR will fall back to CPU.', prefix);
+    }
+  }
+
   return true;
 }
 

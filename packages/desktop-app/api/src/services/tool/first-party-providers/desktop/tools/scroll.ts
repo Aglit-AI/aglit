@@ -5,6 +5,7 @@ import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { DisplayInfo } from '../../desktop/types';
+import { isBackgroundInputAllowed } from '../utils/background-input-whitelist';
 
 /**
  * Scroll tool - performs scroll operations in the target window without stealing focus
@@ -27,7 +28,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Scroll within the specified application window (no focus change required). Set appId to "desktop" to perform raw desktop scrolling using screen coordinates.';
+    return 'Scroll within the specified application window. Background scrolling is only used for whitelisted apps; otherwise the target app will be focused. Set appId to "desktop" to perform raw desktop scrolling using screen coordinates.';
   }
 
   get shortDescription(): string {
@@ -136,10 +137,13 @@ export class DesktopScrollTool extends BaseDesktopTool {
             : 'at current cursor position';
       console.log(`🖱️  [DesktopScroll] Scrolling ${direction} by ${amount}px ${locationStr}`);
 
+      const appName = await this.getAppNameFromBundleId(appId);
       const targetPid =
         typeof targetWindow.ownerProcessId === 'number' ? targetWindow.ownerProcessId : null;
       const canUseBackgroundScroll =
-        process.platform === 'darwin' && targetPid !== null && targetPid > 0;
+        targetPid !== null &&
+        targetPid > 0 &&
+        isBackgroundInputAllowed({ appId, appName, action: 'scroll' });
       let method: string | undefined;
       let inputMode: 'background' | 'global_event' = 'global_event';
 
@@ -157,18 +161,40 @@ export class DesktopScrollTool extends BaseDesktopTool {
       }
 
       if (!method) {
-        // Move cursor to position if coordinates provided
-        if (x !== undefined && y !== undefined) {
-          await this.desktopService.moveCursor(x, y);
-          // Small delay to ensure cursor is at position
-          await new Promise(resolve => setTimeout(resolve, 50));
+        const foregroundScroll = async () => {
+          try {
+            await this.desktopService.focusWindow(
+              appId,
+              windowId,
+              targetWindow?.ownerName || appName
+            );
+          } catch (focusError) {
+            console.warn(
+              `⚠️  [DesktopScroll] Focus attempt failed for ${appName}:`,
+              focusError instanceof Error ? focusError.message : focusError
+            );
+          }
+
+          // Move cursor to position if coordinates provided
+          if (x !== undefined && y !== undefined) {
+            await this.desktopService.moveCursor(x, y);
+            // Small delay to ensure cursor is at position
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+
+          // Delegate to platform-specific automation implementation
+          await this.desktopService.scroll(amount, direction);
+
+          method = this.desktopService.getAutomationMethod();
+          inputMode = 'global_event';
+          console.log(`✅ [DesktopScroll] Scroll performed using ${method}`);
+        };
+
+        if (isDesktopTarget) {
+          await foregroundScroll();
+        } else {
+          await this.executeWithFocusPreservation(foregroundScroll);
         }
-
-        // Delegate to platform-specific automation implementation
-        await this.desktopService.scroll(amount, direction);
-
-        method = this.desktopService.getAutomationMethod();
-        console.log(`✅ [DesktopScroll] Scroll performed using ${method}`);
       }
 
       if (!method) {
@@ -176,7 +202,6 @@ export class DesktopScrollTool extends BaseDesktopTool {
       }
 
       // Capture app frame after scroll
-      const appName = await this.getAppNameFromBundleId(appId);
       await this.captureAppFrameAfterAction(context, {
         appId,
         windowId,

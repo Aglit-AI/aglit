@@ -3,6 +3,18 @@ import * as fs from 'fs';
 import { promisify } from 'util';
 
 const execAsync = promisify(exec);
+const commandExists = (command: string): boolean => {
+  try {
+    if (process.platform === 'win32') {
+      execSync(`where ${command}`, { stdio: 'ignore' });
+    } else {
+      execSync(`which ${command}`, { stdio: 'ignore' });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /**
  * Supported GUI-based IDEs/editors for file opening.
@@ -539,10 +551,9 @@ export class FileEditorUIService {
       let isInstalled = false;
 
       // Check CLI command availability
-      try {
-        execSync(`which ${config.cliCommand}`, { stdio: 'ignore' });
+      if (commandExists(config.cliCommand)) {
         isInstalled = true;
-      } catch {
+      } else {
         // CLI not in PATH, check app paths on macOS
         if (process.platform === 'darwin' && config.macPaths) {
           isInstalled = config.macPaths.some(appPath => fs.existsSync(appPath));
@@ -576,10 +587,9 @@ export class FileEditorUIService {
     if (!config) return false;
 
     // Check if CLI is available
-    try {
-      execSync(`which ${config.cliCommand}`, { stdio: 'ignore' });
+    if (commandExists(config.cliCommand)) {
       return true;
-    } catch {
+    } else {
       // Check macOS app paths
       if (process.platform === 'darwin' && config.macPaths) {
         return config.macPaths.some(appPath => fs.existsSync(appPath));

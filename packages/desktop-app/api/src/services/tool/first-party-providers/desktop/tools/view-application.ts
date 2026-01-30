@@ -1415,8 +1415,14 @@ export class DesktopViewTool extends BaseDesktopTool {
       this.screenVisionService = container.resolve(ScreenVisionService);
       return this.screenVisionService;
     } catch (error) {
-      console.warn('⚠️ [DesktopView] ScreenVisionService unavailable:', error);
-      return null;
+      console.warn('⚠️ [DesktopView] ScreenVisionService unavailable via DI, falling back:', error);
+      try {
+        this.screenVisionService = new ScreenVisionService();
+        return this.screenVisionService;
+      } catch (fallbackError) {
+        console.warn('⚠️ [DesktopView] ScreenVisionService fallback failed:', fallbackError);
+        return null;
+      }
     }
   }
 

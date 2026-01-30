@@ -21,6 +21,7 @@ import {
   PermissionsAndroid,
   PixelRatio,
   Platform,
+  StatusBar as RNStatusBar,
   RefreshControl,
   SafeAreaView,
   ScrollView,
@@ -248,12 +249,34 @@ if (Platform.OS !== 'web') {
 
 // API Configuration - loaded from environment variables with production defaults
 // Set EXPO_PUBLIC_* variables in .env.development or .env.production
-const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://app.aglit.ai/api';
-let CHAT_HOST_URL = 'https://app.aglit.ai';
-try {
-  CHAT_HOST_URL = new URL(API_BASE_URL).origin;
-} catch (error) {
-  console.warn('[config] Failed to derive CHAT_HOST_URL from API_BASE_URL:', error);
+const normalizeLocalhostForAndroid = (value: string): string => {
+  if (Platform.OS !== 'android') {
+    return value;
+  }
+  try {
+    const parsed = new URL(value);
+    if (['localhost', '127.0.0.1', '::1'].includes(parsed.hostname)) {
+      parsed.hostname = '10.0.2.2';
+      return parsed.toString();
+    }
+  } catch {
+    // ignore parse failures (leave value as-is)
+  }
+  return value;
+};
+
+const RAW_API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://app.aglit.ai/api';
+const RAW_CHAT_HOST_URL = process.env.EXPO_PUBLIC_CHAT_HOST_URL;
+const API_BASE_URL = normalizeLocalhostForAndroid(RAW_API_BASE_URL);
+let CHAT_HOST_URL = RAW_CHAT_HOST_URL
+  ? normalizeLocalhostForAndroid(RAW_CHAT_HOST_URL)
+  : 'https://app.aglit.ai';
+if (!RAW_CHAT_HOST_URL) {
+  try {
+    CHAT_HOST_URL = new URL(API_BASE_URL).origin;
+  } catch (error) {
+    console.warn('[config] Failed to derive CHAT_HOST_URL from API_BASE_URL:', error);
+  }
 }
 // Remote access API uses a different path prefix that routes to the desktop app's API server
 const REMOTE_ACCESS_API_URL = `${CHAT_HOST_URL}/remote-access/user/api`;
@@ -3188,6 +3211,63 @@ export default function App(): React.JSX.Element {
     return `
 (function () {
   const apply = () => {
+    // Forward console logs + errors to React Native for easier debugging
+    try {
+      if (!window.__AGLIT_CONSOLE_PATCHED__) {
+        window.__AGLIT_CONSOLE_PATCHED__ = true;
+        const safeStringify = value => {
+          try {
+            if (typeof value === 'string') {
+              return value;
+            }
+            return JSON.stringify(value);
+          } catch (error) {
+            return String(value);
+          }
+        };
+        const postConsole = (level, args) => {
+          try {
+            const message = Array.from(args || [])
+              .map(arg => safeStringify(arg))
+              .join(' ');
+            if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+              window.ReactNativeWebView.postMessage(
+                JSON.stringify({ type: 'console', level: level, message: message })
+              );
+            }
+          } catch (error) {
+            // swallow
+          }
+        };
+        ['log', 'info', 'warn', 'error', 'debug'].forEach(level => {
+          const original = console[level];
+          console[level] = function () {
+            postConsole(level, arguments);
+            if (original) {
+              try {
+                return original.apply(console, arguments);
+              } catch (error) {
+                // ignore console failures
+              }
+            }
+          };
+        });
+        window.addEventListener('error', event => {
+          postConsole('error', [
+            event && event.message ? event.message : 'window.error',
+            event && event.filename ? event.filename : '',
+            event && typeof event.lineno === 'number' ? event.lineno : '',
+          ]);
+        });
+        window.addEventListener('unhandledrejection', event => {
+          const reason = event && event.reason ? event.reason : 'unhandledrejection';
+          postConsole('error', ['unhandledrejection', reason]);
+        });
+      }
+    } catch (error) {
+      // swallow
+    }
+
     // Configure remote access API globals (required for proper URL prefixing)
     // Without these, the WebView would use unprefixed paths like /chats/... instead of /remote-access/user/api/chats/...
     try {
@@ -4191,22 +4271,13 @@ true;
   useEffect(() => {
     console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
     try {
-      const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] & {
-        androidClientId?: string;
-      } = {
+      const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
         iosClientId: GOOGLE_IOS_CLIENT_ID,
         webClientId: GOOGLE_WEB_CLIENT_ID,
         scopes: ['openid', 'email', 'profile'],
         offlineAccess: true,
         forceCodeForRefreshToken: true,
       };
-      if (Platform.OS === 'android' && GOOGLE_ANDROID_CLIENT_ID) {
-        googleSignInConfig.androidClientId = GOOGLE_ANDROID_CLIENT_ID;
-      } else if (Platform.OS === 'android' && !GOOGLE_ANDROID_CLIENT_ID) {
-        console.warn(
-          '[auth] EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID is not set; falling back to web client ID'
-        );
-      }
       GoogleSignin.configure(googleSignInConfig);
     } catch (error) {
       console.error('[auth] GoogleSignin configure failed', error);
@@ -7679,11 +7750,13 @@ true;
   // Render chat overlay outside SafeAreaView for full-screen coverage
   return (
     <View style={styles.safeArea}>
-      <SafeAreaView style={styles.safeArea}>{appContent}</SafeAreaView>
+      <SafeAreaView style={styles.safeAreaInset}>{appContent}</SafeAreaView>
       {renderChatOverlay()}
     </View>
   );
 }
+
+const ANDROID_STATUS_BAR_HEIGHT = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
 
 const styles = StyleSheet.create({
   webViewOnlySafeArea: {
@@ -7697,6 +7770,11 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: '#0a1628',
+  },
+  safeAreaInset: {
+    flex: 1,
+    backgroundColor: '#0a1628',
+    paddingTop: ANDROID_STATUS_BAR_HEIGHT,
   },
   gradientBackground: {
     ...StyleSheet.absoluteFillObject,
@@ -7756,7 +7834,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     paddingTop: 24,
-    paddingBottom: 48,
+    paddingBottom: Platform.OS === 'android' ? 24 : 48,
     gap: 20,
   },
   sessionAlert: {
@@ -8781,7 +8859,8 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
     justifyContent: 'space-between',
     gap: 14,
-    paddingVertical: 20,
+    paddingTop: 20,
+    paddingBottom: Platform.OS === 'android' ? 14 : 20,
     paddingHorizontal: 22,
     borderRadius: 24,
     borderWidth: 1,
@@ -9061,11 +9140,13 @@ const styles = StyleSheet.create({
   chatOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#020617',
+    paddingTop: ANDROID_STATUS_BAR_HEIGHT,
     zIndex: 9999,
   },
   chatSafeArea: {
     flex: 1,
     backgroundColor: '#020617',
+    paddingTop: ANDROID_STATUS_BAR_HEIGHT,
   },
   chatHeader: {
     paddingHorizontal: 16,

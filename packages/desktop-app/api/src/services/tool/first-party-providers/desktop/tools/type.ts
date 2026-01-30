@@ -9,6 +9,7 @@ import {
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool, extractReasonFromArgs } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
+import { isBackgroundInputAllowed } from '../utils/background-input-whitelist';
 
 /**
  * Type tool - types text into a specific application window without stealing focus
@@ -31,7 +32,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Type text into app window by bundle ID. windowId is optional - if omitted, types in the frontmost window. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter.`;
+    return `Type text into app window by bundle ID. windowId is optional - if omitted, types in the frontmost window. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. Background typing is only used for whitelisted apps; otherwise the target app will be focused.`;
   }
 
   get shortDescription(): string {
@@ -152,8 +153,10 @@ export class DesktopTypeTool extends BaseDesktopTool {
       }
 
       const canUseBackgroundTyping =
-        process.platform === 'darwin' && targetPid !== null && targetPid > 0;
-      let method: string;
+        targetPid !== null &&
+        targetPid > 0 &&
+        isBackgroundInputAllowed({ appId, appName, action: 'type' });
+      let method: string = this.desktopService.getAutomationMethod();
       let inputMode: 'background' | 'global_event' = 'global_event';
 
       const sendAutocompleteEscape = async (phase: 'before' | 'after') => {
@@ -185,11 +188,28 @@ export class DesktopTypeTool extends BaseDesktopTool {
         console.warn(
           '⚠️  [DesktopType] Background typing unavailable; falling back to foreground automation.'
         );
-        await sendAutocompleteEscape('before');
-        await this.desktopService.type(processedText, delay);
-        await sendAutocompleteEscape('after');
-        method = this.desktopService.getAutomationMethod();
-        console.log(`✅ [DesktopType] Text typed using ${method}`);
+        const foregroundType = async () => {
+          try {
+            await this.desktopService.focusWindow(
+              appId,
+              windowId,
+              targetWindow?.ownerName || appName
+            );
+          } catch (focusError) {
+            console.warn(
+              `⚠️  [DesktopType] Focus attempt failed for ${appName}:`,
+              focusError instanceof Error ? focusError.message : focusError
+            );
+          }
+
+          await sendAutocompleteEscape('before');
+          await this.desktopService.type(processedText, delay);
+          await sendAutocompleteEscape('after');
+          method = this.desktopService.getAutomationMethod();
+          console.log(`✅ [DesktopType] Text typed using ${method}`);
+        };
+
+        await this.executeWithFocusPreservation(foregroundType);
       }
 
       // Capture app frame after typing

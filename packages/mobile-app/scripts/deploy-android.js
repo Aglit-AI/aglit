@@ -85,8 +85,17 @@ function run(command, options = {}) {
 function resolveAndroidHome() {
   if (process.env.ANDROID_HOME) return process.env.ANDROID_HOME;
   if (process.env.ANDROID_SDK_ROOT) return process.env.ANDROID_SDK_ROOT;
-  const defaultPath = path.join(os.homedir(), 'Library/Android/sdk');
-  if (fs.existsSync(defaultPath)) return defaultPath;
+  const homeDir = os.homedir();
+  const candidates = [
+    path.join(homeDir, 'Library/Android/sdk'),
+    path.join(homeDir, 'AppData/Local/Android/Sdk'),
+    'C:\\Android\\sdk',
+    path.join(homeDir, 'Android/Sdk'),
+    '/opt/android-sdk',
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
   return null;
 }
 

@@ -46,12 +46,23 @@ function computeNativeDepsHash() {
     path.join(projectRoot, 'app.json'),
     path.join(projectRoot, 'pnpm-lock.yaml'),
     path.join(projectRoot, '../../pnpm-lock.yaml'), // monorepo lockfile
+    path.join(projectRoot, 'assets', 'icon.png'),
     // iOS-specific files that affect native builds
     path.join(projectRoot, 'ios/AglitAI/AglitAI.entitlements'),
     path.join(projectRoot, 'ios/AglitAI/Info.plist'),
     // Android-specific files that affect native builds
     path.join(projectRoot, 'android/app/build.gradle'),
     path.join(projectRoot, 'android/gradle.properties'),
+    path.join(projectRoot, 'android/app/src/main/res/mipmap-mdpi/ic_launcher.webp'),
+    path.join(projectRoot, 'android/app/src/main/res/mipmap-hdpi/ic_launcher.webp'),
+    path.join(projectRoot, 'android/app/src/main/res/mipmap-xhdpi/ic_launcher.webp'),
+    path.join(projectRoot, 'android/app/src/main/res/mipmap-xxhdpi/ic_launcher.webp'),
+    path.join(projectRoot, 'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp'),
+    path.join(projectRoot, 'android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.webp'),
+    path.join(projectRoot, 'android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.webp'),
+    path.join(projectRoot, 'android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.webp'),
+    path.join(projectRoot, 'android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.webp'),
+    path.join(projectRoot, 'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.webp'),
   ];
 
   const hash = crypto.createHash('sha256');
@@ -258,9 +269,38 @@ function buildIosDev(simulatorName, reason = 'not found') {
 function resolveAndroidHome() {
   if (process.env.ANDROID_HOME) return process.env.ANDROID_HOME;
   if (process.env.ANDROID_SDK_ROOT) return process.env.ANDROID_SDK_ROOT;
-  const defaultPath = path.join(require('node:os').homedir(), 'Library/Android/sdk');
-  if (fs.existsSync(defaultPath)) return defaultPath;
+  const homeDir = require('node:os').homedir();
+  const candidates = [
+    path.join(homeDir, 'Library/Android/sdk'),
+    path.join(homeDir, 'AppData/Local/Android/Sdk'),
+    'C:\\Android\\sdk',
+    path.join(homeDir, 'Android/Sdk'),
+    '/opt/android-sdk',
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
   return null;
+}
+
+function getAdbPath(androidHome) {
+  if (!androidHome) return null;
+  const adbName = process.platform === 'win32' ? 'adb.exe' : 'adb';
+  const adbPath = path.join(androidHome, 'platform-tools', adbName);
+  return fs.existsSync(adbPath) ? adbPath : null;
+}
+
+function getEmulatorPath(androidHome) {
+  if (!androidHome) return null;
+  const emulatorName = process.platform === 'win32' ? 'emulator.exe' : 'emulator';
+  const emulatorPath = path.join(androidHome, 'emulator', emulatorName);
+  return fs.existsSync(emulatorPath) ? emulatorPath : null;
+}
+
+function sleepMs(ms) {
+  const buffer = new SharedArrayBuffer(4);
+  const view = new Int32Array(buffer);
+  Atomics.wait(view, 0, 0, ms);
 }
 
 /**
@@ -268,8 +308,11 @@ function resolveAndroidHome() {
  * Returns { id, name } or null.
  */
 function getRunningAndroidEmulator() {
+  const androidHome = resolveAndroidHome();
+  const adbPath = getAdbPath(androidHome);
+  const adb = adbPath ? `"${adbPath}"` : 'adb';
   try {
-    const output = execSync('adb devices', { encoding: 'utf8' });
+    const output = execSync(`${adb} devices`, { encoding: 'utf8' });
     for (const line of output.split('\n')) {
       const match = line.match(/^(emulator-\d+)\s+device$/);
       if (match) {
@@ -277,7 +320,7 @@ function getRunningAndroidEmulator() {
         let name = match[1];
         try {
           name =
-            execSync(`adb -s ${match[1]} emu avd name`, {
+            execSync(`${adb} -s ${match[1]} emu avd name`, {
               encoding: 'utf8',
               timeout: 3000,
             })
@@ -309,9 +352,11 @@ function bootAndroidEmulatorIfNeeded() {
     return null;
   }
 
-  const emulatorBin = path.join(androidHome, 'emulator', 'emulator');
-  if (!fs.existsSync(emulatorBin)) {
-    console.error(`[mobile-app] emulator binary not found at ${emulatorBin}`);
+  const emulatorBin = getEmulatorPath(androidHome);
+  if (!emulatorBin) {
+    console.error(
+      `[mobile-app] emulator binary not found at ${path.join(androidHome, 'emulator')}`
+    );
     return null;
   }
 
@@ -347,10 +392,12 @@ function bootAndroidEmulatorIfNeeded() {
   // Wait for emulator to come online (up to 60s)
   console.log('[mobile-app] Waiting for emulator to boot...');
   const deadline = Date.now() + 60000;
+  const adbPath = getAdbPath(androidHome);
+  const adb = adbPath ? `"${adbPath}"` : 'adb';
   while (Date.now() < deadline) {
     try {
-      execSync('sleep 2');
-      const result = execSync('adb devices', { encoding: 'utf8' });
+      sleepMs(2000);
+      const result = execSync(`${adb} devices`, { encoding: 'utf8' });
       const match = result.match(/^(emulator-\d+)\s+device$/m);
       if (match) {
         console.log(`[mobile-app] Emulator booted: ${avdName} (${match[1]})`);
@@ -369,8 +416,11 @@ function bootAndroidEmulatorIfNeeded() {
  * Check if the dev build is installed on an Android device/emulator.
  */
 function isAndroidDevBuildInstalled(deviceId) {
+  const androidHome = resolveAndroidHome();
+  const adbPath = getAdbPath(androidHome);
+  const adb = adbPath ? `"${adbPath}"` : 'adb';
   try {
-    const output = execSync(`adb -s "${deviceId}" shell pm list packages "${androidPackage}"`, {
+    const output = execSync(`${adb} -s "${deviceId}" shell pm list packages "${androidPackage}"`, {
       encoding: 'utf8',
     });
     return output.includes(`package:${androidPackage}`);
@@ -403,8 +453,11 @@ function buildAndroidDev(reason = 'not found') {
 
       try {
         console.log(`[mobile-app] Manually launching ${androidPackage}...`);
+        const androidHome = resolveAndroidHome();
+        const adbPath = getAdbPath(androidHome);
+        const adb = adbPath ? `"${adbPath}"` : 'adb';
         execSync(
-          `adb -s "${emulator.id}" shell monkey -p "${androidPackage}" -c android.intent.category.LAUNCHER 1`,
+          `${adb} -s "${emulator.id}" shell monkey -p "${androidPackage}" -c android.intent.category.LAUNCHER 1`,
           { stdio: 'inherit' }
         );
         console.log('[mobile-app] App launched successfully.');

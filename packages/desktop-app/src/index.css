@@ -1174,7 +1174,7 @@ textarea:focus {
 /* Windows title bar overlay -- allow content to flow to the top so only the native
    window controls are visible (no extra header bar). */
 .platform-win32 #root {
-  padding-top: 0;
+  padding-top: 3px;
 }
 
 /* The app already defines drag regions in the UI; avoid an extra top strip. */
@@ -1202,7 +1202,7 @@ textarea:focus {
 
 /* On Windows, the startup screen can also sit flush to the top. */
 .platform-win32 .startup-screen {
-  padding-top: 0;
+  padding-top: 3px;
 }
 
 /* Truncate from start (left side) utility - useful for file paths */
