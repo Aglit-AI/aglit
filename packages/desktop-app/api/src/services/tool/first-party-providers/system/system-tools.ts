@@ -119,6 +119,8 @@ import { ViewAppLogsTool } from './tools/view-app-logs-tool';
 import { voiceTTSService } from '../../../voice/voice-tts-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const MAX_OPEN_APPS_SUMMARY = 5;
+const OPEN_APPS_OCR_HINT =
+  'Hint: use p1_desktop_view on these apps/windows, then p1_file action=image_to_text on the screenshot path to read on-screen text.';
 
 const formatOpenAppsSummary = (openApps?: OpenAppInfo[] | null): string | null => {
   if (!openApps || openApps.length === 0) {
@@ -133,7 +135,8 @@ const formatOpenAppsSummary = (openApps?: OpenAppInfo[] | null): string | null =
   };
 
   const sorted = [...openApps].sort(
-    (a, b) => (a.zOrderIndex ?? Number.POSITIVE_INFINITY) - (b.zOrderIndex ?? Number.POSITIVE_INFINITY)
+    (a, b) =>
+      (a.zOrderIndex ?? Number.POSITIVE_INFINITY) - (b.zOrderIndex ?? Number.POSITIVE_INFINITY)
   );
   const visibleApps = sorted.slice(0, MAX_OPEN_APPS_SUMMARY);
   const lines = visibleApps.map((app, index) => {
@@ -144,6 +147,7 @@ const formatOpenAppsSummary = (openApps?: OpenAppInfo[] | null): string | null =
   if (sorted.length > MAX_OPEN_APPS_SUMMARY) {
     lines.push(`...and ${sorted.length - MAX_OPEN_APPS_SUMMARY} more`);
   }
+  lines.push(OPEN_APPS_OCR_HINT);
   return lines.join('\n');
 };
 

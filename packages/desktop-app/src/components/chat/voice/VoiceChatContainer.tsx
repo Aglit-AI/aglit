@@ -540,7 +540,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       }
       return;
     }
-    setStickyPendingApproval(prev => (prev && prev.status === 'pending' ? prev : null));
+    setStickyPendingApproval(null);
   }, [pendingApprovalFromStore]);
 
   const effectivePendingApproval = pendingApprovalFromStore ?? stickyPendingApproval;
@@ -583,6 +583,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const [isLoaded, setIsLoaded] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [phase, setPhase] = useState<AvatarPhase>('entering');
+  const [spokenDialogHold, setSpokenDialogHold] = useState<string | null>(null);
   const lastDialogDebugRef = useRef<{
     sessionId: string | null;
     text: string;
@@ -643,6 +644,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     restoreSceneState,
     onAnimationComplete: baseOnAnimationComplete,
   } = avatarController;
+  // Effective speaking state - either from avatar controller or TTS playback
+  const effectivelySpeaking = isSpeaking || effectiveIsTTSPlaying;
+
+  useEffect(() => {
+    setSpokenDialogHold(null);
+  }, [resolvedSessionId]);
 
   useEffect(() => {
     if (!restoredDialogContent) {
@@ -1037,7 +1044,28 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     conversation?.sessionContext?.lastDialogContent ?? fallbackDialog?.text ?? '';
   const resolvedDialogKind =
     conversation?.sessionContext?.lastDialogKind ?? fallbackDialog?.kind ?? null;
-  const displayDialogText = stripAllTTSFormatting(resolvedDialogText, userInfoForSubstitution);
+
+  useEffect(() => {
+    if (resolvedDialogKind !== 'spoken') {
+      return;
+    }
+    const trimmed = resolvedDialogText.trim();
+    if (!trimmed) {
+      return;
+    }
+    setSpokenDialogHold(trimmed);
+  }, [resolvedDialogKind, resolvedDialogText]);
+
+  useEffect(() => {
+    if (!effectivelySpeaking) {
+      setSpokenDialogHold(null);
+    }
+  }, [effectivelySpeaking]);
+
+  const dialogSourceText =
+    effectivelySpeaking && spokenDialogHold ? spokenDialogHold : resolvedDialogText;
+  const dialogSourceKind = effectivelySpeaking && spokenDialogHold ? 'spoken' : resolvedDialogKind;
+  const displayDialogText = stripAllTTSFormatting(dialogSourceText, userInfoForSubstitution);
   const shouldShowFillerText =
     effectiveIsLoading &&
     !displayDialogText &&
@@ -1048,7 +1076,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         userInfoForSubstitution
       )
     : '';
-  const isItalicDialogText = resolvedDialogKind !== 'spoken' && !fillerText;
+  const isItalicDialogText = dialogSourceKind !== 'spoken' && !fillerText;
   const effectiveDialogText = displayDialogText || fillerText || '';
 
   useEffect(() => {
@@ -1100,9 +1128,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   ]);
 
   const shouldRenderDialog = true;
-
-  // Effective speaking state - either from avatar controller or TTS playback
-  const effectivelySpeaking = isSpeaking || effectiveIsTTSPlaying;
 
   // Log when speaking state changes
   const prevEffectivelySpeakingRef = useRef(effectivelySpeaking);

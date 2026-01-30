@@ -350,7 +350,7 @@ export class WaitForMessageTool extends BaseTool {
         const summary = await getFrontmostAppsContext({
           desktopService,
           screenVisionService,
-          maxApps: 5,
+          maxApps: 10,
           sessionId,
           allowCapture: true,
           captureOnce: true,
@@ -362,7 +362,7 @@ export class WaitForMessageTool extends BaseTool {
         // Vision context is optional; fall back to window summaries.
       }
       const windows = await desktopService.getWindows();
-      return formatFrontmostWindowSummary(windows, { maxApps: 5 });
+      return formatFrontmostWindowSummary(windows, { maxApps: 10 });
     } catch {
       return null;
     }

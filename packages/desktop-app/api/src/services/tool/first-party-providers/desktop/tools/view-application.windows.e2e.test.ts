@@ -143,7 +143,7 @@ const resolveAppFromList = (
   };
 };
 
-DESCRIBE('Desktop view + vision (Windows)', () => {
+DESCRIBE('Desktop view + OCR (Windows)', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -164,7 +164,7 @@ DESCRIBE('Desktop view + vision (Windows)', () => {
     const agent = await harness.createTestAgent({
       id: 'desktop-view-windows-e2e',
       name: 'Desktop View Windows E2E',
-      shortDescription: 'Windows desktop view/vision test agent',
+      shortDescription: 'Windows desktop view/OCR test agent',
       provider: 'claude',
       toolIds: ['p1_desktop', 'p1_file'],
       systemPrompt: 'You are a test agent for desktop view.',
@@ -179,7 +179,7 @@ DESCRIBE('Desktop view + vision (Windows)', () => {
   });
 
   it(
-    'captures app view with vision payload when available',
+    'captures app view with OCR payload when available',
     async () => {
       if (process.platform !== 'win32') return;
       if (!serverAvailable || !agentId) return;
@@ -240,7 +240,6 @@ DESCRIBE('Desktop view + vision (Windows)', () => {
             action: 'view',
             appId: appEntry.appId,
             appName: appEntry.appName,
-            visionMode: 'sync',
             format: 'png',
             includeScriptingInfo: true,
           },
@@ -295,10 +294,24 @@ DESCRIBE('Desktop view + vision (Windows)', () => {
       expect(typeof firstWindow.screenshotPath).toBe('string');
       expect(typeof firstWindow.screenshotUri).toBe('string');
 
-      const visionPresent = hasVisionPayload(windows);
-      if (!visionPresent) {
+      const screenshotPath = extractScreenshotPath(viewResult) || firstWindow?.screenshotPath;
+      if (typeof screenshotPath !== 'string' || screenshotPath.length === 0) {
+        throw new Error(`View succeeded for ${selectedApp} but no screenshot path was returned.`);
+      }
+
+      const ocrResult = await harness.executeTool(
+        'p1_file',
+        { action: 'image_to_text', file_path: screenshotPath },
+        agentId,
+        { sessionId: `image-to-text-${Date.now().toString(36)}` }
+      );
+
+      const ocrPayload = parseImageToTextPayload(ocrResult?.response || '');
+      const ocrPresent =
+        ocrPayload && Array.isArray(ocrPayload.elements) && ocrPayload.elements.length > 0;
+      if (!ocrPresent) {
         const message =
-          `⚠️ Vision payload missing for ${selectedApp}. ` +
+          `⚠️ OCR payload missing for ${selectedApp}. ` +
           `Set REQUIRE_DESKTOP_VISION=true to fail this test.`;
         if (REQUIRE_VISION) {
           throw new Error(message);

@@ -1331,9 +1331,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           llmChunkSessionRef.current = eventSessionId;
         }
         const dialogKind = event.spoken ? 'spoken' : 'assistant';
-        const nextText = event.spoken
-          ? event.text
-          : `${llmChunkBufferRef.current}${event.text}`;
+        const nextText = event.spoken ? event.text : `${llmChunkBufferRef.current}${event.text}`;
         llmChunkBufferRef.current = nextText;
         queueVoiceDialogUpdate(
           activeVoiceSessionId,
@@ -3427,9 +3425,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     const trimmedMessage = message.trim();
+    const pendingAttachment = getPendingAttachment(attachmentSessionId);
+    const pendingApproval =
+      pendingToolApproval ??
+      (currentSession?.pausedAction?.status === 'pending' ? currentSession.pausedAction : null);
+
+    if (pendingApproval && trimmedMessage) {
+      if (pendingAttachment) {
+        showError('Attachments are not supported while a tool approval is pending.');
+        return;
+      }
+      console.log('[ChatDialog] Treating typed message as tool rejection', {
+        sessionId: sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null,
+        approvalId: pendingApproval.id,
+        approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.resolvedId,
+      });
+      setMessage('');
+      clearPendingAttachment(attachmentSessionId);
+      await handleRejectTool(pendingApproval.id, trimmedMessage, pendingApproval);
+      return;
+    }
+
     let attachmentPayload: AttachmentPayload | null = null;
 
-    const pendingAttachment = getPendingAttachment(attachmentSessionId);
     if (pendingAttachment) {
       try {
         const base64 = await readAttachmentAsBase64(pendingAttachment.file);
@@ -3529,6 +3547,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isVoiceMode,
     stopTTSPlayback,
     appendQueuedMessageLocally,
+    pendingToolApproval,
+    currentSession?.pausedAction,
+    handleRejectTool,
   ]);
 
   const handleQueue = useCallback(async () => {
@@ -3914,8 +3935,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Use effectivePendingApproval (includes sticky state) to match approval dialog visibility.
   // Also check store hasPendingApproval for redundancy.
   const hasPendingApproval = Boolean(effectivePendingApproval) || storeHasPendingApproval;
-  const stopAvailable =
-    !awaitingUserMessage && (hasPendingApproval || isChatActive || loading);
+  const stopAvailable = !awaitingUserMessage && (hasPendingApproval || isChatActive || loading);
 
   // Log sidebar visibility changes
   useEffect(() => {

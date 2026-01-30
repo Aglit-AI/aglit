@@ -75,9 +75,7 @@ export class ImageToTextTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const executionId = `image-to-text-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    console.log(
-      `🔤 [ImageToTextTool:${executionId}] Starting OCR for image: ${args?.file_path}`
-    );
+    console.log(`🔤 [ImageToTextTool:${executionId}] Starting OCR for image: ${args?.file_path}`);
 
     let sessionId: string | undefined;
     let resolvedTerminalId: string | undefined;
@@ -115,18 +113,18 @@ export class ImageToTextTool {
         throw new Error(`Cannot analyze directory: ${absolutePath}. Provide an image file.`);
       }
 
-      const { outputDir, indexUri } = this.prepareOutputDirectory(
-        agentId,
-        sessionId,
-        absolutePath
-      );
+      const { outputDir, indexUri } = this.prepareOutputDirectory(agentId, sessionId, absolutePath);
 
       const service = this.getVisionService();
       const result = await service.analyzeScreenshot({
         imagePath: absolutePath,
         outputDir,
         downscaleWidth:
-          typeof args.downscaleWidth === 'number' ? args.downscaleWidth : undefined,
+          args.downscaleWidth === null
+            ? null
+            : typeof args.downscaleWidth === 'number'
+              ? args.downscaleWidth
+              : undefined,
       });
 
       const payload = result.payload ?? { s: [0, 0], e: [] };
@@ -186,13 +184,20 @@ export class ImageToTextTool {
       this.screenVisionService = container.resolve(ScreenVisionService);
       return this.screenVisionService;
     } catch (error) {
-      console.warn('⚠️ [ImageToTextTool] ScreenVisionService unavailable via DI, falling back:', error);
+      console.warn(
+        '⚠️ [ImageToTextTool] ScreenVisionService unavailable via DI, falling back:',
+        error
+      );
       this.screenVisionService = new ScreenVisionService();
       return this.screenVisionService;
     }
   }
 
-  private prepareOutputDirectory(agentId: string, sessionId: string, filePath: string): {
+  private prepareOutputDirectory(
+    agentId: string,
+    sessionId: string,
+    filePath: string
+  ): {
     outputDir: string;
     indexUri: string;
   } {

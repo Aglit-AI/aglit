@@ -61,6 +61,8 @@ const IGNORE_PATTERNS = {
 
 // Patterns that suggest INCOMPLETE utterance (user paused mid-sentence)
 const INCOMPLETE_PATTERNS = {
+  // Explicit ellipsis indicates user cut off mid-thought
+  ellipsis: /(\.\.\.|…)\s*$/i,
   // Trailing filler words/particles (user is thinking)
   fillers: /\b(um|uh|like|so|and|but|or|because|if|when|that|the|a|an)\s*$/i,
   // Command without object (e.g., "go to" without destination)
@@ -91,7 +93,35 @@ const COMPLETE_PATTERNS = {
  */
 function checkCompleteness(transcription: string): 'complete' | 'incomplete' | 'uncertain' {
   const text = transcription.trim();
+  if (!text) {
+    return 'uncertain';
+  }
+
+  if (INCOMPLETE_PATTERNS.ellipsis.test(text)) {
+    return 'incomplete';
+  }
+
+  const endsWithQuestion = /\?$/.test(text);
+  const endsWithExclamation = /!$/.test(text);
+  const textWithoutPunct = text.replace(/[.!?]+$/g, '').trim();
+  const incompleteTarget = textWithoutPunct || text;
   const wordCount = text.split(/\s+/).length;
+
+  // Check INCOMPLETE patterns first when punctuation isn't a strong completion signal
+  if (!endsWithQuestion && !endsWithExclamation) {
+    if (INCOMPLETE_PATTERNS.fillers.test(incompleteTarget)) {
+      return 'incomplete';
+    }
+    if (INCOMPLETE_PATTERNS.partialCommand.test(incompleteTarget)) {
+      return 'incomplete';
+    }
+    if (INCOMPLETE_PATTERNS.trailingPrep.test(incompleteTarget)) {
+      return 'incomplete';
+    }
+    if (INCOMPLETE_PATTERNS.trailingConj.test(incompleteTarget)) {
+      return 'incomplete';
+    }
+  }
 
   // Check COMPLETE patterns first
   if (COMPLETE_PATTERNS.punctuated.test(text)) {
@@ -102,20 +132,6 @@ function checkCompleteness(transcription: string): 'complete' | 'incomplete' | '
   }
   if (COMPLETE_PATTERNS.question.test(text)) {
     return 'complete';
-  }
-
-  // Check INCOMPLETE patterns
-  if (INCOMPLETE_PATTERNS.fillers.test(text)) {
-    return 'incomplete';
-  }
-  if (INCOMPLETE_PATTERNS.partialCommand.test(text)) {
-    return 'incomplete';
-  }
-  if (INCOMPLETE_PATTERNS.trailingPrep.test(text)) {
-    return 'incomplete';
-  }
-  if (INCOMPLETE_PATTERNS.trailingConj.test(text)) {
-    return 'incomplete';
   }
 
   // Very short phrases (1-2 words) that aren't known complete phrases are uncertain

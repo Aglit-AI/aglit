@@ -360,9 +360,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     sessionId?: string;
     allowCapture?: boolean;
     captureOnce?: boolean;
-  }): Promise<
-    ReturnType<typeof formatFrontmostWindowSummary>
-  > => {
+  }): Promise<ReturnType<typeof formatFrontmostWindowSummary>> => {
     if (!desktopService) {
       return null;
     }
@@ -373,7 +371,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const summary = await getFrontmostAppsContext({
           desktopService,
           screenVisionService,
-          maxApps: 5,
+          maxApps: 10,
           sessionId: options?.sessionId,
           allowCapture: options?.allowCapture,
           captureOnce: options?.captureOnce,
@@ -385,7 +383,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Vision context is optional; fall back to window summaries.
       }
       const windows = await desktopService.getWindows();
-      return formatFrontmostWindowSummary(windows, { maxApps: 5 });
+      return formatFrontmostWindowSummary(windows, { maxApps: 10 });
     } catch (error) {
       console.warn('⚠️ [ProviderRequestHandler] Failed to resolve frontmost app:', error);
       return null;
@@ -2684,9 +2682,8 @@ Example respond_to_user call:
               const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
               const strippedChunk = stripAnsi(rawChunk);
 
-              const followUpDelivered = pendingUserMessageService.takeLastDeliveredAt(
-                actualSessionId
-              );
+              const followUpDelivered =
+                pendingUserMessageService.takeLastDeliveredAt(actualSessionId);
               if (followUpDelivered) {
                 const deltaMs = Date.now() - followUpDelivered.deliveredAt;
                 console.log(

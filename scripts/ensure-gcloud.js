@@ -48,6 +48,25 @@ function run(command, args) {
   return result.status === 0;
 }
 
+function runCapture(command, args) {
+  return spawnSync(command, args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    shell: isWin,
+  });
+}
+
+function isReauthRequired(result) {
+  const output = `${result.stdout || ''}\n${result.stderr || ''}`.toLowerCase();
+  return (
+    output.includes('reauthentication required') ||
+    output.includes('please enter your password') ||
+    output.includes('invalid_grant') ||
+    output.includes('invalid_rapt') ||
+    output.includes('prompt=login')
+  );
+}
+
 function installGcloud() {
   if (SKIP_INSTALL) {
     return false;
@@ -130,13 +149,31 @@ function ensureAuth(gcloudBin) {
     return;
   }
 
-  const authCheck = spawnSync(
+  const authCheck = runCapture(
     gcloudBin,
     ['auth', 'list', '--filter=status:ACTIVE', '--format=value(account)'],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], shell: isWin }
   );
 
-  if (authCheck.status === 0 && authCheck.stdout.trim()) {
+  const activeAccount = authCheck.status === 0 ? authCheck.stdout.trim() : '';
+  if (activeAccount) {
+    const tokenCheck = runCapture(gcloudBin, ['auth', 'print-access-token']);
+    if (tokenCheck.status === 0 && tokenCheck.stdout.trim()) {
+      return;
+    }
+
+    if (!process.stdout.isTTY) {
+      console.warn('[gcloud] Unable to refresh auth token without a TTY.');
+      console.warn('[gcloud] Run: gcloud auth login');
+      return;
+    }
+
+    if (isReauthRequired(tokenCheck)) {
+      console.log('[gcloud] Reauthentication required. Launching login...');
+    } else {
+      console.log('[gcloud] Auth token missing or expired. Launching login...');
+    }
+
+    run(gcloudBin, ['auth', 'login', '--brief']);
     return;
   }
 
@@ -146,7 +183,7 @@ function ensureAuth(gcloudBin) {
     return;
   }
 
-  console.log('[gcloud] Authenticating with Google Cloud...');
+  console.log('[gcloud] Authenticating with Google Cloud (gcloud auth login)...');
   run(gcloudBin, ['auth', 'login', '--brief']);
 }
 
@@ -156,6 +193,29 @@ function ensureProjectConfig(gcloudBin) {
   }
 
   console.log(`[gcloud] Setting project to ${PROJECT_ID}...`);
+  const result = runCapture(gcloudBin, ['config', 'set', 'project', PROJECT_ID]);
+  if (result.status === 0) {
+    return;
+  }
+
+  if (!isReauthRequired(result)) {
+    process.stderr.write(result.stderr || '');
+    return;
+  }
+
+  if (SKIP_AUTH) {
+    console.warn('[gcloud] Reauthentication required. Run: gcloud auth login');
+    return;
+  }
+
+  if (!process.stdout.isTTY) {
+    console.warn('[gcloud] Reauthentication required but no TTY available.');
+    console.warn('[gcloud] Run: gcloud auth login');
+    return;
+  }
+
+  console.log('[gcloud] Reauthentication required. Launching login...');
+  run(gcloudBin, ['auth', 'login', '--brief']);
   run(gcloudBin, ['config', 'set', 'project', PROJECT_ID]);
 }
 

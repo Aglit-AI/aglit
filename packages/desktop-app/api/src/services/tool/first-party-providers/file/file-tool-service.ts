@@ -260,6 +260,72 @@ export function buildSessionPath(agentId: string, sessionId: string): string {
   return path.join(basePath, 'agents', agentId, 'sessions', sessionId);
 }
 
+export type SessionReadLinkType = 'source' | 'existing' | 'symlink' | 'hardlink' | 'copy';
+
+export async function ensureSessionReadLink(params: {
+  sourcePath: string;
+  agentId: string;
+  sessionId: string;
+}): Promise<{ sessionReadPath: string; linkType: SessionReadLinkType }> {
+  const { sourcePath, agentId, sessionId } = params;
+  const sessionPath = buildSessionPath(agentId, sessionId);
+  const normalizedSource = path.resolve(sourcePath);
+
+  const normalizeForCompare = (value: string): string =>
+    process.platform === 'win32' ? value.toLowerCase() : value;
+
+  const sessionPrefix = normalizeForCompare(`${sessionPath}${path.sep}`);
+  if (normalizeForCompare(normalizedSource).startsWith(sessionPrefix)) {
+    return { sessionReadPath: normalizedSource, linkType: 'source' };
+  }
+
+  const mirrorDir = path.join(sessionPath, 'file-reads');
+  fs.mkdirSync(mirrorDir, { recursive: true });
+
+  const ext = path.extname(normalizedSource);
+  const baseName = path.basename(normalizedSource, ext);
+  const safeBase = baseName.replace(/[^A-Za-z0-9._-]/g, '_');
+  const hash = createHash('sha256').update(normalizedSource).digest('hex').slice(0, 10);
+  const fileName = `${safeBase}-${hash}${ext}`;
+  const linkPath = path.join(mirrorDir, fileName);
+
+  if (fs.existsSync(linkPath)) {
+    return { sessionReadPath: linkPath, linkType: 'existing' };
+  }
+
+  const attempts: Array<{ type: SessionReadLinkType; create: () => void }> =
+    process.platform === 'win32'
+      ? [
+          { type: 'hardlink', create: () => fs.linkSync(normalizedSource, linkPath) },
+          { type: 'symlink', create: () => fs.symlinkSync(normalizedSource, linkPath, 'file') },
+          { type: 'copy', create: () => fs.copyFileSync(normalizedSource, linkPath) },
+        ]
+      : [
+          { type: 'symlink', create: () => fs.symlinkSync(normalizedSource, linkPath, 'file') },
+          { type: 'hardlink', create: () => fs.linkSync(normalizedSource, linkPath) },
+          { type: 'copy', create: () => fs.copyFileSync(normalizedSource, linkPath) },
+        ];
+
+  let lastError: unknown;
+  for (const attempt of attempts) {
+    try {
+      attempt.create();
+      return { sessionReadPath: linkPath, linkType: attempt.type };
+    } catch (error) {
+      lastError = error;
+      try {
+        if (fs.existsSync(linkPath)) {
+          fs.unlinkSync(linkPath);
+        }
+      } catch {
+        // Ignore cleanup failures and fall through to next strategy.
+      }
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('Failed to create session read link.');
+}
+
 export function ensureParentDirectoryExists(targetPath: string): void {
   const parentDir = path.dirname(targetPath);
   fs.mkdirSync(parentDir, { recursive: true });

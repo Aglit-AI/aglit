@@ -94,12 +94,12 @@
     "yaml": "^2.8.2"
   },
   "dependencies": {
-    "@anthropic-ai/claude-code": "^2.0.76",
+    "@anthropic-ai/claude-code": "^2.1.25",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
-    "@google/gemini-cli": "^0.24.0",
-    "@google/gemini-cli-core": "^0.24.0",
-    "@openai/codex": "^0.77.0",
-    "@qwen-code/qwen-code": "^0.6.0",
+    "@google/gemini-cli": "^0.26.0",
+    "@google/gemini-cli-core": "^0.26.0",
+    "@openai/codex": "^0.92.0",
+    "@qwen-code/qwen-code": "^0.8.2",
     "http-proxy-middleware": "^3.0.5",
     "pino": "^9.11.0",
     "plist": "^3.1.0"

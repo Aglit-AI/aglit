@@ -813,13 +813,27 @@ export class PathManager {
   }
 
   static getScreenCaptureHelperPath(): string {
+    const override = process.env.AGLIT_SCK_HELPER_PATH;
+    if (override && override.trim().length > 0) {
+      return override;
+    }
+
     if (this.isDevMode()) {
       // Dev: use locally built helper from native source
       const workspaceRoot = this.findWorkspaceRoot();
       if (!workspaceRoot) {
         throw new Error('Cannot find workspace root for dev screen-capture-helper');
       }
-      return path.join(
+      const distPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper'
+      );
+      const debugPath = path.join(
         workspaceRoot,
         'packages',
         'desktop-app',
@@ -829,6 +843,13 @@ export class PathManager {
         'debug',
         'screen-capture-helper'
       );
+      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
+        return debugPath;
+      }
+      if (fs.existsSync(distPath)) {
+        return distPath;
+      }
+      return debugPath;
     }
 
     // Prod: use bundled helper from app resources
@@ -846,7 +867,45 @@ export class PathManager {
   }
 
   static getScreenCaptureHelperCandidates(): string[] {
-    // Single path, no fallbacks
+    const candidates: string[] = [];
+    const override = process.env.AGLIT_SCK_HELPER_PATH;
+    if (override && override.trim().length > 0) {
+      candidates.push(override);
+    }
+
+    if (this.isDevMode()) {
+      const workspaceRoot = this.findWorkspaceRoot();
+      if (!workspaceRoot) {
+        throw new Error('Cannot find workspace root for dev screen-capture-helper');
+      }
+      const distPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper'
+      );
+      const debugPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'native',
+        'screen-capture-helper',
+        '.build',
+        'debug',
+        'screen-capture-helper'
+      );
+
+      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
+        candidates.push(debugPath, distPath);
+      } else {
+        candidates.push(distPath, debugPath);
+      }
+      return candidates;
+    }
+
     return [this.getScreenCaptureHelperPath()];
   }
 

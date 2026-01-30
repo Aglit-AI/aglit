@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import CoreImage
 import CoreMedia
 import Foundation
@@ -61,6 +62,7 @@ struct ListWindowsCommand: Decodable {
     let type: String
     let requestId: String
     let includeOffScreen: Bool?
+    let fresh: Bool?
 }
 
 struct RawCommand: Decodable {
@@ -100,6 +102,7 @@ struct WindowInfoPayload: Encodable {
     let appBundleId: String?
     let appPid: Int32?
     let isOnScreen: Bool
+    let zOrderIndex: Int?
     let bounds: WindowBounds?
 
     struct WindowBounds: Encodable {
@@ -481,8 +484,9 @@ final class ScreenCaptureHelper {
 
     /// Get shareable content with caching to avoid repeated slow enumeration
     /// Uses excludingDesktopWindows for faster enumeration by skipping desktop wallpaper windows
-    private func getShareableContent() async throws -> SCShareableContent {
-        if let cached = cachedContent,
+    private func getShareableContent(forceRefresh: Bool = false) async throws -> SCShareableContent {
+        if !forceRefresh,
+           let cached = cachedContent,
            let cacheTime = contentCacheTime,
            Date().timeIntervalSince(cacheTime) < contentCacheTTL {
             return cached
@@ -879,14 +883,33 @@ final class ScreenCaptureHelper {
         await session.stop()
     }
 
+    private func getWindowOrderIndex(includeOffScreen: Bool) -> [UInt32: Int] {
+        let options: CGWindowListOption = includeOffScreen ? [.optionAll] : [.optionOnScreenOnly]
+        let listOptions = options.union(.excludeDesktopElements)
+        guard let rawList = CGWindowListCopyWindowInfo(listOptions, kCGNullWindowID) as? [[String: Any]] else {
+            return [:]
+        }
+
+        var orderMap: [UInt32: Int] = [:]
+        for (index, info) in rawList.enumerated() {
+            if let number = info[kCGWindowNumber as String] as? NSNumber {
+                orderMap[number.uint32Value] = index
+            } else if let number = info[kCGWindowNumber as String] as? UInt32 {
+                orderMap[number] = index
+            }
+        }
+        return orderMap
+    }
+
     private func listWindows(command: ListWindowsCommand) async throws -> (windows: [WindowInfoPayload], appIcons: [String: String]) {
         let start = CFAbsoluteTimeGetCurrent()
-        let content = try await getShareableContent()
+        let content = try await getShareableContent(forceRefresh: command.fresh == true)
         let includeOffScreen = command.includeOffScreen ?? false
+        let orderMap = getWindowOrderIndex(includeOffScreen: includeOffScreen)
 
         let windowsStart = CFAbsoluteTimeGetCurrent()
         var uniqueBundleIds = Set<String>()
-        let windows = content.windows.compactMap { window -> WindowInfoPayload? in
+        var windows = content.windows.compactMap { window -> WindowInfoPayload? in
             // Filter off-screen windows unless requested
             if !includeOffScreen && !window.isOnScreen {
                 return nil
@@ -920,10 +943,16 @@ final class ScreenCaptureHelper {
                 appBundleId: bundleId,
                 appPid: window.owningApplication?.processID,
                 isOnScreen: window.isOnScreen,
+                zOrderIndex: orderMap[window.windowID],
                 bounds: bounds
             )
         }
         sckLogSlow("list_windows build (count=\(windows.count))", start: windowsStart, thresholdMs: 500)
+        windows.sort { (lhs, rhs) -> Bool in
+            let left = lhs.zOrderIndex ?? Int.max
+            let right = rhs.zOrderIndex ?? Int.max
+            return left < right
+        }
 
         // Fetch icons for all unique bundle IDs
         let iconStart = CFAbsoluteTimeGetCurrent()

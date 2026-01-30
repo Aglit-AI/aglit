@@ -16,6 +16,7 @@ import {
   persistFilePreviewAsset,
   resolveAbsoluteFilePath,
   assertPathAllowedForRead,
+  ensureSessionReadLink,
 } from '../file-tool-service';
 import { FileEditorUIService, SupportedIDE } from '../file-editor-ui-service';
 
@@ -104,6 +105,25 @@ export class ViewFileTool {
         throw new Error(`Cannot view directory: ${absolutePath}. Use ls or similar tools.`);
       }
 
+      let sessionReadPath: string | undefined;
+      let sessionReadLinkType: string | undefined;
+      if (context?.agentId && sessionId) {
+        try {
+          const sessionRead = await ensureSessionReadLink({
+            sourcePath: absolutePath,
+            agentId: context.agentId,
+            sessionId,
+          });
+          sessionReadPath = sessionRead.sessionReadPath;
+          sessionReadLinkType = sessionRead.linkType;
+        } catch (error) {
+          console.warn(
+            `⚠️ [ViewFileTool:${executionId}] Failed to create session read link for ${absolutePath}:`,
+            error
+          );
+        }
+      }
+
       // Check if binary file
       const mimeType = inferMimeTypeFromPath(absolutePath);
       const isImage = mimeType.startsWith('image/');
@@ -162,8 +182,12 @@ export class ViewFileTool {
             {
               type: 'text',
               text: isImage
-                ? `Image file: ${absolutePath} (${fileSize}). To inspect this image, use p1_file_session with action: "image_analyze" and a query describing what you want to know.`
-                : `Binary file: ${absolutePath} (${fileSize})`,
+                ? `Image file: ${absolutePath} (${fileSize}).${
+                    sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
+                  } To inspect this image, use p1_file_session with action: "image_analyze" and a query describing what you want to know.`
+                : `Binary file: ${absolutePath} (${fileSize}).${
+                    sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
+                  }`,
             },
           ],
           isError: false,
@@ -174,6 +198,8 @@ export class ViewFileTool {
             action: 'file_view',
             isBinary: true,
             fileSize: stats.size,
+            sessionReadPath,
+            sessionReadLinkType,
             assetEvent,
           },
         };
@@ -243,6 +269,8 @@ export class ViewFileTool {
           action: 'file_view',
           isTruncated,
           contentLength,
+          sessionReadPath,
+          sessionReadLinkType,
           ...((args.line_range_start !== undefined || args.line_range_end !== undefined) && {
             lineRangeStart: args.line_range_start,
             lineRangeEnd: args.line_range_end,
@@ -262,6 +290,8 @@ export class ViewFileTool {
               isTruncated,
               displayLength: finalDisplayContent.length,
               fileSize: stats.size,
+              sessionReadPath,
+              sessionReadLinkType,
               ...((args.line_range_start !== undefined || args.line_range_end !== undefined) && {
                 lineRangeStart: args.line_range_start,
                 lineRangeEnd: args.line_range_end,

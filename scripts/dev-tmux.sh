@@ -137,6 +137,9 @@ tmux new-session -d -s "$SESSION_NAME" -c "$PROJECT_ROOT"
 # Rename first window
 tmux rename-window -t "$SESSION_NAME" "dev"
 
+# Enable mouse support for click-to-focus, scroll, and resize.
+tmux set -g mouse on
+
 # Split into 4 panes (2x2 grid)
 tmux split-window -h -t "$SESSION_NAME"
 tmux split-window -v -t "$SESSION_NAME:0.0"

@@ -3204,8 +3204,7 @@ export class ChatOrchestratorService {
         ensureConfigOverride('shell_environment_policy.inherit', '"none"');
       }
 
-      ensureConfigOverride('sandbox_permissions', '["disk-full-read-access"]');
-      ensureConfigOverride('sandbox_workspace_write', 'false');
+      ensureConfigOverride('sandbox_mode', '"read-only"');
 
       return args;
     }

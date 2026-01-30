@@ -430,11 +430,11 @@ const resolvePrewarmContext = async (
       (await getFrontmostAppsContext({
         desktopService,
         screenVisionService,
-        maxApps: 5,
+        maxApps: 10,
         sessionId: sessionId ?? undefined,
         allowCapture: true,
         captureOnce: true,
-      })) ?? formatFrontmostWindowSummary(await desktopService.getWindows(), { maxApps: 5 });
+      })) ?? formatFrontmostWindowSummary(await desktopService.getWindows(), { maxApps: 10 });
     if (!summary) {
       return undefined;
     }

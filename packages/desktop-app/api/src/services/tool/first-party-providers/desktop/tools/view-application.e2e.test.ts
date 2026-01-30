@@ -10,6 +10,7 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/view-application.e2e.test.ts --runInBand
  */
 
+import type { TypedToolId } from '@aglit-ai/types';
 import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 120000;
@@ -132,7 +133,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
   };
 
   const executeWithAgentRetry = async (
-    toolName: string,
+    toolName: TypedToolId,
     args: Record<string, unknown>,
     sessionId: string
   ) => {
@@ -140,7 +141,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
     if (!currentAgentId) {
       return null;
     }
-    let result = await harness.executeTool(toolName, args, currentAgentId, { sessionId });
+    let result = await harness.executeTool(toolName, args as any, currentAgentId, { sessionId });
     const responseText = `${result?.response ?? ''} ${result?.error ?? ''}`;
     if (responseText.includes('Agent not found')) {
       agentId = fallbackAgentId;
@@ -149,7 +150,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
       if (!retryAgentId) {
         return result;
       }
-      result = await harness.executeTool(toolName, args, retryAgentId, { sessionId });
+      result = await harness.executeTool(toolName, args as any, retryAgentId, { sessionId });
     }
     return result;
   };
@@ -231,8 +232,8 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
       }
 
       if (!viewResult || !viewResult.success) {
-        console.log('⚠️ p1_desktop view failed:', viewResult.response);
-        console.log('view error:', viewResult.error);
+        console.log('⚠️ p1_desktop view failed:', viewResult?.response);
+        console.log('view error:', viewResult?.error);
         return;
       }
 
@@ -292,8 +293,8 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
         .map((element: any) => element?.l || element?.t)
         .filter((value: any) => typeof value === 'string' && value.trim().length > 0)
         .slice(0, 30);
-      console.log(`Vision elements: ${elements.length}`);
-      console.log(`Vision labels sample: ${labelSamples.join(' | ')}`);
+      console.log(`OCR elements: ${elements.length}`);
+      console.log(`OCR labels sample: ${labelSamples.join(' | ')}`);
       if (imageToTextPayload?.indexPath) {
         console.log(`Image-to-text index path: ${imageToTextPayload.indexPath}`);
       }
@@ -358,12 +359,8 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
                   console.log('⚠️ image_to_text retry failed:', retryImageToTextResult?.response);
                   return;
                 }
-                const retryPayload = parseImageToTextPayload(
-                  retryImageToTextResult.response || ''
-                );
-                const retrySize = Array.isArray(retryPayload?.size)
-                  ? retryPayload?.size
-                  : null;
+                const retryPayload = parseImageToTextPayload(retryImageToTextResult.response || '');
+                const retrySize = Array.isArray(retryPayload?.size) ? retryPayload?.size : null;
 
                 const screenMirroringAnalysis = await executeWithAgentRetry(
                   'p1_file',
@@ -438,69 +435,67 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
                 }
                 const tvMeta = tvView.rawResult?._meta as any;
                 const tvData = tvMeta?.data ?? tvMeta?.result ?? {};
-                      const tvDisplays = Array.isArray(tvData.displays)
-                        ? tvData.displays
-                        : Array.isArray(tvMeta?.displays)
-                          ? tvMeta.displays
-                          : [];
-                      const tvDisplay = tvDisplays[0];
-                      const tvScreenshotPath = getDisplayScreenshotPath(tvDisplay);
-                      if (!tvDisplay?.bounds || !tvScreenshotPath) {
-                        return;
-                      }
-                      const tvImageToTextResult = await executeWithAgentRetry(
-                        'p1_file',
-                        { action: 'image_to_text', file_path: tvScreenshotPath },
-                        `desktop-image-to-text-tv-${Date.now().toString(36)}`
-                      );
-                      if (!tvImageToTextResult || !tvImageToTextResult.success) {
-                        console.log('⚠️ image_to_text TV failed:', tvImageToTextResult?.response);
-                        return;
-                      }
-                      const tvPayload = parseImageToTextPayload(tvImageToTextResult.response || '');
-                      const tvSize = Array.isArray(tvPayload?.size) ? tvPayload?.size : null;
-                      if (!Array.isArray(tvSize)) {
-                        console.log('⚠️ Missing image_to_text size for TV view.');
-                        return;
-                      }
-                      const tvName = process.env.AIRPLAY_TARGET_NAME || 'SmartTV 4k';
-                      const tvAnalysis = await executeWithAgentRetry(
-                        'p1_file',
-                        {
-                          action: 'image_analyze',
-                          file_path: tvScreenshotPath,
-                          query:
-                            `Find the "${tvName}" device entry in the Screen Mirroring or AirPlay list. ` +
-                            'Return ONLY JSON: {"x":<number>,"y":<number>} in image pixels.',
-                        },
-                        `desktop-image-analyze-tv-${Date.now().toString(36)}`
-                      );
-                      if (!tvAnalysis || !tvAnalysis.success) {
-                        console.log('⚠️ image_analyze TV failed:', tvAnalysis?.response);
-                        return;
-                      }
-                      const tvText = tvAnalysis.response || '';
-                      const tvPoint = resolvePointFromAnalysis(tvText);
-                      if (!tvPoint) {
-                        console.log('⚠️ image_analyze TV did not return coordinates.');
-                        console.log(`image_analyze TV response (head): ${tvText.slice(0, 400)}`);
-                        return;
-                      }
-                      const [tvScreenWidth, tvScreenHeight] = tvSize;
-                      const tvScaleX = tvDisplay.bounds.width / tvScreenWidth;
-                      const tvScaleY = tvDisplay.bounds.height / tvScreenHeight;
-                      const tvClickX = Math.round(tvDisplay.bounds.x + tvPoint.x * tvScaleX);
-                      const tvClickY = Math.round(tvDisplay.bounds.y + tvPoint.y * tvScaleY);
-                      console.log(`Image analyze TV click at ${tvClickX}, ${tvClickY}`);
-                      await executeWithAgentRetry(
-                        'p1_desktop',
-                        { action: 'click', appId: 'desktop', x: tvClickX, y: tvClickY },
-                        `desktop-image-analyze-tv-click-${Date.now().toString(36)}`
-                      );
-                      return;
-                    }
-                  }
+                const tvDisplays = Array.isArray(tvData.displays)
+                  ? tvData.displays
+                  : Array.isArray(tvMeta?.displays)
+                    ? tvMeta.displays
+                    : [];
+                const tvDisplay = tvDisplays[0];
+                const tvScreenshotPath = getDisplayScreenshotPath(tvDisplay);
+                if (!tvDisplay?.bounds || !tvScreenshotPath) {
+                  return;
                 }
+
+                const tvImageToTextResult = await executeWithAgentRetry(
+                  'p1_file',
+                  { action: 'image_to_text', file_path: tvScreenshotPath },
+                  `desktop-image-to-text-tv-${Date.now().toString(36)}`
+                );
+                if (!tvImageToTextResult || !tvImageToTextResult.success) {
+                  console.log('⚠️ image_to_text TV failed:', tvImageToTextResult?.response);
+                  return;
+                }
+                const tvPayload = parseImageToTextPayload(tvImageToTextResult.response || '');
+                const tvSize = Array.isArray(tvPayload?.size) ? tvPayload?.size : null;
+                if (!Array.isArray(tvSize)) {
+                  console.log('⚠️ Missing image_to_text size for TV view.');
+                  return;
+                }
+                const tvName = process.env.AIRPLAY_TARGET_NAME || 'SmartTV 4k';
+                const tvAnalysis = await executeWithAgentRetry(
+                  'p1_file',
+                  {
+                    action: 'image_analyze',
+                    file_path: tvScreenshotPath,
+                    query:
+                      `Find the "${tvName}" device entry in the Screen Mirroring or AirPlay list. ` +
+                      'Return ONLY JSON: {"x":<number>,"y":<number>} in image pixels.',
+                  },
+                  `desktop-image-analyze-tv-${Date.now().toString(36)}`
+                );
+                if (!tvAnalysis || !tvAnalysis.success) {
+                  console.log('⚠️ image_analyze TV failed:', tvAnalysis?.response);
+                  return;
+                }
+                const tvText = tvAnalysis.response || '';
+                const tvPoint = resolvePointFromAnalysis(tvText);
+                if (!tvPoint) {
+                  console.log('⚠️ image_analyze TV did not return coordinates.');
+                  console.log(`image_analyze TV response (head): ${tvText.slice(0, 400)}`);
+                  return;
+                }
+                const [tvScreenWidth, tvScreenHeight] = tvSize;
+                const tvScaleX = tvDisplay.bounds.width / tvScreenWidth;
+                const tvScaleY = tvDisplay.bounds.height / tvScreenHeight;
+                const tvClickX = Math.round(tvDisplay.bounds.x + tvPoint.x * tvScaleX);
+                const tvClickY = Math.round(tvDisplay.bounds.y + tvPoint.y * tvScaleY);
+                console.log(`Image analyze TV click at ${tvClickX}, ${tvClickY}`);
+                await executeWithAgentRetry(
+                  'p1_desktop',
+                  { action: 'click', appId: 'desktop', x: tvClickX, y: tvClickY },
+                  `desktop-image-analyze-tv-click-${Date.now().toString(36)}`
+                );
+                return;
               }
             }
           }
@@ -561,7 +556,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
           `desktop-image-analyze-control-center-click-${Date.now().toString(36)}`
         );
         if (!analyzeClickResult || !analyzeClickResult.success) {
-          console.log('⚠️ image analyze click failed:', analyzeClickResult.response);
+          console.log('⚠️ image analyze click failed:', analyzeClickResult?.response);
           return;
         }
 
@@ -573,7 +568,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
           `desktop-view-retry-${Date.now().toString(36)}`
         );
         if (!retryView || !retryView.success) {
-          console.log('⚠️ Fallback view failed:', retryView.response);
+          console.log('⚠️ Fallback view failed:', retryView?.response);
           return;
         }
 
@@ -619,7 +614,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
           `desktop-image-analyze-tv-${Date.now().toString(36)}`
         );
         if (!panelAnalysis || !panelAnalysis.success) {
-          console.log('⚠️ image_analyze TV failed:', panelAnalysis.response);
+          console.log('⚠️ image_analyze TV failed:', panelAnalysis?.response);
           return;
         }
 
@@ -649,7 +644,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
           `desktop-image-analyze-tv-click-${Date.now().toString(36)}`
         );
         if (!tvClickResult || !tvClickResult.success) {
-          console.log('⚠️ image analyze TV click failed:', tvClickResult.response);
+          console.log('⚠️ image analyze TV click failed:', tvClickResult?.response);
         }
         return;
       }
@@ -696,7 +691,7 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
       );
 
       if (!listAppsResult || !listAppsResult.success) {
-        console.log('⚠️ p1_desktop list_apps failed:', listAppsResult.response);
+        console.log('⚠️ p1_desktop list_apps failed:', listAppsResult?.response);
         return;
       }
 
@@ -737,11 +732,11 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
       );
 
       if (!accessibilityResult || !accessibilityResult.success) {
-        console.log('⚠️ p1_desktop accessibility failed:', accessibilityResult.response);
-        if (accessibilityResult.error) {
-          console.log('accessibility error:', accessibilityResult.error);
+        console.log('⚠️ p1_desktop accessibility failed:', accessibilityResult?.response);
+        if (accessibilityResult?.error) {
+          console.log('accessibility error:', accessibilityResult?.error);
         }
-        const accMeta = accessibilityResult.rawResult?._meta;
+        const accMeta = accessibilityResult?.rawResult?._meta;
         if (accMeta) {
           console.log('accessibility _meta keys:', Object.keys(accMeta));
         }
@@ -782,11 +777,11 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
       );
 
       if (!menuResult || !menuResult.success) {
-        console.log('⚠️ p1_desktop get_menu failed:', menuResult.response);
-        if (menuResult.error) {
-          console.log('menu error:', menuResult.error);
+        console.log('⚠️ p1_desktop get_menu failed:', menuResult?.response);
+        if (menuResult?.error) {
+          console.log('menu error:', menuResult?.error);
         }
-        const menuMeta = menuResult.rawResult?._meta;
+        const menuMeta = menuResult?.rawResult?._meta;
         if (menuMeta) {
           console.log('menu _meta keys:', Object.keys(menuMeta));
         }
@@ -819,9 +814,9 @@ describeDesktop('Desktop view + click (p1_desktop)', () => {
       );
 
       if (!menuFallbackResult || !menuFallbackResult.success) {
-        console.log('⚠️ fallback p1_desktop_menu_structure failed:', menuFallbackResult.response);
-        if (menuFallbackResult.error) {
-          console.log('fallback menu error:', menuFallbackResult.error);
+        console.log('⚠️ fallback p1_desktop_menu_structure failed:', menuFallbackResult?.response);
+        if (menuFallbackResult?.error) {
+          console.log('fallback menu error:', menuFallbackResult?.error);
         }
       } else {
         const fallbackText = menuFallbackResult.response || '';

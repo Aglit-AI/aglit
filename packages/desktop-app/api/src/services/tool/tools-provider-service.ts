@@ -220,19 +220,33 @@ export class ToolsProviderService {
 
     // Inject maxToolResponseSize into context for tools that need it
     let enrichedContext = context;
-    if (context && context.maxToolResponseSize === undefined) {
+    if (context && (context.maxToolResponseSize === undefined || !context.provider)) {
       let maxToolResponseSize: number | null = DEFAULT_MAX_TOOL_RESPONSE_SIZE;
+      let provider = context.provider;
+
       if (context.agentId) {
         try {
           const agentConfig = await this.agentManagementService.getAgent(context.agentId);
           if (agentConfig?.maxToolResponseSize !== undefined) {
             maxToolResponseSize = agentConfig.maxToolResponseSize;
           }
+          if (!provider && agentConfig?.providerSettings?.chatProvider) {
+            provider = agentConfig.providerSettings
+              .chatProvider as ToolExecutionContext['provider'];
+          }
         } catch {
-          // Use default if agent lookup fails
+          // Use defaults if agent lookup fails
         }
       }
-      enrichedContext = { ...context, maxToolResponseSize };
+
+      enrichedContext = {
+        ...context,
+        maxToolResponseSize:
+          context.maxToolResponseSize === undefined
+            ? maxToolResponseSize
+            : context.maxToolResponseSize,
+        ...(provider ? { provider } : {}),
+      };
     }
 
     // Pre-execution streaming interceptor: initialize streams before tool runs

@@ -154,7 +154,7 @@ p1_desktop:
         description: "Deprecated for view actions; use p1_file action=image_to_text instead."
       fast:
         type: boolean
-        description: "Enable faster view (defer vision + smaller downscale + skip extras)."
+        description: "Enable faster view (skip extras)."
       includeScriptingInfo:
         type: boolean
         description: "Include app scripting info in view results."

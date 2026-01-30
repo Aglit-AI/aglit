@@ -302,6 +302,79 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     );
   }
 
+  private async saveSessionHtmlSnapshot(
+    sessionId: string,
+    agentId: string,
+    windowId: string,
+    html: string | null | undefined
+  ): Promise<void> {
+    if (typeof html !== 'string' || html.trim().length === 0) {
+      return;
+    }
+
+    try {
+      const sessionPath = this.ensureDesktopSessionPath(sessionId, agentId, windowId);
+      const targetPath = path.join(sessionPath, 'index.html');
+      await fs.promises.writeFile(targetPath, html, 'utf-8');
+    } catch (error) {
+      console.warn('⚠️ [BrowserAutomationService] Failed to save page HTML snapshot:', error);
+    }
+  }
+
+  private async captureExtensionHtmlSnapshot(
+    sessionId: string,
+    agentId: string,
+    windowId: string,
+    tabId?: number
+  ): Promise<void> {
+    if (!this.chromeExtensionService) {
+      return;
+    }
+
+    try {
+      const result = await this.chromeExtensionService.executeJavaScript(
+        'document.documentElement.outerHTML',
+        { tabId }
+      );
+      if (!result.success || typeof result.result !== 'string') {
+        if (result.error) {
+          console.warn(
+            '⚠️ [BrowserAutomationService] Extension HTML capture failed:',
+            result.error
+          );
+        }
+        return;
+      }
+
+      await this.saveSessionHtmlSnapshot(sessionId, agentId, windowId, result.result);
+    } catch (error) {
+      console.warn('⚠️ [BrowserAutomationService] Extension HTML capture failed:', error);
+    }
+  }
+
+  private async captureDesktopHtmlSnapshot(
+    sessionId: string,
+    agentId: string,
+    windowId: string
+  ): Promise<void> {
+    try {
+      const result = await this.desktopProvider.executeJavaScript(
+        windowId,
+        'document.documentElement.outerHTML'
+      );
+      if (!result.success || typeof result.returnValue !== 'string') {
+        if (result.error) {
+          console.warn('⚠️ [BrowserAutomationService] Desktop HTML capture failed:', result.error);
+        }
+        return;
+      }
+
+      await this.saveSessionHtmlSnapshot(sessionId, agentId, windowId, result.returnValue);
+    } catch (error) {
+      console.warn('⚠️ [BrowserAutomationService] Desktop HTML capture failed:', error);
+    }
+  }
+
   private async resolveDesktopPreferenceFromProfile(profileId?: string): Promise<boolean | null> {
     if (!profileId) {
       return null;
@@ -448,6 +521,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         result.url
       );
     }
+
+    void this.captureDesktopHtmlSnapshot(sessionId, agentId, rawWindowId);
 
     return {
       ...result,
@@ -762,6 +837,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         typeof payload.url === 'string' ? payload.url : url
       );
     }
+
+    void this.captureExtensionHtmlSnapshot(sessionId, agentId, windowKey, tabId);
 
     return {
       success: true,
@@ -1158,10 +1235,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       );
       return { sessionId, windowId: windowKey, runtime: 'extension' };
     } catch (error) {
-      console.warn(
-        '⚠️ [BrowserAutomationService] Failed to ensure extension session:',
-        error
-      );
+      console.warn('⚠️ [BrowserAutomationService] Failed to ensure extension session:', error);
       return { sessionId, windowId };
     }
   }

@@ -667,8 +667,8 @@ export function buildSystemPromptWithAssets(
   const isRootAgent = agent.id === ROOT_AGENT_ID;
 
   const mcpOnlyInstruction = isRootAgent
-    ? 'Use only Aglit MCP tools; be concise; ask only when blocked.'
-    : 'Use ONLY Aglit MCP tools (never built-in tools). Be concise. Ask only when blocked.';
+    ? 'Use only Aglit MCP tools first; when you need to read a file or image, call p1_file view before any built-in view_image analysis so the UI can reflect it. Use the session read path returned by p1_file view for any built-in view_image calls. The only built-in tool allowed is view_image. Be concise; ask only when blocked.'
+    : 'Use ONLY Aglit MCP tools first (never built-in tools except view_image). When you need to read a file or image, call p1_file view before any built-in view_image analysis so the UI can reflect it. Use the session read path returned by p1_file view for any built-in view_image calls. Be concise. Ask only when blocked.';
   const toolReasonGuidance = isRootAgent
     ? 'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase), x_aglit_ai_approval_request ("I need to <action/tool> to do this. May I proceed?").'
     : `CRITICAL: On EVERY tool call, include these framework parameters:

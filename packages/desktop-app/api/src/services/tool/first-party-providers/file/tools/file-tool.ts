@@ -33,7 +33,7 @@ function assertNever(x: never): never {
 
 /**
  * Consolidated file tool that routes actions to existing implementations.
- * Actions: view, write, update, delete, image_analyze, annotate, search
+ * Actions: view, write, update, delete, image_analyze, image_to_text, annotate, search
  */
 export class FileTool implements FileToolInterface {
   // Delegate tools
@@ -82,6 +82,18 @@ export class FileTool implements FileToolInterface {
 
     if (!action) {
       return this.createErrorResult('action is required');
+    }
+
+    const isCodexProvider = context?.provider === 'codex';
+    const isMutatingAction =
+      action === 'write' ||
+      action === 'update' ||
+      action === 'delete' ||
+      action === 'session_write';
+    if (isCodexProvider && isMutatingAction) {
+      return this.createErrorResult(
+        'File modifications are disabled for Codex sessions. Use read-only actions like view, search, or image analysis.'
+      );
     }
 
     try {

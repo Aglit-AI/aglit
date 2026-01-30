@@ -76,12 +76,9 @@ export class ChromeExtensionService {
 
   private clearNativeHostPortFile(): void {
     try {
-      const portFile = this.storageManager.getFullFilePath(
-        ['logs', 'chrome-native-host.port'],
-        {
-          ensureDirectory: false,
-        }
-      );
+      const portFile = this.storageManager.getFullFilePath(['logs', 'chrome-native-host.port'], {
+        ensureDirectory: false,
+      });
       if (fs.existsSync(portFile)) {
         fs.unlinkSync(portFile);
       }
@@ -97,15 +94,10 @@ export class ChromeExtensionService {
     }
     this.lastNativeHostInstallAttempt = now;
     try {
-      console.log(
-        `🔧 [ChromeExtensionService] Refreshing native host manifest (${reason})`
-      );
+      console.log(`🔧 [ChromeExtensionService] Refreshing native host manifest (${reason})`);
       await this.installNativeMessagingHost();
     } catch (error) {
-      console.warn(
-        '⚠️ [ChromeExtensionService] Failed to refresh native host manifest:',
-        error
-      );
+      console.warn('⚠️ [ChromeExtensionService] Failed to refresh native host manifest:', error);
     }
   }
 
@@ -481,38 +473,19 @@ export class ChromeExtensionService {
    * This connects to the native host's HTTP server which forwards messages to the extension
    */
   private async sendNativeMessage(message: any, timeoutMs: number = 5000): Promise<any> {
+    const port = await this.resolveNativeHostPort();
+    if (port === null) {
+      throw new Error(
+        'Native host not running - Chrome extension must be running to use this feature'
+      );
+    }
+
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         reject(new Error('Native messaging timeout'));
       }, timeoutMs);
 
       try {
-        // Read the port file to find which port the native host is listening on
-        const portFile = this.storageManager.getFullFilePath(['logs', 'chrome-native-host.port'], {
-          ensureDirectory: false,
-        });
-
-        if (!fs.existsSync(portFile)) {
-          clearTimeout(timer);
-          console.warn('⚠️ [ChromeExtensionService] Native host port file missing:', portFile);
-          void this.ensureNativeHostInstalled('port-file-missing');
-          reject(
-            new Error(
-              'Native host not running - Chrome extension must be running to use this feature'
-            )
-          );
-          return;
-        }
-
-        const port = parseInt(fs.readFileSync(portFile, 'utf-8').trim(), 10);
-        if (isNaN(port) || port < 1024 || port > 65535) {
-          clearTimeout(timer);
-          console.warn('⚠️ [ChromeExtensionService] Invalid native host port:', port);
-          void this.ensureNativeHostInstalled('invalid-port');
-          reject(new Error('Invalid native host port'));
-          return;
-        }
-
         // Send HTTP POST to native host
         const http = require('http');
         const postData = JSON.stringify(message);
@@ -550,12 +523,23 @@ export class ChromeExtensionService {
           }
         );
 
-        req.on('error', (error: Error) => {
+        req.on('error', async (error: Error) => {
           clearTimeout(timer);
           console.warn('⚠️ [ChromeExtensionService] Native host connection failed:', error.message);
           if (error.message.includes('ECONNREFUSED')) {
             this.clearNativeHostPortFile();
             this.refreshAvailability();
+            const discovered = await this.discoverNativeHostPort();
+            if (discovered !== null && discovered !== port) {
+              try {
+                const retry = await this.sendNativeMessage(message, timeoutMs);
+                resolve(retry);
+                return;
+              } catch (retryError) {
+                reject(retryError);
+                return;
+              }
+            }
           }
           void this.ensureNativeHostInstalled('connection-failed');
           reject(new Error(`Native host connection failed: ${error.message}`));
@@ -575,6 +559,76 @@ export class ChromeExtensionService {
         clearTimeout(timer);
         reject(error);
       }
+    });
+  }
+
+  private getNativeHostPortFilePath(): string {
+    return this.storageManager.getFullFilePath(['logs', 'chrome-native-host.port'], {
+      ensureDirectory: false,
+    });
+  }
+
+  private async resolveNativeHostPort(): Promise<number | null> {
+    const portFile = this.getNativeHostPortFilePath();
+    if (!fs.existsSync(portFile)) {
+      console.warn('⚠️ [ChromeExtensionService] Native host port file missing:', portFile);
+      void this.ensureNativeHostInstalled('port-file-missing');
+      return await this.discoverNativeHostPort();
+    }
+
+    const port = parseInt(fs.readFileSync(portFile, 'utf-8').trim(), 10);
+    if (isNaN(port) || port < 1024 || port > 65535) {
+      console.warn('⚠️ [ChromeExtensionService] Invalid native host port:', port);
+      void this.ensureNativeHostInstalled('invalid-port');
+      return await this.discoverNativeHostPort();
+    }
+
+    return port;
+  }
+
+  private async discoverNativeHostPort(): Promise<number | null> {
+    const portFile = this.getNativeHostPortFilePath();
+    const startPort = 49300;
+    const endPort = 49310;
+    for (let port = startPort; port <= endPort; port += 1) {
+      const ok = await this.probeNativeHostPort(port);
+      if (ok) {
+        try {
+          fs.writeFileSync(portFile, String(port));
+        } catch (error) {
+          console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
+        }
+        return port;
+      }
+    }
+    return null;
+  }
+
+  private async probeNativeHostPort(port: number): Promise<boolean> {
+    return new Promise(resolve => {
+      const http = require('http');
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: '/health',
+          method: 'GET',
+          timeout: 300,
+        },
+        (res: any) => {
+          res.on('data', () => {});
+          res.on('end', () => {
+            resolve(res.statusCode === 200);
+          });
+        }
+      );
+
+      req.on('error', () => resolve(false));
+      req.on('timeout', () => {
+        req.destroy();
+        resolve(false);
+      });
+      req.end();
     });
   }
 
@@ -1024,10 +1078,7 @@ export class ChromeExtensionService {
         path.join(basePath, profile, 'Secure Preferences'),
       ]);
     } catch (error) {
-      console.warn(
-        '⚠️ [ChromeExtensionService] Failed to enumerate Chrome profiles:',
-        error
-      );
+      console.warn('⚠️ [ChromeExtensionService] Failed to enumerate Chrome profiles:', error);
       return [];
     }
   }

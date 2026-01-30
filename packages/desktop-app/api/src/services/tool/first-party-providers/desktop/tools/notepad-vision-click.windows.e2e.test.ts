@@ -1,13 +1,12 @@
 /// <reference types="jest" />
 /**
- * Windows E2E test: open Notepad, type hello world, use vision OCR to click after "o", type bye.
+ * Windows E2E test: open Notepad, type hello world, use OCR to click after "o", type bye.
  *
  * Run with:
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/desktop/tools/notepad-vision-click.windows.e2e.test.ts --runInBand
  */
 
 import { TestHarness } from '@aglit-ai/testing';
-import fs from 'fs';
 
 const TEST_TIMEOUT_MS = 120000;
 const shouldRun = process.env.RUN_NOTEPAD_VISION_CLICK_E2E === 'true';
@@ -34,6 +33,17 @@ const extractViewPayload = (result: { rawResult?: any; response?: string }): any
     }
   }
   return null;
+};
+
+const parseImageToTextPayload = (text: string): Record<string, any> | null => {
+  if (!text) {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 };
 
 type Bounds = { x: number; y: number; width: number; height: number };
@@ -66,37 +76,6 @@ const toBounds = (value: any): Bounds | null => {
       width: value.right - value.left,
       height: value.bottom - value.top,
     };
-  }
-  return null;
-};
-
-const findTextBounds = (node: any, query: string): Bounds | null => {
-  const stack: any[] = [node];
-  const lowerQuery = query.toLowerCase();
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (!current || typeof current !== 'object') continue;
-
-    const text =
-      typeof current.text === 'string'
-        ? current.text.toLowerCase()
-        : typeof current.t === 'string'
-          ? current.t.toLowerCase()
-          : null;
-    if (text && text.includes(lowerQuery)) {
-      const bounds = toBounds(current.bounds) ?? toBounds(current.bbox) ?? toBounds(current.b);
-      if (bounds) return bounds;
-    }
-
-    for (const value of Object.values(current)) {
-      if (Array.isArray(value)) {
-        for (const entry of value) {
-          stack.push(entry);
-        }
-      } else if (value && typeof value === 'object') {
-        stack.push(value);
-      }
-    }
   }
   return null;
 };
@@ -148,7 +127,7 @@ const pickVisionBounds = (
   return contentCandidates[0].bounds;
 };
 
-DESCRIBE('Notepad vision click (Windows)', () => {
+DESCRIBE('Notepad OCR click (Windows)', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -159,7 +138,7 @@ DESCRIBE('Notepad vision click (Windows)', () => {
       return;
     }
 
-    // Ensure OCR language is set so the vision worker emits text elements.
+    // Ensure OCR language is set so the OCR worker emits text elements.
     process.env.AGLIT_VISION_OCR_LANG = process.env.AGLIT_VISION_OCR_LANG || 'en';
 
     harness = new TestHarness();
@@ -172,10 +151,10 @@ DESCRIBE('Notepad vision click (Windows)', () => {
     const agent = await harness.createTestAgent({
       id: 'desktop-notepad-vision-click-e2e',
       name: 'Desktop Notepad Vision Click E2E',
-      shortDescription: 'Windows Notepad vision click demo',
+      shortDescription: 'Windows Notepad OCR click demo',
       provider: 'claude',
       toolIds: ['p1_desktop', 'p1_file'],
-      systemPrompt: 'You are a test agent for desktop vision tools.',
+      systemPrompt: 'You are a test agent for desktop OCR tools.',
     });
     agentId = agent.id;
   }, 30000);
@@ -187,7 +166,7 @@ DESCRIBE('Notepad vision click (Windows)', () => {
   });
 
   it(
-    'types hello world, clicks after "o" using vision OCR, then types bye',
+    'types hello world, clicks after "o" using OCR, then types bye',
     async () => {
       if (process.platform !== 'win32') return;
       if (!serverAvailable || !agentId) return;
@@ -291,7 +270,6 @@ DESCRIBE('Notepad vision click (Windows)', () => {
             appName: notepadAppName,
             windowId: notepadWindowId,
             format: 'png',
-            visionMode: 'sync',
             downscaleWidth: null,
             skipFocus: false,
           },
@@ -302,16 +280,19 @@ DESCRIBE('Notepad vision click (Windows)', () => {
         const payload = extractViewPayload(viewResult);
         expect(payload).toBeTruthy();
         win = payload?.windows?.[0];
-        const inlineVision = Array.isArray(win?.vision?.e) ? win.vision.e : null;
-        if (inlineVision) {
-          bounds = pickVisionBounds(inlineVision, win?.vision?.s);
-        }
-
-        if (!bounds && win?.vision?.indexPath) {
-          const indexPath = win.vision.indexPath;
-          if (fs.existsSync(indexPath)) {
-            debugIndexData = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-            bounds = findTextBounds(debugIndexData, 'hello');
+        const screenshotPath = typeof win?.screenshotPath === 'string' ? win.screenshotPath : null;
+        if (screenshotPath) {
+          const ocrResult = await harness.executeTool(
+            'p1_file',
+            { action: 'image_to_text', file_path: screenshotPath },
+            agentId,
+            { sessionId: `notepad-image-to-text-${Date.now().toString(36)}-${attempt}` }
+          );
+          const ocrPayload = parseImageToTextPayload(ocrResult?.response || '');
+          const elements = Array.isArray(ocrPayload?.elements) ? ocrPayload.elements : null;
+          if (elements) {
+            bounds = pickVisionBounds(elements, ocrPayload?.size);
+            debugIndexData = ocrPayload;
           }
         }
 
@@ -323,11 +304,9 @@ DESCRIBE('Notepad vision click (Windows)', () => {
       if (!bounds) {
         const sampleTexts: string[] = [];
         const stack: any[] = debugIndexData ? [debugIndexData] : [];
-        const visionElements = Array.isArray(win?.vision?.e) ? win.vision.e : [];
-        const visionTextCount = visionElements.filter(
-          (el: any) => typeof el?.t === 'string'
-        ).length;
-        const visionTotal = visionElements.length;
+        const ocrElements = Array.isArray(debugIndexData?.elements) ? debugIndexData.elements : [];
+        const ocrTextCount = ocrElements.filter((el: any) => typeof el?.t === 'string').length;
+        const ocrTotal = ocrElements.length;
         let indexElementCount = 0;
         let indexTextCount = 0;
         if (debugIndexData && Array.isArray(debugIndexData.e)) {
@@ -361,8 +340,8 @@ DESCRIBE('Notepad vision click (Windows)', () => {
         }
         console.log('⚠️ OCR text sample:', sampleTexts);
         console.log('⚠️ Vision element counts:', {
-          visionTotal,
-          visionTextCount,
+          ocrTotal,
+          ocrTextCount,
           indexElementCount,
           indexTextCount,
         });

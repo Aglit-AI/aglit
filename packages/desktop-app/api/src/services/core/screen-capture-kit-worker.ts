@@ -50,6 +50,7 @@ export interface SCKWindowInfo {
   appBundleId: string | null;
   appPid: number | null;
   isOnScreen: boolean;
+  zOrderIndex?: number | null;
   bounds: {
     x: number;
     y: number;
@@ -161,6 +162,7 @@ export class ScreenCaptureKitWorker {
   private async listWindowsWithTimeout(options: {
     includeOffScreen?: boolean;
     timeoutMs: number;
+    fresh?: boolean;
   }): Promise<SCKListWindowsResult> {
     if (process.platform !== 'darwin') {
       throw new Error('ScreenCaptureKit is only available on macOS');
@@ -173,6 +175,7 @@ export class ScreenCaptureKitWorker {
       type: 'list_windows',
       requestId,
       includeOffScreen: options.includeOffScreen ?? false,
+      fresh: options.fresh ?? false,
     });
 
     return new Promise<SCKListWindowsResult>((resolve, reject) => {
@@ -323,7 +326,10 @@ export class ScreenCaptureKitWorker {
     });
   }
 
-  async listWindows(options?: { includeOffScreen?: boolean }): Promise<SCKListWindowsResult> {
+  async listWindows(options?: {
+    includeOffScreen?: boolean;
+    fresh?: boolean;
+  }): Promise<SCKListWindowsResult> {
     if (process.platform !== 'darwin') {
       throw new Error('ScreenCaptureKit is only available on macOS');
     }
@@ -341,6 +347,7 @@ export class ScreenCaptureKitWorker {
       type: 'list_windows',
       requestId,
       includeOffScreen: options?.includeOffScreen ?? false,
+      fresh: options?.fresh ?? true,
     });
 
     return new Promise<SCKListWindowsResult>((resolve, reject) => {

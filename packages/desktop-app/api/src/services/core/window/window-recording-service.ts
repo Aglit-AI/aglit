@@ -169,7 +169,7 @@ export const formatFrontmostWindowSummary = (
     return aOrder - bOrder;
   });
 
-  const maxApps = options?.maxApps ?? 3;
+  const maxApps = options?.maxApps ?? 10;
   const appEntries: Array<{ key: string; name: string; windows: FrontmostWindowSource[] }> = [];
   const appIndex = new Map<string, number>();
 
@@ -667,6 +667,7 @@ export class WindowRecordingService {
    */
   async listWindowsViaScreenCaptureKit(options?: {
     includeOffScreen?: boolean;
+    fresh?: boolean;
   }): Promise<SCKListWindowsResult | null> {
     const worker = this.getScreenCaptureKitWorker();
     if (!worker) {

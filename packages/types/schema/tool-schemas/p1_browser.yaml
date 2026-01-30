@@ -9,7 +9,7 @@
 
 p1_browser:
   displayName: Browser
-  description: "Automate browser sessions."
+  description: "Automate browser sessions. If page HTML is captured (index.html), use p1_file view/search to inspect layout."
   x_aglit_ai_autoexecute:
     - list
     - list_tabs
@@ -35,7 +35,7 @@ p1_browser:
             download_file,
             check_download_progress
           ]
-        description: "Action to run."
+        description: "Action to run. Hint: use execute_javascript for one-time changes, use add_script for persistent on-visit changes when the user says always/whenever."
       # Navigate params
       url:
         type: string
@@ -180,6 +180,9 @@ p1_browser:
       traceZipPath:
         type: string
         description: "Playwright trace zip."
+      pageHtmlPath:
+        type: string
+        description: "HTML snapshot path (index.html) when available."
       consoleLogsPath:
         type: string
         description: "Console log path."

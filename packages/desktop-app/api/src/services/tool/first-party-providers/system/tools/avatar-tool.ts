@@ -124,7 +124,7 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
 
 const resolveFrontmostApp = async (desktopService: DesktopService): Promise<string | null> => {
   const windows = await desktopService.getWindows();
-  const summary = formatFrontmostWindowSummary(windows, { maxApps: 5 });
+  const summary = formatFrontmostWindowSummary(windows, { maxApps: 10 });
   return summary?.label ?? null;
 };
 
@@ -142,7 +142,7 @@ const resolveFrontmostApp = async (desktopService: DesktopService): Promise<stri
  * - email - Email
  * - timezone - Timezone
  * - locale - Locale
- * - frontMostApps - Frontmost apps (up to 3) with window list
+ * - frontMostApps - Frontmost apps (up to 10) with window list
  * - currentTime - Local time (hour:minute)
  * - os - Operating system label
  *

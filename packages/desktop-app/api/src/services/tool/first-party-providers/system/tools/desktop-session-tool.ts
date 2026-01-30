@@ -16,7 +16,13 @@ import {
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 
-type DesktopSessionAction = 'list' | 'get' | 'running_applications' | 'windows' | 'capture_window';
+type DesktopSessionAction =
+  | 'list'
+  | 'get'
+  | 'running_applications'
+  | 'windows'
+  | 'windows_sck'
+  | 'capture_window';
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -56,7 +62,7 @@ export class DesktopSessionTool extends BaseTool {
     const action = args?.action as DesktopSessionAction | undefined;
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: list, get, running_applications, windows, capture_window.'
+        'action is required. Valid actions: list, get, running_applications, windows, windows_sck, capture_window.'
       );
     }
 
@@ -70,6 +76,8 @@ export class DesktopSessionTool extends BaseTool {
         return this.listRunningApps();
       case 'windows':
         return this.listWindows(args);
+      case 'windows_sck':
+        return this.listWindowsViaScreenCaptureKit(args);
       case 'capture_window':
         return this.captureWindow(args);
       default:
@@ -127,6 +135,36 @@ export class DesktopSessionTool extends BaseTool {
       { success: true, windows },
       'system',
       `Loaded ${windows.length} windows.`
+    );
+  }
+
+  private async listWindowsViaScreenCaptureKit(args: Record<string, any>): Promise<CallToolResult> {
+    const capturerService = this.desktopCapturerService;
+    if (!capturerService) {
+      return this.createErrorResult('Window enumeration service not available.');
+    }
+
+    const includeOffScreen = args?.includeOffScreen === true;
+    const fresh = args?.fresh !== false;
+
+    const result = await capturerService.listWindowsViaScreenCaptureKit({
+      includeOffScreen,
+      fresh,
+    });
+    if (!result) {
+      return this.createErrorResult('Failed to enumerate windows via ScreenCaptureKit.');
+    }
+
+    return this.createSuccessResult(
+      {
+        success: true,
+        windows: result.windows,
+        appIcons: result.appIcons,
+        source: 'sck',
+        fresh,
+      },
+      'system',
+      `Loaded ${result.windows.length} windows via ScreenCaptureKit.`
     );
   }
 

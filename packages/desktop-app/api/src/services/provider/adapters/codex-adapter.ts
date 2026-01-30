@@ -222,6 +222,7 @@ experimental_use_unified_exec_tool = false
 [features]
 shell_tool = false
 unified_exec = false
+view_image_tool = true
 
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
@@ -259,6 +260,7 @@ experimental_use_unified_exec_tool = false
 [features]
 shell_tool = false
 unified_exec = true
+view_image_tool = true
 
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
@@ -493,6 +495,20 @@ class CodexInvocationRuntime {
     const trimmedLine = rawLine.trim();
     const sanitizedLine = stripAnsi(trimmedLine);
     if (!trimmedLine) {
+      return;
+    }
+
+    const viewImageMatch = sanitizedLine.match(/^(?:\[[^\]]+\]\s*)?viewed image(?:\s+|:\s*)(.+)$/i);
+    if (viewImageMatch) {
+      const imagePath = viewImageMatch[1]?.trim();
+      if (imagePath) {
+        void mirrorProviderReadTool({
+          context: this.context,
+          provider: 'codex',
+          toolName: 'view_image',
+          toolInput: { path: imagePath },
+        });
+      }
       return;
     }
 

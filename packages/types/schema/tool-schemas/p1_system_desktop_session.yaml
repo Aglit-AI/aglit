@@ -1,0 +1,95 @@
+# =============================================================================
+# System Tools - Desktop Session
+# =============================================================================
+
+p1_system_desktop_session:
+  displayName: Desktop Session
+  description: "Manage desktop sessions and window captures for the UI."
+  inputSchema:
+    type: object
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: list
+            description: "List desktop sessions."
+          agentId:
+            type: string
+            description: "Optional agent ID to filter sessions."
+      - type: object
+        additionalProperties: false
+        required: [action, sessionId, agentId]
+        properties:
+          action:
+            type: string
+            const: get
+            description: "Get a specific desktop session."
+          sessionId:
+            type: string
+            description: "Desktop session ID."
+          agentId:
+            type: string
+            description: "Agent ID that owns the session."
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: running_applications
+            description: "List running applications."
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: windows
+            description: "List windows via JXA enumeration."
+          appId:
+            type: string
+            description: "Optional app bundle ID to filter windows."
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: windows_sck
+            description: "List windows via ScreenCaptureKit."
+          includeOffScreen:
+            type: boolean
+            description: "Include off-screen/minimized windows."
+          fresh:
+            type: boolean
+            description: "Force a fresh ScreenCaptureKit listing (bypass cache)."
+      - type: object
+        additionalProperties: false
+        required: [action, windowId]
+        properties:
+          action:
+            type: string
+            const: capture_window
+            description: "Capture a window screenshot."
+          windowId:
+            type: string
+            description: "Window ID to capture."
+          appId:
+            type: string
+            description: "Optional app bundle ID to resolve the window."
+  outputSchema:
+    type: object
+    additionalProperties: true
+    properties:
+      success:
+        type: boolean
+        description: "Whether it succeeded."
+      result:
+        description: "Tool response."
+      error:
+        type: string
+        description: "Error message."
+    required: [success]

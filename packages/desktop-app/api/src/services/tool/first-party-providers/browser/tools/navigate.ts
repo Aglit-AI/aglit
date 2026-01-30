@@ -247,6 +247,10 @@ export class NavigateTool extends BaseBrowserTool {
           sessionPaths?.consoleLogsPath
         );
 
+      const pageHtmlPath =
+        summary.resources.pageHtml ||
+        resolveSharedPath(capturePaths?.indexHtmlPath, sessionPaths?.pageHtmlPath);
+
       const networkRequestsPath =
         summary.resources.networkRequests ||
         resolveSharedPath(
@@ -258,6 +262,11 @@ export class NavigateTool extends BaseBrowserTool {
       const artifactLines = [
         `• capturePath: ${capturePath ?? 'Unavailable (capture not recorded)'}`,
         `• traceZipPath: ${traceZipPath ?? 'Unavailable (trace not captured)'}`,
+        `• pageHtmlPath: ${
+          pageHtmlPath
+            ? `${pageHtmlPath} (use p1_file view/search to inspect layout)`
+            : 'Unavailable (page HTML not captured)'
+        }`,
         `• consoleLogsPath: ${consoleLogsPath ?? 'Unavailable (console logs not captured)'}`,
         `• networkRequestsPath: ${networkRequestsPath ?? 'Unavailable (network logs unavailable)'}`,
       ];
@@ -293,6 +302,7 @@ export class NavigateTool extends BaseBrowserTool {
         title: navigationResult.title ?? null,
         capturePath: capturePath ?? null,
         traceZipPath: traceZipPath ?? null,
+        pageHtmlPath: pageHtmlPath ?? null,
         consoleLogsPath: consoleLogsPath ?? null,
         networkRequestsPath: networkRequestsPath ?? null,
         memories: websiteMemories.length > 0 ? websiteMemories : undefined,
