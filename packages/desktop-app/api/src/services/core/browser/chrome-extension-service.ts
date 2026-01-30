@@ -342,6 +342,8 @@ export class ChromeExtensionService {
     runAt?: 'document_start' | 'document_idle';
     enabled?: boolean;
     observeDom?: boolean;
+    createdByAgentId?: string;
+    createdBySessionId?: string;
   }): Promise<ExtensionAddScriptResult> {
     try {
       const available = await this.isExtensionAvailable();
@@ -359,6 +361,8 @@ export class ChromeExtensionService {
           runAt: options.runAt,
           enabled: options.enabled,
           observeDom: options.observeDom,
+          createdByAgentId: options.createdByAgentId,
+          createdBySessionId: options.createdBySessionId,
         },
         10000
       );

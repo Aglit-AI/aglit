@@ -18,6 +18,7 @@ const scriptsCode = document.getElementById('scriptsCode');
 const scriptsAdd = document.getElementById('scriptsAdd');
 const scriptsReset = document.getElementById('scriptsReset');
 const scriptsAddStatus = document.getElementById('scriptsAddStatus');
+const scriptsCreateTitle = document.getElementById('scriptsCreateTitle');
 const scriptsPage = document.getElementById('scriptsPage');
 const scriptsPrev = document.getElementById('scriptsPrev');
 const scriptsNext = document.getElementById('scriptsNext');
@@ -26,6 +27,7 @@ const scriptsRefresh = document.getElementById('scriptsRefresh');
 const SCRIPT_PAGE_SIZE = 5;
 let scriptItems = [];
 let currentPage = 1;
+let editingScriptId = null;
 
 function sendMessage(message) {
   return new Promise((resolve, reject) => {
@@ -97,8 +99,13 @@ function splitPatterns(value) {
 }
 
 function resetScriptForm() {
+  editingScriptId = null;
+  if (scriptsCreateTitle) scriptsCreateTitle.textContent = 'Add Script';
+  if (scriptsAdd) scriptsAdd.textContent = 'Add Script';
   if (scriptsName) scriptsName.value = '';
-  if (scriptsMatches) scriptsMatches.value = '<all_urls>';
+  if (scriptsMatches) {
+    scriptsMatches.value = '*://linkedin.com/*\n*://*.linkedin.com/*\n*://linked.com/*';
+  }
   if (scriptsExclude) scriptsExclude.value = '';
   if (scriptsRunAt) scriptsRunAt.value = 'document_idle';
   if (scriptsEnabled) scriptsEnabled.checked = true;
@@ -117,6 +124,40 @@ function setCreateVisible(visible) {
   }
 }
 
+function setEditScript(script) {
+  editingScriptId = script?.id || null;
+  if (scriptsCreateTitle) {
+    scriptsCreateTitle.textContent = editingScriptId ? 'Edit Script' : 'Add Script';
+  }
+  if (scriptsAdd) {
+    scriptsAdd.textContent = editingScriptId ? 'Save Script' : 'Add Script';
+  }
+}
+
+function populateScriptForm(script) {
+  if (!script) {
+    return;
+  }
+  setCreateVisible(true);
+  setEditScript(script);
+  if (scriptsName) scriptsName.value = script.name || '';
+  if (scriptsMatches) {
+    const matches = Array.isArray(script.matches) ? script.matches : [];
+    scriptsMatches.value = matches.join('\n');
+  }
+  if (scriptsExclude) {
+    const excludes = Array.isArray(script.excludeMatches) ? script.excludeMatches : [];
+    scriptsExclude.value = excludes.join('\n');
+  }
+  if (scriptsRunAt) {
+    scriptsRunAt.value = script.runAt === 'document_start' ? 'document_start' : 'document_idle';
+  }
+  if (scriptsEnabled) scriptsEnabled.checked = script.enabled !== false;
+  if (scriptsObserve) scriptsObserve.checked = script.observeDom !== false;
+  if (scriptsCode) scriptsCode.value = script.code || '';
+  setScriptsAddStatus('', null);
+}
+
 function formatMatchSummary(script) {
   const matchCount = Array.isArray(script.matches) ? script.matches.length : 0;
   const excludeCount = Array.isArray(script.excludeMatches) ? script.excludeMatches.length : 0;
@@ -126,6 +167,14 @@ function formatMatchSummary(script) {
     return `${base} | ${excludeCount} exclude${excludeCount === 1 ? '' : 's'}`;
   }
   return base;
+}
+
+function formatScriptMetadata(script) {
+  const createdAt = typeof script.createdAt === 'number' ? new Date(script.createdAt) : null;
+  const createdLabel = createdAt ? createdAt.toLocaleString() : 'Unknown date';
+  const agentLabel = script.createdByAgentId || 'unknown';
+  const sessionLabel = script.createdBySessionId || 'unknown';
+  return `Added ${createdLabel} | Agent ${agentLabel} | Session ${sessionLabel}`;
 }
 
 function renderScripts() {
@@ -179,6 +228,13 @@ function renderScripts() {
       toggle.disabled = false;
     });
 
+    const edit = document.createElement('button');
+    edit.className = 'script-edit';
+    edit.textContent = 'Edit';
+    edit.addEventListener('click', () => {
+      populateScriptForm(script);
+    });
+
     const remove = document.createElement('button');
     remove.className = 'script-delete';
     remove.textContent = 'Remove';
@@ -189,6 +245,7 @@ function renderScripts() {
     });
 
     actions.appendChild(toggle);
+    actions.appendChild(edit);
     actions.appendChild(remove);
 
     header.appendChild(name);
@@ -198,8 +255,13 @@ function renderScripts() {
     meta.className = 'script-meta';
     meta.textContent = formatMatchSummary(script);
 
+    const secondary = document.createElement('div');
+    secondary.className = 'script-meta-secondary';
+    secondary.textContent = formatScriptMetadata(script);
+
     item.appendChild(header);
     item.appendChild(meta);
+    item.appendChild(secondary);
 
     scriptsList.appendChild(item);
   });
@@ -288,27 +350,40 @@ async function handleAddScript() {
 
   scriptsAdd.disabled = true;
   if (scriptsReset) scriptsReset.disabled = true;
-  setScriptsAddStatus('Adding script...', null);
+  setScriptsAddStatus(editingScriptId ? 'Saving script...' : 'Adding script...', null);
 
   try {
-    const response = await sendMessage({
-      type: 'addScript',
-      name,
-      code,
-      matches,
-      excludeMatches,
-      runAt,
-      enabled,
-      observeDom,
-    });
+    const response = editingScriptId
+      ? await sendMessage({
+          type: 'updateScript',
+          scriptId: editingScriptId,
+          name,
+          code,
+          matches,
+          excludeMatches,
+          runAt,
+          enabled,
+          observeDom,
+        })
+      : await sendMessage({
+          type: 'addScript',
+          name,
+          code,
+          matches,
+          excludeMatches,
+          runAt,
+          enabled,
+          observeDom,
+        });
 
     if (!response?.ok) {
-      setScriptsAddStatus(response?.error || 'Failed to add script.', 'error');
+      const fallback = editingScriptId ? 'Failed to update script.' : 'Failed to add script.';
+      setScriptsAddStatus(response?.error || fallback, 'error');
       return;
     }
 
     resetScriptForm();
-    setScriptsAddStatus('Script added.', 'success');
+    setScriptsAddStatus(editingScriptId ? 'Script updated.' : 'Script added.', 'success');
     currentPage = 1;
     await loadScripts();
     setCreateVisible(false);

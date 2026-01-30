@@ -3196,8 +3196,17 @@ export class AgentManagementService {
         });
       }
 
-      // Track finalization tool calls for auto-continue logic
-      if (requestSessionId && isFinalizationTool(toolName)) {
+      // Track finalization tool calls for auto-continue logic.
+      // Only mark finalized when p1_system respond_to_user succeeds.
+      const isRespondToUser =
+        toolName === 'p1_system' &&
+        args &&
+        typeof (args as Record<string, unknown>).action === 'string' &&
+        (args as Record<string, unknown>).action === 'respond_to_user';
+      const isFinalizationSuccess =
+        isRespondToUser &&
+        !(result && typeof result === 'object' && (result as CallToolResult).isError === true);
+      if (requestSessionId && isFinalizationTool(toolName) && isFinalizationSuccess) {
         markSessionFinalized(requestSessionId);
         verboseLog(
           `🏁 [AgentManagementService] Session ${requestSessionId} marked as finalized via ${toolName}`

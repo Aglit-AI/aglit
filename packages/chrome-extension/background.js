@@ -571,11 +571,14 @@ function serializeScriptForList(script) {
   return {
     id: script.id,
     name: script.name,
+    code: script.code,
     matches: normalizePatternList(script.matches),
     excludeMatches: normalizePatternList(script.excludeMatches),
     runAt: script.runAt || 'document_idle',
     observeDom: script.observeDom !== false,
     enabled: script.enabled !== false,
+    createdByAgentId: script.createdByAgentId || null,
+    createdBySessionId: script.createdBySessionId || null,
     createdAt: script.createdAt,
     updatedAt: script.updatedAt,
   };
@@ -807,6 +810,10 @@ async function addUserScript(message) {
   const runAt = message?.runAt === 'document_start' ? 'document_start' : 'document_idle';
   const enabled = message?.enabled !== false;
   const observeDom = message?.observeDom !== false;
+  const createdByAgentId =
+    typeof message?.createdByAgentId === 'string' ? message.createdByAgentId.trim() : '';
+  const createdBySessionId =
+    typeof message?.createdBySessionId === 'string' ? message.createdBySessionId.trim() : '';
 
   if (!name) {
     return { ok: false, error: 'name is required' };
@@ -827,6 +834,8 @@ async function addUserScript(message) {
     runAt,
     observeDom,
     enabled,
+    createdByAgentId: createdByAgentId || null,
+    createdBySessionId: createdBySessionId || null,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };

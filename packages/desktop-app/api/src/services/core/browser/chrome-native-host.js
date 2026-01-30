@@ -435,6 +435,8 @@ function handleMessage(message) {
         runAt: message.runAt,
         enabled: message.enabled,
         observeDom: message.observeDom,
+        createdByAgentId: message.createdByAgentId,
+        createdBySessionId: message.createdBySessionId,
         requestId: message.requestId,
         auth: createMessageAuth('addScript'),
       });

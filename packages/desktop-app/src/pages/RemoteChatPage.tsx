@@ -366,6 +366,7 @@ export function RemoteChatPage() {
   >(null);
   const pendingScenarioIdRef = useRef<string | null>(null);
   const sessionIdParamRef = useRef<string | null>(null);
+  const explicitSessionIdsRef = useRef<Set<string>>(new Set());
   const encryptionRepairAttemptedRef = useRef(false);
   const publicCryptoUpgradeAttemptedRef = useRef(false);
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
@@ -1882,7 +1883,12 @@ export function RemoteChatPage() {
     }
     setForkSessionId(normalizedForkParam);
     const sessionParam = params.get('sessionId');
-    setSessionIdParam(sessionParam && sessionParam.trim().length > 0 ? sessionParam.trim() : null);
+    const normalizedSessionParam =
+      sessionParam && sessionParam.trim().length > 0 ? sessionParam.trim() : null;
+    if (normalizedSessionParam) {
+      explicitSessionIdsRef.current.add(normalizedSessionParam);
+    }
+    setSessionIdParam(normalizedSessionParam);
     const contextParam = params.get('context');
     const normalizedContext = decodeScenarioContextParam(
       contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
@@ -1953,6 +1959,7 @@ export function RemoteChatPage() {
     }
 
     const trimmed = activeSessionId.trim();
+    explicitSessionIdsRef.current.add(trimmed);
     setSessionIdParam(prev => (prev && prev.trim().length > 0 ? prev : trimmed));
   }, [persistedSnapshotConfig?.activeSessionId]);
 
@@ -1969,6 +1976,10 @@ export function RemoteChatPage() {
 
   useEffect(() => {
     if (!sessionIdParam || !agentId) {
+      setInitialSessionSnapshot(null);
+      return;
+    }
+    if (!explicitSessionIdsRef.current.has(sessionIdParam)) {
       setInitialSessionSnapshot(null);
       return;
     }

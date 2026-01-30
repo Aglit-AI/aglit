@@ -30,6 +30,7 @@ import {
   loadConversationHistory,
 } from '../tool/first-party-providers/system/tools/chat-history-service';
 import { appendSessionContext, readSessionConfig } from './chat-history-service';
+import { SessionTodoService } from './session-todo-service';
 
 import {
   DesktopService,
@@ -2239,6 +2240,31 @@ export function shouldRestartForFinalization(sessionId: string): boolean {
   return attempts < MAX_FINALIZE_RESTART_ATTEMPTS;
 }
 
+async function resolvePendingTodoSummary(
+  agentId: string,
+  sessionId: string
+): Promise<{
+  hasUnresolvedTodos: boolean;
+  unresolvedMessage?: string;
+}> {
+  if (!agentId || !sessionId) {
+    return { hasUnresolvedTodos: false };
+  }
+  try {
+    const todoService = container.resolve(SessionTodoService);
+    const todoCheck = await todoService.checkCanFinalize(agentId, sessionId);
+    if (!todoCheck.canFinalize) {
+      return {
+        hasUnresolvedTodos: true,
+        unresolvedMessage: todoCheck.unresolvedMessage || todoCheck.error || undefined,
+      };
+    }
+  } catch (error) {
+    console.warn('⚠️ [ChatOrchestratorService] Failed to check session todos:', error);
+  }
+  return { hasUnresolvedTodos: false };
+}
+
 export async function waitForSessionCompletion(
   sessionId: string | undefined,
   timeoutMs = 8000
@@ -2929,7 +2955,7 @@ export class ChatOrchestratorService {
     });
     endSpawnInvocation();
 
-    handle.onExit((code, signal) => {
+    const handleProviderExit = async (code: number | null, signal: NodeJS.Signals | null) => {
       // Sub-invocations (e.g., image analysis using a different provider) should NOT
       // emit session_stop or affect session lifecycle. They share the same sessionId
       // as the main invocation but are independent short-lived processes.
@@ -2953,13 +2979,20 @@ export class ChatOrchestratorService {
         return;
       }
 
-      const isFinalized = wasSessionFinalized(sessionId);
+      const { hasUnresolvedTodos, unresolvedMessage } = await resolvePendingTodoSummary(
+        agentId,
+        sessionId
+      );
 
-      // Check if session exited cleanly (code 0) but without calling respond_to_user
-      // If so, restart to steer the agent to respond properly (max 3 attempts)
+      const isFinalized = wasSessionFinalized(sessionId);
+      const finalizedWithoutTodos = isFinalized && !hasUnresolvedTodos;
+
+      // Check if session exited cleanly (code 0) but without a safe handoff to the user
+      // (missing respond_to_user OR unresolved todos).
+      // If so, restart to steer the agent to respond properly (max 3 attempts).
       const shouldRestart =
         code === 0 &&
-        !isFinalized &&
+        !finalizedWithoutTodos &&
         !wasSessionUserCancelled(sessionId) &&
         shouldRestartForFinalization(sessionId);
 
@@ -2976,15 +3009,28 @@ export class ChatOrchestratorService {
 
       if (shouldRestart) {
         const attemptNumber = getAndIncrementRestartAttempts(sessionId);
+        if (hasUnresolvedTodos) {
+          clearFinalizedFlag(sessionId);
+        }
+
+        const todoReminder = hasUnresolvedTodos
+          ? `\n\nIMPORTANT: There are unresolved todos in this session. ` +
+            `Resolve or cancel them before calling respond_to_user. ` +
+            `If you need more information, use p1_system request_clarification.\n` +
+            `${unresolvedMessage ?? ''}`.trim()
+          : '';
 
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
         const continuationMessage =
-          `CRITICAL: You exited without calling p1_system respond_to_user. ` +
+          `CRITICAL: The previous run ended before a proper handoff to the user. ` +
           `This is attempt ${attemptNumber} of ${MAX_FINALIZE_RESTART_ATTEMPTS} to complete properly. ` +
+          (hasUnresolvedTodos
+            ? `There are unresolved todos that must be resolved before you finalize. `
+            : '') +
           `You MUST call p1_system respond_to_user with your finalMessage, summary, feedback, and overallScore ` +
-          `before ending. Review what you accomplished and provide a proper response. ` +
-          `If you cannot respond, explain why in the finalMessage.`;
+          `once the work is complete. Do not exit early; keep the session waiting for the next user message.` +
+          todoReminder;
 
         // Restart the invocation asynchronously
         setImmediate(async () => {
@@ -3036,21 +3082,24 @@ export class ChatOrchestratorService {
             doUnregister();
           }
         });
-      } else if (code === 0 && !isFinalized && !wasSessionUserCancelled(sessionId)) {
-        console.warn(
-          `⚠️ [ChatOrchestratorService] Session ${sessionId} exited without finalizing ` +
-            `(max restart attempts reached)`
-        );
+      } else if (code === 0 && !finalizedWithoutTodos && !wasSessionUserCancelled(sessionId)) {
+        const reason = hasUnresolvedTodos
+          ? 'Exited with unresolved todos (max restart attempts reached)'
+          : 'Exited without finalizing (max restart attempts reached)';
+        console.warn(`⚠️ [ChatOrchestratorService] Session ${sessionId} ${reason}`);
         // Emit session_stop BEFORE unregistering so global broadcast works
         emitEventToSession(sessionId, {
           type: 'session_stop',
           success: false,
-          reason: 'Exited without finalizing (max restart attempts reached)',
+          reason,
           sessionId,
           agentId,
         });
+        if (hasUnresolvedTodos) {
+          clearFinalizedFlag(sessionId);
+        }
         doUnregister();
-      } else if (code === 0 && isFinalized) {
+      } else if (code === 0 && finalizedWithoutTodos) {
         // Session properly finalized - emit session_stop to close the UI.
         // IMPORTANT: do NOT clear the finalized flag here; the provider may emit multiple exits
         // (e.g., expected SIGTERM after respond_to_user) and we must not restart finalization steering.
@@ -3064,7 +3113,7 @@ export class ChatOrchestratorService {
         });
         doUnregister();
       } else if (code !== 0 || signal) {
-        if (isFinalized) {
+        if (finalizedWithoutTodos) {
           // Treat post-finalize termination (often SIGTERM) as expected and avoid restarting.
           console.log(
             `✅ [ChatOrchestratorService] Session ${sessionId} already finalized; ignoring exit (code=${code}, signal=${signal})`
@@ -3097,6 +3146,10 @@ export class ChatOrchestratorService {
           clearFinalizedFlag(sessionId);
         }
       }
+    };
+
+    handle.onExit((code, signal) => {
+      void handleProviderExit(code, signal);
     });
 
     if (interactiveSystemPrefill && handle.write) {

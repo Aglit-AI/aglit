@@ -66,7 +66,7 @@ export class AddScriptTool extends BaseTool {
 
   async execute(
     args: Record<string, any>,
-    _context?: ToolExecutionContext
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     try {
       const result = await this.chromeExtensionService.addUserScript({
@@ -77,6 +77,8 @@ export class AddScriptTool extends BaseTool {
         runAt: args.runAt,
         enabled: args.enabled,
         observeDom: args.observeDom,
+        createdByAgentId: context?.agentId,
+        createdBySessionId: context?.sessionId,
       });
 
       if (!result.success) {
