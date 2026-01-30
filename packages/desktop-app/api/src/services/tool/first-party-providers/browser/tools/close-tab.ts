@@ -55,6 +55,8 @@ export class CloseTabTool extends BaseBrowserTool {
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
     const windowId = this.getBrowserId(args, context);
+    const tabId = this.getTabId(args);
+    const tabIndex = typeof args.tabIndex === 'number' ? args.tabIndex : tabId!;
     let sessionId: string | undefined;
 
     try {
@@ -86,14 +88,12 @@ export class CloseTabTool extends BaseBrowserTool {
         return { result, skipAutomaticCapture: true };
       }
 
-      const tabId = this.getTabId(args);
-      const tabIndex = typeof args.tabIndex === 'number' ? args.tabIndex : tabId!;
       const result = await this.browserService.closePage(sessionId, tabIndex, { tabId });
 
       // Get updated tab list
       const tabs = await this.browserService.getAllPages(sessionId);
 
-      const tabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${args.tabIndex}`;
+      const tabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${tabIndex}`;
       const summary: CallToolResult = {
         content: [
           {
@@ -127,11 +127,12 @@ ${tabs.map(tab => `${tab.index}: ${tab.isActive ? '👉 ' : '   '}${tab.title} -
         captureUrl: tabs.find(tab => tab.isActive)?.url ?? session?.page.url() ?? '',
       };
     } catch (error) {
+      const failedTabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${tabIndex}`;
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `Failed to close tab ${args.tabIndex}: ${error instanceof Error ? error.message : error}`,
+            text: `Failed to close ${failedTabLabel}: ${error instanceof Error ? error.message : error}`,
           },
         ],
         isError: true,

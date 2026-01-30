@@ -920,6 +920,18 @@ exit(1)
     }
   }
 
+  private async getFrontWindowId(browserType: OSABrowserType): Promise<number | null> {
+    const appName = this.getAppNameFromBundleId(this.getBrowserBundleId(browserType));
+    const script = `tell application "${appName}" to return id of front window`;
+    try {
+      const windowIdStr = await this.runAppleScript(script);
+      const windowId = parseInt(windowIdStr, 10);
+      return Number.isFinite(windowId) ? windowId : null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Create a new session with a dedicated browser window
    */
@@ -1006,14 +1018,64 @@ exit(1)
         // Navigate by window ID without activating (bringing to focus) the browser
         await this.runAppleScript(commands.navigateTo(url, osaWindowId));
       } else {
-        // New session - create a new window
-        const result = await this.createSessionWithWindow(sessionId, url, browserType);
-        session = result.session;
-        osaWindowId = result.windowId;
+        // New session - prefer reusing an existing window before creating a new one
+        const existingWindowId = await this.getFrontWindowId(browserType);
+        if (existingWindowId) {
+          try {
+            console.log(
+              `🍎 [DesktopAutomationBrowserProvider] Reusing existing window ${existingWindowId} for navigation`
+            );
+            const bundleId = this.getBrowserBundleId(browserType);
+            const browserIdentity = await this.deriveWindowIdentity(
+              existingWindowId,
+              bundleId,
+              browserType
+            );
+            if (!browserIdentity) {
+              throw new Error(
+                `Failed to resolve window identity for ${browserType} window ${existingWindowId}`
+              );
+            }
 
-        // Set agentId from options if provided
-        if (options?.agentId) {
-          session.agentId = options.agentId;
+            session = {
+              sessionId,
+              windowId: browserIdentity,
+              agentId: options?.agentId ?? 'unknown',
+              browserType,
+              osaWindowId: existingWindowId,
+              createdAt: new Date(),
+              lastActivity: Date.now(),
+              consoleLogs: [],
+              userActions: [],
+              networkLogs: [],
+            };
+            this.sessions.set(sessionId, session);
+            osaWindowId = existingWindowId;
+
+            if (commands.newTab) {
+              await this.runAppleScript(commands.newTab(url, existingWindowId));
+            } else {
+              await this.runAppleScript(commands.navigateTo(url, existingWindowId));
+            }
+          } catch (error) {
+            console.warn(
+              `⚠️ [DesktopAutomationBrowserProvider] Failed to reuse existing window ${existingWindowId}, creating a new window instead:`,
+              error
+            );
+            session = undefined;
+          }
+        }
+
+        if (!session) {
+          // Fallback: create a new window
+          const result = await this.createSessionWithWindow(sessionId, url, browserType);
+          session = result.session;
+          osaWindowId = result.windowId;
+
+          // Set agentId from options if provided
+          if (options?.agentId) {
+            session.agentId = options.agentId;
+          }
         }
       }
 

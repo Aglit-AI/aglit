@@ -64,6 +64,7 @@ export function useRemoteCameraCapture({
   const streamRef = useRef<MediaStream | null>(null);
   const captureIntervalRef = useRef<number | null>(null);
   const pendingRequestRef = useRef<RemoteCameraRequest | null>(null);
+  const stateRef = useRef(state);
 
   const chatAPI = getChatAPI();
 
@@ -100,22 +101,32 @@ export function useRemoteCameraCapture({
     });
   }, []);
 
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
   // Handle incoming remote camera request
   const handleCameraRequest = useCallback(
     (request: RemoteCameraRequest) => {
+      const currentState = stateRef.current;
       console.log('[RemoteCamera] 📷 Received camera request:', request);
-      console.log('[RemoteCamera] 📷 Current state:', state);
+      console.log('[RemoteCamera] 📷 Current state:', currentState);
       pendingRequestRef.current = request;
 
-      setState(prev => ({
-        ...prev,
-        streamId: request.streamId,
-        status: 'requesting',
-        fps: request.fps ?? 5,
-        width: request.width,
-        height: request.height,
-        error: undefined,
-      }));
+      setState(prev => {
+        if (prev.status === 'requesting' && prev.streamId === request.streamId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          streamId: request.streamId,
+          status: 'requesting',
+          fps: request.fps ?? 5,
+          width: request.width,
+          height: request.height,
+          error: undefined,
+        };
+      });
 
       onCameraRequest?.(request);
     },
@@ -375,13 +386,9 @@ export function useRemoteCameraCapture({
 
   // Store current state in refs for cleanup
   const sessionIdRef = useRef(sessionId);
-  const stateRef = useRef(state);
   useEffect(() => {
     sessionIdRef.current = sessionId;
   }, [sessionId]);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
 
   // Cleanup on unmount - stop camera and notify server
   useEffect(() => {

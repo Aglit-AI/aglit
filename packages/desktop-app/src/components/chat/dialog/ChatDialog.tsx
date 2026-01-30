@@ -1446,6 +1446,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         const trimmed = createdSessionId.trim();
         if (trimmed) {
+          const now = Date.now();
+          const last = lastVoiceSessionCreatedRef.current;
+          if (last && last.id === trimmed && now - last.ts < 2000) {
+            return;
+          }
+          lastVoiceSessionCreatedRef.current = { id: trimmed, ts: now };
           const normalizedCurrentId = normalizeChatSessionId(sessionIdForStreams);
           const isNewSession = !normalizedCurrentId || normalizedCurrentId !== trimmed;
           console.log('[ChatDialog] Voice session_created received:', {
@@ -1735,6 +1741,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     kind: SessionConversation['sessionContext']['lastDialogKind'];
     updatedAt: number;
   } | null>(null);
+  const lastVoiceSessionCreatedRef = useRef<{ id: string; ts: number } | null>(null);
   const setLastDialogContent = useSessionConversationStore(state => state.setLastDialogContent);
 
   const queueVoiceDialogUpdate = useCallback(

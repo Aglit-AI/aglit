@@ -46,6 +46,11 @@ const voiceDebugLog = (...args: unknown[]): void => {
   }
 };
 
+const isOverlayWindow = (): boolean =>
+  typeof window !== 'undefined' &&
+  ((window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ === 'session-overlay' ||
+    Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI));
+
 // Module-level tracking for intro phrases to persist across HMR and component remounts
 // Key format: `${agentId}:${sessionId}` - tracks if intro was queued for this agent/session
 // For lazy sessions (no sessionId yet), we use a unique mount ID to allow intros on each new dialog open
@@ -438,8 +443,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // (the main window handles playback, overlay just shows the avatar)
   useEffect(() => {
     // Skip in overlay window to prevent duplicate audio playback
-    const isOverlay = typeof window !== 'undefined' && !!(window as any).avatarOverlayAPI;
-    if (isOverlay) return;
+    if (isOverlayWindow()) return;
 
     if (!resolvedSessionId || !onPlayTTS) return;
     const executions = conversation?.toolExecutions ?? [];
@@ -715,8 +719,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // Only run in main window - overlay receives TTS via WebSocket streaming
   useEffect(() => {
     // Skip in overlay window to prevent duplicate TTS playback
-    const isOverlay = typeof window !== 'undefined' && !!(window as any).avatarOverlayAPI;
-    if (isOverlay) return;
+    if (isOverlayWindow()) return;
 
     const playTTS = onPlayTTS; // Use prop directly for the availability check
     console.log(
