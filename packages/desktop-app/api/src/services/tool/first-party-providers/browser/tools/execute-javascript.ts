@@ -357,6 +357,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
         _meta: {
           action: 'execute_javascript',
           windowId,
+          tabId,
           agentId,
         },
       };
