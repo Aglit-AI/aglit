@@ -654,6 +654,9 @@ for (const arg of rawArgs) {
     skipBuild = true;
     continue;
   }
+  if (arg === '--') {
+    continue;
+  }
   filteredArgs.push(arg);
 }
 
