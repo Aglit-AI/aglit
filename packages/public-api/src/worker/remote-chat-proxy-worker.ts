@@ -683,10 +683,14 @@ const rewriteViteDevUrls = (html: string, viteServerUrl: string): string => {
   return html.replace(vitePathPattern, `$1${viteServerUrl}$2`);
 };
 
-const loadStaticChatTemplate = async (env: RemoteChatEnv): Promise<string> => {
-  // In dev mode with Vite server configured, always fetch fresh from Vite (no caching for HMR)
+const loadStaticChatTemplate = async (
+  env: RemoteChatEnv,
+  options: { allowViteDev?: boolean } = {}
+): Promise<string> => {
+  // In dev mode with Vite server configured, always fetch fresh from Vite (no caching for HMR).
+  // For non-local clients (e.g., Android emulator via 10.0.2.2), prefer the proxied/static assets.
   const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
-  if (viteServerUrl) {
+  if (viteServerUrl && options.allowViteDev !== false) {
     try {
       const response = await fetch(`${viteServerUrl}/index.html`);
       if (response.ok) {
@@ -781,7 +785,8 @@ const loadStaticChatTemplate = async (env: RemoteChatEnv): Promise<string> => {
 const fetchStaticAsset = async (
   env: RemoteChatEnv,
   assetKey: string,
-  method: string
+  method: string,
+  options: { allowViteDev?: boolean } = {}
 ): Promise<Response | null> => {
   const withoutSlashes = assetKey.replace(/^\/+/, '');
   if (!withoutSlashes) {
@@ -800,7 +805,7 @@ const fetchStaticAsset = async (
 
   // In dev mode with Vite server configured, proxy asset requests to Vite
   const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
-  if (viteServerUrl) {
+  if (viteServerUrl && options.allowViteDev !== false) {
     try {
       const response = await fetch(`${viteServerUrl}/${normalizedKey}`, { method });
       if (response.ok) {
@@ -918,7 +923,11 @@ const tryServeScopedAssetRequest = async (
   forwardedPath: string,
   method: string,
   nonce: string,
-  options: { restrictToAssetsDirectory?: boolean; agentIdForCookie?: string | null } = {}
+  options: {
+    restrictToAssetsDirectory?: boolean;
+    agentIdForCookie?: string | null;
+    allowViteDev?: boolean;
+  } = {}
 ): Promise<Response | null> => {
   const normalizedMethod = method.toUpperCase();
   if (normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') {
@@ -934,7 +943,9 @@ const tryServeScopedAssetRequest = async (
     return null;
   }
 
-  const assetResponse = await fetchStaticAsset(env, relativeAssetPath, normalizedMethod);
+  const assetResponse = await fetchStaticAsset(env, relativeAssetPath, normalizedMethod, {
+    allowViteDev: options.allowViteDev,
+  });
   if (!assetResponse) {
     return null;
   }
@@ -2087,7 +2098,9 @@ const serveStaticChatPage = async (
   const { scope, agentId, authenticatedUser, nonce, url } = options;
   const env = getRemoteEnv(c);
 
-  const baseHtml = await loadStaticChatTemplate(env);
+  const allowViteDev =
+    url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
+  const baseHtml = await loadStaticChatTemplate(env, { allowViteDev });
   const basePath = CHAT_SCOPE_PREFIXES[scope] ?? CHAT_SCOPE_PREFIXES[DEFAULT_CHAT_SCOPE];
   const apiPath = CHAT_SCOPE_API_PREFIXES[scope] ?? CHAT_SCOPE_API_PREFIXES[DEFAULT_CHAT_SCOPE];
 
@@ -2195,6 +2208,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   const publicChatMatch = url.pathname === '/chats' || url.pathname.startsWith('/chats/');
   let scopeInfo = resolveScopeFromPath(url.pathname);
+  const allowViteDev =
+    url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
 
   const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
@@ -2232,7 +2247,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       normalizedPathname,
       c.req.method,
       nonce,
-      { restrictToAssetsDirectory: true }
+      { restrictToAssetsDirectory: true, allowViteDev }
     );
     if (earlyAssetResponse) {
       return earlyAssetResponse;
@@ -2415,6 +2430,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     c.req.method,
     nonce,
     {
+      allowViteDev,
       agentIdForCookie: agentIdFromQuery ? agentId : null,
     }
   );

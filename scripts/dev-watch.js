@@ -247,26 +247,49 @@ function cleanupDevPorts() {
   log('🧹 Cleaning up dev ports...', colors.yellow);
   const isWin = process.platform === 'win32';
   let killedAny = false;
+  const listWindowsPortPids = port => {
+    try {
+      const psScript = [
+        `$port = ${port};`,
+        '$conns = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue;',
+        '$pids = @();',
+        'foreach ($conn in $conns) { $pids += $conn.OwningProcess }',
+        '$pids | Sort-Object -Unique | ConvertTo-Json -Compress',
+      ].join(' ');
+      const escapedScript = psScript.replace(/"/g, '\\"');
+      const payload = execSync(`powershell -NoProfile -Command "${escapedScript}"`, {
+        encoding: 'utf-8',
+        stdio: 'pipe',
+        shell: true,
+      }).trim();
+      if (!payload) {
+        return [];
+      }
+      const parsed = JSON.parse(payload);
+      const values = Array.isArray(parsed) ? parsed : [parsed];
+      return values
+        .map(value => Number.parseInt(value, 10))
+        .filter(pid => Number.isFinite(pid) && pid > 0);
+    } catch {
+      return [];
+    }
+  };
+
 
   for (const port of DEV_PORTS) {
     try {
       if (isWin) {
-        // On Windows, use netstat to find PIDs on a port, then taskkill
-        const netstat = execSync(`netstat -ano | findstr ":${port}" | findstr "LISTENING"`, {
-          encoding: 'utf-8',
-          stdio: 'pipe',
-          shell: true,
-        }).trim();
-        const pids = [...new Set(netstat.split('\n').map(line => line.trim().split(/\s+/).pop()).filter(Boolean))];
+        // On Windows, use Get-NetTCPConnection to avoid locale-specific netstat output.
+        const pids = listWindowsPortPids(port);
         for (const pid of pids) {
           try {
-            execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
+            execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'ignore' });
           } catch {
             // Process may have already exited
           }
         }
         if (pids.length > 0) {
-          log(`  ✓ Killed processes on port ${port}`, colors.green);
+          log(`  ??? Killed processes on port ${port}`, colors.green);
           killedAny = true;
         }
       } else {

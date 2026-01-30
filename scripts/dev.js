@@ -7,7 +7,7 @@ const root = path.join(__dirname, '..');
 const isWin = process.platform === 'win32';
 
 const command = isWin ? 'node' : 'sh';
-const args = isWin ? [path.join('scripts', 'dev-watch.js')] : [path.join('scripts', 'dev-tmux.sh')];
+const args = isWin ? [path.join('scripts', 'dev-windows-terminal.js')] : [path.join('scripts', 'dev-tmux.sh')];
 
 const shouldSetupGcp = process.env.AGLIT_SKIP_GCP_SETUP !== '1';
 const shouldCheckEnv = process.env.AGLIT_SKIP_GCP_CHECK !== '1';

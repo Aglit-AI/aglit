@@ -13,6 +13,7 @@
 const { spawn, execSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const net = require('node:net');
 
 const crypto = require('node:crypto');
 const { ensureJavaHome } = require('./resolve-java');
@@ -303,6 +304,61 @@ function sleepMs(ms) {
   Atomics.wait(view, 0, 0, ms);
 }
 
+function isPortAvailable(port) {
+  return new Promise(resolve => {
+    const server = net.createServer();
+    server.once('error', () => resolve(false));
+    server.once('listening', () => {
+      server.close(() => resolve(true));
+    });
+    server.listen(port, '127.0.0.1');
+  });
+}
+
+function killPortOnWindows(port) {
+  if (process.platform !== 'win32') {
+    return false;
+  }
+  try {
+    const psScript = [
+      `$port = ${port};`,
+      '$conns = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue;',
+      '$pids = @();',
+      'foreach ($conn in $conns) { $pids += $conn.OwningProcess }',
+      '$pids | Sort-Object -Unique | ForEach-Object {',
+      '  try {',
+      '    Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue;',
+      '  } catch {}',
+      '}',
+    ].join(' ');
+    execSync(`powershell -NoProfile -Command "${psScript.replace(/"/g, '\\"')}"`, {
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function cleanupMetroPortsOnWindows(ports) {
+  if (process.platform !== 'win32') {
+    return;
+  }
+  ports.forEach(port => killPortOnWindows(port));
+}
+
+async function pickExpoPort(preferredPort = 8081, fallbackPorts = [8082, 8083, 8084]) {
+  if (await isPortAvailable(preferredPort)) {
+    return preferredPort;
+  }
+  for (const port of fallbackPorts) {
+    if (await isPortAvailable(port)) {
+      return port;
+    }
+  }
+  return preferredPort;
+}
+
 /**
  * Get the first running Android emulator device ID via adb.
  * Returns { id, name } or null.
@@ -410,6 +466,25 @@ function bootAndroidEmulatorIfNeeded() {
 
   console.error('[mobile-app] Timed out waiting for Android emulator to boot.');
   return null;
+}
+
+function setupAndroidReversePorts(deviceId, ports) {
+  const androidHome = resolveAndroidHome();
+  const adbPath = getAdbPath(androidHome);
+  const adb = adbPath ? `"${adbPath}"` : 'adb';
+  let reversedAny = false;
+  for (const port of ports) {
+    try {
+      execSync(`${adb} -s "${deviceId}" reverse tcp:${port} tcp:${port}`, { stdio: 'ignore' });
+      console.log(`[mobile-app] ↔ adb reverse tcp:${port} tcp:${port}`);
+      reversedAny = true;
+    } catch (err) {
+      console.warn(`[mobile-app] ⚠️  Failed to reverse port ${port}:`, err.message);
+    }
+  }
+  if (!reversedAny) {
+    console.warn('[mobile-app] ⚠️  No reverse ports configured for Android.');
+  }
 }
 
 /**
@@ -627,6 +702,7 @@ if (useDevClient && targetAndroid) {
   const emulator = bootAndroidEmulatorIfNeeded();
   if (emulator) {
     console.log(`[mobile-app] Using emulator: ${emulator.name} (${emulator.id})`);
+    setupAndroidReversePorts(emulator.id, [8787, 8788, 49217, 6173]);
 
     const isInstalled = isAndroidDevBuildInstalled(emulator.id);
     const nativeDepsChanged = hasNativeDepsChanged();
@@ -696,37 +772,73 @@ if (noMetro) {
   process.exit(0);
 }
 
-const expoArgs = ['expo', 'start', ...filteredArgs];
+async function startExpo() {
+  const expoArgs = ['expo', 'start', ...filteredArgs];
 
-// Tell Expo which platform to auto-open
-if (targetAndroid) {
-  expoArgs.push('--android');
-}
-
-const env = { ...process.env };
-env.EXPO_USE_DEV_CLIENT = useDevClient ? '1' : '0';
-
-if (targetAndroid) {
-  // Ensure ANDROID_HOME is propagated to Metro/Expo
-  const androidHome = resolveAndroidHome();
-  if (androidHome) {
-    env.ANDROID_HOME = androidHome;
-    env.ANDROID_SDK_ROOT = androidHome;
+  // Tell Expo which platform to auto-open
+  if (targetAndroid) {
+    expoArgs.push('--android');
   }
-} else if (useDevClient) {
-  // Let Expo pick the currently booted simulator automatically.
-  delete env.EXPO_IOS_DEVICE;
-} else if (env.EXPO_IOS_DEVICE && env.EXPO_IOS_DEVICE.trim() === '') {
-  delete env.EXPO_IOS_DEVICE;
+
+  const env = { ...process.env };
+  env.EXPO_USE_DEV_CLIENT = useDevClient ? '1' : '0';
+
+  if (targetAndroid) {
+    // Ensure ANDROID_HOME is propagated to Metro/Expo
+    const androidHome = resolveAndroidHome();
+    if (androidHome) {
+      env.ANDROID_HOME = androidHome;
+      env.ANDROID_SDK_ROOT = androidHome;
+    }
+  } else if (useDevClient) {
+    // Let Expo pick the currently booted simulator automatically.
+    delete env.EXPO_IOS_DEVICE;
+  } else if (env.EXPO_IOS_DEVICE && env.EXPO_IOS_DEVICE.trim() === '') {
+    delete env.EXPO_IOS_DEVICE;
+  }
+
+  // Avoid interactive port prompts on Windows by forcing Metro to 8081.
+  if (process.platform === 'win32') {
+    const desiredPort = Number.parseInt(
+      env.EXPO_DEV_SERVER_PORT || env.RCT_METRO_PORT || '8081',
+      10
+    );
+    const port = Number.isFinite(desiredPort) ? desiredPort : 8081;
+    cleanupMetroPortsOnWindows([port]);
+    const available = await isPortAvailable(port);
+    if (!available) {
+      console.error(
+        `[mobile-app] Metro port ${port} is still in use. Close other Metro instances and retry.`
+      );
+      process.exit(1);
+    }
+    env.EXPO_DEV_SERVER_PORT = String(port);
+    env.RCT_METRO_PORT = String(port);
+    if (!filteredArgs.includes('--port')) {
+      expoArgs.push('--port', String(port));
+    }
+    if (!filteredArgs.includes('--host')) {
+      expoArgs.push('--host', 'localhost');
+    }
+    env.EXPO_DEV_SERVER_HOST = env.EXPO_DEV_SERVER_HOST || 'localhost';
+    env.EXPO_DEV_SERVER_URL = env.EXPO_DEV_SERVER_URL || `http://localhost:${port}`;
+    env.REACT_NATIVE_PACKAGER_HOSTNAME = env.REACT_NATIVE_PACKAGER_HOSTNAME || 'localhost';
+    env.CI = env.CI || '1';
+  }
+
+  const child = spawn('npx', expoArgs, {
+    cwd: projectRoot,
+    stdio: 'inherit',
+    env,
+    shell: true,
+  });
+
+  child.on('exit', code => {
+    process.exit(code ?? 0);
+  });
 }
 
-const child = spawn('npx', expoArgs, {
-  cwd: projectRoot,
-  stdio: 'inherit',
-  env,
-  shell: true,
-});
-
-child.on('exit', code => {
-  process.exit(code ?? 0);
+startExpo().catch(error => {
+  console.error('[mobile-app] Failed to start Expo:', error.message);
+  process.exit(1);
 });

@@ -1483,6 +1483,7 @@ app.post('/create-with-oauth', async c => {
       // ==================== Google Sign In Flow ====================
       provider = 'google';
       const { authorizationCode, redirectUri } = requestBody;
+      const normalizedRedirectUri = redirectUri?.trim() || null;
 
       const allowedRedirectOrigins = new Set([
         'https://app.aglit.ai',
@@ -1501,10 +1502,13 @@ app.post('/create-with-oauth', async c => {
         'http://10.0.2.2:8787', // Android emulator host loopback
       ]);
 
-      const redirectOrigin = redirectUri ? new URL(redirectUri).origin : null;
+      const redirectOrigin = normalizedRedirectUri ? new URL(normalizedRedirectUri).origin : null;
 
-      if (!redirectOrigin || !allowedRedirectOrigins.has(redirectOrigin)) {
-        console.warn('⚠️ [Hono] Ignoring OAuth callback with unexpected redirect:', redirectUri);
+      if (redirectOrigin && !allowedRedirectOrigins.has(redirectOrigin)) {
+        console.warn(
+          '⚠️ [Hono] Ignoring OAuth callback with unexpected redirect:',
+          normalizedRedirectUri
+        );
         return c.json(
           {
             error: 'Unauthorized',
@@ -1514,11 +1518,11 @@ app.post('/create-with-oauth', async c => {
         );
       }
 
-      if (!authorizationCode || !redirectUri) {
+      if (!authorizationCode) {
         return c.json(
           {
             error: 'Bad Request',
-            message: 'authorizationCode and redirectUri are required for Google Sign In',
+            message: 'authorizationCode is required for Google Sign In',
           },
           400
         );
@@ -1537,7 +1541,7 @@ app.post('/create-with-oauth', async c => {
         authorizationCode,
         c.env.GOOGLE_CLIENT_ID,
         c.env.GOOGLE_CLIENT_SECRET,
-        redirectUri
+        normalizedRedirectUri ?? undefined
       );
 
       if (!tokenResult) {

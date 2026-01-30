@@ -813,7 +813,11 @@ paths:
                   description: Enable symmetric encryption for public chat sessions
                 signingPublicKey:
                   type: string
-                  description: Base64-encoded Ed25519 public key for request signing
+                  description: Base64-encoded public key for request signing
+                signingKeyAlgorithm:
+                  type: string
+                  enum: [Ed25519, RSA-SHA256]
+                  description: Signing key algorithm for request signing
                 encryptionPublicKey:
                   type: string
                   description: Base64-encoded ECDH P-256 public key for E2E encryption

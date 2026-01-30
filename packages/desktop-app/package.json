@@ -51,7 +51,7 @@
     "build:skip": "echo \"Reusing existing dist artifacts (pnpm run build if out of date)\"",
     "rebuild": "pnpm run install:sharp && electron-rebuild -f -t direct -w better-sqlite3,node-pty,sharp && node scripts/fix-node-pty-debug.js",
     "rebuild:dev": "pnpm run install:sharp && electron-rebuild -f -t direct -w better-sqlite3,node-pty,sharp && node scripts/fix-node-pty-debug.js",
-    "postinstall": "electron-builder install-app-deps && node scripts/setup-vision-assets.js && node scripts/fix-node-pty-debug.js && pnpm run patch:gradient-string",
+    "postinstall": "node scripts/run-electron-builder-install-app-deps.js && node scripts/setup-vision-assets.js && node scripts/fix-node-pty-debug.js && pnpm run patch:gradient-string",
     "package": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && electron-builder\"",
     "package:all": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && electron-builder --mac --win --linux\"",
     "package:fast": "pnpm run quick-bundle",

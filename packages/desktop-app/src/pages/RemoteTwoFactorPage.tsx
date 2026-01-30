@@ -18,12 +18,7 @@ import {
   setServerEncryptionPublicKey,
   storeEncryptionKeyPair,
 } from '../utils/requestEncryption';
-import {
-  generateKeyPair,
-  getSigningHeaders,
-  isEd25519Supported,
-  storeKeyPair,
-} from '../utils/requestSigning';
+import { generateKeyPair, getSigningHeaders, storeKeyPair } from '../utils/requestSigning';
 
 interface TwoFactorChallengePayload {
   challengeId: string;
@@ -358,6 +353,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           privateKey: CryptoKey;
           publicKey: CryptoKey;
           publicKeyBase64: string;
+          algorithm: 'Ed25519' | 'RSA-SHA256';
         } | null = null;
 
         // If external public key is provided (from mobile), use that instead of generating
@@ -370,19 +366,14 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         } | null = null;
 
         if (!useExternalKey) {
-          const ed25519Supported = await isEd25519Supported();
-          if (ed25519Supported) {
-            try {
-              generatedKeyPair = await generateKeyPair();
-              console.log('[RemoteTwoFactor] Generated Ed25519 keypair for request signing');
-            } catch (keyGenError) {
-              // Non-fatal: continue without request signing
-              console.warn('[RemoteTwoFactor] Failed to generate signing keypair:', keyGenError);
-            }
-          } else {
+          try {
+            generatedKeyPair = await generateKeyPair();
             console.log(
-              '[RemoteTwoFactor] Ed25519 not supported in this browser, skipping request signing'
+              `[RemoteTwoFactor] Generated ${generatedKeyPair.algorithm} keypair for request signing`
             );
+          } catch (keyGenError) {
+            // Non-fatal: continue without request signing
+            console.warn('[RemoteTwoFactor] Failed to generate signing keypair:', keyGenError);
           }
         }
 
@@ -432,6 +423,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           deviceLabel: resolvedLabel,
           clientInstanceId,
           signingPublicKey,
+          signingKeyAlgorithm: useExternalKey ? undefined : generatedKeyPair?.algorithm,
           encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         };
 
@@ -488,7 +480,8 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               await storeKeyPair(
                 userEmail,
                 generatedKeyPair.privateKey,
-                generatedKeyPair.publicKeyBase64
+                generatedKeyPair.publicKeyBase64,
+                generatedKeyPair.algorithm
               );
               console.log('[RemoteTwoFactor] Stored device signing keypair');
             } catch (storeError) {

@@ -65,8 +65,10 @@ import {
   clearRemoteSession,
   fetchRemoteSessionJson,
   isRemoteSessionSetupRequiredError,
+  setRemoteSessionId,
 } from '../utils/remoteSessionApi';
 import { clearEncryptionKey, hasEncryptionKey } from '../utils/requestEncryption';
+import { importAndStoreKeyPair } from '../utils/requestSigning';
 import {
   BUILDER_AGENT_IDS,
   ROOT_AGENT_CONTEXT_IDS,
@@ -219,6 +221,39 @@ export function AppPortalHomePage() {
     agentId: ROOT_AGENT_ID,
     enabled: !!user && hasRemoteAccess,
   });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const restoredSessionId = (window as any).__AGLIT_RESTORED_REMOTE_SESSION_ID__;
+    if (typeof restoredSessionId === 'string' && restoredSessionId.trim().length > 0) {
+      setRemoteSessionId(restoredSessionId);
+      delete (window as any).__AGLIT_RESTORED_REMOTE_SESSION_ID__;
+      console.log('[AppPortal] Restored remote session id from mobile embed');
+    }
+
+    const restoredKeys = (window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
+    if (!restoredKeys) {
+      return;
+    }
+
+    const { privateKeyBase64, publicKeyBase64 } = restoredKeys ?? {};
+    const algorithm = restoredKeys?.algorithm === 'RSA-SHA256' ? 'RSA-SHA256' : 'Ed25519';
+    delete (window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
+
+    if (!privateKeyBase64 || !publicKeyBase64) {
+      return;
+    }
+
+    const email =
+      typeof user?.email === 'string' && user.email.trim().length > 0 ? user.email : 'remote-user';
+
+    void importAndStoreKeyPair(email, privateKeyBase64, publicKeyBase64, algorithm).catch(error => {
+      console.warn('[AppPortal] Failed to restore signing keys from mobile embed:', error);
+    });
+  }, [user?.email]);
 
   // Compute session status for indicator
   const sessionIndicatorStatus = useMemo(() => {

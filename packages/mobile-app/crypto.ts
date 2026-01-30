@@ -16,6 +16,8 @@
 
 import * as ExpoCrypto from 'expo-crypto';
 import nacl from 'tweetnacl';
+// @ts-ignore - node-forge doesn't ship types
+import forge from 'node-forge';
 import { p256 } from '@noble/curves/p256';
 import { sha256 } from '@noble/hashes/sha256';
 import { gcm } from '@noble/ciphers/aes';
@@ -188,7 +190,9 @@ function decodeUtf8(bytes: Uint8Array): string {
     } else if (byte1 < 0xf0) {
       const byte2 = bytes[i++];
       const byte3 = bytes[i++];
-      result += String.fromCharCode(((byte1 & 0x0f) << 12) | ((byte2 & 0x3f) << 6) | (byte3 & 0x3f));
+      result += String.fromCharCode(
+        ((byte1 & 0x0f) << 12) | ((byte2 & 0x3f) << 6) | (byte3 & 0x3f)
+      );
     } else {
       const byte2 = bytes[i++];
       const byte3 = bytes[i++];
@@ -213,10 +217,18 @@ function decodeUtf8(bytes: Uint8Array): string {
  * OID 1.3.101.112 = Ed25519
  */
 const ED25519_SPKI_PREFIX = new Uint8Array([
-  0x30, 0x2a, // SEQUENCE, 42 bytes
-  0x30, 0x05, // SEQUENCE, 5 bytes (algorithm identifier)
-  0x06, 0x03, 0x2b, 0x65, 0x70, // OID 1.3.101.112 (Ed25519)
-  0x03, 0x21, 0x00, // BIT STRING, 33 bytes, 0 unused bits
+  0x30,
+  0x2a, // SEQUENCE, 42 bytes
+  0x30,
+  0x05, // SEQUENCE, 5 bytes (algorithm identifier)
+  0x06,
+  0x03,
+  0x2b,
+  0x65,
+  0x70, // OID 1.3.101.112 (Ed25519)
+  0x03,
+  0x21,
+  0x00, // BIT STRING, 33 bytes, 0 unused bits
 ]);
 
 /**
@@ -225,12 +237,22 @@ const ED25519_SPKI_PREFIX = new Uint8Array([
  * Total: 16 bytes prefix + 32 bytes seed = 48 bytes
  */
 const ED25519_PKCS8_PREFIX = new Uint8Array([
-  0x30, 0x2e, // SEQUENCE, 46 bytes
-  0x02, 0x01, 0x00, // INTEGER 0 (version)
-  0x30, 0x05, // SEQUENCE, 5 bytes (algorithm identifier)
-  0x06, 0x03, 0x2b, 0x65, 0x70, // OID 1.3.101.112 (Ed25519)
-  0x04, 0x22, // OCTET STRING, 34 bytes
-  0x04, 0x20, // OCTET STRING, 32 bytes (the actual seed)
+  0x30,
+  0x2e, // SEQUENCE, 46 bytes
+  0x02,
+  0x01,
+  0x00, // INTEGER 0 (version)
+  0x30,
+  0x05, // SEQUENCE, 5 bytes (algorithm identifier)
+  0x06,
+  0x03,
+  0x2b,
+  0x65,
+  0x70, // OID 1.3.101.112 (Ed25519)
+  0x04,
+  0x22, // OCTET STRING, 34 bytes
+  0x04,
+  0x20, // OCTET STRING, 32 bytes (the actual seed)
 ]);
 
 export interface Ed25519KeyPair {
@@ -352,6 +374,23 @@ export function signWithEd25519(privateKeyBase64: string, data: string): string 
 }
 
 /**
+ * Sign data with an RSA-SHA256 private key (PKCS8, base64).
+ *
+ * @param privateKeyBase64 - Base64-encoded PKCS8 private key
+ * @param data - Data to sign (string will be UTF-8 encoded)
+ * @returns Base64-encoded signature
+ */
+export function signWithRsaSha256(privateKeyBase64: string, data: string): string {
+  const der = forge.util.decode64(privateKeyBase64);
+  const asn1 = forge.asn1.fromDer(der);
+  const privateKey = forge.pki.privateKeyFromAsn1(asn1);
+  const md = forge.md.sha256.create();
+  md.update(data, 'utf8');
+  const signature = privateKey.sign(md);
+  return encodeBase64(signature);
+}
+
+/**
  * Sign a request body with nonce (matches web app's signRequest format).
  *
  * @param privateKeyBase64 - Base64-encoded secret key
@@ -359,9 +398,34 @@ export function signWithEd25519(privateKeyBase64: string, data: string): string 
  * @param nonce - UUID nonce for this request
  * @returns Base64-encoded signature
  */
-export function signRequest(privateKeyBase64: string, body: unknown, nonce: string): string {
+export function signRequest(
+  privateKeyBase64: string,
+  body: unknown,
+  nonce: string,
+  algorithm: 'Ed25519' | 'RSA-SHA256' = 'Ed25519'
+): string {
   const dataToSign = JSON.stringify(body) + nonce;
-  return signWithEd25519(privateKeyBase64, dataToSign);
+  return algorithm === 'RSA-SHA256'
+    ? signWithRsaSha256(privateKeyBase64, dataToSign)
+    : signWithEd25519(privateKeyBase64, dataToSign);
+}
+
+/**
+ * Sign an arbitrary string payload (used for URL signatures in WebView).
+ *
+ * @param privateKeyBase64 - Base64-encoded secret key
+ * @param dataToSign - Raw string to sign
+ * @param algorithm - Signing algorithm
+ * @returns Base64-encoded signature
+ */
+export function signRaw(
+  privateKeyBase64: string,
+  dataToSign: string,
+  algorithm: 'Ed25519' | 'RSA-SHA256' = 'Ed25519'
+): string {
+  return algorithm === 'RSA-SHA256'
+    ? signWithRsaSha256(privateKeyBase64, dataToSign)
+    : signWithEd25519(privateKeyBase64, dataToSign);
 }
 
 // ============================================================================
@@ -373,11 +437,32 @@ export function signRequest(privateKeyBase64: string, body: unknown, nonce: stri
  * Format: SEQUENCE { SEQUENCE { OID(ecPublicKey), OID(P-256) }, BIT STRING { publicKey } }
  */
 const P256_SPKI_PREFIX = new Uint8Array([
-  0x30, 0x59, // SEQUENCE, 89 bytes
-  0x30, 0x13, // SEQUENCE, 19 bytes (algorithm identifier)
-  0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // OID 1.2.840.10045.2.1 (ecPublicKey)
-  0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, // OID 1.2.840.10045.3.1.7 (P-256)
-  0x03, 0x42, 0x00, // BIT STRING, 66 bytes, 0 unused bits
+  0x30,
+  0x59, // SEQUENCE, 89 bytes
+  0x30,
+  0x13, // SEQUENCE, 19 bytes (algorithm identifier)
+  0x06,
+  0x07,
+  0x2a,
+  0x86,
+  0x48,
+  0xce,
+  0x3d,
+  0x02,
+  0x01, // OID 1.2.840.10045.2.1 (ecPublicKey)
+  0x06,
+  0x08,
+  0x2a,
+  0x86,
+  0x48,
+  0xce,
+  0x3d,
+  0x03,
+  0x01,
+  0x07, // OID 1.2.840.10045.3.1.7 (P-256)
+  0x03,
+  0x42,
+  0x00, // BIT STRING, 66 bytes, 0 unused bits
 ]);
 
 export interface ECDHKeyPair {
@@ -387,6 +472,28 @@ export interface ECDHKeyPair {
   publicKeyBase64: string;
 }
 
+export interface RSAKeyPair {
+  /** Private key in PKCS8 DER, base64 encoded */
+  privateKeyBase64: string;
+  /** Public key in SPKI DER, base64 encoded */
+  publicKeyBase64: string;
+}
+
+/**
+ * Generate a new RSA keypair for request signing (PKCS8 private, SPKI public).
+ */
+export function generateRSAKeyPair(): RSAKeyPair {
+  const keypair = forge.pki.rsa.generateKeyPair({ bits: 2048, e: 0x10001 });
+  const privateKeyAsn1 = forge.pki.privateKeyToAsn1(keypair.privateKey);
+  const privateKeyInfo = forge.pki.wrapRsaPrivateKey(privateKeyAsn1);
+  const privateKeyDer = forge.asn1.toDer(privateKeyInfo).getBytes();
+  const publicKeyInfo = forge.pki.publicKeyToSubjectPublicKeyInfo(keypair.publicKey);
+  const publicKeyDer = forge.asn1.toDer(publicKeyInfo).getBytes();
+  return {
+    privateKeyBase64: encodeBase64(privateKeyDer),
+    publicKeyBase64: encodeBase64(publicKeyDer),
+  };
+}
 /**
  * Generate a new ECDH P-256 keypair.
  * Private key is returned as base64 for secure storage.
@@ -459,7 +566,9 @@ export function deriveAESKey(privateKeyBase64: string, serverPublicKeyBase64: st
 
   // Validate server public key format
   if (serverPublicKey.length !== 65 && serverPublicKey.length !== 33) {
-    throw new Error(`Invalid server public key length: expected 65 or 33 bytes, got ${serverPublicKey.length}`);
+    throw new Error(
+      `Invalid server public key length: expected 65 or 33 bytes, got ${serverPublicKey.length}`
+    );
   }
 
   // Compute ECDH shared secret

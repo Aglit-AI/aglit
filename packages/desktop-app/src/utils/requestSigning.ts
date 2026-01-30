@@ -1,7 +1,7 @@
 /**
  * Client-side request signing utilities for Anywhere Access.
  *
- * Uses the Web Crypto API to generate Ed25519 keypairs and sign requests.
+ * Uses the Web Crypto API to generate Ed25519 or RSA-SHA256 keypairs and sign requests.
  * Private keys are stored securely in IndexedDB with non-extractable flag,
  * ensuring they cannot be accessed by JavaScript code (only used for signing).
  *
@@ -21,6 +21,72 @@
  */
 
 import { getRemoteSessionClientId, isRemoteUserChat } from '../config/api';
+
+type SigningKeyAlgorithm = 'Ed25519' | 'RSA-SHA256';
+
+const RSA_SIGN_ALGORITHM: RsaHashedKeyGenParams = {
+  name: 'RSASSA-PKCS1-v1_5',
+  modulusLength: 2048,
+  publicExponent: new Uint8Array([1, 0, 1]),
+  hash: 'SHA-256',
+};
+
+const RSA_IMPORT_ALGORITHM: RsaHashedImportParams = {
+  name: 'RSASSA-PKCS1-v1_5',
+  hash: 'SHA-256',
+};
+
+const resolveSigningAlgorithm = (key: CryptoKey): SigningKeyAlgorithm => {
+  const name = key.algorithm?.name;
+  if (name === 'Ed25519') {
+    return 'Ed25519';
+  }
+  if (name === 'RSASSA-PKCS1-v1_5') {
+    return 'RSA-SHA256';
+  }
+  throw new Error(`Unsupported signing key algorithm: ${name ?? 'unknown'}`);
+};
+
+const resolveMobileSigner = (): ((payload: any) => Promise<any> | any) | undefined => {
+  try {
+    if (typeof globalThis !== 'undefined') {
+      const candidate = (globalThis as any).__AGLIT_MOBILE_SIGN_REQUEST__;
+      if (typeof candidate === 'function') {
+        return candidate;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    if (typeof self !== 'undefined') {
+      const candidate = (self as any).__AGLIT_MOBILE_SIGN_REQUEST__;
+      if (typeof candidate === 'function') {
+        return candidate;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  if (typeof window !== 'undefined') {
+    const win = window as any;
+    const direct = win.__AGLIT_MOBILE_SIGN_REQUEST__;
+    if (typeof direct === 'function') {
+      return direct;
+    }
+    const parentSigner = win.parent?.__AGLIT_MOBILE_SIGN_REQUEST__;
+    if (typeof parentSigner === 'function') {
+      return parentSigner;
+    }
+    const topSigner = win.top?.__AGLIT_MOBILE_SIGN_REQUEST__;
+    if (typeof topSigner === 'function') {
+      return topSigner;
+    }
+  }
+  return undefined;
+};
 
 const DB_NAME = 'aglit-request-signing';
 const STORE_NAME = 'signing-keys';
@@ -44,6 +110,8 @@ interface StoredKeyEntry {
   privateKey: CryptoKey;
   /** Public key in SPKI DER format, base64 encoded (for server registration) */
   publicKeyBase64: string;
+  /** Algorithm used for the signing key */
+  algorithm: SigningKeyAlgorithm;
   /** Creation timestamp */
   createdAt: string;
 }
@@ -105,41 +173,79 @@ function openDatabase(): Promise<IDBDatabase> {
  * @param extractable - Whether the private key should be extractable (for backup to native storage)
  * @returns Object with keypair and base64-encoded public key
  */
-export async function generateKeyPair(extractable = false): Promise<{
+export async function generateKeyPair(
+  extractable = false,
+  preferredAlgorithm?: SigningKeyAlgorithm
+): Promise<{
   privateKey: CryptoKey;
   publicKey: CryptoKey;
   publicKeyBase64: string;
   privateKeyBase64?: string;
+  algorithm: SigningKeyAlgorithm;
 }> {
-  // Generate Ed25519 keypair using Web Crypto API
-  // extractable=true allows backup to React Native SecureStore for cross-reinstall persistence
-  const generatedKeyPair = (await crypto.subtle.generateKey(
-    {
-      name: 'Ed25519',
-    },
-    extractable, // Extractable for backup to native storage
-    ['sign', 'verify']
-  )) as CryptoKeyPair;
+  const candidates: SigningKeyAlgorithm[] = preferredAlgorithm
+    ? [preferredAlgorithm]
+    : ['Ed25519', 'RSA-SHA256'];
+  let lastError: unknown = null;
 
-  const { publicKey, privateKey } = generatedKeyPair;
+  for (const candidate of candidates) {
+    try {
+      if (candidate === 'Ed25519') {
+        const generatedKeyPair = (await crypto.subtle.generateKey(
+          {
+            name: 'Ed25519',
+          },
+          extractable,
+          ['sign', 'verify']
+        )) as CryptoKeyPair;
 
-  // Export public key to SPKI format for server storage
-  const publicKeyBuffer = await crypto.subtle.exportKey('spki', publicKey);
-  const publicKeyBase64 = arrayBufferToBase64(publicKeyBuffer);
+        const { publicKey, privateKey } = generatedKeyPair;
+        const publicKeyBuffer = await crypto.subtle.exportKey('spki', publicKey);
+        const publicKeyBase64 = arrayBufferToBase64(publicKeyBuffer);
 
-  // Export private key if extractable (for backup to native storage)
-  let privateKeyBase64: string | undefined;
-  if (extractable) {
-    const privateKeyBuffer = await crypto.subtle.exportKey('pkcs8', privateKey);
-    privateKeyBase64 = arrayBufferToBase64(privateKeyBuffer);
+        let privateKeyBase64: string | undefined;
+        if (extractable) {
+          const privateKeyBuffer = await crypto.subtle.exportKey('pkcs8', privateKey);
+          privateKeyBase64 = arrayBufferToBase64(privateKeyBuffer);
+        }
+
+        return {
+          privateKey,
+          publicKey,
+          publicKeyBase64,
+          privateKeyBase64,
+          algorithm: candidate,
+        };
+      }
+
+      const generatedKeyPair = (await crypto.subtle.generateKey(RSA_SIGN_ALGORITHM, extractable, [
+        'sign',
+        'verify',
+      ])) as CryptoKeyPair;
+
+      const { publicKey, privateKey } = generatedKeyPair;
+      const publicKeyBuffer = await crypto.subtle.exportKey('spki', publicKey);
+      const publicKeyBase64 = arrayBufferToBase64(publicKeyBuffer);
+
+      let privateKeyBase64: string | undefined;
+      if (extractable) {
+        const privateKeyBuffer = await crypto.subtle.exportKey('pkcs8', privateKey);
+        privateKeyBase64 = arrayBufferToBase64(privateKeyBuffer);
+      }
+
+      return {
+        privateKey,
+        publicKey,
+        publicKeyBase64,
+        privateKeyBase64,
+        algorithm: candidate,
+      };
+    } catch (error) {
+      lastError = error;
+    }
   }
 
-  return {
-    privateKey,
-    publicKey,
-    publicKeyBase64,
-    privateKeyBase64,
-  };
+  throw lastError ?? new Error('No supported signing algorithm available');
 }
 
 /**
@@ -153,11 +259,13 @@ export async function generateKeyPair(extractable = false): Promise<{
 export async function storeKeyPair(
   userEmail: string,
   privateKey: CryptoKey,
-  publicKeyBase64: string
+  publicKeyBase64: string,
+  algorithm?: SigningKeyAlgorithm
 ): Promise<void> {
   // IMPORTANT: Cache the key in memory FIRST, before attempting IndexedDB storage.
   // This ensures signing works even if IndexedDB fails (common on mobile WebViews).
   cachedDeviceKey = privateKey;
+  const resolvedAlgorithm = algorithm ?? resolveSigningAlgorithm(privateKey);
 
   try {
     const db = await openDatabase();
@@ -166,6 +274,7 @@ export async function storeKeyPair(
       userEmail,
       privateKey,
       publicKeyBase64,
+      algorithm: resolvedAlgorithm,
       createdAt: new Date().toISOString(),
     };
 
@@ -266,11 +375,9 @@ export async function signRequest(body: unknown, nonce: string): Promise<string>
   const encoder = new TextEncoder();
   const data = encoder.encode(dataToSign);
 
-  // Sign with Ed25519
+  const algorithm = resolveSigningAlgorithm(privateKey);
   const signature = await crypto.subtle.sign(
-    {
-      name: 'Ed25519',
-    },
+    algorithm === 'Ed25519' ? { name: 'Ed25519' } : { name: 'RSASSA-PKCS1-v1_5' },
     privateKey,
     data
   );
@@ -296,11 +403,9 @@ export async function signRequestWithKey(
   const encoder = new TextEncoder();
   const data = encoder.encode(dataToSign);
 
-  // Sign with Ed25519
+  const algorithm = resolveSigningAlgorithm(privateKey);
   const signature = await crypto.subtle.sign(
-    {
-      name: 'Ed25519',
-    },
+    algorithm === 'Ed25519' ? { name: 'Ed25519' } : { name: 'RSASSA-PKCS1-v1_5' },
     privateKey,
     data
   );
@@ -317,20 +422,54 @@ export async function signRequestWithKey(
 export async function getSigningHeaders(
   body: unknown
 ): Promise<{ 'x-aglit-request-nonce': string; 'x-aglit-request-signature': string } | null> {
+  const nonce =
+    typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : arrayBufferToBase64(crypto.getRandomValues(new Uint8Array(16)));
+
+  const mobileSigner = resolveMobileSigner();
+  if (typeof mobileSigner === 'function') {
+    try {
+      const signatureResult = await mobileSigner({
+        bodyJson: JSON.stringify(body ?? {}),
+        nonce,
+      });
+      const signature =
+        typeof signatureResult === 'string'
+          ? signatureResult
+          : signatureResult && typeof signatureResult.signature === 'string'
+            ? signatureResult.signature
+            : null;
+      if (signature) {
+        return {
+          'x-aglit-request-nonce': nonce,
+          'x-aglit-request-signature': signature,
+        };
+      }
+      console.warn('[RequestSigning] Mobile signing bridge returned empty signature');
+    } catch (error) {
+      console.warn('[RequestSigning] Mobile signing bridge failed:', error);
+    }
+  }
+
   // Get the device's signing key (one per device)
   const privateKey = await getDeviceSigningKey();
+
   if (!privateKey) {
     return null;
   }
-
-  const nonce = crypto.randomUUID();
 
   // Sign directly with the key we already have
   const dataToSign = JSON.stringify(body) + nonce;
   const encoder = new TextEncoder();
   const data = encoder.encode(dataToSign);
 
-  const signature = await crypto.subtle.sign({ name: 'Ed25519' }, privateKey, data);
+  const algorithm = resolveSigningAlgorithm(privateKey);
+  const signature = await crypto.subtle.sign(
+    algorithm === 'Ed25519' ? { name: 'Ed25519' } : { name: 'RSASSA-PKCS1-v1_5' },
+    privateKey,
+    data
+  );
 
   return {
     'x-aglit-request-nonce': nonce,
@@ -433,48 +572,47 @@ const ED25519_PKCS8_PREFIX = new Uint8Array([
 export async function importAndStoreKeyPair(
   userEmail: string,
   privateKeyBase64: string,
-  publicKeyBase64: string
+  publicKeyBase64: string,
+  algorithm: SigningKeyAlgorithm = 'Ed25519'
 ): Promise<void> {
-  // Decode base64 to ArrayBuffer
   const binaryString = atob(privateKeyBase64);
   let bytes = new Uint8Array(binaryString.length);
   for (let i = 0; i < binaryString.length; i++) {
     bytes[i] = binaryString.charCodeAt(i);
   }
 
-  // Handle different key formats:
-  // - 48 bytes: PKCS8 format (Web Crypto export)
-  // - 64 bytes: TweetNaCl raw format (32-byte seed + 32-byte public key)
-  // - 32 bytes: Raw seed only
-  if (bytes.length === 64) {
-    // TweetNaCl format: extract seed (first 32 bytes) and wrap in PKCS8
-    console.log('[RequestSigning] Converting TweetNaCl 64-byte format to PKCS8');
-    const seed = bytes.slice(0, 32);
-    const pkcs8 = new Uint8Array(ED25519_PKCS8_PREFIX.length + seed.length);
-    pkcs8.set(ED25519_PKCS8_PREFIX);
-    pkcs8.set(seed, ED25519_PKCS8_PREFIX.length);
-    bytes = pkcs8;
-  } else if (bytes.length === 32) {
-    // Raw seed: wrap in PKCS8
-    console.log('[RequestSigning] Converting raw 32-byte seed to PKCS8');
-    const pkcs8 = new Uint8Array(ED25519_PKCS8_PREFIX.length + bytes.length);
-    pkcs8.set(ED25519_PKCS8_PREFIX);
-    pkcs8.set(bytes, ED25519_PKCS8_PREFIX.length);
-    bytes = pkcs8;
+  let privateKey: CryptoKey;
+
+  if (algorithm === 'RSA-SHA256') {
+    privateKey = await crypto.subtle.importKey('pkcs8', bytes.buffer, RSA_IMPORT_ALGORITHM, false, [
+      'sign',
+    ]);
+  } else {
+    // Handle different Ed25519 key formats:
+    // - 48 bytes: PKCS8 format (Web Crypto export)
+    // - 64 bytes: TweetNaCl raw format (32-byte seed + 32-byte public key)
+    // - 32 bytes: Raw seed only
+    if (bytes.length === 64) {
+      console.log('[RequestSigning] Converting TweetNaCl 64-byte format to PKCS8');
+      const seed = bytes.slice(0, 32);
+      const pkcs8 = new Uint8Array(ED25519_PKCS8_PREFIX.length + seed.length);
+      pkcs8.set(ED25519_PKCS8_PREFIX);
+      pkcs8.set(seed, ED25519_PKCS8_PREFIX.length);
+      bytes = pkcs8;
+    } else if (bytes.length === 32) {
+      console.log('[RequestSigning] Converting raw 32-byte seed to PKCS8');
+      const pkcs8 = new Uint8Array(ED25519_PKCS8_PREFIX.length + bytes.length);
+      pkcs8.set(ED25519_PKCS8_PREFIX);
+      pkcs8.set(bytes, ED25519_PKCS8_PREFIX.length);
+      bytes = pkcs8;
+    }
+
+    privateKey = await crypto.subtle.importKey('pkcs8', bytes.buffer, { name: 'Ed25519' }, false, [
+      'sign',
+    ]);
   }
-  // Otherwise assume PKCS8 format (48 bytes)
 
-  // Import the private key
-  const privateKey = await crypto.subtle.importKey(
-    'pkcs8',
-    bytes.buffer,
-    { name: 'Ed25519' },
-    false, // Non-extractable once imported (security)
-    ['sign']
-  );
-
-  // Store in IndexedDB and cache
-  await storeKeyPair(userEmail, privateKey, publicKeyBase64);
+  await storeKeyPair(userEmail, privateKey, publicKeyBase64, algorithm);
   console.log('[RequestSigning] Imported and stored device signing key');
 }
 
@@ -482,8 +620,8 @@ export async function importAndStoreKeyPair(
 // Utility functions
 // ============================================================================
 
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
+function arrayBufferToBase64(buffer: ArrayBuffer | Uint8Array): string {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   let binary = '';
   for (let i = 0; i < bytes.byteLength; i++) {
     binary += String.fromCharCode(bytes[i]);
@@ -530,13 +668,6 @@ export async function signUrl(url: string): Promise<string> {
   }
 
   try {
-    const privateKey = await getPrivateKey();
-    if (!privateKey) {
-      // No signing key available - log for debugging mobile issues
-      console.warn('[RequestSigning] No signing key found for device, returning unsigned URL');
-      return url;
-    }
-
     // Parse the URL to get the path
     let parsedUrl: URL;
     try {
@@ -551,16 +682,57 @@ export async function signUrl(url: string): Promise<string> {
       parsedUrl.searchParams.set('clientInstanceId', clientInstanceId);
     }
 
-    const nonce = crypto.randomUUID();
+    const nonce =
+      typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : arrayBufferToBase64(crypto.getRandomValues(new Uint8Array(16)));
     const timestamp = Date.now();
     const path = parsedUrl.pathname;
 
     // Sign: path + nonce + timestamp
     const dataToSign = `${path}:${nonce}:${timestamp}`;
+
+    const mobileSigner = resolveMobileSigner();
+    if (typeof mobileSigner === 'function') {
+      try {
+        const signatureResult = await mobileSigner({
+          dataToSign,
+          nonce,
+        });
+        const signature =
+          typeof signatureResult === 'string'
+            ? signatureResult
+            : signatureResult && typeof signatureResult.signature === 'string'
+              ? signatureResult.signature
+              : null;
+        if (signature) {
+          parsedUrl.searchParams.set('_sig', signature);
+          parsedUrl.searchParams.set('_nonce', nonce);
+          parsedUrl.searchParams.set('_ts', timestamp.toString());
+          return parsedUrl.toString();
+        }
+        console.warn('[RequestSigning] Mobile signing bridge returned empty URL signature');
+      } catch (error) {
+        console.warn('[RequestSigning] Mobile URL signing failed:', error);
+      }
+    }
+
+    const privateKey = await getPrivateKey();
+    if (!privateKey) {
+      // No signing key available - log for debugging mobile issues
+      console.warn('[RequestSigning] No signing key found for device, returning unsigned URL');
+      return url;
+    }
+
     const encoder = new TextEncoder();
     const data = encoder.encode(dataToSign);
 
-    const signatureBuffer = await crypto.subtle.sign({ name: 'Ed25519' }, privateKey, data);
+    const algorithm = resolveSigningAlgorithm(privateKey);
+    const signatureBuffer = await crypto.subtle.sign(
+      algorithm === 'Ed25519' ? { name: 'Ed25519' } : { name: 'RSASSA-PKCS1-v1_5' },
+      privateKey,
+      data
+    );
     const signature = arrayBufferToBase64(signatureBuffer);
 
     // Append signature params to URL

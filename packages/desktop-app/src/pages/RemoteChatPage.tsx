@@ -48,7 +48,6 @@ import {
   generateKeyPair,
   getSigningHeaders,
   importAndStoreKeyPair,
-  isEd25519Supported,
   storeKeyPair,
 } from '../utils/requestSigning';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
@@ -188,6 +187,13 @@ const detectMobileEmbed = (): boolean => {
   // Check for ReactNativeWebView bridge
   const bridge = (window as any).ReactNativeWebView;
   if (typeof bridge?.postMessage === 'function') {
+    return true;
+  }
+  // Check for explicit mobile flags injected by the native wrapper
+  if ((window as any).__AGLIT_MOBILE_CLIENT__ === true) {
+    return true;
+  }
+  if (typeof (window as any).__AGLIT_MOBILE_SIGN_REQUEST__ === 'function') {
     return true;
   }
   // Fallback: check for client=mobile query param
@@ -372,6 +378,10 @@ export function RemoteChatPage() {
     if (typeof window === 'undefined') return true;
     return !(window as any).__AGLIT_RESTORED_SIGNING_KEYS__;
   });
+  const restoredSigningKeysRef = useRef<{
+    publicKeyBase64: string;
+    algorithm: 'Ed25519' | 'RSA-SHA256';
+  } | null>(null);
 
   useEffect(() => {
     const path =
@@ -406,7 +416,17 @@ export function RemoteChatPage() {
     }
 
     const { privateKeyBase64, publicKeyBase64 } = restoredKeys;
-    if (!privateKeyBase64 || !publicKeyBase64) {
+    const isMobileClient = (window as any).__AGLIT_MOBILE_CLIENT__ === true;
+    const hasMobileSigner = typeof (window as any).__AGLIT_MOBILE_SIGN_REQUEST__ === 'function';
+    const restoredAlgorithm: 'Ed25519' | 'RSA-SHA256' =
+      restoredKeys.algorithm === 'RSA-SHA256'
+        ? 'RSA-SHA256'
+        : restoredKeys.algorithm === 'Ed25519'
+          ? 'Ed25519'
+          : isMobileClient
+            ? 'RSA-SHA256'
+            : 'Ed25519';
+    if (!publicKeyBase64) {
       setSigningKeysRestored(true);
       return;
     }
@@ -416,14 +436,29 @@ export function RemoteChatPage() {
 
     console.log('[RemoteChat] Restoring signing keys from mobile app');
 
+    if (isMobileClient && hasMobileSigner) {
+      // On mobile, prefer native signing instead of importing keys into WebView storage.
+      restoredSigningKeysRef.current = { publicKeyBase64, algorithm: restoredAlgorithm };
+      setSigningKeysRestored(true);
+      return;
+    }
+
+    if (!privateKeyBase64) {
+      restoredSigningKeysRef.current = { publicKeyBase64, algorithm: restoredAlgorithm };
+      setSigningKeysRestored(true);
+      return;
+    }
+
     // Import and store the keys in IndexedDB for signing operations
-    void importAndStoreKeyPair('remote-user', privateKeyBase64, publicKeyBase64)
+    void importAndStoreKeyPair('remote-user', privateKeyBase64, publicKeyBase64, restoredAlgorithm)
       .then(() => {
         console.log('[RemoteChat] Successfully restored device signing keys');
+        restoredSigningKeysRef.current = { publicKeyBase64, algorithm: restoredAlgorithm };
         setSigningKeysRestored(true);
       })
       .catch(error => {
         console.warn('[RemoteChat] Failed to restore signing keys:', error);
+        restoredSigningKeysRef.current = null;
         // Still mark as restored so session validation can proceed
         // (it will fail and prompt for 2FA if keys are truly missing)
         setSigningKeysRestored(true);
@@ -878,6 +913,11 @@ export function RemoteChatPage() {
               ? payload.clientEncryptionPublicKey.trim()
               : null;
           if (serverStoredClientKey) {
+            // Mobile embed uses native key material injected into the WebView, so skip
+            // the IndexedDB-based mismatch check to avoid reauth loops.
+            if (isMobileEmbed || detectMobileEmbed()) {
+              return;
+            }
             try {
               const keyInfo = await getEncryptionKeyInfo();
               if (keyInfo && keyInfo.publicKeyBase64 !== serverStoredClientKey) {
@@ -1120,15 +1160,19 @@ export function RemoteChatPage() {
     missingChallengeRetryRef.current = true;
     console.warn('[RemoteChatPage] No 2FA challenge yet. Requesting a new code.');
     setRequestingNewCode(true);
-    void runSessionValidation({ silent: true, forceChallengeReset: true }).finally(() => {
-      setRequestingNewCode(false);
-    });
+    const shouldForceReset = !isMobileEmbed;
+    void runSessionValidation({ silent: true, forceChallengeReset: shouldForceReset }).finally(
+      () => {
+        setRequestingNewCode(false);
+      }
+    );
   }, [
     requiresTwoFactor,
     twoFactorChallenge,
     requestingNewCode,
     verifyingTwoFactor,
     runSessionValidation,
+    isMobileEmbed,
   ]);
 
   useEffect(() => {
@@ -1312,29 +1356,42 @@ export function RemoteChatPage() {
         setVerifyingTwoFactor(true);
         setTwoFactorError(null);
 
-        // Generate Ed25519 keypair for request signing (if supported)
-        // The private key stays in the browser; public key is sent to the server
-        // When in mobile embed, generate extractable keys for backup to SecureStore
+        // Generate a signing keypair for request signing (if supported).
+        // The private key stays in the browser; public key is sent to the server.
+        // When in mobile embed, prefer reusing restored native keys to avoid
+        // overwriting the device's RSA keys with WebView-generated Ed25519 keys.
         let generatedKeyPair: {
           privateKey: CryptoKey;
           publicKey: CryptoKey;
           publicKeyBase64: string;
           privateKeyBase64?: string;
+          algorithm: 'Ed25519' | 'RSA-SHA256';
         } | null = null;
         let encryptionKeyPair: {
           privateKey: CryptoKey;
           publicKeyBase64: string;
         } | null = null;
+        const restoredSigningKeys = restoredSigningKeysRef.current;
+        const usingRestoredSigningKeys =
+          isMobileEmbed &&
+          !!restoredSigningKeys?.publicKeyBase64 &&
+          !!restoredSigningKeys?.algorithm;
 
-        const ed25519Supported = await isEd25519Supported();
-        if (ed25519Supported) {
-          try {
+        try {
+          if (usingRestoredSigningKeys) {
+            console.log('[RemoteChat] Using restored signing keys from native client');
+          } else {
             // Generate extractable keys in mobile embed for backup to native storage
             const shouldExtractKeys = isMobileEmbed;
-            generatedKeyPair = await generateKeyPair(shouldExtractKeys);
-          } catch {
-            // Non-fatal: continue without request signing
+            const preferredAlgorithm = isMobileEmbed ? 'RSA-SHA256' : undefined;
+            generatedKeyPair = await generateKeyPair(shouldExtractKeys, preferredAlgorithm);
+            console.log(
+              `[RemoteChat] Generated ${generatedKeyPair.algorithm} keypair for request signing`
+            );
           }
+        } catch (keyGenError) {
+          // Non-fatal: continue without request signing
+          console.warn('[RemoteChat] Failed to generate signing keypair:', keyGenError);
         }
 
         try {
@@ -1369,13 +1426,21 @@ export function RemoteChatPage() {
           headers['X-Aglit-Remote-Session'] = existingToken;
         }
 
+        const signingPublicKey = usingRestoredSigningKeys
+          ? restoredSigningKeys?.publicKeyBase64
+          : generatedKeyPair?.publicKeyBase64;
+        const signingKeyAlgorithm = usingRestoredSigningKeys
+          ? restoredSigningKeys?.algorithm
+          : generatedKeyPair?.algorithm;
+
         const requestBody: Record<string, string | undefined> = {
           challengeId: twoFactorChallenge.challengeId,
           code: digits,
           deviceLabel: resolvedLabel,
           clientInstanceId,
           // Include public key for server-side storage (enables request signing)
-          signingPublicKey: generatedKeyPair?.publicKeyBase64,
+          signingPublicKey,
+          signingKeyAlgorithm,
           encryptionPublicKey: encryptionKeyPair.publicKeyBase64,
         };
 
@@ -1439,7 +1504,8 @@ export function RemoteChatPage() {
               await storeKeyPair(
                 userEmail,
                 generatedKeyPair.privateKey,
-                generatedKeyPair.publicKeyBase64
+                generatedKeyPair.publicKeyBase64,
+                generatedKeyPair.algorithm
               );
               console.log('[RemoteChat] Stored device signing keypair');
 
@@ -1455,6 +1521,7 @@ export function RemoteChatPage() {
                         sessionId,
                         privateKeyBase64: generatedKeyPair.privateKeyBase64,
                         publicKeyBase64: generatedKeyPair.publicKeyBase64,
+                        algorithm: generatedKeyPair.algorithm,
                       })
                     );
                     console.log(

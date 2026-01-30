@@ -78,6 +78,23 @@ const YELLOW = '\x1b[33m';
 const GREEN = '\x1b[32m';
 const CYAN = '\x1b[36m';
 
+function resolveWranglerCommand() {
+  const binName = process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler';
+  const localCandidates = [
+    path.resolve(__dirname, '..', '..', 'node_modules', '.bin', binName),
+    path.resolve(__dirname, '..', '..', '..', 'node_modules', '.bin', binName),
+    path.resolve(__dirname, '..', '..', '..', '..', 'node_modules', '.bin', binName),
+  ];
+
+  for (const candidate of localCandidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return 'wrangler';
+}
+
 function ensureChatDist() {
   const chatDistDir = path.resolve(__dirname, '..', '..', 'chat-dist');
   if (fs.existsSync(chatDistDir)) {
@@ -200,6 +217,60 @@ function killExistingProcesses() {
   console.log(`${YELLOW}Checking for existing wrangler/workerd processes...${RESET}`);
 
   try {
+    if (process.platform === 'win32') {
+      const ports = [8787, 8788, 9229, 9230];
+      let killedAny = false;
+
+      for (const port of ports) {
+        try {
+          const output = execSync(
+            `powershell -Command "Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique"`,
+            { encoding: 'utf-8', stdio: 'pipe' }
+          )
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+
+          if (output.length > 0) {
+            execSync(`powershell -Command "Stop-Process -Id ${output.join(',')} -Force"`, {
+              stdio: 'ignore',
+            });
+            console.log(`${GREEN}âœ“ Killed processes using port ${port}${RESET}`);
+            killedAny = true;
+          }
+        } catch (err) {
+          // Port not in use or PowerShell failed - both are fine
+        }
+      }
+
+      try {
+        const output = execSync(
+          'powershell -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match \'wrangler|workerd\' } | Select-Object -ExpandProperty ProcessId"',
+          { encoding: 'utf-8', stdio: 'pipe' }
+        )
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean);
+
+        if (output.length > 0) {
+          execSync(`powershell -Command "Stop-Process -Id ${output.join(',')} -Force"`, {
+            stdio: 'ignore',
+          });
+          console.log(`${GREEN}âœ“ Killed remaining wrangler/workerd processes${RESET}`);
+          killedAny = true;
+        }
+      } catch (err) {
+        // No processes found - this is fine
+      }
+
+      if (!killedAny) {
+        console.log(`${GREEN}âœ“ No existing processes found${RESET}`);
+      }
+
+      const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+      return delay(2000);
+    }
+
     // Kill processes using our specific ports (more reliable than pkill)
     const ports = [8787, 8788, 9229, 9230];
     let killedAny = false;
@@ -245,6 +316,7 @@ function killExistingProcesses() {
 
 function startWorker(worker) {
   const cwd = path.resolve(__dirname, '..', '..');
+  const wranglerCmd = resolveWranglerCommand();
 
   console.log(`${worker.color}[${worker.name}]${RESET} Starting on port ${worker.port}...`);
 
@@ -302,10 +374,16 @@ function startWorker(worker) {
     }
   }
 
-  const child = spawn('wrangler', wranglerArgs, {
-    cwd,
-    env: process.env,
-  });
+  const child =
+    process.platform === 'win32'
+      ? spawn('cmd.exe', ['/c', wranglerCmd, ...wranglerArgs], {
+          cwd,
+          env: process.env,
+        })
+      : spawn(wranglerCmd, wranglerArgs, {
+          cwd,
+          env: process.env,
+        });
 
   prefixOutput(worker.name, worker.color, child.stdout);
   prefixOutput(worker.name, worker.color, child.stderr);

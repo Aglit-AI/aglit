@@ -13,12 +13,7 @@ import {
   hasEncryptionKey,
   storeEncryptionKeyPair,
 } from '../utils/requestEncryption';
-import {
-  generateKeyPair,
-  getSigningKeyInfo,
-  isEd25519Supported,
-  storeKeyPair,
-} from '../utils/requestSigning';
+import { generateKeyPair, getSigningKeyInfo, storeKeyPair } from '../utils/requestSigning';
 import { Loader2, Monitor, Shield, Wifi, WifiOff, X } from './icons';
 
 interface TwoFactorChallengePayload {
@@ -409,16 +404,23 @@ export function AnywhereAccessSetupDialog({
 
       const encryptionKeys = await generateEncryptionKeyPair();
 
-      const signingSupported = await isEd25519Supported();
-      if (!signingSupported) {
+      let signingKeys: {
+        privateKey: CryptoKey;
+        publicKey: CryptoKey;
+        publicKeyBase64: string;
+        algorithm: 'Ed25519' | 'RSA-SHA256';
+      } | null = null;
+      try {
+        signingKeys = await generateKeyPair();
+      } catch (error) {
         setTwoFactorError('Request signing is required in this browser.');
         setIsVerifying(false);
         return;
       }
 
-      const signingKeys = await generateKeyPair();
       const signingPublicKey = signingKeys.publicKeyBase64;
       const signingPrivateKey = signingKeys.privateKey;
+      const signingKeyAlgorithm = signingKeys.algorithm;
 
       const response = await fetch(buildRemoteChatAuthUrl(), {
         method: 'POST',
@@ -433,6 +435,7 @@ export function AnywhereAccessSetupDialog({
           deviceLabel: resolvedLabel,
           clientInstanceId,
           signingPublicKey,
+          signingKeyAlgorithm,
           encryptionPublicKey: encryptionKeys.publicKeyBase64,
         }),
       });
@@ -452,7 +455,7 @@ export function AnywhereAccessSetupDialog({
       setRemoteSessionId(sessionId);
       setRemoteSessionToken(sessionToken);
 
-      await storeKeyPair(userEmail, signingPrivateKey, signingPublicKey);
+      await storeKeyPair(userEmail, signingPrivateKey, signingPublicKey, signingKeyAlgorithm);
 
       if (!payload.serverEncryptionPublicKey) {
         setTwoFactorError('Server did not provide encryption key material.');

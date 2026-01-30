@@ -42,7 +42,8 @@ class NodeRuntimeInstaller {
     };
     this.logPrefix = this.options.logPrefix;
 
-    this.targetPath = path.join(getUserDataPath(), 'runtime', 'node');
+    const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
+    this.targetPath = path.join(getUserDataPath(), 'runtime', executableName);
   }
 
   log(message) {
@@ -130,6 +131,11 @@ class NodeRuntimeInstaller {
         stdio: 'pipe',
       });
 
+      if (result.error) {
+        this.warn(`Node at ${this.targetPath} failed to launch: ${result.error.message}`);
+        return false;
+      }
+
       const isWorking = result.status === 0 && !result.signal;
       if (isWorking) {
         this.log(`Node at ${this.targetPath} is working: ${result.stdout.trim()}`);
@@ -167,6 +173,19 @@ class NodeRuntimeInstaller {
       const targetDir = path.dirname(this.targetPath);
       if (!fs.existsSync(targetDir)) {
         fs.mkdirSync(targetDir, { recursive: true });
+      }
+
+      // Clean up legacy Windows node path without extension.
+      if (process.platform === 'win32') {
+        const legacyPath = path.join(getUserDataPath(), 'runtime', 'node');
+        if (legacyPath !== this.targetPath && fs.existsSync(legacyPath)) {
+          try {
+            fs.rmSync(legacyPath, { force: true });
+            this.log(`Removed legacy runtime path: ${legacyPath}`);
+          } catch (error) {
+            this.warn(`Failed to remove legacy runtime path: ${error.message}`);
+          }
+        }
       }
 
       // Copy Node executable

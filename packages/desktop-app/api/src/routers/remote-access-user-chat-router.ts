@@ -830,6 +830,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           clientInstanceId?: string;
           /** Base64-encoded Ed25519 public key (SPKI DER format) for request signing */
           signingPublicKey?: string;
+          /** Signing key algorithm (Ed25519 or RSA-SHA256) */
+          signingKeyAlgorithm?: SigningKeyAlgorithm;
           /** Base64-encoded public key for encryption (ECDH P-256 SPKI DER format) */
           encryptionPublicKey?: string;
         };
@@ -871,6 +873,23 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         // Extract and validate signing public key if provided
         const rawSigningPublicKey =
           typeof body.signingPublicKey === 'string' ? body.signingPublicKey.trim() : undefined;
+        const rawSigningKeyAlgorithm =
+          typeof body.signingKeyAlgorithm === 'string' ? body.signingKeyAlgorithm.trim() : '';
+        let signingKeyAlgorithm: SigningKeyAlgorithm | undefined;
+        if (rawSigningPublicKey) {
+          if (rawSigningKeyAlgorithm === 'RSA-SHA256' || rawSigningKeyAlgorithm === 'Ed25519') {
+            signingKeyAlgorithm = rawSigningKeyAlgorithm;
+          } else if (rawSigningKeyAlgorithm) {
+            return response.status(400).json({
+              authenticated: false,
+              requiresTwoFactor: true,
+              reason: 'invalid_signing_algorithm',
+              message: 'signingKeyAlgorithm must be Ed25519 or RSA-SHA256',
+            });
+          } else {
+            signingKeyAlgorithm = 'Ed25519';
+          }
+        }
 
         const verification = await remoteSessionService.verifyChallenge({
           challengeId: rawChallengeId,
@@ -879,7 +898,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           userAgent: req.get('user-agent') ?? undefined,
           ipAddress: clientIp,
           signingPublicKey: rawSigningPublicKey,
-          signingKeyAlgorithm: rawSigningPublicKey ? 'Ed25519' : undefined,
+          signingKeyAlgorithm: rawSigningPublicKey ? signingKeyAlgorithm : undefined,
           encryptionPublicKey: rawEncryptionPublicKey,
           encryptionKeyAlgorithm: 'ECDH-P256',
         });

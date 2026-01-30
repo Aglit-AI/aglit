@@ -87,7 +87,7 @@ export class AuthorizationService {
     authorizationCode: string,
     clientId: string,
     clientSecret: string,
-    redirectUri: string
+    redirectUri?: string | null
   ): Promise<{
     accessToken: string;
     refreshToken?: string;
@@ -107,18 +107,22 @@ export class AuthorizationService {
       });
 
       // Exchange authorization code for access token
+      const tokenParams = new URLSearchParams({
+        code: authorizationCode,
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: 'authorization_code',
+      });
+      if (redirectUri && redirectUri.trim().length > 0) {
+        tokenParams.set('redirect_uri', redirectUri);
+      }
+
       const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
-        body: new URLSearchParams({
-          code: authorizationCode,
-          client_id: clientId,
-          client_secret: clientSecret,
-          redirect_uri: redirectUri,
-          grant_type: 'authorization_code',
-        }),
+        body: tokenParams,
       });
 
       if (!tokenResponse.ok) {
