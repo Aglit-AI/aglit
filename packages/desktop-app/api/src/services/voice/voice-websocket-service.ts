@@ -444,6 +444,8 @@ interface VoiceSession {
   isPrewarmedSession?: boolean;
   /** Pending prewarm greeting waiting to be spoken (cleared if command arrives first) */
   pendingPrewarmGreeting?: string;
+  /** Tracks whether the prewarm greeting has already been spoken */
+  prewarmGreetingSpoken?: boolean;
   /** Tracks whether wake word summon visual context has been attached already */
   summonVisualContextUsed?: boolean;
   // NOTE: Speech queue management has been moved to voice-tts-service.ts
@@ -4674,7 +4676,11 @@ class VoiceWebSocketService {
         // Speak the prewarmed greeting via TTS — but only if no user command arrives first.
         // For smart summons ("Hey Lucas, make a bear"), skip the greeting and let the
         // command be processed directly. Wait briefly to see if a message arrives.
-        if (prewarmGreeting && session.config.summonedViaWakeWord !== true) {
+        if (
+          prewarmGreeting &&
+          session.config.summonedViaWakeWord !== true &&
+          session.prewarmGreetingSpoken !== true
+        ) {
           session.pendingPrewarmGreeting = prewarmGreeting;
           const greetingSessionId = sessionId;
           setTimeout(() => {
@@ -4693,6 +4699,7 @@ class VoiceWebSocketService {
             }
             // No command arrived — speak the greeting
             session.pendingPrewarmGreeting = undefined;
+            session.prewarmGreetingSpoken = true;
             voiceLog(
               `🗣️ [VoiceWS] Speaking prewarmed greeting: "${prewarmGreeting.slice(0, 60)}..."`
             );

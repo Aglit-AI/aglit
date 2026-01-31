@@ -149,6 +149,16 @@ function ToolDetailDialogComponent({
       const displayName = resolveToolDisplayName(execution, pendingApproval);
       if (displayName) return displayName;
     }
+    if (pendingApproval?.tool) {
+      const pendingExecution = {
+        toolName: pendingApproval.tool.name,
+        arguments: pendingApproval.tool.arguments,
+      } as ToolExecutionRecord;
+      const pendingDisplayName = resolveToolDisplayName(pendingExecution, pendingApproval);
+      if (pendingDisplayName) {
+        return pendingDisplayName;
+      }
+    }
     // Fall back to pending approval's display name
     if (pendingApproval?.tool?.displayName) {
       return pendingApproval.tool.displayName;

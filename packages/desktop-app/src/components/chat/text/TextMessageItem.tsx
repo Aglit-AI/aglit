@@ -590,7 +590,16 @@ export const MessageItem = memo(function MessageItem({
                         pendingToolApproval.appIcon ||
                         deriveToolIcon(pendingToolApproval.tool.name);
                       // Resolve display name
+                      const syntheticExecution = {
+                        toolName: pendingToolApproval.tool.name,
+                        arguments: pendingToolApproval.tool.arguments,
+                      } as ToolExecutionRecord;
+                      const resolvedDisplayName = resolveToolDisplayName(
+                        syntheticExecution,
+                        pendingToolApproval
+                      );
                       const displayName =
+                        resolvedDisplayName ||
                         pendingToolApproval.tool.displayName ||
                         pendingToolApproval.tool.name ||
                         'Tool';

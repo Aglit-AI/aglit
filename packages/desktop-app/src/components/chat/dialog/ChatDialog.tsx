@@ -532,6 +532,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const voiceModeOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [showHiddenMessages, setShowHiddenMessages] = useState(false);
+  const skipIntroOnToggleRef = useRef(false);
   const { showRejectReasonDialog, setShowRejectReasonDialog, rejectReason, setRejectReason } =
     dialogState;
   // Note: i18n was used for voice language, now handled server-side
@@ -3533,6 +3534,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         await sendUserText(trimmedMessage, { source: 'voice-input' });
       } else {
+        const activeSessionId = sessionIdForStreams ?? currentSession?.id ?? null;
+        if (activeSessionId) {
+          updateLocalSessionContext(activeSessionId, {
+            awaitingUserMessage: false,
+            hiddenUntilUserMessage: false,
+          });
+        }
         // HTTP path with voiceMode flag - client-side TTS queueing handles speech
         await sendVoiceMessage(trimmedMessage);
       }
@@ -3599,6 +3607,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     voiceModeTransitioningRef.current = true;
     try {
       if (!isVoiceMode) {
+        if (mode !== 'voice') {
+          skipIntroOnToggleRef.current = true;
+        }
         setIsVoiceMode(true);
       }
       const ensuredSessionId = await ensureSessionForVoice();
@@ -3667,9 +3678,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         clearTimeout(voiceTranscriptionTimerRef.current);
         voiceTranscriptionTimerRef.current = null;
       }
-      if (mode === 'voice') {
+      const allowToggleOff = mode !== 'voice' || typeof onModeChange === 'function';
+      if (!allowToggleOff) {
         setIsVoiceMode(true);
       } else {
+        voiceModeOverrideRef.current = { value: false, timestamp: Date.now() };
         setIsVoiceMode(false);
         setPreferredUIMode('text').catch(err => {
           console.warn('[ChatDialog] Failed to persist UI mode preference:', err);
@@ -3686,6 +3699,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [
     mode,
+    onModeChange,
     recordingState,
     stopRecording,
     stopTTSPlayback,
@@ -3782,6 +3796,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       void startVoiceSession();
     }
   }, [agentId, isOpen, mode, recordingState, startVoiceSession]);
+
+  useEffect(() => {
+    const shouldSkip = isVoiceMode && mode !== 'voice';
+    if (shouldSkip) {
+      skipIntroOnToggleRef.current = true;
+    }
+    if (!isVoiceMode) {
+      skipIntroOnToggleRef.current = false;
+    }
+  }, [isVoiceMode, mode]);
 
   // Handler for header mic button - toggles mute state, doesn't exit avatar mode
   const handleHeaderMicToggle = useCallback(async () => {
@@ -4212,6 +4236,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     startX: 0,
     scrollLeft: 0,
     dragged: false,
+    holdActivated: false,
+    holdTimeoutId: null as ReturnType<typeof setTimeout> | null,
+    pointerId: null as number | null,
   });
 
   const handleStreamPreviewPointerDown = useCallback(
@@ -4224,8 +4251,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         startX: event.clientX,
         scrollLeft: container.scrollLeft,
         dragged: false,
+        holdActivated: false,
+        holdTimeoutId: null,
+        pointerId: event.pointerId,
       };
-      container.setPointerCapture(event.pointerId);
+      const holdTimeoutId = setTimeout(() => {
+        const state = streamPreviewDragRef.current;
+        if (!state.active) {
+          return;
+        }
+        state.holdActivated = true;
+        state.dragged = true;
+        const currentContainer = streamPreviewContainerRef.current;
+        if (currentContainer && state.pointerId != null) {
+          currentContainer.setPointerCapture(state.pointerId);
+        }
+      }, 180);
+      streamPreviewDragRef.current.holdTimeoutId = holdTimeoutId;
     },
     []
   );
@@ -4233,24 +4275,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handleStreamPreviewPointerMove = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       const state = streamPreviewDragRef.current;
-      if (!state.active) return;
+      if (!state.active || !state.holdActivated) return;
       const container = streamPreviewContainerRef.current;
       if (!container) return;
       const delta = event.clientX - state.startX;
-      if (!state.dragged && Math.abs(delta) > 4) {
-        state.dragged = true;
-      }
       container.scrollLeft = state.scrollLeft - delta;
     },
     []
   );
 
-  const handleStreamPreviewPointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+  const handleStreamPreviewPointerUp = useCallback(() => {
     const container = streamPreviewContainerRef.current;
-    if (container) {
-      container.releasePointerCapture(event.pointerId);
+    const state = streamPreviewDragRef.current;
+    if (state.holdTimeoutId) {
+      clearTimeout(state.holdTimeoutId);
+      state.holdTimeoutId = null;
     }
-    streamPreviewDragRef.current.active = false;
+    if (container) {
+      if (state.holdActivated && state.pointerId != null) {
+        container.releasePointerCapture(state.pointerId);
+      }
+    }
+    state.active = false;
+    state.holdActivated = false;
+    state.pointerId = null;
   }, []);
 
   const handleStreamPreviewClickCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
@@ -4400,7 +4448,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       skipIntroPhrase ||
                       skipIntroFromPrewarm ||
                       summonedViaWakeWord ||
-                      Boolean(summonMessage)
+                      Boolean(summonMessage) ||
+                      awaitingUserMessage ||
+                      skipIntroOnToggleRef.current
                     }
                   />
                 </div>

@@ -32,7 +32,7 @@ export const VoiceChatApprovalPanel = memo(function VoiceChatApprovalPanel({
             className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
             style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
           >
-            <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-white/95">
+            <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-1.5 text-center text-xs font-semibold text-white/95">
               Autopilot
             </div>
           </button>
@@ -44,7 +44,7 @@ export const VoiceChatApprovalPanel = memo(function VoiceChatApprovalPanel({
           className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
           style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
         >
-          <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-white/95">
+          <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-1.5 text-center text-xs font-semibold text-white/95">
             {approving ? '...' : primaryLabel}
           </div>
         </button>
@@ -55,7 +55,7 @@ export const VoiceChatApprovalPanel = memo(function VoiceChatApprovalPanel({
           className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
           style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
         >
-          <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-white/95">
+          <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-1.5 text-center text-xs font-semibold text-white/95">
             {rejecting ? '...' : secondaryLabel}
           </div>
         </button>
@@ -66,7 +66,7 @@ export const VoiceChatApprovalPanel = memo(function VoiceChatApprovalPanel({
           className="relative w-full rounded-lg p-[2px] hover:scale-[1.02] active:scale-[0.98] transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
           style={{ background: 'linear-gradient(135deg, #3b82f6, #1e40af)' }}
         >
-          <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-3 py-1.5 text-center text-xs font-semibold text-white/95">
+          <div className="bg-slate-900/90 backdrop-blur-sm rounded-md px-4 py-1.5 text-center text-xs font-semibold text-white/95">
             Details
           </div>
         </button>

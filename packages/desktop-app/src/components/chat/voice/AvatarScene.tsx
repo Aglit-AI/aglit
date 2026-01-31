@@ -109,7 +109,7 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
     type: 'box',
     position: { x: -0.35, y: 0.65, z: -0.35 },
     rotation: { x: 0, y: DESK_ANGLE, z: 0 },
-    scale: { x: 1.0, y: 0.04, z: 0.45 },
+    scale: { x: 0.92, y: 0.04, z: 0.42 },
     color: '#F3C6B1',
   },
   {

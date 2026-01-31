@@ -308,6 +308,42 @@ export interface RenderChatPageOptions {
   scope?: RemoteChatScope;
 }
 
+const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
+
+const loadRemoteChatIndexHtml = async (
+  contextLabel: string,
+  fallbackErrorMessage: string
+): Promise<string> => {
+  const distIndexPath = resolveDesktopIndexHtmlPath();
+
+  if (process.env.NODE_ENV !== 'production') {
+    try {
+      const response = await fetch(`http://localhost:${VITE_DEV_PORT}/`);
+      if (response.ok) {
+        console.log(
+          `🧭 [${contextLabel}] Using Vite dev HTML from http://localhost:${VITE_DEV_PORT}/`
+        );
+        return await response.text();
+      }
+      console.warn(
+        `⚠️ [${contextLabel}] Failed to fetch Vite dev HTML: ${response.status} ${response.statusText}`
+      );
+    } catch (error) {
+      console.warn(`⚠️ [${contextLabel}] Failed to reach Vite dev server:`, error);
+    }
+  }
+
+  try {
+    const fs = await import('fs');
+    console.log(`🧭 [${contextLabel}] Using dist HTML from ${distIndexPath}`);
+    return fs.readFileSync(distIndexPath, 'utf-8');
+  } catch (error) {
+    console.error(`❌ [${contextLabel}] Failed to read dist/index.html:`, error);
+    console.error(`❌ [${contextLabel}] Attempted path:`, distIndexPath);
+    throw new Error(fallbackErrorMessage);
+  }
+};
+
 export async function renderChatPage({
   agentId,
   agent,
@@ -315,20 +351,10 @@ export async function renderChatPage({
   res,
   scope = 'public',
 }: RenderChatPageOptions): Promise<void> {
-  const fs = await import('fs');
-  const distIndexPath = resolveDesktopIndexHtmlPath();
-
   const resolvedAgent = await hydrateAgentWithSystemDefaults(agent);
   const safeAgentPayload = buildSafeAgentBootstrapPayload(resolvedAgent, agentId);
 
-  let html: string;
-  try {
-    html = fs.readFileSync(distIndexPath, 'utf-8');
-  } catch (error) {
-    console.error('❌ [ChatPage] Failed to read dist/index.html:', error);
-    console.error('❌ [ChatPage] Attempted path:', distIndexPath);
-    throw new Error('Failed to load chat interface');
-  }
+  let html = await loadRemoteChatIndexHtml('ChatPage', 'Failed to load chat interface');
 
   // Strip Cloudflare RUM beacon in dev/local to avoid CORS noise
   html = html.replace(
@@ -553,17 +579,7 @@ export async function render2FAPage({
   res,
   externalPublicKey,
 }: Render2FAPageOptions): Promise<void> {
-  const fs = await import('fs');
-  const distIndexPath = resolveDesktopIndexHtmlPath();
-
-  let html: string;
-  try {
-    html = fs.readFileSync(distIndexPath, 'utf-8');
-  } catch (error) {
-    console.error('❌ [2FAPage] Failed to read dist/index.html:', error);
-    console.error('❌ [2FAPage] Attempted path:', distIndexPath);
-    throw new Error('Failed to load 2FA interface');
-  }
+  let html = await loadRemoteChatIndexHtml('2FAPage', 'Failed to load 2FA interface');
 
   // Strip Cloudflare RUM beacon in dev/local to avoid CORS noise
   html = html.replace(

@@ -1474,8 +1474,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     [examplePhrases]
   );
 
+  const isAwaitingUserMessage =
+    session.sessionContext?.awaitingUserMessage === true ||
+    session.sessionContext?.hiddenUntilUserMessage === true;
+
   // Show the thinking banner when session is active but no messages have arrived yet
-  const showStreamingBanner = isSessionActive && !wasSessionManuallyStopped;
+  const showStreamingBanner =
+    isSessionActive && !wasSessionManuallyStopped && !isAwaitingUserMessage;
 
   const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
   const examplePhraseCount = trimmedExamplePhrases.length;

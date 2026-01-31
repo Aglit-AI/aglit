@@ -210,6 +210,60 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     })
   );
 
+  const isDev = process.env.NODE_ENV !== 'production';
+  const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
+
+  // Proxy remote chat pages to Vite dev server in development for rapid iteration
+  if (isDev) {
+    try {
+      // Defer require so production bundle doesn’t need this dependency
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { createProxyMiddleware } = require('http-proxy-middleware');
+      const proxyOptions = {
+        target: `http://localhost:${VITE_DEV_PORT}`,
+        changeOrigin: true,
+        ws: true,
+        logLevel: 'warn',
+      };
+
+      const shouldProxyToVite = (pathToCheck: string): boolean => {
+        if (pathToCheck.startsWith('/remote-access/')) return false;
+        if (pathToCheck.startsWith('/chats')) return false;
+        if (pathToCheck.startsWith('/agents/')) return false;
+        return (
+          pathToCheck.startsWith('/@vite') ||
+          pathToCheck.startsWith('/@id') ||
+          pathToCheck.startsWith('/@fs') ||
+          pathToCheck.startsWith('/@react-refresh') ||
+          pathToCheck.startsWith('/src/') ||
+          pathToCheck.startsWith('/node_modules/') ||
+          pathToCheck.startsWith('/assets/') ||
+          pathToCheck === '/__vite_ping' ||
+          pathToCheck === '/favicon.ico'
+        );
+      };
+
+      const remoteChatProxy = createProxyMiddleware({
+        ...proxyOptions,
+        pathFilter: (pathname: string) => shouldProxyToVite(pathname),
+      });
+
+      console.log(`🧭 [RemoteChat] Dev proxy enabled for Vite on :${VITE_DEV_PORT}`);
+
+      app.use((req, res, next) => {
+        if (shouldProxyToVite(req.path)) {
+          return remoteChatProxy(req, res, next);
+        }
+        return next();
+      });
+    } catch (error: any) {
+      console.warn(
+        '⚠️ [RemoteChat] http-proxy-middleware not available; dev proxy disabled.',
+        error?.message || error
+      );
+    }
+  }
+
   const distDir = resolveDesktopDistDir();
   const assetsDir = path.join(distDir, 'assets');
   if (fs.existsSync(assetsDir)) {

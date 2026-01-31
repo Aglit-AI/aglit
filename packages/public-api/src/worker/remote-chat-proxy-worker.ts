@@ -649,6 +649,19 @@ const normalizeBaseUrl = (value: string | null | undefined): string | null => {
 
 let cachedBaseChatHtml: string | null = null;
 let staticAssetManifest: Record<string, string> | null = null;
+let loggedTemplateSource = false;
+
+const logTemplateSource = (message: string, details?: Record<string, unknown>): void => {
+  if (loggedTemplateSource) {
+    return;
+  }
+  loggedTemplateSource = true;
+  if (details) {
+    console.log('[RemoteChatProxy]', message, details);
+    return;
+  }
+  console.log('[RemoteChatProxy]', message);
+};
 
 const getStaticAssetManifest = (env: RemoteChatEnv): Record<string, string> | null => {
   if (staticAssetManifest) {
@@ -697,6 +710,7 @@ const loadStaticChatTemplate = async (
         let html = await response.text();
         // Rewrite Vite dev paths to absolute URLs so they work when served from a different origin
         html = rewriteViteDevUrls(html, viteServerUrl);
+        logTemplateSource('Using Vite dev HTML', { viteServerUrl });
         console.log('[RemoteChatProxy] Loaded template from Vite dev server:', viteServerUrl);
         return html;
       }
@@ -714,6 +728,7 @@ const loadStaticChatTemplate = async (
   }
 
   if (cachedBaseChatHtml) {
+    logTemplateSource('Using cached chat template');
     return cachedBaseChatHtml;
   }
 
@@ -770,6 +785,13 @@ const loadStaticChatTemplate = async (
   if (!rawHtml) {
     throw new Error('Failed to load chat template from asset bucket');
   }
+
+  const templateSource = env.ASSETS
+    ? 'assets-binding'
+    : env.__STATIC_CONTENT
+      ? 'static-content'
+      : 'unknown';
+  logTemplateSource('Using static chat template', { templateSource });
 
   let html = rawHtml;
   html = html.replace(/(["'])\.\/assets\//g, '$1/assets/');
@@ -2098,8 +2120,14 @@ const serveStaticChatPage = async (
   const { scope, agentId, authenticatedUser, nonce, url } = options;
   const env = getRemoteEnv(c);
 
+  const devOrigins = parseAllowedOrigins(env);
+  const isDev = hasDevOrigins(devOrigins);
   const allowViteDev =
-    url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
+    Boolean(env.DEV_VITE_SERVER_URL?.trim()) &&
+    (isDev ||
+      url.hostname === 'localhost' ||
+      url.hostname === '127.0.0.1' ||
+      url.hostname === '::1');
   const baseHtml = await loadStaticChatTemplate(env, { allowViteDev });
   const basePath = CHAT_SCOPE_PREFIXES[scope] ?? CHAT_SCOPE_PREFIXES[DEFAULT_CHAT_SCOPE];
   const apiPath = CHAT_SCOPE_API_PREFIXES[scope] ?? CHAT_SCOPE_API_PREFIXES[DEFAULT_CHAT_SCOPE];
@@ -2107,8 +2135,6 @@ const serveStaticChatPage = async (
   // In dev mode, use relative URLs so Vite proxy can forward requests to the worker.
   // This avoids CORS issues when the page is served via Vite (6173) but API is at worker (8787).
   // In production, use the request origin since everything is on the same domain.
-  const devOrigins = parseAllowedOrigins(env);
-  const isDev = hasDevOrigins(devOrigins);
   // Use relative URL in dev mode, absolute URL in production
   const apiBaseUrl = isDev ? apiPath : url.origin.replace(/\/$/, '') + apiPath;
 
