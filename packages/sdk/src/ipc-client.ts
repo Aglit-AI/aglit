@@ -751,6 +751,10 @@ class PersistentIpcConnection {
     this.pendingResponses.clear();
   }
 
+  close(): void {
+    this.cleanup(new Error('Local SDK IPC connection closed by client'));
+  }
+
   async send(payload: IpcEnvelope, timeoutMs: number): Promise<unknown> {
     await this.ensureConnected();
     if (!this.socket) {
@@ -771,6 +775,18 @@ class PersistentIpcConnection {
 }
 
 const connectionPool = new Map<string, PersistentIpcConnection>();
+
+export const closeLocalSdkIpcConnections = (): void => {
+  for (const connection of connectionPool.values()) {
+    connection.close();
+  }
+  connectionPool.clear();
+
+  for (const helper of persistentHelpers.values()) {
+    helper.destroy();
+  }
+  persistentHelpers.clear();
+};
 
 const getConnection = (configPath: string) => {
   if (!connectionPool.has(configPath)) {

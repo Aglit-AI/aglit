@@ -50,6 +50,21 @@ export class StartRecordingTool extends BaseDesktopTool {
         throw new Error('display must be a positive number');
       }
     }
+    if (
+      args.captureMicrophoneAudio !== undefined &&
+      typeof args.captureMicrophoneAudio !== 'boolean'
+    ) {
+      throw new Error('captureMicrophoneAudio must be a boolean');
+    }
+    if (args.captureSpeakerAudio !== undefined && typeof args.captureSpeakerAudio !== 'boolean') {
+      throw new Error('captureSpeakerAudio must be a boolean');
+    }
+    if (args.audioDeviceId !== undefined) {
+      const audioDeviceId = Number.parseInt(String(args.audioDeviceId), 10);
+      if (!Number.isFinite(audioDeviceId) || audioDeviceId < 1) {
+        throw new Error('audioDeviceId must be a positive number');
+      }
+    }
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -64,6 +79,12 @@ export class StartRecordingTool extends BaseDesktopTool {
       const customFilename = args.filename;
       const sessionId = args.sessionId || context?.sessionId || 'default';
       const agentId = context?.agentId;
+      const captureMicrophoneAudio = args.captureMicrophoneAudio !== false;
+      const captureSpeakerAudio = args.captureSpeakerAudio !== false;
+      const audioDeviceId =
+        args.audioDeviceId !== undefined
+          ? Number.parseInt(String(args.audioDeviceId), 10)
+          : undefined;
 
       // Check if already recording for this session
       const existingRecording = this.desktopService.getRecording(sessionId);
@@ -84,23 +105,71 @@ export class StartRecordingTool extends BaseDesktopTool {
             DEFAULT_PATHS.RECORDING_EXTENSION
           );
 
-      // Save to desktop folder for easy access
-      const desktopPath = path.join(os.homedir(), 'Desktop');
-      const outputPath = path.join(desktopPath, filename);
+      // Save to session folder when available, fallback to Desktop
+      const sessionFolder = agentId
+        ? this.desktopService.getSessionFolderPath(sessionId, agentId)
+        : null;
+      const baseFolder = sessionFolder ?? path.join(os.homedir(), 'Desktop');
+      const outputPath = path.join(baseFolder, filename);
 
       // Start recording using spawn (non-blocking)
-      const args_array = ['-v', '-D', display.toString(), outputPath];
+      const buildArgs = (audioFlag?: string): string[] => {
+        const argsArray = ['-v', '-D', display.toString()];
+        if (audioFlag) {
+          argsArray.push(audioFlag);
+        }
+        argsArray.push(outputPath);
+        return argsArray;
+      };
+      const wantsAudio = captureMicrophoneAudio || captureSpeakerAudio;
+      const audioFlag = wantsAudio ? (audioDeviceId ? `-G${audioDeviceId}` : '-g') : undefined;
 
-      console.log(`🔍 [StartRecording] Command: screencapture ${args_array.join(' ')}`);
+      console.log(`🔍 [StartRecording] Command: screencapture ${buildArgs(audioFlag).join(' ')}`);
 
-      const recordingProcess = spawn('screencapture', args_array, {
-        detached: false,
-        stdio: 'ignore',
-      });
+      const spawnRecording = (argsArray: string[]) =>
+        spawn('screencapture', argsArray, {
+          detached: false,
+          stdio: 'ignore',
+        });
+
+      const ensureProcessAlive = async (
+        processHandle: ReturnType<typeof spawn>,
+        timeoutMs: number
+      ): Promise<boolean> => {
+        await new Promise(resolve => setTimeout(resolve, timeoutMs));
+        return processHandle.exitCode === null;
+      };
+
+      let recordingProcess = spawnRecording(buildArgs(audioFlag));
+      let audioEnabled = Boolean(audioFlag);
+      let audioFallbackReason: string | undefined;
 
       if (!recordingProcess.pid) {
         throw new Error('Failed to start recording process');
       }
+
+      if (audioFlag && !(await ensureProcessAlive(recordingProcess, 300))) {
+        audioFallbackReason = 'Audio capture failed to start; continuing without audio.';
+        recordingProcess = spawnRecording(buildArgs(undefined));
+        audioEnabled = false;
+        if (!recordingProcess.pid || !(await ensureProcessAlive(recordingProcess, 300))) {
+          throw new Error('Failed to start recording process');
+        }
+      }
+
+      const audioSummary = audioEnabled
+        ? audioDeviceId
+          ? `Device ${audioDeviceId}`
+          : 'Default input'
+        : 'Off';
+
+      const audioInfo = {
+        captureMicrophoneAudio,
+        captureSpeakerAudio,
+        audioDeviceId,
+        audioEnabled,
+        audioFallbackReason,
+      };
 
       // Register recording in service
       this.desktopService.registerRecording(sessionId, {
@@ -109,6 +178,7 @@ export class StartRecordingTool extends BaseDesktopTool {
         startTime: Date.now(),
         outputPath,
         display,
+        audio: audioInfo,
       });
 
       // Register session start in history if we have agentId
@@ -135,8 +205,10 @@ export class StartRecordingTool extends BaseDesktopTool {
         `Screen recording started!\n\n` +
           `**Display:** ${display}\n` +
           `**Output:** ${outputPath}\n` +
+          `**Audio:** ${audioSummary}\n` +
           `**Status:** Recording in progress...\n\n` +
-          `Use \`stop_recording\` to end the recording and save the video file.`,
+          `Use \`stop_recording\` to end the recording and save the video file.` +
+          (audioFallbackReason ? `\n\nNote: ${audioFallbackReason}` : ''),
         {
           recording: true,
           sessionId,
@@ -146,6 +218,7 @@ export class StartRecordingTool extends BaseDesktopTool {
           display,
           startTime: new Date().toISOString(),
           agentId,
+          audio: audioInfo,
         },
         {
           action: 'start_recording',
@@ -154,6 +227,7 @@ export class StartRecordingTool extends BaseDesktopTool {
           desktopStreamDisplayIds: [display],
           desktopStreamLabel: `Display ${display}`,
           desktopAppleBundleId: `desktop.display.${display}`,
+          audio: audioInfo,
         }
       );
     } catch (error: any) {

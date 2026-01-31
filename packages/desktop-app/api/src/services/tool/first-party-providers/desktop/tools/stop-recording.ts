@@ -80,9 +80,23 @@ export class StopRecordingTool extends BaseDesktopTool {
           const sessionFolder = this.desktopService.getSessionFolderPath(sessionId, agentId);
           const videoFilename = path.basename(recording.outputPath);
           const sessionVideoPath = path.join(sessionFolder, videoFilename);
+          const resolvedOutputPath = path.resolve(recording.outputPath);
+          const resolvedSessionFolder = path.resolve(sessionFolder);
+          const resolvedSessionVideoPath = path.resolve(sessionVideoPath);
+          const outputInSessionFolder =
+            resolvedOutputPath === resolvedSessionVideoPath ||
+            resolvedOutputPath.startsWith(`${resolvedSessionFolder}${path.sep}`);
 
-          // Move video from Desktop to session folder
-          if (fs.existsSync(recording.outputPath)) {
+          // Move video from Desktop to session folder when needed
+          if (outputInSessionFolder) {
+            finalVideoPath = recording.outputPath;
+            videoUri = this.desktopService.generateSessionAssetUri(
+              sessionId,
+              agentId,
+              videoFilename
+            );
+            console.log(`📁 [StopRecording] Video already in session folder: ${finalVideoPath}`);
+          } else if (fs.existsSync(recording.outputPath)) {
             await fs.promises.copyFile(recording.outputPath, sessionVideoPath);
             await fs.promises.unlink(recording.outputPath);
             finalVideoPath = sessionVideoPath;
@@ -148,6 +162,7 @@ export class StopRecordingTool extends BaseDesktopTool {
         desktopAppleBundleId: `desktop.display.${displayId}`,
         streamKind: 'video',
         streamLabel: `Display ${recording.display} Recording`,
+        audio: recording.audio,
       };
 
       const result = this.formatSuccessResult(
@@ -169,6 +184,7 @@ export class StopRecordingTool extends BaseDesktopTool {
           endTime: new Date().toISOString(),
           sessionId,
           agentId,
+          audio: recording.audio,
         },
         metadata
       );

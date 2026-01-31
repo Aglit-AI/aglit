@@ -41,8 +41,11 @@ const sdkModule = (() => {
   } catch {
     return nodeRequire(path.join(process.cwd(), 'packages', 'sdk', 'src', 'index'));
   }
-})() as { executeTool: typeof import('@aglit-ai/sdk').executeTool };
-const { executeTool: sdkExecuteTool } = sdkModule;
+})() as {
+  executeTool: typeof import('@aglit-ai/sdk').executeTool;
+  closeLocalSdkIpcConnections?: () => void;
+};
+const { executeTool: sdkExecuteTool, closeLocalSdkIpcConnections } = sdkModule;
 
 // Get platform-specific user data directory
 function getDefaultUserDataPath(): string {
@@ -509,6 +512,7 @@ export class TestHarness {
       this.createdAgents = [];
       this.createdCustomTools = [];
       TestHarness.activeHarnesses.delete(this);
+      closeLocalSdkIpcConnections?.();
       return;
     }
 
@@ -533,6 +537,7 @@ export class TestHarness {
     this.createdCustomTools = [];
 
     TestHarness.activeHarnesses.delete(this);
+    closeLocalSdkIpcConnections?.();
   }
 
   /**

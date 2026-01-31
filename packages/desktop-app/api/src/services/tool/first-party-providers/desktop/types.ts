@@ -31,6 +31,13 @@ export interface RecordingState {
   startTime: number;
   outputPath: string;
   display?: number;
+  audio?: {
+    captureMicrophoneAudio: boolean;
+    captureSpeakerAudio: boolean;
+    audioDeviceId?: number;
+    audioEnabled: boolean;
+    audioFallbackReason?: string;
+  };
 }
 
 /**

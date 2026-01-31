@@ -165,6 +165,15 @@ p1_desktop:
         type: boolean
         description: "Include app icon in view results."
       # Recording params
+      captureMicrophoneAudio:
+        type: boolean
+        description: "Capture microphone audio during recording (default: true)."
+      captureSpeakerAudio:
+        type: boolean
+        description: "Capture speaker/system audio during recording (default: true; requires loopback input)."
+      audioDeviceId:
+        type: number
+        description: "Audio input device id for recording (advanced)."
       display:
         type: number
         description: "Display to record (1 = primary)."

@@ -29,6 +29,7 @@
  */
 
 import { TestHarness } from '@aglit-ai/testing';
+import * as path from 'path';
 
 const TEST_TIMEOUT_MS = 60000;
 const IS_MACOS = process.platform === 'darwin';
@@ -52,9 +53,7 @@ const requireReady = (condition: unknown, message: string): void => {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-const resolveScreenshotPath = (result: {
-  rawResult?: any;
-}): string | undefined => {
+const resolveScreenshotPath = (result: { rawResult?: any }): string | undefined => {
   const metaPath = result.rawResult?._meta?.screenshotPath ?? result.rawResult?.screenshotPath;
   if (typeof metaPath === 'string' && metaPath.length > 0) {
     return metaPath;
@@ -115,9 +114,7 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
       serverAvailable = await harness.ensureServerAvailable();
     } catch (error: any) {
       serverAvailable = false;
-      throw new Error(
-        `Server not available - start with pnpm run dev. ${error?.message || error}`
-      );
+      throw new Error(`Server not available - start with pnpm run dev. ${error?.message || error}`);
     }
 
     if (!serverAvailable) {
@@ -217,9 +214,9 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
       TEST_TIMEOUT_MS
     );
 
-      it(
-        'action: screenshot - should take a screenshot',
-        async () => {
+    it(
+      'action: screenshot - should take a screenshot',
+      async () => {
         requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
         requireReady(testAgentId, 'Test agent unavailable');
 
@@ -327,9 +324,9 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
       TEST_TIMEOUT_MS
     );
 
-      it(
-        'action: accessibility - should get accessibility tree',
-        async () => {
+    it(
+      'action: accessibility - should get accessibility tree',
+      async () => {
         requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
         requireReady(testAgentId, 'Test agent unavailable');
         const appArgs = buildAppArgs();
@@ -430,8 +427,8 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
   // =============================================================================
   // Recording Actions
   // =============================================================================
-    describe('Recording Actions', () => {
-      let recordingId: string | undefined;
+  describe('Recording Actions', () => {
+    let recordingId: string | undefined;
 
     it(
       'action: start_recording - should start screen recording',
@@ -441,7 +438,12 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
 
         const result = await harness.executeTool(
           'p1_desktop',
-          { action: 'start_recording', display: 1 },
+          {
+            action: 'start_recording',
+            display: 1,
+            captureMicrophoneAudio: false,
+            captureSpeakerAudio: false,
+          },
           testAgentId
         );
 
@@ -476,6 +478,75 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
       },
       TEST_TIMEOUT_MS
     );
+
+    it(
+      'action: stop_recording - should save recordings in the session folder',
+      async () => {
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
+
+        const recordingSessionId = `recording-session-${Date.now().toString(36)}`;
+
+        const startResult = await harness.executeTool(
+          'p1_desktop',
+          {
+            action: 'start_recording',
+            display: 1,
+            captureMicrophoneAudio: false,
+            captureSpeakerAudio: false,
+          },
+          testAgentId,
+          { sessionId: recordingSessionId }
+        );
+
+        if (!SUPPORTS_RECORDING) {
+          expect(startResult.success).toBe(false);
+          return;
+        }
+
+        expect(startResult.success).toBe(true);
+
+        const stopResult = await harness.executeTool(
+          'p1_desktop',
+          { action: 'stop_recording' },
+          testAgentId,
+          { sessionId: recordingSessionId }
+        );
+
+        expect(stopResult.success).toBe(true);
+
+        const meta = stopResult.rawResult?._meta ?? {};
+        const outputPath = meta.data?.outputPath as string | undefined;
+        const recordingPath = meta.recordingPath as string | undefined;
+        const audio = meta.audio as
+          | {
+              captureMicrophoneAudio?: boolean;
+              captureSpeakerAudio?: boolean;
+            }
+          | undefined;
+
+        expect(typeof outputPath).toBe('string');
+        expect(typeof recordingPath).toBe('string');
+
+        if (outputPath) {
+          const normalizedOutput = path.normalize(outputPath);
+          const expectedSegment = path.normalize(
+            path.join('agents', testAgentId, 'sessions', recordingSessionId, 'desktop')
+          );
+          expect(normalizedOutput.includes(expectedSegment)).toBe(true);
+        }
+
+        if (recordingPath) {
+          expect(recordingPath.startsWith('/session-assets/')).toBe(true);
+        }
+
+        if (audio) {
+          expect(audio.captureMicrophoneAudio).toBe(false);
+          expect(audio.captureSpeakerAudio).toBe(false);
+        }
+      },
+      TEST_TIMEOUT_MS
+    );
   });
 
   // =============================================================================
@@ -495,17 +566,9 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
         const appArgs = buildAppArgs();
         requireReady(appArgs, 'No test app configured for this platform');
 
-        await harness.executeTool(
-          'p1_desktop',
-          { action: 'open', ...appArgs },
-          testAgentId
-        );
+        await harness.executeTool('p1_desktop', { action: 'open', ...appArgs }, testAgentId);
         await sleep(2000);
-        await harness.executeTool(
-          'p1_desktop',
-          { action: 'focus', ...appArgs },
-          testAgentId
-        );
+        await harness.executeTool('p1_desktop', { action: 'focus', ...appArgs }, testAgentId);
 
         // First get a window ID
         const listResult = await harness.executeTool(
