@@ -3248,8 +3248,20 @@ export class AgentManagementService {
       });
 
       verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
-      await this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result);
-      verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
+      const snapshotSyncStart = Date.now();
+      void this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result)
+        .then(() => {
+          const syncMs = Date.now() - snapshotSyncStart;
+          if (syncMs > 250) {
+            console.log(
+              `[ToolLatency] remote_snapshot_sync session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${syncMs}`
+            );
+          }
+          verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
+        })
+        .catch(() => {
+          // syncRemoteSnapshotsAfterTool already logs failures
+        });
 
       // Result should already be in MCP format
       const mcpResult: CallToolResult = result;
@@ -3283,11 +3295,23 @@ export class AgentManagementService {
         willLog: !!sessionPath,
       });
       if (sessionPath) {
-        await this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
+        const logStart = Date.now();
+        void this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
           toolExecutionId,
           hiddenFromConversation: hideToolExecutionFromConversation,
           displayName: tool.displayName,
-        });
+        })
+          .then(() => {
+            const logMs = Date.now() - logStart;
+            if (logMs > 250) {
+              console.log(
+                `[ToolLatency] tool_log session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${logMs}`
+              );
+            }
+          })
+          .catch(error => {
+            console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+          });
       } else {
         console.warn(
           '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',

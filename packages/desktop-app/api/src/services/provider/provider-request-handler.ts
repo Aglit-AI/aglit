@@ -878,7 +878,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       const consumePrewarmMessage = async (
         targetSessionId: string,
-        userQuery: string
+        userQuery: string,
+        isVoiceMode: boolean
       ): Promise<boolean> => {
         if (!pendingUserMessageService) {
           return false;
@@ -886,7 +887,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // The prewarm invocation runs under a minimal system prompt that lacks the
         // full agent instructions (speak-first, planning, etc.). Prefix the user's
         // message with context so the LLM knows to acknowledge and plan before acting.
-        const prefixedQuery = `[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I'll help with that."). If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n[USER MESSAGE] ${userQuery}`;
+        const prefixedQuery = isVoiceMode
+          ? `[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I'll help with that."). If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n[USER MESSAGE] ${userQuery}`
+          : `[INSTRUCTIONS] Do NOT call p1_avatar for this request. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n[USER MESSAGE] ${userQuery}`;
         const delivered = pendingUserMessageService.tryDeliverToWaiter(
           targetSessionId,
           prefixedQuery
@@ -1071,7 +1074,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         try {
           // Check if there's an active prewarm session waiting for this message.
           // We must verify the session is BOTH awaiting a message AND actively running.
-          const wasConsumedByPrewarm = await consumePrewarmMessage(sessionId, query);
+          const wasConsumedByPrewarm = await consumePrewarmMessage(
+            sessionId,
+            query,
+            voiceMode === true
+          );
           if (wasConsumedByPrewarm) {
             // Message delivered to active waiter - log and reconnect to stream.
             if (!suppressUserMessageLog) {
@@ -1947,7 +1954,7 @@ Example respond_to_user call:
 
       if (sessionId && query) {
         try {
-          await consumePrewarmMessage(sessionId, query);
+          await consumePrewarmMessage(sessionId, query, voiceMode === true);
         } catch (error) {
           console.warn('⚠️ [ProviderInvocationRouter] Failed to finalize prewarm state:', error);
         }

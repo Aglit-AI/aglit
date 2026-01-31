@@ -1674,6 +1674,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Combined TTS state: true if either file-based TTS or WebSocket TTS is playing
   // This is critical for avatar animations, thinking state, and filler phrase timing
   const effectiveTTSPlaying = isTTSPlaying || isWebSocketTTSPlaying;
+  // Only the active playback window should update the shared store.
+  // When an avatar overlay is active, the main window must not override its TTS state.
+  const shouldSyncTTSState = windowed || !avatarOverlayActive;
   const isApprovalListening = effectivePendingApproval?.status === 'pending';
   // ============================================================================
   // SYNC STATE TO voiceSessionStore
@@ -1730,15 +1733,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Sync TTS playback state
   useEffect(() => {
-    if (!sessionIdForStreams) return;
+    if (!sessionIdForStreams || !shouldSyncTTSState) return;
     setTTSPlaying(sessionIdForStreams, effectiveTTSPlaying);
-  }, [sessionIdForStreams, effectiveTTSPlaying, setTTSPlaying]);
+  }, [sessionIdForStreams, effectiveTTSPlaying, setTTSPlaying, shouldSyncTTSState]);
 
   // Sync TTS audio level
   useEffect(() => {
-    if (!sessionIdForStreams) return;
+    if (!sessionIdForStreams || !shouldSyncTTSState) return;
     setTTSAudioLevel(sessionIdForStreams, ttsAudioLevel);
-  }, [sessionIdForStreams, ttsAudioLevel, setTTSAudioLevel]);
+  }, [sessionIdForStreams, ttsAudioLevel, setTTSAudioLevel, shouldSyncTTSState]);
 
   // Sync transcription
   useEffect(() => {

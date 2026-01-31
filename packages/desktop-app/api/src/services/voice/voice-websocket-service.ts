@@ -3144,12 +3144,27 @@ class VoiceWebSocketService {
         }
 
         const rawText = transcription.trim();
+        const wakeWordAgentId = session.config.agentId || 'root-agent';
+        const wakeWordResult =
+          await voiceWakeWordService.processTranscriptionForWakeWordWithCorrections(
+            rawText,
+            session.wakeWords,
+            session.awaitingWakeWord,
+            wakeWordAgentId
+          );
+        const correctedText = wakeWordResult.correctedText ?? rawText;
         const normalizedWakeWord = voiceWakeWordService.normalizeWakeWordTranscription(
-          rawText,
+          correctedText,
           session.wakeWords,
           session.config.agentName
         );
         const text = normalizedWakeWord.text;
+        voiceConsoleLog(
+          `👂 [WakeWord] Check transcription session=${session.config.sessionId || 'unknown'} ` +
+            `raw="${rawText.slice(0, 80)}" corrected="${correctedText.slice(0, 80)}" ` +
+            `action=${wakeWordResult.action} matched=${wakeWordResult.matchedWord || 'none'} ` +
+            `awaiting=${session.awaitingWakeWord}`
+        );
 
         // Update rolling buffer
         this.updateRollingTextBuffer(session, text);
@@ -3157,12 +3172,6 @@ class VoiceWebSocketService {
         // Check for wake word via wake word service (string matching only, no STT)
         // IMPORTANT: Check wake word FIRST before routing to intent classifier
         // to avoid burning LLM quota on background noise/TV audio
-        const wakeWordResult = voiceWakeWordService.processTranscriptionForWakeWord(
-          rawText,
-          session.wakeWords,
-          session.awaitingWakeWord
-        );
-
         const wakeWordDetected =
           wakeWordResult.action === 'wake_word' && wakeWordResult.matchedWord;
 
