@@ -2903,17 +2903,24 @@ export class AgentManagementService {
               data: resolvedAction,
             });
           }
+          const rejectionReason = approvalResult.entry?.message?.trim();
+          const followUpNotice = [
+            '[INSTRUCTIONS] Tool approval was rejected. Your FIRST tool call MUST be p1_avatar with action: "speak" within 1 second to acknowledge the user. Do NOT call any other tools or do any reasoning before that. Keep it to one short sentence, then continue.',
+            ...(rejectionReason ? ['', `[USER MESSAGE] ${rejectionReason}`] : []),
+          ].join('\n');
+          const content = [
+            {
+              type: 'text',
+              text: followUpNotice,
+            },
+          ];
           const rejectionResponse: JSONRPCResponse = {
             jsonrpc: '2.0',
             id: req.body.id || null,
             result: {
-              content: [
-                {
-                  type: 'text',
-                  text: approvalResult.entry?.message || 'Tool execution was rejected by user',
-                },
-              ],
+              content,
               isError: true,
+              ...(rejectionReason ? { _meta: { x_aglit_user_msg: rejectionReason } } : {}),
             },
           };
           res.status(403).json(rejectionResponse);
@@ -3220,6 +3227,10 @@ export class AgentManagementService {
           ? resultMeta.displayName.trim()
           : toolDisplayName;
 
+      const toolDurationMs = Date.now() - toolStartTimeMs;
+      console.log(
+        `[ToolLatency] tool_complete session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${toolDurationMs} toolExecutionId=${toolExecutionId}`
+      );
       emitToolEvent('tool_complete', {
         id: toolExecutionId,
         toolName,
@@ -3232,7 +3243,7 @@ export class AgentManagementService {
           ...baseMetadata,
           displayName: resolvedDisplayName,
           isExecuting: false,
-          durationMs: Date.now() - toolStartTimeMs,
+          durationMs: toolDurationMs,
         },
       });
 
@@ -5315,8 +5326,11 @@ export class AgentManagementService {
 
     // Trigger session resume with the rejection message
     if (sessionPath) {
-      const reasonText = reason?.trim() || 'User rejected the request.';
-      const resumeMessage = `The tool "${toolName}" that was pending approval has been REJECTED by the user.\n\nRejection reason: ${reasonText}\n\nPlease acknowledge this rejection and continue with the task accordingly. You may need to take a different approach or ask the user for guidance.`;
+      const rejectionReason = reason?.trim();
+      const resumeMessage = [
+        '[INSTRUCTIONS] Tool approval was rejected. Your FIRST tool call MUST be p1_avatar with action: "speak" within 1 second to acknowledge the user. Do NOT call any other tools or do any reasoning before that. Keep it to one short sentence, then continue. If no user message is provided, ask how they want to proceed.',
+        ...(rejectionReason ? ['', `[USER MESSAGE] ${rejectionReason}`] : []),
+      ].join('\n');
 
       console.log(`🔄 [AgentManagementService] Triggering session resume after tool rejection:`, {
         agentId,
@@ -5359,6 +5373,7 @@ export class AgentManagementService {
   ): Promise<void> {
     const hideReasonFromConversation = options?.hideReasonFromConversation === true;
     const fallbackToolInfo = options?.fallbackToolInfo;
+    const hasActivePollerBeforeConsume = this.toolApprovalService.hasActivePoller(toolExecutionId);
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'rejected',
       resolvedAt: new Date().toISOString(),
@@ -5411,6 +5426,7 @@ export class AgentManagementService {
           displayName: entry.displayName,
           resolvedToolId,
           hiddenFromConversation: hideReasonFromConversation,
+          queueRejectionReason: !hideReasonFromConversation && !hasActivePollerBeforeConsume,
         },
         sessionPath
       );
@@ -5476,8 +5492,11 @@ export class AgentManagementService {
             toolExecutionId,
           }
         );
-        const reasonText = reason?.trim() || 'User rejected the request.';
-        const resumeMessage = `The tool "${resolvedToolId}" that was pending approval has been REJECTED by the user.\n\nRejection reason: ${reasonText}\n\nPlease acknowledge this rejection and continue with the task accordingly. You may need to take a different approach or ask the user for guidance.`;
+        const rejectionReason = reason?.trim();
+        const resumeMessage = [
+          '[INSTRUCTIONS] Tool approval was rejected. Your FIRST tool call MUST be p1_avatar with action: "speak" within 1 second to acknowledge the user. Do NOT call any other tools or do any reasoning before that. Keep it to one short sentence, then continue. If no user message is provided, ask how they want to proceed.',
+          ...(rejectionReason ? ['', `[USER MESSAGE] ${rejectionReason}`] : []),
+        ].join('\n');
 
         void this.sendSessionResumeRequest({
           agentId,
@@ -5531,6 +5550,7 @@ export class AgentManagementService {
       displayName?: string;
       resolvedToolId?: string | null;
       hiddenFromConversation?: boolean;
+      queueRejectionReason?: boolean;
     },
     sessionPath: string
   ): Promise<void> {
@@ -5593,7 +5613,8 @@ export class AgentManagementService {
           .appendFile(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8')
           .catch(() => {});
 
-        if (!rejection.hiddenFromConversation) {
+        const shouldQueueReason = rejection.queueRejectionReason !== false;
+        if (!rejection.hiddenFromConversation && shouldQueueReason) {
           const hiddenPathToken = `${path.sep}hidden${path.sep}`;
           const isHiddenSession =
             sessionPath.includes(hiddenPathToken) || sessionPath.endsWith(`${path.sep}hidden`);

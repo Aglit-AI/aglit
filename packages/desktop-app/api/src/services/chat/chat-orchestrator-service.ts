@@ -2145,7 +2145,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       });
 
       const drainPromise = drainSseStream(reader, {
-        stopOnEventTypes: ['session_stop', 'session_finalized'],
+        stopOnEventTypes: ['session_stop'],
         onEvent: event => {
           const type = typeof event.type === 'string' ? event.type : null;
           if (!type) {
@@ -2158,6 +2158,10 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
             message: typeof event.message === 'string' ? event.message : null,
             error: typeof event.error === 'string' ? event.error : null,
           };
+          if (!readyResolved && type === 'session_finalized') {
+            readyResolved = true;
+            readyResolve?.(true);
+          }
         },
         onPause: reason => {
           if (!readyResolved && pauseReasons.has(reason)) {

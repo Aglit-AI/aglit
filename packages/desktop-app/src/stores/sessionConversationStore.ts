@@ -33,6 +33,22 @@ const normalizeDialogTimestamp = (value: unknown): number => {
   return 0;
 };
 
+const ensureMessageTimestamp = (value: unknown): Date => {
+  if (value instanceof Date) {
+    return value;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return new Date(value);
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed)) {
+      return new Date(parsed);
+    }
+  }
+  return new Date();
+};
+
 const extractMessageText = (message: SessionMessage): string => {
   if (typeof message.content === 'string') {
     return message.content;
@@ -87,8 +103,8 @@ export const mergeSessionContext = (
   const incomingUpdatedAt = normalizeDialogTimestamp(incoming.lastDialogUpdatedAt);
   const hasIncomingDialog = typeof incoming.lastDialogContent === 'string';
   const hasExistingDialog = typeof existing.lastDialogContent === 'string';
-  const existingDialogContent = hasExistingDialog ? existing.lastDialogContent?.trim() ?? '' : '';
-  const incomingDialogContent = hasIncomingDialog ? incoming.lastDialogContent?.trim() ?? '' : '';
+  const existingDialogContent = hasExistingDialog ? (existing.lastDialogContent?.trim() ?? '') : '';
+  const incomingDialogContent = hasIncomingDialog ? (incoming.lastDialogContent?.trim() ?? '') : '';
   const hasSameDialogContent =
     Boolean(existingDialogContent) &&
     Boolean(incomingDialogContent) &&
@@ -274,14 +290,20 @@ export const useSessionConversationStore = create<SessionConversationState>()(
     appendMessage: (sessionId, message) => {
       set(state => {
         const existing = state.conversations[sessionId];
-        const messageText = extractMessageText(message).trim();
+        const normalizedMessage: SessionMessage = {
+          ...message,
+          timestamp: ensureMessageTimestamp(message.timestamp),
+        };
+        const messageText = extractMessageText(normalizedMessage).trim();
         const shouldUpdateDialog =
-          message.role === 'assistant' && messageText.length > 0 && message.hidden !== true;
+          normalizedMessage.role === 'assistant' &&
+          messageText.length > 0 &&
+          normalizedMessage.hidden !== true;
         const dialogPatch = shouldUpdateDialog
           ? {
               lastDialogContent: messageText,
-              lastDialogKind: resolveDialogKindFromMessage(message),
-              lastDialogUpdatedAt: normalizeDialogTimestamp(message.timestamp),
+              lastDialogKind: resolveDialogKindFromMessage(normalizedMessage),
+              lastDialogUpdatedAt: normalizeDialogTimestamp(normalizedMessage.timestamp),
             }
           : null;
         if (!existing) {
@@ -297,7 +319,7 @@ export const useSessionConversationStore = create<SessionConversationState>()(
                 startTime: new Date(),
                 lastActivity: new Date(),
                 title: '',
-                messages: [message],
+                messages: [normalizedMessage],
                 toolExecutions: [],
                 sessionContext: mergeSessionContext({}, dialogPatch) ?? {},
               },
@@ -305,13 +327,36 @@ export const useSessionConversationStore = create<SessionConversationState>()(
           };
         }
         const mergedSessionContext = mergeSessionContext(existing.sessionContext, dialogPatch);
+        const existingMessages = existing.messages ?? [];
+        const nextTimestamp = normalizeDialogTimestamp(normalizedMessage.timestamp);
+        const lastTimestamp = normalizeDialogTimestamp(
+          existingMessages[existingMessages.length - 1]?.timestamp
+        );
+        let nextMessages: SessionMessage[];
+        if (existingMessages.length === 0 || lastTimestamp <= nextTimestamp) {
+          nextMessages = [...existingMessages, normalizedMessage];
+        } else {
+          let insertAt = 0;
+          for (let idx = existingMessages.length - 1; idx >= 0; idx -= 1) {
+            const existingTimestamp = normalizeDialogTimestamp(existingMessages[idx]?.timestamp);
+            if (existingTimestamp <= nextTimestamp) {
+              insertAt = idx + 1;
+              break;
+            }
+          }
+          nextMessages = [
+            ...existingMessages.slice(0, insertAt),
+            normalizedMessage,
+            ...existingMessages.slice(insertAt),
+          ];
+        }
         // Append to existing conversation
         return {
           conversations: {
             ...state.conversations,
             [sessionId]: {
               ...existing,
-              messages: [...(existing.messages ?? []), message],
+              messages: nextMessages,
               lastActivity: new Date(),
               ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
             },

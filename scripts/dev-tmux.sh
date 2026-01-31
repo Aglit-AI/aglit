@@ -16,8 +16,8 @@ export TERM="${TERM:-xterm-256color}"
 if [[ "${AGLIT_SKIP_GCP_SETUP}" != "1" ]]; then
   node "$PROJECT_ROOT/scripts/ensure-gcloud.js" || true
 fi
-if [[ "${AGLIT_SKIP_GCP_CHECK}" != "1" ]]; then
-  node "$PROJECT_ROOT/scripts/env-manager.js" check dev || true
+if [[ "${AGLIT_SKIP_GCP_CHECK}" != "1" && "${AGLIT_SKIP_GCP_PULL}" != "1" ]]; then
+  node "$PROJECT_ROOT/scripts/env-manager.js" download dev || true
 fi
 
 # Ensure stale dev ports are cleared before boot

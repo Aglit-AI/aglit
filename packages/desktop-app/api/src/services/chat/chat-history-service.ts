@@ -703,6 +703,19 @@ export class ChatHistoryService {
       }
       return latest;
     })();
+    const lastUserMessageTimestamp = (() => {
+      let latest: number | null = null;
+      for (const msg of allMessages) {
+        if (msg.role !== 'user') {
+          continue;
+        }
+        const msgTime = msg.timestamp instanceof Date ? msg.timestamp.getTime() : null;
+        if (msgTime !== null && (latest === null || msgTime > latest)) {
+          latest = msgTime;
+        }
+      }
+      return latest;
+    })();
     let effectiveHiddenUntilUserMessage = extractedInfo.hiddenUntilUserMessage === true;
     let effectiveAwaitingUserMessage = extractedInfo.awaitingUserMessage === true;
     if (effectiveHiddenUntilUserMessage && hasUserMessages) {
@@ -711,8 +724,8 @@ export class ChatHistoryService {
     if (
       effectiveAwaitingUserMessage &&
       lastRespondToUserTimestamp !== null &&
-      lastActivityTimestamp !== null &&
-      lastActivityTimestamp > lastRespondToUserTimestamp
+      lastUserMessageTimestamp !== null &&
+      lastUserMessageTimestamp > lastRespondToUserTimestamp
     ) {
       effectiveAwaitingUserMessage = false;
     }

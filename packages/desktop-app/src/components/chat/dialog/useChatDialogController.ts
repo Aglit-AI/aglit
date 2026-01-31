@@ -761,6 +761,81 @@ const ensureDate = (value: Date | string | number): Date => {
   return new Date();
 };
 
+const normalizeSessionEvent = (event: SessionEvent): SessionEvent => {
+  if (event.kind === 'message') {
+    const resolvedTimestamp = ensureDate(event.message.timestamp ?? event.timestamp);
+    return {
+      ...event,
+      timestamp: resolvedTimestamp,
+      message: {
+        ...event.message,
+        timestamp: resolvedTimestamp,
+      },
+    };
+  }
+  return {
+    ...event,
+    timestamp: ensureDate(event.timestamp),
+  };
+};
+
+const insertSessionEventByTimestamp = (
+  events: SessionEvent[],
+  event: SessionEvent
+): SessionEvent[] => {
+  const normalizedEvent = normalizeSessionEvent(event);
+  if (events.length === 0) {
+    return [normalizedEvent];
+  }
+
+  const nextTime = normalizedEvent.timestamp.getTime();
+  const lastTime = events[events.length - 1]?.timestamp?.getTime();
+  if (Number.isFinite(lastTime) && lastTime <= nextTime) {
+    return [...events, normalizedEvent];
+  }
+
+  let insertAt = 0;
+  for (let idx = events.length - 1; idx >= 0; idx -= 1) {
+    const existingTime = events[idx]?.timestamp?.getTime();
+    if (!Number.isFinite(existingTime) || existingTime <= nextTime) {
+      insertAt = idx + 1;
+      break;
+    }
+  }
+
+  return [...events.slice(0, insertAt), normalizedEvent, ...events.slice(insertAt)];
+};
+
+const insertMessageByTimestamp = (
+  messages: SessionMessage[],
+  message: SessionMessage
+): SessionMessage[] => {
+  const normalizedMessage = {
+    ...message,
+    timestamp: ensureDate(message.timestamp ?? Date.now()),
+  };
+  if (messages.length === 0) {
+    return [normalizedMessage];
+  }
+
+  const nextTime = normalizedMessage.timestamp.getTime();
+  const lastTime = ensureDate(messages[messages.length - 1]?.timestamp ?? 0).getTime();
+  if (lastTime <= nextTime) {
+    return [...messages, normalizedMessage];
+  }
+
+  let insertAt = 0;
+  for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
+    const existingTime = ensureDate(messages[idx]?.timestamp ?? 0).getTime();
+    if (existingTime <= nextTime) {
+      insertAt = idx + 1;
+      break;
+    }
+  }
+
+  return [...messages.slice(0, insertAt), normalizedMessage, ...messages.slice(insertAt)];
+};
+
 const isConversationMessageHidden = (message: SessionMessage | undefined | null): boolean => {
   if (!message) {
     return false;
@@ -2053,6 +2128,9 @@ export function useChatDialogController({
     state => state.markSessionStoppedLocally
   );
   const clearPausedAction = useSessionStreamingStore(state => state.clearPausedAction);
+  const clearLocalStoppedSession = useSessionStreamingStore(
+    state => state.clearLocalStoppedSession
+  );
   // Use same derivation as targetSessionId in SSE subscription to avoid race condition
   // where events are stored under one key but read under another
   const effectiveSessionId =
@@ -2888,8 +2966,11 @@ export function useChatDialogController({
 
     // Add pending messages to session events
     if (toAppend.length > 0) {
-      const currentEvents = sessionEventsRef.current[targetSessionId] ?? [];
-      sessionEventsRef.current[targetSessionId] = [...currentEvents, ...toAppend];
+      let currentEvents = sessionEventsRef.current[targetSessionId] ?? [];
+      toAppend.forEach(event => {
+        currentEvents = insertSessionEventByTimestamp(currentEvents, event);
+      });
+      sessionEventsRef.current[targetSessionId] = currentEvents;
     }
 
     if (remaining.length > 0) {
@@ -4420,12 +4501,16 @@ export function useChatDialogController({
         const followUpSuggestions = (event as any)?.followUpSuggestions as string[] | undefined;
         const bugReports = sanitizeBugReportPayload((event as any)?.bugs);
         const hiddenFromConversation = (event as any)?.hiddenFromConversation === true;
+        const hasFinalMessage =
+          typeof finalMessage === 'string' &&
+          finalMessage.trim().length > 0 &&
+          !hiddenFromConversation;
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
             '✅ [ChatDialogController] session_finalized:',
             {
               sessionId: trackedSessionId,
-              hasFinalMessage: typeof finalMessage === 'string' && finalMessage.trim().length > 0,
+              hasFinalMessage,
               followUpCount: Array.isArray(followUpSuggestions) ? followUpSuggestions.length : 0,
               hiddenFromConversation,
             },
@@ -4433,87 +4518,78 @@ export function useChatDialogController({
         }
 
         // Add the final message as an assistant message and store follow-up suggestions
-        if (
-          !hiddenFromConversation &&
-          finalMessage &&
-          typeof finalMessage === 'string' &&
-          finalMessage.trim().length > 0
-        ) {
+        if (hasFinalMessage) {
           const trimmedFinal = finalMessage.trim();
+          const finalTimestamp = ensureDate((event as any)?.timestamp ?? Date.now());
           const finalAssistantMessage: SessionMessage = {
             role: 'assistant',
             content: trimmedFinal,
-            timestamp: new Date(),
+            timestamp: finalTimestamp,
             id: crypto.randomUUID(),
             messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
           };
 
-          setCurrentSession(prev => {
-            if (!prev) return prev;
-
-            // Check for duplicate - skip if same content already exists as recent assistant message
-            const recentMessages = prev.messages.slice(-5);
-            const isDuplicate = recentMessages.some(
-              msg =>
-                msg.role === 'assistant' &&
-                typeof msg.content === 'string' &&
-                msg.content.trim() === trimmedFinal
+          const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
+          const finalSignature = buildMessageSignature(finalAssistantMessage);
+          const alreadyInEvents = existingEvents.some(
+            eventEntry =>
+              eventEntry.kind === 'message' &&
+              buildMessageSignature(eventEntry.message) === finalSignature
+          );
+          const alreadyInSession = currentSession?.messages?.some(
+            message =>
+              message.role === 'assistant' &&
+              typeof message.content === 'string' &&
+              message.content.trim() === trimmedFinal
+          );
+          if (!alreadyInEvents && !alreadyInSession) {
+            const messageEvent: SessionEvent = {
+              kind: 'message' as const,
+              timestamp: finalTimestamp,
+              message: finalAssistantMessage,
+            };
+            sessionEventsRef.current[trackedSessionId] = insertSessionEventByTimestamp(
+              existingEvents,
+              messageEvent
             );
-            if (isDuplicate) {
-              // Still update follow-up suggestions even if message is duplicate
-              if (Array.isArray(followUpSuggestions) && followUpSuggestions.length > 0) {
+            if (sessionContextRef.current[trackedSessionId]) {
+              rebuildConversationFromEvents(trackedSessionId);
+            } else {
+              setCurrentSession(prev => {
+                if (!prev) return prev;
                 return {
                   ...prev,
+                  messages: insertMessageByTimestamp(prev.messages ?? [], finalAssistantMessage),
                   lastActivity: new Date(),
-                  followUpSuggestions: followUpSuggestions.filter(
-                    (s): s is string => typeof s === 'string' && s.trim().length > 0
-                  ),
-                  ...(bugReports !== undefined ? { bugs: bugReports } : {}),
                 };
-              }
-              return prev;
+              });
             }
-
-            const nextSession: SessionConversation = {
-              ...prev,
-              messages: [...prev.messages, finalAssistantMessage],
-              lastActivity: new Date(),
-              followUpSuggestions:
-                Array.isArray(followUpSuggestions) && followUpSuggestions.length > 0
-                  ? followUpSuggestions.filter(
-                      (s): s is string => typeof s === 'string' && s.trim().length > 0
-                    )
-                  : undefined,
-            };
-            if (bugReports !== undefined) {
-              nextSession.bugs = bugReports;
-            }
-            return nextSession;
-          });
-        } else if (Array.isArray(followUpSuggestions) && followUpSuggestions.length > 0) {
-          // Store follow-up suggestions even if there's no final message
+          }
+        }
+        const normalizedSuggestions = Array.isArray(followUpSuggestions)
+          ? followUpSuggestions.filter(
+              (s): s is string => typeof s === 'string' && s.trim().length > 0
+            )
+          : [];
+        const shouldUpdateSessionMeta =
+          hasFinalMessage || normalizedSuggestions.length > 0 || bugReports !== undefined;
+        if (shouldUpdateSessionMeta) {
           setCurrentSession(prev => {
             if (!prev) return prev;
             const nextSession: SessionConversation = {
               ...prev,
               lastActivity: new Date(),
-              followUpSuggestions: followUpSuggestions.filter(
-                (s): s is string => typeof s === 'string' && s.trim().length > 0
-              ),
             };
+            if (hasFinalMessage) {
+              nextSession.followUpSuggestions =
+                normalizedSuggestions.length > 0 ? normalizedSuggestions : undefined;
+            } else if (normalizedSuggestions.length > 0) {
+              nextSession.followUpSuggestions = normalizedSuggestions;
+            }
             if (bugReports !== undefined) {
               nextSession.bugs = bugReports;
             }
             return nextSession;
-          });
-        } else if (bugReports !== undefined) {
-          setCurrentSession(prev => {
-            if (!prev) return prev;
-            return {
-              ...prev,
-              lastActivity: new Date(),
-              bugs: bugReports,
-            };
           });
         }
         // Set loading to false since the current turn is complete, but do NOT mark
@@ -5574,10 +5650,11 @@ export function useChatDialogController({
 
         // Add message to current conversation via sessionEventsRef to avoid duplicates.
         // Using the ref as source of truth prevents race conditions with React state batching.
+        const resolvedTimestamp = ensureDate(message.timestamp ?? Date.now());
         const newMessage: SessionMessage = {
           role: normalizedRole,
           content: normalizedContent,
-          timestamp: message.timestamp ? new Date(message.timestamp) : new Date(),
+          timestamp: resolvedTimestamp,
           // Preserve reasoning flag for thought bubble display
           ...(message.isReasoning && {
             messageType: 'thought' as const,
@@ -5604,14 +5681,15 @@ export function useChatDialogController({
 
         if (!alreadyInEvents) {
           // Add to events ref and rebuild
-          sessionEventsRef.current[trackedSessionId] = [
-            ...existingEvents,
-            {
-              kind: 'message' as const,
-              timestamp: newMessage.timestamp,
-              message: newMessage,
-            },
-          ];
+          const messageEvent: SessionEvent = {
+            kind: 'message' as const,
+            timestamp: resolvedTimestamp,
+            message: newMessage,
+          };
+          sessionEventsRef.current[trackedSessionId] = insertSessionEventByTimestamp(
+            existingEvents,
+            messageEvent
+          );
           rebuildConversationFromEvents(trackedSessionId);
         }
       }
@@ -5784,6 +5862,10 @@ export function useChatDialogController({
 
       queueSubmittingRef.current[activeSessionId] = true;
       hiddenUntilUserMessageRef.current[activeSessionId] = false;
+      updateLocalSessionContext(activeSessionId, {
+        awaitingUserMessage: false,
+        hiddenUntilUserMessage: false,
+      });
       const queuedMessage: SessionMessage = {
         role: 'user',
         content: trimmed,
@@ -5854,7 +5936,15 @@ export function useChatDialogController({
         setQueueSubmitting(false);
       }
     },
-    [currentSession?.id, info, sessionId, setMessage, showError, updateAwaitingUserMessageState]
+    [
+      currentSession?.id,
+      info,
+      sessionId,
+      setMessage,
+      showError,
+      updateAwaitingUserMessageState,
+      updateLocalSessionContext,
+    ]
   );
 
   const appendQueuedMessageLocally = useCallback((text: string, targetSessionId: string | null) => {
@@ -6201,6 +6291,7 @@ export function useChatDialogController({
 
       // Mark session active immediately so "thinking" banner shows in text mode
       // (voice mode does this in ChatDialog's onFinalTranscription callback)
+      clearLocalStoppedSession(resolvedSessionId);
       markSessionActive(resolvedSessionId, {
         agentId,
         agentName: resolvedAgent?.name ?? agentId,

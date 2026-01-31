@@ -48,6 +48,8 @@ const GCLOUD_BIN = findGcloudBin();
 const GCLOUD_ENV = { ...process.env, CLOUDSDK_PYTHON: '/opt/homebrew/opt/python@3.10/libexec/bin/python3' };
 const SECRET_NAME_DEV = 'aglit-env-development';
 const SECRET_NAME_PROD = 'aglit-env-production';
+const SECRET_NAME_SHARED = process.env.GCP_SHARED_SECRET_NAME || 'aglit-env-shared';
+const SKIP_SHARED_SYNC = process.env.AGLIT_ENV_SKIP_SHARED === '1';
 
 // Stripe webhook forwarding config
 const STRIPE_WEBHOOK_ENDPOINT = 'http://localhost:8787/api/webhooks/stripe';
@@ -83,6 +85,153 @@ function parseEnvFile(filePath) {
   }
 
   return env;
+}
+
+function ensureSecretExists(secretName) {
+  try {
+    execSync(`${GCLOUD_BIN} secrets describe ${secretName} --project=${GCP_PROJECT_ID}`, {
+      stdio: 'pipe',
+      env: GCLOUD_ENV,
+    });
+  } catch {
+    console.log(`   Creating new secret...`);
+    execSync(
+      `${GCLOUD_BIN} secrets create ${secretName} --project=${GCP_PROJECT_ID} --replication-policy=automatic`,
+      { stdio: 'inherit', env: GCLOUD_ENV }
+    );
+  }
+}
+
+function shouldSyncShared() {
+  return !SKIP_SHARED_SYNC;
+}
+
+function uploadEnvFileToGcp({ envFile, secretName, label, allowEmpty = false }) {
+  const secrets = parseEnvFile(envFile);
+  if (Object.keys(secrets).length === 0) {
+    const message = `No secrets found in ${envFile}`;
+    if (allowEmpty) {
+      console.warn(`⚠️  ${message} - skipping ${label} upload`);
+      return;
+    }
+    console.error(`❌ ${message}`);
+    process.exit(1);
+  }
+
+  console.log(`☁️  Uploading ${label} secrets to Google Cloud Secret Manager...`);
+  console.log(`   Project: ${GCP_PROJECT_ID}`);
+  console.log(`   Secret: ${secretName}`);
+
+  const secretData = JSON.stringify(secrets, null, 2);
+  ensureSecretExists(secretName);
+
+  const tempFile = path.join(os.tmpdir(), `secret-${label}-${Date.now()}.json`);
+  fs.writeFileSync(tempFile, secretData);
+  try {
+    execSync(
+      `${GCLOUD_BIN} secrets versions add ${secretName} --project=${GCP_PROJECT_ID} --data-file=${tempFile}`,
+      { stdio: 'inherit', env: GCLOUD_ENV }
+    );
+  } finally {
+    fs.unlinkSync(tempFile);
+  }
+
+  console.log(`✅ Uploaded ${Object.keys(secrets).length} secrets to ${secretName}`);
+}
+
+function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = false }) {
+  console.log(`☁️  Downloading ${label} secrets from Google Cloud Secret Manager...`);
+  console.log(`   Project: ${GCP_PROJECT_ID}`);
+  console.log(`   Secret: ${secretName}`);
+
+  try {
+    const secretData = execSync(
+      `${GCLOUD_BIN} secrets versions access latest --secret=${secretName} --project=${GCP_PROJECT_ID}`,
+      { encoding: 'utf8', env: GCLOUD_ENV }
+    );
+
+    const secrets = JSON.parse(secretData);
+    const header = `# ==============================================================================
+# ${label} Environment Variables
+# ------------------------------------------------------------------------------
+# Downloaded from Google Cloud Secret Manager: ${secretName}
+# Last updated: ${new Date().toISOString()}
+# ==============================================================================`;
+
+    writeEnvFile(envFile, secrets, header);
+    console.log(`✅ Downloaded ${Object.keys(secrets).length} secrets to ${path.basename(envFile)}`);
+  } catch (error) {
+    if (allowMissing) {
+      console.warn(`⚠️  Failed to download ${label} secrets: ${error.message}`);
+      return;
+    }
+    console.error(`❌ Failed to download secrets: ${error.message}`);
+    process.exit(1);
+  }
+}
+
+function checkEnvFileSync({ envFile, secretName, label, allowMissing = false, downloadHint }) {
+  try {
+    execSync(`${GCLOUD_BIN} secrets describe ${secretName} --project=${GCP_PROJECT_ID}`, {
+      stdio: 'ignore',
+      env: GCLOUD_ENV,
+    });
+
+    const secretData = execSync(
+      `${GCLOUD_BIN} secrets versions access latest --secret=${secretName} --project=${GCP_PROJECT_ID}`,
+      { encoding: 'utf8', env: GCLOUD_ENV }
+    );
+
+    const remoteEnv = JSON.parse(secretData);
+    const localEnv = parseEnvFile(envFile);
+
+    const allKeys = new Set([...Object.keys(remoteEnv), ...Object.keys(localEnv)]);
+    const missingLocal = [];
+    const missingRemote = [];
+    const mismatched = [];
+
+    for (const key of allKeys) {
+      const hasLocal = Object.prototype.hasOwnProperty.call(localEnv, key);
+      const hasRemote = Object.prototype.hasOwnProperty.call(remoteEnv, key);
+
+      if (hasRemote && !hasLocal) {
+        missingLocal.push(key);
+        continue;
+      }
+      if (hasLocal && !hasRemote) {
+        missingRemote.push(key);
+        continue;
+      }
+      if (hasLocal && hasRemote && localEnv[key] !== remoteEnv[key]) {
+        mismatched.push(key);
+      }
+    }
+
+    if (!missingLocal.length && !missingRemote.length && !mismatched.length) {
+      console.log(`✅ ${label} env matches Google Cloud secrets`);
+      return;
+    }
+
+    console.warn(`⚠️  ${label} env differs from Google Cloud secrets:`);
+    if (missingLocal.length) {
+      console.warn(`   - Missing locally: ${missingLocal.join(', ')}`);
+    }
+    if (missingRemote.length) {
+      console.warn(`   - Missing in GCP: ${missingRemote.join(', ')}`);
+    }
+    if (mismatched.length) {
+      console.warn(`   - Mismatched values: ${mismatched.join(', ')}`);
+    }
+
+    const hint = downloadHint || label;
+    console.warn(`   Run "node scripts/env-manager.js download ${hint}" or upload to resync.`);
+  } catch (error) {
+    if (allowMissing) {
+      console.warn(`⚠️  Unable to check ${label} secrets (${error.message || error}).`);
+      return;
+    }
+    console.warn(`⚠️  Unable to check secrets (${error.message || error}).`);
+  }
 }
 
 /**
@@ -128,49 +277,16 @@ function uploadToGcp(environment) {
   const secretName = environment === 'prod' ? SECRET_NAME_PROD : SECRET_NAME_DEV;
   const envFile = environment === 'prod' ? ENV_PROD : ENV_DEV;
 
-  console.log(`☁️  Uploading ${environment} secrets to Google Cloud Secret Manager...`);
-  console.log(`   Project: ${GCP_PROJECT_ID}`);
-  console.log(`   Secret: ${secretName}`);
-
-  // Load the secrets (environment-specific file only, not shared)
-  const secrets = parseEnvFile(envFile);
-
-  if (Object.keys(secrets).length === 0) {
-    console.error(`❌ No secrets found in ${envFile}`);
-    process.exit(1);
-  }
-
-  // Convert to JSON for storage
-  const secretData = JSON.stringify(secrets, null, 2);
-
-  // Check if secret exists
-  try {
-    execSync(`${GCLOUD_BIN} secrets describe ${secretName} --project=${GCP_PROJECT_ID}`, {
-      stdio: 'pipe',
-      env: GCLOUD_ENV,
+  if (shouldSyncShared()) {
+    uploadEnvFileToGcp({
+      envFile: ENV_SHARED,
+      secretName: SECRET_NAME_SHARED,
+      label: 'shared',
+      allowEmpty: true,
     });
-    console.log(`   Secret exists, adding new version...`);
-  } catch {
-    console.log(`   Creating new secret...`);
-    execSync(
-      `${GCLOUD_BIN} secrets create ${secretName} --project=${GCP_PROJECT_ID} --replication-policy=automatic`,
-      { stdio: 'inherit', env: GCLOUD_ENV }
-    );
   }
 
-  // Add new version using a temp file to avoid shell escaping issues
-  const tempFile = path.join(os.tmpdir(), `secret-${Date.now()}.json`);
-  fs.writeFileSync(tempFile, secretData);
-  try {
-    execSync(
-      `${GCLOUD_BIN} secrets versions add ${secretName} --project=${GCP_PROJECT_ID} --data-file=${tempFile}`,
-      { stdio: 'inherit', env: GCLOUD_ENV }
-    );
-  } finally {
-    fs.unlinkSync(tempFile);
-  }
-
-  console.log(`✅ Uploaded ${Object.keys(secrets).length} secrets to ${secretName}`);
+  uploadEnvFileToGcp({ envFile, secretName, label: environment });
 }
 
 /**
@@ -180,32 +296,16 @@ function downloadFromGcp(environment) {
   const secretName = environment === 'prod' ? SECRET_NAME_PROD : SECRET_NAME_DEV;
   const envFile = environment === 'prod' ? ENV_PROD : ENV_DEV;
 
-  console.log(`☁️  Downloading ${environment} secrets from Google Cloud Secret Manager...`);
-  console.log(`   Project: ${GCP_PROJECT_ID}`);
-  console.log(`   Secret: ${secretName}`);
-
-  try {
-    const secretData = execSync(
-      `${GCLOUD_BIN} secrets versions access latest --secret=${secretName} --project=${GCP_PROJECT_ID}`,
-      { encoding: 'utf8', env: GCLOUD_ENV }
-    );
-
-    const secrets = JSON.parse(secretData);
-
-    // Write to env file
-    const header = `# ==============================================================================
-# ${environment === 'prod' ? 'Production' : 'Development'} Environment Variables
-# ------------------------------------------------------------------------------
-# Downloaded from Google Cloud Secret Manager: ${secretName}
-# Last updated: ${new Date().toISOString()}
-# ==============================================================================`;
-
-    writeEnvFile(envFile, secrets, header);
-    console.log(`✅ Downloaded ${Object.keys(secrets).length} secrets to ${path.basename(envFile)}`);
-  } catch (error) {
-    console.error(`❌ Failed to download secrets: ${error.message}`);
-    process.exit(1);
+  if (shouldSyncShared()) {
+    downloadEnvFileFromGcp({
+      envFile: ENV_SHARED,
+      secretName: SECRET_NAME_SHARED,
+      label: 'shared',
+      allowMissing: true,
+    });
   }
+
+  downloadEnvFileFromGcp({ envFile, secretName, label: environment });
 }
 
 /**
@@ -238,60 +338,17 @@ function checkEnvSync(environment) {
       return;
     }
 
-    execSync(`${GCLOUD_BIN} secrets describe ${secretName} --project=${GCP_PROJECT_ID}`, {
-      stdio: 'ignore',
-      env: GCLOUD_ENV,
-    });
-
-    const secretData = execSync(
-      `${GCLOUD_BIN} secrets versions access latest --secret=${secretName} --project=${GCP_PROJECT_ID}`,
-      { encoding: 'utf8', env: GCLOUD_ENV }
-    );
-
-    const remoteEnv = JSON.parse(secretData);
-    const localEnv = parseEnvFile(envFile);
-
-    const allKeys = new Set([...Object.keys(remoteEnv), ...Object.keys(localEnv)]);
-    const missingLocal = [];
-    const missingRemote = [];
-    const mismatched = [];
-
-    for (const key of allKeys) {
-      const hasLocal = Object.prototype.hasOwnProperty.call(localEnv, key);
-      const hasRemote = Object.prototype.hasOwnProperty.call(remoteEnv, key);
-
-      if (hasRemote && !hasLocal) {
-        missingLocal.push(key);
-        continue;
-      }
-      if (hasLocal && !hasRemote) {
-        missingRemote.push(key);
-        continue;
-      }
-      if (hasLocal && hasRemote && localEnv[key] !== remoteEnv[key]) {
-        mismatched.push(key);
-      }
+    if (shouldSyncShared()) {
+      checkEnvFileSync({
+        envFile: ENV_SHARED,
+        secretName: SECRET_NAME_SHARED,
+        label: 'shared',
+        allowMissing: true,
+        downloadHint: environment,
+      });
     }
 
-    if (!missingLocal.length && !missingRemote.length && !mismatched.length) {
-      console.log(`✅ ${environment} env matches Google Cloud secrets`);
-      return;
-    }
-
-    console.warn(`⚠️  ${environment} env differs from Google Cloud secrets:`);
-    if (missingLocal.length) {
-      console.warn(`   - Missing locally: ${missingLocal.join(', ')}`);
-    }
-    if (missingRemote.length) {
-      console.warn(`   - Missing in GCP: ${missingRemote.join(', ')}`);
-    }
-    if (mismatched.length) {
-      console.warn(`   - Mismatched values: ${mismatched.join(', ')}`);
-    }
-
-    console.warn(
-      `   Run "node scripts/env-manager.js download ${environment}" or upload to resync.`
-    );
+    checkEnvFileSync({ envFile, secretName, label: environment });
   } catch (error) {
     console.warn(`⚠️  Unable to check secrets (${error.message || error}).`);
   }
@@ -398,6 +455,10 @@ Prerequisites:
   - Authenticate: gcloud auth login
   - Set project: gcloud config set project ${GCP_PROJECT_ID}
   - Stripe CLI: brew install stripe/stripe-cli/stripe
+
+Notes:
+  - Set AGLIT_ENV_SKIP_SHARED=1 to skip syncing .env.shared.
+  - Override shared secret name with GCP_SHARED_SECRET_NAME.
 `);
 }
 

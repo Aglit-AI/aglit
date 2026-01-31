@@ -1675,6 +1675,7 @@ Set finalMessage to the greeting provided in the prompt (this will be spoken aut
 Use \${knowledge:firstName || '${userName}'} for the user's name in the greeting.
 Include any provided followUpSuggestions in the respond_to_user call.
 Do not do any other work before that respond_to_user call. Do not call other tools before it.
+For any follow-up user message after the initial respond_to_user, your FIRST tool call MUST be p1_avatar with action: "speak" to briefly acknowledge the request. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
 After the respond_to_user tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the new user message and continue normally using the available tools.
 If the tool output includes openApps or recommendedCustomTools, treat them as the latest context and use them to tailor your response and suggestions (prefer them over any earlier context).
 Example respond_to_user call:
@@ -2337,9 +2338,18 @@ Example respond_to_user call:
             }
 
             let assistantOutputBuffer = '';
+            let followUpLatencyMark: { deliveredAt: number; messageChars?: number } | null = null;
+            let followUpFirstTextLogged = false;
             const appendAssistantOutput = (chunk: string) => {
               if (!chunk) {
                 return;
+              }
+              if (followUpLatencyMark && !followUpFirstTextLogged) {
+                followUpFirstTextLogged = true;
+                const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
+                console.log(
+                  `🎤 [VoiceLatency] Provider first text_delta after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
+                );
               }
               assistantOutputBuffer += chunk;
               verboseLog('📤 [ProviderInvocationRouter] Assistant chunk:', chunk.slice(0, 200));
@@ -2682,12 +2692,14 @@ Example respond_to_user call:
               const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
               const strippedChunk = stripAnsi(rawChunk);
 
-              const followUpDelivered =
-                pendingUserMessageService.takeLastDeliveredAt(actualSessionId);
-              if (followUpDelivered) {
-                const deltaMs = Date.now() - followUpDelivered.deliveredAt;
+              if (!followUpLatencyMark) {
+                followUpLatencyMark =
+                  pendingUserMessageService.takeLastDeliveredAt(actualSessionId);
+              }
+              if (followUpLatencyMark) {
+                const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
                 console.log(
-                  `🎤 [VoiceLatency] Provider first output after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpDelivered.messageChars ?? 'n/a'}`
+                  `🎤 [VoiceLatency] Provider first output after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
                 );
               }
 

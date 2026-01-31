@@ -80,6 +80,8 @@ interface SessionStreamingState {
 
   // Approval state
   clearPausedAction: (sessionId: string) => void;
+  // Local stop override
+  clearLocalStoppedSession: (sessionId: string) => void;
 
   // Utility methods
   applySseSnapshot: (
@@ -226,6 +228,13 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           },
         };
       });
+    },
+
+    clearLocalStoppedSession: (sessionId: string) => {
+      if (!sessionId) {
+        return;
+      }
+      sseSubscriptionManager.clearLocalStoppedSession(sessionId);
     },
 
     applySseSnapshot: (nextActiveSessions, recentlyEnded = []) => {

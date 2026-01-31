@@ -450,6 +450,9 @@ const resolvePrewarmContext = async (
 
 type PrewarmInvocationResult = 'ready' | 'claimed' | 'failed';
 
+const PREWARM_AWAITING_MESSAGE_TIMEOUT_MS = 1500;
+const PREWARM_AWAITING_MESSAGE_POLL_MS = 50;
+
 const startPrewarmInvocation = async (
   agent: AgentConfig,
   sessionId: string
@@ -484,30 +487,40 @@ const startPrewarmInvocation = async (
         { ensureParent: false }
       );
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
-      const rawConfig = await fs.readFile(sessionConfigPath, 'utf-8');
-      const parsed = JSON.parse(rawConfig) as {
-        awaitingUserMessage?: boolean;
-        hiddenUntilUserMessage?: boolean;
-      };
-      if (parsed.hiddenUntilUserMessage === false) {
-        console.warn(
-          `⚠️ [Prewarm] Session ${sessionId} was claimed before prewarm finalized for ${agent.id}`
-        );
-        return 'claimed';
+      const deadline = Date.now() + PREWARM_AWAITING_MESSAGE_TIMEOUT_MS;
+      let lastParsed: { awaitingUserMessage?: boolean; hiddenUntilUserMessage?: boolean } | null =
+        null;
+      while (Date.now() < deadline) {
+        const rawConfig = await fs.readFile(sessionConfigPath, 'utf-8');
+        const parsed = JSON.parse(rawConfig) as {
+          awaitingUserMessage?: boolean;
+          hiddenUntilUserMessage?: boolean;
+        };
+        lastParsed = parsed;
+        if (parsed.hiddenUntilUserMessage === false) {
+          console.warn(
+            `⚠️ [Prewarm] Session ${sessionId} was claimed before prewarm finalized for ${agent.id}`
+          );
+          return 'claimed';
+        }
+        if (parsed.awaitingUserMessage === true) {
+          return 'ready';
+        }
+        await new Promise(resolve => setTimeout(resolve, PREWARM_AWAITING_MESSAGE_POLL_MS));
       }
-      if (parsed.awaitingUserMessage !== true) {
-        // Don't retry - just log. Retrying can cause runaway loops on rate limits.
-        console.warn(
-          `⚠️ [Prewarm] Session ${sessionId} did not respond for ${agent.id} (not retrying)`
-        );
-        return 'failed';
-      }
+      console.warn(
+        `⚠️ [Prewarm] Session ${sessionId} did not respond for ${agent.id} (not retrying)`,
+        {
+          awaitingUserMessage: lastParsed?.awaitingUserMessage ?? null,
+          hiddenUntilUserMessage: lastParsed?.hiddenUntilUserMessage ?? null,
+          waitedMs: PREWARM_AWAITING_MESSAGE_TIMEOUT_MS,
+        }
+      );
+      return 'failed';
     } catch (error) {
       console.warn(`⚠️ [Prewarm] Failed to verify prewarm response for ${agent.id}:`, error);
       return 'failed';
     }
-
-    return 'ready';
   } catch (error) {
     console.warn(
       `⚠️ [Prewarm] Failed to invoke prewarm session for ${agent.id}:`,
