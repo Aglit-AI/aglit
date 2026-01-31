@@ -889,7 +889,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const prefixedQuery = `[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I'll help with that."). If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n[USER MESSAGE] ${userQuery}`;
         const delivered = pendingUserMessageService.tryDeliverToWaiter(
           targetSessionId,
-          prefixedQuery
+          prefixedQuery,
+          { displayMessage: userQuery }
         );
         if (delivered) {
           const sessionPath = storageManager.getFullFilePath(
@@ -933,7 +934,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
 
         if (activeInvocation && awaitingOnDisk) {
-          pendingUserMessageService.queue(targetSessionId, prefixedQuery);
+          pendingUserMessageService.queue(targetSessionId, prefixedQuery, {
+            displayMessage: userQuery,
+          });
           await updateSessionPrewarmState(sessionPath, {
             hiddenUntilUserMessage: false,
             awaitingUserMessage: false,

@@ -27,6 +27,7 @@ interface PrewarmPhrases {
 }
 
 const DEFAULT_PREWARM_POOL_SIZE = 1;
+const DEBUG_PREWARM = process.env.AGLIT_DEBUG_PREWARM === '1';
 const PREWARM_BACKOFF_MS = Math.max(
   30_000,
   Number.parseInt(process.env.AGLIT_PREWARM_BACKOFF_MS ?? '300000', 10) || 300_000
@@ -59,6 +60,11 @@ if (!prewarmGlobal[PREWARM_HMR_KEY]) {
 const prewarmHmrState = prewarmGlobal[PREWARM_HMR_KEY];
 const PREWARM_INFLIGHT = prewarmHmrState.inflight;
 const PREWARM_BACKOFF = prewarmHmrState.backoff;
+const logPrewarmDebug = (...args: unknown[]): void => {
+  if (DEBUG_PREWARM) {
+    console.log('[Prewarm][Debug]', ...args);
+  }
+};
 
 const getPrewarmBackoff = (agentId: string): { until: number; reason: string } | null => {
   const entry = PREWARM_BACKOFF.get(agentId);
@@ -69,6 +75,7 @@ const getPrewarmBackoff = (agentId: string): { until: number; reason: string } |
     return entry;
   }
   PREWARM_BACKOFF.delete(agentId);
+  logPrewarmDebug(`Backoff expired for ${agentId}`);
   return null;
 };
 
@@ -573,6 +580,9 @@ export async function createPrewarmSession(options: {
 
     const awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
     if (awaitingCount >= minCount) {
+      logPrewarmDebug(
+        `Pool satisfied for ${agentId} (${awaitingCount}/${minCount}); skipping createPrewarmSession`
+      );
       console.log(`[Prewarm] Skipping ${agentId} - pool satisfied (${awaitingCount}/${minCount})`);
       return null;
     }
@@ -622,6 +632,7 @@ export async function ensurePrewarmPoolForAgent(options: {
 
   // Prevent concurrent calls for the same agent
   if (ENSURE_POOL_INFLIGHT.has(agentId)) {
+    logPrewarmDebug(`ensurePrewarmPoolForAgent skipped for ${agentId}: already in flight`);
     console.log(`[Prewarm] Skipping ensurePrewarmPoolForAgent for ${agentId} - already in flight`);
     return;
   }
@@ -630,12 +641,16 @@ export async function ensurePrewarmPoolForAgent(options: {
   try {
     const backoff = getPrewarmBackoff(agentId);
     if (backoff) {
+      logPrewarmDebug(
+        `ensurePrewarmPoolForAgent skipped for ${agentId}: backoff active (${backoff.reason})`
+      );
       console.warn(
         `⚠️ [Prewarm] Skipping ensurePrewarmPoolForAgent for ${agentId} - backoff active (${backoff.reason}, ${Math.max(0, backoff.until - Date.now())}ms remaining)`
       );
       return;
     }
     if (isProviderBusy('gemini')) {
+      logPrewarmDebug(`ensurePrewarmPoolForAgent skipped for ${agentId}: gemini busy`);
       console.warn(`⚠️ [Prewarm] Skipping prewarm for ${agentId} - gemini invocation active`);
       return;
     }
@@ -646,6 +661,7 @@ export async function ensurePrewarmPoolForAgent(options: {
 
     const minCount = Math.min(1, Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE));
     let awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
+    logPrewarmDebug(`ensurePrewarmPoolForAgent ${agentId} pool=${awaitingCount}/${minCount}`);
     let attempts = 0;
 
     while (awaitingCount < minCount && attempts < minCount) {

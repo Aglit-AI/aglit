@@ -174,6 +174,18 @@ export async function initializeAgentSession(
       }> => {
         let resolvedId: string | null = null;
         let resolvedConfig: typeof prewarmedConfig | null = null;
+        const debugPrewarm = process.env.AGLIT_DEBUG_PREWARM === '1';
+        const debugStats = {
+          scanned: 0,
+          missingConfig: 0,
+          notHidden: 0,
+          claimed: 0,
+          notAwaiting: 0,
+          noWaiter: 0,
+          providerMismatch: 0,
+          modelMismatch: 0,
+          eligible: 0,
+        };
 
         const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
           ensureParent: false,
@@ -242,32 +254,47 @@ export async function initializeAgentSession(
 
         for (const result of configResults) {
           if (!result) {
+            debugStats.missingConfig += 1;
             continue;
           }
 
           const { sessionId, config } = result;
+          debugStats.scanned += 1;
 
           // Session must be hidden until user message and not already claimed
           if (!config?.hiddenUntilUserMessage || config?.prewarmClaimedAt) {
+            if (!config?.hiddenUntilUserMessage) {
+              debugStats.notHidden += 1;
+            } else {
+              debugStats.claimed += 1;
+            }
             continue;
           }
 
           // Session must be FULLY prewarmed: finalized and waiting for user message
           // awaitingUserMessage is set when finalize completes with waitForFollowUp
           if (!config?.awaitingUserMessage) {
+            debugStats.notAwaiting += 1;
             continue;
           }
 
           const hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
           if (!hasWaiter) {
+            debugStats.noWaiter += 1;
             continue;
           }
 
           const configProvider = normalizeProvider(config?.providerSettings?.chatProvider);
           const configModel = normalizeModel(config?.providerSettings?.chatModel ?? null);
-          if (configProvider !== expectedProvider || configModel !== expectedModel) {
+          if (configProvider !== expectedProvider) {
+            debugStats.providerMismatch += 1;
             continue;
           }
+          if (configModel !== expectedModel) {
+            debugStats.modelMismatch += 1;
+            continue;
+          }
+          debugStats.eligible += 1;
 
           const updatedAt = config?.updatedAt ? Date.parse(config.updatedAt) : NaN;
           const createdAt = config?.createdAt ? Date.parse(config.createdAt) : NaN;
@@ -285,6 +312,21 @@ export async function initializeAgentSession(
         if (bestCandidate) {
           resolvedId = bestCandidate.id;
           resolvedConfig = bestCandidate.config;
+        }
+        if (debugPrewarm && !bestCandidate) {
+          console.log('[Prewarm][Debug] No prewarmed session found', {
+            agentId,
+            expectedProvider,
+            expectedModel,
+            ...debugStats,
+          });
+        } else if (debugPrewarm && bestCandidate) {
+          console.log('[Prewarm][Debug] Selected prewarmed session', {
+            agentId,
+            sessionId: bestCandidate.id,
+            expectedProvider,
+            expectedModel,
+          });
         }
 
         return { id: resolvedId, config: resolvedConfig };

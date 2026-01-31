@@ -188,6 +188,36 @@ const applyFollowUpMessageTemplate = (
   return `${speakFirstPrefix}[USER MESSAGE] ${formattedUserMessage}`;
 };
 
+const extractUserMessageForConversation = (
+  nextMessage: string
+): { content: string; hiddenFromConversation: boolean } => {
+  const trimmed = nextMessage.trim();
+  if (!trimmed) {
+    return { content: '', hiddenFromConversation: true };
+  }
+
+  const marker = '[USER MESSAGE]';
+  const markerIndex = trimmed.indexOf(marker);
+  const hasInstructionPrefix = trimmed.startsWith('[INSTRUCTIONS]') || markerIndex >= 0;
+  if (!hasInstructionPrefix) {
+    return { content: trimmed, hiddenFromConversation: false };
+  }
+
+  let candidate = markerIndex >= 0 ? trimmed.slice(markerIndex + marker.length).trim() : trimmed;
+
+  const requestHeader = "### User's Actual Request";
+  const headerIndex = candidate.indexOf(requestHeader);
+  if (headerIndex >= 0) {
+    candidate = candidate.slice(headerIndex + requestHeader.length).trim();
+  }
+
+  if (!candidate) {
+    return { content: '', hiddenFromConversation: true };
+  }
+
+  return { content: candidate, hiddenFromConversation: false };
+};
+
 /**
  * NOTE: The following tool IDs are used by the *remote MCP server only*:
  *
@@ -1799,6 +1829,14 @@ export class SystemToolsProvider {
                 context.sessionId,
                 'conversation.jsonl'
               );
+              const pendingMeta = pendingService.takeLastDeliveredMeta(context.sessionId);
+              let displayMessage = pendingMeta?.displayMessage?.trim() ?? '';
+              let hiddenFromConversation = pendingMeta?.hiddenFromConversation ?? false;
+              if (!displayMessage) {
+                const extracted = extractUserMessageForConversation(nextMessage);
+                displayMessage = extracted.content;
+                hiddenFromConversation = hiddenFromConversation || extracted.hiddenFromConversation;
+              }
               let alreadyLogged = false;
               if (fs.existsSync(conversationLogPath)) {
                 const existingLog = fs.readFileSync(conversationLogPath, 'utf-8');
@@ -1806,7 +1844,7 @@ export class SystemToolsProvider {
                 for (const line of lines.slice(-5)) {
                   try {
                     const entry = JSON.parse(line);
-                    if (entry?.role === 'user' && entry?.content === nextMessage) {
+                    if (entry?.role === 'user' && entry?.content === displayMessage) {
                       alreadyLogged = true;
                       break;
                     }
@@ -1815,13 +1853,14 @@ export class SystemToolsProvider {
                   }
                 }
               }
-              if (!alreadyLogged) {
+              if (!alreadyLogged && displayMessage) {
                 await this.chatHistoryService.logUserMessage(context.sessionId, targetAgentId, {
-                  content: nextMessage,
+                  content: displayMessage,
                   timestamp: new Date(),
                   metadata: {
                     source: 'queued_user_message',
                     sourceDetail: 'respond_to_user_followup',
+                    ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
                   },
                 });
               }

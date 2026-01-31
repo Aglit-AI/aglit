@@ -8,12 +8,20 @@ import { singleton } from 'tsyringe';
 // registered waiters and pending messages. By storing on globalThis, we
 // preserve state across reloads so prewarm sessions keep their waiters.
 // ============================================================================
+interface PendingUserMessageEntry {
+  message: string;
+  displayMessage?: string;
+  hiddenFromConversation?: boolean;
+}
+
 interface PendingUserMessageHMRState {
-  pendingMessages: Map<string, string[]>;
+  pendingMessages: Map<string, PendingUserMessageEntry[]>;
   lastQueuedAt: Map<string, number>;
   pendingWaiters: Map<string, Set<(message: string) => void>>;
   lastDeliveredAt: Map<string, number>;
   lastDeliveredMessageChars: Map<string, number>;
+  lastDeliveredDisplayMessage: Map<string, string>;
+  lastDeliveredHiddenFromConversation: Map<string, boolean>;
 }
 
 const HMR_STATE_KEY = '__aglit_pending_user_message_hmr_state__';
@@ -21,11 +29,13 @@ const globalAny = globalThis as unknown as { [HMR_STATE_KEY]?: PendingUserMessag
 
 if (!globalAny[HMR_STATE_KEY]) {
   globalAny[HMR_STATE_KEY] = {
-    pendingMessages: new Map<string, string[]>(),
+    pendingMessages: new Map<string, PendingUserMessageEntry[]>(),
     lastQueuedAt: new Map<string, number>(),
     pendingWaiters: new Map<string, Set<(message: string) => void>>(),
     lastDeliveredAt: new Map<string, number>(),
     lastDeliveredMessageChars: new Map<string, number>(),
+    lastDeliveredDisplayMessage: new Map<string, string>(),
+    lastDeliveredHiddenFromConversation: new Map<string, boolean>(),
   };
 }
 
@@ -51,11 +61,33 @@ export class PendingUserMessageService {
   private pendingWaiters = hmrState.pendingWaiters;
   private lastDeliveredAt = hmrState.lastDeliveredAt;
   private lastDeliveredMessageChars = hmrState.lastDeliveredMessageChars;
+  private lastDeliveredDisplayMessage = hmrState.lastDeliveredDisplayMessage;
+  private lastDeliveredHiddenFromConversation = hmrState.lastDeliveredHiddenFromConversation;
+
+  private recordDeliveredMeta(sessionId: string, entry: PendingUserMessageEntry): void {
+    if (!sessionId) {
+      return;
+    }
+    if (typeof entry.displayMessage === 'string') {
+      this.lastDeliveredDisplayMessage.set(sessionId, entry.displayMessage);
+    } else {
+      this.lastDeliveredDisplayMessage.delete(sessionId);
+    }
+    if (entry.hiddenFromConversation === true) {
+      this.lastDeliveredHiddenFromConversation.set(sessionId, true);
+    } else {
+      this.lastDeliveredHiddenFromConversation.delete(sessionId);
+    }
+  }
 
   /**
    * Queue a user message to be included in the next tool response
    */
-  queue(sessionId: string, message: string): void {
+  queue(
+    sessionId: string,
+    message: string,
+    options?: { displayMessage?: string; hiddenFromConversation?: boolean }
+  ): void {
     if (!sessionId || !message?.trim()) {
       return;
     }
@@ -65,6 +97,11 @@ export class PendingUserMessageService {
     const waiters = this.pendingWaiters.get(sessionId);
     if (waiters && waiters.size > 0) {
       this.pendingWaiters.delete(sessionId);
+      this.recordDeliveredMeta(sessionId, {
+        message: trimmed,
+        displayMessage: options?.displayMessage,
+        hiddenFromConversation: options?.hiddenFromConversation,
+      });
       waiters.forEach(resolve => resolve(trimmed));
       console.log(
         `⏱️ [WaitForMessage] Delivered immediately session=${sessionId} messageChars=${trimmed.length}`
@@ -72,7 +109,11 @@ export class PendingUserMessageService {
       return;
     }
     const queued = this.pendingMessages.get(sessionId) ?? [];
-    queued.push(trimmed);
+    queued.push({
+      message: trimmed,
+      displayMessage: options?.displayMessage,
+      hiddenFromConversation: options?.hiddenFromConversation,
+    });
     this.pendingMessages.set(sessionId, queued);
     console.log(`⏱️ [WaitForMessage] Queued session=${sessionId} messageChars=${trimmed.length}`);
   }
@@ -82,7 +123,11 @@ export class PendingUserMessageService {
    * Returns true only when a waiter was present and the message was delivered.
    * Does NOT store the message for later delivery.
    */
-  tryDeliverToWaiter(sessionId: string, message: string): boolean {
+  tryDeliverToWaiter(
+    sessionId: string,
+    message: string,
+    options?: { displayMessage?: string; hiddenFromConversation?: boolean }
+  ): boolean {
     if (!sessionId || !message?.trim()) {
       return false;
     }
@@ -91,6 +136,11 @@ export class PendingUserMessageService {
       const trimmed = message.trim();
       this.pendingWaiters.delete(sessionId);
       this.lastQueuedAt.set(sessionId, Date.now());
+      this.recordDeliveredMeta(sessionId, {
+        message: trimmed,
+        displayMessage: options?.displayMessage,
+        hiddenFromConversation: options?.hiddenFromConversation,
+      });
       waiters.forEach(resolve => resolve(trimmed));
       return true;
     }
@@ -107,13 +157,16 @@ export class PendingUserMessageService {
     }
     const queued = this.pendingMessages.get(sessionId);
     if (queued && queued.length > 0) {
-      const message = queued.shift() ?? null;
+      const entry = queued.shift() ?? null;
       if (queued.length > 0) {
         this.pendingMessages.set(sessionId, queued);
       } else {
         this.pendingMessages.delete(sessionId);
       }
-      return message;
+      if (entry) {
+        this.recordDeliveredMeta(sessionId, entry);
+        return entry.message;
+      }
     }
     return null;
   }
@@ -130,7 +183,7 @@ export class PendingUserMessageService {
       return [];
     }
     this.pendingMessages.delete(sessionId);
-    return [...queued];
+    return queued.map(entry => entry.message);
   }
 
   /**
@@ -157,6 +210,8 @@ export class PendingUserMessageService {
     this.lastQueuedAt.delete(sessionId);
     this.lastDeliveredAt.delete(sessionId);
     this.lastDeliveredMessageChars.delete(sessionId);
+    this.lastDeliveredDisplayMessage.delete(sessionId);
+    this.lastDeliveredHiddenFromConversation.delete(sessionId);
   }
 
   /**
@@ -168,6 +223,8 @@ export class PendingUserMessageService {
     this.lastQueuedAt.clear();
     this.lastDeliveredAt.clear();
     this.lastDeliveredMessageChars.clear();
+    this.lastDeliveredDisplayMessage.clear();
+    this.lastDeliveredHiddenFromConversation.clear();
   }
 
   /**
@@ -185,6 +242,8 @@ export class PendingUserMessageService {
     this.lastQueuedAt.delete(sessionId);
     this.lastDeliveredAt.delete(sessionId);
     this.lastDeliveredMessageChars.delete(sessionId);
+    this.lastDeliveredDisplayMessage.delete(sessionId);
+    this.lastDeliveredHiddenFromConversation.delete(sessionId);
   }
 
   /**
@@ -218,9 +277,7 @@ export class PendingUserMessageService {
   /**
    * Return and clear the last delivered timestamp (and size) for a session.
    */
-  takeLastDeliveredAt(
-    sessionId: string
-  ): { deliveredAt: number; messageChars?: number } | null {
+  takeLastDeliveredAt(sessionId: string): { deliveredAt: number; messageChars?: number } | null {
     if (!sessionId) {
       return null;
     }
@@ -234,6 +291,26 @@ export class PendingUserMessageService {
       this.lastDeliveredMessageChars.delete(sessionId);
     }
     return { deliveredAt, messageChars };
+  }
+
+  takeLastDeliveredMeta(
+    sessionId: string
+  ): { displayMessage?: string; hiddenFromConversation?: boolean } | null {
+    if (!sessionId) {
+      return null;
+    }
+    const displayMessage = this.lastDeliveredDisplayMessage.get(sessionId);
+    const hiddenFromConversation = this.lastDeliveredHiddenFromConversation.get(sessionId);
+    if (displayMessage === undefined && hiddenFromConversation === undefined) {
+      return null;
+    }
+    this.lastDeliveredDisplayMessage.delete(sessionId);
+    this.lastDeliveredHiddenFromConversation.delete(sessionId);
+    return {
+      displayMessage: displayMessage === undefined ? undefined : displayMessage,
+      hiddenFromConversation:
+        hiddenFromConversation === undefined ? undefined : hiddenFromConversation,
+    };
   }
 
   /**
