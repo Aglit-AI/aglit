@@ -25,6 +25,45 @@ const virtualEntry = path.join(expoDir, '.virtual-metro-entry');
 const virtualEntryJs = `${virtualEntry}.js`;
 const nativeDepsHashFile = path.join(expoDir, '.native-deps-hash');
 
+const sleep = ms => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+function runCommandStreaming(command, args, options = {}) {
+  return new Promise(resolve => {
+    let outputTail = '';
+    const maxTailLength = 20000;
+    const child = spawn(command, args, {
+      ...options,
+      stdio: ['inherit', 'pipe', 'pipe'],
+      shell: true,
+    });
+
+    const appendTail = chunk => {
+      const text = chunk.toString();
+      outputTail = (outputTail + text).slice(-maxTailLength);
+    };
+
+    child.stdout.on('data', data => {
+      process.stdout.write(data);
+      appendTail(data);
+    });
+
+    child.stderr.on('data', data => {
+      process.stderr.write(data);
+      appendTail(data);
+    });
+
+    child.on('error', err => {
+      resolve({ code: 1, outputTail: err.message || String(err) });
+    });
+
+    child.on('close', (code, signal) => {
+      resolve({ code: code ?? 0, signal, outputTail });
+    });
+  });
+}
+
 // Read bundle ID / package name / scheme from app.json
 const appJsonPath = path.join(projectRoot, 'app.json');
 let bundleId = 'ai.aglit.mobile'; // iOS bundle identifier
@@ -514,34 +553,117 @@ function isAndroidDevBuildInstalled(deviceId) {
 /**
  * Build and install the Android development build.
  */
-function buildAndroidDev(reason = 'not found') {
+async function buildAndroidDev(reason = 'not found') {
   console.log(`[mobile-app] Android development build ${reason}, building Android app...`);
   console.log('[mobile-app] This may take several minutes for the first build.\n');
 
-  try {
-    execSync('npx expo run:android', {
-      cwd: projectRoot,
-      stdio: 'inherit',
-      env: { ...process.env, ANDROID_HOME: resolveAndroidHome() || process.env.ANDROID_HOME },
-    });
+  const buildResult = await runCommandStreaming('npx', ['expo', 'run:android', '--no-bundler'], {
+    cwd: projectRoot,
+    env: { ...process.env, ANDROID_HOME: resolveAndroidHome() || process.env.ANDROID_HOME },
+  });
+
+  if (buildResult.code === 0) {
     saveNativeDepsHash();
     return true;
-  } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    if (
-      errorMessage.includes('Activity not started') ||
-      errorMessage.includes('unable to resolve Intent')
-    ) {
-      const emulator = getRunningAndroidEmulator();
-      if (emulator && isAndroidDevBuildInstalled(emulator.id)) {
+  }
+
+  const combinedOutput = (buildResult.outputTail || '').trim();
+
+  if (combinedOutput.includes('ERR_UNSUPPORTED_ESM_URL_SCHEME')) {
+    console.warn(
+      '[mobile-app] Metro config failed during build step; continuing with manual Metro start.'
+    );
+  }
+
+  const isIntentError =
+    combinedOutput.includes('Activity not started') ||
+    combinedOutput.includes('unable to resolve Intent');
+  const isBootingError = combinedOutput.includes('device is still booting');
+  const buildSucceeded = combinedOutput.includes('BUILD SUCCESSFUL');
+
+  if (isBootingError) {
+    const emulator = getRunningAndroidEmulator();
+    if (emulator) {
+      console.warn('[mobile-app] Emulator still booting; waiting for boot to complete...');
+      try {
+        const androidHome = resolveAndroidHome();
+        const adbPath = getAdbPath(androidHome);
+        const adb = adbPath ? `"${adbPath}"` : 'adb';
+        execSync(`${adb} -s "${emulator.id}" wait-for-device`, { stdio: 'inherit' });
+        const bootDeadline = Date.now() + 120000;
+        while (Date.now() < bootDeadline) {
+          try {
+            const bootCompleted = execSync(
+              `${adb} -s "${emulator.id}" shell getprop sys.boot_completed`,
+              { encoding: 'utf8' }
+            ).trim();
+            if (bootCompleted === '1') {
+              break;
+            }
+          } catch {}
+          sleep(1000);
+        }
+
+        const apkPath = path.join(
+          projectRoot,
+          'android',
+          'app',
+          'build',
+          'outputs',
+          'apk',
+          'debug',
+          'app-debug.apk'
+        );
+        if (fs.existsSync(apkPath)) {
+          console.log('[mobile-app] Retrying APK install after boot...');
+          execSync(`${adb} -s "${emulator.id}" install -r -d --user 0 "${apkPath}"`, {
+            stdio: 'inherit',
+          });
+          console.log('[mobile-app] APK installed. Launching app...');
+          execSync(
+            `${adb} -s "${emulator.id}" shell monkey -p "${androidPackage}" -c android.intent.category.LAUNCHER 1`,
+            { stdio: 'inherit' }
+          );
+          saveNativeDepsHash();
+          return true;
+        }
+      } catch (bootErr) {
+        console.warn('[mobile-app] Boot wait/install retry failed:', bootErr.message);
+      }
+    }
+  }
+
+  if (isIntentError) {
+    const emulator = getRunningAndroidEmulator();
+    if (emulator) {
+      const androidHome = resolveAndroidHome();
+      const adbPath = getAdbPath(androidHome);
+      const adb = adbPath ? `"${adbPath}"` : 'adb';
+      const apkPath = path.join(
+        projectRoot,
+        'android',
+        'app',
+        'build',
+        'outputs',
+        'apk',
+        'debug',
+        'app-debug.apk'
+      );
+      try {
+        if (fs.existsSync(apkPath)) {
+          execSync(`${adb} -s "${emulator.id}" install -r -d --user 0 "${apkPath}"`, {
+            stdio: 'inherit',
+          });
+        }
+      } catch (installErr) {
+        console.warn('[mobile-app] APK install retry failed:', installErr.message);
+      }
+
+      if (isAndroidDevBuildInstalled(emulator.id)) {
         console.warn(
-          '[mobile-app] Build succeeded but dev client could not be opened automatically.'
+          '[mobile-app] Dev client could not be opened automatically; launching manually.'
         );
         try {
-          console.log(`[mobile-app] Launching ${androidPackage} manually...`);
-          const androidHome = resolveAndroidHome();
-          const adbPath = getAdbPath(androidHome);
-          const adb = adbPath ? `"${adbPath}"` : 'adb';
           execSync(
             `${adb} -s "${emulator.id}" shell monkey -p "${androidPackage}" -c android.intent.category.LAUNCHER 1`,
             { stdio: 'inherit' }
@@ -553,34 +675,76 @@ function buildAndroidDev(reason = 'not found') {
         return true;
       }
     }
-    // Build can fail during launch even if APK was installed
+  }
+
+  if (buildSucceeded) {
     const emulator = getRunningAndroidEmulator();
-    if (emulator && isAndroidDevBuildInstalled(emulator.id)) {
-      console.warn('[mobile-app] Build succeeded but app launch may have failed.');
-      console.log('[mobile-app] App is installed and will connect to Metro when launched.');
+    if (emulator) {
+      const androidHome = resolveAndroidHome();
+      const adbPath = getAdbPath(androidHome);
+      const adb = adbPath ? `"${adbPath}"` : 'adb';
+      const apkPath = path.join(
+        projectRoot,
+        'android',
+        'app',
+        'build',
+        'outputs',
+        'apk',
+        'debug',
+        'app-debug.apk'
+      );
 
       try {
-        console.log(`[mobile-app] Manually launching ${androidPackage}...`);
-        const androidHome = resolveAndroidHome();
-        const adbPath = getAdbPath(androidHome);
-        const adb = adbPath ? `"${adbPath}"` : 'adb';
+        if (fs.existsSync(apkPath)) {
+          execSync(`${adb} -s "${emulator.id}" install -r -d --user 0 "${apkPath}"`, {
+            stdio: 'inherit',
+          });
+        }
+      } catch (installErr) {
+        console.warn('[mobile-app] APK install retry failed:', installErr.message);
+      }
+
+      try {
         execSync(
           `${adb} -s "${emulator.id}" shell monkey -p "${androidPackage}" -c android.intent.category.LAUNCHER 1`,
           { stdio: 'inherit' }
         );
-        console.log('[mobile-app] App launched successfully.');
-      } catch {
-        console.warn('[mobile-app] Manual launch failed, but app is installed.');
-        console.log('[mobile-app] You can open the app manually from the emulator.');
+      } catch (launchErr) {
+        console.warn('[mobile-app] Manual launch failed:', launchErr.message);
       }
-
-      saveNativeDepsHash();
-      return true;
     }
 
-    console.error('[mobile-app] Failed to build Android app:', err.message);
-    return false;
+    saveNativeDepsHash();
+    return true;
   }
+
+  // Build can fail during launch even if APK was installed
+  const emulator = getRunningAndroidEmulator();
+  if (emulator && isAndroidDevBuildInstalled(emulator.id)) {
+    console.warn('[mobile-app] Build succeeded but app launch may have failed.');
+    console.log('[mobile-app] App is installed and will connect to Metro when launched.');
+
+    try {
+      console.log(`[mobile-app] Manually launching ${androidPackage}...`);
+      const androidHome = resolveAndroidHome();
+      const adbPath = getAdbPath(androidHome);
+      const adb = adbPath ? `"${adbPath}"` : 'adb';
+      execSync(
+        `${adb} -s "${emulator.id}" shell monkey -p "${androidPackage}" -c android.intent.category.LAUNCHER 1`,
+        { stdio: 'inherit' }
+      );
+      console.log('[mobile-app] App launched successfully.');
+    } catch {
+      console.warn('[mobile-app] Manual launch failed, but app is installed.');
+      console.log('[mobile-app] You can open the app manually from the emulator.');
+    }
+
+    saveNativeDepsHash();
+    return true;
+  }
+
+  console.error('[mobile-app] Failed to build Android app.');
+  return false;
 }
 
 /**
@@ -680,7 +844,7 @@ try {
 
 const rawArgs = process.argv.slice(2);
 
-const filteredArgs = [];
+let filteredArgs = [];
 let useDevClient = true;
 let useProdEnv = false;
 let targetAndroid = false;
@@ -718,6 +882,11 @@ for (const arg of rawArgs) {
   filteredArgs.push(arg);
 }
 
+if (filteredArgs.includes('--android')) {
+  filteredArgs = filteredArgs.filter(arg => arg !== '--android');
+  console.log('[mobile-app] Removed --android from Expo args; Android launch is handled manually.');
+}
+
 // On Windows, default to Android if no explicit platform was chosen.
 if (!targetAndroid && process.platform === 'win32') {
   targetAndroid = true;
@@ -751,95 +920,177 @@ if (useDevClient) {
   filteredArgs.push('--dev-client');
 }
 
-// Check and build dev client for the target platform (dev-client mode only)
-if (useDevClient && targetAndroid) {
-  // ── Android emulator flow ──
-  console.log('[mobile-app] Targeting Android emulator...');
+async function prepareDevClient() {
+  // Check and build dev client for the target platform (dev-client mode only)
+  if (useDevClient && targetAndroid) {
+    // ── Android emulator flow ──
+    console.log('[mobile-app] Targeting Android emulator...');
 
-  // Ensure the correct JDK is selected (reads .java-version lock file)
-  ensureJavaHome();
+    // Ensure the correct JDK is selected (reads .java-version lock file)
+    ensureJavaHome();
 
-  // Ensure ANDROID_HOME is in the process env for Gradle/adb
-  const androidHome = resolveAndroidHome();
-  if (androidHome) {
-    process.env.ANDROID_HOME = androidHome;
-    process.env.ANDROID_SDK_ROOT = androidHome;
-  }
-
-  const emulator = bootAndroidEmulatorIfNeeded();
-  if (emulator) {
-    console.log(`[mobile-app] Using emulator: ${emulator.name} (${emulator.id})`);
-    // Reverse the dev ports the mobile app and embedded webviews rely on.
-    // 5174 is the desktop-app Vite server (remote chat HMR), 5173 is web-app Vite,
-    // 6173 is the web app dev server, 8787/8788 are wrangler workers, 49217 is desktop API.
-    setupAndroidReversePorts(emulator.id, [8081, 8787, 8788, 49217, 5174, 5173, 6173]);
-
-    const isInstalled = isAndroidDevBuildInstalled(emulator.id);
-    const nativeDepsChanged = hasNativeDepsChanged();
-
-    if (!isInstalled) {
-      console.log(`[mobile-app] App "${androidPackage}" not found on emulator.`);
-      const built = buildAndroidDev('not found');
-      if (!built) {
-        console.error('[mobile-app] Failed to build Android app. Exiting.');
-        process.exit(1);
-      }
-      console.log('\n[mobile-app] Build complete! Starting Metro bundler...\n');
-    } else if (nativeDepsChanged) {
-      console.log('[mobile-app] Native dependencies changed since last build.');
-      console.log('[mobile-app] Detected changes in package.json, app.json, or lockfile.');
-      const built = buildAndroidDev('outdated (native deps changed)');
-      if (!built) {
-        console.error('[mobile-app] Failed to rebuild Android app. Exiting.');
-        process.exit(1);
-      }
-      console.log('\n[mobile-app] Rebuild complete! Starting Metro bundler...\n');
-    } else {
-      console.log('[mobile-app] Dev build found on emulator (native deps unchanged).');
+    // Ensure ANDROID_HOME is in the process env for Gradle/adb
+    const androidHome = resolveAndroidHome();
+    if (androidHome) {
+      process.env.ANDROID_HOME = androidHome;
+      process.env.ANDROID_SDK_ROOT = androidHome;
     }
-  }
-} else if (useDevClient && process.platform === 'darwin') {
-  // ── iOS simulator flow (default on macOS) ──
-  const simulator = bootSimulatorIfNeeded();
 
-  if (simulator) {
-    console.log(`[mobile-app] Using simulator: ${simulator.name} (${simulator.udid})`);
+    const emulator = bootAndroidEmulatorIfNeeded();
+    if (emulator) {
+      console.log(`[mobile-app] Using emulator: ${emulator.name} (${emulator.id})`);
+      const defaultPin = process.platform === 'win32' ? '9999' : '';
+      const pin =
+        process.env.AGLIT_ANDROID_UNLOCK_PIN || process.env.AGLIT_ANDROID_PIN || defaultPin;
+      ensureAndroidPin(emulator.id, pin);
+      unlockAndroidEmulator(emulator.id, pin);
+      // Reverse the dev ports the mobile app and embedded webviews rely on.
+      // 5174 is the desktop-app Vite server (remote chat HMR), 5173 is web-app Vite,
+      // 6173 is the web app dev server, 8787/8788 are wrangler workers, 49217 is desktop API.
+      setupAndroidReversePorts(emulator.id, [8081, 8787, 8788, 49217, 5174, 5173, 6173]);
 
-    const isInstalled = isDevBuildInstalled(simulator.udid);
-    const nativeDepsChanged = hasNativeDepsChanged();
+      const isInstalled = isAndroidDevBuildInstalled(emulator.id);
+      const nativeDepsChanged = hasNativeDepsChanged();
 
-    if (skipBuild) {
-      console.log('[mobile-app] --skip-build: Starting Metro immediately without building iOS.');
-      console.log('[mobile-app] Build iOS manually with: cd packages/mobile-app && pnpm run ios');
-    } else if (!isInstalled) {
-      console.log(`[mobile-app] App "${bundleId}" not found on simulator.`);
-      const built = buildIosDev(simulator.name, 'not found');
-      if (!built) {
-        console.error('[mobile-app] Failed to build iOS app. Exiting.');
-        process.exit(1);
+      if (!isInstalled) {
+        console.log(`[mobile-app] App "${androidPackage}" not found on emulator.`);
+        const built = await buildAndroidDev('not found');
+        if (!built) {
+          console.error('[mobile-app] Failed to build Android app. Exiting.');
+          process.exit(1);
+        }
+        console.log('\n[mobile-app] Build complete! Starting Metro bundler...\n');
+      } else if (nativeDepsChanged) {
+        console.log('[mobile-app] Native dependencies changed since last build.');
+        console.log('[mobile-app] Detected changes in package.json, app.json, or lockfile.');
+        const built = await buildAndroidDev('outdated (native deps changed)');
+        if (!built) {
+          console.error('[mobile-app] Failed to rebuild Android app. Exiting.');
+          process.exit(1);
+        }
+        console.log('\n[mobile-app] Rebuild complete! Starting Metro bundler...\n');
+      } else {
+        console.log('[mobile-app] Dev build found on emulator (native deps unchanged).');
       }
-      console.log('\n[mobile-app] Build complete! Starting Metro bundler...\n');
-    } else if (nativeDepsChanged) {
-      console.log('[mobile-app] Native dependencies changed since last build.');
-      console.log('[mobile-app] Detected changes in package.json, app.json, or lockfile.');
-      const built = buildIosDev(simulator.name, 'outdated (native deps changed)');
-      if (!built) {
-        console.error('[mobile-app] Failed to rebuild iOS app. Exiting.');
-        process.exit(1);
+    }
+  } else if (useDevClient && process.platform === 'darwin') {
+    // ── iOS simulator flow (default on macOS) ──
+    const simulator = bootSimulatorIfNeeded();
+
+    if (simulator) {
+      console.log(`[mobile-app] Using simulator: ${simulator.name} (${simulator.udid})`);
+
+      const isInstalled = isDevBuildInstalled(simulator.udid);
+      const nativeDepsChanged = hasNativeDepsChanged();
+
+      if (skipBuild) {
+        console.log('[mobile-app] --skip-build: Starting Metro immediately without building iOS.');
+        console.log('[mobile-app] Build iOS manually with: cd packages/mobile-app && pnpm run ios');
+      } else if (!isInstalled) {
+        console.log(`[mobile-app] App "${bundleId}" not found on simulator.`);
+        const built = buildIosDev(simulator.name, 'not found');
+        if (!built) {
+          console.error('[mobile-app] Failed to build iOS app. Exiting.');
+          process.exit(1);
+        }
+        console.log('\n[mobile-app] Build complete! Starting Metro bundler...\n');
+      } else if (nativeDepsChanged) {
+        console.log('[mobile-app] Native dependencies changed since last build.');
+        console.log('[mobile-app] Detected changes in package.json, app.json, or lockfile.');
+        const built = buildIosDev(simulator.name, 'outdated (native deps changed)');
+        if (!built) {
+          console.error('[mobile-app] Failed to rebuild iOS app. Exiting.');
+          process.exit(1);
+        }
+        console.log('\n[mobile-app] Rebuild complete! Starting Metro bundler...\n');
+      } else {
+        console.log('[mobile-app] Dev build found on simulator (native deps unchanged).');
       }
-      console.log('\n[mobile-app] Rebuild complete! Starting Metro bundler...\n');
-    } else {
-      console.log('[mobile-app] Dev build found on simulator (native deps unchanged).');
     }
   }
 }
 
-// --no-metro: exit after emulator/simulator boot + build (used by tmux to avoid
-// starting a second Metro instance when the iOS pane already runs one).
-if (noMetro) {
-  console.log('[mobile-app] --no-metro: emulator setup complete, skipping Metro.');
-  console.log('[mobile-app] Metro is expected to run in the iOS pane.');
-  process.exit(0);
+function ensureAndroidPin(deviceId, pin) {
+  const androidHome = resolveAndroidHome();
+  const adbPath = getAdbPath(androidHome);
+  const adb = adbPath ? `"${adbPath}"` : 'adb';
+  const sanitizedPin = pin ? String(pin).replace(/[^0-9]/g, '') : '';
+
+  if (!sanitizedPin) {
+    return;
+  }
+
+  try {
+    execSync(`${adb} -s "${deviceId}" shell locksettings set-pin "${sanitizedPin}"`, {
+      stdio: 'ignore',
+    });
+    console.log('[mobile-app] Ensured emulator lockscreen PIN is set.');
+  } catch {
+    // If a PIN already exists or locksettings is unavailable, ignore.
+  }
+}
+
+function unlockAndroidEmulator(deviceId, pin) {
+  const androidHome = resolveAndroidHome();
+  const adbPath = getAdbPath(androidHome);
+  const adb = adbPath ? `"${adbPath}"` : 'adb';
+  const sanitizedPin = pin ? String(pin).replace(/[^0-9]/g, '') : '';
+
+  try {
+    // Wake + open lock screen if present.
+    execSync(`${adb} -s "${deviceId}" shell input keyevent 224`, { stdio: 'ignore' });
+    execSync(`${adb} -s "${deviceId}" shell input keyevent 82`, { stdio: 'ignore' });
+    execSync(`${adb} -s "${deviceId}" shell input swipe 300 1000 300 300`, {
+      stdio: 'ignore',
+    });
+  } catch {}
+
+  if (sanitizedPin) {
+    try {
+      execSync(`${adb} -s "${deviceId}" shell input text "${sanitizedPin}"`, {
+        stdio: 'ignore',
+      });
+      execSync(`${adb} -s "${deviceId}" shell input keyevent 66`, { stdio: 'ignore' });
+      console.log('[mobile-app] Submitted emulator PIN to unlock.');
+    } catch {
+      console.warn('[mobile-app] Failed to submit emulator PIN.');
+    }
+  }
+}
+
+function buildDevClientUrl(port, host) {
+  const baseHost = host || 'localhost';
+  return `${appScheme}://expo-development-client/?url=${encodeURIComponent(
+    `http://${baseHost}:${port}`
+  )}`;
+}
+
+function launchAndroidDevClient(deviceId, port, host) {
+  const androidHome = resolveAndroidHome();
+  const adbPath = getAdbPath(androidHome);
+  const adb = adbPath ? `"${adbPath}"` : 'adb';
+  const url = buildDevClientUrl(port, host);
+
+  try {
+    execSync(`${adb} -s "${deviceId}" shell am start -a android.intent.action.VIEW -d "${url}"`, {
+      stdio: 'ignore',
+    });
+    return true;
+  } catch (err) {
+    console.warn('[mobile-app] Dev client deep-link failed, falling back to launcher.');
+  }
+
+  try {
+    execSync(
+      `${adb} -s "${deviceId}" shell monkey -p "${androidPackage}" -c android.intent.category.LAUNCHER 1`,
+      { stdio: 'ignore' }
+    );
+    return true;
+  } catch (err) {
+    console.warn('[mobile-app] Dev client launch via launcher failed.');
+  }
+
+  return false;
 }
 
 async function startExpo() {
@@ -849,8 +1100,8 @@ async function startExpo() {
     expoArgs.push('--scheme', appScheme);
   }
 
-  // Tell Expo which platform to auto-open
-  if (targetAndroid) {
+  // Tell Expo which platform to auto-open (avoid on Android; we handle adb launch).
+  if (targetAndroid && process.env.AGLIT_EXPO_FORCE_ANDROID_OPEN === '1') {
     expoArgs.push('--android');
   }
 
@@ -911,12 +1162,33 @@ async function startExpo() {
     shell: true,
   });
 
+  if (targetAndroid) {
+    const emulator = getRunningAndroidEmulator();
+    if (emulator) {
+      const port = Number.parseInt(env.EXPO_DEV_SERVER_PORT || env.RCT_METRO_PORT || '8081', 10);
+      const host = env.EXPO_DEV_SERVER_HOST || 'localhost';
+      setTimeout(() => {
+        console.log('[mobile-app] Launching Android dev client...');
+        launchAndroidDevClient(emulator.id, port, host);
+      }, 5000);
+    }
+  }
+
   child.on('exit', code => {
     process.exit(code ?? 0);
   });
 }
 
-startExpo().catch(error => {
-  console.error('[mobile-app] Failed to start Expo:', error.message);
-  process.exit(1);
-});
+prepareDevClient()
+  .then(() => {
+    if (noMetro) {
+      console.log('[mobile-app] --no-metro: emulator setup complete, skipping Metro.');
+      console.log('[mobile-app] Metro is expected to run in the iOS pane.');
+      return null;
+    }
+    return startExpo();
+  })
+  .catch(error => {
+    console.error('[mobile-app] Failed to start Expo:', error.message);
+    process.exit(1);
+  });

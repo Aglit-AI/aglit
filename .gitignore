@@ -211,6 +211,12 @@ gha-creds-*.json
 packages/desktop-app/native/kokoro-tts-helper/.build/
 packages/desktop-app/native/kokoro-tts-helper/.swiftpm/
 
+# .NET build artifacts for native helpers
+packages/desktop-app/native/windows-audio-capture-helper/bin/
+packages/desktop-app/native/windows-audio-capture-helper/obj/
+packages/desktop-app/native/windows-camera-capture-helper/bin/
+packages/desktop-app/native/windows-camera-capture-helper/obj/
+
 # Temporary and generated output files
 packages/desktop-app/.tmp-*
 kokoro-server.pid

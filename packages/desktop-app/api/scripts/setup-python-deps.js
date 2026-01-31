@@ -87,13 +87,13 @@ const ENVIRONMENTS = [
     platforms: ['darwin', 'win32', 'linux'],
     packagesByPlatform: {
       darwin: ['mlx-whisper'],
-      win32: ['openai-whisper', 'torch', 'numpy', 'scipy'],
-      linux: ['openai-whisper', 'torch', 'numpy', 'scipy'],
+      win32: ['faster-whisper', 'openai-whisper', 'torch', 'numpy', 'scipy'],
+      linux: ['faster-whisper', 'openai-whisper', 'torch', 'numpy', 'scipy'],
     },
     testImportByPlatform: {
       darwin: 'import mlx_whisper',
-      win32: 'import whisper',
-      linux: 'import whisper',
+      win32: 'import whisper; import faster_whisper',
+      linux: 'import whisper; import faster_whisper',
     },
     description: 'Speech-to-text with Whisper (MLX on macOS, OpenAI Whisper elsewhere)',
     // Install compatible coverage version for numba (coverage 8+ removed types.Tracer)

@@ -11,11 +11,56 @@ const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'native'
 const isDevBuild = process.argv.includes('--dev') || process.env.AGLIT_DEV_BUILD === '1';
 const buildConfig = isDevBuild ? 'Debug' : 'Release';
 const binaryName = 'WindowsAudioCaptureHelper.exe';
-const binaryPath = path.join(helperSourceDir, 'bin', buildConfig, 'net8.0', binaryName);
+const binaryPath = path.join(
+  helperSourceDir,
+  'bin',
+  buildConfig,
+  'net8.0',
+  'win-x64',
+  'publish',
+  binaryName
+);
 const outputBinaryPath = path.join(outputDir, binaryName);
 
 function log(message) {
   console.log(`[windows-audio-capture-helper] ${message}`);
+}
+
+function resolveDotnetPath() {
+  const dotnetRoot = process.env.DOTNET_ROOT;
+  if (dotnetRoot) {
+    const candidate = path.join(dotnetRoot, 'dotnet.exe');
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  const localAppData = process.env.LOCALAPPDATA;
+  if (localAppData) {
+    const candidate = path.join(localAppData, 'Microsoft', 'dotnet', 'dotnet.exe');
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  const programFiles = process.env.ProgramFiles;
+  if (programFiles) {
+    const candidate = path.join(programFiles, 'dotnet', 'dotnet.exe');
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return 'dotnet';
+}
+
+function hasDotnetSdk(dotnetPath) {
+  const sdkResult = spawnSync(dotnetPath, ['--list-sdks'], { encoding: 'utf8' });
+  if (sdkResult.status !== 0) {
+    return false;
+  }
+  const stdout = `${sdkResult.stdout || ''}`.trim();
+  return stdout.length > 0;
 }
 
 function ensureBinary() {
@@ -24,14 +69,20 @@ function ensureBinary() {
     return false;
   }
 
+  const dotnetPath = resolveDotnetPath();
+  if (!hasDotnetSdk(dotnetPath)) {
+    log('Skipping build (dotnet SDK not found). Install .NET SDK to enable WASAPI capture.');
+    return false;
+  }
+
   if (!fs.existsSync(helperSourceDir)) {
     log(`Source directory not found: ${helperSourceDir}`);
     return false;
   }
 
-  const buildArgs = ['build', '-c', buildConfig];
+  const buildArgs = ['publish', '-c', buildConfig, '-r', 'win-x64', '--self-contained', 'true'];
   log(`Building helper via "dotnet ${buildArgs.join(' ')}"...`);
-  const buildResult = spawnSync('dotnet', buildArgs, {
+  const buildResult = spawnSync(dotnetPath, buildArgs, {
     cwd: helperSourceDir,
     stdio: 'inherit',
   });
@@ -44,7 +95,7 @@ function ensureBinary() {
 
   if (buildResult.status !== 0) {
     throw new Error(
-      'Failed to build windows-audio-capture-helper (dotnet build exited with error).'
+      'Failed to build windows-audio-capture-helper (dotnet publish exited with error).'
     );
   }
 

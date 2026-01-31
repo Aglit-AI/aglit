@@ -18,6 +18,9 @@
  *   pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/system/system-additional-tools.e2e.test.ts --runInBand
  */
 
+import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 60000;
@@ -36,6 +39,31 @@ describe('Additional System Tools E2E Tests', () => {
     }
     console.log(`   ⚠️ ${label} failed: ${result.error || result.response || 'Unknown error'}`);
     return true;
+  };
+
+  const waitForFrames = async (
+    outputDir: string,
+    minCount: number,
+    timeoutMs: number
+  ): Promise<number> => {
+    const deadline = Date.now() + timeoutMs;
+    let lastCount = 0;
+
+    while (Date.now() < deadline) {
+      try {
+        const entries = await fs.promises.readdir(outputDir);
+        const frameCount = entries.filter(name => name.startsWith('frame-')).length;
+        if (frameCount >= minCount) {
+          return frameCount;
+        }
+        lastCount = frameCount;
+      } catch {
+        // directory might not exist yet
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+
+    return lastCount;
   };
 
   beforeAll(async () => {
@@ -163,19 +191,42 @@ describe('Additional System Tools E2E Tests', () => {
       TEST_TIMEOUT_MS
     );
 
-    it(
-      'should capture a photo (if camera available)',
-      async () => {
-        if (!serverAvailable || !testAgentId) return;
+    it('should stream multiple frames from the desktop camera (if available)', async () => {
+      if (!serverAvailable || !testAgentId) return;
 
-        const result = await harness.executeTool('p1_camera', { action: 'capture' }, testAgentId);
+      const sessionId = `camera-stream-${randomUUID().slice(0, 8)}`;
+      const createResult = await harness.executeTool(
+        'p1_camera',
+        { action: 'create', source: 'desktop', fps: 2, label: 'Test Camera' },
+        testAgentId,
+        { sessionId, timeout: 30000 }
+      );
 
-        // May fail if no camera is available - that's acceptable
-        // Just verify it completes without crashing
-        expect(result !== undefined).toBe(true);
-      },
-      TEST_TIMEOUT_MS
-    );
+      if (shouldSkipTool(createResult, 'p1_camera create desktop')) {
+        return;
+      }
+
+      const stream =
+        createResult.rawResult?._meta?.result?.stream ??
+        createResult.rawResult?.result?.stream ??
+        createResult.rawResult?.stream ??
+        createResult.rawResult?.data?.stream;
+
+      if (!stream?.streamId || !stream?.outputDir) {
+        throw new Error('Camera create did not return stream info');
+      }
+
+      const outputDir = path.resolve(stream.outputDir);
+      const frameCount = await waitForFrames(outputDir, 2, 8000);
+      expect(frameCount).toBeGreaterThanOrEqual(2);
+
+      await harness.executeTool(
+        'p1_camera',
+        { action: 'delete', source: 'desktop', streamId: stream.streamId },
+        testAgentId,
+        { sessionId, timeout: 20000, trackSession: false }
+      );
+    }, 90000);
   });
 
   // =============================================================================

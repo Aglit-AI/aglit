@@ -17,6 +17,8 @@ interface AudioCaptureResponse {
   error?: string;
   data?: {
     outputPath?: string;
+    systemPath?: string;
+    micPath?: string;
     durationSeconds?: number;
     isRecording?: boolean;
   };
@@ -28,6 +30,8 @@ interface AudioRecordingState {
   recordingId: string;
   startTime: number;
   outputPath: string;
+  speakerOutputPath?: string;
+  microphoneOutputPath?: string;
   captureMicrophoneAudio: boolean;
   captureSpeakerAudio: boolean;
   platform: NodeJS.Platform;
@@ -47,6 +51,8 @@ export interface StartAudioRecordingResult {
   recordingId: string;
   sessionId: string;
   outputPath: string;
+  speakerAudioPath?: string;
+  microphoneAudioPath?: string;
   sessionAssetUri?: string;
   startTime: string;
   captureMicrophoneAudio: boolean;
@@ -57,6 +63,8 @@ export interface StopAudioRecordingResult {
   recordingId: string;
   sessionId: string;
   outputPath: string;
+  speakerAudioPath?: string;
+  microphoneAudioPath?: string;
   sessionAssetUri?: string;
   startTime: string;
   endTime: string;
@@ -382,7 +390,38 @@ class WindowsAudioCaptureHelperClient {
   }
 
   private resolveHelperPath(): string {
+    const workspaceRoot = PathManager.findWorkspaceRoot();
+    const workspaceCandidate = workspaceRoot
+      ? path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'native',
+          'windows-audio-capture-helper',
+          'bin',
+          'Release',
+          'net8.0',
+          'WindowsAudioCaptureHelper.exe'
+        )
+      : null;
+    const workspacePublishCandidate = workspaceRoot
+      ? path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'native',
+          'windows-audio-capture-helper',
+          'bin',
+          'Release',
+          'net8.0',
+          'win-x64',
+          'publish',
+          'WindowsAudioCaptureHelper.exe'
+        )
+      : null;
+
     const candidates = [
+      ...(workspacePublishCandidate ? [workspacePublishCandidate] : []),
       path.resolve(
         __dirname,
         '../../../../native/windows-audio-capture-helper/bin/Debug/net8.0/WindowsAudioCaptureHelper.exe'
@@ -390,6 +429,11 @@ class WindowsAudioCaptureHelperClient {
       path.resolve(
         __dirname,
         '../../../../native/windows-audio-capture-helper/bin/Release/net8.0/WindowsAudioCaptureHelper.exe'
+      ),
+      ...(workspaceCandidate ? [workspaceCandidate] : []),
+      path.resolve(
+        process.cwd(),
+        'packages/desktop-app/native/windows-audio-capture-helper/bin/Release/net8.0/win-x64/publish/WindowsAudioCaptureHelper.exe'
       ),
       path.resolve(
         process.cwd(),
@@ -509,7 +553,9 @@ export class AudioRecordingService {
     return {
       recordingId,
       sessionId,
-      outputPath,
+      outputPath: state.outputPath,
+      speakerAudioPath: state.speakerOutputPath,
+      microphoneAudioPath: state.microphoneOutputPath,
       sessionAssetUri,
       startTime: new Date(state.startTime).toISOString(),
       captureMicrophoneAudio,
@@ -530,7 +576,7 @@ export class AudioRecordingService {
         await this.stopWindowsRecording(state);
       }
     } else if (state.platform === 'darwin') {
-      await this.stopMacRecording();
+      await this.stopMacRecording(state);
     }
 
     this.recordings.delete(sessionId);
@@ -548,6 +594,8 @@ export class AudioRecordingService {
       recordingId: state.recordingId,
       sessionId,
       outputPath: state.outputPath,
+      speakerAudioPath: state.speakerOutputPath,
+      microphoneAudioPath: state.microphoneOutputPath,
       sessionAssetUri,
       startTime: new Date(state.startTime).toISOString(),
       endTime: new Date().toISOString(),
@@ -664,6 +712,16 @@ export class AudioRecordingService {
       throw new Error(response.error || 'Failed to start Windows audio capture');
     }
 
+    if (response.data?.systemPath) {
+      state.speakerOutputPath = response.data.systemPath;
+    }
+    if (response.data?.micPath) {
+      state.microphoneOutputPath = response.data.micPath;
+    }
+    if (response.data?.outputPath) {
+      state.outputPath = response.data.outputPath;
+    }
+
     state.backend = 'wasapi';
   }
 
@@ -673,13 +731,34 @@ export class AudioRecordingService {
       throw new Error(response.error || 'Failed to stop Windows audio capture');
     }
 
-    if (!fs.existsSync(state.outputPath)) {
+    if (response.data?.systemPath) {
+      state.speakerOutputPath = response.data.systemPath;
+    }
+    if (response.data?.micPath) {
+      state.microphoneOutputPath = response.data.micPath;
+    }
+    if (response.data?.outputPath) {
+      state.outputPath = response.data.outputPath;
+    }
+
+    const expectedPaths = [
+      state.captureSpeakerAudio ? state.speakerOutputPath : undefined,
+      state.captureMicrophoneAudio ? state.microphoneOutputPath : undefined,
+      state.outputPath,
+    ].filter((value): value is string => Boolean(value));
+
+    if (expectedPaths.length === 0) {
       throw new Error('Audio recording failed to capture audio');
     }
 
-    const size = fs.statSync(state.outputPath).size;
-    if (size < 512) {
-      throw new Error('Audio recording failed to capture audio');
+    for (const filePath of expectedPaths) {
+      if (!fs.existsSync(filePath)) {
+        throw new Error('Audio recording failed to capture audio');
+      }
+      const size = fs.statSync(filePath).size;
+      if (size < 512) {
+        throw new Error('Audio recording failed to capture audio');
+      }
     }
   }
 
@@ -729,12 +808,32 @@ export class AudioRecordingService {
     if (response.type === 'error') {
       throw new Error(response.error || 'Failed to start audio capture');
     }
+
+    if (response.data?.systemPath) {
+      state.speakerOutputPath = response.data.systemPath;
+    }
+    if (response.data?.micPath) {
+      state.microphoneOutputPath = response.data.micPath;
+    }
+    if (response.data?.outputPath) {
+      state.outputPath = response.data.outputPath;
+    }
   }
 
-  private async stopMacRecording(): Promise<void> {
+  private async stopMacRecording(state: AudioRecordingState): Promise<void> {
     const response = await this.helperClient.stopCapture();
     if (response.type === 'error') {
       throw new Error(response.error || 'Failed to stop audio capture');
+    }
+
+    if (response.data?.systemPath) {
+      state.speakerOutputPath = response.data.systemPath;
+    }
+    if (response.data?.micPath) {
+      state.microphoneOutputPath = response.data.micPath;
+    }
+    if (response.data?.outputPath) {
+      state.outputPath = response.data.outputPath;
     }
   }
 

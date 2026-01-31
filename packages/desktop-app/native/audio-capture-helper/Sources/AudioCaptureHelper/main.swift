@@ -39,6 +39,8 @@ struct SuccessResponse: Encodable {
 
     struct ResponseData: Encodable {
         let outputPath: String?
+        let systemPath: String?
+        let micPath: String?
         let durationSeconds: Double?
         let isRecording: Bool?
     }
@@ -198,7 +200,7 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
         log("Started audio capture to: \(path)")
     }
 
-    func stopRecording() async throws -> (path: String, duration: Double) {
+    func stopRecording() async throws -> (path: String, duration: Double, systemPath: String?, micPath: String?) {
         guard isRecording else {
             throw AudioCaptureError.notRecording
         }
@@ -225,24 +227,25 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
         }
 
         let duration = startTime.map { Date().timeIntervalSince($0) } ?? 0
-        let finalPath = finalOutputPath ?? outputPath ?? micOutputPath ?? ""
-
-        if captureSpeaker && captureMicrophone,
-           let systemPath = outputPath,
-           let micPath = micOutputPath,
-           let mixedPath = finalOutputPath {
-            do {
-                try mixAudioFiles(systemPath: systemPath, micPath: micPath, outputPath: mixedPath)
-                cleanupTempFile(systemPath)
-                cleanupTempFile(micPath)
-            } catch {
-                log("Warning: Failed to mix audio files: \(error)")
-            }
-        }
+        let resolvedOutputPath = preferredOutputPath()
 
         log("Stopped audio capture. Duration: \(duration)s, Samples: \(sampleCount), MicSamples: \(micSampleCount), SpeakerSamples: \(speakerSampleCount)")
 
-        return (finalPath, duration)
+        return (resolvedOutputPath ?? "", duration, outputPath, micOutputPath)
+    }
+
+    func preferredOutputPath() -> String? {
+        if captureSpeaker, let systemPath = outputPath {
+            return systemPath
+        }
+        if captureMicrophone, let micPath = micOutputPath {
+            return micPath
+        }
+        return finalOutputPath ?? outputPath ?? micOutputPath
+    }
+
+    func currentPaths() -> (systemPath: String?, micPath: String?, outputPath: String?) {
+        return (outputPath, micOutputPath, preferredOutputPath())
     }
 
     // MARK: - SCStreamOutput
@@ -828,11 +831,14 @@ final class AudioCaptureHelper {
             captureSpeaker: captureSpeaker
         )
 
+        let paths = captureSession?.currentPaths()
         writeSuccess(
             requestId: command.requestId,
             message: "Recording started",
             data: SuccessResponse.ResponseData(
-                outputPath: command.outputPath,
+                outputPath: paths?.outputPath,
+                systemPath: paths?.systemPath,
+                micPath: paths?.micPath,
                 durationSeconds: nil,
                 isRecording: true
             )
@@ -849,6 +855,8 @@ final class AudioCaptureHelper {
                         message: "Recording auto-stopped",
                         data: SuccessResponse.ResponseData(
                             outputPath: result?.path,
+                            systemPath: result?.systemPath,
+                            micPath: result?.micPath,
                             durationSeconds: result?.duration,
                             isRecording: false
                         )
@@ -870,6 +878,8 @@ final class AudioCaptureHelper {
             message: "Recording stopped",
             data: SuccessResponse.ResponseData(
                 outputPath: result.path,
+                systemPath: result.systemPath,
+                micPath: result.micPath,
                 durationSeconds: result.duration,
                 isRecording: false
             )
@@ -883,7 +893,9 @@ final class AudioCaptureHelper {
             requestId: command.requestId,
             message: status.isRecording ? "Recording in progress" : "Not recording",
             data: SuccessResponse.ResponseData(
-                outputPath: nil,
+                outputPath: captureSession?.preferredOutputPath(),
+                systemPath: captureSession?.currentPaths().systemPath,
+                micPath: captureSession?.currentPaths().micPath,
                 durationSeconds: status.duration,
                 isRecording: status.isRecording
             )

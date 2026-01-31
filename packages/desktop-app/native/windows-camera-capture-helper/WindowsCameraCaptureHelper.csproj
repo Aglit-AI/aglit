@@ -7,5 +7,12 @@
     <AssemblyName>WindowsCameraCaptureHelper</AssemblyName>
     <RootNamespace>WindowsCameraCaptureHelper</RootNamespace>
     <UseSystemDrawing>true</UseSystemDrawing>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Drawing.Common" Version="8.0.6" />
+  </ItemGroup>
 </Project>

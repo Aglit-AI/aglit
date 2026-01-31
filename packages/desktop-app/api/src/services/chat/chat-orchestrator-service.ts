@@ -2970,6 +2970,26 @@ export class ChatOrchestratorService {
       const exitEntry = Array.from(activeProviderInvocations.entries()).find(
         ([, entry]) => entry.sessionId === sessionId && entry.pid === handle.pid
       );
+      const hasReplacementInvocation =
+        handle.pid !== undefined &&
+        Array.from(activeProviderInvocations.entries()).some(([streamId, entry]) => {
+          if (entry.sessionId !== sessionId) {
+            return false;
+          }
+          if (exitEntry && streamId === exitEntry[0]) {
+            return false;
+          }
+          if (!entry.pid) {
+            return false;
+          }
+          return entry.pid !== handle.pid;
+        });
+      if (hasReplacementInvocation) {
+        if (exitEntry) {
+          unregisterProviderInvocation(exitEntry[0]);
+        }
+        return;
+      }
       if (exitEntry?.[1]?.suppressStopEvent) {
         const [streamId, entry] = exitEntry;
         entry.suppressStopEvent = false;

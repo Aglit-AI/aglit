@@ -4190,6 +4190,69 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ]
   );
 
+  const streamPreviewContainerRef = useRef<HTMLDivElement | null>(null);
+  const streamPreviewDragRef = useRef({
+    active: false,
+    startX: 0,
+    scrollLeft: 0,
+    dragged: false,
+  });
+
+  const handleStreamPreviewPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      const container = streamPreviewContainerRef.current;
+      if (!container) return;
+      streamPreviewDragRef.current = {
+        active: true,
+        startX: event.clientX,
+        scrollLeft: container.scrollLeft,
+        dragged: false,
+      };
+      container.setPointerCapture(event.pointerId);
+    },
+    []
+  );
+
+  const handleStreamPreviewPointerMove = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const state = streamPreviewDragRef.current;
+      if (!state.active) return;
+      const container = streamPreviewContainerRef.current;
+      if (!container) return;
+      const delta = event.clientX - state.startX;
+      if (!state.dragged && Math.abs(delta) > 4) {
+        state.dragged = true;
+      }
+      container.scrollLeft = state.scrollLeft - delta;
+    },
+    []
+  );
+
+  const handleStreamPreviewPointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const container = streamPreviewContainerRef.current;
+    if (container) {
+      container.releasePointerCapture(event.pointerId);
+    }
+    streamPreviewDragRef.current.active = false;
+  }, []);
+
+  const handleStreamPreviewClickCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (streamPreviewDragRef.current.dragged) {
+      event.preventDefault();
+      event.stopPropagation();
+      streamPreviewDragRef.current.dragged = false;
+    }
+  }, []);
+
+  const handleStreamPreviewWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
+    const container = streamPreviewContainerRef.current;
+    if (!container) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    container.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, []);
+
   const mainPanel = (
     <div className={mainPanelClasses}>
       {!hideHeader ? (
@@ -4242,7 +4305,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   : 'flex justify-start pl-2 pr-2 pt-2 pb-2'
             }
           >
-            <div className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent">
+            <div
+              ref={streamPreviewContainerRef}
+              className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent cursor-grab active:cursor-grabbing"
+              onPointerDown={handleStreamPreviewPointerDown}
+              onPointerMove={handleStreamPreviewPointerMove}
+              onPointerUp={handleStreamPreviewPointerUp}
+              onPointerLeave={handleStreamPreviewPointerUp}
+              onClickCapture={handleStreamPreviewClickCapture}
+              onWheel={handleStreamPreviewWheel}
+            >
               {orderedStreams.map(stream => {
                 const previewSessionId = stream.sessionId ?? sessionIdForStreams ?? null;
                 if (!previewSessionId) return null;

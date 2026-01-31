@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
     <AssemblyName>WindowsAudioCaptureHelper</AssemblyName>
     <RootNamespace>WindowsAudioCaptureHelper</RootNamespace>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
 
   <ItemGroup>

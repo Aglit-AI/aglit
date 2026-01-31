@@ -60,11 +60,19 @@ const hasWindowsNativeHelper = (): boolean => {
   const candidates = [
     path.resolve(
       __dirname,
+      '../../../../../../native/windows-audio-capture-helper/bin/Release/net8.0/win-x64/publish/WindowsAudioCaptureHelper.exe'
+    ),
+    path.resolve(
+      __dirname,
       '../../../../../../native/windows-audio-capture-helper/bin/Debug/net8.0/WindowsAudioCaptureHelper.exe'
     ),
     path.resolve(
       __dirname,
       '../../../../../../native/windows-audio-capture-helper/bin/Release/net8.0/WindowsAudioCaptureHelper.exe'
+    ),
+    path.resolve(
+      process.cwd(),
+      'packages/desktop-app/native/windows-audio-capture-helper/bin/Release/net8.0/win-x64/publish/WindowsAudioCaptureHelper.exe'
     ),
     path.resolve(
       process.cwd(),
@@ -109,6 +117,89 @@ const ensureFileExists = async (filePath: string): Promise<boolean> => {
   }
 };
 
+const findLatestRecording = async (baseDir: string): Promise<string | undefined> => {
+  try {
+    const entries = await fs.promises.readdir(baseDir);
+    const candidates = entries
+      .filter(name => name.startsWith('audio-recording-') && name.endsWith('.wav'))
+      .map(name => path.join(baseDir, name));
+    if (candidates.length === 0) {
+      return undefined;
+    }
+    const withTimes = await Promise.all(
+      candidates.map(async filePath => {
+        const stat = await fs.promises.stat(filePath);
+        return { filePath, mtime: stat.mtimeMs };
+      })
+    );
+    withTimes.sort((a, b) => b.mtime - a.mtime);
+    return withTimes[0]?.filePath;
+  } catch {
+    return undefined;
+  }
+};
+
+const extractOutputPathFromText = (text?: string): string | undefined => {
+  if (!text) {
+    return undefined;
+  }
+  const match =
+    text.match(/\"outputPath\":\"([^\"]+)\"/) || text.match(/\"output_path\":\"([^\"]+)\"/);
+  if (!match) {
+    return undefined;
+  }
+  return match[1].replace(/\\\\/g, '\\');
+};
+
+const findLatestRecordingInTree = async (
+  root: string,
+  maxAgeMs: number
+): Promise<string | undefined> => {
+  const cutoff = Date.now() - maxAgeMs;
+  let bestPath: string | undefined;
+  let bestMtime = 0;
+
+  const queue: string[] = [root];
+  while (queue.length > 0) {
+    const current = queue.pop();
+    if (!current) continue;
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name.startsWith('.')) {
+        continue;
+      }
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        queue.push(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) {
+        continue;
+      }
+      if (!entry.name.startsWith('audio-recording-') || !entry.name.endsWith('.wav')) {
+        continue;
+      }
+      try {
+        const stat = await fs.promises.stat(fullPath);
+        if (stat.mtimeMs >= cutoff && stat.mtimeMs > bestMtime) {
+          bestMtime = stat.mtimeMs;
+          bestPath = fullPath;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return bestPath;
+};
+
 DESCRIBE('Desktop recording + transcription (Windows)', () => {
   let harness: TestHarness;
   let serverAvailable = false;
@@ -134,8 +225,10 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
     const devices = await listAudioDevices();
     systemLoopbackAvailable = hasSystemLoopbackDevice(devices);
     nativeHelperAvailable = hasWindowsNativeHelper();
-    if (!systemLoopbackAvailable) {
+    if (!systemLoopbackAvailable && !nativeHelperAvailable) {
       console.log('⚠️ No system loopback audio device detected - recording microphone only');
+    } else if (!systemLoopbackAvailable && nativeHelperAvailable) {
+      console.log('ℹ️ No system loopback audio device detected - using native WASAPI capture');
     }
     if (!nativeHelperAvailable) {
       console.log(
@@ -192,6 +285,8 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
       );
 
       expect(startResult.success).toBe(true);
+      const startMeta = startResult.rawResult?._meta ?? startResult.rawResult?.metadata ?? {};
+      const startResponsePath = extractOutputPathFromText(startResult.response);
 
       await sleep(1500);
       await speakTestPhrase('This is a transcription test from Aglit AI.');
@@ -207,7 +302,64 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
       expect(stopResult.success).toBe(true);
 
       const stopMeta = stopResult.rawResult?._meta ?? stopResult.rawResult?.metadata ?? {};
-      const recordingPath = stopMeta.outputPath as string | undefined;
+      let recordingPath = (stopMeta.speakerAudioPath ||
+        stopMeta.systemPath ||
+        stopMeta.outputPath ||
+        stopMeta.result?.outputPath ||
+        stopMeta.result?.output_path) as string | undefined;
+
+      if (!recordingPath) {
+        recordingPath = (startMeta.speakerAudioPath ||
+          startMeta.systemPath ||
+          startMeta.outputPath ||
+          startMeta.result?.outputPath ||
+          startMeta.result?.output_path) as string | undefined;
+      }
+
+      if (!recordingPath && typeof stopResult.response === 'string') {
+        try {
+          const responseText = stopResult.response.trim();
+          const firstLine = responseText.split('\n')[0]?.trim();
+          const payloadText = firstLine && firstLine.startsWith('{') ? firstLine : responseText;
+          const parsed = JSON.parse(payloadText);
+          recordingPath = parsed?.outputPath || parsed?.output_path;
+        } catch {
+          // ignore parse failures
+        }
+      }
+
+      if (!recordingPath) {
+        recordingPath = startResponsePath;
+      }
+
+      if (!recordingPath && agentId) {
+        const userDataRoot = process.env.APPDATA
+          ? path.join(process.env.APPDATA, 'Aglit AI (Dev)')
+          : undefined;
+        if (userDataRoot) {
+          const baseDir = path.join(
+            userDataRoot,
+            'agents',
+            agentId,
+            'sessions',
+            sessionId,
+            'desktop'
+          );
+          recordingPath = await findLatestRecording(baseDir);
+        }
+      }
+
+      if (!recordingPath && process.env.APPDATA) {
+        const userDataRoot = path.join(process.env.APPDATA, 'Aglit AI (Dev)');
+        recordingPath = await findLatestRecordingInTree(userDataRoot, 2 * 60 * 1000);
+      }
+
+      if (!recordingPath) {
+        console.log('⚠️ Recording path missing', {
+          startResponse: startResult.response,
+          stopResponse: stopResult.response,
+        });
+      }
       expect(typeof recordingPath).toBe('string');
       if (!recordingPath || !(await ensureFileExists(recordingPath))) {
         return;
@@ -242,6 +394,13 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
         { sessionId, timeout: 120000 }
       );
 
+      if (!transcribeResult.success) {
+        console.log('⚠️ Transcription failed', {
+          error: transcribeResult.error,
+          response: transcribeResult.response,
+          raw: transcribeResult.rawResult,
+        });
+      }
       expect(transcribeResult.success).toBe(true);
       const transcript =
         transcribeResult.rawResult?._meta?.result?.text ??

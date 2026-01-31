@@ -1501,9 +1501,20 @@ export class SystemToolsProvider {
       }
 
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
+      const isHiddenAgentId =
+        targetAgentId === 'hidden' ||
+        targetAgentId.startsWith('agent-learning-') ||
+        targetAgentId.startsWith('agent-learning-session-') ||
+        targetAgentId.startsWith('agent-learning-tool-fix-');
+      const isHiddenSessionId =
+        typeof context?.sessionId === 'string' &&
+        context.sessionId.trim().toLowerCase() === 'hidden';
+      const shouldSkipNotifications = Boolean(
+        targetAgent?.hidden === true || isHiddenAgentId || isHiddenSessionId
+      );
 
       // Send push notification for session completion with the final message
-      if (context?.sessionId && targetAgentId !== 'unknown') {
+      if (context?.sessionId && targetAgentId !== 'unknown' && !shouldSkipNotifications) {
         const agentName = targetAgent?.name || targetAgentId;
         // Look up the first user message for the notification title
         let initialUserMessage: string | undefined;
@@ -1777,6 +1788,47 @@ export class SystemToolsProvider {
             sessionId: context.sessionId,
             timestamp: new Date().toISOString(),
           });
+
+          if (targetAgentId !== 'unknown') {
+            try {
+              const conversationLogPath = path.join(
+                PathManager.getUserDataPath(),
+                'agents',
+                targetAgentId,
+                'sessions',
+                context.sessionId,
+                'conversation.jsonl'
+              );
+              let alreadyLogged = false;
+              if (fs.existsSync(conversationLogPath)) {
+                const existingLog = fs.readFileSync(conversationLogPath, 'utf-8');
+                const lines = existingLog.trim().split('\n').filter(Boolean);
+                for (const line of lines.slice(-5)) {
+                  try {
+                    const entry = JSON.parse(line);
+                    if (entry?.role === 'user' && entry?.content === nextMessage) {
+                      alreadyLogged = true;
+                      break;
+                    }
+                  } catch {
+                    continue;
+                  }
+                }
+              }
+              if (!alreadyLogged) {
+                await this.chatHistoryService.logUserMessage(context.sessionId, targetAgentId, {
+                  content: nextMessage,
+                  timestamp: new Date(),
+                  metadata: {
+                    source: 'queued_user_message',
+                    sourceDetail: 'respond_to_user_followup',
+                  },
+                });
+              }
+            } catch (error) {
+              console.warn('[SystemTools] Failed to log follow-up user message:', error);
+            }
+          }
 
           // Use short timeout for openApps to avoid blocking follow-up response.
           const openAppsPromise =
@@ -2591,6 +2643,8 @@ export class SystemToolsProvider {
               recordingId: result.recordingId,
               sessionId: result.sessionId,
               outputPath: result.outputPath,
+              speakerAudioPath: result.speakerAudioPath,
+              microphoneAudioPath: result.microphoneAudioPath,
               sessionAssetUri: result.sessionAssetUri,
               startTime: result.startTime,
               captureMicrophoneAudio: result.captureMicrophoneAudio,
@@ -2606,6 +2660,8 @@ export class SystemToolsProvider {
           recordingId: result.recordingId,
           sessionId: result.sessionId,
           outputPath: result.outputPath,
+          speakerAudioPath: result.speakerAudioPath,
+          microphoneAudioPath: result.microphoneAudioPath,
           sessionAssetUri: result.sessionAssetUri,
           startTime: result.startTime,
           captureMicrophoneAudio: result.captureMicrophoneAudio,
@@ -2639,6 +2695,8 @@ export class SystemToolsProvider {
               recordingId: result.recordingId,
               sessionId: result.sessionId,
               outputPath: result.outputPath,
+              speakerAudioPath: result.speakerAudioPath,
+              microphoneAudioPath: result.microphoneAudioPath,
               sessionAssetUri: result.sessionAssetUri,
               startTime: result.startTime,
               endTime: result.endTime,
@@ -2654,6 +2712,8 @@ export class SystemToolsProvider {
           recordingId: result.recordingId,
           sessionId: result.sessionId,
           outputPath: result.outputPath,
+          speakerAudioPath: result.speakerAudioPath,
+          microphoneAudioPath: result.microphoneAudioPath,
           sessionAssetUri: result.sessionAssetUri,
           startTime: result.startTime,
           endTime: result.endTime,

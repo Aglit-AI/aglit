@@ -28,6 +28,8 @@ public static class Program
                 continue;
             }
 
+            line = line.TrimStart('\uFEFF');
+
             try
             {
                 var raw = JsonSerializer.Deserialize<RawCommand>(line, JsonOptions);
@@ -183,7 +185,9 @@ public static class Program
 
             WriteSuccess(command.RequestId, "Recording started", new ResponseData
             {
-                OutputPath = _outputPath,
+                OutputPath = ResolvePreferredOutputPath(),
+                SystemPath = _systemPath,
+                MicPath = _micPath,
                 IsRecording = true
             });
 
@@ -216,24 +220,11 @@ public static class Program
             var duration = DateTime.UtcNow - _startTime;
             _isRecording = false;
 
-            if (_captureSpeaker && _captureMicrophone)
-            {
-                try
-                {
-                    await MixAsync(_systemPath!, _micPath!, _outputPath!);
-                    CleanupTempFile(_systemPath);
-                    CleanupTempFile(_micPath);
-                }
-                catch (Exception ex)
-                {
-                    WriteError($"Failed to mix audio: {ex.Message}", requestId);
-                    return;
-                }
-            }
-
             WriteSuccess(requestId, "Recording stopped", new ResponseData
             {
-                OutputPath = _outputPath,
+                OutputPath = ResolvePreferredOutputPath(),
+                SystemPath = _systemPath,
+                MicPath = _micPath,
                 DurationSeconds = duration.TotalSeconds,
                 IsRecording = false
             });
@@ -244,7 +235,9 @@ public static class Program
             var duration = _isRecording ? DateTime.UtcNow - _startTime : (TimeSpan?)null;
             WriteSuccess(requestId, _isRecording ? "Recording in progress" : "Not recording", new ResponseData
             {
-                OutputPath = _outputPath,
+                OutputPath = ResolvePreferredOutputPath(),
+                SystemPath = _systemPath,
+                MicPath = _micPath,
                 DurationSeconds = duration?.TotalSeconds,
                 IsRecording = _isRecording
             });
@@ -298,9 +291,26 @@ public static class Program
                 var systemProvider = EnsureStereo(new WdlResamplingSampleProvider(systemReader, targetSampleRate));
                 var micProvider = EnsureStereo(new WdlResamplingSampleProvider(micReader, targetSampleRate));
 
-                var mixer = new MixingSampleProvider(new[] { systemProvider, micProvider }) { ReadFully = true };
+                // Let the mixer stop when all inputs finish to avoid infinite zero padding.
+                var mixer = new MixingSampleProvider(new[] { systemProvider, micProvider })
+                {
+                    ReadFully = false
+                };
                 WaveFileWriter.CreateWaveFile16(outputPath, mixer);
             });
+        }
+
+        private string? ResolvePreferredOutputPath()
+        {
+            if (_captureSpeaker && !string.IsNullOrWhiteSpace(_systemPath))
+            {
+                return _systemPath;
+            }
+            if (_captureMicrophone && !string.IsNullOrWhiteSpace(_micPath))
+            {
+                return _micPath;
+            }
+            return _outputPath;
         }
 
         private static ISampleProvider EnsureStereo(ISampleProvider provider)
@@ -374,6 +384,8 @@ public static class Program
     private sealed record ResponseData
     {
         public string? OutputPath { get; init; }
+        public string? SystemPath { get; init; }
+        public string? MicPath { get; init; }
         public double? DurationSeconds { get; init; }
         public bool? IsRecording { get; init; }
     }
