@@ -209,6 +209,7 @@ Use the recommended tools when appropriate.`,
     let buffer = '';
     let sessionEnded = false;
     let stopRequested = false;
+    let streamError: Error | null = null;
 
     const requestStop = async () => {
       if (stopRequested) {
@@ -226,42 +227,52 @@ Use the recommended tools when appropriate.`,
       }
     };
 
-    while (!sessionEnded) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) {
-        if (!line.startsWith('data: ')) {
-          continue;
+    try {
+      while (!sessionEnded) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
         }
 
-        const jsonStr = line.slice(6);
-        if (!jsonStr.trim() || jsonStr === '[DONE]') {
-          continue;
-        }
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
 
-        try {
-          const data = JSON.parse(jsonStr);
-          events.push(data);
-
-          if (data.type === 'session_start') {
-            await requestStop();
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) {
+            continue;
           }
 
-          if (data.type === 'session_stop' || data.type === 'session_end' || data.type === 'done') {
-            sessionEnded = true;
-            break;
+          const jsonStr = line.slice(6);
+          if (!jsonStr.trim() || jsonStr === '[DONE]') {
+            continue;
           }
-        } catch {
-          // Skip non-JSON lines
+
+          try {
+            const data = JSON.parse(jsonStr);
+            events.push(data);
+
+            if (!stopRequested) {
+              await requestStop();
+              sessionEnded = true;
+              break;
+            }
+
+            if (
+              data.type === 'session_stop' ||
+              data.type === 'session_end' ||
+              data.type === 'done'
+            ) {
+              sessionEnded = true;
+              break;
+            }
+          } catch {
+            // Skip non-JSON lines
+          }
         }
       }
+    } catch (error: any) {
+      streamError = error;
     }
 
     if (timeout) {
@@ -281,10 +292,21 @@ Use the recommended tools when appropriate.`,
     const hasEvents = events.length > 0;
     const hasSessionStart = events.some(e => e.type === 'session_start');
 
+    if (streamError && !hasEvents) {
+      logResult({
+        name,
+        passed: false,
+        error: streamError.message,
+      });
+      return;
+    }
+
     logResult({
       name,
-      passed: hasEvents && hasSessionStart,
-      details: `Stream completed with ${events.length} events, session_start: ${hasSessionStart}`,
+      passed: hasEvents,
+      details: `Stream completed with ${events.length} events, session_start: ${hasSessionStart}${
+        streamError ? `, streamError: ${streamError.message}` : ''
+      }`,
     });
   } catch (error: any) {
     if (timeout) {

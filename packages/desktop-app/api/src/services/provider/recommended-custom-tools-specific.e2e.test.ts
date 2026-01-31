@@ -22,6 +22,11 @@ const testCases: TestCase[] = [
     description: 'EDM music query should recommend Suno tool',
   },
   {
+    query: 'make music',
+    expectedToolKeyword: 'suno',
+    description: 'Generic music query should recommend Suno tool',
+  },
+  {
     query: 'get me my latest messages on Linkedin',
     expectedToolKeyword: 'linkedin',
     description: 'LinkedIn messages query should recommend LinkedIn tool',

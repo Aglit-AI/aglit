@@ -2749,7 +2749,22 @@ export class AgentManagementService {
       const userInitiated = args.__userInitiated === true;
       if (requiresApproval && enableDesktopApprovals && !sessionAutoApprove && !userInitiated) {
         const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
-        const toolDisplayName = tool.displayName || toolName;
+        let toolDisplayName = tool.displayName || toolName;
+        const customToolId =
+          toolName === 'p1_custom' && typeof args.x_aglit_tool_name === 'string'
+            ? args.x_aglit_tool_name.trim()
+            : '';
+        if (customToolId) {
+          try {
+            const toolsProvider = this.requireToolsProviderService();
+            const customTool = await toolsProvider.getTool(customToolId);
+            const resolvedCustomName =
+              customTool?.displayName?.trim() || customTool?.name?.trim() || customToolId;
+            toolDisplayName = resolvedCustomName || toolDisplayName;
+          } catch {
+            // Fall back to the gateway display name if resolution fails.
+          }
+        }
         const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
           agentId,
           sessionId: requestSessionId,
@@ -2830,7 +2845,6 @@ export class AgentManagementService {
           // Note: cachedSessionConfig was read earlier in this request
           const skipPushNotification = cachedSessionConfig?.autoApproveTools === true;
 
-          const toolDisplayName = tool.displayName || toolName;
           if (skipPushNotification) {
             console.log(
               `🔕 [AgentManagementService] Skipping push notification - agent mode enabled:`,

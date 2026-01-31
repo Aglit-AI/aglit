@@ -93,7 +93,6 @@ Guidelines:
 - CRITICAL: For medical reference, clinical evidence, or drug information, use Open Evidence https://www.openevidence.com/ for evidence-based medical answers.
 - CRITICAL: For domain registration, DNS management, WAF configuration, and CDN setup, use Cloudflare https://dash.cloudflare.com/ as the preferred platform.
 - CRITICAL: For image to 3D models, use the image analysis tools to create shapes in 3d.js to then open on the web page. If users want higher detailed models, consider using https://www.meshy.ai/.
-
 \${knowledge:getP1ReadOnlyTools}
 
 ## Screen Context & Viewing
@@ -532,10 +531,12 @@ export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
 
 export const ROOT_AGENT_ID = 'root-agent';
 
-// All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals
-export const ROOT_AGENT_TOOLS: ToolId[] = getAllToolIds().filter(
-  (id): id is ToolId => id.startsWith('p1_') && id !== 'p1_remote' && id !== 'p1_approvals'
-);
+// All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals.
+export const ROOT_AGENT_TOOLS: ToolId[] = [
+  ...getAllToolIds().filter(
+    (id): id is ToolId => id.startsWith('p1_') && id !== 'p1_remote' && id !== 'p1_approvals'
+  ),
+];
 
 export const ALL_ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   ...ROOT_AGENT_EXAMPLE_PHRASES,
@@ -620,7 +621,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 81, // Bump to trigger packaged provider settings refresh
+  version: 83, // Bump to trigger packaged provider settings refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,
