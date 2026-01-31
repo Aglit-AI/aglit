@@ -364,6 +364,28 @@ public static class User32 {
 '@
 Add-Type -TypeDefinition $user32Def -ErrorAction SilentlyContinue | Out-Null
 $foreground = [User32]::GetForegroundWindow()
+$genericTitles = @('App', 'Application Frame Host', 'ApplicationFrameHost', 'Window', 'Program')
+function Resolve-AppName([string]$processName, [string]$windowTitle, [string]$exePath) {
+  $title = if ($windowTitle) { $windowTitle.Trim() } else { '' }
+  $titleIsGeneric = (-not $title) -or ($genericTitles -contains $title)
+  $fileDescription = $null
+  $productName = $null
+  if ($exePath) {
+    try {
+      $versionInfo = (Get-Item -LiteralPath $exePath -ErrorAction Stop).VersionInfo
+      $fileDescription = $versionInfo.FileDescription
+      $productName = $versionInfo.ProductName
+    } catch {
+      $fileDescription = $null
+      $productName = $null
+    }
+  }
+  if ($processName -ieq 'ApplicationFrameHost' -and -not $titleIsGeneric) { return $title }
+  if ($fileDescription -and $fileDescription.Trim().Length -gt 0) { return $fileDescription }
+  if ($productName -and $productName.Trim().Length -gt 0) { return $productName }
+  if ($processName -ieq 'ApplicationFrameHost' -and $title) { return $title }
+  return $processName
+}
 $windows = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | ForEach-Object {
   $rect = New-Object RECT
   $hasRect = [User32]::GetWindowRect([IntPtr]$_.MainWindowHandle, [ref]$rect)
@@ -374,13 +396,21 @@ $windows = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWi
   } else { $null }
   $processName = $_.ProcessName
   $windowTitle = $_.MainWindowTitle
-  $appName = if ($processName -ieq 'ApplicationFrameHost' -and $windowTitle) { $windowTitle } else { $processName }
+  $exePath = $_.Path
+  if (-not $exePath) {
+    try {
+      $exePath = (Get-CimInstance Win32_Process -Filter "ProcessId = $($_.Id)" -ErrorAction Stop).ExecutablePath
+    } catch {
+      $exePath = $null
+    }
+  }
+  $appName = Resolve-AppName $processName $windowTitle $exePath
   $isFrontmost = if ($foreground -and [Int64]$foreground -eq [Int64]$_.MainWindowHandle) { $true } else { $false }
   [PSCustomObject]@{
     id = [Int64]$_.MainWindowHandle
     title = $windowTitle
     appName = $appName
-    appId = if ($_.Path) { $_.Path } else { $processName }
+    appId = if ($exePath) { $exePath } else { $processName }
     pid = $_.Id
     bounds = $bounds
     isFrontmost = $isFrontmost
