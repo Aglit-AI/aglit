@@ -4,3 +4,9 @@
 *.npz filter=lfs diff=lfs merge=lfs -text
 packages/desktop-app/resources/python-venvs/*.tar.gz filter=lfs diff=lfs merge=lfs -text
 packages/desktop-app/python-venvs/darwin/** filter=lfs diff=lfs merge=lfs -text
+packages/desktop-app/python-venvs/win32/** filter=lfs diff=lfs merge=lfs -text
+packages/desktop-app/python-venvs/home-assistant/** filter=lfs diff=lfs merge=lfs -text
+packages/desktop-app/python-venvs/kokoro-tts/** filter=lfs diff=lfs merge=lfs -text
+packages/desktop-app/python-venvs/vision/** filter=lfs diff=lfs merge=lfs -text
+packages/desktop-app/python-venvs/whisper/** filter=lfs diff=lfs merge=lfs -text
+packages/desktop-app/python-venvs/whisper-diarize-local/** filter=lfs diff=lfs merge=lfs -text
