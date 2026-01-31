@@ -121,11 +121,16 @@ export class CameraCaptureWorker {
       }
     }
 
+    const buildHint =
+      process.platform === 'win32'
+        ? 'Build the helper via `dotnet build packages/desktop-app/native/windows-camera-capture-helper/WindowsCameraCaptureHelper.csproj` or reinstall the desktop app.'
+        : 'Build the helper via `swift build` in packages/desktop-app/native/camera-capture-helper or reinstall the desktop app.';
+
     throw new Error(
       [
         'Camera capture helper not found.',
         ...candidates.map(candidate => `- ${candidate}`),
-        'Build the helper via `swift build` in packages/desktop-app/native/camera-capture-helper or reinstall the desktop app.',
+        buildHint,
       ].join('\n')
     );
   }
@@ -140,8 +145,8 @@ export class CameraCaptureWorker {
     }
 
     this.startPromise = new Promise<void>((resolve, reject) => {
-      if (process.platform !== 'darwin') {
-        reject(new Error('Camera capture helper is only available on macOS'));
+      if (process.platform !== 'darwin' && process.platform !== 'win32') {
+        reject(new Error('Camera capture helper is only available on macOS and Windows'));
         return;
       }
 

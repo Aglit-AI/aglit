@@ -11,7 +11,7 @@
  * - Tool approvals
  * - Avatar mode vs Chat mode (based on mode prop)
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Agent } from '../../stores/agentStore';
 import type { ApiAgent } from '../../types/api';
@@ -76,6 +76,10 @@ export function WindowedChatApp() {
   const [wakeWords, setWakeWords] = useState<string[] | undefined>();
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
   const sessionIdRef = useRef<string | null>(null);
+  const initialSessionRef = useMemo(
+    () => (sessionId ? ({ id: sessionId } as any) : null),
+    [sessionId]
+  );
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -101,6 +105,9 @@ export function WindowedChatApp() {
   const handleSessionIdChange = useCallback(
     (newSessionId: string | null) => {
       if (!newSessionId) {
+        if (sessionIdRef.current) {
+          return;
+        }
         setSessionId(null);
         return;
       }
@@ -108,6 +115,10 @@ export function WindowedChatApp() {
         console.warn('[WindowedChat] Ignoring invalid sessionId equal to agentId');
         return;
       }
+      if (newSessionId === sessionIdRef.current) {
+        return;
+      }
+      sessionIdRef.current = newSessionId;
       setSessionId(newSessionId);
       if (agentId && newSessionId) {
         getWindowedChatAPI()
@@ -143,6 +154,7 @@ export function WindowedChatApp() {
         return;
       }
       // Update session ID - ChatDialog will load the existing session without a remount
+      sessionIdRef.current = newSessionId;
       setSessionId(newSessionId);
     });
 
@@ -166,6 +178,9 @@ export function WindowedChatApp() {
       setAgentId(state.agentId);
 
       // Always set sessionId - if null, start fresh (don't retain old session from preloaded window)
+      if (nextSessionId) {
+        sessionIdRef.current = nextSessionId;
+      }
       setSessionId(nextSessionId);
 
       if (state.mode) {
@@ -221,7 +236,9 @@ export function WindowedChatApp() {
           console.log('[WindowedChat] getState: sessionId already set by onInit, skipping');
           return prev;
         }
-
+        if (state.sessionId) {
+          sessionIdRef.current = state.sessionId;
+        }
         return state.sessionId ?? null;
       });
 
@@ -292,6 +309,7 @@ export function WindowedChatApp() {
             setAgentId(state.agentId);
           }
           if (!sessionId && state.sessionId) {
+            sessionIdRef.current = state.sessionId;
             setSessionId(state.sessionId);
           }
           if (!modeInitializedRef.current) {
@@ -366,7 +384,7 @@ export function WindowedChatApp() {
         agentId={agentId}
         mode={mode}
         windowed={true}
-        initialSession={sessionId ? ({ id: sessionId } as any) : null}
+        initialSession={initialSessionRef}
         allowSessionActions={true}
         hideHeader={true}
         examplePhraseTagFilter={examplePhraseTagFilter}

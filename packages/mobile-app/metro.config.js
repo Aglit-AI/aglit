@@ -1,5 +1,6 @@
 const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
+const { exclusionList } = require('metro-config');
 
 // Get the monorepo root
 const monorepoRoot = path.resolve(__dirname, '../..');
@@ -8,7 +9,7 @@ const mobileNodeModules = path.resolve(__dirname, 'node_modules');
 const config = getDefaultConfig(__dirname);
 
 // Exclude problematic directories from Metro file watching (Windows symlink/permission issues)
-config.resolver.blockList = [
+const extraBlockList = [
   /\.venv[^/\\]*[/\\].*/, // Python virtual environments
   /python-venvs[/\\].*/, // Python venvs in desktop-app
   /ios[/\\]Pods[/\\].*/, // iOS CocoaPods
@@ -20,7 +21,11 @@ config.resolver.blockList = [
   /darwin_arm64[/\\]?.*/, // macOS binaries
   /darwin_amd64[/\\]?.*/, // macOS binaries
   /node-pty[/\\]build[/\\].*/, // node-pty build artifacts (missing on Windows)
+  /dist-electron[/\\].*/, // Electron build outputs
+  /_electron-tmp[/\\].*/, // Electron temp build directory
 ];
+const existingBlockList = Array.isArray(config.resolver.blockList) ? config.resolver.blockList : [];
+config.resolver.blockList = exclusionList([...existingBlockList, ...extraBlockList]);
 
 // Required for pnpm monorepos - watch workspace packages but avoid root node_modules
 config.watchFolders = [path.resolve(monorepoRoot, 'packages')];

@@ -591,12 +591,17 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       return '';
     }
 
+    const normalized = this.normalizeSegments(segments);
+    if (normalized.length === 0) {
+      return '';
+    }
+
     const speakerMap = new Map<string, string>();
     const result: string[] = [];
     let currentSpeaker = '';
     let currentText = '';
 
-    for (const segment of segments) {
+    for (const segment of normalized) {
       const speaker = this.mapSpeakerLabel(segment.speaker, speakerMap);
       const text = segment.text?.trim();
       if (!text) continue;
@@ -617,6 +622,43 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
     }
 
     return result.join('\n');
+  }
+
+  private normalizeSegments(segments: TranscriptionSegment[]): TranscriptionSegment[] {
+    const sorted = segments
+      .filter(
+        segment => segment && typeof segment.start === 'number' && typeof segment.end === 'number'
+      )
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+
+    const output: TranscriptionSegment[] = [];
+    const overlapPadding = 0.05;
+
+    for (const segment of sorted) {
+      const text = segment.text?.trim();
+      if (!text) {
+        continue;
+      }
+
+      const prev = output[output.length - 1];
+      if (prev) {
+        const sameSpeaker = (prev.speaker || 'UNKNOWN') === (segment.speaker || 'UNKNOWN');
+        const sameText = prev.text?.trim() === text;
+        const overlapping = segment.start <= (prev.end ?? prev.start) + overlapPadding;
+        const nearSameStart = Math.abs(segment.start - prev.start) <= overlapPadding;
+
+        if (
+          (sameSpeaker && sameText && (overlapping || nearSameStart)) ||
+          (sameText && nearSameStart)
+        ) {
+          continue;
+        }
+      }
+
+      output.push({ ...segment, text });
+    }
+
+    return output;
   }
 
   private mapSpeakerLabel(speaker: string | undefined, map: Map<string, string>): string {

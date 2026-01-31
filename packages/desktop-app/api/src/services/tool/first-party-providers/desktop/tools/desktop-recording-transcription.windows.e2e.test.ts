@@ -32,6 +32,52 @@ const hasBinary = async (bin: string): Promise<boolean> => {
   }
 };
 
+const listAudioDevices = async (): Promise<string[]> => {
+  try {
+    await execFileAsync('ffmpeg', ['-list_devices', 'true', '-f', 'dshow', '-i', 'dummy']);
+  } catch (error: any) {
+    const stderr = (error?.stderr || error?.stdout || '').toString();
+    const matches = Array.from(
+      stderr.matchAll(/\"([^\"]+)\"\\s*\\(audio\\)/g)
+    ) as RegExpMatchArray[];
+    return matches.map(match => match[1]).filter((value): value is string => Boolean(value));
+  }
+  return [];
+};
+
+const hasSystemLoopbackDevice = (devices: string[]): boolean => {
+  const patterns = [
+    /stereo mix/i,
+    /what u hear/i,
+    /wave out/i,
+    /virtual-audio-capturer/i,
+    /loopback/i,
+  ];
+  return devices.some(name => patterns.some(pattern => pattern.test(name)));
+};
+
+const hasWindowsNativeHelper = (): boolean => {
+  const candidates = [
+    path.resolve(
+      __dirname,
+      '../../../../../../native/windows-audio-capture-helper/bin/Debug/net8.0/WindowsAudioCaptureHelper.exe'
+    ),
+    path.resolve(
+      __dirname,
+      '../../../../../../native/windows-audio-capture-helper/bin/Release/net8.0/WindowsAudioCaptureHelper.exe'
+    ),
+    path.resolve(
+      process.cwd(),
+      'packages/desktop-app/native/windows-audio-capture-helper/bin/Debug/net8.0/WindowsAudioCaptureHelper.exe'
+    ),
+    path.resolve(
+      process.cwd(),
+      'packages/desktop-app/native/windows-audio-capture-helper/bin/Release/net8.0/WindowsAudioCaptureHelper.exe'
+    ),
+  ];
+  return candidates.some(candidate => fs.existsSync(candidate));
+};
+
 const VIDEO_URLS = [
   'https://archive.org/download/ElephantsDream/ed_1024_512kb.mp4',
   'https://archive.org/download/ElephantsDream/ed_1024_1024kb.mp4',
@@ -69,6 +115,8 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
   let agentId: string | null = null;
   let ffmpegAvailable = false;
   let ffprobeAvailable = false;
+  let systemLoopbackAvailable = false;
+  let nativeHelperAvailable = false;
 
   beforeAll(async () => {
     jest.setTimeout(TEST_TIMEOUT_MS);
@@ -81,6 +129,18 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
     if (!ffmpegAvailable || !ffprobeAvailable) {
       console.log('⚠️ ffmpeg/ffprobe not available - skipping transcription e2e');
       return;
+    }
+
+    const devices = await listAudioDevices();
+    systemLoopbackAvailable = hasSystemLoopbackDevice(devices);
+    nativeHelperAvailable = hasWindowsNativeHelper();
+    if (!systemLoopbackAvailable) {
+      console.log('⚠️ No system loopback audio device detected - recording microphone only');
+    }
+    if (!nativeHelperAvailable) {
+      console.log(
+        '⚠️ Windows native audio helper not built - speaker capture may require loopback device'
+      );
     }
 
     harness = new TestHarness();
@@ -125,7 +185,7 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
         {
           action: 'start_audio_recording',
           captureMicrophoneAudio: true,
-          captureSpeakerAudio: true,
+          captureSpeakerAudio: nativeHelperAvailable || systemLoopbackAvailable,
         },
         agentId,
         { sessionId, timeout: 20000 }
@@ -187,7 +247,11 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
         transcribeResult.rawResult?._meta?.result?.text ??
         transcribeResult.rawResult?.result?.text ??
         '';
-      expect(transcript.trim().length).toBeGreaterThan(0);
+      if (systemLoopbackAvailable || nativeHelperAvailable) {
+        expect(transcript.trim().length).toBeGreaterThan(0);
+      } else {
+        console.log('⚠️ Skipping transcript content assertion without system loopback audio.');
+      }
     },
     TEST_TIMEOUT_MS
   );

@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import CoreMedia
 import Foundation
 import ScreenCaptureKit
@@ -66,6 +67,12 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
     private var micOutputPath: String?
     private var micConverter: AVAudioConverter?
     private var micSampleCount: Int = 0
+    private var speakerEngine: AVAudioEngine?
+    private var speakerFile: AVAudioFile?
+    private var speakerOutputPath: String?
+    private var speakerConverter: AVAudioConverter?
+    private var speakerSampleCount: Int = 0
+    private var useBlackHoleForSpeaker = false
     private var captureMicrophone = false
     private var captureSpeaker = true
     private var finalOutputPath: String?
@@ -101,7 +108,30 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
             micOutputPath = path
         }
 
-        if captureSpeaker {
+        let blackHoleDeviceId = findAudioDeviceId(matching: "BlackHole")
+        let defaultOutputName = getDefaultOutputDeviceName()
+        let blackHoleActive = defaultOutputName?.lowercased().contains("blackhole") == true
+        useBlackHoleForSpeaker = blackHoleDeviceId != nil && blackHoleActive
+
+        if blackHoleDeviceId != nil && !blackHoleActive {
+            log("BlackHole device found but not active output; using ScreenCaptureKit.")
+        }
+
+        if captureSpeaker && useBlackHoleForSpeaker {
+            if let systemPath = outputPath, let deviceId = blackHoleDeviceId {
+                speakerOutputPath = systemPath
+                do {
+                    try startSpeakerCapture(to: systemPath, deviceId: deviceId)
+                } catch {
+                    log("BlackHole capture failed, falling back to ScreenCaptureKit: \(error)")
+                    useBlackHoleForSpeaker = false
+                }
+            } else {
+                useBlackHoleForSpeaker = false
+            }
+        }
+
+        if captureSpeaker && !useBlackHoleForSpeaker {
             // Get shareable content
             let content = try await SCShareableContent.current
 
@@ -163,6 +193,7 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
         self.isRecording = true
         self.sampleCount = 0
         self.micSampleCount = 0
+        self.speakerSampleCount = 0
 
         log("Started audio capture to: \(path)")
     }
@@ -174,11 +205,15 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
 
         isRecording = false
 
-        if captureSpeaker, let stream = stream {
-            do {
-                try await stream.stopCapture()
-            } catch {
-                log("Warning: Error stopping stream: \(error)")
+        if captureSpeaker {
+            if useBlackHoleForSpeaker {
+                stopSpeakerCapture()
+            } else if let stream = stream {
+                do {
+                    try await stream.stopCapture()
+                } catch {
+                    log("Warning: Error stopping stream: \(error)")
+                }
             }
         }
 
@@ -205,7 +240,7 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
             }
         }
 
-        log("Stopped audio capture. Duration: \(duration)s, Samples: \(sampleCount), MicSamples: \(micSampleCount)")
+        log("Stopped audio capture. Duration: \(duration)s, Samples: \(sampleCount), MicSamples: \(micSampleCount), SpeakerSamples: \(speakerSampleCount)")
 
         return (finalPath, duration)
     }
@@ -400,6 +435,80 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
         micConverter = nil
     }
 
+    private func startSpeakerCapture(to path: String, deviceId: AudioDeviceID) throws {
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+
+        try setInputDevice(inputNode: inputNode, deviceId: deviceId)
+
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+
+        guard let outputFormat = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: 44100,
+            channels: 2,
+            interleaved: true
+        ) else {
+            throw AudioCaptureError.streamError("Failed to create speaker output format")
+        }
+
+        let url = URL(fileURLWithPath: path)
+        let speakerFile = try AVAudioFile(
+            forWriting: url,
+            settings: outputFormat.settings,
+            commonFormat: .pcmFormatInt16,
+            interleaved: true
+        )
+
+        let converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+        let speakerQueue = DispatchQueue(label: "ai.aglit.audio-capture.speaker")
+
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+            speakerQueue.async {
+                guard let self = self, let converter = converter else { return }
+                let inputFrames = buffer.frameLength
+                if inputFrames == 0 {
+                    return
+                }
+                let outputCapacity = AVAudioFrameCount(
+                    (Double(inputFrames) * outputFormat.sampleRate / inputFormat.sampleRate) + 1
+                )
+                guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outputCapacity) else {
+                    return
+                }
+
+                var error: NSError?
+                let status = converter.convert(to: outputBuffer, error: &error) { _, outStatus in
+                    outStatus.pointee = .haveData
+                    return buffer
+                }
+
+                if status == .haveData || status == .inputRanDry {
+                    do {
+                        try speakerFile.write(from: outputBuffer)
+                        self.speakerSampleCount += Int(outputBuffer.frameLength)
+                    } catch {
+                        self.log("Error writing speaker audio: \(error)")
+                    }
+                }
+            }
+        }
+
+        try engine.start()
+
+        self.speakerEngine = engine
+        self.speakerFile = speakerFile
+        self.speakerConverter = converter
+    }
+
+    private func stopSpeakerCapture() {
+        speakerEngine?.inputNode.removeTap(onBus: 0)
+        speakerEngine?.stop()
+        speakerEngine = nil
+        speakerFile = nil
+        speakerConverter = nil
+    }
+
     private func mixAudioFiles(systemPath: String, micPath: String, outputPath: String) throws {
         let systemUrl = URL(fileURLWithPath: systemPath)
         let micUrl = URL(fileURLWithPath: micPath)
@@ -482,6 +591,147 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
     private func log(_ message: String) {
         let timestamp = ISO8601DateFormatter().string(from: Date())
         FileHandle.standardError.write("[\(timestamp)] \(message)\n".data(using: .utf8)!)
+    }
+
+    private func findAudioDeviceId(matching nameSubstring: String) -> AudioDeviceID? {
+        let devices = listInputDevices()
+        for (deviceId, name) in devices {
+            if name.lowercased().contains(nameSubstring.lowercased()) {
+                return deviceId
+            }
+        }
+        return nil
+    }
+
+    private func getDefaultOutputDeviceName() -> String? {
+        var deviceId = AudioDeviceID(0)
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMaster
+        )
+        var dataSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize,
+            &deviceId
+        )
+        if status != noErr {
+            return nil
+        }
+        return getDeviceName(deviceId)
+    }
+
+    private func listInputDevices() -> [(AudioDeviceID, String)] {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMaster
+        )
+
+        var dataSize: UInt32 = 0
+        let status = AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject),
+            &propertyAddress,
+            0,
+            nil,
+            &dataSize
+        )
+        if status != noErr {
+            return []
+        }
+
+        let deviceCount = Int(dataSize) / MemoryLayout<AudioDeviceID>.size
+        var deviceIds = [AudioDeviceID](repeating: 0, count: deviceCount)
+        var mutableSize = dataSize
+        let dataStatus = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &propertyAddress,
+            0,
+            nil,
+            &mutableSize,
+            &deviceIds
+        )
+        if dataStatus != noErr {
+            return []
+        }
+
+        var results: [(AudioDeviceID, String)] = []
+        for deviceId in deviceIds where deviceHasInput(deviceId) {
+            if let name = getDeviceName(deviceId) {
+                results.append((deviceId, name))
+            }
+        }
+        return results
+    }
+
+    private func deviceHasInput(_ deviceId: AudioDeviceID) -> Bool {
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMaster
+        )
+        var dataSize: UInt32 = 0
+        let status = AudioObjectGetPropertyDataSize(deviceId, &propertyAddress, 0, nil, &dataSize)
+        if status != noErr {
+            return false
+        }
+        let rawPointer = UnsafeMutableRawPointer.allocate(
+            byteCount: Int(dataSize),
+            alignment: MemoryLayout<AudioBufferList>.alignment
+        )
+        defer { rawPointer.deallocate() }
+        let bufferList = rawPointer.bindMemory(to: AudioBufferList.self, capacity: 1)
+        var mutableSize = dataSize
+        let dataStatus = AudioObjectGetPropertyData(
+            deviceId,
+            &propertyAddress,
+            0,
+            nil,
+            &mutableSize,
+            bufferList
+        )
+        if dataStatus != noErr {
+            return false
+        }
+        return bufferList.pointee.mNumberBuffers > 0
+    }
+
+    private func getDeviceName(_ deviceId: AudioDeviceID) -> String? {
+        var name: CFString = "" as CFString
+        var propertyAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioObjectPropertyName,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMaster
+        )
+        var dataSize = UInt32(MemoryLayout<CFString>.size)
+        let status = AudioObjectGetPropertyData(deviceId, &propertyAddress, 0, nil, &dataSize, &name)
+        if status != noErr {
+            return nil
+        }
+        return name as String
+    }
+
+    private func setInputDevice(inputNode: AVAudioInputNode, deviceId: AudioDeviceID) throws {
+        guard let audioUnit = inputNode.audioUnit else {
+            throw AudioCaptureError.streamError("Input audio unit unavailable")
+        }
+        var deviceIdVar = deviceId
+        let size = UInt32(MemoryLayout.size(ofValue: deviceIdVar))
+        let status = AudioUnitSetProperty(
+            audioUnit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &deviceIdVar,
+            size
+        )
+        if status != noErr {
+            throw AudioCaptureError.streamError("Failed to set input device (\(status))")
+        }
     }
 }
 

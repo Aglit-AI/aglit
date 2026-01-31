@@ -23,9 +23,13 @@ import type {
   ToolId,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { isValidToolId } from '@aglit-ai/types';
-import { sanitizeBugReports } from '@aglit-ai/types';
-import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+import {
+  isHiddenAgentId,
+  isHiddenSessionId,
+  isValidToolId,
+  sanitizeBugReports,
+  WELL_KNOWN_APP_IDS,
+} from '@aglit-ai/types';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
 
 import {
@@ -66,6 +70,28 @@ import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { resolveToolReason } from '../utils/toolReason';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
+
+export const resolveSessionIdForRef = ({
+  sessionId,
+  initialSessionId,
+  currentSessionId,
+  previousSessionId,
+  normalize,
+}: {
+  sessionId: string | null;
+  initialSessionId?: string | null;
+  currentSessionId?: string | null;
+  previousSessionId?: string | null;
+  normalize: (value?: string | null) => string | null;
+}): string | null => {
+  return (
+    normalize(sessionId) ??
+    normalize(initialSessionId) ??
+    normalize(currentSessionId) ??
+    normalize(previousSessionId) ??
+    null
+  );
+};
 
 // Event types that should be forwarded to the avatar overlay
 const AVATAR_OVERLAY_EVENT_TYPES = new Set([
@@ -2751,9 +2777,18 @@ export function useChatDialogController({
   );
 
   useEffect(() => {
-    sessionIdRef.current = normalizeSessionId(sessionId);
+    const nextSessionId = resolveSessionIdForRef({
+      sessionId,
+      initialSessionId: initialSession?.id ?? null,
+      currentSessionId: currentSession?.id ?? null,
+      previousSessionId: sessionIdRef.current,
+      normalize: normalizeSessionId,
+    });
+    if (nextSessionId !== sessionIdRef.current) {
+      sessionIdRef.current = nextSessionId;
+    }
     appliedSnapshotVersionRef.current = null;
-  }, [normalizeSessionId, sessionId]);
+  }, [normalizeSessionId, sessionId, initialSession?.id, currentSession?.id]);
 
   // Track when we last submitted to prevent refresh from overwriting optimistic updates
   const lastQueueSubmitTimeRef = useRef<number>(0);
@@ -5272,6 +5307,16 @@ export function useChatDialogController({
         // Show desktop notification for tool approval (Electron or Web)
         // Prevent duplicate notifications by tracking approval IDs
         const approvalId = pausedAction.id;
+        const resolvedAgentId = resolvedAgent?.id ?? agentId ?? null;
+        if (isHiddenSessionId(trackedSessionId) || isHiddenAgentId(resolvedAgentId)) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '[ChatDialogController] Skipping notification for hidden session',
+              { trackedSessionId, agentId: resolvedAgentId, approvalId },
+            ]);
+          }
+          return;
+        }
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog(() => [
             '📢 [ChatDialogController] Tool approval notification check:',
@@ -6135,11 +6180,32 @@ export function useChatDialogController({
       setErrorBanner(null);
       setLocallyAborted(false); // Reset abort flag when starting new message
 
-      let existingSessionId = sessionId || currentSession?.id || null;
+      let existingSessionId =
+        normalizeSessionId(sessionIdRef.current) ??
+        normalizeSessionId(sessionId) ??
+        normalizeSessionId(currentSession?.id) ??
+        normalizeSessionId(initialSession?.id) ??
+        null;
 
-      // Don't reuse ended/stopped sessions - force creation of a new one
-      if (existingSessionId && (endedSessionsMap[existingSessionId] || isStoppedSession)) {
-        existingSessionId = null;
+      // Don't reuse ended sessions unless we already have conversation context for them.
+      // This prevents accidental new sessions when reopening a known chat after restart.
+      if (existingSessionId && endedSessionsMap[existingSessionId]) {
+        const existingConversation = useSessionConversationStore
+          .getState()
+          .getConversation(existingSessionId);
+        const hasConversationContext =
+          Boolean(existingConversation) ||
+          currentSession?.id === existingSessionId ||
+          initialSession?.id === existingSessionId;
+
+        if (!hasConversationContext) {
+          existingSessionId = null;
+        } else if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog(() => [
+            '[ChatDialogController] Reusing ended session with loaded context',
+            { existingSessionId },
+          ]);
+        }
       }
 
       if (forkedFromSessionId && existingSessionId === forkedFromSessionId) {
@@ -6643,6 +6709,8 @@ export function useChatDialogController({
       processStreamEvent,
       sessionId,
       forkedFromSessionId,
+      initialSession?.id,
+      normalizeSessionId,
       showError,
       info,
       queueMessageToSession,
@@ -6660,7 +6728,6 @@ export function useChatDialogController({
       markSessionActive,
       handleRejectTool,
       endedSessionsMap,
-      isStoppedSession,
       updateAwaitingUserMessageState,
     ]
   );

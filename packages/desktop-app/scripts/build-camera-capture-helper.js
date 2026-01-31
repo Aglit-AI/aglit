@@ -1,104 +1,21 @@
 #!/usr/bin/env node
 
 const { spawnSync } = require('child_process');
-const fs = require('fs');
 const path = require('path');
-const { needsRebuild, forceRebuild } = require('./swift-build-cache');
 
-const packageDir = path.resolve(__dirname, '..');
-const helperSourceDir = path.join(packageDir, 'native', 'camera-capture-helper');
-const outputDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'bin');
-const outputBinaryPath = path.join(outputDir, 'camera-capture-helper');
+const isWindows = process.platform === 'win32';
+const scriptName = isWindows
+  ? 'build-windows-camera-capture-helper.js'
+  : 'build-macos-camera-capture-helper.js';
 
-// Check if we're building for dev or prod
-const isDevBuild = process.argv.includes('--dev') || process.env.AGLIT_DEV_BUILD === '1';
-const buildConfig = isDevBuild ? 'debug' : 'release';
+const scriptPath = path.join(__dirname, scriptName);
+const result = spawnSync(process.execPath, [scriptPath, ...process.argv.slice(2)], {
+  stdio: 'inherit',
+});
 
-const binaryPath = path.join(
-  helperSourceDir,
-  '.build',
-  buildConfig,
-  'camera-capture-helper'
-);
-
-function log(message) {
-  console.log(`[camera-capture-helper] ${message}`);
+if (result.status !== null) {
+  process.exitCode = result.status;
+} else if (result.error) {
+  console.error('❌ [camera-capture-helper] Failed to run helper build script:', result.error);
+  process.exitCode = 1;
 }
-
-function ensureSwiftBinary() {
-  if (process.platform !== 'darwin') {
-    log('Skipping build (Camera capture helper is macOS-only).');
-    return false;
-  }
-
-  if (!fs.existsSync(helperSourceDir)) {
-    log(`Source directory not found: ${helperSourceDir}`);
-    return false;
-  }
-
-  // Check if rebuild is needed (skip if binary is up-to-date)
-  if (!forceRebuild() && !needsRebuild(binaryPath, helperSourceDir, 'camera-capture-helper')) {
-    return true; // Binary exists and is up-to-date
-  }
-
-  const buildArgs = ['build'];
-  if (!isDevBuild) {
-    buildArgs.push('-c', 'release');
-  }
-  log(`Building helper via "swift ${buildArgs.join(' ')}" (${buildConfig} mode)...`);
-  const buildResult = spawnSync('swift', buildArgs, {
-    cwd: helperSourceDir,
-    stdio: 'inherit',
-  });
-
-  if (buildResult.error) {
-    throw new Error(
-      `Failed to launch swift build (is Xcode Command Line Tools installed?): ${buildResult.error.message}`
-    );
-  }
-
-  if (buildResult.status !== 0) {
-    throw new Error('Failed to build camera-capture-helper (swift build exited with error).');
-  }
-
-  if (!fs.existsSync(binaryPath)) {
-    throw new Error(
-      `Camera capture helper binary not found after build: ${binaryPath}`
-    );
-  }
-
-  return true;
-}
-
-function copyBinaryToDist() {
-  // Only copy to dist-electron for production builds
-  // Dev mode uses the binary directly from .build/debug/
-  if (isDevBuild) {
-    log(`Dev build ready at ${binaryPath}`);
-    return;
-  }
-
-  fs.mkdirSync(outputDir, { recursive: true });
-  fs.copyFileSync(binaryPath, outputBinaryPath);
-  fs.chmodSync(outputBinaryPath, 0o755);
-  log(`Helper copied to ${outputBinaryPath}`);
-}
-
-function main() {
-  try {
-    const built = ensureSwiftBinary();
-    if (built) {
-      copyBinaryToDist();
-      log('Camera capture helper ready.');
-    }
-  } catch (error) {
-    console.error('❌ [camera-capture-helper] Build failed:', error);
-    process.exitCode = 1;
-  }
-}
-
-if (require.main === module) {
-  main();
-}
-
-module.exports = { main };

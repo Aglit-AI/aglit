@@ -49,10 +49,10 @@ export class CameraTool extends BaseTool {
       return this.executeRemote(action, args, context);
     }
 
-    // Desktop camera source (native macOS capture)
-    if (process.platform !== 'darwin') {
+    // Desktop camera source (native capture on macOS/Windows)
+    if (process.platform !== 'darwin' && process.platform !== 'win32') {
       return this.createErrorResult(
-        "Desktop camera capture is only available on macOS. Use source: 'remote' for browser capture.",
+        "Desktop camera capture is only available on macOS and Windows. Use source: 'remote' for browser capture.",
         { windowId: 'system' }
       );
     }

@@ -31,6 +31,7 @@ interface AudioRecordingState {
   captureMicrophoneAudio: boolean;
   captureSpeakerAudio: boolean;
   platform: NodeJS.Platform;
+  backend?: 'wasapi' | 'ffmpeg' | 'mac-helper';
   process?: ChildProcess;
 }
 
@@ -251,10 +252,195 @@ class AudioCaptureHelperClient {
   }
 }
 
+class WindowsAudioCaptureHelperClient {
+  private process: ChildProcess | null = null;
+  private rl: readline.Interface | null = null;
+  private logStream: fs.WriteStream | null = null;
+  private pendingRequests = new Map<
+    string,
+    {
+      resolve: (value: AudioCaptureResponse) => void;
+      reject: (error: Error) => void;
+      timer: NodeJS.Timeout;
+    }
+  >();
+
+  async startCapture(options: {
+    outputPath: string;
+    captureMicrophone?: boolean;
+    captureSpeaker?: boolean;
+  }): Promise<AudioCaptureResponse> {
+    await this.ensureHelperProcess();
+    const requestId = randomUUID();
+    return await this.sendCommand({
+      type: 'start',
+      requestId,
+      outputPath: options.outputPath,
+      captureMicrophone: options.captureMicrophone,
+      captureSpeaker: options.captureSpeaker,
+    });
+  }
+
+  async stopCapture(): Promise<AudioCaptureResponse> {
+    if (!this.process) {
+      return { type: 'success', requestId: 'none', message: 'No capture running' };
+    }
+    const requestId = randomUUID();
+    return await this.sendCommand({ type: 'stop', requestId });
+  }
+
+  private async ensureHelperProcess(): Promise<void> {
+    if (this.process && !this.process.killed) {
+      return;
+    }
+
+    const helperPath = this.resolveHelperPath();
+
+    return new Promise((resolve, reject) => {
+      try {
+        this.ensureLogStream();
+        const child = spawn(helperPath, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+        this.process = child;
+
+        const rlInterface = readline.createInterface({ input: child.stdout });
+        this.rl = rlInterface;
+
+        rlInterface.on('line', line => {
+          this.handleHelperLine(line);
+        });
+
+        child.stderr?.on('data', chunk => {
+          this.logStream?.write(chunk);
+          const text = chunk?.toString?.();
+          if (text && text.trim().length > 0) {
+            console.log('[WindowsAudioCapture] stderr:', text.trim());
+          }
+        });
+
+        child.once('error', error => {
+          reject(error);
+        });
+
+        child.once('spawn', () => {
+          resolve();
+        });
+
+        child.once('exit', () => {
+          this.process = null;
+          this.rl?.close();
+          this.rl = null;
+          this.closeLogStream();
+        });
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
+  private async sendCommand(command: any): Promise<AudioCaptureResponse> {
+    return new Promise((resolve, reject) => {
+      if (!this.process || !this.process.stdin) {
+        reject(new Error('Windows audio capture helper not running'));
+        return;
+      }
+
+      const timer = setTimeout(() => {
+        this.pendingRequests.delete(command.requestId);
+        reject(new Error('Windows audio capture command timed out'));
+      }, 30000);
+
+      this.pendingRequests.set(command.requestId, { resolve, reject, timer });
+
+      try {
+        this.process.stdin.write(JSON.stringify(command) + '\n');
+      } catch (error) {
+        this.pendingRequests.delete(command.requestId);
+        clearTimeout(timer);
+        reject(error as Error);
+      }
+    });
+  }
+
+  private handleHelperLine(line: string): void {
+    try {
+      const response = JSON.parse(line) as AudioCaptureResponse;
+
+      if (!response.requestId) {
+        console.warn('[WindowsAudioCapture] Response without requestId:', line);
+        return;
+      }
+
+      const pending = this.pendingRequests.get(response.requestId);
+      if (pending) {
+        this.pendingRequests.delete(response.requestId);
+        clearTimeout(pending.timer);
+        pending.resolve(response);
+      }
+    } catch (error) {
+      console.warn('[WindowsAudioCapture] Failed to parse response:', line);
+    }
+  }
+
+  private resolveHelperPath(): string {
+    const candidates = [
+      path.resolve(
+        __dirname,
+        '../../../../native/windows-audio-capture-helper/bin/Debug/net8.0/WindowsAudioCaptureHelper.exe'
+      ),
+      path.resolve(
+        __dirname,
+        '../../../../native/windows-audio-capture-helper/bin/Release/net8.0/WindowsAudioCaptureHelper.exe'
+      ),
+      path.resolve(
+        process.cwd(),
+        'packages/desktop-app/native/windows-audio-capture-helper/bin/Debug/net8.0/WindowsAudioCaptureHelper.exe'
+      ),
+      path.resolve(
+        process.cwd(),
+        'packages/desktop-app/native/windows-audio-capture-helper/bin/Release/net8.0/WindowsAudioCaptureHelper.exe'
+      ),
+      path.join(PathManager.getAppInstallationPath(), 'native/WindowsAudioCaptureHelper.exe'),
+    ];
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    throw new Error(
+      'Windows audio capture helper not found. Build it with: dotnet build packages/desktop-app/native/windows-audio-capture-helper/WindowsAudioCaptureHelper.csproj'
+    );
+  }
+
+  private ensureLogStream(): void {
+    if (this.logStream) {
+      return;
+    }
+    try {
+      const logDir = PathManager.getHelperLogDirectory();
+      fs.mkdirSync(logDir, { recursive: true });
+      this.logStream = fs.createWriteStream(path.join(logDir, 'windows-audio-capture-helper.log'), {
+        flags: 'a',
+      });
+    } catch {
+      this.logStream = null;
+    }
+  }
+
+  private closeLogStream(): void {
+    if (this.logStream) {
+      this.logStream.end();
+      this.logStream = null;
+    }
+  }
+}
+
 @singleton()
 export class AudioRecordingService {
   private readonly recordings = new Map<string, AudioRecordingState>();
   private readonly helperClient = new AudioCaptureHelperClient();
+  private readonly windowsHelperClient = new WindowsAudioCaptureHelperClient();
   private readonly execFileAsync = promisify(execFile);
 
   constructor(@inject(DesktopService) private readonly desktopService: DesktopService) {}
@@ -278,6 +464,7 @@ export class AudioRecordingService {
     }
 
     const outputPath = this.resolveOutputPath(sessionId, agentId, options.filename);
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     const recordingId = randomUUID().slice(0, 8);
 
     if (process.platform === 'darwin' && this.recordings.size > 0) {
@@ -296,9 +483,19 @@ export class AudioRecordingService {
     };
 
     if (process.platform === 'win32') {
-      state.process = await this.startWindowsRecording(state);
+      try {
+        await this.startWindowsNativeRecording(state);
+      } catch (error) {
+        console.warn(
+          '[AudioRecording] Native Windows capture failed, falling back to ffmpeg:',
+          error
+        );
+        state.process = await this.startWindowsRecording(state);
+        state.backend = 'ffmpeg';
+      }
     } else if (process.platform === 'darwin') {
       await this.startMacRecording(state);
+      state.backend = 'mac-helper';
     } else {
       throw new Error(`Audio recording is not supported on ${process.platform}`);
     }
@@ -327,7 +524,11 @@ export class AudioRecordingService {
     }
 
     if (state.platform === 'win32') {
-      await this.stopWindowsRecording(state);
+      if (state.backend === 'wasapi') {
+        await this.stopWindowsNativeRecording(state);
+      } else {
+        await this.stopWindowsRecording(state);
+      }
     } else if (state.platform === 'darwin') {
       await this.stopMacRecording();
     }
@@ -382,11 +583,12 @@ export class AudioRecordingService {
     let audioInputCount = 0;
 
     if (state.captureSpeakerAudio) {
-      if (systemDevice) {
-        audioInputs.push('-thread_queue_size', '512', '-f', 'dshow', '-i', `audio=${systemDevice}`);
-      } else {
-        audioInputs.push('-thread_queue_size', '512', '-f', 'wasapi', '-i', 'default');
+      if (!systemDevice) {
+        throw new Error(
+          'No system audio loopback device found. Enable "Stereo Mix" in Windows sound settings or install a virtual audio cable (e.g. VB-CABLE) to capture speaker output.'
+        );
       }
+      audioInputs.push('-thread_queue_size', '512', '-f', 'dshow', '-i', `audio=${systemDevice}`);
       audioInputCount += 1;
     }
 
@@ -451,6 +653,36 @@ export class AudioRecordingService {
     return recordingProcess;
   }
 
+  private async startWindowsNativeRecording(state: AudioRecordingState): Promise<void> {
+    const response = await this.windowsHelperClient.startCapture({
+      outputPath: state.outputPath,
+      captureMicrophone: state.captureMicrophoneAudio,
+      captureSpeaker: state.captureSpeakerAudio,
+    });
+
+    if (response.type === 'error') {
+      throw new Error(response.error || 'Failed to start Windows audio capture');
+    }
+
+    state.backend = 'wasapi';
+  }
+
+  private async stopWindowsNativeRecording(state: AudioRecordingState): Promise<void> {
+    const response = await this.windowsHelperClient.stopCapture();
+    if (response.type === 'error') {
+      throw new Error(response.error || 'Failed to stop Windows audio capture');
+    }
+
+    if (!fs.existsSync(state.outputPath)) {
+      throw new Error('Audio recording failed to capture audio');
+    }
+
+    const size = fs.statSync(state.outputPath).size;
+    if (size < 512) {
+      throw new Error('Audio recording failed to capture audio');
+    }
+  }
+
   private async stopWindowsRecording(state: AudioRecordingState): Promise<void> {
     const processHandle = state.process;
     if (!processHandle) {
@@ -477,11 +709,13 @@ export class AudioRecordingService {
 
     await new Promise(resolve => setTimeout(resolve, 500));
 
-    if (fs.existsSync(state.outputPath)) {
-      const size = fs.statSync(state.outputPath).size;
-      if (size < 512) {
-        throw new Error('Audio recording failed to capture audio');
-      }
+    if (!fs.existsSync(state.outputPath)) {
+      throw new Error('Audio recording failed to capture audio');
+    }
+
+    const size = fs.statSync(state.outputPath).size;
+    if (size < 512) {
+      throw new Error('Audio recording failed to capture audio');
     }
   }
 
@@ -505,18 +739,20 @@ export class AudioRecordingService {
   }
 
   private async listWindowsAudioDevices(): Promise<string[]> {
+    let output = '';
     try {
-      await this.execFileAsync('ffmpeg', ['-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'], {
-        windowsHide: true,
-      });
+      const result = await this.execFileAsync(
+        'ffmpeg',
+        ['-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'],
+        { windowsHide: true }
+      );
+      output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
     } catch (error: any) {
-      const stderr = (error?.stderr || error?.stdout || '').toString();
-      const matches = Array.from(
-        stderr.matchAll(/\"([^\"]+)\"\s*\(audio\)/g)
-      ) as RegExpMatchArray[];
-      return matches.map(match => match[1]).filter((value): value is string => Boolean(value));
+      output = (error?.stderr || error?.stdout || '').toString();
     }
-    return [];
+
+    const matches = Array.from(output.matchAll(/\"([^\"]+)\"\s*\(audio\)/g)) as RegExpMatchArray[];
+    return matches.map(match => match[1]).filter((value): value is string => Boolean(value));
   }
 
   private pickMicrophoneDevice(devices: string[]): string | null {

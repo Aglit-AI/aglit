@@ -910,12 +910,39 @@ export class PathManager {
   }
 
   static getCameraCaptureHelperPath(): string {
+    const platform = process.platform;
     if (this.isDevMode()) {
       // Dev: use locally built helper from native source
       const workspaceRoot = this.findWorkspaceRoot();
       if (!workspaceRoot) {
         throw new Error('Cannot find workspace root for dev camera-capture-helper');
       }
+      if (platform === 'win32') {
+        const distPath = path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'dist-electron',
+          'desktop-app',
+          'bin',
+          'WindowsCameraCaptureHelper.exe'
+        );
+        if (fs.existsSync(distPath)) {
+          return distPath;
+        }
+        return path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'native',
+          'windows-camera-capture-helper',
+          'bin',
+          'Debug',
+          'net8.0',
+          'WindowsCameraCaptureHelper.exe'
+        );
+      }
+
       const distPath = path.join(
         workspaceRoot,
         'packages',
@@ -944,6 +971,16 @@ export class PathManager {
     if (!process.resourcesPath) {
       throw new Error('process.resourcesPath not available for prod camera-capture-helper');
     }
+    if (platform === 'win32') {
+      return path.join(
+        process.resourcesPath,
+        'app.asar.unpacked',
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'WindowsCameraCaptureHelper.exe'
+      );
+    }
     return path.join(
       process.resourcesPath,
       'app.asar.unpacked',
@@ -955,7 +992,46 @@ export class PathManager {
   }
 
   static getCameraCaptureHelperCandidates(): string[] {
-    // Single path, no fallbacks
+    if (this.isDevMode() && process.platform === 'win32') {
+      const workspaceRoot = this.findWorkspaceRoot();
+      if (!workspaceRoot) {
+        throw new Error('Cannot find workspace root for dev camera-capture-helper');
+      }
+      return [
+        path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'dist-electron',
+          'desktop-app',
+          'bin',
+          'WindowsCameraCaptureHelper.exe'
+        ),
+        path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'native',
+          'windows-camera-capture-helper',
+          'bin',
+          'Debug',
+          'net8.0',
+          'WindowsCameraCaptureHelper.exe'
+        ),
+        path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'native',
+          'windows-camera-capture-helper',
+          'bin',
+          'Release',
+          'net8.0',
+          'WindowsCameraCaptureHelper.exe'
+        ),
+      ];
+    }
+
     return [this.getCameraCaptureHelperPath()];
   }
 

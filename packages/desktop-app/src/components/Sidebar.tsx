@@ -142,9 +142,10 @@ export const Sidebar = memo(function Sidebar({
         return;
       }
 
-      // Match ChatDialog behavior: use null for brand-new sessions so the overlay can create one
-      const isExistingSession = Boolean(conversation?.messages && conversation.messages.length > 0);
-      const sessionId = isExistingSession ? (conversation?.id ?? null) : null;
+      // Treat any conversation with an ID as an existing session, even if messages aren't loaded yet.
+      // This avoids creating a brand-new session when the history fetch is still pending or failed.
+      const sessionId = conversation?.id ?? null;
+      const isExistingSession = Boolean(sessionId);
 
       // Determine mode from session context - default to text for existing sessions, voice for new
       const sessionVoiceMode = conversation?.sessionContext?.voiceMode;
