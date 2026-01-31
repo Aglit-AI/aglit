@@ -5490,6 +5490,7 @@ export function useChatDialogController({
         }
         if (pauseReason === 'awaiting_user_message') {
           awaitingUserMessageRef.current[trackedSessionId] = true;
+          updateLocalSessionContext(trackedSessionId, { autoApproveTools: false });
           const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
           if (trackedSessionId === activeSessionId) {
             updateAwaitingUserMessageState(trackedSessionId);
@@ -5830,6 +5831,7 @@ export function useChatDialogController({
       sessionId,
       storeActiveSession?.lastActivity,
       updateAwaitingUserMessageState,
+      updateLocalSessionContext,
     ]
   );
 

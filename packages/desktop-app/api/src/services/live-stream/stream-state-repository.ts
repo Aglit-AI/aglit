@@ -631,6 +631,17 @@ export class StreamStateRepository {
         return;
       }
 
+      const identityUpdates =
+        process.platform === 'win32'
+          ? this.sanitizeIdentityUpdates(existing, { appId, appName, windowId, windowName })
+          : { appId, appName, windowId, windowName };
+
+      const resolvedAppId = (identityUpdates as any).appId ?? existing.appId ?? appId;
+      const resolvedAppName = (identityUpdates as any).appName ?? existing.appName ?? appName;
+      const resolvedWindowId = (identityUpdates as any).windowId ?? existing.windowId ?? windowId;
+      const resolvedWindowName =
+        (identityUpdates as any).windowName ?? existing.windowName ?? windowName;
+
       // Persist the most recent meaningful app icon so ended streams keep their branding.
       const iconUpdates = Object.prototype.hasOwnProperty.call(update, 'appIcon')
         ? this.sanitizeIdentityUpdates(existing, { appIcon: update.appIcon })
@@ -745,10 +756,10 @@ export class StreamStateRepository {
 
       const next: LiveStream = {
         streamId: normalizedStreamId,
-        appId,
-        appName,
-        windowId,
-        windowName,
+        appId: resolvedAppId,
+        appName: resolvedAppName,
+        windowId: resolvedWindowId,
+        windowName: resolvedWindowName,
         appIcon: resolvedAppIcon,
         status:
           existingFinalized && resolvedStatus === 'running'

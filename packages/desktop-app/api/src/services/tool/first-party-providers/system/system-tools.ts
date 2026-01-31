@@ -2938,6 +2938,11 @@ export class SystemToolsProvider {
         // Desktop service may not be available
       }
 
+      const targetAgentId = context?.agentId ?? 'root-agent';
+      const { sessionPath } = this.ensureSessionPaths(targetAgentId, sessionId);
+      await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
+      setSessionAutoApproveTools(sessionId, false);
+
       return {
         content: [{ type: 'text', text: JSON.stringify({ success: true, sessionId }) }],
         isError: false,

@@ -1365,6 +1365,29 @@ export function getSessionAutoApproveTools(sessionId: string): boolean | undefin
   return undefined;
 }
 
+export function getSessionPauseState(sessionId: string): {
+  pausedByUser: boolean;
+  pauseReason?: string;
+  status?: ProviderInvocationRegistryEntry['status'];
+} | null {
+  if (!sessionId) {
+    return null;
+  }
+
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId !== sessionId) {
+      continue;
+    }
+    return {
+      pausedByUser: entry.pausedByUser === true,
+      pauseReason: entry.pauseReason,
+      status: entry.status,
+    };
+  }
+
+  return null;
+}
+
 /**
  * Mark a session as properly finalized (p1_system respond_to_user was called).
  * Sessions that end without being finalized may be auto-continued.

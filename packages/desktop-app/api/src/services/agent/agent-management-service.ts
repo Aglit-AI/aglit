@@ -37,6 +37,7 @@ import {
   emitEventToSession,
   getActiveProviderInvocations,
   getSessionAutoApproveTools,
+  getSessionPauseState,
   markSessionFinalized,
   setSessionPendingApproval,
   setSessionTitle,
@@ -2747,6 +2748,167 @@ export class AgentManagementService {
       let pendingToolExecutionIdFromApproval: string | null = null;
       // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
       const userInitiated = args.__userInitiated === true;
+
+      const pauseState = requestSessionId ? getSessionPauseState(requestSessionId) : null;
+      const isPausedByUser =
+        pauseState?.pausedByUser === true &&
+        (pauseState.pauseReason === 'awaiting_user_message' || pauseState.status === 'stopped');
+
+      if (isPausedByUser && !userInitiated) {
+        sessionAutoApprove = false;
+
+        if (!requiresApproval) {
+          const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
+          let toolDisplayName = tool.displayName || toolName;
+          const customToolId =
+            toolName === 'p1_custom' && typeof args.x_aglit_tool_name === 'string'
+              ? args.x_aglit_tool_name.trim()
+              : '';
+          if (customToolId) {
+            try {
+              const toolsProvider = this.requireToolsProviderService();
+              const customTool = await toolsProvider.getTool(customToolId);
+              const resolvedCustomName =
+                customTool?.displayName?.trim() || customTool?.name?.trim() || customToolId;
+              toolDisplayName = resolvedCustomName || toolDisplayName;
+            } catch {
+              // Fall back to the gateway display name if resolution fails.
+            }
+          }
+
+          const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
+            agentId,
+            sessionId: requestSessionId,
+            toolName,
+            resolvedToolId,
+            args,
+          });
+
+          let argsWithPreview = args;
+          try {
+            const toolsProvider = this.requireToolsProviderService();
+            const previewMeta = await toolsProvider.getToolPreview(
+              resolvedToolId,
+              args,
+              requestSessionId
+            );
+            if (previewMeta) {
+              argsWithPreview = { ...args, ...previewMeta };
+            }
+          } catch {
+            // Preview computation is best-effort, ignore failures
+          }
+
+          const pendingEntry: PendingApprovalEntry = {
+            id: crypto.randomUUID(),
+            agentId,
+            toolName,
+            displayName: toolDisplayName,
+            resolvedToolId,
+            arguments: argsWithPreview,
+            sessionId: requestSessionId,
+            sessionPath,
+            requestedAt: new Date().toISOString(),
+            status: 'pending',
+            message: 'Session paused by user',
+            approvalRequest: 'Session paused by user. Resume to continue.',
+            pausedType: 'manual',
+            manualActions: [
+              { id: 'resume', label: 'Resume' },
+              { id: 'keep_paused', label: 'Keep Paused' },
+            ],
+            ...streamIdentityHints,
+          };
+
+          if (sessionPath) {
+            await this.logPendingApproval(
+              agentId,
+              toolName,
+              argsWithPreview,
+              pendingEntry,
+              sessionPath
+            );
+          }
+
+          this.toolApprovalService.registerUserInputRequest(pendingEntry);
+          const pausedAction = toSessionPausedAction(pendingEntry);
+
+          if (requestSessionId) {
+            setSessionPendingApproval(requestSessionId, true);
+            emitEventToSession(requestSessionId, {
+              type: 'paused_action_created',
+              data: pausedAction,
+            });
+          }
+
+          verboseLog('⏸️ [AgentManagementService] Session stopped; pausing tool execution:', {
+            toolName,
+            agentId,
+            sessionId: requestSessionId,
+            toolExecutionId: pendingEntry.id,
+          });
+
+          const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
+            pendingEntry.id,
+            {
+              pollIntervalMs: 500,
+            }
+          );
+
+          if (approvalResult.status === 'rejected') {
+            if (requestSessionId) {
+              const resolvedAction = {
+                ...pausedAction,
+                status: 'rejected' as const,
+              };
+              emitEventToSession(requestSessionId, {
+                type: 'paused_action_resolved',
+                data: resolvedAction,
+              });
+            }
+            const rejectionResponse: JSONRPCResponse = {
+              jsonrpc: '2.0',
+              id: req.body.id || null,
+              result: {
+                content: [
+                  { type: 'text', text: 'Tool execution cancelled while session is paused.' },
+                ],
+                isError: true,
+              },
+            };
+            res.status(403).json(rejectionResponse);
+            return;
+          }
+
+          if (approvalResult.status === 'aborted') {
+            const abortedResponse: JSONRPCResponse = {
+              jsonrpc: '2.0',
+              id: req.body.id || null,
+              result: {
+                content: [
+                  { type: 'text', text: 'Tool execution aborted while session is paused.' },
+                ],
+                isError: true,
+              },
+            };
+            res.status(499).json(abortedResponse);
+            return;
+          }
+
+          if (requestSessionId) {
+            const approvedAction = {
+              ...pausedAction,
+              status: 'approved' as const,
+            };
+            emitEventToSession(requestSessionId, {
+              type: 'paused_action_resolved',
+              data: approvedAction,
+            });
+          }
+
+          pendingToolExecutionIdFromApproval = pendingEntry.id;
+        }
+      }
       if (requiresApproval && enableDesktopApprovals && !sessionAutoApprove && !userInitiated) {
         const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
         let toolDisplayName = tool.displayName || toolName;

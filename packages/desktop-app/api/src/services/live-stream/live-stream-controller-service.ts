@@ -1104,16 +1104,67 @@ export class LiveStreamControllerService implements LiveStreamController {
 
     if (!currentStream) {
       // Auto-create stream from tool metadata for resumed sessions or late annotations
-      const appId = toolResult._meta?.appId as string | undefined;
-      const windowId = toolResult._meta?.windowId as string | undefined;
+      const meta = toolResult._meta as Record<string, unknown> | undefined;
+      const metaRecord =
+        toolResult && typeof toolResult === 'object' && 'metadata' in toolResult
+          ? (toolResult as { metadata?: Record<string, unknown> }).metadata
+          : undefined;
+      const appId = (meta?.appId as string | undefined) ?? undefined;
+      const windowId = (meta?.windowId as string | undefined) ?? undefined;
+
+      const pickFirstString = (keys: string[]): string | undefined => {
+        for (const source of [meta, metaRecord]) {
+          if (!source) {
+            continue;
+          }
+          for (const key of keys) {
+            const candidate = source[key];
+            if (typeof candidate === 'string' && candidate.trim().length > 0) {
+              return candidate.trim();
+            }
+          }
+        }
+        return undefined;
+      };
+
+      const metaAppName = pickFirstString(['appName', 'applicationName']);
+      const metaWindowName = pickFirstString([
+        'windowName',
+        'windowTitle',
+        'tabTitle',
+        'title',
+        'displayName',
+      ]);
+      const metaWorkingDirectory = pickFirstString([
+        'workingDirectory',
+        'rawWorkingDirectory',
+        'shell',
+      ]);
+
+      const isTerminal =
+        fallbackStreamType === 'terminal' ||
+        (appId && appId.toLowerCase() === WELL_KNOWN_APP_IDS.TERMINAL);
+
+      const resolvedAppName =
+        metaAppName ??
+        (isTerminal && process.platform === 'win32'
+          ? getDefaultAppName(WELL_KNOWN_APP_IDS.TERMINAL)
+          : appId || 'Browser');
+
+      const resolvedWindowName =
+        metaWindowName ??
+        (isTerminal && process.platform === 'win32'
+          ? (metaWorkingDirectory ?? 'Terminal')
+          : 'Window');
+
       const now = Date.now();
       currentStream = {
         streamId: resolvedStreamId,
         streamType: fallbackStreamType,
         appId: appId || resolvedStreamId,
         windowId: windowId || resolvedStreamId,
-        appName: appId || 'Browser',
-        windowName: 'Window',
+        appName: resolvedAppName,
+        windowName: resolvedWindowName,
         createdAt: now,
         updatedAt: now,
         annotations: [],
