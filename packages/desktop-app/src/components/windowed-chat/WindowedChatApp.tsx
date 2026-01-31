@@ -131,6 +131,10 @@ export function WindowedChatApp() {
     [agentId]
   );
 
+  const handleModeChange = useCallback((nextMode: ChatUIMode) => {
+    setMode(nextMode);
+  }, []);
+
   useEffect(() => {
     agentIdRef.current = agentId;
   }, [agentId]);
@@ -383,6 +387,7 @@ export function WindowedChatApp() {
         onClose={handleMinimize}
         agentId={agentId}
         mode={mode}
+        onModeChange={handleModeChange}
         windowed={true}
         initialSession={initialSessionRef}
         allowSessionActions={true}
