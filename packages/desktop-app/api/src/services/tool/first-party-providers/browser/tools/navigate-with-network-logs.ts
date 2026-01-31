@@ -154,11 +154,12 @@ export class NavigateWithNetworkLogsTool extends BaseBrowserTool {
           ? `Navigate with network logs: ${navigationResult.url}`
           : 'Navigate with network logs';
 
+      const displayWindowId = this.normalizeWindowIdForDisplay(resolvedBrowserId);
       const summaryLines = [
         `✅ Navigated to ${navigationResult.url || args.url}`,
         '',
         `Title: ${navigationResult.title || '(loading...)'}`,
-        `Browser ID: ${resolvedBrowserId ?? '(pending)'}`,
+        ...(displayWindowId ? [`Browser ID: ${displayWindowId}`] : []),
         `Session: ${sessionId}`,
         '',
         '📡 Network logging is ACTIVE for this session.',

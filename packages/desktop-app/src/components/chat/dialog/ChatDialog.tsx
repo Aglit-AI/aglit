@@ -1847,33 +1847,61 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
   }, [sessionIdForStreams, playTTSAudioFromUrl]);
 
+  const sessionForTimeline = useMemo(() => {
+    // Prefer the session with more messages/data to handle race conditions
+    // where store updates arrive before local state updates
+    const currentMsgCount = currentSession?.messages?.length ?? 0;
+    const storeMsgCount = conversationFromStore?.messages?.length ?? 0;
+    const currentToolCount = currentSession?.toolExecutions?.length ?? 0;
+    const storeToolCount = conversationFromStore?.toolExecutions?.length ?? 0;
+
+    // Use store data if it has more content, otherwise prefer local state
+    if (
+      conversationFromStore &&
+      storeMsgCount + storeToolCount > currentMsgCount + currentToolCount
+    ) {
+      return conversationFromStore;
+    }
+
+    return (
+      currentSession ??
+      conversationFromStore ??
+      createPlaceholderSession({
+        agentId,
+        agentName: agent?.name ?? agentId,
+      })
+    );
+  }, [agent?.name, agentId, conversationFromStore, currentSession]);
+
+  const voiceSessionId = sessionIdForStreams ?? sessionForTimeline.id;
+
   // Sync UI configuration to voiceSessionStore
   useEffect(() => {
-    if (!sessionIdForStreams) return;
-    setUIConfig(sessionIdForStreams, {
+    if (!voiceSessionId) return;
+    setUIConfig(voiceSessionId, {
       voiceServerLoopEnabled,
       isCompact: windowed,
     });
-  }, [sessionIdForStreams, voiceServerLoopEnabled, windowed, setUIConfig]);
+  }, [voiceSessionId, voiceServerLoopEnabled, windowed, setUIConfig]);
 
   // Sync greeting trigger to voiceSessionStore
   useEffect(() => {
-    if (!sessionIdForStreams || greetingTrigger === 0) return;
-    triggerVoiceGreeting(sessionIdForStreams);
-  }, [sessionIdForStreams, greetingTrigger, triggerVoiceGreeting]);
+    if (!voiceSessionId || greetingTrigger === 0) return;
+    triggerVoiceGreeting(voiceSessionId);
+  }, [voiceSessionId, greetingTrigger, triggerVoiceGreeting]);
 
   // Sync voice mode flag to store for UI components (ChatInputPanel)
   useEffect(() => {
-    if (!sessionIdForStreams) return;
-    setVoiceStoreMode(sessionIdForStreams, isVoiceMode);
-  }, [isVoiceMode, sessionIdForStreams, setVoiceStoreMode]);
+    if (!voiceSessionId) return;
+    setVoiceStoreMode(voiceSessionId, isVoiceMode);
+  }, [isVoiceMode, voiceSessionId, setVoiceStoreMode]);
 
   // ============================================================================
   // LISTEN FOR ACTION TRIGGERS FROM voiceSessionStore
   // VoiceChatContainer sets these triggers instead of using callback props.
   // ChatDialog listens and handles them, then clears the trigger.
   // ============================================================================
-  const voiceSessionKey = sessionIdForStreams ?? '';
+  const voiceSessionKey = voiceSessionId ?? '';
   const pendingStreamClick = useVoiceSessionStore(
     state => state.sessions[voiceSessionKey]?.pendingStreamClick ?? null
   );
@@ -2671,32 +2699,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     examplePhrases,
     resolvedWakeWords,
   ]);
-
-  const sessionForTimeline = useMemo(() => {
-    // Prefer the session with more messages/data to handle race conditions
-    // where store updates arrive before local state updates
-    const currentMsgCount = currentSession?.messages?.length ?? 0;
-    const storeMsgCount = conversationFromStore?.messages?.length ?? 0;
-    const currentToolCount = currentSession?.toolExecutions?.length ?? 0;
-    const storeToolCount = conversationFromStore?.toolExecutions?.length ?? 0;
-
-    // Use store data if it has more content, otherwise prefer local state
-    if (
-      conversationFromStore &&
-      storeMsgCount + storeToolCount > currentMsgCount + currentToolCount
-    ) {
-      return conversationFromStore;
-    }
-
-    return (
-      currentSession ??
-      conversationFromStore ??
-      createPlaceholderSession({
-        agentId,
-        agentName: resolvedAgentName,
-      })
-    );
-  }, [agentId, conversationFromStore, currentSession, resolvedAgentName]);
 
   const agentVersion = useMemo(() => {
     if (agent?.version != null) return agent.version;
@@ -3676,15 +3678,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Voice start/stop requests set by ChatInputPanel via store triggers
   useEffect(() => {
-    if (!sessionIdForStreams) return;
+    if (!voiceSessionId) return;
     if (voiceCommand === 'start') {
       void startVoiceSession();
-      clearVoiceCommand(sessionIdForStreams);
+      clearVoiceCommand(voiceSessionId);
     } else if (voiceCommand === 'stop') {
       void stopVoiceSession();
-      clearVoiceCommand(sessionIdForStreams);
+      clearVoiceCommand(voiceSessionId);
     }
-  }, [startVoiceSession, stopVoiceSession, sessionIdForStreams, voiceCommand, clearVoiceCommand]);
+  }, [startVoiceSession, stopVoiceSession, voiceSessionId, voiceCommand, clearVoiceCommand]);
 
   // Dictation mode (text mode mic input - transcription appends to input field)
   const startDictation = useCallback(async () => {
@@ -3725,15 +3727,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Dictation start/stop requests set by ChatInputPanel via store triggers
   useEffect(() => {
-    if (!sessionIdForStreams) return;
+    if (!voiceSessionId) return;
     if (dictationCommand === 'start') {
       void startDictation();
-      clearDictationCommand(sessionIdForStreams);
+      clearDictationCommand(voiceSessionId);
     } else if (dictationCommand === 'stop') {
       void stopDictation();
-      clearDictationCommand(sessionIdForStreams);
+      clearDictationCommand(voiceSessionId);
     }
-  }, [startDictation, stopDictation, sessionIdForStreams, dictationCommand, clearDictationCommand]);
+  }, [startDictation, stopDictation, voiceSessionId, dictationCommand, clearDictationCommand]);
 
   // Simple mic toggle for windowed mode - currently unused but may be needed later
   // See useVoiceService for mic control

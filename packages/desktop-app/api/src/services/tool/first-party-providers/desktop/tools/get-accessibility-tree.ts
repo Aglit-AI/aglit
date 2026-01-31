@@ -46,7 +46,9 @@ export class DesktopAccessibilityTreeTool extends BaseDesktopTool {
 
   validateArgs(args: any): void {
     if (!args.appId) {
-      throw new Error('appId is required (e.g., "com.google.Chrome")');
+      throw new Error(
+        'appId is required (bundle ID on macOS, process name/path on Windows/Linux).'
+      );
     }
 
     if (args.maxDepth !== undefined) {
@@ -60,7 +62,7 @@ export class DesktopAccessibilityTreeTool extends BaseDesktopTool {
     const startTime = performance.now();
 
     try {
-      this.checkMacOS();
+      this.checkPlatformSupported();
       this.validateArgs(args);
 
       const appId: string = args.appId;
@@ -72,7 +74,9 @@ export class DesktopAccessibilityTreeTool extends BaseDesktopTool {
 
       const appName = await this.getAppNameFromBundleId(appId);
 
-      console.log(`[AccessibilityTree] Fetching tree for ${appName} (${appId}), windowId=${windowId ?? 'frontmost'}, maxDepth=${maxDepth}`);
+      console.log(
+        `[AccessibilityTree] Fetching tree for ${appName} (${appId}), windowId=${windowId ?? 'frontmost'}, maxDepth=${maxDepth}`
+      );
 
       const result = await this.desktopService.getAccessibilityTree({
         appId,
@@ -84,9 +88,22 @@ export class DesktopAccessibilityTreeTool extends BaseDesktopTool {
       const elapsed = Math.round(performance.now() - startTime);
       console.log(`[AccessibilityTree] Fetch completed in ${elapsed}ms`);
 
-      if (!result || !result.success) {
+      if (!result) {
         return this.formatErrorResult(
-          result?.error || 'Failed to get accessibility tree. Ensure the app is running and accessible.',
+          'Accessibility tree inspection is not supported on this platform yet.',
+          {
+            appId,
+            appName,
+            windowId,
+            elapsedMs: elapsed,
+          }
+        );
+      }
+
+      if (!result.success) {
+        return this.formatErrorResult(
+          result?.error ||
+            'Failed to get accessibility tree. Ensure the app is running and accessible.',
           {
             appId,
             appName,

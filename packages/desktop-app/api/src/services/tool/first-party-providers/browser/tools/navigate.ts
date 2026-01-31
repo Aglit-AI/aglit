@@ -294,10 +294,11 @@ export class NavigateTool extends BaseBrowserTool {
         }
       }
 
+      const displayWindowId = this.normalizeWindowIdForDisplay(resolvedBrowserId);
       const structuredResponse = {
         success: navigationResult.success,
         sessionId: resolvedSessionId,
-        windowId: resolvedBrowserId ?? null,
+        ...(displayWindowId ? { windowId: displayWindowId } : {}),
         url: navigationResult.url ?? null,
         title: navigationResult.title ?? null,
         capturePath: capturePath ?? null,

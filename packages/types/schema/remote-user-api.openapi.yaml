@@ -263,6 +263,18 @@ paths:
     $ref: 'chat-api.openapi.yaml#/paths/~1session-assets~1%7BagentId%7D~1%7BsessionId%7D~1%7BassetPath%7D'
 
   # ---------------------------------------------------------------------------
+  # Desktop Sessions (remote tooling)
+  # ---------------------------------------------------------------------------
+  /desktop-sessions:
+    $ref: 'api.openapi.yaml#/paths/~1desktop-sessions'
+
+  /desktop-sessions/capture-window:
+    $ref: 'api.openapi.yaml#/paths/~1desktop-sessions~1capture-window'
+
+  /desktop-sessions/running-applications:
+    $ref: 'api.openapi.yaml#/paths/~1desktop-sessions~1running-applications'
+
+  # ---------------------------------------------------------------------------
   # Remote Camera (client-side camera capture)
   # ---------------------------------------------------------------------------
   /chats/{sessionId}/remote-camera/start:

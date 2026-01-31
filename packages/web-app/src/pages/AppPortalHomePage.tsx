@@ -22,6 +22,7 @@ import { AnywhereAccessSetupDialog } from '../components/AnywhereAccessSetupDial
 import { Footer } from '../components/Footer';
 import { LogoBadge } from '../components/LogoBadge';
 import {
+  Apple,
   ArrowRight,
   Bot,
   CalendarClock,
@@ -36,6 +37,7 @@ import {
   Settings,
   Sparkles,
   VoiceBars,
+  Windows,
   Wrench,
   X,
 } from '../components/icons';
@@ -2035,24 +2037,24 @@ export function AppPortalHomePage() {
                   <button
                     type="button"
                     onClick={() => handleDesktopDownloadFor('mac')}
-                    className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                    className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
                   >
-                    <Download className="h-4 w-4" />
+                    <Apple className="h-4 w-4" />
                     Mac Download
                   </button>
                   <button
                     type="button"
                     onClick={() => handleDesktopDownloadFor('win')}
-                    className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                    className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
                   >
-                    <Download className="h-4 w-4" />
+                    <Windows className="h-4 w-4" />
                     Windows Download
                   </button>
                   <a
                     href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                    className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
                   >
                     <Download className="h-4 w-4" />
                     iOS Download

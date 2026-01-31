@@ -43,7 +43,29 @@ if (!(globalThis as any)[recordingRegistryKey]) {
   (globalThis as any)[recordingRegistryKey] = sharedRecordingRegistry;
 }
 
-const stopRecordingProcess = async (pid: number): Promise<void> => {
+const stopRecordingProcess = async (recording: RecordingState | number): Promise<void> => {
+  const pid = typeof recording === 'number' ? recording : recording.pid;
+  const processHandle = typeof recording === 'number' ? undefined : recording.process;
+
+  if (process.platform === 'win32' && processHandle?.stdin) {
+    try {
+      processHandle.stdin.write('q');
+      verboseLog(`⏹️  [DesktopService] Sent ffmpeg quit signal to PID ${pid}`);
+      const exited = await Promise.race([
+        new Promise<boolean>(resolve => {
+          processHandle.once('exit', () => resolve(true));
+          processHandle.once('close', () => resolve(true));
+        }),
+        new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2000)),
+      ]);
+      if (exited) {
+        return;
+      }
+    } catch (error) {
+      console.warn(`⚠️ [DesktopService] Failed to signal ffmpeg PID ${pid}:`, error);
+    }
+  }
+
   try {
     process.kill(pid, 'SIGINT');
     verboseLog(`⏹️  [DesktopService] Sent stop signal to recording process ${pid}`);
@@ -66,7 +88,7 @@ export const stopRecordingForSessionFromRegistry = async (sessionId: string): Pr
   if (!recording) {
     return false;
   }
-  await stopRecordingProcess(recording.pid);
+  await stopRecordingProcess(recording);
   sharedRecordingRegistry.delete(sessionId);
   verboseLog(`🗑️  [DesktopService] Removed recording for session ${sessionId}`);
   return true;
@@ -78,8 +100,15 @@ export const stopRecordingForSessionFromRegistrySync = (sessionId: string): bool
     return false;
   }
   try {
-    process.kill(recording.pid, 'SIGINT');
-    verboseLog(`⏹️  [DesktopService] Sent stop signal to recording process ${recording.pid}`);
+    if (process.platform === 'win32' && recording.process?.stdin) {
+      recording.process.stdin.write('q');
+      verboseLog(
+        `⏹️  [DesktopService] Sent ffmpeg quit signal to recording process ${recording.pid}`
+      );
+    } else {
+      process.kill(recording.pid, 'SIGINT');
+      verboseLog(`⏹️  [DesktopService] Sent stop signal to recording process ${recording.pid}`);
+    }
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (!err || err.code !== 'ESRCH') {
@@ -984,7 +1013,7 @@ export class DesktopService {
       return;
     }
     try {
-      await this.stopRecording(recording.pid);
+      await this.stopRecording(recording);
       this.removeRecording(sessionId);
     } catch (error) {
       console.warn(`⚠️ [DesktopService] Failed to stop recording for session ${sessionId}:`, error);
@@ -2331,8 +2360,8 @@ export class DesktopService {
   /**
    * Stop a recording by killing its process
    */
-  async stopRecording(pid: number): Promise<void> {
-    await stopRecordingProcess(pid);
+  async stopRecording(recording: RecordingState | number): Promise<void> {
+    await stopRecordingProcess(recording);
   }
 
   /**
@@ -2343,7 +2372,7 @@ export class DesktopService {
 
     for (const recording of recordings) {
       try {
-        await this.stopRecording(recording.pid);
+        await this.stopRecording(recording);
         this.removeRecording(recording.sessionId);
       } catch (error) {
         console.error(

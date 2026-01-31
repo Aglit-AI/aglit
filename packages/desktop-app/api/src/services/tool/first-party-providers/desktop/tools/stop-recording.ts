@@ -44,9 +44,6 @@ export class StopRecordingTool extends BaseDesktopTool {
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      // Check macOS compatibility
-      this.checkMacOS();
-
       const sessionId = args.sessionId || context?.sessionId || 'default';
       const agentId = context?.agentId;
 
@@ -59,7 +56,25 @@ export class StopRecordingTool extends BaseDesktopTool {
       console.log(`⏹️  [StopRecording] Stopping recording (PID: ${recording.pid})`);
 
       // Stop the recording process
-      await this.desktopService.stopRecording(recording.pid);
+      await this.desktopService.stopRecording(recording);
+
+      if (process.platform === 'win32') {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        try {
+          if (fs.existsSync(recording.outputPath)) {
+            const size = fs.statSync(recording.outputPath).size;
+            if (size < 1024) {
+              this.desktopService.removeRecording(sessionId);
+              return this.formatErrorResult(
+                'Screen recording failed to capture video frames. Make sure Aglit AI is running in an interactive desktop session (not via SSH/session 0) and try again.',
+                { sessionId, outputPath: recording.outputPath, sizeBytes: size }
+              );
+            }
+          }
+        } catch (error) {
+          console.warn('âš ï¸ [StopRecording] Failed to validate recording size:', error);
+        }
+      }
 
       // Calculate duration
       const duration = Date.now() - recording.startTime;

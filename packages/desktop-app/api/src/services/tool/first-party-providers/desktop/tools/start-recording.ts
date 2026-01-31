@@ -3,9 +3,10 @@ import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, DEFAULT_PATHS, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import * as path from 'path';
 import * as os from 'os';
+import { promisify } from 'util';
 
 /**
  * Start Recording tool - starts screen recording
@@ -69,13 +70,10 @@ export class StartRecordingTool extends BaseDesktopTool {
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      // Check macOS compatibility
-      this.checkMacOS();
-
       // Validate arguments
       this.validateArgs(args);
 
-      const display = args.display || 1;
+      const display = args.display ? parseInt(String(args.display), 10) : 1;
       const customFilename = args.filename;
       const sessionId = args.sessionId || context?.sessionId || 'default';
       const agentId = context?.agentId;
@@ -97,13 +95,20 @@ export class StartRecordingTool extends BaseDesktopTool {
 
       console.log(`🎥 [StartRecording] Starting screen recording (display: ${display})`);
 
+      const platform = process.platform;
+      if (!['darwin', 'win32'].includes(platform)) {
+        return this.formatErrorResult(`Screen recording is not supported on ${platform} yet.`, {
+          display,
+          sessionId,
+        });
+      }
+
+      const recordingExtension = platform === 'win32' ? 'mp4' : DEFAULT_PATHS.RECORDING_EXTENSION;
+
       // Generate filename
       const filename = customFilename
-        ? `${customFilename}.${DEFAULT_PATHS.RECORDING_EXTENSION}`
-        : this.generateTimestampedFilename(
-            DEFAULT_PATHS.RECORDING_PREFIX,
-            DEFAULT_PATHS.RECORDING_EXTENSION
-          );
+        ? `${customFilename}.${recordingExtension}`
+        : this.generateTimestampedFilename(DEFAULT_PATHS.RECORDING_PREFIX, recordingExtension);
 
       // Save to session folder when available, fallback to Desktop
       const sessionFolder = agentId
@@ -111,56 +116,206 @@ export class StartRecordingTool extends BaseDesktopTool {
         : null;
       const baseFolder = sessionFolder ?? path.join(os.homedir(), 'Desktop');
       const outputPath = path.join(baseFolder, filename);
-
-      // Start recording using spawn (non-blocking)
-      const buildArgs = (audioFlag?: string): string[] => {
-        const argsArray = ['-v', '-D', display.toString()];
-        if (audioFlag) {
-          argsArray.push(audioFlag);
-        }
-        argsArray.push(outputPath);
-        return argsArray;
-      };
       const wantsAudio = captureMicrophoneAudio || captureSpeakerAudio;
-      const audioFlag = wantsAudio ? (audioDeviceId ? `-G${audioDeviceId}` : '-g') : undefined;
+      let recordingProcess: ReturnType<typeof spawn> | null = null;
+      let audioEnabled = false;
+      const audioFallbackReasons: string[] = [];
 
-      console.log(`🔍 [StartRecording] Command: screencapture ${buildArgs(audioFlag).join(' ')}`);
+      if (platform === 'darwin') {
+        // Start recording using spawn (non-blocking)
+        const buildArgs = (audioFlag?: string): string[] => {
+          const argsArray = ['-v', '-D', display.toString()];
+          if (audioFlag) {
+            argsArray.push(audioFlag);
+          }
+          argsArray.push(outputPath);
+          return argsArray;
+        };
 
-      const spawnRecording = (argsArray: string[]) =>
-        spawn('screencapture', argsArray, {
+        const audioFlag = wantsAudio ? (audioDeviceId ? `-G${audioDeviceId}` : '-g') : undefined;
+
+        console.log(`🔍 [StartRecording] Command: screencapture ${buildArgs(audioFlag).join(' ')}`);
+
+        const spawnRecording = (argsArray: string[]) =>
+          spawn('screencapture', argsArray, {
+            detached: false,
+            stdio: 'ignore',
+          });
+
+        const ensureProcessAlive = async (
+          processHandle: ReturnType<typeof spawn>,
+          timeoutMs: number
+        ): Promise<boolean> => {
+          await new Promise(resolve => setTimeout(resolve, timeoutMs));
+          return processHandle.exitCode === null;
+        };
+
+        recordingProcess = spawnRecording(buildArgs(audioFlag));
+        audioEnabled = Boolean(audioFlag);
+
+        if (audioFlag && !(await ensureProcessAlive(recordingProcess, 300))) {
+          audioFallbackReasons.push('Audio capture failed to start; continuing without audio.');
+          recordingProcess = spawnRecording(buildArgs(undefined));
+          audioEnabled = false;
+          if (!recordingProcess.pid || !(await ensureProcessAlive(recordingProcess, 300))) {
+            throw new Error('Failed to start recording process');
+          }
+        }
+      } else {
+        // Windows: use ffmpeg + gdigrab
+        const displays = await this.desktopService.getDisplays();
+        const requestedIndex = Math.max(1, display);
+        const targetDisplay = displays[requestedIndex - 1] ?? displays.find(d => d.primary) ?? null;
+        if (!targetDisplay) {
+          return this.formatErrorResult(ERROR_MESSAGES.INVALID_DISPLAY, {
+            display,
+            availableDisplays: displays.map(info => info.id),
+          });
+        }
+
+        const bounds = targetDisplay.bounds ?? { x: 0, y: 0, width: 1920, height: 1080 };
+        const width = Math.max(1, Math.round(bounds.width));
+        const height = Math.max(1, Math.round(bounds.height));
+        const offsetX = Math.round(bounds.x ?? 0);
+        const offsetY = Math.round(bounds.y ?? 0);
+
+        let micDevice: string | null = null;
+        let systemDevice: string | null = null;
+        const audioInputs: string[] = [];
+        let audioInputCount = 0;
+
+        if (captureMicrophoneAudio || captureSpeakerAudio) {
+          const audioDevices = await this.listWindowsAudioDevices();
+          if (captureSpeakerAudio) {
+            systemDevice = this.pickSystemAudioDevice(audioDevices);
+          }
+          if (captureMicrophoneAudio) {
+            micDevice = this.pickMicrophoneDevice(audioDevices);
+          }
+        }
+
+        if (captureSpeakerAudio) {
+          if (systemDevice) {
+            audioInputs.push(
+              '-thread_queue_size',
+              '512',
+              '-f',
+              'dshow',
+              '-i',
+              `audio=${systemDevice}`
+            );
+          } else {
+            audioInputs.push('-thread_queue_size', '512', '-f', 'wasapi', '-i', 'default');
+          }
+          audioInputCount += 1;
+        }
+
+        if (captureMicrophoneAudio) {
+          if (micDevice) {
+            audioInputs.push('-thread_queue_size', '512', '-f', 'dshow', '-i', `audio=${micDevice}`);
+            audioInputCount += 1;
+          } else if (wantsAudio) {
+            audioFallbackReasons.push(
+              'Microphone capture requested but no microphone device was available.'
+            );
+          }
+        }
+
+        const filterComplex =
+          audioInputCount > 1
+            ? `[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=2[a]`
+            : null;
+        const audioMap =
+          audioInputCount > 1 ? '[a]' : audioInputCount === 1 ? '1:a' : null;
+
+        const ffmpegArgs = [
+          '-y',
+          '-f',
+          'gdigrab',
+          '-framerate',
+          '30',
+          '-offset_x',
+          String(offsetX),
+          '-offset_y',
+          String(offsetY),
+          '-video_size',
+          `${width}x${height}`,
+          '-i',
+          'desktop',
+          ...audioInputs,
+          ...(filterComplex ? ['-filter_complex', filterComplex] : []),
+          '-map',
+          '0:v',
+          ...(audioMap ? ['-map', audioMap] : []),
+          '-c:v',
+          'libx264',
+          '-preset',
+          'ultrafast',
+          '-crf',
+          '23',
+          '-pix_fmt',
+          'yuv420p',
+          ...(audioMap ? ['-c:a', 'aac', '-b:a', '128k'] : []),
+          // Fragmented MP4 so the file remains playable if the process is terminated.
+          '-movflags',
+          'frag_keyframe+empty_moov',
+          outputPath,
+        ];
+
+        console.log(`🔍 [StartRecording] Command: ffmpeg ${ffmpegArgs.join(' ')}`);
+
+        const windowsRecordingProcess = spawn('ffmpeg', ffmpegArgs, {
           detached: false,
-          stdio: 'ignore',
+          stdio: ['pipe', 'ignore', 'pipe'],
+          windowsHide: true,
+        });
+        recordingProcess = windowsRecordingProcess;
+
+        const spawnError: Error | null = await new Promise(resolve => {
+          let settled = false;
+          windowsRecordingProcess.once('error', err => {
+            if (settled) return;
+            settled = true;
+            resolve(err);
+          });
+          setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            resolve(null);
+          }, 400);
         });
 
-      const ensureProcessAlive = async (
-        processHandle: ReturnType<typeof spawn>,
-        timeoutMs: number
-      ): Promise<boolean> => {
-        await new Promise(resolve => setTimeout(resolve, timeoutMs));
-        return processHandle.exitCode === null;
-      };
+        if (spawnError) {
+          throw spawnError;
+        }
 
-      let recordingProcess = spawnRecording(buildArgs(audioFlag));
-      let audioEnabled = Boolean(audioFlag);
-      let audioFallbackReason: string | undefined;
+        audioEnabled = audioInputCount > 0;
 
-      if (!recordingProcess.pid) {
-        throw new Error('Failed to start recording process');
-      }
-
-      if (audioFlag && !(await ensureProcessAlive(recordingProcess, 300))) {
-        audioFallbackReason = 'Audio capture failed to start; continuing without audio.';
-        recordingProcess = spawnRecording(buildArgs(undefined));
-        audioEnabled = false;
-        if (!recordingProcess.pid || !(await ensureProcessAlive(recordingProcess, 300))) {
-          throw new Error('Failed to start recording process');
+        if (wantsAudio && !audioEnabled) {
+          audioFallbackReasons.push(
+            'Audio capture requested but no audio devices were available; recording without audio.'
+          );
         }
       }
 
+      const audioFallbackReason =
+        audioFallbackReasons.length > 0 ? audioFallbackReasons.join(' ') : undefined;
+
+      if (!recordingProcess || !recordingProcess.pid) {
+        throw new Error('Failed to start recording process');
+      }
       const audioSummary = audioEnabled
-        ? audioDeviceId
-          ? `Device ${audioDeviceId}`
-          : 'Default input'
+        ? platform === 'win32'
+          ? captureMicrophoneAudio && captureSpeakerAudio
+            ? 'System + Mic'
+            : captureSpeakerAudio
+              ? 'System audio'
+              : captureMicrophoneAudio
+                ? 'Microphone'
+                : 'On'
+          : audioDeviceId
+            ? `Device ${audioDeviceId}`
+            : 'Default input'
         : 'Off';
 
       const audioInfo = {
@@ -179,6 +334,7 @@ export class StartRecordingTool extends BaseDesktopTool {
         outputPath,
         display,
         audio: audioInfo,
+        process: recordingProcess,
       });
 
       // Register session start in history if we have agentId
@@ -231,11 +387,51 @@ export class StartRecordingTool extends BaseDesktopTool {
         }
       );
     } catch (error: any) {
-      console.error(`❌ [StartRecording] Error:`, error);
+      console.error(`âŒ [StartRecording] Error:`, error);
       return this.formatErrorResult(error.message || ERROR_MESSAGES.RECORDING_FAILED, {
         display: args.display,
         sessionId: args.sessionId,
       });
     }
   }
+
+  private execFileAsync = promisify(execFile);
+
+  private async listWindowsAudioDevices(): Promise<string[]> {
+    try {
+      await this.execFileAsync('ffmpeg', ['-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'], {
+        windowsHide: true,
+      });
+    } catch (error: any) {
+      const stderr = (error?.stderr || error?.stdout || '').toString();
+      const matches = Array.from(
+        stderr.matchAll(/\"([^\"]+)\"\\s*\\(audio\\)/g)
+      ) as RegExpMatchArray[];
+      return matches.map(match => match[1]).filter((value): value is string => Boolean(value));
+    }
+    return [];
+  }
+
+  private pickMicrophoneDevice(devices: string[]): string | null {
+    if (!devices || devices.length === 0) {
+      return null;
+    }
+    const mic = devices.find(name => /microphone|mic/i.test(name));
+    return mic ?? devices[0] ?? null;
+  }
+
+  private pickSystemAudioDevice(devices: string[]): string | null {
+    if (!devices || devices.length === 0) {
+      return null;
+    }
+    const systemPatterns = [
+      /stereo mix/i,
+      /what u hear/i,
+      /wave out/i,
+      /virtual-audio-capturer/i,
+      /loopback/i,
+    ];
+    return devices.find(name => systemPatterns.some(pattern => pattern.test(name))) ?? null;
+  }
 }
+

@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'child_process';
 import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { ToolExecutionContext } from '../../tool-provider-types';
 
@@ -38,6 +39,7 @@ export interface RecordingState {
     audioEnabled: boolean;
     audioFallbackReason?: string;
   };
+  process?: ChildProcess;
 }
 
 /**

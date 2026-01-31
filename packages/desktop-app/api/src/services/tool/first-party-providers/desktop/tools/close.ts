@@ -23,7 +23,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Close a macOS application and ensure any active streams (videos/screenshots) are finalized and saved.';
+    return 'Close an application and ensure any active streams (videos/screenshots) are finalized and saved.';
   }
 
   get shortDescription(): string {
@@ -45,7 +45,7 @@ export class DesktopCloseTool extends BaseDesktopTool {
   }
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
-    this.checkMacOS();
+    this.checkPlatformSupported();
     this.validateArgs(args);
 
     const appId: string = args.appId.trim();

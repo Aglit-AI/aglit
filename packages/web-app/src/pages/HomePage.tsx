@@ -9,6 +9,7 @@ import { Footer } from '../components/Footer';
 import { LogoBadge } from '../components/LogoBadge';
 import { ToolBuilderModal, type ToolBuilderType } from '../components/ToolBuilderModal';
 import {
+  Apple,
   ArrowRight,
   Bot,
   CalendarClock,
@@ -18,6 +19,7 @@ import {
   LogOut,
   MessageSquare,
   Sparkles,
+  Windows,
   Wrench,
   X,
 } from '../components/icons';
@@ -868,13 +870,13 @@ function MarketingHomePage() {
                       <button
                         type="button"
                         onClick={() => handleDownloadFor('mac')}
-                        className="home-page__cta group relative inline-flex items-center justify-center gap-2 rounded-lg border-2 border-cyan-400/60 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.5),0_0_20px_rgba(59,130,246,0.3)] transition-all duration-700 hover:-translate-y-1 hover:border-cyan-300 hover:shadow-[0_0_80px_rgba(59,130,246,0.8),0_0_40px_rgba(56,189,248,0.6)] hover:scale-105 shine-button overflow-hidden sm:px-8 sm:py-4 sm:text-base"
+                        className="home-page__cta group relative inline-flex h-12 w-[220px] items-center justify-center gap-2 rounded-lg border-2 border-cyan-400/60 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 text-sm font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.5),0_0_20px_rgba(59,130,246,0.3)] transition-all duration-700 hover:-translate-y-1 hover:border-cyan-300 hover:shadow-[0_0_80px_rgba(59,130,246,0.8),0_0_40px_rgba(56,189,248,0.6)] hover:scale-105 shine-button overflow-hidden sm:h-14 sm:w-[240px] sm:px-8 sm:py-4 sm:text-base"
                       >
                         <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 via-blue-400 to-sky-400 opacity-0 group-hover:opacity-100 transition-opacity duration-700 animate-gradient bg-[length:200%_auto]"></div>
                         <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-700">
                           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-pulse"></div>
                         </div>
-                        <Sparkles className="relative h-4 w-4 transition-all duration-1000 group-hover:scale-125 group-hover:rotate-[360deg]" />
+                        <Apple className="relative h-4 w-4 transition-all duration-1000 group-hover:scale-125" />
                         <span className="relative flex flex-col items-center leading-tight">
                           <span>{t('webApp.downloadForMac')}</span>
                           <span className="text-[10px] font-normal opacity-80 sm:text-xs">
@@ -886,14 +888,21 @@ function MarketingHomePage() {
                       <button
                         type="button"
                         onClick={() => handleDownloadFor('win')}
-                        className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-cyan-400/40 bg-cyan-500/10 px-6 py-3 text-sm font-semibold text-cyan-100 transition-all duration-300 hover:border-cyan-300/70 hover:bg-cyan-500/20 sm:px-8 sm:py-4 sm:text-base"
+                        className="group inline-flex h-12 w-[220px] items-center justify-center gap-2 rounded-lg border-2 border-sky-300/50 bg-gradient-to-r from-slate-950/70 via-slate-900/70 to-slate-950/70 px-6 py-3 text-sm font-semibold text-sky-100 shadow-[0_0_30px_rgba(14,165,233,0.25)] transition-all duration-300 hover:-translate-y-1 hover:border-sky-200/80 hover:bg-sky-500/20 hover:text-white hover:shadow-[0_0_50px_rgba(14,165,233,0.45)] sm:h-14 sm:w-[240px] sm:px-8 sm:py-4 sm:text-base"
                       >
-                        <span>Download for Windows</span>
+                        <Windows className="relative h-4 w-4 transition-all duration-700 group-hover:scale-110" />
+                        <span className="relative flex flex-col items-center leading-tight">
+                          <span>Download for Windows</span>
+                          <span className="text-[10px] font-normal opacity-80 sm:text-xs">
+                            (Windows 11)
+                          </span>
+                        </span>
+                        <ArrowRight className="relative h-4 w-4 transition-all duration-700 group-hover:translate-x-2 group-hover:scale-110" />
                       </button>
                       <button
                         type="button"
                         disabled
-                        className="inline-flex items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-6 py-3 text-sm font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:px-8 sm:py-4 sm:text-base"
+                        className="inline-flex h-12 w-[220px] items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-6 py-3 text-sm font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:h-14 sm:w-[240px] sm:px-8 sm:py-4 sm:text-base"
                       >
                         <span>{t('webApp.linuxSoon')}</span>
                       </button>

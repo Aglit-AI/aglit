@@ -225,9 +225,20 @@ export abstract class BaseBrowserTool extends BaseTool {
     return { agentId, windowId: session?.windowId ?? windowId, session };
   }
 
+  protected normalizeWindowIdForDisplay(windowId?: string | null): string | undefined {
+    if (typeof windowId !== 'string') {
+      return undefined;
+    }
+    const trimmed = windowId.trim();
+    if (!trimmed || trimmed === 'default') {
+      return undefined;
+    }
+    return trimmed;
+  }
+
   protected buildBrowserActionSummary(params: {
     actionLabel: string;
-    windowId: string;
+    windowId?: string | null;
     metadata?: BrowserToolMetadata | null;
     url?: string;
     title?: string;
@@ -237,13 +248,16 @@ export abstract class BaseBrowserTool extends BaseTool {
   }): { message: string; resources: BrowserResourceSummary } {
     const { actionLabel, windowId, metadata, url, title, detailLines, reasonText } = params;
     const resources = this.collectResourceSummary(metadata);
+    const displayWindowId = this.normalizeWindowIdForDisplay(windowId);
 
     const lines: string[] = [
       `**Browser Action: ${actionLabel}**`,
       `• URL: ${url ?? metadata?.url ?? 'Unknown'}`,
       `• Title: ${title ?? metadata?.title ?? 'Untitled'}`,
-      `• Browser: ${windowId}`,
     ];
+    if (displayWindowId) {
+      lines.push(`• Browser: ${displayWindowId}`);
+    }
 
     if (reasonText && reasonText.trim().length > 0) {
       lines.push(`• Reason: ${reasonText.trim()}`);

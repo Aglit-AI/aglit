@@ -78,7 +78,7 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
 
   async execute(args: any, context?: ToolExecutionContext): Promise<CallToolResult> {
     try {
-      this.checkMacOS();
+      this.checkPlatformSupported();
       this.validateArgs(args);
 
       if (!context?.agentId || !context?.sessionId) {
@@ -120,12 +120,7 @@ export class DesktopSetBoundsTool extends BaseDesktopTool {
       );
 
       const success = await this.executeWithFocusPreservation(async () => {
-        return await this.desktopService.setWindowBounds(
-          windowId,
-          appId,
-          newBounds,
-          ensureVisible
-        );
+        return await this.desktopService.setWindowBounds(windowId, appId, newBounds, ensureVisible);
       });
 
       if (!success) {

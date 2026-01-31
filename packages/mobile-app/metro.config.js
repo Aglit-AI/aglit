@@ -22,8 +22,8 @@ config.resolver.blockList = [
   /node-pty[/\\]build[/\\].*/, // node-pty build artifacts (missing on Windows)
 ];
 
-// Required for pnpm monorepos - tell Metro where to find packages
-config.watchFolders = [monorepoRoot];
+// Required for pnpm monorepos - watch workspace packages but avoid root node_modules
+config.watchFolders = [path.resolve(monorepoRoot, 'packages')];
 config.resolver.nodeModulesPaths = [
   path.resolve(__dirname, 'node_modules'),
   path.resolve(monorepoRoot, 'node_modules'),

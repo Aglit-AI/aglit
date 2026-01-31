@@ -56,6 +56,10 @@ interface ExtensionNavigateResult {
   error?: string;
 }
 
+interface ExtensionAvailabilityOptions {
+  skipAvailabilityCheck?: boolean;
+}
+
 @singleton()
 export class ChromeExtensionService {
   private storageManager: FileStorageManager;
@@ -232,16 +236,23 @@ export class ChromeExtensionService {
     this.lastCheckTime = 0;
   }
 
+  private async ensureAvailable(options?: ExtensionAvailabilityOptions): Promise<boolean> {
+    if (options?.skipAvailabilityCheck) {
+      return true;
+    }
+    return this.isExtensionAvailable();
+  }
+
   /**
    * Execute JavaScript in the active Chrome tab via the extension
    */
   async executeJavaScript(
     code: string,
-    options?: { tabId?: number }
+    options?: { tabId?: number } & ExtensionAvailabilityOptions
   ): Promise<ExtensionExecuteResult> {
     try {
       // Check if extension is available first
-      const available = await this.isExtensionAvailable();
+      const available = await this.ensureAvailable(options);
       if (!available) {
         return {
           success: false,
@@ -346,7 +357,7 @@ export class ChromeExtensionService {
     createdBySessionId?: string;
   }): Promise<ExtensionAddScriptResult> {
     try {
-      const available = await this.isExtensionAvailable();
+      const available = await this.ensureAvailable();
       if (!available) {
         return { success: false, error: 'Chrome extension not available' };
       }
@@ -399,7 +410,7 @@ export class ChromeExtensionService {
     observeDom?: boolean;
   }): Promise<ExtensionUpdateScriptResult> {
     try {
-      const available = await this.isExtensionAvailable();
+      const available = await this.ensureAvailable();
       if (!available) {
         return { success: false, error: 'Chrome extension not available' };
       }
@@ -445,9 +456,10 @@ export class ChromeExtensionService {
    */
   async getPageInfo(options?: {
     tabId?: number;
+    skipAvailabilityCheck?: boolean;
   }): Promise<{ title?: string; url?: string } | null> {
     try {
-      const available = await this.isExtensionAvailable();
+      const available = await this.ensureAvailable(options);
       if (!available) {
         return null;
       }
@@ -488,7 +500,7 @@ export class ChromeExtensionService {
     error?: string;
   }> {
     try {
-      const available = await this.isExtensionAvailable();
+      const available = await this.ensureAvailable();
       if (!available) {
         return {
           success: false,
@@ -857,7 +869,7 @@ export class ChromeExtensionService {
     }
   }
 
-  async listTabs(): Promise<
+  async listTabs(options?: ExtensionAvailabilityOptions): Promise<
     Array<{
       id: number;
       index: number;
@@ -867,7 +879,7 @@ export class ChromeExtensionService {
       windowId?: number;
     }>
   > {
-    const available = await this.isExtensionAvailable();
+    const available = await this.ensureAvailable(options);
     if (!available) {
       return [];
     }
@@ -878,8 +890,11 @@ export class ChromeExtensionService {
     return response.tabs;
   }
 
-  async openTab(url?: string): Promise<{ success: boolean; tabId?: number; error?: string }> {
-    const available = await this.isExtensionAvailable();
+  async openTab(
+    url?: string,
+    options?: ExtensionAvailabilityOptions
+  ): Promise<{ success: boolean; tabId?: number; error?: string }> {
+    const available = await this.ensureAvailable(options);
     if (!available) {
       return { success: false, error: 'Chrome extension not available' };
     }
@@ -892,9 +907,9 @@ export class ChromeExtensionService {
 
   async navigateTab(
     url: string,
-    options?: { tabId?: number; timeoutMs?: number }
+    options?: { tabId?: number; timeoutMs?: number } & ExtensionAvailabilityOptions
   ): Promise<ExtensionNavigateResult> {
-    const available = await this.isExtensionAvailable();
+    const available = await this.ensureAvailable(options);
     if (!available) {
       return { success: false, error: 'Chrome extension not available' };
     }
@@ -913,8 +928,11 @@ export class ChromeExtensionService {
     return { success: false, error: response.error || 'Failed to navigate tab' };
   }
 
-  async closeTab(tabId: number): Promise<{ success: boolean; error?: string }> {
-    const available = await this.isExtensionAvailable();
+  async closeTab(
+    tabId: number,
+    options?: ExtensionAvailabilityOptions
+  ): Promise<{ success: boolean; error?: string }> {
+    const available = await this.ensureAvailable(options);
     if (!available) {
       return { success: false, error: 'Chrome extension not available' };
     }
@@ -925,8 +943,11 @@ export class ChromeExtensionService {
     return { success: false, error: response.error || 'Failed to close tab' };
   }
 
-  async activateTab(tabId: number): Promise<{ success: boolean; error?: string }> {
-    const available = await this.isExtensionAvailable();
+  async activateTab(
+    tabId: number,
+    options?: ExtensionAvailabilityOptions
+  ): Promise<{ success: boolean; error?: string }> {
+    const available = await this.ensureAvailable(options);
     if (!available) {
       return { success: false, error: 'Chrome extension not available' };
     }
@@ -942,9 +963,10 @@ export class ChromeExtensionService {
    */
   async captureScreenshot(options?: {
     tabId?: number;
+    skipAvailabilityCheck?: boolean;
   }): Promise<{ success: boolean; dataUrl?: string; error?: string }> {
     try {
-      const available = await this.isExtensionAvailable();
+      const available = await this.ensureAvailable(options);
       if (!available) {
         return {
           success: false,
@@ -983,9 +1005,10 @@ export class ChromeExtensionService {
     y?: number;
     button?: 'left' | 'middle' | 'right';
     clickCount?: number;
+    skipAvailabilityCheck?: boolean;
   }): Promise<{ success: boolean; error?: string; tabId?: number }> {
     try {
-      const available = await this.isExtensionAvailable();
+      const available = await this.ensureAvailable(options);
       if (!available) {
         return { success: false, error: 'Chrome extension not available' };
       }
@@ -1026,9 +1049,10 @@ export class ChromeExtensionService {
     y?: number;
     deltaX?: number;
     deltaY?: number;
+    skipAvailabilityCheck?: boolean;
   }): Promise<{ success: boolean; error?: string; tabId?: number }> {
     try {
-      const available = await this.isExtensionAvailable();
+      const available = await this.ensureAvailable(options);
       if (!available) {
         return { success: false, error: 'Chrome extension not available' };
       }

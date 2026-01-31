@@ -3044,7 +3044,7 @@ export default function App(): React.JSX.Element {
       const token = accessTokenRef.current;
       const csrfToken = csrfTokenRef.current;
       const remoteSessionToken = remoteSessionTokenRef.current;
-      let signingKeys = signingKeysRef.current;
+      const signingKeys = signingKeysRef.current;
 
       console.log('[buildAuthHeaders] Token:', token ? 'present' : 'missing');
       console.log('[buildAuthHeaders] CSRF token:', csrfToken ? csrfToken : 'missing');
@@ -3109,35 +3109,38 @@ export default function App(): React.JSX.Element {
    * Get signing headers for a mutating request.
    * Returns headers with nonce and signature if signing keys are available.
    */
-  const getSigningHeaders = useCallback((body: unknown): Record<string, string> => {
-    const signingKeys = signingKeysRef.current;
-    if (!signingKeys?.privateKeyBase64) {
-      console.log('[getSigningHeaders] No signing keys available');
-      return {};
-    }
+  const getSigningHeaders = useCallback(
+    (body: unknown): Record<string, string> => {
+      const signingKeys = signingKeysRef.current;
+      if (!signingKeys?.privateKeyBase64) {
+        console.log('[getSigningHeaders] No signing keys available');
+        return {};
+      }
 
-    try {
-      const nonce = generateNonce();
-      const signature = signRequestWithKey(
-        signingKeys.privateKeyBase64,
-        body,
-        nonce,
-        signingKeys.algorithm ?? 'Ed25519'
-      );
-      console.log('[getSigningHeaders] Generated signature for request');
-      return {
-        'x-aglit-request-nonce': nonce,
-        'x-aglit-request-signature': signature,
-      };
-    } catch (error) {
-      console.warn(
-        '[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
-        error
-      );
-      resetRemoteAccessCredentials('signing_failed');
-      return {};
-    }
-  }, [resetRemoteAccessCredentials]);
+      try {
+        const nonce = generateNonce();
+        const signature = signRequestWithKey(
+          signingKeys.privateKeyBase64,
+          body,
+          nonce,
+          signingKeys.algorithm ?? 'Ed25519'
+        );
+        console.log('[getSigningHeaders] Generated signature for request');
+        return {
+          'x-aglit-request-nonce': nonce,
+          'x-aglit-request-signature': signature,
+        };
+      } catch (error) {
+        console.warn(
+          '[getSigningHeaders] Failed to sign request, clearing corrupt keys and forcing fresh 2FA:',
+          error
+        );
+        resetRemoteAccessCredentials('signing_failed');
+        return {};
+      }
+    },
+    [resetRemoteAccessCredentials]
+  );
 
   /**
    * Encrypt a request body for secure transmission.
@@ -3945,6 +3948,16 @@ true;
           const detailJson = JSON.stringify({ granted });
           chatWebViewRef.current.injectJavaScript(
             `window.dispatchEvent(new CustomEvent('aglit-native-camera-permission', { detail: ${detailJson} })); true;`
+          );
+        }
+        return;
+      }
+      if (parsed.type === 'requestMicrophonePermission') {
+        const granted = await requestMicrophonePermission();
+        if (chatWebViewRef.current?.injectJavaScript) {
+          const detailJson = JSON.stringify({ granted });
+          chatWebViewRef.current.injectJavaScript(
+            `window.dispatchEvent(new CustomEvent('aglit-native-microphone-permission', { detail: ${detailJson} })); true;`
           );
         }
         return;
@@ -7686,6 +7699,7 @@ true;
                     'success:',
                     nativeEvent.loading === false
                   );
+                  setChatReady(true);
                 }}
               />
               {!chatReady && renderChatLoadingScreen()}
@@ -7775,9 +7789,11 @@ true;
     return () => clearTimeout(timer);
   }, [chatReady]);
 
+  const statusBarColor = activeChat ? '#0b1224' : '#020617';
+
   const appContent = (
     <>
-      <StatusBar style="light" />
+      <StatusBar style="light" backgroundColor={statusBarColor} />
       {/* Gradient background */}
       <View style={styles.gradientBackground} />
 
@@ -9724,7 +9740,7 @@ const styles = StyleSheet.create({
   },
   chatWebView: {
     flex: 1,
-    backgroundColor: '#020617',
+    backgroundColor: '#0b1224',
   },
   assistantFabWrapper: {
     position: 'absolute',

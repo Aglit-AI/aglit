@@ -831,6 +831,14 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     this.desktopService.checkMacOS();
   }
 
+  /**
+   * Check if the current platform is supported by desktop automation.
+   * Prefer this over checkMacOS() for cross-platform tools.
+   */
+  protected checkPlatformSupported(): void {
+    this.desktopService.checkPlatformSupported();
+  }
+
   protected normalizeWindowId(value: unknown): number | undefined {
     if (value === undefined || value === null) {
       return undefined;
