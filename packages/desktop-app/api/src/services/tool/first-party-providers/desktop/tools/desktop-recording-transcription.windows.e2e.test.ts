@@ -99,7 +99,7 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
       systemPrompt: 'You are a test agent for Windows recording + transcription.',
     });
     agentId = agent.id;
-  }, 30000);
+  }, 120000);
 
   afterAll(async () => {
     if (harness) {

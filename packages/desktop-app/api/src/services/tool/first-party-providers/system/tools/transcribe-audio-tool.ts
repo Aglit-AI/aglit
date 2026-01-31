@@ -15,6 +15,8 @@ import {
   WhisperTranscriptionSegment,
 } from '../../../../stt-bridge';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
+import { createTextAssetEventMetadata } from '../../file/file-tool-service';
+import { PathManager } from '../../../../../utils/path-manager';
 
 interface TranscriptionSegment {
   start: number;
@@ -64,6 +66,7 @@ export class TranscribeAudioTool extends BaseTool {
 
 **File Mode:** Pass audio_path to transcribe an existing file.
 **Note:** Diarization is enabled by default; set diarize=false to disable.
+**Output:** Transcripts are written to a text file and opened by default; live streaming is on by default.
 
 Use the audio recording tools to capture microphone/speaker audio before transcribing.`;
   }
@@ -117,7 +120,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
     streamId: string,
     transcriptLines: TranscriptLine[],
     status: 'running' | 'ended' = 'running',
-    summary?: string
+    summary?: string,
+    filePath?: string
   ): Promise<void> {
     const controller = this.getLiveStreamController();
     if (!controller) {
@@ -126,6 +130,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
 
     const now = Date.now();
     const content = this.buildTranscriptContent(transcriptLines);
+    const windowId = filePath || streamId;
+    const windowName = filePath ? path.basename(filePath) : 'Live Transcript';
 
     const frame: FileFrame = {
       type: 'file',
@@ -141,8 +147,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       agentId,
       appId: WELL_KNOWN_APP_IDS.FILE,
       appName: 'Transcription',
-      windowId: streamId,
-      windowName: 'Live Transcript',
+      windowId,
+      windowName,
       timestamp: now,
       createdAt: now,
       status,
@@ -150,6 +156,13 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
     };
 
     await controller.publishEvent(agentId, sessionId, event);
+    await controller.persistStreamSnapshot({
+      agentId,
+      sessionId,
+      streamId,
+      streamType: 'file',
+      snapshot: event,
+    });
   }
 
   private buildTranscriptContent(lines: TranscriptLine[]): string {
@@ -157,27 +170,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       return '(Listening...)\n';
     }
 
-    const result: string[] = [];
-    let currentSpeaker = '';
-    let currentText = '';
-
-    for (const line of lines) {
-      if (line.speaker !== currentSpeaker) {
-        if (currentText) {
-          result.push(`${currentSpeaker}: ${currentText.trim()}`);
-        }
-        currentSpeaker = line.speaker;
-        currentText = line.text;
-      } else {
-        currentText += ' ' + line.text;
-      }
-    }
-
-    if (currentText) {
-      result.push(`${currentSpeaker}: ${currentText.trim()}`);
-    }
-
-    return result.join('\n') + '\n';
+    return this.formatTranscriptLines(lines) + '\n';
   }
 
   private formatTranscriptWithSpeakers(transcription: TranscriptionResult | null): string {
@@ -185,24 +178,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       return transcription?.text || '';
     }
 
-    const lines: string[] = [];
-    let currentSpeaker = '';
-
-    for (const segment of transcription.segments) {
-      const speaker = segment.speaker || 'UNKNOWN';
-      const text = segment.text?.trim();
-
-      if (!text) continue;
-
-      if (speaker !== currentSpeaker) {
-        currentSpeaker = speaker;
-        lines.push(`\n**[${speaker}]:** ${text}`);
-      } else {
-        lines.push(text);
-      }
-    }
-
-    return lines.join(' ').trim();
+    return this.formatSegmentsAsTranscript(transcription.segments);
   }
 
   // ========== File Transcription Mode ==========
@@ -213,11 +189,16 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       model = 'base',
       language,
       num_speakers,
-      live_stream = false,
+      live_stream = true,
       diarize,
+      write_to_file,
+      transcript_path,
+      open_file,
     } = args;
 
     const shouldDiarize = diarize !== false;
+    const shouldWriteFile = write_to_file !== false;
+    const shouldOpenFile = shouldWriteFile && open_file !== false;
 
     const agentId = context?.agentId;
     const sessionId = context?.sessionId;
@@ -236,6 +217,10 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       });
     }
 
+    const transcriptPath = shouldWriteFile
+      ? this.resolveTranscriptPath(resolvedPath, transcript_path, agentId, sessionId)
+      : undefined;
+
     const streamId = live_stream ? `transcript-file-${randomUUID().slice(0, 8)}` : undefined;
 
     if (streamId && agentId && sessionId) {
@@ -245,7 +230,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
         streamId,
         [],
         'running',
-        `Transcribing ${path.basename(resolvedPath)}...`
+        `Transcribing ${path.basename(resolvedPath)}...`,
+        transcriptPath
       );
       console.log(`[TranscribeAudio] Live stream started for file: ${streamId}`);
     }
@@ -254,6 +240,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       const transcriptLines: TranscriptLine[] = [];
       let detectedLanguage: string | undefined;
       let audioDuration: number | undefined;
+      let lastFileWriteAt = 0;
 
       const streamResult = await transcribeAudioStreaming(
         resolvedPath,
@@ -270,6 +257,17 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
               timestamp: segment.start * 1000,
             });
 
+            if (shouldWriteFile && transcriptPath) {
+              const now = Date.now();
+              if (now - lastFileWriteAt > 200) {
+                this.writeTranscriptFile(
+                  transcriptPath,
+                  this.buildTranscriptContent(transcriptLines)
+                );
+                lastFileWriteAt = now;
+              }
+            }
+
             if (streamId && agentId && sessionId) {
               this.publishTranscriptStream(
                 agentId,
@@ -277,7 +275,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
                 streamId,
                 transcriptLines,
                 'running',
-                `Transcribing... (${transcriptLines.length} segments)`
+                `Transcribing... (${transcriptLines.length} segments)`,
+                transcriptPath
               ).catch(console.warn);
             }
           },
@@ -295,7 +294,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
             streamId,
             [{ speaker: 'Error', text: streamResult.error, timestamp: Date.now() }],
             'ended',
-            'Transcription failed'
+            'Transcription failed',
+            transcriptPath
           );
         }
         return this.createErrorResult(streamResult.error, { windowId: 'system' });
@@ -308,13 +308,28 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
           streamId,
           transcriptLines,
           'ended',
-          `Transcription complete (${transcriptLines.length} segments)`
+          `Transcription complete (${transcriptLines.length} segments)`,
+          transcriptPath
         );
         console.log(`[TranscribeAudio] Live stream ended: ${streamId}`);
       }
 
+      const transcriptText = this.formatTranscriptLines(transcriptLines);
       const fullText = transcriptLines.map(line => line.text).join(' ');
       const duration = audioDuration ? `${audioDuration.toFixed(1)}s` : 'unknown';
+
+      let assetEvent: ReturnType<typeof createTextAssetEventMetadata> | undefined;
+      if (shouldWriteFile && transcriptPath) {
+        this.writeTranscriptFile(transcriptPath, transcriptText);
+        assetEvent = this.createTranscriptAssetEvent(transcriptPath, transcriptText, {
+          durationSeconds: audioDuration,
+          segmentCount: transcriptLines.length,
+        });
+      }
+
+      if (shouldOpenFile && transcriptPath) {
+        await this.openTranscriptFile(transcriptPath);
+      }
 
       const message = [
         `**Transcription Complete**`,
@@ -325,10 +340,10 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
         '',
         '**Text:**',
         '',
-        fullText || '(No speech detected)',
+        transcriptText || '(No speech detected)',
       ].join('\n');
 
-      return this.createSuccessResult(
+      const toolResult = this.createSuccessResult(
         {
           success: true,
           text: fullText,
@@ -340,10 +355,21 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
             text: line.text,
           })),
           streamId,
+          transcript_path: transcriptPath,
         },
         'system',
         message
       );
+
+      if (transcriptPath) {
+        (toolResult._meta as any).filePath = transcriptPath;
+        (toolResult._meta as any).transcriptPath = transcriptPath;
+        if (assetEvent) {
+          (toolResult._meta as any).assetEvent = assetEvent;
+        }
+      }
+
+      return toolResult;
     }
 
     if (!shouldDiarize) {
@@ -358,7 +384,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
             streamId,
             [{ speaker: 'Error', text: errorMessage, timestamp: Date.now() }],
             'ended',
-            'Transcription failed'
+            'Transcription failed',
+            transcriptPath
           );
         }
         return this.createErrorResult(errorMessage, { windowId: 'system' });
@@ -366,6 +393,21 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
 
       const transcription = result.data as TranscriptionResult;
       const duration = transcription.duration ? `${transcription.duration.toFixed(1)}s` : 'unknown';
+      const formattedTranscript = this.formatSegmentsAsTranscript(transcription.segments || []);
+      const transcriptText = formattedTranscript || transcription.text || '';
+
+      let assetEvent: ReturnType<typeof createTextAssetEventMetadata> | undefined;
+      if (shouldWriteFile && transcriptPath) {
+        this.writeTranscriptFile(transcriptPath, transcriptText);
+        assetEvent = this.createTranscriptAssetEvent(transcriptPath, transcriptText, {
+          durationSeconds: transcription.duration,
+          segmentCount: transcription.segments?.length ?? 0,
+        });
+      }
+
+      if (shouldOpenFile && transcriptPath) {
+        await this.openTranscriptFile(transcriptPath);
+      }
 
       const message = [
         `**Transcription Complete**`,
@@ -376,10 +418,10 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
         '',
         '**Text:**',
         '',
-        transcription.text || '(No speech detected)',
+        transcriptText || '(No speech detected)',
       ].join('\n');
 
-      return this.createSuccessResult(
+      const toolResult = this.createSuccessResult(
         {
           success: true,
           text: transcription.text,
@@ -388,10 +430,21 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
           duration: transcription.duration,
           segments: transcription.segments,
           streamId,
+          transcript_path: transcriptPath,
         },
         'system',
         message
       );
+
+      if (transcriptPath) {
+        (toolResult._meta as any).filePath = transcriptPath;
+        (toolResult._meta as any).transcriptPath = transcriptPath;
+        if (assetEvent) {
+          (toolResult._meta as any).assetEvent = assetEvent;
+        }
+      }
+
+      return toolResult;
     }
 
     const diarizeResult = await transcribeAudioWithDiarization(resolvedPath, {
@@ -409,7 +462,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
           streamId,
           [{ speaker: 'Error', text: errorMessage, timestamp: Date.now() }],
           'ended',
-          'Transcription failed'
+          'Transcription failed',
+          transcriptPath
         );
       }
       return this.createErrorResult(errorMessage, { windowId: 'system' });
@@ -430,7 +484,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
         streamId,
         transcriptLines,
         'ended',
-        `Transcription complete (${transcription.speaker_count || 1} speakers)`
+        `Transcription complete (${transcription.speaker_count || 1} speakers)`,
+        transcriptPath
       );
       console.log(`[TranscribeAudio] Live stream ended: ${streamId}`);
     }
@@ -441,6 +496,21 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       : '';
 
     const formattedTranscript = this.formatTranscriptWithSpeakers(transcription);
+    const transcriptText = formattedTranscript || transcription.text || '';
+
+    let assetEvent: ReturnType<typeof createTextAssetEventMetadata> | undefined;
+    if (shouldWriteFile && transcriptPath) {
+      this.writeTranscriptFile(transcriptPath, transcriptText);
+      assetEvent = this.createTranscriptAssetEvent(transcriptPath, transcriptText, {
+        durationSeconds: transcription.duration,
+        segmentCount: transcription.segments?.length ?? 0,
+        speakerCount: transcription.speaker_count,
+      });
+    }
+
+    if (shouldOpenFile && transcriptPath) {
+      await this.openTranscriptFile(transcriptPath);
+    }
 
     const message = [
       `**Transcription Complete**${speakerInfo}`,
@@ -451,10 +521,10 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       '',
       '**Text:**',
       '',
-      formattedTranscript || '(No speech detected)',
+      transcriptText || '(No speech detected)',
     ].join('\n');
 
-    return this.createSuccessResult(
+    const toolResult = this.createSuccessResult(
       {
         success: true,
         text: transcription.text,
@@ -466,9 +536,161 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
         speaker_count: transcription.speaker_count,
         diarization_backend: transcription.diarization_backend,
         streamId,
+        transcript_path: transcriptPath,
       },
       'system',
       message
     );
+
+    if (transcriptPath) {
+      (toolResult._meta as any).filePath = transcriptPath;
+      (toolResult._meta as any).transcriptPath = transcriptPath;
+      if (assetEvent) {
+        (toolResult._meta as any).assetEvent = assetEvent;
+      }
+    }
+
+    return toolResult;
+  }
+
+  private formatTranscriptLines(lines: TranscriptLine[]): string {
+    if (!lines.length) {
+      return '';
+    }
+
+    const speakerMap = new Map<string, string>();
+    const result: string[] = [];
+    let currentSpeaker = '';
+    let currentText = '';
+
+    for (const line of lines) {
+      const speaker = this.mapSpeakerLabel(line.speaker, speakerMap);
+      const text = line.text?.trim();
+      if (!text) continue;
+
+      if (speaker !== currentSpeaker) {
+        if (currentText) {
+          result.push(`${currentSpeaker}: ${currentText.trim()}`);
+        }
+        currentSpeaker = speaker;
+        currentText = text;
+      } else {
+        currentText += ` ${text}`;
+      }
+    }
+
+    if (currentText) {
+      result.push(`${currentSpeaker}: ${currentText.trim()}`);
+    }
+
+    return result.join('\n');
+  }
+
+  private formatSegmentsAsTranscript(segments: TranscriptionSegment[] | undefined): string {
+    if (!segments || segments.length === 0) {
+      return '';
+    }
+
+    const speakerMap = new Map<string, string>();
+    const result: string[] = [];
+    let currentSpeaker = '';
+    let currentText = '';
+
+    for (const segment of segments) {
+      const speaker = this.mapSpeakerLabel(segment.speaker, speakerMap);
+      const text = segment.text?.trim();
+      if (!text) continue;
+
+      if (speaker !== currentSpeaker) {
+        if (currentText) {
+          result.push(`${currentSpeaker}: ${currentText.trim()}`);
+        }
+        currentSpeaker = speaker;
+        currentText = text;
+      } else {
+        currentText += ` ${text}`;
+      }
+    }
+
+    if (currentText) {
+      result.push(`${currentSpeaker}: ${currentText.trim()}`);
+    }
+
+    return result.join('\n');
+  }
+
+  private mapSpeakerLabel(speaker: string | undefined, map: Map<string, string>): string {
+    const normalized = speaker?.trim() || 'UNKNOWN';
+    if (!map.has(normalized)) {
+      map.set(normalized, `User ${map.size + 1}`);
+    }
+    return map.get(normalized) as string;
+  }
+
+  private resolveTranscriptPath(
+    audioPath: string,
+    transcriptPath: string | undefined,
+    agentId?: string,
+    sessionId?: string
+  ): string {
+    if (transcriptPath && typeof transcriptPath === 'string') {
+      const trimmed = transcriptPath.trim();
+      if (trimmed.startsWith('~/')) {
+        return path.join(os.homedir(), trimmed.slice(2));
+      }
+      return path.isAbsolute(trimmed) ? trimmed : path.resolve(process.cwd(), trimmed);
+    }
+
+    const baseName = path.basename(audioPath, path.extname(audioPath)) || 'transcript';
+    const fileName = `${baseName}-transcript-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`;
+
+    if (agentId && sessionId) {
+      const baseDir = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+        'transcripts'
+      );
+      fs.mkdirSync(baseDir, { recursive: true });
+      return path.join(baseDir, fileName);
+    }
+
+    return path.join(os.homedir(), 'Desktop', fileName);
+  }
+
+  private writeTranscriptFile(filePath: string, content: string): void {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, content || '', 'utf8');
+  }
+
+  private createTranscriptAssetEvent(
+    filePath: string,
+    content: string,
+    metadata: Record<string, unknown>
+  ): ReturnType<typeof createTextAssetEventMetadata> {
+    return createTextAssetEventMetadata({
+      filePath,
+      message: 'Transcription saved',
+      content,
+      format: 'plain',
+      metadata: {
+        operation: 'create',
+        ...metadata,
+      },
+    });
+  }
+
+  private async openTranscriptFile(filePath: string): Promise<void> {
+    try {
+      const electron = await import('electron');
+      const errorMessage = await electron.shell.openPath(filePath);
+      if (errorMessage) {
+        console.warn(`[TranscribeAudio] Failed to open transcript: ${errorMessage}`);
+      }
+    } catch (error) {
+      console.warn('[TranscribeAudio] Failed to open transcript file', error);
+    }
   }
 }

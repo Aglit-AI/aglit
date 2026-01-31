@@ -6462,6 +6462,12 @@ export function useChatDialogController({
             /* ignore */
           }
           setLoading(false);
+          if (resolvedSessionId) {
+            markSessionActive(resolvedSessionId, {
+              isStreaming: false,
+              lastActivity: Date.now(),
+            });
+          }
         }, 15000);
 
         await streamProviderInvocation({
@@ -6619,6 +6625,12 @@ export function useChatDialogController({
           // Reset loading if session ended or is no longer active
           if (sessionEndedRef.current || !isStillActive) {
             setLoading(false);
+          }
+          if (!didReceiveEvents && capturedSessionId) {
+            markSessionActive(capturedSessionId, {
+              isStreaming: false,
+              lastActivity: Date.now(),
+            });
           }
         }, 2000);
       }
