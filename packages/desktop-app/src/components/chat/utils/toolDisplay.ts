@@ -14,6 +14,61 @@ const formatOperationLabel = (operation: string): string => {
     .join(' ');
 };
 
+const formatCustomToolName = (toolName: string): string => {
+  const withoutPrefix = toolName.replace(/^custom_/, '');
+  return withoutPrefix
+    .split('_')
+    .map(word => {
+      if (word.length <= 3) {
+        return word.toUpperCase();
+      }
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+};
+
+const normalizeDisplayName = (
+  value: string | null,
+  customToolName: string | null
+): string | null => {
+  if (!value) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (customToolName && trimmed.toLowerCase() === 'custom tool') {
+    return customToolName;
+  }
+  return trimmed;
+};
+
+const resolveCustomToolDisplayName = (
+  execution: ToolExecutionRecord | null | undefined,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  const executionArgs = execution?.arguments as Record<string, unknown> | undefined;
+  if (
+    execution?.toolName === 'p1_custom' &&
+    executionArgs &&
+    typeof executionArgs.x_aglit_tool_name === 'string' &&
+    executionArgs.x_aglit_tool_name.trim().length > 0
+  ) {
+    return formatCustomToolName(executionArgs.x_aglit_tool_name.trim());
+  }
+  const pendingArgs = pendingApproval?.tool?.arguments as Record<string, unknown> | undefined;
+  if (
+    pendingApproval?.tool?.name === 'p1_custom' &&
+    pendingArgs &&
+    typeof pendingArgs.x_aglit_tool_name === 'string' &&
+    pendingArgs.x_aglit_tool_name.trim().length > 0
+  ) {
+    return formatCustomToolName(pendingArgs.x_aglit_tool_name.trim());
+  }
+  return null;
+};
+
 /**
  * Extract the operation/action label from tool execution args.
  * Common parameter names: action, operation, mode, command
@@ -107,11 +162,12 @@ export const resolveToolDisplayName = (
   execution: ToolExecutionRecord,
   pendingApproval?: SessionPausedAction | null
 ): string | null => {
+  const customToolName = resolveCustomToolDisplayName(execution, pendingApproval);
   // Check execution.metadata.displayName first
   const metadata = execution.metadata as Record<string, unknown> | undefined;
   const metadataDisplayName =
-    typeof metadata?.displayName === 'string' && metadata.displayName.trim().length > 0
-      ? metadata.displayName.trim()
+    typeof metadata?.displayName === 'string'
+      ? normalizeDisplayName(metadata.displayName, customToolName)
       : null;
   if (metadataDisplayName) {
     return metadataDisplayName;
@@ -122,11 +178,11 @@ export const resolveToolDisplayName = (
   const executionMeta = (execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })
     ._meta;
   if (executionMeta && typeof executionMeta === 'object') {
-    if (
-      typeof executionMeta.displayName === 'string' &&
-      executionMeta.displayName.trim().length > 0
-    ) {
-      return executionMeta.displayName.trim();
+    if (typeof executionMeta.displayName === 'string') {
+      const resolved = normalizeDisplayName(executionMeta.displayName, customToolName);
+      if (resolved) {
+        return resolved;
+      }
     }
   }
 
@@ -137,31 +193,32 @@ export const resolveToolDisplayName = (
     (execution.result as Record<string, unknown>)?._meta;
   if (resultMeta && typeof resultMeta === 'object') {
     const resultMetaObj = resultMeta as Record<string, unknown>;
-    if (
-      typeof resultMetaObj.displayName === 'string' &&
-      resultMetaObj.displayName.trim().length > 0
-    ) {
-      return resultMetaObj.displayName.trim();
+    if (typeof resultMetaObj.displayName === 'string') {
+      const resolved = normalizeDisplayName(resultMetaObj.displayName, customToolName);
+      if (resolved) {
+        return resolved;
+      }
     }
   }
 
   const executionDisplayName =
-    typeof execution.displayName === 'string' && execution.displayName.trim().length > 0
-      ? execution.displayName.trim()
+    typeof execution.displayName === 'string'
+      ? normalizeDisplayName(execution.displayName, customToolName)
       : null;
   if (executionDisplayName) {
     return executionDisplayName;
   }
   const pendingDisplayName =
-    typeof pendingApproval?.tool?.displayName === 'string' &&
-    pendingApproval.tool.displayName.trim().length > 0
-      ? pendingApproval.tool.displayName.trim()
-      : typeof pendingApproval?.tool?.name === 'string' &&
-          pendingApproval.tool.name.trim().length > 0
-        ? pendingApproval.tool.name.trim()
+    typeof pendingApproval?.tool?.displayName === 'string'
+      ? normalizeDisplayName(pendingApproval.tool.displayName, customToolName)
+      : typeof pendingApproval?.tool?.name === 'string'
+        ? normalizeDisplayName(pendingApproval.tool.name, customToolName)
         : null;
   if (pendingDisplayName) {
     return pendingDisplayName;
+  }
+  if (customToolName) {
+    return customToolName;
   }
 
   // Fall back to schema displayName if available

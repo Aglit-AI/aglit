@@ -474,6 +474,18 @@ paths:
     $ref: 'chat-api.openapi.yaml#/paths/~1chats~1auth'
 
   # ---------------------------------------------------------------------------
+  # Desktop Sessions (remote tooling)
+  # ---------------------------------------------------------------------------
+  /desktop-sessions:
+    $ref: 'api.openapi.yaml#/paths/~1desktop-sessions'
+
+  /desktop-sessions/capture-window:
+    $ref: 'api.openapi.yaml#/paths/~1desktop-sessions~1capture-window'
+
+  /desktop-sessions/running-applications:
+    $ref: 'api.openapi.yaml#/paths/~1desktop-sessions~1running-applications'
+
+  # ---------------------------------------------------------------------------
   # Session Assets (public-specific - no agentId in path)
   # ---------------------------------------------------------------------------
   /session-assets/{sessionId}/live-streams/state.json:

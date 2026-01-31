@@ -6718,7 +6718,10 @@ Remember: This data persists until the browser session is closed. Use it to unde
     sessionId: string,
     x: number,
     y: number,
-    options?: { implicitWaitMs?: number }
+    options?: {
+      implicitWaitMs?: number;
+      clickType?: 'left' | 'right' | 'double';
+    }
   ): Promise<any> {
     const session = this.requireSession(sessionId);
     session.lastActivity = Date.now();
@@ -6760,10 +6763,14 @@ Remember: This data persists until the browser session is closed. Use it to unde
         await session.page.waitForTimeout(20 + Math.random() * 60); // quicker but still human-like
       }
 
+      const clickType = options?.clickType ?? 'left';
+      const button = clickType === 'right' ? 'right' : 'left';
+      const clickCount = clickType === 'double' ? 2 : 1;
+
       // Final precise move to target and click
       await session.page.mouse.move(x, y);
       await session.page.waitForTimeout(40 + Math.random() * 80); // Brief pause before click
-      await session.page.mouse.click(x, y);
+      await session.page.mouse.click(x, y, { button, clickCount });
 
       // Wait for potential page changes
       await session.page.waitForTimeout(Math.max(implicitWaitMs, 120));

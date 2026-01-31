@@ -29,6 +29,9 @@ const BROWSER_ACTIONS = [
   'open_tab',
   'close_tab',
   'switch_tab',
+  'click',
+  'scroll',
+  'type_text',
   'view_logs',
   'select_file',
   'download_file',
@@ -462,6 +465,171 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
   });
 
   // ============================================================================
+  // Action: click / scroll / type_text
+  // ============================================================================
+  describe('action: click / scroll / type_text', () => {
+    it('should click at coordinates', async () => {
+      if (!serverAvailable) {
+        return;
+      }
+
+      if (!activeWindowId) {
+        const navResult = await harness.executeTool(
+          'p1_browser',
+          { action: 'navigate', url: TARGET_URL },
+          testAgentId,
+          { timeout: 60000 }
+        );
+        activeWindowId = harness.extractWindowId(navResult);
+      }
+
+      expect(activeWindowId).toBeTruthy();
+
+      const result = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'click',
+          windowId: activeWindowId,
+          x: 16,
+          y: 16,
+        },
+        testAgentId
+      );
+
+      expect(result.success).toBe(true);
+    }, 60000);
+
+    it('should scroll with deltas', async () => {
+      if (!serverAvailable) {
+        return;
+      }
+
+      if (!activeWindowId) {
+        const navResult = await harness.executeTool(
+          'p1_browser',
+          { action: 'navigate', url: TARGET_URL },
+          testAgentId,
+          { timeout: 60000 }
+        );
+        activeWindowId = harness.extractWindowId(navResult);
+      }
+
+      expect(activeWindowId).toBeTruthy();
+
+      const result = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'scroll',
+          windowId: activeWindowId,
+          deltaX: 0,
+          deltaY: 120,
+          x: 20,
+          y: 20,
+        },
+        testAgentId
+      );
+
+      expect(result.success).toBe(true);
+    }, 60000);
+
+    it('should type into a focused element', async () => {
+      if (!serverAvailable) {
+        return;
+      }
+
+      if (!activeWindowId) {
+        const navResult = await harness.executeTool(
+          'p1_browser',
+          { action: 'navigate', url: TARGET_URL },
+          testAgentId,
+          { timeout: 60000 }
+        );
+        activeWindowId = harness.extractWindowId(navResult);
+      }
+
+      expect(activeWindowId).toBeTruthy();
+
+      let targetWindowId = activeWindowId;
+      let activeTabId: number | undefined;
+      const tabsResult = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'list_tabs',
+          windowId: activeWindowId,
+        },
+        testAgentId
+      );
+      if (tabsResult.success) {
+        const tabs = (tabsResult.rawResult?._meta?.tabs ??
+          tabsResult.rawResult?.tabs ??
+          []) as Array<{ tabId?: number; isActive?: boolean }>;
+        const activeTab = tabs.find(tab => tab.isActive);
+        if (typeof activeTab?.tabId === 'number') {
+          activeTabId = activeTab.tabId;
+          targetWindowId = String(activeTab.tabId);
+        }
+      }
+
+      const focusResult = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'execute_javascript',
+          windowId: targetWindowId,
+          ...(typeof activeTabId === 'number' ? { tabId: activeTabId } : {}),
+          code: `(() => {
+            const input = document.getElementById('aglit-test-input') || document.createElement('input');
+            input.id = 'aglit-test-input';
+            input.setAttribute('data-aglit-test', 'true');
+            input.style.position = 'fixed';
+            input.style.top = '8px';
+            input.style.left = '8px';
+            document.body.prepend(input);
+            input.focus();
+            return input === document.activeElement;
+          })();`,
+        },
+        testAgentId
+      );
+
+      if (!focusResult.success) {
+        const errorMsg = focusResult.error ?? focusResult.response;
+        throw new Error(`Failed to focus input: ${errorMsg}`);
+      }
+
+      const typeResult = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'type_text',
+          windowId: targetWindowId,
+          ...(typeof activeTabId === 'number' ? { tabId: activeTabId } : {}),
+          text: 'aglit-e2e',
+        },
+        testAgentId
+      );
+
+      expect(typeResult.success).toBe(true);
+
+      const verifyResult = await harness.executeTool(
+        'p1_browser',
+        {
+          action: 'execute_javascript',
+          windowId: targetWindowId,
+          ...(typeof activeTabId === 'number' ? { tabId: activeTabId } : {}),
+          code: "document.getElementById('aglit-test-input')?.value || ''",
+        },
+        testAgentId
+      );
+
+      if (verifyResult.success) {
+        const value =
+          verifyResult.rawResult?._meta?.structuredResponse?.result ??
+          verifyResult.rawResult?.result;
+        expect(value).toContain('aglit-e2e');
+      }
+    }, 60000);
+  });
+
+  // ============================================================================
   // Action: view_logs
   // ============================================================================
   describe('action: view_logs', () => {
@@ -837,6 +1005,9 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
         'open_tab',
         'close_tab',
         'switch_tab',
+        'click',
+        'scroll',
+        'type_text',
         'view_logs',
         'select_file',
         'download_file',

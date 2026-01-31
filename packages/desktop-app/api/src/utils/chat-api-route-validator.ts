@@ -14,11 +14,41 @@
  * - Public: Subset of base routes (API key)
  */
 
+import { createRequire } from 'module';
+import path from 'path';
+
 import type { Application, Router, Request, Response, NextFunction } from 'express';
-import {
-  USER_ROUTES,
-  PUBLIC_ROUTES,
-} from '@aglit-ai/types/generated/chat-api-types';
+import { USER_ROUTES, PUBLIC_ROUTES } from '@aglit-ai/types/generated/chat-api-types';
+
+const ROUTE_MODULE_ID = '@aglit-ai/types/generated/chat-api-types';
+const shouldReloadRoutes =
+  process.env.AGLIT_API_MODE === 'hmr' || process.env.NODE_ENV !== 'production';
+const requireRoutes = createRequire(path.join(process.cwd(), 'package.json'));
+
+type RouteModule = {
+  USER_ROUTES: RouteInfo[];
+  PUBLIC_ROUTES: RouteInfo[];
+};
+
+function loadRoutes(context: Context): RouteInfo[] {
+  if (shouldReloadRoutes) {
+    try {
+      const resolved = requireRoutes.resolve(ROUTE_MODULE_ID);
+      if (requireRoutes.cache?.[resolved]) {
+        delete requireRoutes.cache[resolved];
+      }
+      const mod = requireRoutes(ROUTE_MODULE_ID) as RouteModule;
+      const routes = context === 'user' ? mod.USER_ROUTES : mod.PUBLIC_ROUTES;
+      if (Array.isArray(routes) && routes.length > 0) {
+        return routes;
+      }
+    } catch (error) {
+      console.warn('[ChatApiRouteValidator] Failed to reload routes:', error);
+    }
+  }
+
+  return context === 'user' ? USER_ROUTES : PUBLIC_ROUTES;
+}
 
 interface RouteInfo {
   method: string;
@@ -51,9 +81,7 @@ function extractRoutes(app: Application | Router, basePath = ''): RouteInfo[] {
       }
     } else if (layer.name === 'router' && layer.handle?.stack) {
       // Nested router
-      const nestedBasePath = basePath + (layer.regexp?.source
-        ? regexpToPath(layer.regexp)
-        : '');
+      const nestedBasePath = basePath + (layer.regexp?.source ? regexpToPath(layer.regexp) : '');
       routes.push(...extractRoutes(layer.handle, nestedBasePath));
     }
   }
@@ -94,7 +122,7 @@ function normalizePathPattern(path: string): string {
  * Get allowed routes for a given context from generated types.
  */
 function getAllowedRoutes(context: Context): Set<string> {
-  const routes = context === 'user' ? USER_ROUTES : PUBLIC_ROUTES;
+  const routes = loadRoutes(context);
   return new Set(routes.map(r => `${r.method} ${r.path}`));
 }
 
@@ -102,7 +130,7 @@ function getAllowedRoutes(context: Context): Set<string> {
  * Get all path patterns for pattern matching.
  */
 function getAllPathPatterns(context: Context): string[] {
-  const routes = context === 'user' ? USER_ROUTES : PUBLIC_ROUTES;
+  const routes = loadRoutes(context);
   const uniquePaths = new Set(routes.map(r => r.path));
   return Array.from(uniquePaths);
 }
@@ -111,11 +139,7 @@ function getAllPathPatterns(context: Context): string[] {
  * Validate that router routes match the OpenAPI schema.
  * Throws an error if there are undocumented routes.
  */
-export function validateChatApiRoutes(
-  router: Router,
-  context: Context,
-  routePrefix: string
-): void {
+export function validateChatApiRoutes(router: Router, context: Context, routePrefix: string): void {
   const allowedRoutes = getAllowedRoutes(context);
 
   // Extract routes from the Express router
@@ -129,12 +153,7 @@ export function validateChatApiRoutes(
     if (!route.path || route.path === '/') continue;
 
     // Skip common utility routes that aren't part of the Chat API
-    const skipPatterns = [
-      /^OPTIONS /,
-      /^HEAD /,
-      /\/health$/,
-      /\/ping$/,
-    ];
+    const skipPatterns = [/^OPTIONS /, /^HEAD /, /\/health$/, /\/ping$/];
     if (skipPatterns.some(p => p.test(`${route.method} ${route.path}`))) continue;
 
     const routeKey = `${route.method} ${route.path}`;
@@ -146,21 +165,24 @@ export function validateChatApiRoutes(
 
   if (undocumentedRoutes.length > 0) {
     const contextName = context === 'user' ? 'User Remote' : 'Public';
-    const schemaName = context === 'user' ? 'remote-user-api.openapi.yaml' : 'remote-public-api.openapi.yaml';
+    const schemaName =
+      context === 'user' ? 'remote-user-api.openapi.yaml' : 'remote-public-api.openapi.yaml';
     throw new Error(
       `\n` +
-      `\u274C [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
-      `\n` +
-      `Routes in router but NOT in ${schemaName}:\n` +
-      undocumentedRoutes.map(r => `  - ${r}`).join('\n') +
-      `\n\n` +
-      `To fix:\n` +
-      `  1. Add the route to packages/types/schema/${schemaName}\n` +
-      `  2. Run: node scripts/sync-chat-api.js\n` +
-      `  3. Or remove the route if it shouldn't be exposed\n` +
-      `\n` +
-      `Allowed routes for ${contextName} context:\n` +
-      Array.from(allowedRoutes).map(r => `  - ${r}`).join('\n')
+        `\u274C [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
+        `\n` +
+        `Routes in router but NOT in ${schemaName}:\n` +
+        undocumentedRoutes.map(r => `  - ${r}`).join('\n') +
+        `\n\n` +
+        `To fix:\n` +
+        `  1. Add the route to packages/types/schema/${schemaName}\n` +
+        `  2. Run: node scripts/sync-chat-api.js\n` +
+        `  3. Or remove the route if it shouldn't be exposed\n` +
+        `\n` +
+        `Allowed routes for ${contextName} context:\n` +
+        Array.from(allowedRoutes)
+          .map(r => `  - ${r}`)
+          .join('\n')
     );
   }
 
@@ -173,11 +195,7 @@ export function validateChatApiRoutes(
  * Validate routes registered directly on an Express app (not a router).
  * Filters routes by prefix and validates against the schema.
  */
-export function validateAppRoutes(
-  app: Application,
-  routePrefix: string,
-  context: Context
-): void {
+export function validateAppRoutes(app: Application, routePrefix: string, context: Context): void {
   const allowedRoutes = getAllowedRoutes(context);
 
   // Extract all routes from the app
@@ -194,12 +212,7 @@ export function validateAppRoutes(
     const apiPath = route.path.replace(routePrefix, '') || '/';
 
     // Skip common utility routes
-    const skipPatterns = [
-      /^OPTIONS /,
-      /^HEAD /,
-      /\/health$/,
-      /\/ping$/,
-    ];
+    const skipPatterns = [/^OPTIONS /, /^HEAD /, /\/health$/, /\/ping$/];
     if (skipPatterns.some(p => p.test(`${route.method} ${apiPath}`))) continue;
 
     const routeKey = `${route.method} ${apiPath}`;
@@ -211,18 +224,19 @@ export function validateAppRoutes(
 
   if (undocumentedRoutes.length > 0) {
     const contextName = context === 'user' ? 'User Remote' : 'Public';
-    const schemaName = context === 'user' ? 'remote-user-api.openapi.yaml' : 'remote-public-api.openapi.yaml';
+    const schemaName =
+      context === 'user' ? 'remote-user-api.openapi.yaml' : 'remote-public-api.openapi.yaml';
     throw new Error(
       `\n` +
-      `\u274C [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
-      `\n` +
-      `Routes registered but NOT in ${schemaName}:\n` +
-      undocumentedRoutes.map(r => `  - ${r}`).join('\n') +
-      `\n\n` +
-      `To fix:\n` +
-      `  1. Add the route to packages/types/schema/${schemaName}\n` +
-      `  2. Run: node scripts/sync-chat-api.js\n` +
-      `  3. Or remove the route if it shouldn't be exposed\n`
+        `\u274C [ChatApiRouteValidator] Undocumented routes found in ${contextName} Chat API!\n` +
+        `\n` +
+        `Routes registered but NOT in ${schemaName}:\n` +
+        undocumentedRoutes.map(r => `  - ${r}`).join('\n') +
+        `\n\n` +
+        `To fix:\n` +
+        `  1. Add the route to packages/types/schema/${schemaName}\n` +
+        `  2. Run: node scripts/sync-chat-api.js\n` +
+        `  3. Or remove the route if it shouldn't be exposed\n`
     );
   }
 
@@ -288,7 +302,7 @@ export function initializeRouteCache(): void {
   cachedPublicPatterns = getAllPathPatterns('public');
   console.log(
     `\u2705 [ChatApiRouteValidator] Route cache initialized: ` +
-    `${cachedUserRoutes.size} user routes, ${cachedPublicRoutes.size} public routes`
+      `${cachedUserRoutes.size} user routes, ${cachedPublicRoutes.size} public routes`
   );
 }
 
@@ -340,11 +354,7 @@ function patternToRegex(pattern: string): RegExp {
 /**
  * Check if a request matches an allowed route.
  */
-function isRouteAllowed(
-  method: string,
-  path: string,
-  context: Context
-): boolean {
+function isRouteAllowed(method: string, path: string, context: Context): boolean {
   const routes = context === 'user' ? cachedUserRoutes : cachedPublicRoutes;
   const patterns = context === 'user' ? cachedUserPatterns : cachedPublicPatterns;
 
@@ -380,12 +390,7 @@ export function createRouteValidationMiddleware(
     const path = req.path;
 
     // Skip common utility endpoints
-    if (
-      method === 'OPTIONS' ||
-      method === 'HEAD' ||
-      path === '/health' ||
-      path === '/ping'
-    ) {
+    if (method === 'OPTIONS' || method === 'HEAD' || path === '/health' || path === '/ping') {
       return next();
     }
 

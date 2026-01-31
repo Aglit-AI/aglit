@@ -250,6 +250,22 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     status,
   } = event;
 
+  const isExtensionBrowserStream = useMemo(
+    () => typeof streamId === 'string' && streamId.startsWith('browser-tab:'),
+    [streamId]
+  );
+  const browserTabId = useMemo(() => {
+    if (!isExtensionBrowserStream && appId !== 'browser') {
+      return null;
+    }
+    const fromWindow = extractNumericId(windowId);
+    if (fromWindow != null) {
+      return fromWindow;
+    }
+    const fromStream = extractNumericId(streamId, { prefix: 'browser-tab' });
+    return fromStream ?? null;
+  }, [appId, isExtensionBrowserStream, streamId, windowId]);
+
   const isPreview = variant === 'preview';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const basePreviewHeight = sideHeight;
@@ -284,10 +300,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       case 'app':
         // windowId is an opaque identifier (often "window:<id>:0") and should not be parsed here.
         return Boolean(appId && hasWindowId);
+      case 'browser':
+        return Boolean(hasWindowId || browserTabId != null);
       default:
         return false;
     }
-  }, [sessionId, agentId, streamType, windowId, appId]);
+  }, [sessionId, agentId, streamType, windowId, appId, browserTabId]);
 
   // Internal mode state - only used in full variant
   const defaultMode: LiveStreamInteractionMode =
@@ -306,6 +324,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     windowId,
     appId: streamType === 'app' ? appId : undefined,
     displayId: desktopDisplayId,
+    tabId: browserTabId ?? undefined,
     enabled: isInteractive && hasInteractionContext,
   });
 
@@ -1057,7 +1076,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Handle focus button click - brings the window/app to the foreground
   const handleFocusWindow = useCallback(async () => {
-    if (!appId || appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+    if (!appId || appId === WELL_KNOWN_APP_IDS.DESKTOP || isExtensionBrowserStream) {
       // Desktop streams don't have a specific app to focus
       return;
     }
@@ -1086,7 +1105,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Determine if focus button should be shown
   // Only show for app streams (not desktop/display-level streams)
   const canFocusWindow = Boolean(
-    appId && appId !== WELL_KNOWN_APP_IDS.DESKTOP && sessionId && agentId
+    appId &&
+    appId !== WELL_KNOWN_APP_IDS.DESKTOP &&
+    !isExtensionBrowserStream &&
+    sessionId &&
+    agentId
   );
 
   // Container classes based on variant

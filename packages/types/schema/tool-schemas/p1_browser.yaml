@@ -31,6 +31,9 @@ p1_browser:
             open_tab,
             close_tab,
             switch_tab,
+            click,
+            scroll,
+            type_text,
             view_logs,
             select_file,
             download_file,
@@ -116,6 +119,39 @@ p1_browser:
       tabIndex:
         type: integer
         description: "Tab index (0-based)."
+      # Click/scroll/type params
+      x:
+        type: number
+        description: "X coordinate for click/scroll."
+      y:
+        type: number
+        description: "Y coordinate for click/scroll."
+      clickType:
+        type: string
+        enum: [ left, right, double ]
+        description: "Click type for click actions."
+      deltaX:
+        type: number
+        description: "Horizontal scroll delta."
+      deltaY:
+        type: number
+        description: "Vertical scroll delta."
+      direction:
+        type: string
+        enum: [ up, down, left, right ]
+        description: "Scroll direction."
+      amount:
+        type: number
+        description: "Scroll amount in pixels when direction is used."
+      text:
+        type: string
+        description: "Text to type for type_text."
+      submit_command:
+        type: boolean
+        description: "Press Enter after typing."
+      clear_before_type:
+        type: boolean
+        description: "Select-all and clear before typing."
       # Log viewing params
       levels:
         type: array

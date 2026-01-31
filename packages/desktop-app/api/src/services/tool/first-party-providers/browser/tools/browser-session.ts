@@ -7,6 +7,7 @@ import { BrowserCheckDownloadProgressTool } from './browser-check-download-progr
 import { BrowserDownloadTool } from './browser-download-tool';
 import { AddScriptTool } from './add-script';
 import { UpdateScriptTool } from './update-script';
+import { BrowserClickTool } from './click';
 import { CloseTabTool } from './close-tab';
 import { ExecuteJavaScriptTool } from './execute-javascript';
 import { ListBrowsersTool } from './list-browsers';
@@ -16,7 +17,9 @@ import { NavigateWithDebuggerTool } from './navigate-with-debugger';
 import { NavigateWithNetworkLogsTool } from './navigate-with-network-logs';
 import { OpenTabTool } from './open-tab';
 import { BrowserSelectFileTool } from './select-file';
+import { BrowserScrollTool } from './scroll';
 import { SwitchTabTool } from './switch-tab';
+import { BrowserTypeTextTool } from './type-text';
 import { ViewBrowserLogsTool } from './view-logs';
 
 type BrowserSessionOperation =
@@ -31,6 +34,9 @@ type BrowserSessionOperation =
   | 'open_tab'
   | 'close_tab'
   | 'switch_tab'
+  | 'click'
+  | 'scroll'
+  | 'type_text'
   | 'view_logs'
   | 'select_file'
   | 'download_file'
@@ -49,10 +55,13 @@ export class BrowserSessionTool extends BaseTool {
   private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
   private readonly addScriptTool: AddScriptTool;
   private readonly updateScriptTool: UpdateScriptTool;
+  private readonly clickTool: BrowserClickTool;
   private readonly listTabsTool: ListTabsTool;
   private readonly openTabTool: OpenTabTool;
   private readonly closeTabTool: CloseTabTool;
   private readonly switchTabTool: SwitchTabTool;
+  private readonly scrollTool: BrowserScrollTool;
+  private readonly typeTextTool: BrowserTypeTextTool;
   private readonly viewLogsTool: ViewBrowserLogsTool;
   private readonly selectFileTool: BrowserSelectFileTool;
   private readonly downloadTool: BrowserDownloadTool;
@@ -67,10 +76,13 @@ export class BrowserSessionTool extends BaseTool {
     this.executeJavaScriptTool = container.resolve(ExecuteJavaScriptTool);
     this.addScriptTool = container.resolve(AddScriptTool);
     this.updateScriptTool = container.resolve(UpdateScriptTool);
+    this.clickTool = container.resolve(BrowserClickTool);
     this.listTabsTool = container.resolve(ListTabsTool);
     this.openTabTool = container.resolve(OpenTabTool);
     this.closeTabTool = container.resolve(CloseTabTool);
     this.switchTabTool = container.resolve(SwitchTabTool);
+    this.scrollTool = container.resolve(BrowserScrollTool);
+    this.typeTextTool = container.resolve(BrowserTypeTextTool);
     this.viewLogsTool = container.resolve(ViewBrowserLogsTool);
     this.selectFileTool = container.resolve(BrowserSelectFileTool);
     this.downloadTool = container.resolve(BrowserDownloadTool);
@@ -132,6 +144,12 @@ export class BrowserSessionTool extends BaseTool {
         return await this.runTool(this.closeTabTool, args, context);
       case 'switch_tab':
         return await this.runTool(this.switchTabTool, args, context);
+      case 'click':
+        return await this.runTool(this.clickTool, args, context);
+      case 'scroll':
+        return await this.runTool(this.scrollTool, args, context);
+      case 'type_text':
+        return await this.runTool(this.typeTextTool, args, context);
       case 'view_logs':
         return await this.runTool(this.viewLogsTool, args, context);
       case 'select_file':

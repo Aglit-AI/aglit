@@ -46,6 +46,53 @@ setInterval(() => {
 const getApiKeyService = () => container.resolve<ApiKeyService>('ApiKeyService');
 const getRemoteAccessService = () => container.resolve<RemoteAccessService>('RemoteAccessService');
 const getChatHistoryService = () => container.resolve(ChatHistoryService);
+const getMainServerPort = (): string => process.env.SERVER_PORT || process.env.PORT || '49117';
+const getMainServerUrl = (): string => `http://localhost:${getMainServerPort()}`;
+
+const proxyDesktopSessionRequest = async (
+  req: RemoteAccessRequest,
+  res: Response,
+  targetPath: string
+): Promise<void> => {
+  try {
+    const targetUrl = `${getMainServerUrl()}${targetPath}`;
+    const method = req.method?.toUpperCase() ?? 'GET';
+    const bodyAllowed = !['GET', 'HEAD'].includes(method);
+    const body = bodyAllowed ? JSON.stringify(req.body ?? {}) : undefined;
+
+    const response = await fetch(targetUrl, {
+      method,
+      headers: bodyAllowed ? { 'Content-Type': 'application/json' } : undefined,
+      body,
+    });
+
+    const contentType = response.headers.get('content-type') ?? '';
+    let data: any;
+    if (contentType.includes('application/json')) {
+      data = await response.json().catch(() => ({}));
+    } else {
+      const text = await response.text().catch(() => '');
+      data = { error: text || 'Unexpected response format' };
+    }
+
+    if (!response.ok) {
+      console.error(
+        `❌ [PublicChat] Desktop session proxy failed: ${response.status} ${response.statusText}`,
+        data
+      );
+      res.status(response.status).json(data);
+      return;
+    }
+
+    res.json(data);
+  } catch (error) {
+    console.error('❌ [PublicChat] Failed to proxy desktop session request:', error);
+    res.status(500).json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to proxy desktop session request',
+    });
+  }
+};
 
 export interface RemoteAccessPublicChatRouters {
   staticRouter: Router;
@@ -1508,6 +1555,27 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         }
       }
     )
+  );
+
+  // ============================================================================
+  // Desktop Session Endpoints
+  // ============================================================================
+  apiRouter.get(
+    '/desktop-sessions/running-applications',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    withMetrics('GET /desktop-sessions/running-applications', async (req, res) => {
+      await proxyDesktopSessionRequest(req, res, '/desktop-sessions/running-applications');
+    })
+  );
+
+  apiRouter.post(
+    '/desktop-sessions/capture-window',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    withMetrics('POST /desktop-sessions/capture-window', async (req, res) => {
+      await proxyDesktopSessionRequest(req, res, '/desktop-sessions/capture-window');
+    })
   );
 
   // ============================================================================

@@ -452,14 +452,6 @@ export abstract class BaseBrowserTool extends BaseTool {
     const hasSession = Array.isArray(sessionIdentifier)
       ? sessionIdentifier.length > 0
       : !!sessionIdentifier;
-    const shouldCapture =
-      !runResult.skipAutomaticCapture && hasSession && !runResult.result.isError;
-
-    if (!shouldCapture) {
-      return entriesMap.size > 0
-        ? { entries: Array.from(entriesMap.values()) }
-        : runResult.captureData;
-    }
 
     const sessionIds = Array.isArray(sessionIdentifier) ? sessionIdentifier : [sessionIdentifier];
     const captureUrls = Array.isArray(runResult.captureUrl)
@@ -470,6 +462,19 @@ export abstract class BaseBrowserTool extends BaseTool {
     const agentId = args?.agentId || (runResult.result._meta as any)?.agentId;
     const rawWindowId = args?.windowId ?? (runResult.result._meta as any)?.windowId;
     const windowId = typeof rawWindowId === 'number' ? String(rawWindowId) : rawWindowId;
+    const isExtensionSession =
+      !!agentId &&
+      sessionIds.some(id => id && this.browserService.isExtensionSession(id, agentId, windowId));
+    const shouldCapture =
+      hasSession &&
+      !runResult.result.isError &&
+      (!runResult.skipAutomaticCapture || isExtensionSession);
+
+    if (!shouldCapture) {
+      return entriesMap.size > 0
+        ? { entries: Array.from(entriesMap.values()) }
+        : runResult.captureData;
+    }
 
     for (let index = 0; index < sessionIds.length; index++) {
       const id = sessionIds[index];
@@ -671,6 +676,10 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
+      if (appId === 'browser' || this.browserService.isExtensionSession(sessionId, agentId)) {
+        return;
+      }
+
       // If appId is missing but we have windowId, look it up from window management service
       if (!appId) {
         try {
@@ -818,9 +827,10 @@ export abstract class BaseBrowserTool extends BaseTool {
 
       // Get appId from result _meta only (not metadata), fall back to window manager lookup
       let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
+      const isExtensionSession = this.browserService.isExtensionSession(sessionId, agentId);
 
       // If appId is missing but we have windowId, look it up from window management service
-      if (!appId && windowId) {
+      if (!appId && windowId && !isExtensionSession) {
         try {
           const windowInfo = await getWindowById(windowId);
           if (windowInfo?.appId) {
@@ -837,6 +847,10 @@ export abstract class BaseBrowserTool extends BaseTool {
         }
       }
 
+      if (isExtensionSession) {
+        appId = 'browser';
+      }
+
       if (!appId) {
         console.warn(
           '⚠️ [BaseBrowserTool] Skipping stream annotation - no appId in result metadata and could not look up from windowId'
@@ -844,8 +858,9 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
-      // Stream ID is just the windowId
-      const streamId = windowId;
+      const streamId = isExtensionSession
+        ? this.browserService.getExtensionStreamId(windowId)
+        : windowId;
 
       console.log(`🔍 [BaseBrowserTool] Derived stream ID for annotation:`, {
         windowId,

@@ -94,11 +94,45 @@ const navigateTo = async (
     throw new Error('Browser windowId missing after navigation.');
   }
 
+  let resolvedUrl = navResult.url || url;
+  let resolvedTitle = navResult.title;
+  const pageInfo = await getPageInfo(windowId, 'Check Suno navigation');
+  if (pageInfo.url) {
+    resolvedUrl = pageInfo.url;
+  }
+  if (pageInfo.title) {
+    resolvedTitle = pageInfo.title;
+  }
+
+  if (!resolvedUrl.startsWith(BASE_URL)) {
+    const retryResponse = await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        url,
+        windowId,
+        ...(input.browserType ? { browserType: input.browserType } : {}),
+        ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+      },
+      reason: 'Retry Suno navigation',
+    });
+    const retryResult = unwrapToolResult(retryResponse) || {};
+    resolvedUrl = retryResult.url || resolvedUrl;
+    resolvedTitle = retryResult.title || resolvedTitle;
+    const retryInfo = await getPageInfo(windowId, 'Confirm Suno navigation');
+    if (retryInfo.url) {
+      resolvedUrl = retryInfo.url;
+    }
+    if (retryInfo.title) {
+      resolvedTitle = retryInfo.title;
+    }
+  }
+
   return {
     windowId,
     appId: navResult.appId,
-    url: navResult.url || url,
-    title: navResult.title,
+    url: resolvedUrl,
+    title: resolvedTitle,
     capturePath: navResult.capturePath,
     screenshotPath: navResult.screenshotPath,
   };
@@ -112,6 +146,29 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
   });
   const result = unwrapToolResult(response);
   return result?.result ?? result;
+};
+
+const getPageInfo = async (
+  windowId: string,
+  reason: string
+): Promise<{ url?: string; title?: string }> => {
+  try {
+    const result = await runBrowserScript(
+      windowId,
+      '({ url: location.href, title: document.title })',
+      reason
+    );
+    if (result && typeof result === 'object') {
+      const record = result as Record<string, unknown>;
+      return {
+        url: parseString(record.url),
+        title: parseString(record.title),
+      };
+    }
+  } catch {
+    // Ignore page info failures.
+  }
+  return {};
 };
 
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {

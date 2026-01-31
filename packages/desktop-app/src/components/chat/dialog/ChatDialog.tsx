@@ -829,7 +829,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   useEffect(() => {
-    if (!isVoiceMode || sessionIdForStreams || ENABLE_VOICE_SERVER_LOOP) {
+    if (
+      !isVoiceMode ||
+      sessionIdForStreams ||
+      ENABLE_VOICE_SERVER_LOOP ||
+      voiceModeTransitioningRef.current
+    ) {
       return;
     }
     let cancelled = false;
@@ -3572,13 +3577,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const queueDisabled = queueing || message.trim().length === 0;
 
   const startVoiceSession = useCallback(async () => {
-    if (recordingState !== 'idle') {
+    if (recordingState !== 'idle' && recordingState !== 'error') {
       return;
     }
 
     // Prevent rapid toggles from causing race conditions
     if (voiceModeTransitioningRef.current) {
       return;
+    }
+
+    if (recordingState === 'error') {
+      setIdle();
     }
 
     if (!agentId || agentId.trim().length === 0) {
@@ -3589,12 +3598,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     voiceModeTransitioningRef.current = true;
     try {
+      if (!isVoiceMode) {
+        setIsVoiceMode(true);
+      }
       const ensuredSessionId = await ensureSessionForVoice();
       if (!ensuredSessionId) {
         showError('Cannot start voice chat: session init failed');
+        if (mode !== 'voice') {
+          setIsVoiceMode(false);
+        }
         return;
       }
-      setIsVoiceMode(true);
       setPreferredUIMode('voice').catch(err => {
         console.warn('[ChatDialog] Failed to persist UI mode preference:', err);
       });
@@ -3622,12 +3636,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [
     agentId,
+    isVoiceMode,
     recordingState,
     ensureSessionForVoice,
     mode,
     setPreferredUIMode,
     setIsVoiceMode,
     setVoiceTranscription,
+    setIdle,
     showError,
     startRecording,
     hasElectronOverlay,

@@ -23,6 +23,7 @@ const schemaDir = path.join(rootDir, 'packages/types/schema');
 const typeOutputPath = path.join(rootDir, 'packages/types/src/generated/chat-api-types.ts');
 
 // Schema files
+const apiSchemaPath = path.join(schemaDir, 'api.openapi.yaml');
 const baseSchemaPath = path.join(schemaDir, 'chat-api.openapi.yaml');
 const userSchemaPath = path.join(schemaDir, 'remote-user-api.openapi.yaml');
 const publicSchemaPath = path.join(schemaDir, 'remote-public-api.openapi.yaml');
@@ -56,6 +57,7 @@ const resolveRef = (ref, schemas, allSpecs) => {
     if (specName === 'chat-api') targetSpec = allSpecs.base;
     else if (specName === 'remote-user-api') targetSpec = allSpecs.user;
     else if (specName === 'remote-public-api') targetSpec = allSpecs.public;
+    else if (specName === 'api') targetSpec = allSpecs.api;
 
     if (!targetSpec) return null;
 
@@ -88,6 +90,18 @@ const buildType = (schema, schemas, allSpecs = {}) => {
       return name;
     }
     return 'unknown';
+  }
+
+  if (Array.isArray(schema.oneOf)) {
+    return schema.oneOf.map(entry => buildType(entry, schemas, allSpecs)).join(' | ');
+  }
+
+  if (Array.isArray(schema.anyOf)) {
+    return schema.anyOf.map(entry => buildType(entry, schemas, allSpecs)).join(' | ');
+  }
+
+  if (Array.isArray(schema.allOf)) {
+    return schema.allOf.map(entry => buildType(entry, schemas, allSpecs)).join(' & ');
   }
 
   if (schema.const) {
@@ -137,6 +151,19 @@ const buildType = (schema, schemas, allSpecs = {}) => {
   }
 
   return 'string';
+};
+
+const buildUnionType = (name, schema, schemas, allSpecs = {}) => {
+  const entries = schema.oneOf ?? schema.anyOf;
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  const union = entries.map(entry => buildType(entry, schemas, allSpecs)).join(' | ');
+  return `export type ${name} = ${union};`;
+};
+
+const buildIntersectionType = (name, schema, schemas, allSpecs = {}) => {
+  if (!Array.isArray(schema.allOf) || schema.allOf.length === 0) return null;
+  const intersection = schema.allOf.map(entry => buildType(entry, schemas, allSpecs)).join(' & ');
+  return `export type ${name} = ${intersection};`;
 };
 
 const buildInterface = (name, schema, schemas, allSpecs = {}) => {
@@ -589,6 +616,9 @@ const main = () => {
   }
 
   const baseSpec = yaml.parse(fs.readFileSync(baseSchemaPath, 'utf-8'));
+  const apiSpec = fs.existsSync(apiSchemaPath)
+    ? yaml.parse(fs.readFileSync(apiSchemaPath, 'utf-8'))
+    : null;
   const userSpec = fs.existsSync(userSchemaPath)
     ? yaml.parse(fs.readFileSync(userSchemaPath, 'utf-8'))
     : null;
@@ -596,10 +626,13 @@ const main = () => {
     ? yaml.parse(fs.readFileSync(publicSchemaPath, 'utf-8'))
     : null;
 
-  const allSpecs = { base: baseSpec, user: userSpec, public: publicSpec };
+  const allSpecs = { base: baseSpec, user: userSpec, public: publicSpec, api: apiSpec };
 
   // Merge schemas from all specs (base takes precedence)
-  const schemas = { ...baseSpec.components?.schemas };
+  const schemas = {
+    ...(apiSpec?.components?.schemas ?? {}),
+    ...(baseSpec.components?.schemas ?? {}),
+  };
   if (userSpec?.components?.schemas) {
     for (const [name, schema] of Object.entries(userSpec.components.schemas)) {
       // Skip $ref schemas that just point to base
@@ -643,7 +676,19 @@ const main = () => {
   output.push('');
 
   for (const [name, schema] of Object.entries(schemas)) {
-    if (Array.isArray(schema.enum)) {
+    if (Array.isArray(schema.oneOf) || Array.isArray(schema.anyOf)) {
+      const unionType = buildUnionType(name, schema, schemas, allSpecs);
+      if (unionType) {
+        output.push(unionType);
+        output.push('');
+      }
+    } else if (Array.isArray(schema.allOf)) {
+      const intersectionType = buildIntersectionType(name, schema, schemas, allSpecs);
+      if (intersectionType) {
+        output.push(intersectionType);
+        output.push('');
+      }
+    } else if (Array.isArray(schema.enum)) {
       const enumType = buildEnumType(name, schema);
       if (enumType) {
         output.push(enumType);

@@ -49,6 +49,7 @@ type BrowserRuntimeVariant = 'playwright' | 'desktop' | 'extension';
 
 @singleton()
 export class BrowserAutomationService extends PlaywrightBrowserProvider {
+  private static readonly EXTENSION_STREAM_PREFIX = 'browser-tab:';
   private readonly storageManagerRef: FileStorageManager;
   private readonly desktopProvider: DesktopAutomationBrowserProvider;
   private readonly browserProfileServiceRef: BrowserProfileService;
@@ -111,14 +112,34 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return this.getExtensionSession(sessionId);
   }
 
+  private getExtensionLegacyWindowId(sessionId: string): string {
+    return `chrome-extension:${sessionId}`;
+  }
+
+  getExtensionStreamId(windowId: string): string {
+    return `${BrowserAutomationService.EXTENSION_STREAM_PREFIX}${windowId}`;
+  }
+
   private updateExtensionSessionTab(sessionId: string, tabId?: number): void {
     if (typeof tabId !== 'number') {
       return;
     }
     const record = this.extensionSessions.get(sessionId);
-    if (record) {
-      record.tabId = tabId;
+    if (!record) {
+      return;
     }
+
+    const newWindowId = String(tabId);
+    const legacyWindowId = this.getExtensionLegacyWindowId(sessionId);
+
+    if (record.windowId && record.windowId !== newWindowId) {
+      this.extensionSessionsByWindowId.delete(record.windowId);
+    }
+
+    record.tabId = tabId;
+    record.windowId = newWindowId;
+    this.extensionSessionsByWindowId.set(newWindowId, sessionId);
+    this.extensionSessionsByWindowId.set(legacyWindowId, sessionId);
   }
 
   private withExtensionAvailability<T extends Record<string, unknown>>(
@@ -272,12 +293,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       throw new Error('Agent ID is required for extension automation sessions');
     }
 
-    const canonicalWindowId = windowId.trim() || `chrome-extension:${sessionId}`;
     const existing = this.extensionSessions.get(sessionId);
-    if (existing && existing.windowId !== canonicalWindowId) {
-      this.extensionSessionsByWindowId.delete(existing.windowId);
-    }
     const resolvedTabId = typeof tabId === 'number' ? tabId : existing?.tabId;
+    const fallbackWindowId = windowId.trim() || this.getExtensionLegacyWindowId(sessionId);
+    const canonicalWindowId =
+      typeof resolvedTabId === 'number' ? String(resolvedTabId) : fallbackWindowId;
+    const legacyWindowId = this.getExtensionLegacyWindowId(sessionId);
+    if (existing) {
+      this.extensionSessionsByWindowId.delete(existing.windowId);
+      this.extensionSessionsByWindowId.delete(legacyWindowId);
+    }
     this.extensionSessions.set(sessionId, {
       agentId,
       sessionId,
@@ -286,6 +311,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       tabId: resolvedTabId,
     });
     this.extensionSessionsByWindowId.set(canonicalWindowId, sessionId);
+    this.extensionSessionsByWindowId.set(legacyWindowId, sessionId);
   }
 
   private untrackDesktopSession(sessionId: string): void {
@@ -300,6 +326,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const record = this.extensionSessions.get(sessionId);
     if (record) {
       this.extensionSessionsByWindowId.delete(record.windowId);
+      this.extensionSessionsByWindowId.delete(this.getExtensionLegacyWindowId(sessionId));
     }
     this.extensionSessions.delete(sessionId);
   }
@@ -749,117 +776,75 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     let payload: { url?: string; title?: string } = {};
     let tabId: number | undefined;
 
-    if (isFileUrl) {
-      const navigation = await this.chromeExtensionService.navigateTab(
+    const navigation = await this.chromeExtensionService.navigateTab(
+      url,
+      this.withExtensionAvailability({
+        tabId: options.tabId,
+        timeoutMs,
+      })
+    );
+    if (!navigation.success) {
+      console.warn(
+        '⚠️ [BrowserAutomationService] Chrome extension navigation failed:',
+        navigation.error || 'unknown error'
+      );
+      return {
+        success: false,
+        sessionId,
+        error: navigation.error || 'Chrome extension navigation failed',
         url,
-        this.withExtensionAvailability({
-          tabId: options.tabId,
-          timeoutMs,
-        })
-      );
-      if (!navigation.success) {
-        console.warn(
-          '⚠️ [BrowserAutomationService] Chrome extension file navigation failed:',
-          navigation.error || 'unknown error'
-        );
-        return {
-          success: false,
-          sessionId,
-          error: navigation.error || 'Chrome extension navigation failed',
-          url,
-          title: '',
-        };
-      }
-      payload = { url: navigation.url ?? url, title: navigation.title ?? '' };
-      tabId = navigation.tabId ?? options.tabId;
-      if (typeof payload.url === 'string' && !payload.url.startsWith('file://')) {
-        return {
-          success: false,
-          sessionId,
-          error:
-            'Chrome extension did not navigate to the file URL. Ensure "Allow access to file URLs" is enabled.',
-          url,
-          title: '',
-        };
-      }
-    } else {
-      const script = `(() => {
-        const targetUrl = ${JSON.stringify(url)};
-        const resolvePayload = () => ({ url: window.location.href, title: document.title });
-        return new Promise(resolve => {
-          let settled = false;
-          const finish = () => {
-            if (settled) return;
-            settled = true;
-            resolve(resolvePayload());
-          };
-          const timer = setTimeout(finish, ${timeoutMs});
-          const onLoad = () => {
-            clearTimeout(timer);
-            setTimeout(finish, 0);
-          };
-          window.addEventListener('load', onLoad, { once: true });
-          if (window.location.href !== targetUrl) {
-            window.location.href = targetUrl;
-          }
-          if (document.readyState === 'complete') {
-            clearTimeout(timer);
-            setTimeout(finish, 0);
-          }
-        });
-      })()`;
+        title: '',
+      };
+    }
+    payload = { url: navigation.url ?? url, title: navigation.title ?? '' };
+    tabId = navigation.tabId ?? options.tabId;
 
-      const result = await this.chromeExtensionService.executeJavaScript(
-        script,
-        this.withExtensionAvailability({ tabId: options.tabId })
-      );
-      if (!result.success) {
-        console.warn(
-          '⚠️ [BrowserAutomationService] Chrome extension navigation failed:',
-          result.error || 'unknown error'
-        );
-        return {
-          success: false,
-          sessionId,
-          error: result.error || 'Chrome extension navigation failed',
-          url,
-          title: '',
-        };
-      }
-
-      payload = result.result ?? {};
-      tabId = typeof result.tabId === 'number' ? result.tabId : options.tabId;
+    if (isFileUrl && typeof payload.url === 'string' && !payload.url.startsWith('file://')) {
+      return {
+        success: false,
+        sessionId,
+        error:
+          'Chrome extension did not navigate to the file URL. Ensure "Allow access to file URLs" is enabled.',
+        url,
+        title: '',
+      };
     }
 
-    const windowKey = `chrome-extension:${sessionId}`;
+    let windowKey =
+      typeof tabId === 'number' ? String(tabId) : this.getExtensionLegacyWindowId(sessionId);
     if (typeof tabId !== 'number') {
       try {
         const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
         const active = tabs.find(tab => tab.active);
         tabId = active?.id;
+        if (typeof tabId === 'number') {
+          windowKey = String(tabId);
+        }
       } catch {
         tabId = undefined;
       }
     }
     this.trackExtensionSession(sessionId, agentId, windowKey, options.browserProfileId, tabId);
+    const extensionRecord = this.getExtensionSession(sessionId);
+    const resolvedWindowId = extensionRecord?.windowId ?? windowKey;
     if (options.browserProfileId) {
       await this.registerProfileSession(
         sessionId,
         options.browserProfileId,
         agentId,
-        windowKey,
+        resolvedWindowId,
         typeof payload.url === 'string' ? payload.url : url
       );
     }
 
-    void this.captureExtensionHtmlSnapshot(sessionId, agentId, windowKey, tabId);
+    void this.captureExtensionHtmlSnapshot(sessionId, agentId, resolvedWindowId, tabId);
 
     return {
       success: true,
       sessionId,
       url: typeof payload.url === 'string' ? payload.url : url,
       title: typeof payload.title === 'string' ? payload.title : '',
-      windowId: windowKey,
+      windowId: resolvedWindowId,
     };
   }
 
@@ -1082,6 +1067,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return this.isDesktopAutomationSession(sessionId, agentId, windowId);
   }
 
+  isExtensionSession(sessionId: string, agentId?: string, windowId?: string): boolean {
+    return this.isExtensionAutomationSession(sessionId, agentId, windowId);
+  }
+
   async closeSession(
     sessionId: string,
     agentId?: string,
@@ -1246,15 +1235,23 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         return { sessionId, windowId };
       }
       const activeTab = tabs.find(tab => tab.active) ?? tabs[0];
-      const windowKey = windowId || `chrome-extension:${sessionId}`;
+      const resolvedTabId = typeof activeTab?.id === 'number' ? activeTab.id : undefined;
+      const fallbackWindowId = windowId || this.getExtensionLegacyWindowId(sessionId);
+      const windowKey =
+        typeof resolvedTabId === 'number' ? String(resolvedTabId) : fallbackWindowId;
       this.trackExtensionSession(
         sessionId,
         options.agentId,
         windowKey,
         options.browserProfileId,
-        activeTab?.id
+        resolvedTabId
       );
-      return { sessionId, windowId: windowKey, runtime: 'extension' };
+      const extensionRecord = this.getExtensionSession(sessionId);
+      return {
+        sessionId,
+        windowId: extensionRecord?.windowId ?? windowKey,
+        runtime: 'extension',
+      };
     } catch (error) {
       console.warn('⚠️ [BrowserAutomationService] Failed to ensure extension session:', error);
       return { sessionId, windowId };
@@ -1658,17 +1655,24 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     sessionId: string,
     x: number,
     y: number,
-    options?: { implicitWaitMs?: number; tabId?: number }
+    options?: {
+      implicitWaitMs?: number;
+      tabId?: number;
+      clickType?: 'left' | 'right' | 'double';
+    }
   ): Promise<any> {
     if (this.isExtensionAutomationSession(sessionId)) {
       const extensionSession = this.getExtensionSession(sessionId);
       const tabId = options?.tabId;
+      const clickType = options?.clickType ?? 'left';
+      const button = clickType === 'right' ? 'right' : 'left';
+      const clickCount = clickType === 'double' ? 2 : 1;
       const cdpResult = await this.chromeExtensionService.dispatchMouseClick({
         tabId,
         x: Math.round(x),
         y: Math.round(y),
-        button: 'left',
-        clickCount: 1,
+        button,
+        clickCount,
         skipAvailabilityCheck: true,
       });
       if (cdpResult.success) {
@@ -1684,14 +1688,20 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const code = `(() => {
         const x = ${Math.round(x)};
         const y = ${Math.round(y)};
+        const clickType = ${JSON.stringify(clickType)};
         const el = document.elementFromPoint(x, y);
         if (!el) return { ok: false, error: 'No element at coordinates' };
-        const evtInit = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
+        const button = clickType === 'right' ? 2 : 0;
+        const evtInit = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button };
         el.dispatchEvent(new MouseEvent('mousemove', evtInit));
         el.dispatchEvent(new MouseEvent('mousedown', evtInit));
         el.dispatchEvent(new MouseEvent('mouseup', evtInit));
-        el.dispatchEvent(new MouseEvent('click', evtInit));
-        if (typeof el.click === 'function') {
+        const clickEvent = clickType === 'right' ? 'contextmenu' : 'click';
+        el.dispatchEvent(new MouseEvent(clickEvent, evtInit));
+        if (clickType === 'double') {
+          el.dispatchEvent(new MouseEvent('dblclick', evtInit));
+        }
+        if (typeof el.click === 'function' && clickType !== 'right') {
           el.click();
         }
         return { ok: true };
@@ -1711,7 +1721,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       };
     }
     if (this.isDesktopAutomationSession(sessionId)) {
-      return this.desktopProvider.click(sessionId, x, y);
+      return this.desktopProvider.click(sessionId, x, y, { clickType: options?.clickType });
     }
     return super.clickAtCoordinates(sessionId, x, y, options);
   }
@@ -1789,7 +1799,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   async scrollBy(
     sessionId: string,
     deltas: { deltaX?: number; deltaY?: number },
-    options?: { tabId?: number }
+    options?: { tabId?: number; x?: number; y?: number }
   ): Promise<void> {
     if (this.isExtensionAutomationSession(sessionId)) {
       const extensionSession = this.getExtensionSession(sessionId);
@@ -1798,6 +1808,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const deltaY = Number(deltas.deltaY ?? 0);
       const cdpResult = await this.chromeExtensionService.dispatchMouseWheel({
         tabId,
+        x: options?.x,
+        y: options?.y,
         deltaX,
         deltaY,
         skipAvailabilityCheck: true,
@@ -1856,10 +1868,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const extensionSession = this.getExtensionSession(sessionId);
-    const streamId = (windowId ?? extensionSession?.windowId ?? '').trim();
-    if (!streamId) {
+    const streamWindowId = (windowId ?? extensionSession?.windowId ?? '').trim();
+    if (!streamWindowId) {
       return;
     }
+    const streamId = this.getExtensionStreamId(streamWindowId);
 
     const screenshot = await this.chromeExtensionService.captureScreenshot({
       tabId: extensionSession?.tabId,
@@ -1961,7 +1974,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       agentId,
       appId,
       appName,
-      windowId: streamId,
+      windowId: streamWindowId,
       windowName,
       timestamp,
       frames: [frameEntry],
@@ -1978,7 +1991,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         agentId,
         appId,
         appName,
-        windowId: streamId,
+        windowId: streamWindowId,
         windowName,
         timestamp,
         updatedAt: timestamp,

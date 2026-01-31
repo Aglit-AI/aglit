@@ -168,6 +168,8 @@ function ToolDetailDialogComponent({
       ? approvalRequest.trim()
       : null;
   const headerText = toolDisplayName;
+  const approvalButtonBase =
+    'inline-flex flex-1 basis-0 min-w-0 items-center justify-center rounded-lg px-4 py-2.5 text-sm font-medium transition-colors disabled:opacity-60';
 
   // Extract before/after frames from execution metadata
   // beforeFrame: state before tool executed (for Request tab)
@@ -619,7 +621,7 @@ function ToolDetailDialogComponent({
           <div className="mt-5 flex gap-3">
             <button
               type="button"
-              className="flex-1 basis-0 min-w-0 rounded-lg border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700 disabled:opacity-60"
+              className={`${approvalButtonBase} border border-slate-600 bg-slate-800 text-slate-300 hover:bg-slate-700`}
               onClick={handleRejectClick}
               disabled={isApproving || isRejecting}
             >
@@ -627,7 +629,7 @@ function ToolDetailDialogComponent({
             </button>
             <button
               type="button"
-              className="flex-1 basis-0 min-w-0 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500 disabled:opacity-60"
+              className={`${approvalButtonBase} bg-blue-600 text-white hover:bg-blue-500`}
               onClick={handleApproveClick}
               disabled={isApproving || isRejecting}
             >
@@ -636,7 +638,7 @@ function ToolDetailDialogComponent({
             {onAutopilot && (
               <button
                 type="button"
-                className="flex-1 basis-0 min-w-0 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-4 py-2.5 text-sm font-medium text-white shadow-[0_0_24px_rgba(59,130,246,0.25)] transition-all hover:brightness-110 disabled:opacity-60"
+                className={`${approvalButtonBase} bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white shadow-[0_0_24px_rgba(59,130,246,0.25)] transition-all hover:brightness-110`}
                 onClick={onAutopilot}
                 disabled={isApproving || isRejecting}
               >

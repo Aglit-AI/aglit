@@ -632,6 +632,23 @@ export function RemoteChatPage() {
     [agentId]
   );
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const desired = chatModeParam === 'voice' ? 'voice' : 'chat';
+    if (params.get('mode') === desired) {
+      return;
+    }
+    params.set('mode', desired);
+    const newQuery = params.toString();
+    const nextUrl = `${window.location.pathname}${newQuery ? `?${newQuery}` : ''}${
+      window.location.hash ?? ''
+    }`;
+    window.history.replaceState(null, '', nextUrl);
+  }, [chatModeParam]);
+
   const remoteChatApiBasePath = useMemo(() => {
     const isPublicChatMode =
       typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
@@ -2457,8 +2474,8 @@ export function RemoteChatPage() {
             onSessionIdChange={handleSessionIdChange}
             onChatDeleted={handleChatDeleted}
             onModeChange={handleModeChange}
-            voiceInputModeOverride={isMobileEmbed ? 'voice' : undefined}
-            allowAppCapture={!isMobileEmbed}
+            voiceInputModeOverride="voice"
+            allowAppCapture={true}
           />
         </main>
       ) : null}

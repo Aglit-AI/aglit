@@ -173,7 +173,26 @@ export class StreamStateRepository {
       let framesDir: string;
       let uriBase: string;
 
-      if (appId === 'desktop' || appId === 'app') {
+      if (appId === 'browser') {
+        const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
+        framesDir = this.storageManager.getFullFilePath(
+          [
+            'agents',
+            agent,
+            'sessions',
+            session,
+            'browsers',
+            sanitizedStreamId,
+            'live-stream',
+            'browser',
+            sanitizedStreamId,
+          ],
+          { ensureDirectory: false }
+        );
+        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/browsers/${encodeURIComponent(
+          sanitizedStreamId
+        )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
+      } else if (appId === 'desktop' || appId === 'app') {
         // Desktop/app: {session}/{appId}/{resourceId}/live-stream/{appId}/{fullStreamId}/
         // State keys may be just numeric windowIds (e.g., "5479"), but storage uses full stream IDs (e.g., "app:5479")
         const resourceId = streamId.split(':').pop();

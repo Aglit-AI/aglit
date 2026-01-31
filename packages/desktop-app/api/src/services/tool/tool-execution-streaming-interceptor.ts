@@ -116,17 +116,19 @@ export class ToolExecutionStreamingInterceptor {
       await this.ensureStreamingStarted(target, context);
       // Fire-and-forget the "before" frame capture - it's only for comparison UI
       // The important capture happens in onToolExecutionComplete
-      void this.captureImmediateFrame(target, context).then(() => {
-        // Capture the "before" frame for before/after comparison after immediate frame is ready
-        if (context.id) {
-          const beforeFrame = this.captureCurrentFrame(target, context);
-          if (beforeFrame) {
-            this.pendingBeforeFrames.set(context.id, beforeFrame);
+      void this.captureImmediateFrame(target, context)
+        .then(() => {
+          // Capture the "before" frame for before/after comparison after immediate frame is ready
+          if (context.id) {
+            const beforeFrame = this.captureCurrentFrame(target, context);
+            if (beforeFrame) {
+              this.pendingBeforeFrames.set(context.id, beforeFrame);
+            }
           }
-        }
-      }).catch(err => {
-        console.warn(`[ToolExecutionStreamingInterceptor] Before-frame capture failed:`, err);
-      });
+        })
+        .catch(err => {
+          console.warn(`[ToolExecutionStreamingInterceptor] Before-frame capture failed:`, err);
+        });
     } catch (error) {
       console.warn(
         `[ToolExecutionStreamingInterceptor] Failed to pre-start streaming for ${target.appId}:`,
@@ -446,8 +448,7 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     // Terminal tools: use 'terminal' as appId, terminalId as windowId
-    const terminalId =
-      (meta?.terminalId as string) ?? (meta?.terminal_id as string);
+    const terminalId = (meta?.terminalId as string) ?? (meta?.terminal_id as string);
 
     if (terminalId || toolId.startsWith('p1_terminal_')) {
       return {
@@ -489,6 +490,10 @@ export class ToolExecutionStreamingInterceptor {
       if (target.windowId) {
         this.activeStreamKeys.add(target.windowId);
       }
+    } else if (normalizedAppId === 'browser') {
+      if (target.windowId) {
+        this.activeStreamKeys.add(target.windowId);
+      }
     } else if (normalizedAppId === 'desktop') {
       // Desktop streaming is handled by ensureDefaultDesktopStream
       // No action needed here
@@ -522,6 +527,9 @@ export class ToolExecutionStreamingInterceptor {
     if (target.appId && target.appId.toLowerCase() === 'terminal') {
       return;
     }
+    if (target.appId && target.appId.toLowerCase() === 'browser') {
+      return;
+    }
 
     const streamId = String(target.windowId);
 
@@ -545,9 +553,10 @@ export class ToolExecutionStreamingInterceptor {
           sessionId,
           streamId,
           appId: captureTarget.appId,
-          windowId: typeof captureTarget.windowId === 'number'
-            ? captureTarget.windowId
-            : captureTarget.windowId,
+          windowId:
+            typeof captureTarget.windowId === 'number'
+              ? captureTarget.windowId
+              : captureTarget.windowId,
           appName: captureTarget.appName,
           windowName: captureTarget.windowName,
         });
@@ -560,10 +569,7 @@ export class ToolExecutionStreamingInterceptor {
         });
       }
     } catch (error) {
-      console.warn(
-        '[ToolExecutionStreamingInterceptor] Failed to capture immediate frame:',
-        error
-      );
+      console.warn('[ToolExecutionStreamingInterceptor] Failed to capture immediate frame:', error);
     }
   }
 
@@ -624,7 +630,12 @@ export class ToolExecutionStreamingInterceptor {
    */
   private async resolveWindowInfo(
     target: StreamingTarget
-  ): Promise<{ appId: string; windowId: string | number; appName?: string; windowName?: string } | null> {
+  ): Promise<{
+    appId: string;
+    windowId: string | number;
+    appName?: string;
+    windowName?: string;
+  } | null> {
     if (!target.appId) {
       return null;
     }

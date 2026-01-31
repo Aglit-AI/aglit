@@ -9,7 +9,7 @@ import { executeTool } from '../../../hooks/useToolsAPI';
 // ============================================================================
 
 /** Stream type for determining which tools to use */
-export type VisualStreamType = 'desktop' | 'app';
+export type VisualStreamType = 'desktop' | 'app' | 'browser';
 
 /** Click types supported by desktop and app tools */
 export type ClickType = 'left' | 'right' | 'double';
@@ -29,6 +29,8 @@ export interface UseVisualStreamInteractionParams {
   appId?: string;
   /** Window ID for app streams */
   windowId?: string;
+  /** Tab ID for browser extension streams */
+  tabId?: number;
   /** Display ID for desktop streams */
   displayId?: number;
   /** Whether interactions are enabled */
@@ -93,6 +95,8 @@ export function getVisualStreamType(appId: string): VisualStreamType {
   switch (appId) {
     case WELL_KNOWN_APP_IDS.DESKTOP:
       return 'desktop';
+    case 'browser':
+      return 'browser';
     default:
       // Any bundle ID is an app
       return 'app';
@@ -113,6 +117,7 @@ export function useVisualStreamInteraction({
   streamType,
   windowId,
   appId,
+  tabId,
   enabled = true,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
   // Determine if we have enough context for interactions
@@ -125,10 +130,16 @@ export function useVisualStreamInteraction({
         return true;
       case 'app':
         return Boolean(appId && typeof windowId === 'string' && windowId.trim().length > 0);
+      case 'browser':
+        return Boolean(
+          typeof windowId === 'string' && windowId.trim().length > 0
+            ? true
+            : typeof tabId === 'number' && Number.isFinite(tabId)
+        );
       default:
         return false;
     }
-  }, [enabled, sessionId, agentId, streamType, appId, windowId]);
+  }, [enabled, sessionId, agentId, streamType, appId, windowId, tabId]);
 
   // Click handler using p1_desktop tool
   const click = useCallback(
@@ -140,6 +151,31 @@ export function useVisualStreamInteraction({
 
       const normalizedX = Math.round(x);
       const normalizedY = Math.round(y);
+
+      if (streamType === 'browser') {
+        const resolvedWindowId =
+          typeof windowId === 'string' && windowId.trim().length > 0
+            ? windowId.trim()
+            : typeof tabId === 'number'
+              ? String(tabId)
+              : undefined;
+        await executeTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'click',
+            x: normalizedX,
+            y: normalizedY,
+            clickType,
+            ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
+            ...(typeof tabId === 'number' ? { tabId } : {}),
+          },
+          agentId,
+          sessionId,
+          x_aglit_ai_tool_reason: 'UI: User click on live stream',
+          userInitiated: true,
+        });
+        return;
+      }
 
       const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
 
@@ -167,7 +203,7 @@ export function useVisualStreamInteraction({
         throw error;
       }
     },
-    [isReady, streamType, appId, windowId, agentId, sessionId]
+    [isReady, streamType, appId, windowId, agentId, sessionId, tabId]
   );
 
   // Scroll handler using p1_desktop tool
@@ -191,8 +227,37 @@ export function useVisualStreamInteraction({
         return;
       }
 
-      const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
       const scrollAmount = Math.min(Math.abs(deltaY ?? deltaX ?? amount), 1000);
+
+      if (streamType === 'browser') {
+        const resolvedWindowId =
+          typeof windowId === 'string' && windowId.trim().length > 0
+            ? windowId.trim()
+            : typeof tabId === 'number'
+              ? String(tabId)
+              : undefined;
+        await executeTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'scroll',
+            deltaX,
+            deltaY,
+            x,
+            y,
+            ...(derivedDirection ? { direction: derivedDirection } : {}),
+            ...(scrollAmount ? { amount: scrollAmount } : {}),
+            ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
+            ...(typeof tabId === 'number' ? { tabId } : {}),
+          },
+          agentId,
+          sessionId,
+          x_aglit_ai_tool_reason: 'UI: User scroll on live stream',
+          userInitiated: true,
+        });
+        return;
+      }
+
+      const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
 
       // Parse windowId to number if present (p1_desktop expects number)
       const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
@@ -219,7 +284,7 @@ export function useVisualStreamInteraction({
         throw error;
       }
     },
-    [isReady, streamType, appId, windowId, agentId, sessionId]
+    [isReady, streamType, appId, windowId, agentId, sessionId, tabId]
   );
 
   // Type handler using p1_desktop tool
@@ -227,6 +292,34 @@ export function useVisualStreamInteraction({
     async ({ text, reason }: TypeParams) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+
+      if (streamType === 'browser') {
+        const resolvedWindowId =
+          typeof windowId === 'string' && windowId.trim().length > 0
+            ? windowId.trim()
+            : typeof tabId === 'number'
+              ? String(tabId)
+              : undefined;
+        try {
+          await executeTool({
+            toolName: 'p1_browser',
+            args: {
+              action: 'type_text',
+              text,
+              ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
+              ...(typeof tabId === 'number' ? { tabId } : {}),
+            },
+            agentId,
+            sessionId,
+            x_aglit_ai_tool_reason: reason ?? 'UI: User typing on live stream',
+            userInitiated: true,
+          });
+        } catch (error) {
+          console.error('[VisualStreamInteraction] Browser type failed:', error);
+          throw error;
+        }
         return;
       }
 
@@ -257,7 +350,7 @@ export function useVisualStreamInteraction({
         throw error;
       }
     },
-    [isReady, streamType, appId, windowId, agentId, sessionId]
+    [isReady, streamType, appId, windowId, agentId, sessionId, tabId]
   );
 
   return {
