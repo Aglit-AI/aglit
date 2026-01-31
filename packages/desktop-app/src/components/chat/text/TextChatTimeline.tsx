@@ -209,18 +209,16 @@ export function buildTimelineItems(
     !hasVisibleUserMessage;
   const resolveToolTimestamp = (tool: ToolExecutionRecord): number =>
     resolveToolTimelineTimestamp(tool);
-  const firstUserMessageTimestamp = hidePrewarmGreeting
-    ? sourceMessages.reduce<number | null>((earliest, message) => {
-        if (message.role !== 'user') {
-          return earliest;
-        }
-        const timestamp = toTimestampValue(message.timestamp);
-        if (timestamp === null) {
-          return earliest;
-        }
-        return earliest === null ? timestamp : Math.min(earliest, timestamp);
-      }, null)
-    : null;
+  const firstUserMessageTimestamp = sourceMessages.reduce<number | null>((earliest, message) => {
+    if (message.role !== 'user') {
+      return earliest;
+    }
+    const timestamp = toTimestampValue(message.timestamp);
+    if (timestamp === null) {
+      return earliest;
+    }
+    return earliest === null ? timestamp : Math.min(earliest, timestamp);
+  }, null);
   const shouldSuppressPrewarmTool = (tool: ToolExecutionRecord): boolean => {
     if (!hidePrewarmGreeting) {
       return false;
@@ -417,12 +415,24 @@ export function buildTimelineItems(
           displayMessage = { ...message, content: sanitized };
         }
       }
-      if (hidePrewarmGreeting && displayMessage.role === 'assistant') {
-        const messageTimestamp = toTimestampValue(displayMessage.timestamp);
+      if (displayMessage.role === 'assistant' && !includeHiddenMessages) {
         if (firstUserMessageTimestamp === null) {
           return;
         }
-        if (messageTimestamp !== null && messageTimestamp < firstUserMessageTimestamp) {
+        const messageTimestamp = toTimestampValue(displayMessage.timestamp);
+        if (
+          firstUserMessageTimestamp !== null &&
+          messageTimestamp !== null &&
+          messageTimestamp < firstUserMessageTimestamp
+        ) {
+          return;
+        }
+        if (
+          hidePrewarmGreeting &&
+          firstUserMessageTimestamp !== null &&
+          messageTimestamp !== null &&
+          messageTimestamp < firstUserMessageTimestamp
+        ) {
           return;
         }
       }
@@ -538,6 +548,13 @@ export function buildTimelineItems(
         return;
       }
       const toolTimestamp = resolveToolTimestamp(tool);
+      if (
+        !includeHiddenMessages &&
+        (firstUserMessageTimestamp === null ||
+          (Number.isFinite(toolTimestamp) && toolTimestamp < firstUserMessageTimestamp))
+      ) {
+        return;
+      }
       if (!shouldInsertToolMessage(toolTimestamp)) {
         return;
       }
@@ -1307,7 +1324,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     // Check !isEnded for both status and streaming - if session is marked ended,
     // it should never show as active even if isStreaming flag wasn't cleared
     return {
-      isSessionActive: !isEnded && Boolean(activeSession?.isStreaming),
+      isSessionActive: Boolean(activeSession?.status === 'active') && !isEnded,
       wasSessionManuallyStopped: isStopped,
     };
   }, [activeSessions, endedSessions, sessionId]);
@@ -1458,12 +1475,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
 
   // Show the thinking banner when session is active but no messages have arrived yet
-  // Don't show for prewarm sessions waiting for user input - show example phrases instead
-  const isPrewarmAwaitingUser =
-    session.sessionContext?.hiddenUntilUserMessage === true &&
-    session.sessionContext?.awaitingUserMessage === true;
-  const showStreamingBanner =
-    isSessionActive && !wasSessionManuallyStopped && !isPrewarmAwaitingUser;
+  const showStreamingBanner = isSessionActive && !wasSessionManuallyStopped;
 
   const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
   const examplePhraseCount = trimmedExamplePhrases.length;

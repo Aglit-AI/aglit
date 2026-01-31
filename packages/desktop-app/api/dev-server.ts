@@ -38,9 +38,9 @@ import {
 const execAsync = promisify(exec);
 
 const SERVER_PORT = Number(process.env.SERVER_PORT || 49117);
-// Always bind to 0.0.0.0 in dev to avoid IPv4/IPv6 issues
-// (localhost can resolve to ::1 on macOS, but Electron checks 127.0.0.1)
-const SERVER_HOST = '0.0.0.0';
+// Default to 0.0.0.0 in dev to avoid IPv4/IPv6 issues.
+// Allow SERVER_HOST override for restricted environments.
+const SERVER_HOST = process.env.SERVER_HOST || '0.0.0.0';
 
 // Disable container prewarming in HMR mode (no Podman required for API dev)
 process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';

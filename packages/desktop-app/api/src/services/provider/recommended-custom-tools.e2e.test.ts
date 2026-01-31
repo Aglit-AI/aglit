@@ -80,6 +80,7 @@ async function testCustomToolsHaveSearchableMetadata(): Promise<void> {
       details: `Found ${toolsWithSearchableFields.length} custom tools with searchable metadata`,
     });
   } catch (error: any) {
+    clearTimeout(timeout);
     logResult({ name, passed: false, error: error.message });
   }
 }
@@ -90,6 +91,7 @@ async function testCustomToolsHaveSearchableMetadata(): Promise<void> {
 async function testAgentWithMacroGetsRecommendations(): Promise<void> {
   const name =
     'Test 2: Agent with ${knowledge:recommendedCustomTools} macro receives recommendations';
+  let timeout: ReturnType<typeof setTimeout> | null = null;
 
   try {
     // First, check what custom tools are available
@@ -155,6 +157,14 @@ Use the recommended tools when appropriate.`,
     const sessionId = `macro-test-${Date.now()}`;
     const query = `Help me with ${searchKeyword}`;
 
+    const timeoutMs = 15000;
+    const controller = new AbortController();
+    let timedOut = false;
+    timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+
     const response = await requestChatApi({
       baseUrl: harness.baseUrl,
       endpoint: ChatApiEndpoint.PROVIDER_STREAM,
@@ -165,10 +175,14 @@ Use the recommended tools when appropriate.`,
         query,
         sessionId,
       },
+      signal: controller.signal,
     });
 
     if (!response.ok) {
       const text = await response.text();
+      if (timeout) {
+        clearTimeout(timeout);
+      }
       logResult({
         name,
         passed: false,
@@ -177,20 +191,91 @@ Use the recommended tools when appropriate.`,
       return;
     }
 
-    // Parse SSE events
-    const text = await response.text();
-    const lines = text.split('\n');
-    const events: any[] = [];
+    const reader = response.body?.getReader();
+    if (!reader) {
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+      logResult({
+        name,
+        passed: false,
+        error: 'No response body',
+      });
+      return;
+    }
 
-    for (const line of lines) {
-      if (line.startsWith('data: ')) {
+    const decoder = new TextDecoder();
+    const events: any[] = [];
+    let buffer = '';
+    let sessionEnded = false;
+    let stopRequested = false;
+
+    const requestStop = async () => {
+      if (stopRequested) {
+        return;
+      }
+      stopRequested = true;
+      try {
+        await requestChatApi({
+          baseUrl: harness.baseUrl,
+          endpoint: ChatApiEndpoint.STOP_CHAT,
+          params: { sessionId },
+        });
+      } catch {
+        // Ignore stop failures - we'll rely on timeout to bail out.
+      }
+    };
+
+    while (!sessionEnded) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) {
+          continue;
+        }
+
+        const jsonStr = line.slice(6);
+        if (!jsonStr.trim() || jsonStr === '[DONE]') {
+          continue;
+        }
+
         try {
-          const data = JSON.parse(line.slice(6));
+          const data = JSON.parse(jsonStr);
           events.push(data);
+
+          if (data.type === 'session_start') {
+            await requestStop();
+          }
+
+          if (data.type === 'session_stop' || data.type === 'session_end' || data.type === 'done') {
+            sessionEnded = true;
+            break;
+          }
         } catch {
           // Skip non-JSON lines
         }
       }
+    }
+
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+
+    if (timedOut) {
+      logResult({
+        name,
+        passed: false,
+        error: `Timed out after ${timeoutMs}ms waiting for stream completion`,
+        details: `Received ${events.length} events before timeout`,
+      });
+      return;
     }
 
     const hasEvents = events.length > 0;
@@ -202,6 +287,9 @@ Use the recommended tools when appropriate.`,
       details: `Stream completed with ${events.length} events, session_start: ${hasSessionStart}`,
     });
   } catch (error: any) {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
     logResult({ name, passed: false, error: error.message });
   }
 }

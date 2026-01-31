@@ -42,6 +42,7 @@ import { ApiKeyService } from '../../../auth/api-key-service';
 import {
   ChatHistoryService,
   readSessionConfig,
+  updateSessionAgentMode,
   updateSessionPrewarmState,
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
@@ -52,6 +53,7 @@ import {
   killProcessBySessionId,
   pauseSessionById,
   sendDesktopSessionCompletedNotification,
+  setSessionAutoApproveTools,
   setSessionPendingApproval,
   setSessionTitle,
   wasSessionFinalized,
@@ -1436,18 +1438,19 @@ export class SystemToolsProvider {
           }
 
           if (!skipLogging) {
-            // Note: The respond_to_user message (greeting) is always visible, even for prewarm sessions.
-            // Only the priming user query and assistant reasoning should be hidden.
-            // hideFinalMessageInConversation only affects the SSE event, not the log visibility.
+            // For prewarm sessions, keep the greeting hidden in the conversation log
+            // unless prewarm transcript logging is explicitly enabled.
             const responseLogEntry = {
               role: 'assistant',
               content: resolvedFinalMessage.trim(),
               timestamp: new Date().toISOString(),
+              hiddenFromConversation: hideFinalMessageInConversation ? true : undefined,
               metadata: {
                 messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
                 followUpSuggestions:
                   followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
                 bugs,
+                ...(hideFinalMessageInConversation ? { hiddenFromConversation: true } : {}),
               },
             };
             try {
@@ -1462,6 +1465,21 @@ export class SystemToolsProvider {
             }
           }
         }
+      }
+
+      if (context?.sessionId && targetAgentId !== 'unknown') {
+        const sessionPath = path.join(
+          PathManager.getUserDataPath(),
+          'agents',
+          targetAgentId,
+          'sessions',
+          context.sessionId
+        );
+        await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
+        setSessionAutoApproveTools(context.sessionId, false);
+        console.log(
+          `🛑 [SystemTools] Autopilot disabled after respond_to_user for session ${context.sessionId}`
+        );
       }
 
       const followUpProvided =

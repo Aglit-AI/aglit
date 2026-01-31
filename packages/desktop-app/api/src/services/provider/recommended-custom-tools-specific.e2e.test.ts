@@ -58,6 +58,76 @@ const testCases: TestCase[] = [
   },
 ];
 
+const RECOMMENDED_TOOL_STOPWORDS = new Set([
+  'about',
+  'after',
+  'again',
+  'also',
+  'and',
+  'any',
+  'are',
+  'but',
+  'can',
+  'could',
+  'did',
+  'does',
+  'for',
+  'from',
+  'have',
+  'help',
+  'how',
+  'into',
+  'just',
+  'like',
+  'make',
+  'need',
+  'now',
+  'please',
+  'should',
+  'some',
+  'than',
+  'that',
+  'the',
+  'their',
+  'then',
+  'there',
+  'this',
+  'those',
+  'want',
+  'what',
+  'when',
+  'where',
+  'who',
+  'with',
+  'you',
+  'your',
+  'create',
+  'find',
+  'get',
+  'show',
+  'tell',
+  'why',
+]);
+
+const MUSIC_INTENT_KEYWORDS = new Set([
+  'audio',
+  'beat',
+  'beats',
+  'compose',
+  'composer',
+  'edm',
+  'instrumental',
+  'lyrics',
+  'lyric',
+  'melody',
+  'melodies',
+  'music',
+  'song',
+  'songs',
+  'track',
+  'tracks',
+]);
+
 /**
  * Simulate the keyword search algorithm from provider-request-handler.ts
  * Updated scoring: categories (highest) > sample utterances > ID > name > description
@@ -73,12 +143,15 @@ function searchRecommendedCustomTools(
 
   // Extract keywords from query (simple tokenization)
   const queryLower = query.toLowerCase();
-  const keywords = queryLower
+  const rawKeywords = queryLower
     .replace(/[^\w\s]/g, ' ')
     .split(/\s+/)
     .filter((w: string) => w.length > 2);
+  const keywords = rawKeywords.filter(word => !RECOMMENDED_TOOL_STOPWORDS.has(word));
+  const effectiveKeywords = keywords.length > 0 ? keywords : rawKeywords;
+  const hasMusicIntent = rawKeywords.some(word => MUSIC_INTENT_KEYWORDS.has(word));
 
-  if (keywords.length === 0) {
+  if (effectiveKeywords.length === 0) {
     return [];
   }
 
@@ -99,7 +172,15 @@ function searchRecommendedCustomTools(
     );
 
     let score = 0;
-    for (const keyword of keywords) {
+    if (hasMusicIntent) {
+      if (categoriesArr.includes('music')) {
+        score += 30;
+      }
+      if (id.includes('suno') || name.includes('suno')) {
+        score += 20;
+      }
+    }
+    for (const keyword of effectiveKeywords) {
       // Categories: highest impact (20 points for exact match, 15 for partial)
       if (categoriesArr.some((c: string) => c === keyword)) {
         score += 20;

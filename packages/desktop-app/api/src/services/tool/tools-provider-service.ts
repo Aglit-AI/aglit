@@ -26,6 +26,74 @@ import { ToolMatchingService } from './tool-matching-service';
 
 /** Default max tool response size in bytes (20KB) */
 export const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 20480;
+const RECOMMENDED_TOOL_STOPWORDS = new Set([
+  'about',
+  'after',
+  'again',
+  'also',
+  'and',
+  'any',
+  'are',
+  'but',
+  'can',
+  'could',
+  'did',
+  'does',
+  'for',
+  'from',
+  'have',
+  'help',
+  'how',
+  'into',
+  'just',
+  'like',
+  'make',
+  'need',
+  'now',
+  'please',
+  'should',
+  'some',
+  'than',
+  'that',
+  'the',
+  'their',
+  'then',
+  'there',
+  'this',
+  'those',
+  'want',
+  'what',
+  'when',
+  'where',
+  'who',
+  'with',
+  'you',
+  'your',
+  'create',
+  'find',
+  'get',
+  'show',
+  'tell',
+  'why',
+]);
+const MUSIC_INTENT_KEYWORDS = new Set([
+  'audio',
+  'beat',
+  'beats',
+  'compose',
+  'composer',
+  'edm',
+  'instrumental',
+  'lyrics',
+  'lyric',
+  'melody',
+  'melodies',
+  'music',
+  'song',
+  'songs',
+  'track',
+  'tracks',
+]);
 
 interface ProviderEntry {
   descriptor: ProviderDescriptor;
@@ -140,12 +208,15 @@ export class ToolsProviderService {
     }
 
     const queryLower = query.toLowerCase();
-    const keywords = queryLower
+    const rawKeywords = queryLower
       .replace(/[^\w\s]/g, ' ')
       .split(/\s+/)
       .filter((word: string) => word.length > 2);
+    const keywords = rawKeywords.filter(word => !RECOMMENDED_TOOL_STOPWORDS.has(word));
+    const effectiveKeywords = keywords.length > 0 ? keywords : rawKeywords;
+    const hasMusicIntent = rawKeywords.some(word => MUSIC_INTENT_KEYWORDS.has(word));
 
-    if (keywords.length === 0) {
+    if (effectiveKeywords.length === 0) {
       return [];
     }
 
@@ -167,7 +238,15 @@ export class ToolsProviderService {
       );
 
       let score = 0;
-      for (const keyword of keywords) {
+      if (hasMusicIntent) {
+        if (categoriesArr.includes('music')) {
+          score += 30;
+        }
+        if (id.includes('suno') || name.includes('suno')) {
+          score += 20;
+        }
+      }
+      for (const keyword of effectiveKeywords) {
         if (categoriesArr.some((c: string) => c === keyword)) {
           score += 20;
         } else if (categoriesStr.includes(keyword)) {

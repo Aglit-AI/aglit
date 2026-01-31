@@ -2986,7 +2986,8 @@ export class AgentManagementService {
       const hideToolExecutionFromConversation = this.shouldHideToolExecutionFromConversation(
         _meta,
         toolName,
-        args
+        args,
+        sessionPath
       );
 
       const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
@@ -3435,7 +3436,8 @@ export class AgentManagementService {
           hiddenFromConversation: this.shouldHideToolExecutionFromConversation(
             _meta,
             toolName,
-            args
+            args,
+            sessionPath
           ),
           displayName: tool?.displayName,
         }).catch(logError => {
@@ -6008,7 +6010,8 @@ export class AgentManagementService {
   private shouldHideToolExecutionFromConversation(
     meta: AglitToolRequestMeta,
     toolName?: string,
-    toolArgs?: Record<string, any> | null
+    toolArgs?: Record<string, any> | null,
+    sessionPath?: string
   ): boolean {
     // Allow hiding for any source when explicitly requested
     // This is used by MCP internal calls (like agent config fetching) and UI-initiated hidden actions
@@ -6022,6 +6025,17 @@ export class AgentManagementService {
       (toolName === 'p1_system' || toolName === 'p1_system_wait_for_message')
     ) {
       return true;
+    }
+
+    if (toolName === 'p1_system' && action === 'respond_to_user') {
+      const effectiveSessionPath =
+        sessionPath || (typeof meta?.sessionPath === 'string' ? meta.sessionPath.trim() : '') || '';
+      if (effectiveSessionPath) {
+        const sessionConfig = readSessionConfig(effectiveSessionPath);
+        if (sessionConfig?.hiddenUntilUserMessage === true) {
+          return true;
+        }
+      }
     }
 
     return false;
