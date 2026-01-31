@@ -1,6 +1,5 @@
 const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
-const { exclusionList } = require('metro-config');
 
 // Get the monorepo root
 const monorepoRoot = path.resolve(__dirname, '../..');
@@ -24,8 +23,18 @@ const extraBlockList = [
   /dist-electron[/\\].*/, // Electron build outputs
   /_electron-tmp[/\\].*/, // Electron temp build directory
 ];
-const existingBlockList = Array.isArray(config.resolver.blockList) ? config.resolver.blockList : [];
-config.resolver.blockList = exclusionList([...existingBlockList, ...extraBlockList]);
+// Combine existing blockList with our extra patterns into a single RegExp
+const existingBlockList = config.resolver.blockList;
+const allPatterns = [...extraBlockList];
+
+// If existing blockList is a RegExp, include its source
+if (existingBlockList instanceof RegExp) {
+  allPatterns.unshift(existingBlockList);
+}
+
+// Create a combined RegExp by joining all pattern sources with alternation
+const combinedPattern = allPatterns.map(p => `(${p.source})`).join('|');
+config.resolver.blockList = new RegExp(combinedPattern);
 
 // Required for pnpm monorepos - watch workspace packages but avoid root node_modules
 config.watchFolders = [path.resolve(monorepoRoot, 'packages')];

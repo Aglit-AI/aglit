@@ -743,6 +743,8 @@ export class GeminiAdapter implements ProviderAdapter {
       GEMINI_DISABLE_REASONING: 'true',
       // Bypass XPC and use socket instead - XPC can cause tool errors on macOS
       AGLIT_SDK_BYPASS_XPC: '1',
+      // Force Gemini CLI to use encrypted file storage instead of macOS Keychain
+      GEMINI_FORCE_FILE_STORAGE: 'true',
     };
 
     if (process.env.PATH) {
@@ -1248,6 +1250,10 @@ export class GeminiAdapter implements ProviderAdapter {
       GEMINI_SESSION_HOME: sessionHomeDir,
       GEMINI_HOST_CONFIG_DIR: path.join(os.homedir(), '.gemini'),
       HOME: sessionHomeDir,
+      // Force Gemini CLI to use encrypted file storage instead of macOS Keychain.
+      // This prevents the keychain access popup that appears when Gemini CLI tests
+      // keychain availability by creating a "__keychain_test__..." entry.
+      GEMINI_FORCE_FILE_STORAGE: 'true',
       // Set MCP timeouts to effectively infinite to allow long-running operations
       MCP_TIMEOUT: mcpTimeoutMs,
       MCP_TOOL_TIMEOUT: mcpTimeoutMs,
