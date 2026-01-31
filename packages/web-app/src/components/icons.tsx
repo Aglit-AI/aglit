@@ -34,6 +34,15 @@ const svgProps: Partial<IconProps> = {
   strokeLinejoin: 'round',
 };
 
+const brandSvgProps: Partial<IconProps> = {
+  ...svgProps,
+  fill: 'currentColor',
+  stroke: 'none',
+  strokeWidth: 0,
+  strokeLinecap: undefined,
+  strokeLinejoin: undefined,
+};
+
 export const AlertCircle = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
   <svg ref={ref} {...svgProps} className={cn('lucide lucide-circle-alert', className)} {...props}>
     <circle cx="12" cy="12" r="10" />
@@ -60,19 +69,28 @@ export const ArrowRight = forwardRef<SVGSVGElement, IconProps>(({ className, ...
 ArrowRight.displayName = 'ArrowRight';
 
 export const Apple = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
-  <svg ref={ref} {...svgProps} className={cn('lucide lucide-apple', className)} {...props}>
-    <path d="M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z" />
-    <path d="M10 2c1 .5 2 2 2 5" />
+  <svg
+    ref={ref}
+    {...brandSvgProps}
+    className={cn('brand-icon brand-icon-apple', className)}
+    {...props}
+  >
+    <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
   </svg>
 ));
 Apple.displayName = 'Apple';
 
 export const Windows = forwardRef<SVGSVGElement, IconProps>(({ className, ...props }, ref) => (
-  <svg ref={ref} {...svgProps} className={cn('lucide lucide-windows', className)} {...props}>
-    <rect x="3" y="3" width="8" height="8" rx="1.2" />
-    <rect x="13" y="3" width="8" height="8" rx="1.2" />
-    <rect x="3" y="13" width="8" height="8" rx="1.2" />
-    <rect x="13" y="13" width="8" height="8" rx="1.2" />
+  <svg
+    ref={ref}
+    {...brandSvgProps}
+    className={cn('brand-icon brand-icon-windows', className)}
+    {...props}
+  >
+    <rect x="2" y="3" width="9" height="8" />
+    <rect x="13" y="3" width="9" height="8" />
+    <rect x="2" y="13" width="9" height="8" />
+    <rect x="13" y="13" width="9" height="8" />
   </svg>
 ));
 Windows.displayName = 'Windows';

@@ -11,6 +11,8 @@ struct StartCommand: Decodable {
     let outputPath: String
     let durationSeconds: Int?
     let appBundleId: String? // Optional: specific app to capture audio from
+    let captureMicrophone: Bool?
+    let captureSpeaker: Bool?
 }
 
 struct StopCommand: Decodable {
@@ -59,6 +61,14 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
     private let processingQueue = DispatchQueue(label: "ai.aglit.audio-capture.processing")
     private var audioConverter: AVAudioConverter?
     private var sampleCount: Int = 0
+    private var micEngine: AVAudioEngine?
+    private var micFile: AVAudioFile?
+    private var micOutputPath: String?
+    private var micConverter: AVAudioConverter?
+    private var micSampleCount: Int = 0
+    private var captureMicrophone = false
+    private var captureSpeaker = true
+    private var finalOutputPath: String?
 
     var recordingStatus: (isRecording: Bool, duration: Double?) {
         guard isRecording, let start = startTime else {
@@ -67,95 +77,137 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
         return (true, Date().timeIntervalSince(start))
     }
 
-    func startRecording(to path: String, appBundleId: String?) async throws {
+    func startRecording(to path: String, appBundleId: String?, captureMicrophone: Bool, captureSpeaker: Bool) async throws {
         guard !isRecording else {
             throw AudioCaptureError.alreadyRecording
         }
 
-        outputPath = path
+        guard captureMicrophone || captureSpeaker else {
+            throw AudioCaptureError.streamError("Must capture microphone or speaker audio")
+        }
 
-        // Get shareable content
-        let content = try await SCShareableContent.current
+        self.captureMicrophone = captureMicrophone
+        self.captureSpeaker = captureSpeaker
+        self.finalOutputPath = path
 
-        // Find the target app or use system audio
-        let filter: SCContentFilter
-        if let bundleId = appBundleId {
-            // Find the specific app
-            guard let app = content.applications.first(where: { $0.bundleIdentifier == bundleId }) else {
-                throw AudioCaptureError.appNotFound(bundleId)
-            }
-            // Find windows belonging to this app
-            let appWindows = content.windows.filter { $0.owningApplication?.bundleIdentifier == bundleId }
-            if let window = appWindows.first {
-                // Create filter for this specific window
-                filter = SCContentFilter(desktopIndependentWindow: window)
+        if captureSpeaker && captureMicrophone {
+            outputPath = derivedSiblingPath(basePath: path, suffix: "-system")
+            micOutputPath = derivedSiblingPath(basePath: path, suffix: "-mic")
+        } else if captureSpeaker {
+            outputPath = path
+            micOutputPath = nil
+        } else {
+            outputPath = nil
+            micOutputPath = path
+        }
+
+        if captureSpeaker {
+            // Get shareable content
+            let content = try await SCShareableContent.current
+
+            // Find the target app or use system audio
+            let filter: SCContentFilter
+            if let bundleId = appBundleId {
+                // Find the specific app
+                guard let app = content.applications.first(where: { $0.bundleIdentifier == bundleId }) else {
+                    throw AudioCaptureError.appNotFound(bundleId)
+                }
+                // Find windows belonging to this app
+                let appWindows = content.windows.filter { $0.owningApplication?.bundleIdentifier == bundleId }
+                if let window = appWindows.first {
+                    // Create filter for this specific window
+                    filter = SCContentFilter(desktopIndependentWindow: window)
+                } else {
+                    // If no windows, use display capture with only this app
+                    guard let display = content.displays.first else {
+                        throw AudioCaptureError.noDisplayFound
+                    }
+                    // Capture only this app's audio
+                    filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
+                }
             } else {
-                // If no windows, use display capture with only this app
+                // Capture from display (system audio)
                 guard let display = content.displays.first else {
                     throw AudioCaptureError.noDisplayFound
                 }
-                // Capture only this app's audio
-                filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
+                filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
             }
-        } else {
-            // Capture from display (system audio)
-            guard let display = content.displays.first else {
-                throw AudioCaptureError.noDisplayFound
-            }
-            filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+
+            // Configure stream for audio only
+            let config = SCStreamConfiguration()
+            config.capturesAudio = true
+            config.sampleRate = 44100
+            config.channelCount = 2
+            // Minimize video capture since we only need audio
+            config.width = 2
+            config.height = 2
+            config.minimumFrameInterval = CMTime(value: 1, timescale: 1) // 1 FPS minimum
+
+            // Create and start stream
+            let stream = SCStream(filter: filter, configuration: config, delegate: nil)
+            try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: processingQueue)
+
+            // Also add screen output to satisfy SCStream requirements (some versions need both)
+            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: processingQueue)
+
+            try await stream.startCapture()
+
+            self.stream = stream
         }
 
-        // Configure stream for audio only
-        let config = SCStreamConfiguration()
-        config.capturesAudio = true
-        config.sampleRate = 44100
-        config.channelCount = 2
-        // Minimize video capture since we only need audio
-        config.width = 2
-        config.height = 2
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 1) // 1 FPS minimum
+        if captureMicrophone, let micPath = micOutputPath {
+            try startMicrophoneCapture(to: micPath)
+        }
 
-        // Create and start stream
-        let stream = SCStream(filter: filter, configuration: config, delegate: nil)
-        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: processingQueue)
-
-        // Also add screen output to satisfy SCStream requirements (some versions need both)
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: processingQueue)
-
-        try await stream.startCapture()
-
-        self.stream = stream
         self.startTime = Date()
         self.isRecording = true
         self.sampleCount = 0
+        self.micSampleCount = 0
 
         log("Started audio capture to: \(path)")
     }
 
     func stopRecording() async throws -> (path: String, duration: Double) {
-        guard isRecording, let stream = stream else {
+        guard isRecording else {
             throw AudioCaptureError.notRecording
         }
 
         isRecording = false
 
-        do {
-            try await stream.stopCapture()
-        } catch {
-            log("Warning: Error stopping stream: \(error)")
+        if captureSpeaker, let stream = stream {
+            do {
+                try await stream.stopCapture()
+            } catch {
+                log("Warning: Error stopping stream: \(error)")
+            }
         }
 
         self.stream = nil
-
-        // Close audio file
         audioFile = nil
 
+        if captureMicrophone {
+            stopMicrophoneCapture()
+        }
+
         let duration = startTime.map { Date().timeIntervalSince($0) } ?? 0
-        let path = outputPath ?? ""
+        let finalPath = finalOutputPath ?? outputPath ?? micOutputPath ?? ""
 
-        log("Stopped audio capture. Duration: \(duration)s, Samples: \(sampleCount)")
+        if captureSpeaker && captureMicrophone,
+           let systemPath = outputPath,
+           let micPath = micOutputPath,
+           let mixedPath = finalOutputPath {
+            do {
+                try mixAudioFiles(systemPath: systemPath, micPath: micPath, outputPath: mixedPath)
+                cleanupTempFile(systemPath)
+                cleanupTempFile(micPath)
+            } catch {
+                log("Warning: Failed to mix audio files: \(error)")
+            }
+        }
 
-        return (path, duration)
+        log("Stopped audio capture. Duration: \(duration)s, Samples: \(sampleCount), MicSamples: \(micSampleCount)")
+
+        return (finalPath, duration)
     }
 
     // MARK: - SCStreamOutput
@@ -277,6 +329,156 @@ final class AudioCaptureSession: NSObject, SCStreamOutput {
         }
     }
 
+    private func startMicrophoneCapture(to path: String) throws {
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+
+        guard let outputFormat = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: 44100,
+            channels: 2,
+            interleaved: true
+        ) else {
+            throw AudioCaptureError.streamError("Failed to create microphone output format")
+        }
+
+        let url = URL(fileURLWithPath: path)
+        let micFile = try AVAudioFile(
+            forWriting: url,
+            settings: outputFormat.settings,
+            commonFormat: .pcmFormatInt16,
+            interleaved: true
+        )
+
+        let converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+        let micQueue = DispatchQueue(label: "ai.aglit.audio-capture.mic")
+
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+            micQueue.async {
+                guard let self = self, let converter = converter else { return }
+                let inputFrames = buffer.frameLength
+                if inputFrames == 0 {
+                    return
+                }
+                let outputCapacity = AVAudioFrameCount(
+                    (Double(inputFrames) * outputFormat.sampleRate / inputFormat.sampleRate) + 1
+                )
+                guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outputCapacity) else {
+                    return
+                }
+
+                var error: NSError?
+                let status = converter.convert(to: outputBuffer, error: &error) { _, outStatus in
+                    outStatus.pointee = .haveData
+                    return buffer
+                }
+
+                if status == .haveData || status == .inputRanDry {
+                    do {
+                        try micFile.write(from: outputBuffer)
+                        self.micSampleCount += Int(outputBuffer.frameLength)
+                    } catch {
+                        self.log("Error writing microphone audio: \(error)")
+                    }
+                }
+            }
+        }
+
+        try engine.start()
+
+        self.micEngine = engine
+        self.micFile = micFile
+        self.micConverter = converter
+    }
+
+    private func stopMicrophoneCapture() {
+        micEngine?.inputNode.removeTap(onBus: 0)
+        micEngine?.stop()
+        micEngine = nil
+        micFile = nil
+        micConverter = nil
+    }
+
+    private func mixAudioFiles(systemPath: String, micPath: String, outputPath: String) throws {
+        let systemUrl = URL(fileURLWithPath: systemPath)
+        let micUrl = URL(fileURLWithPath: micPath)
+        let outputUrl = URL(fileURLWithPath: outputPath)
+
+        let systemFile = try AVAudioFile(forReading: systemUrl)
+        let micFile = try AVAudioFile(forReading: micUrl)
+        let inputFormat = systemFile.processingFormat
+
+        guard let mixFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: inputFormat.sampleRate,
+            channels: inputFormat.channelCount,
+            interleaved: false
+        ) else {
+            throw AudioCaptureError.streamError("Failed to create mix format")
+        }
+
+        let outputFile = try AVAudioFile(
+            forWriting: outputUrl,
+            settings: mixFormat.settings,
+            commonFormat: .pcmFormatFloat32,
+            interleaved: false
+        )
+
+        let frameCount: AVAudioFrameCount = 4096
+
+        while true {
+            guard let systemBuffer = AVAudioPCMBuffer(pcmFormat: mixFormat, frameCapacity: frameCount),
+                  let micBuffer = AVAudioPCMBuffer(pcmFormat: mixFormat, frameCapacity: frameCount),
+                  let outputBuffer = AVAudioPCMBuffer(pcmFormat: mixFormat, frameCapacity: frameCount) else {
+                break
+            }
+
+            try systemFile.read(into: systemBuffer, frameCount: frameCount)
+            try micFile.read(into: micBuffer, frameCount: frameCount)
+
+            let frames = max(systemBuffer.frameLength, micBuffer.frameLength)
+            if frames == 0 {
+                break
+            }
+
+            outputBuffer.frameLength = frames
+
+            guard let systemData = systemBuffer.floatChannelData,
+                  let micData = micBuffer.floatChannelData,
+                  let outputData = outputBuffer.floatChannelData else {
+                break
+            }
+
+            let channels = Int(mixFormat.channelCount)
+            for channel in 0..<channels {
+                for frame in 0..<Int(frames) {
+                    let systemSample = frame < Int(systemBuffer.frameLength) ? systemData[channel][frame] : 0
+                    let micSample = frame < Int(micBuffer.frameLength) ? micData[channel][frame] : 0
+                    let mixed = max(-1.0, min(1.0, systemSample + micSample))
+                    outputData[channel][frame] = mixed
+                }
+            }
+
+            try outputFile.write(from: outputBuffer)
+        }
+    }
+
+    private func cleanupTempFile(_ path: String) {
+        do {
+            try FileManager.default.removeItem(atPath: path)
+        } catch {
+            // Ignore cleanup errors
+        }
+    }
+
+    private func derivedSiblingPath(basePath: String, suffix: String) -> String {
+        let url = URL(fileURLWithPath: basePath)
+        let ext = url.pathExtension.isEmpty ? "wav" : url.pathExtension
+        let base = url.deletingPathExtension().path
+        return base + suffix + "." + ext
+    }
+
     private func log(_ message: String) {
         let timestamp = ISO8601DateFormatter().string(from: Date())
         FileHandle.standardError.write("[\(timestamp)] \(message)\n".data(using: .utf8)!)
@@ -366,9 +568,14 @@ final class AudioCaptureHelper {
             captureSession = AudioCaptureSession()
         }
 
+        let captureSpeaker = command.captureSpeaker ?? true
+        let captureMicrophone = command.captureMicrophone ?? false
+
         try await captureSession?.startRecording(
             to: command.outputPath,
-            appBundleId: command.appBundleId
+            appBundleId: command.appBundleId,
+            captureMicrophone: captureMicrophone,
+            captureSpeaker: captureSpeaker
         )
 
         writeSuccess(

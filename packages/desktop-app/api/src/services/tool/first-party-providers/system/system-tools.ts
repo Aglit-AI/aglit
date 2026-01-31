@@ -69,6 +69,7 @@ import { AgentSyncService } from '../../../default/agent-sync-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
 import type { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
+import { AudioRecordingService } from '../../../core/audio-recording-service';
 import * as appMemoryService from '../../../memory/app-memory-service';
 import * as websiteMemoryService from '../../../memory/website-memory-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
@@ -268,6 +269,8 @@ export class SystemToolsProvider {
     @inject(CameraCaptureService) private readonly cameraCaptureService: CameraCaptureService,
     @inject(RemoteCameraService) private readonly remoteCameraService: RemoteCameraService,
     @inject(DesktopService) private readonly desktopService: DesktopService,
+    @inject(AudioRecordingService)
+    private readonly audioRecordingService: AudioRecordingService,
     @inject('DesktopAppProfileService')
     private readonly desktopAppProfileService: DesktopAppProfileService,
     @inject(WindowRecordingService)
@@ -476,6 +479,10 @@ export class SystemToolsProvider {
             return this.handlePlayAudio(args, context);
           case 'play_video':
             return this.handlePlayVideo(args, context);
+          case 'start_audio_recording':
+            return this.handleStartAudioRecording(args, context);
+          case 'end_audio_recording':
+            return this.handleEndAudioRecording(args, context);
           case 'request_clarification':
             return this.handleRequestClarification(args, context);
           case 'execute_app_js':
@@ -2523,6 +2530,124 @@ export class SystemToolsProvider {
         duration,
       },
     };
+  }
+
+  private async handleStartAudioRecording(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const sessionId = args?.sessionId || context?.sessionId || 'default';
+    const agentId = context?.agentId;
+    const captureMicrophoneAudio = args?.captureMicrophoneAudio !== false;
+    const captureSpeakerAudio = args?.captureSpeakerAudio !== false;
+    const filename = typeof args?.filename === 'string' ? args.filename : undefined;
+
+    if (!captureMicrophoneAudio && !captureSpeakerAudio) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'At least one of captureMicrophoneAudio or captureSpeakerAudio must be true.',
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    try {
+      const result = await this.audioRecordingService.startRecording({
+        sessionId,
+        agentId,
+        filename,
+        captureMicrophoneAudio,
+        captureSpeakerAudio,
+      });
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              action: 'start_audio_recording',
+              success: true,
+              recordingId: result.recordingId,
+              sessionId: result.sessionId,
+              outputPath: result.outputPath,
+              sessionAssetUri: result.sessionAssetUri,
+              startTime: result.startTime,
+              captureMicrophoneAudio: result.captureMicrophoneAudio,
+              captureSpeakerAudio: result.captureSpeakerAudio,
+              message: 'Audio recording started.',
+            }),
+          },
+        ],
+        isError: false,
+        _meta: {
+          action: 'start_audio_recording',
+          success: true,
+          recordingId: result.recordingId,
+          sessionId: result.sessionId,
+          outputPath: result.outputPath,
+          sessionAssetUri: result.sessionAssetUri,
+          startTime: result.startTime,
+          captureMicrophoneAudio: result.captureMicrophoneAudio,
+          captureSpeakerAudio: result.captureSpeakerAudio,
+        },
+      };
+    } catch (error: any) {
+      return {
+        content: [{ type: 'text', text: error.message || 'Failed to start audio recording.' }],
+        isError: true,
+      };
+    }
+  }
+
+  private async handleEndAudioRecording(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const sessionId = args?.sessionId || context?.sessionId || 'default';
+
+    try {
+      const result = await this.audioRecordingService.stopRecording(sessionId);
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              action: 'end_audio_recording',
+              success: true,
+              recordingId: result.recordingId,
+              sessionId: result.sessionId,
+              outputPath: result.outputPath,
+              sessionAssetUri: result.sessionAssetUri,
+              startTime: result.startTime,
+              endTime: result.endTime,
+              durationSeconds: result.durationSeconds,
+              message: 'Audio recording saved.',
+            }),
+          },
+        ],
+        isError: false,
+        _meta: {
+          action: 'end_audio_recording',
+          success: true,
+          recordingId: result.recordingId,
+          sessionId: result.sessionId,
+          outputPath: result.outputPath,
+          sessionAssetUri: result.sessionAssetUri,
+          startTime: result.startTime,
+          endTime: result.endTime,
+          durationSeconds: result.durationSeconds,
+        },
+      };
+    } catch (error: any) {
+      return {
+        content: [{ type: 'text', text: error.message || 'Failed to stop audio recording.' }],
+        isError: true,
+      };
+    }
   }
 
   private async handlePlayVideo(

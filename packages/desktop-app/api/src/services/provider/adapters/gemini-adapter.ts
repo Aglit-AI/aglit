@@ -1688,8 +1688,7 @@ export class GeminiAdapter implements ProviderAdapter {
       if (limitHint) {
         const guidance =
           `⚠️ Gemini could not return a response and may have hit usage limits. ` +
-          `Try switching to a different Gemini model or another provider.` +
-          (detail ? `\n\nDetails from Gemini:\n${detail}` : '');
+          `Try switching to a different Gemini model or another provider.`;
         assistantResponse = guidance;
         providerEvent = {
           type: 'provider_quota_exceeded',
@@ -1698,10 +1697,11 @@ export class GeminiAdapter implements ProviderAdapter {
         };
       } else if (combined) {
         const detailText = this.truncateForDisplay(combined);
+        const extractedMessage = this.extractMessageFromDetail(detailText);
         assistantResponse =
+          extractedMessage ??
           `⚠️ Gemini exited without returning a response. ` +
-          `You may need to switch models or retry in a moment.` +
-          `\n\nDetails from Gemini:\n${detailText}`;
+            `You may need to switch models or retry in a moment.`;
         providerEvent = {
           type: 'provider_error',
           message: assistantResponse,
@@ -1744,6 +1744,84 @@ export class GeminiAdapter implements ProviderAdapter {
       'billing has not been enabled',
     ];
     return indicators.some(indicator => lower.includes(indicator)) ? text : null;
+  }
+
+  private extractMessageFromDetail(detail: string | null): string | null {
+    if (!detail) {
+      return null;
+    }
+    const trimmed = detail.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const lines = trimmed
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+    const candidates = lines.length > 0 ? [lines[lines.length - 1], trimmed] : [trimmed];
+
+    for (const candidate of candidates) {
+      const direct = this.parseJsonMessage(candidate);
+      if (direct) {
+        return direct;
+      }
+      const jsonSlice = this.extractJsonSlice(candidate);
+      if (jsonSlice) {
+        const sliced = this.parseJsonMessage(jsonSlice);
+        if (sliced) {
+          return sliced;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private extractJsonSlice(value: string): string | null {
+    const start = value.indexOf('{');
+    const end = value.lastIndexOf('}');
+    if (start === -1 || end <= start) {
+      return null;
+    }
+    return value.slice(start, end + 1);
+  }
+
+  private parseJsonMessage(value: string): string | null {
+    try {
+      const parsed = JSON.parse(value);
+      return this.readMessageFromParsed(parsed);
+    } catch {
+      return null;
+    }
+  }
+
+  private readMessageFromParsed(parsed: unknown): string | null {
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    const asRecord = parsed as Record<string, unknown>;
+    const message = asRecord.message;
+    if (typeof message === 'string' && message.trim().length > 0) {
+      return message.trim();
+    }
+    const error = asRecord.error;
+    if (error && typeof error === 'object') {
+      const errorRecord = error as Record<string, unknown>;
+      const errorMessage = errorRecord.message;
+      if (typeof errorMessage === 'string' && errorMessage.trim().length > 0) {
+        return errorMessage.trim();
+      }
+      const nestedError = errorRecord.error;
+      if (nestedError && typeof nestedError === 'object') {
+        const nestedRecord = nestedError as Record<string, unknown>;
+        const nestedMessage = nestedRecord.message;
+        if (typeof nestedMessage === 'string' && nestedMessage.trim().length > 0) {
+          return nestedMessage.trim();
+        }
+      }
+    }
+    return null;
   }
 
   private truncateForDisplay(value: string, maxLength: number = 800): string {

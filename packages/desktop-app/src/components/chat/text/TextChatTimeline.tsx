@@ -323,8 +323,9 @@ export function buildTimelineItems(
     const sortedTools = [...tools].sort(
       (a, b) => resolveToolTimestamp(b) - resolveToolTimestamp(a)
     );
-    for (const tool of sortedTools) {
-      const speakText = resolveSpeakText(tool);
+    const latestTool = sortedTools[0];
+    if (latestTool) {
+      const speakText = resolveSpeakText(latestTool);
       if (speakText) {
         return { text: speakText, isReasoning: false };
       }
@@ -343,10 +344,9 @@ export function buildTimelineItems(
       }
     }
     // Last resort: use tool display name as fallback
-    const lastTool = sortedTools[sortedTools.length - 1];
-    if (lastTool) {
-      const displayName = resolveToolDisplayName(lastTool) ?? lastTool.displayName ?? null;
-      const operation = resolveToolOperationLabel(lastTool);
+    if (latestTool) {
+      const displayName = resolveToolDisplayName(latestTool) ?? latestTool.displayName ?? null;
+      const operation = resolveToolOperationLabel(latestTool);
       if (displayName) {
         const label = operation ? `${displayName}: ${operation}` : displayName;
         return { text: formatToolReasonText(label) ?? label, isReasoning: true };
@@ -373,7 +373,7 @@ export function buildTimelineItems(
       return fallback;
     }
     const sortedTools = [...toolExecutions].sort(
-      (a, b) => resolveToolTimestamp(a) - resolveToolTimestamp(b)
+      (a, b) => resolveToolTimestamp(b) - resolveToolTimestamp(a)
     );
     const primaryTool = sortedTools[0];
     if (!primaryTool) {
@@ -658,14 +658,17 @@ export function buildTimelineItems(
       const ms = item.timestamp.getTime();
       return latest === null || ms > latest ? ms : latest;
     }, null) ?? null;
-  const lastAssistantTimestamp =
-    items.reduce<number | null>((latest, item) => {
+  const lastAssistantEntry =
+    items.reduce<TextChatTimelineItem | null>((latest, item) => {
       if (item.type !== 'message' || item.data?.role !== 'assistant') {
         return latest;
       }
-      const ms = item.timestamp.getTime();
-      return latest === null || ms > latest ? ms : latest;
+      if (!latest || item.timestamp.getTime() > latest.timestamp.getTime()) {
+        return item;
+      }
+      return latest;
     }, null) ?? null;
+  const lastAssistantTimestamp = lastAssistantEntry?.timestamp.getTime() ?? null;
   const pendingTools = filteredTools.filter(tool => {
     const status = tool.toolExecutionContext?.status;
     return status === 'pending' || status === 'executing' || tool.approvalStatus === 'pending';
@@ -674,10 +677,26 @@ export function buildTimelineItems(
     lastAssistantTimestamp !== null
       ? pendingTools.filter(tool => resolveToolTimestamp(tool) > lastAssistantTimestamp)
       : pendingTools;
+  const toolsAfterLastAssistant =
+    lastAssistantTimestamp !== null
+      ? filteredTools.filter(tool => resolveToolTimestamp(tool) > lastAssistantTimestamp)
+      : filteredTools;
   const toolsAfterLastUser =
     lastUserTimestamp !== null
       ? filteredTools.filter(tool => resolveToolTimestamp(tool) > lastUserTimestamp)
       : filteredTools;
+  const lastAssistantMessage = lastAssistantEntry?.data as
+    | SessionConversation['messages'][number]
+    | undefined;
+  const lastAssistantMetadata =
+    lastAssistantMessage && typeof lastAssistantMessage === 'object'
+      ? (lastAssistantMessage.metadata as Record<string, unknown> | undefined)
+      : undefined;
+  const lastAssistantIsFinal =
+    lastAssistantMessage?.messageType === 'message' ||
+    lastAssistantMetadata?.fromRespondToUserTool === true;
+  const shouldAppendToolReasonAfterAssistant =
+    toolsAfterLastAssistant.length > 0 && !lastAssistantIsFinal;
   const shouldShowPendingToolThought =
     pendingToolsAfterLastAssistant.length > 0 && !hidePrewarmAssistant;
   const needsFollowUpAssistant =
@@ -689,13 +708,16 @@ export function buildTimelineItems(
   if (
     needsFollowUpAssistant ||
     shouldShowPendingToolThought ||
+    shouldAppendToolReasonAfterAssistant ||
     (!hasAssistantMessage && filteredTools.length > 0)
   ) {
     const fallbackTools = shouldShowPendingToolThought
       ? pendingToolsAfterLastAssistant
-      : needsFollowUpAssistant
-        ? toolsAfterLastUser
-        : filteredTools;
+      : shouldAppendToolReasonAfterAssistant
+        ? toolsAfterLastAssistant
+        : needsFollowUpAssistant
+          ? toolsAfterLastUser
+          : filteredTools;
     const fallbackThought = resolveFallbackToolThought(fallbackTools);
     if (fallbackThought) {
       const maxToolTimestamp = fallbackTools.reduce((latest, tool) => {

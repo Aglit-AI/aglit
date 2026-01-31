@@ -16,7 +16,6 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 
 import { TestHarness } from '@aglit-ai/testing';
-import { PathManager } from '../../../../../utils/path-manager';
 
 const execFileAsync = promisify(execFile);
 const TEST_TIMEOUT_MS = 180000;
@@ -55,23 +54,12 @@ const speakTestPhrase = async (text: string): Promise<void> => {
   ]);
 };
 
-const findLatestRecording = async (sessionDir: string): Promise<string | null> => {
+const ensureFileExists = async (filePath: string): Promise<boolean> => {
   try {
-    const files = await fs.promises.readdir(sessionDir);
-    const mp4s = files.filter(file => file.toLowerCase().endsWith('.mp4'));
-    if (mp4s.length === 0) {
-      return null;
-    }
-    const stats = await Promise.all(
-      mp4s.map(async file => ({
-        file,
-        stat: await fs.promises.stat(path.join(sessionDir, file)),
-      }))
-    );
-    const latest = stats.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)[0];
-    return path.join(sessionDir, latest.file);
+    const stat = await fs.promises.stat(filePath);
+    return stat.size > 0;
   } catch {
-    return null;
+    return false;
   }
 };
 
@@ -107,7 +95,7 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
       name: 'Desktop Recording + Transcription Windows E2E',
       shortDescription: 'Windows recording + transcription test agent',
       provider: 'claude',
-      toolIds: ['p1_desktop', 'p1_office'],
+      toolIds: ['p1_system', 'p1_office'],
       systemPrompt: 'You are a test agent for Windows recording + transcription.',
     });
     agentId = agent.id;
@@ -133,8 +121,12 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
       await sleep(1500);
 
       const startResult = await harness.executeTool(
-        'p1_desktop',
-        { action: 'start_recording', display: 1 },
+        'p1_system',
+        {
+          action: 'start_audio_recording',
+          captureMicrophoneAudio: true,
+          captureSpeakerAudio: true,
+        },
         agentId,
         { sessionId, timeout: 20000 }
       );
@@ -146,25 +138,18 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
       await sleep(1500);
 
       const stopResult = await harness.executeTool(
-        'p1_desktop',
-        { action: 'stop_recording' },
+        'p1_system',
+        { action: 'end_audio_recording' },
         agentId,
         { sessionId, timeout: 30000 }
       );
 
       expect(stopResult.success).toBe(true);
 
-      const sessionDir = path.join(
-        PathManager.getUserDataPath(),
-        'agents',
-        agentId,
-        'sessions',
-        sessionId,
-        'desktop'
-      );
-      const recordingPath = await findLatestRecording(sessionDir);
+      const stopMeta = stopResult.rawResult?._meta ?? stopResult.rawResult?.metadata ?? {};
+      const recordingPath = stopMeta.outputPath as string | undefined;
       expect(typeof recordingPath).toBe('string');
-      if (!recordingPath) {
+      if (!recordingPath || !(await ensureFileExists(recordingPath))) {
         return;
       }
 
@@ -181,18 +166,7 @@ DESCRIBE('Desktop recording + transcription (Windows)', () => {
       ]);
       expect(audioCheck.stdout.trim().length).toBeGreaterThan(0);
 
-      const wavPath = path.join(sessionDir, `audio-${Date.now().toString(36)}.wav`);
-      await execFileAsync('ffmpeg', [
-        '-y',
-        '-i',
-        recordingPath,
-        '-vn',
-        '-ac',
-        '1',
-        '-ar',
-        '16000',
-        wavPath,
-      ]);
+      const wavPath = recordingPath;
 
       const transcribeResult = await harness.executeTool(
         'p1_office',

@@ -92,7 +92,7 @@ function isWhisperAvailable(): boolean {
 async function transcribeAudio(harness: TestHarness, audioPath: string): Promise<string> {
   const result = await harness.executeTool(
     'p1_office',
-    { tool: 'transcribe', action: 'file', audio_path: audioPath, model: 'small' },
+    { tool: 'transcribe', action: 'file', audio_path: audioPath, model: 'small', diarize: false },
     ROOT_AGENT_ID,
     { timeout: 180000 }
   );

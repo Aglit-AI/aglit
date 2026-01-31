@@ -5,7 +5,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { PlotTool } from './plot-tool';
 import { SlidesTool } from './slides-tool';
 import { SpreadsheetsTool } from './spreadsheets-tool';
-import { TranscribeSpeechTool } from './transcribe-speech-tool';
+import { TranscribeAudioTool } from './transcribe-audio-tool';
 import { ACTION_OS_EXTENSION } from '../../../../../utils/tool-schema-os-filter';
 
 type OfficeTarget = 'slides' | 'spreadsheets' | 'plot' | 'app' | 'transcribe';
@@ -62,7 +62,7 @@ export class OfficeTool extends BaseTool {
       ['slides', new SlidesTool()],
       ['spreadsheets', new SpreadsheetsTool()],
       ['plot', new PlotTool()],
-      ['transcribe', new TranscribeSpeechTool()],
+      ['transcribe', new TranscribeAudioTool()],
     ]);
   }
 

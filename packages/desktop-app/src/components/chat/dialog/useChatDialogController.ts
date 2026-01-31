@@ -6137,8 +6137,8 @@ export function useChatDialogController({
 
       let existingSessionId = sessionId || currentSession?.id || null;
 
-      // Don't reuse ended sessions - force creation of a new one
-      if (existingSessionId && endedSessionsMap[existingSessionId]) {
+      // Don't reuse ended/stopped sessions - force creation of a new one
+      if (existingSessionId && (endedSessionsMap[existingSessionId] || isStoppedSession)) {
         existingSessionId = null;
       }
 
@@ -6387,6 +6387,8 @@ export function useChatDialogController({
       }
       updateStreamingOutput(() => '');
 
+      let receivedStreamEvent = false;
+
       const handleError = (error: unknown) => {
         const domExceptionCtor: typeof DOMException | undefined =
           typeof DOMException !== 'undefined' ? DOMException : undefined;
@@ -6417,6 +6419,7 @@ export function useChatDialogController({
         }
 
         try {
+          receivedStreamEvent = true;
           const signature = serializeEvent(event);
           if (signature) {
             const buffer =
@@ -6442,10 +6445,24 @@ export function useChatDialogController({
       const invokeProvider = async () => {
         const shouldEnableDesktopStream = streamPreferences.app || streamPreferences.desktop;
         let firstEventReceived = false;
+        let firstEventTimeoutId: number | null = null;
         const streamStartTime = performance.now();
         console.log(
           `⏱️ [FE:TIMING] Pre-stream setup: ${(streamStartTime - feTimingStart).toFixed(0)}ms`
         );
+
+        firstEventTimeoutId = window.setTimeout(() => {
+          if (firstEventReceived || controller.signal.aborted) {
+            return;
+          }
+          console.warn('⚠️ [ChatDialogController] No SSE events received (timeout).');
+          try {
+            controller.abort();
+          } catch {
+            /* ignore */
+          }
+          setLoading(false);
+        }, 15000);
 
         await streamProviderInvocation({
           agentId,
@@ -6487,6 +6504,10 @@ export function useChatDialogController({
           onEvent: event => {
             if (!firstEventReceived) {
               firstEventReceived = true;
+              if (firstEventTimeoutId !== null) {
+                clearTimeout(firstEventTimeoutId);
+                firstEventTimeoutId = null;
+              }
               const now = performance.now();
               console.log(
                 `⏱️ [FE:TIMING] First SSE event (${event?.type}): ${(now - streamStartTime).toFixed(0)}ms`
@@ -6536,6 +6557,9 @@ export function useChatDialogController({
         console.log(
           `⏱️ [FE:TIMING] Stream complete: ${(performance.now() - streamStartTime).toFixed(0)}ms`
         );
+        if (firstEventTimeoutId !== null) {
+          clearTimeout(firstEventTimeoutId);
+        }
       };
 
       try {
@@ -6580,6 +6604,7 @@ export function useChatDialogController({
         }
         // Reset the send guard so user can send again
         isSendingRef.current = false;
+        const didReceiveEvents = receivedStreamEvent;
         // Session state is managed by SSE stream - isChatActive derives from that.
         // Fallback: if session_stop wasn't received via SSE within 2 seconds of
         // the HTTP response completing, reset loading to prevent stuck UI.
@@ -6590,7 +6615,7 @@ export function useChatDialogController({
           const activeEntry = capturedSessionId
             ? currentStoreState.activeSessions[capturedSessionId]
             : undefined;
-          const isStillActive = Boolean(activeEntry && activeEntry.isStreaming);
+          const isStillActive = Boolean(activeEntry && activeEntry.isStreaming && didReceiveEvents);
           // Reset loading if session ended or is no longer active
           if (sessionEndedRef.current || !isStillActive) {
             setLoading(false);
@@ -6623,6 +6648,7 @@ export function useChatDialogController({
       markSessionActive,
       handleRejectTool,
       endedSessionsMap,
+      isStoppedSession,
       updateAwaitingUserMessageState,
     ]
   );
