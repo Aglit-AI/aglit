@@ -399,6 +399,13 @@ function signBinariesInVenv(venvPath) {
   // Always use the full Developer ID Application identity for notarization
   // CSC_NAME may be the short form which is ambiguous with Apple Distribution cert
   let identity = process.env.CSC_NAME || 'Aglit AI, Inc. (8DVJD3J343)';
+  identity = identity.trim();
+  if (
+    (identity.startsWith('"') && identity.endsWith('"')) ||
+    (identity.startsWith("'") && identity.endsWith("'"))
+  ) {
+    identity = identity.slice(1, -1).trim();
+  }
   if (!identity.startsWith('Developer ID Application:')) {
     identity = `Developer ID Application: ${identity}`;
   }

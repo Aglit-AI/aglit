@@ -17,7 +17,13 @@ function parseEnvFile(filePath) {
       const match = line.match(/^([^=:#]+)=(.*)$/);
       if (match) {
         const key = match[1].trim();
-        const value = match[2].trim();
+        let value = match[2].trim();
+        if (
+          (value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'"))
+        ) {
+          value = value.slice(1, -1);
+        }
         vars[key] = value;
       }
     });

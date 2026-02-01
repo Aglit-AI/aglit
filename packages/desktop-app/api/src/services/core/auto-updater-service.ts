@@ -451,11 +451,8 @@ export class AutoUpdaterService extends EventEmitter {
       candidates.push(...legacyRepos);
     }
 
-    if (candidates.length === 0) {
-      return [];
-    }
-
     candidates.push(this.resolveDefaultRepoSlug());
+    candidates.push(this.resolveLegacyDefaultRepoSlug());
     return this.dedupeRepoSlugs(candidates);
   }
 
@@ -486,6 +483,10 @@ export class AutoUpdaterService extends EventEmitter {
     if (process.platform === 'linux') {
       return 'Aglit-AI/desktop-app-release-linux';
     }
+    return 'Aglit-AI/desktop-app-release';
+  }
+
+  private resolveLegacyDefaultRepoSlug(): string {
     return 'Aglit-AI/desktop-app-release';
   }
 
