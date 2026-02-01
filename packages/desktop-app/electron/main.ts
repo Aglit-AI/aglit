@@ -241,6 +241,70 @@ const cleanupArchivedLogs = (
   }
 };
 
+/**
+ * Kill orphan child processes that may have been left behind.
+ * This includes mcp-stdio-server, gemini, codex, and screen-capture-helper processes.
+ */
+const killOrphanChildProcesses = async (): Promise<void> => {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') {
+    // Skip on Windows for now - different process management
+    return;
+  }
+
+  try {
+    const { stdout } = await execAsync('/bin/ps -ax -o pid=,stat=,command=');
+    const lines = (stdout || '')
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+
+    const orphanPatterns = [
+      'mcp-stdio-server',
+      'node_modules/.bin/gemini',
+      'node_modules/.bin/codex',
+      'screen-capture-helper',
+    ];
+
+    let killedCount = 0;
+    for (const line of lines) {
+      // Parse: PID STAT COMMAND
+      const match = line.match(/^(\d+)\s+(\S+)\s+(.*)$/);
+      if (!match) continue;
+
+      const [, pidStr, stat, command] = match;
+      const pid = parseInt(pidStr, 10);
+      if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) continue;
+
+      // Only kill stopped/suspended processes (T state) or processes matching our patterns
+      const isStopped = stat.includes('T');
+      const isOrphan = orphanPatterns.some(pattern => command.includes(pattern));
+
+      if (isOrphan && (isStopped || command.includes('aglit-ai'))) {
+        try {
+          process.kill(pid, 'SIGTERM');
+          killedCount++;
+          // Give SIGTERM a moment, then SIGKILL
+          setTimeout(() => {
+            try {
+              process.kill(pid, 'SIGKILL');
+            } catch {
+              // Process may have already exited
+            }
+          }, 500);
+        } catch {
+          // Process may have already exited
+        }
+      }
+    }
+
+    if (killedCount > 0) {
+      console.log(`🧹 [DesktopApp] Killed ${killedCount} orphan child processes on shutdown`);
+    }
+  } catch (error) {
+    console.warn('⚠️ [DesktopApp] Failed to enumerate orphan processes:', error);
+  }
+};
+
 const rotateLogWithRetention = (
   file: any,
   options: { retentionWindowMs: number; maxSizeBytes: number }
@@ -1028,6 +1092,7 @@ import type { ActiveSessionSnapshot, LiveStream } from '@aglit-ai/types';
 import {
   emitEventToSession,
   getActiveProviderInvocations,
+  killAllProviderInvocations,
   killProcessBySessionId,
   removePersistedInvocationsForSession,
   waitForSessionCompletion,
@@ -5687,6 +5752,21 @@ if (isElectronContext) {
       if (expressApp) {
         expressApp = null;
       }
+
+      // Kill all active provider invocations (gemini, codex, claude, etc.)
+      try {
+        killAllProviderInvocations('SIGTERM');
+      } catch (error) {
+        console.warn('⚠️ [DesktopApp] Failed to kill provider invocations:', error);
+      }
+
+      // Kill orphan child processes that may have been left behind
+      try {
+        await killOrphanChildProcesses();
+      } catch (error) {
+        console.warn('⚠️ [DesktopApp] Failed to kill orphan child processes:', error);
+      }
+
       const hasWindowRecordingService =
         container.isRegistered('WindowRecordingService') ||
         container.isRegistered(WindowRecordingService);

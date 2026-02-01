@@ -1069,6 +1069,66 @@ export function killProviderInvocation(
 }
 
 /**
+ * Kill all active provider invocations.
+ * Used during app shutdown to ensure no orphan processes remain.
+ */
+export function killAllProviderInvocations(signal: NodeJS.Signals = 'SIGTERM'): number {
+  const streamIds = Array.from(activeProviderInvocations.keys());
+  let killedCount = 0;
+
+  console.log(
+    `🛑 [ProviderInvocationRegistry] Killing all ${streamIds.length} active invocations on shutdown`
+  );
+
+  for (const streamId of streamIds) {
+    const entry = activeProviderInvocations.get(streamId);
+    if (!entry) continue;
+
+    try {
+      // Mark as stopped
+      entry.status = 'stopped';
+
+      // Kill the process directly without notifications (shutdown context)
+      const pid = entry.pid;
+      if (pid && pid > 0) {
+        const target = process.platform !== 'win32' ? -pid : pid;
+        try {
+          process.kill(target, signal);
+          killedCount++;
+        } catch {
+          // Process may have already exited
+        }
+      }
+
+      if (entry.process && typeof entry.process.kill === 'function') {
+        try {
+          entry.process.kill(signal);
+          killedCount++;
+        } catch {
+          // Process may have already exited
+        }
+      }
+
+      if (typeof entry.terminate === 'function') {
+        try {
+          entry.terminate(signal);
+        } catch {
+          // Ignore termination errors during shutdown
+        }
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [ProviderInvocationRegistry] Failed to kill invocation ${streamId} during shutdown:`,
+        error
+      );
+    }
+  }
+
+  console.log(`✅ [ProviderInvocationRegistry] Killed ${killedCount} processes during shutdown`);
+  return killedCount;
+}
+
+/**
  * Stop all live streams (desktop, browser, terminal) for a session.
  * This is called when a session is terminated to prevent resource leaks.
  */

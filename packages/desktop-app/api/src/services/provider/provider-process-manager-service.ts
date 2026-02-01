@@ -431,6 +431,7 @@ export {
   getActiveProviderInvocations,
   emitEventToSession, // Fixed: was emitEventToProcess, now using correct function
   killProcessBySessionId,
+  killAllProviderInvocations,
 } from '../chat/chat-orchestrator-service';
 
 export type {
