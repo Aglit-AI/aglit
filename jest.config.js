@@ -7,6 +7,7 @@ module.exports = {
     '<rootDir>/packages/desktop-app/src/**/*.unit.test.ts',
     '<rootDir>/packages/desktop-app/electron/**/*.unit.test.ts',
     '<rootDir>/packages/published-agents/src/**/*.unit.test.ts',
+    '<rootDir>/packages/chrome-extension/**/*.test.js',
   ],
   transform: {
     '^.+\\.(ts|tsx)$': 'ts-jest',
