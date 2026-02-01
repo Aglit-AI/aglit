@@ -37,7 +37,7 @@ sync_secrets_to_gcp() {
   # Upload dev secrets if available
   if [ -f "$repo_root/.env.development" ]; then
     echo "   Uploading development secrets..."
-    if node "$repo_root/scripts/env-manager.js" upload dev 2>/dev/null; then
+    if node "$repo_root/scripts/dev/env-manager.js" upload dev 2>/dev/null; then
       echo "   ✅ Development secrets uploaded"
     else
       echo "   ⚠️  Failed to upload development secrets (non-blocking)"
@@ -47,7 +47,7 @@ sync_secrets_to_gcp() {
   # Upload prod secrets if available
   if [ -f "$repo_root/.env.production" ]; then
     echo "   Uploading production secrets..."
-    if node "$repo_root/scripts/env-manager.js" upload prod 2>/dev/null; then
+    if node "$repo_root/scripts/dev/env-manager.js" upload prod 2>/dev/null; then
       echo "   ✅ Production secrets uploaded"
     else
       echo "   ⚠️  Failed to upload production secrets (non-blocking)"
