@@ -54,20 +54,6 @@ p1_system_desktop_session:
             description: "Optional app bundle ID to filter windows."
       - type: object
         additionalProperties: false
-        required: [action]
-        properties:
-          action:
-            type: string
-            const: windows_sck
-            description: "List windows via ScreenCaptureKit."
-          includeOffScreen:
-            type: boolean
-            description: "Include off-screen/minimized windows."
-          fresh:
-            type: boolean
-            description: "Force a fresh ScreenCaptureKit listing (bypass cache)."
-      - type: object
-        additionalProperties: false
         required: [action, windowId]
         properties:
           action:
