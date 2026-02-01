@@ -4,6 +4,13 @@ import * as os from 'os';
 import * as path from 'path';
 import { DesktopService } from '../services/core/desktop-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
+import {
+  enumerateWindows,
+  getAppIconBase64,
+  getWindowById,
+  getWindowIdentity,
+  listRunningApplications,
+} from '../services/core/window';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 
 export interface DesktopSessionRouterDependencies {
@@ -62,70 +69,10 @@ export function createDesktopSessionRouter(
     }
   };
 
-  // List running applications with their windows (via Swift ScreenCaptureKit helper)
+  // List running applications with their windows (via JXA/CGWindowList on macOS)
   const listRunningAppsHandler = async (_req: Request, res: Response) => {
     try {
-      const capturerService = deps.desktopCapturerService;
-      if (!capturerService) {
-        return res.status(501).json({ error: 'Window enumeration service not available' });
-      }
-
-      const sckStart = Date.now();
-      const sckResult = await capturerService.listWindowsViaScreenCaptureKit({
-        includeOffScreen: false,
-      });
-      console.log(
-        `⏱️ [ListRunningApps] SCK listWindows took ${Date.now() - sckStart}ms, found ${sckResult?.windows?.length ?? 0} windows`
-      );
-
-      if (!sckResult) {
-        return res.status(503).json({ error: 'Failed to enumerate windows' });
-      }
-
-      // Group windows by appBundleId to create application list
-      const appMap = new Map<
-        string,
-        {
-          name: string;
-          appId: string;
-          frontmost: boolean;
-          icon?: string | null;
-          windows: Array<{
-            id: string;
-            title: string;
-            bounds?: { x: number; y: number; width: number; height: number };
-            isFrontmost: boolean;
-            windowNumber?: number;
-          }>;
-        }
-      >();
-
-      for (const w of sckResult.windows) {
-        const bundleId = w.appBundleId ?? '';
-        if (!bundleId) continue; // Skip windows without bundle ID
-
-        let app = appMap.get(bundleId);
-        if (!app) {
-          app = {
-            name: w.appName ?? '',
-            appId: bundleId,
-            frontmost: false,
-            icon: sckResult.appIcons?.[bundleId] ?? null,
-            windows: [],
-          };
-          appMap.set(bundleId, app);
-        }
-
-        app.windows.push({
-          id: String(w.windowNumber),
-          title: w.title ?? '',
-          bounds: w.bounds ?? undefined,
-          isFrontmost: false,
-          windowNumber: w.windowNumber,
-        });
-      }
-
-      const applications = Array.from(appMap.values());
+      const applications = await listRunningApplications();
       res.json({ applications });
     } catch (error) {
       console.error('List running applications error:', error);
@@ -133,45 +80,27 @@ export function createDesktopSessionRouter(
     }
   };
 
-  // Get windows for a specific application (via Swift ScreenCaptureKit helper)
+  // Get windows for a specific application (via JXA/CGWindowList on macOS)
   const getWindowsHandler = async (req: Request, res: Response) => {
     try {
       const { appId } = req.query;
       const filterAppId = typeof appId === 'string' ? appId : undefined;
 
-      const capturerService = deps.desktopCapturerService;
-      if (!capturerService) {
-        return res.status(501).json({ error: 'Window enumeration service not available' });
-      }
-
-      const sckStart = Date.now();
-      const sckResult = await capturerService.listWindowsViaScreenCaptureKit({
-        includeOffScreen: false,
-      });
-      console.log(
-        `⏱️ [GetWindows] SCK listWindows took ${Date.now() - sckStart}ms, found ${sckResult?.windows?.length ?? 0} windows`
+      const windows = await enumerateWindows(filterAppId ? { appId: filterAppId } : {});
+      const appIds = Array.from(
+        new Set(windows.map(window => window.appId).filter((id): id is string => Boolean(id)))
       );
+      const appIconsEntries = await Promise.all(
+        appIds.map(async appId => [appId, await getAppIconBase64(appId).catch(() => null)] as const)
+      );
+      const appIcons = Object.fromEntries(appIconsEntries);
 
-      if (!sckResult) {
-        return res.status(503).json({ error: 'Failed to enumerate windows' });
-      }
+      const decorated = windows.map(window => ({
+        ...window,
+        appIcon: window.appId ? (appIcons[window.appId] ?? null) : null,
+      }));
 
-      // Convert SCK window info to EnumeratedWindow format and filter by appId if provided
-      const windows = sckResult.windows
-        .filter(w => !filterAppId || w.appBundleId === filterAppId)
-        .map(w => ({
-          id: String(w.windowNumber),
-          windowNumber: w.windowNumber,
-          title: w.title ?? '',
-          appName: w.appName ?? '',
-          appId: w.appBundleId ?? '',
-          ownerName: w.appName ?? '',
-          isOnScreen: w.isOnScreen,
-          bounds: w.bounds ?? undefined,
-          appIcon: w.appBundleId ? (sckResult.appIcons?.[w.appBundleId] ?? null) : null,
-        }));
-
-      res.json({ windows, appIcons: sckResult.appIcons ?? {} });
+      res.json({ windows: decorated, appIcons });
     } catch (error) {
       console.error('Get windows error:', error);
       res.status(500).json({ error: 'Failed to get windows' });
@@ -200,37 +129,18 @@ export function createDesktopSessionRouter(
         return res.status(501).json({ error: 'Screenshot service not available' });
       }
 
-      // Use Swift ScreenCaptureKit helper for window lookup
-      const numericWindowId = parseInt(normalizedWindowId, 10);
-      const sckStart = Date.now();
-      const sckResult = await capturerService.listWindowsViaScreenCaptureKit({
-        includeOffScreen: true,
-      });
-      console.log(
-        `⏱️ [CaptureWindow] SCK listWindows took ${Date.now() - sckStart}ms, found ${sckResult?.windows?.length ?? 0} windows`
-      );
-
-      if (!sckResult) {
-        return res.status(503).json({ error: 'Failed to enumerate windows' });
-      }
-
-      const sckWindow = sckResult.windows.find(
-        w =>
-          w.windowNumber === numericWindowId ||
-          (canonicalBundleId &&
-            w.appBundleId === canonicalBundleId &&
-            w.windowNumber === numericWindowId)
-      );
-
-      if (!sckWindow) {
+      const windowInfo = await getWindowById(normalizedWindowId, { includeOffScreen: true });
+      if (!windowInfo) {
         return res.status(404).json({ error: 'Window not found' });
       }
 
-      const resolvedAppId = sckWindow.appBundleId ?? '';
-      const resolvedAppName = sckWindow.appName ?? 'Application';
-      const resolvedWindowId = String(sckWindow.windowNumber);
-      const resolvedWindowName = sckWindow.title ?? resolvedAppName;
-      const resolvedAppIcon = resolvedAppId ? (sckResult.appIcons?.[resolvedAppId] ?? null) : null;
+      const identity = await getWindowIdentity(normalizedWindowId, { includeOffScreen: true });
+      const resolvedAppId = identity?.appId ?? windowInfo.appId ?? canonicalBundleId ?? '';
+      const resolvedAppName =
+        identity?.appName ?? windowInfo.appName ?? windowInfo.ownerName ?? 'Application';
+      const resolvedWindowId = identity?.windowId ?? String(windowInfo.id);
+      const resolvedWindowName = identity?.windowName ?? windowInfo.title ?? resolvedAppName;
+      const resolvedAppIcon = identity?.appIcon ?? null;
 
       // Create a temporary file for the screenshot
       const tmpDir = path.join(os.tmpdir(), 'aglit-window-captures');
@@ -243,17 +153,24 @@ export function createDesktopSessionRouter(
       const outputPath = path.join(tmpDir, filename);
 
       const bounds = {
-        x: sckWindow.bounds?.x ?? 0,
-        y: sckWindow.bounds?.y ?? 0,
-        width: sckWindow.bounds?.width ?? 0,
-        height: sckWindow.bounds?.height ?? 0,
+        x: windowInfo.bounds?.x ?? 0,
+        y: windowInfo.bounds?.y ?? 0,
+        width: windowInfo.bounds?.width ?? 0,
+        height: windowInfo.bounds?.height ?? 0,
       };
+      const numericId =
+        typeof windowInfo.windowNumber === 'number'
+          ? windowInfo.windowNumber
+          : Number.parseInt(String(windowInfo.id), 10);
+      if (!Number.isFinite(numericId)) {
+        return res.status(500).json({ error: 'Failed to resolve window identifier' });
+      }
 
       // Capture the window screenshot
       await capturerService.captureWindowScreenshot(
         {
           id: resolvedWindowId,
-          numericId: sckWindow.windowNumber,
+          numericId,
           appId: resolvedAppId,
           appName: resolvedAppName,
           bounds,
