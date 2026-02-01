@@ -290,7 +290,7 @@
         "to": "python-venvs",
         "filter": [
           "**/*.tar.gz",
-          "manifest.json"
+          "**/manifest.json"
         ]
       },
       {

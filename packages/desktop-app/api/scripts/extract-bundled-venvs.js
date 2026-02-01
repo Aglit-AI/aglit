@@ -253,17 +253,18 @@ async function extractVenvAsync(archivePath, destDir, venvName) {
 
 async function main() {
   const appPath = getAppInstallationPath();
-  // In production, venvs are at Resources/python-venvs/ (electron-builder copies resources/ contents up)
-  // In dev, venvs are at desktop-app/resources/python-venvs/
+  // In production, venvs are at Resources/python-venvs/<platform>/ (electron-builder copies resources/ contents up)
+  // In dev, venvs are at desktop-app/resources/python-venvs/<platform>/
   const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
-  const bundlePath = isPackaged
+  const bundleBasePath = isPackaged
     ? path.join(appPath, 'python-venvs')
     : path.join(appPath, 'resources', 'python-venvs');
+  const bundlePath = path.join(bundleBasePath, process.platform);
   const manifestPath = path.join(bundlePath, 'manifest.json');
 
   // Check if bundles exist
   if (!fs.existsSync(manifestPath)) {
-    log('No bundled venvs found (manifest.json missing)');
+    log(`No bundled venvs found (manifest.json missing for ${process.platform})`);
     return { extracted: 0, skipped: 0, failed: 0 };
   }
 

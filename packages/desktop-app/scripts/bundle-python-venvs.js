@@ -6,7 +6,7 @@
  * 1. Downloads standalone Python (python-build-standalone) if not present
  * 2. Fixes venv symlinks to use bundled Python instead of system Python
  * 3. Compresses specified venvs into tar.gz archives
- * 4. Places them in resources/python-venvs/ for Electron to bundle
+ * 4. Places them in resources/python-venvs/<platform>/ for Electron to bundle
  * 5. Skips platform-specific venvs (e.g., kokoro-tts only on Windows)
  * 6. Expects source venvs under python-venvs/<platform>/
  *
@@ -26,7 +26,7 @@ const { path7za } = require('7zip-bin');
 
 const ROOT = path.resolve(__dirname, '..');
 const VENV_BASE = path.join(ROOT, 'python-venvs');
-const BUNDLE_DEST = path.join(ROOT, 'resources', 'python-venvs');
+const BUNDLE_ROOT = path.join(ROOT, 'resources', 'python-venvs');
 const CACHE_VERSION = '4'; // Bump this to invalidate all caches (v4: fix BSD find -perm syntax)
 const MIN_ARCHIVE_BYTES = 1024 * 1024; // Ignore obviously broken bundles (<1MB)
 
@@ -105,8 +105,13 @@ function recordVenvLayoutError(venvName, reason) {
   log(`❌ ${venvName}: ${reason}`);
 }
 
+function getBundleDest(platform) {
+  return path.join(BUNDLE_ROOT, platform);
+}
+
 function ensureBundleDestForPlatform(platform) {
-  const manifestPath = path.join(BUNDLE_DEST, 'manifest.json');
+  const bundleDest = getBundleDest(platform);
+  const manifestPath = path.join(bundleDest, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {
     return;
   }
@@ -117,11 +122,11 @@ function ensureBundleDestForPlatform(platform) {
       log(
         `🧹 Clearing stale venv bundles (manifest platform=${manifest.platform}, current=${platform})`
       );
-      fs.rmSync(BUNDLE_DEST, { recursive: true, force: true });
+      fs.rmSync(bundleDest, { recursive: true, force: true });
     }
   } catch (error) {
     log(`🧹 Clearing stale venv bundles (invalid manifest: ${error.message})`);
-    fs.rmSync(BUNDLE_DEST, { recursive: true, force: true });
+    fs.rmSync(bundleDest, { recursive: true, force: true });
   }
 }
 
@@ -322,7 +327,7 @@ async function compressArchive(tempDir, venvName, archivePath) {
  *
  * The bundled app structure will be:
  * - Resources/python-standalone/python/bin/python3.11
- * - Resources/python-venvs/whisper/bin/python3 -> ../../python-standalone/python/bin/python3.11
+ * - Resources/python-venvs/<platform>/whisper/bin/python3 -> ../../python-standalone/python/bin/python3.11
  *
  * This function rewrites the symlinks to use relative paths to the bundled Python.
  */
@@ -335,7 +340,7 @@ function fixVenvPythonSymlinks(venvPath, platform) {
   }
 
   // Relative path from venv/bin to python-standalone/python/bin
-  // From: Resources/python-venvs/whisper/bin/
+  // From: Resources/python-venvs/<platform>/whisper/bin/
   // To:   Resources/python-standalone/python/bin/python3.11
   // Need: ../../../python-standalone/python/bin/python3.11
   // (3 levels up: bin -> whisper -> python-venvs -> Resources)
@@ -535,6 +540,7 @@ function shouldBundleVenv(venvName, platform) {
 }
 
 async function compressVenvAsync(venvName, platform) {
+  const bundleDest = getBundleDest(platform);
   const venvPath = path.join(getVenvSource(platform), venvName);
   if (!fs.existsSync(venvPath)) {
     log(`⚠️  Skipping ${venvName} - not found at ${venvPath}`);
@@ -547,7 +553,7 @@ async function compressVenvAsync(venvName, platform) {
   }
 
   const archiveName = `${venvName}.tar.gz`;
-  const archivePath = path.join(BUNDLE_DEST, archiveName);
+  const archivePath = path.join(bundleDest, archiveName);
 
   const requiresSigning =
     process.platform === 'darwin' &&
@@ -570,7 +576,7 @@ async function compressVenvAsync(venvName, platform) {
 
   // Create a temporary copy of the venv to avoid modifying the source
   // (source venvs use system Python for dev mode)
-  const tempDir = path.join(BUNDLE_DEST, '.temp');
+  const tempDir = path.join(bundleDest, '.temp');
   const tempVenvPath = path.join(tempDir, venvName);
   fs.mkdirSync(tempDir, { recursive: true });
 
@@ -643,7 +649,7 @@ function createManifest(bundles, platform) {
     })),
   };
 
-  const manifestPath = path.join(BUNDLE_DEST, 'manifest.json');
+  const manifestPath = path.join(getBundleDest(platform), 'manifest.json');
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
   log(`📋 Created manifest: ${manifestPath}`);
   return manifest;
@@ -651,13 +657,14 @@ function createManifest(bundles, platform) {
 
 async function main() {
   const platform = getPlatform();
+  const bundleDest = getBundleDest(platform);
   log(`🎯 Bundling venvs for platform: ${platform}`);
   const venvSource = getVenvSource(platform);
   log(`📂 Venv source: ${venvSource}`);
 
   // Ensure destination directory exists
   ensureBundleDestForPlatform(platform);
-  fs.mkdirSync(BUNDLE_DEST, { recursive: true });
+  fs.mkdirSync(bundleDest, { recursive: true });
 
   // Bundle standalone Python first
   log(`🐍 Ensuring standalone Python is bundled...`);
