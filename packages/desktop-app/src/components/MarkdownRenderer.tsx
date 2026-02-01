@@ -2,8 +2,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
 
 import 'highlight.js/styles/github-dark.css';
-import 'katex/dist/katex.min.css';
 import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import mermaid from 'mermaid';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeSlug from 'rehype-slug';
@@ -12,10 +12,7 @@ import remarkEmoji from 'remark-emoji';
 import remarkFootnotes from 'remark-footnotes';
 import remarkGfm from 'remark-gfm';
 
-import {
-  isAnySessionAssetUri,
-  stripAnySessionAssetScheme,
-} from '../utils/sessionAssetUtils';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../utils/sessionAssetUtils';
 import { Dialog } from './Dialog';
 import { cn } from './layouts/typography';
 import { SecureImage } from './shared/SecureMedia';
@@ -423,16 +420,9 @@ const baseComponents: Components = {
           displayMode: true,
           throwOnError: false,
         });
-        return (
-          <div
-            className="my-4 overflow-x-auto"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
-        );
+        return <div className="my-4 overflow-x-auto" dangerouslySetInnerHTML={{ __html: html }} />;
       } catch {
-        return (
-          <pre className="text-red-400">Error rendering math: {normalizedBlockContent}</pre>
-        );
+        return <pre className="text-red-400">Error rendering math: {normalizedBlockContent}</pre>;
       }
     }
 
@@ -445,12 +435,7 @@ const baseComponents: Components = {
             displayMode: false,
             throwOnError: false,
           });
-          return (
-            <span
-              className="inline-math"
-              dangerouslySetInnerHTML={{ __html: html }}
-            />
-          );
+          return <span className="inline-math" dangerouslySetInnerHTML={{ __html: html }} />;
         } catch {
           return <code className="text-red-400">{rawContent}</code>;
         }
@@ -493,7 +478,7 @@ const baseComponents: Components = {
   table: ({ className, children, ...props }) => (
     <div className="my-4 overflow-x-auto rounded-lg border border-slate-700/50">
       <table
-        className={cn('w-full border-collapse text-sm table-fixed min-w-0', className)}
+        className={cn('w-full min-w-max border-collapse text-sm table-auto', className)}
         {...props}
       >
         {children}
@@ -551,11 +536,7 @@ const MarkdownRendererInner = ({
   );
 
   const remarkPlugins = useMemo(() => {
-    const plugins: any[] = [
-      remarkGfm,
-      remarkEmoji,
-      [remarkFootnotes, { inlineNotes: true }],
-    ];
+    const plugins: any[] = [remarkGfm, remarkEmoji, [remarkFootnotes, { inlineNotes: true }]];
     if (enableBreaks) {
       plugins.push(remarkBreaks);
     }
