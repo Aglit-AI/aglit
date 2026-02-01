@@ -7,7 +7,7 @@
 # Security: OAuth + 2FA + Request Signing + E2E Encryption
 #
 # To regenerate types:
-#   node scripts/sync-chat-api.js
+#   node scripts/sync/sync-chat-api.js
 # =============================================================================
 
 openapi: 3.1.0

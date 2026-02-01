@@ -364,7 +364,7 @@ export function createGeminiRouter(): Router {
 
       const mcpServerName = `aglit-${agentId}`;
       const projectRoot = process.cwd();
-      const mcpServerPath = path.join(projectRoot, 'scripts/mcp-server-wrapper.sh');
+      const mcpServerPath = path.join(projectRoot, 'scripts', 'tools', 'mcp-server-wrapper.sh');
 
       // Check if Gemini CLI is available
       try {

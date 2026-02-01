@@ -1,0 +1,213 @@
+#!/bin/bash
+# Development script with tmux 4-panel layout
+# Runs: Desktop | Public API
+#       Web App | Mobile
+#
+# Logs are written to ~/Library/Application Support/Aglit AI (Dev)/logs/dev-*.log
+# Use `pnpm run dev:logs` to view all logs for LLM analysis
+
+set -e
+
+SESSION_NAME="aglit-dev"
+PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+export TERM="${TERM:-xterm-256color}"
+
+# Run GCP setup/check before tmux so prompts stay in the main terminal
+if [[ "${AGLIT_SKIP_GCP_SETUP}" != "1" ]]; then
+  node "$PROJECT_ROOT/scripts/install/ensure-gcloud.js" || true
+fi
+if [[ "${AGLIT_SKIP_GCP_CHECK}" != "1" && "${AGLIT_SKIP_GCP_PULL}" != "1" ]]; then
+  node "$PROJECT_ROOT/scripts/dev/env-manager.js" download dev || true
+fi
+
+# Ensure stale dev ports are cleared before boot
+kill_listening_port() {
+  local port="$1"
+  local pids
+  pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -n "$pids" ]]; then
+    echo "⚠️  Killing process(es) on port $port: $pids"
+    kill $pids 2>/dev/null || true
+    sleep 0.2
+    pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+    if [[ -n "$pids" ]]; then
+      echo "⚠️  Forcing process(es) off port $port: $pids"
+      kill -9 $pids 2>/dev/null || true
+    fi
+  fi
+}
+
+# Use Electron's standard userData path for dev
+if [[ "$OSTYPE" == "darwin"* ]]; then
+  LOG_DIR="$HOME/Library/Application Support/Aglit AI (Dev)/logs"
+elif [[ "$OSTYPE" == "msys" || "$OSTYPE" == "win32" ]]; then
+  LOG_DIR="$APPDATA/Aglit AI (Dev)/logs"
+else
+  LOG_DIR="$HOME/.config/Aglit AI (Dev)/logs"
+fi
+
+# Ensure published agents are built before starting panes (desktop depends on the package)
+cd "$PROJECT_ROOT"
+echo "🔨 Publishing @aglit-ai/published-agents to local store..."
+pnpm --filter @aglit-ai/published-agents run deploy:dev >/tmp/aglit-published-agents-build.log 2>&1 || {
+  echo "❌ Failed to publish published agents. See /tmp/aglit-published-agents-build.log"
+  cat /tmp/aglit-published-agents-build.log
+  exit 1
+}
+
+mkdir -p "$LOG_DIR"
+
+# Background watchers removed for faster startup and lower memory usage
+# Run manually if needed: pnpm --filter @aglit-ai/published-agents run dev
+# Run manually if needed: pnpm --filter @aglit-ai/sdk run dev
+
+# Build SDK XPC binaries for local IPC stability (in parallel for faster startup)
+echo "🔧 Building SDK XPC binaries (parallel)..."
+
+# Track build failures
+BUILD_FAILED=0
+
+# Start all Swift builds in parallel
+(cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-broker" && swift build -c release >/tmp/aglit-sdk-xpc-broker-build.log 2>&1) &
+XPC_BROKER_PID=$!
+
+(cd "$PROJECT_ROOT/packages/desktop-app/native/sdk-xpc-client" && swift build -c release >/tmp/aglit-sdk-xpc-client-build.log 2>&1) &
+XPC_CLIENT_PID=$!
+
+(cd "$PROJECT_ROOT/packages/desktop-app/native/screen-capture-helper" && swift build >/tmp/aglit-screen-capture-helper-build.log 2>&1) &
+SCREEN_CAPTURE_PID=$!
+
+# Wait for all builds and check for failures
+wait $XPC_BROKER_PID || {
+  echo "❌ Failed to build sdk-xpc-broker. See /tmp/aglit-sdk-xpc-broker-build.log"
+  cat /tmp/aglit-sdk-xpc-broker-build.log
+  BUILD_FAILED=1
+}
+
+wait $XPC_CLIENT_PID || {
+  echo "❌ Failed to build sdk-xpc-client. See /tmp/aglit-sdk-xpc-client-build.log"
+  cat /tmp/aglit-sdk-xpc-client-build.log
+  BUILD_FAILED=1
+}
+
+wait $SCREEN_CAPTURE_PID || {
+  echo "❌ Failed to build screen-capture-helper. See /tmp/aglit-screen-capture-helper-build.log"
+  cat /tmp/aglit-screen-capture-helper-build.log
+  BUILD_FAILED=1
+}
+
+if [[ "$BUILD_FAILED" == "1" ]]; then
+  exit 1
+fi
+echo "✅ All native binaries built successfully"
+
+# Create log directory
+mkdir -p "$LOG_DIR"
+
+# Kill existing session if it exists
+tmux kill-session -t "$SESSION_NAME" 2>/dev/null || true
+
+# Kill stale dev processes from previous sessions
+pkill -9 -f "sync-.*-interface.js" 2>/dev/null || true
+pkill -9 -f "aglit-ai.*vite" 2>/dev/null || true
+pkill -9 -f "aglit-ai.*tsc.*--watch" 2>/dev/null || true
+pkill -9 -f "aglit-ai.*nodemon" 2>/dev/null || true
+pkill -9 -f "Electron" 2>/dev/null || true
+pkill -9 -f "published-agents.*watch" 2>/dev/null || true
+pkill -9 -f "@aglit-ai/published-agents" 2>/dev/null || true
+pkill -9 -f "@aglit-ai/sdk.*watch" 2>/dev/null || true
+pkill -9 -f "@aglit-ai/sdk run dev" 2>/dev/null || true
+
+# Kill stale listeners on expected dev ports
+kill_listening_port 49217
+kill_listening_port 49218
+kill_listening_port 49219
+kill_listening_port 49221
+
+# Clear old logs
+> "$LOG_DIR/dev-desktop.log"
+> "$LOG_DIR/dev-public-api.log"
+> "$LOG_DIR/dev-web.log"
+> "$LOG_DIR/dev-mobile.log"
+> "$LOG_DIR/dev-mobile-android.log"
+
+# Create new tmux session with first pane (Desktop)
+tmux new-session -d -s "$SESSION_NAME" -c "$PROJECT_ROOT"
+
+# Rename first window
+tmux rename-window -t "$SESSION_NAME" "dev"
+
+# Enable mouse support for click-to-focus, scroll, and resize.
+tmux set -g mouse on
+
+# Split into 4 panes (2x2 grid)
+tmux split-window -h -t "$SESSION_NAME"
+tmux split-window -v -t "$SESSION_NAME:0.0"
+tmux split-window -v -t "$SESSION_NAME:0.1"
+
+# Make all panes equal size
+tmux select-layout -t "$SESSION_NAME" tiled
+
+# Platform detection for mobile simulator
+# Mac: iOS only, Windows: Android only
+if [[ "$OSTYPE" == "darwin"* ]]; then
+  MOBILE_PLATFORM="ios"
+elif [[ "$OSTYPE" == "msys" || "$OSTYPE" == "win32" ]]; then
+  MOBILE_PLATFORM="android"
+else
+  # Linux: default to Android
+  MOBILE_PLATFORM="android"
+fi
+
+# Enable logging for each pane (pipe-pane writes to file while showing in terminal)
+tmux pipe-pane -t "$SESSION_NAME:0.0" -o "cat >> '$LOG_DIR/dev-desktop.log'"
+tmux pipe-pane -t "$SESSION_NAME:0.1" -o "cat >> '$LOG_DIR/dev-public-api.log'"
+tmux pipe-pane -t "$SESSION_NAME:0.2" -o "cat >> '$LOG_DIR/dev-web.log'"
+if [[ "$MOBILE_PLATFORM" == "ios" ]]; then
+  tmux pipe-pane -t "$SESSION_NAME:0.3" -o "cat >> '$LOG_DIR/dev-mobile.log'"
+else
+  tmux pipe-pane -t "$SESSION_NAME:0.3" -o "cat >> '$LOG_DIR/dev-mobile-android.log'"
+fi
+
+# Send commands to each pane
+# Pane 0 (top-left): Desktop (Electron + API + UI)
+tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && pnpm --filter @aglit-ai/desktop-app run dev" C-m
+
+# Pane 1 (top-right): Public API
+tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API ===' && pnpm --filter @aglit-ai/public-api run dev" C-m
+
+# Pane 2 (bottom-left): Web App
+tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && pnpm --filter @aglit-ai/web-app run dev" C-m
+
+# Pane 3 (bottom-right): Mobile (platform-specific)
+if [[ "$MOBILE_PLATFORM" == "ios" ]]; then
+  # iOS on Mac: Metro + iOS simulator
+  tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (iOS) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --skip-build" C-m
+else
+  # Android on Windows/Linux: Metro + Android emulator
+  tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Android) ===' && pnpm --filter @aglit-ai/mobile-app run dev -- --android" C-m
+fi
+
+# Select pane 0 (desktop) as the active pane
+tmux select-pane -t "$SESSION_NAME:0.0"
+
+echo "Logs are being written to:"
+echo "  $LOG_DIR/dev-desktop.log"
+echo "  $LOG_DIR/dev-public-api.log"
+echo "  $LOG_DIR/dev-web.log"
+if [[ "$MOBILE_PLATFORM" == "ios" ]]; then
+  echo "  $LOG_DIR/dev-mobile.log"
+else
+  echo "  $LOG_DIR/dev-mobile-android.log"
+fi
+echo ""
+echo "Use 'pnpm run dev:logs' to dump logs for LLM analysis"
+echo ""
+
+# Attach to the session (skip if terminal can't clear)
+if tput clear >/dev/null 2>&1; then
+  tmux attach-session -t "$SESSION_NAME"
+else
+  echo "⚠️ Terminal does not support clear; tmux session started."
+  echo "Run: TERM=xterm-256color tmux attach -t $SESSION_NAME"
+fi

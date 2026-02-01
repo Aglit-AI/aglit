@@ -2,7 +2,7 @@
 # Tool Builder Documentation
 # =============================================================================
 # This YAML file is the SSOT for tool builder documentation.
-# Run `node scripts/sync-tool-docs.js` to regenerate .md files.
+# Run `node scripts/sync/sync-tool-docs.js` to regenerate .md files.
 # =============================================================================
 
 tools:

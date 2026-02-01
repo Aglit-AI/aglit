@@ -6,7 +6,7 @@
  * are auto-generated in src/generated/tool-client.ts.
  *
  * @see packages/types/schema/tool-schemas/*.yaml - Source schemas
- * @see scripts/sync-tool-interface.js - Generator script
+ * @see scripts/sync/sync-tool-interface.js - Generator script
  * @see src/generated/tool-client.ts - Generated tool client
  */
 import type { TypedToolId, ToolInput, ToolOutput, InferToolOutput } from '@aglit-ai/types';

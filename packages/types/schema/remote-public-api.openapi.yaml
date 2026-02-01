@@ -7,7 +7,7 @@
 # Security: API Key only (no OAuth or 2FA required)
 #
 # To regenerate types:
-#   node scripts/sync-chat-api.js
+#   node scripts/sync/sync-chat-api.js
 # =============================================================================
 
 openapi: 3.1.0

@@ -7,7 +7,7 @@
 # This file defines input/output schemas for terminal tools.
 # Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
 #
-# To regenerate after editing: node scripts/sync-tool-interface.js
+# To regenerate after editing: node scripts/sync/sync-tool-interface.js
 # =============================================================================
 
 p1_terminal:

@@ -176,7 +176,7 @@ export function validateChatApiRoutes(router: Router, context: Context, routePre
         `\n\n` +
         `To fix:\n` +
         `  1. Add the route to packages/types/schema/${schemaName}\n` +
-        `  2. Run: node scripts/sync-chat-api.js\n` +
+        `  2. Run: node scripts/sync/sync-chat-api.js\n` +
         `  3. Or remove the route if it shouldn't be exposed\n` +
         `\n` +
         `Allowed routes for ${contextName} context:\n` +
@@ -235,7 +235,7 @@ export function validateAppRoutes(app: Application, routePrefix: string, context
         `\n\n` +
         `To fix:\n` +
         `  1. Add the route to packages/types/schema/${schemaName}\n` +
-        `  2. Run: node scripts/sync-chat-api.js\n` +
+        `  2. Run: node scripts/sync/sync-chat-api.js\n` +
         `  3. Or remove the route if it shouldn't be exposed\n`
     );
   }

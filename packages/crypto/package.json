@@ -5,7 +5,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "preinstall": "node ../../scripts/ensure-pnpm.js",
+    "preinstall": "node ../../scripts/install/ensure-pnpm.js",
     "build": "tsc",
     "dev": "tsc",
     "watch": "tsc --watch --preserveWatchOutput",

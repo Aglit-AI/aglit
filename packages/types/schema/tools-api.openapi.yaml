@@ -5,7 +5,7 @@
 # It is used to generate TypeScript types in packages/types/src/generated/
 #
 # To regenerate types after editing:
-#   node scripts/sync-tool-interface.js
+#   node scripts/sync/sync-tool-interface.js
 #
 # Generated files:
 #   - packages/types/src/generated/tool-builder-input.ts

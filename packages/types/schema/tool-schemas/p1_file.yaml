@@ -7,7 +7,7 @@
 # This file defines the consolidated file tool with action-based operations.
 # Changes here are used to generate: packages/types/src/generated/tool-schemas.ts
 #
-# To regenerate after editing: node scripts/sync-tool-interface.js
+# To regenerate after editing: node scripts/sync/sync-tool-interface.js
 # =============================================================================
 
 p1_file:

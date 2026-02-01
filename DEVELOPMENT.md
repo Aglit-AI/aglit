@@ -42,7 +42,7 @@ The watch system respects package dependencies:
 
 ### Build Sequence
 
-The development watch script (`scripts/dev-watch.js`) follows this sequence:
+The development watch script (`scripts/dev/dev-watch.js`) follows this sequence:
 
 1. **Initial Build Phase**:
    ```
@@ -154,7 +154,7 @@ sudo sysctl -p
 
 ## Script Details
 
-### Development Watch Script (`scripts/dev-watch.js`)
+### Development Watch Script (`scripts/dev/dev-watch.js`)
 
 The core orchestration script that:
 - Manages dependency-aware startup sequence

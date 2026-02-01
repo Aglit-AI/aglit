@@ -50,8 +50,8 @@ check_tool_schemas() {
   if [ -n "$staged_schemas" ]; then
     echo "🔍 Validating tool schemas for Gemini compatibility..."
     # Regenerate schemas to resolve $ref, then validate
-    node "$repo_root/scripts/sync-tool-interface.js" >/dev/null
-    node "$repo_root/scripts/validate-tool-schemas.js"
+    node "$repo_root/scripts/sync/sync-tool-interface.js" >/dev/null
+    node "$repo_root/scripts/tools/validate-tool-schemas.js"
   fi
 }
 

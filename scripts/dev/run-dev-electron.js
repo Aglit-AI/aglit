@@ -1,0 +1,61 @@
+const { spawn } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+const dotenv = require('dotenv');
+const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
+
+const args = process.argv.slice(2);
+const envFile = path.resolve(__dirname, '..', '..', '.env.development');
+if (process.env.NODE_ENV !== 'production' && fs.existsSync(envFile)) {
+  dotenv.config({ path: envFile });
+}
+
+// Ensure node_modules/.bin is in PATH so that tools like `tsc` are available
+// to child processes (nodemon, cmd.exe) that don't inherit pnpm's PATH setup.
+const workspaceRoot = path.resolve(__dirname, '..', '..');
+const binDirs = [
+  path.join(workspaceRoot, 'node_modules', '.bin'),
+  path.join(__dirname, '..', '..', 'node_modules', '.bin'),
+];
+const existingPath = process.env.PATH || process.env.Path || '';
+const pathWithBins = [...binDirs, existingPath].join(path.delimiter);
+
+const env = {
+  ...process.env,
+  PATH: pathWithBins,
+  Path: pathWithBins,
+  AGLIT_DESKTOP_DIST_DIR: 'packages/desktop-app/dist-dev',
+  AGLIT_DISABLE_DIST_CACHE: '1',
+};
+
+if (process.platform === 'darwin') {
+  const appName =
+    env.AGLIT_DEV_ELECTRON_NAME || (env.NODE_ENV === 'production' ? 'Aglit AI' : 'Aglit AI (Dev)');
+  try {
+    const { distPath, updated } = prepareDevElectronDist({ appName });
+    if (distPath) {
+      env.ELECTRON_OVERRIDE_DIST_PATH = distPath;
+      if (updated) {
+        console.log(`✅ Prepared Electron dev bundle name: ${appName}`);
+      }
+    }
+  } catch (error) {
+    console.warn(
+      '⚠️ Failed to prepare custom Electron dev bundle; continuing with default.',
+      error
+    );
+  }
+}
+
+const nodemonBin = require.resolve('nodemon/bin/nodemon.js');
+const child = spawn(process.execPath, [nodemonBin, ...args], {
+  stdio: 'inherit',
+  env,
+});
+
+child.on('exit', code => {
+  process.exit(code ?? 0);
+});
+
+process.on('SIGINT', () => child.kill('SIGINT'));
+process.on('SIGTERM', () => child.kill('SIGTERM'));

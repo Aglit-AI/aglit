@@ -5,7 +5,7 @@
 # This is the single source of truth for shared types to avoid duplication.
 #
 # To regenerate types:
-#   node scripts/sync-chat-api.js
+#   node scripts/sync/sync-chat-api.js
 # =============================================================================
 
 $defs:

@@ -5,7 +5,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "preinstall": "node ../../scripts/ensure-pnpm.js",
+    "preinstall": "node ../../scripts/install/ensure-pnpm.js",
     "prepare-chat": "node scripts/copy-chat-dist.cjs",
     "build": "pnpm run prepare-chat && tsc && pnpm run build:workers",
     "build:workers": "pnpm run build:worker-public-api && pnpm run build:worker-subdomain",

@@ -116,7 +116,7 @@ These source files are used to generate:
 After editing any YAML file, run:
 
 ```bash
-node scripts/sync-tool-interface.js
+node scripts/sync/sync-tool-interface.js
 ```
 
 Or rebuild the types package:
